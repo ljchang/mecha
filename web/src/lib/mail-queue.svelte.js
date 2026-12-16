@@ -10,9 +10,8 @@
 // - **The rows.** The store's queue (`/api/mail`) and, on demand, the plain
 //   inbox (`/api/mail/inbox`, one row per thread).
 // - **Undo as a delay.** Every triage action goes through `hold`, which hides
-//   its rows (except a draft requested on the open thread) and keeps them in
-//   `PendingActions` for HOLD_MS, where `undo` cancels them outright.
-//   Past that they commit in the background.
+//   its rows at once and keeps them in `PendingActions` for HOLD_MS, where
+//   `undo` cancels them outright. Past that they commit in the background.
 // - **What stays hidden after a commit.** `done` remembers the store state a
 //   row had when it was acted on; a fresh load drops the key once the store
 //   reports anything else, so a parked or drafted thread reappears in the
@@ -28,7 +27,7 @@
 import { onDestroy } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { apiFetch as fetch } from './api.js';
-import { laneOf, keyOf, PendingActions, DRAFTING, splitSender, verbWorksOn } from './mail-desk.js';
+import { LANES, laneOf, keyOf, PendingActions, DRAFTING, splitSender, verbWorksOn } from './mail-desk.js';
 
 // The shared hold, defined with the keymap that names it; re-exported for
 // the pages that already import it from here.
@@ -42,6 +41,7 @@ const MAX_DRAFTS = 5;
 const MAX_READS = 60;
 const DONE_GRACE_MS = 3 * 60 * 1000;
 export const UNSEEN = 'Only archive, trash and spam work on a thread the classifier has not seen yet';
+export const DRAFT_NOTE = `When your reply or forward is ready, review it on its thread under “${LANES.find((l) => l.id === 'drafted').label}”. Nothing sends until you press Send on the draft.`;
 
 export const VERB_PAST = {
   archive: 'Archived',
@@ -69,7 +69,7 @@ export class MailQueue {
   inbox = $state(null);
   inboxNote = $state(null);
   error = $state(null);
-  /** key -> { state, at, inbox, stay, session }: committed this session (see the header). */
+  /** key -> { state, at, inbox }: committed this session (see the header). */
   done = new SvelteMap();
   /** key -> why the server refused the last action on it. */
   failed = new SvelteMap();
@@ -91,7 +91,7 @@ export class MailQueue {
   #reading = 0;
 
   /**
-   * `say(text, undoable)` shows a notice; `keepKey()` names the thread the
+   * `say(text, undoable, note)` shows a notice; `keepKey()` names the thread the
    * page is showing, which the read cache must never evict.
    */
   constructor({ say, keepKey = () => null }) {
@@ -103,8 +103,7 @@ export class MailQueue {
       onChange: () => this.#tick++,
       onFail: (item, err) => {
         this.failed.set(keyOf(item.row), String(err?.message ?? err));
-        const why = `${item.verb} failed for “${item.row.subject || item.row.summary}”`;
-        this.say(item.stay ? why : `${why} — it is back in the list`);
+        this.say(`${item.verb} failed for “${item.row.subject || item.row.summary}” — it is back in the list`);
       },
     });
   }
@@ -112,7 +111,7 @@ export class MailQueue {
   hidden = $derived.by(() => {
     this.#tick;
     const keys = this.pending.hiddenKeys();
-    for (const [k, d] of this.done) if (!d.stay) keys.add(k);
+    for (const k of this.done.keys()) keys.add(k);
     return keys;
   });
   heldCount = $derived((this.#tick, this.pending.pendingCount));
@@ -145,21 +144,7 @@ export class MailQueue {
       const fresh = await res.json();
       const byKey = new Map(fresh.map((r) => [keyOf(r), r]));
       const now = Date.now();
-      // Moving the open row to the drafted lane would close the reader
-      // just as its card arrived. Defer that move while it is still open.
-      const keep = this.keepKey();
-      const open = byKey.get(keep);
-      if (open?.state === 'drafted') {
-        const previous = this.rows?.find((r) => keyOf(r) === keep);
-        if (previous && (previous.readingLane || open.draft_session !== previous.draft_session)) {
-          open.readingLane = laneOf(previous);
-        }
-      }
       for (const [k, d] of this.done) {
-        if (d.stay) {
-          if (!byKey.has(k) || byKey.get(k).draft_session !== d.session || now - d.at > DONE_GRACE_MS) this.done.delete(k);
-          continue;
-        }
         // The queue load says nothing about plain-inbox threads, which the
         // store may never have seen — `loadInbox` owns whether they are gone.
         // The grace window is still enforced here, because `loadInbox` only
@@ -229,8 +214,7 @@ export class MailQueue {
     }
   };
 
-  async #commitOne({ row, verb, extra, stay }) {
-    const session = stay ? this.draftSession(row) : undefined;
+  async #commitOne({ row, verb, extra }) {
     const res = await fetch('/api/mail/act', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -241,7 +225,7 @@ export class MailQueue {
     const text = await res.text();
     if (!res.ok) throw new Error(text.trim() || `HTTP ${res.status}`);
     this.failed.delete(keyOf(row));
-    this.done.set(keyOf(row), { state: row.state, at: Date.now(), inbox: !!row.fromInbox, stay, session });
+    this.done.set(keyOf(row), { state: row.state, at: Date.now(), inbox: !!row.fromInbox });
   }
 
   /**
@@ -262,20 +246,12 @@ export class MailQueue {
       this.say(`That would start ${drafts} drafting runs at once — choose ${MAX_DRAFTS} threads or fewer`);
       return false;
     }
-    const busy = this.pending.hiddenKeys(true);
-    if (items.some(({ row, verb }) => busy.has(keyOf(row)) || (DRAFTING.has(verb) && this.done.get(keyOf(row))?.stay))) {
-      this.say('Already working on this thread');
-      return false;
-    }
-    const [first] = items;
-    if (items.length === 1 && ['reply', 'forward'].includes(first.verb) && keyOf(first.row) === this.keepKey()) {
-      first.stay = true;
-    }
     // A retry clears the old failure, or the row would stay on screen while
     // its new action is held.
     for (const it of items) this.failed.delete(keyOf(it.row));
     this.pending.add(items, label);
-    this.say(undoHint ? `${label} · ${undoHint}` : label, true);
+    const note = items.some(({ verb }) => verb === 'reply' || verb === 'forward') ? DRAFT_NOTE : '';
+    this.say(undoHint ? `${label} · ${undoHint}` : label, true, note);
     return true;
   }
 

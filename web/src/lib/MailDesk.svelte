@@ -6,7 +6,7 @@
   import { apiFetch as fetch } from './api.js';
   import { parseThread } from './mail-thread.js';
   import { LANES, laneOf, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups, batchKeyVerb, askIsEmpty, askRefusal, askKey, isTyping } from './mail-desk.js';
-  import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN } from './mail-queue.svelte.js';
+  import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN, DRAFT_NOTE } from './mail-queue.svelte.js';
   import MailFiles from './MailFiles.svelte';
   import ThreadDrafts from './ThreadDrafts.svelte';
   import MailStatement from './MailStatement.svelte';
@@ -31,8 +31,7 @@
   // What is new is timing. Each verb is a CLI child that starts the mail
   // provider, which is what made the phone page feel slow when every action
   // waited on it. Here a triage action takes the row off the list at once
-  // (except a reply or forward requested on the open thread) and is held
-  // for a few seconds (`PendingActions`), so `z` can take it back, then
+  // and is held for a few seconds (`PendingActions`), so `z` can take it back, then
   // commits in the background. And the next threads are read ahead, so
   // moving the cursor opens a thread that is already loaded.
   //
@@ -79,7 +78,7 @@
   let cPrompt = $state(''); // the owner's instruction for *Write it*
   let writing = $state(false);
   let writeNote = $state('');
-  let toast = $state(null); // { text, undo }
+  let toast = $state(null); // { text, undo, note }
   let toastTimer;
   let gPrefix = 0; // timestamp of a bare `g`, for `g s`
 
@@ -89,10 +88,7 @@
 
   // The queue, its timing and its reads are shared with the phone page
   // (mail-queue.svelte.js); this file is the desk's layout and keymap.
-  const q = new MailQueue({
-    say: (text, undo) => say(text, undo),
-    keepKey: () => (mode === 'list' && !bulk && cur ? keyOf(cur) : null),
-  });
+  const q = new MailQueue({ say, keepKey: () => (cur ? keyOf(cur) : null) });
   q.attach({ inboxOpen: () => lane === 'inbox' });
   const rows = $derived(q.rows);
   const inbox = $derived(q.inbox);
@@ -113,8 +109,8 @@
 
   onDestroy(() => clearTimeout(toastTimer));
 
-  function say(text, undo = false) {
-    toast = { text, undo };
+  function say(text, undo = false, note = '') {
+    toast = { text, undo, note };
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (toast = null), undo ? HOLD_MS : 5000);
   }
@@ -925,7 +921,10 @@
     {/if}
     <span class="grow"></span>
     {#if toast}
-      <span class="toast">{toast.text}{#if toast.undo}<button class="linkish" onclick={undo}>undo <kbd>z</kbd></button>{/if}</span>
+      <span class="toast">
+        <span class="toasttext"><span class="toastlabel">{toast.text}</span>{toast.note}</span>
+        {#if toast.undo}<button class="linkish" onclick={undo}>undo <kbd>z</kbd></button>{/if}
+      </span>
     {/if}
   </footer>
 
@@ -954,7 +953,7 @@
           <p><kbd>z</kbd> undo (within {HOLD_MS / 1000}s)</p>
           <p><kbd>!</kbd> spam — confirms first</p></div>
       </div>
-      <p class="helpnote">Triage actions wait {HOLD_MS / 1000} seconds so <kbd>z</kbd> can take one back. Replies and forwards appear on the thread. Nothing sends until you press Send on the draft. Invitations wait in the outbox. A private hold goes straight to your calendar.</p>
+      <p class="helpnote">Triage actions wait {HOLD_MS / 1000} seconds so <kbd>z</kbd> can take one back. {DRAFT_NOTE} Invitations wait in the outbox. A private hold goes straight to your calendar.</p>
     </div>
   {/if}
 
@@ -1123,9 +1122,11 @@
   .askbar :global(input) { flex: 1; min-width: 200px; height: 34px; box-sizing: border-box; padding: 0 10px; border: 1px solid #2a2a38; border-radius: var(--radius-chip); background: var(--void); color: var(--text); font: inherit; font-size: 13px; }
   .askbar :global(input:focus) { outline: none; border-color: var(--accent-500); }
 
-  .bar { height: 36px; flex-shrink: 0; box-sizing: border-box; padding: 0 20px; display: flex; align-items: center; gap: 18px; border-top: 1px solid #2a2a38; font-size: 12px; color: var(--text-muted); }
+  .bar { min-height: 36px; flex-shrink: 0; box-sizing: border-box; padding: 0 20px; display: flex; align-items: center; gap: 18px; border-top: 1px solid #2a2a38; font-size: 12px; color: var(--text-muted); }
   .bar kbd { border: 0; padding: 0 2px; }
-  .toast { display: inline-flex; align-items: center; gap: 12px; height: 26px; padding: 0 12px; border-radius: var(--radius-chip); background: var(--surface); color: var(--text); max-width: 560px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .toast { display: inline-flex; align-items: center; gap: 12px; padding: 5px 12px; border-radius: var(--radius-chip); background: var(--surface); color: var(--text); max-width: 560px; min-width: 0; }
+  .toasttext { min-width: 0; }
+  .toastlabel { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
   .sweep { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .sweephead { height: 52px; flex-shrink: 0; box-sizing: border-box; padding: 0 20px; display: flex; align-items: center; gap: 6px; border-bottom: 1px solid #2a2a38; background: var(--bg); }

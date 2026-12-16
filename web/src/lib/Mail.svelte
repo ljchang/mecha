@@ -6,7 +6,7 @@
   import { apiFetch as fetch } from './api.js';
   import { parseThread } from './mail-thread.js';
   import { LANES, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups } from './mail-desk.js';
-  import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN } from './mail-queue.svelte.js';
+  import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN, DRAFT_NOTE } from './mail-queue.svelte.js';
   import MailFiles from './MailFiles.svelte';
   import ThreadDrafts from './ThreadDrafts.svelte';
   import MailStatement from './MailStatement.svelte';
@@ -26,8 +26,7 @@
   //   right swipe and says so, rather than guessing.
   // - The thread view leads with one big Accept, and acting on a thread opens
   //   the next one in place: triage is a run of threads, not a trip back to
-  //   the list after each. Asking for a reply or forward keeps the thread
-  //   open so the card can appear under the message it answers.
+  //   the list after each.
   // - Every triage action is held for a few seconds behind an Undo button, then
   //   commits. Replies, forwards and invites stage into the outbox, and a
   //   schedule with no invitees makes a private hold directly. Only Send
@@ -68,15 +67,15 @@
   let writeNote = $state('');
   let cAccount = $state('');
   let busy = $state(false);
-  let toast = $state(null); // { text, undo }
+  let toast = $state(null); // { text, undo, note }
   let toastTimer;
 
-  const q = new MailQueue({ say: (text, undo) => say(text, undo), keepKey: () => (cur ? keyOf(cur) : null) });
+  const q = new MailQueue({ say, keepKey: () => (cur ? keyOf(cur) : null) });
   q.attach({ inboxOpen: () => lane === 'inbox' });
   onDestroy(() => clearTimeout(toastTimer));
 
-  function say(text, undo = false) {
-    toast = { text, undo };
+  function say(text, undo = false, note = '') {
+    toast = { text, undo, note };
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (toast = null), undo ? HOLD_MS : 4000);
   }
@@ -529,7 +528,7 @@
         <button class="abtn" onclick={() => ask('needs-info', 'What are you waiting for?', 'their dates, before I can book', cur, { required: true })}>Park…</button>
       </div>
       <button class="morebtn" onclick={() => (more = !more)}>{more ? 'fewer actions' : 'more actions'}</button>
-      <div class="barnote">Replies and forwards appear on this thread. Nothing sends until you press Send on the draft. Add to calendar makes a private hold directly.</div>
+      <div class="barnote">{DRAFT_NOTE} Add to calendar makes a private hold directly.</div>
     </div>
   {:else if screen === 'sweep'}
     <header class="threadhead">
@@ -640,7 +639,7 @@
          screens it goes under the header, clear of the Accept button, which is
          the next thing a thumb reaches for. -->
     <div class="toast" class:top={screen !== 'list'}>
-      <span class="toasttext">{toast.text}</span>
+      <span class="toasttext"><span class="toastlabel">{toast.text}</span>{toast.note}</span>
       {#if toast.undo}<button class="undo" onclick={() => q.undo()}>Undo</button>{/if}
     </div>
   {/if}
@@ -762,7 +761,8 @@
   .cscrim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 5; }
   .toast { position: absolute; left: 16px; right: 16px; bottom: 84px; z-index: 7; display: flex; align-items: center; gap: 10px; min-height: 48px; box-sizing: border-box; padding: 6px 6px 6px 14px; background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); font-size: 13px; }
   .toast.top { top: 60px; bottom: auto; }
-  .toasttext { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toasttext { flex: 1; min-width: 0; }
+  .toastlabel { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .undo { min-height: 36px; padding: 0 12px; background: none; border: none; color: var(--accent-400); font-size: 14px; font-weight: 600; cursor: pointer; }
   .cfiles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
   .filepick { cursor: pointer; }

@@ -1,9 +1,10 @@
 // The two Mail readers share the list, its join and the card itself.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { compileModule } from 'svelte/compiler';
+import { compile, compileModule } from 'svelte/compiler';
+import { derived, effect_root, flush, get } from 'svelte/internal/client';
 import { ROUTES } from '../src/demo/index.js';
-import { keyOf } from '../src/lib/mail-desk.js';
+import { acceptVerb, keyOf, sortRows } from '../src/lib/mail-desk.js';
 import { parseThread } from '../src/lib/mail-thread.js';
 import { placeDrafts, threadDrafts, AFTER_THREAD } from '../src/lib/thread-drafts.js';
 import { draftCard } from '../src/lib/draft-card.js';
@@ -107,6 +108,7 @@ await check('both Mail pages mount the same keyed review', () => {
   const source = (file) => readFileSync(new URL('../src/lib/' + file, import.meta.url), 'utf8');
   for (const page of ['Mail.svelte', 'MailDesk.svelte']) {
     assert.match(source(page), /{#key keyOf\(cur\)}\s*<ThreadDrafts/);
+    assert.match(source(page), /session={q\.draftSession\(cur\)}/);
     assert.doesNotMatch(source(page), /<DraftCard|<ReplyRecipients/);
   }
   const reader = source('ThreadDrafts.svelte');
@@ -115,49 +117,108 @@ await check('both Mail pages mount the same keyed review', () => {
   assert.doesNotMatch(reader, /setInterval|setTimeout/);
 });
 
-// The POST only starts a run. Drive the real queue across two later
-// store reads, the second with no state change to give the draft away.
-await check('a detached reply stays open through Undo and successive drafts', async () => {
-  const filename = 'mail-queue.svelte.js';
+// Run the reader's real fetch effect without the DOM or the card's own reads.
+function clientModule(filename) {
   const file = new URL('../src/lib/' + filename, import.meta.url);
-  const code = compileModule(readFileSync(file, 'utf8'), { filename, generate: 'client' }).js.code
-    .replace(/from (["'])([^"']+)\1/g, (_, quote, id) =>
-      `from '${id.startsWith('.') ? new URL(id, file) : import.meta.resolve(id)}'`);
-  const { MailQueue } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
-  let current = keyOf(thread);
-  const q = new MailQueue({ say: () => {}, keepKey: () => current });
-  let record = { ...thread, state: 'classified', bucket: 'respond' };
-  const ask = () => q.hold([{ verb: 'reply', row: q.rows[0] }], 'Reply');
+  const source = readFileSync(file, 'utf8');
+  const options = { filename, generate: 'client' };
+  const compiled = filename.endsWith('.svelte')
+    ? compile(source.split('</script>')[0].replace(/import DraftCard .*?;/, '') + '</script>', { ...options, discloseVersion: false })
+    : compileModule(source, options);
+  // Node's server build makes SvelteMap a plain Map, so removing a
+  // committed key would never update the visible rows in this test.
+  const code = compiled.js.code.replace(/from (["'])([^"']+)\1/g, (_, quote, id) => {
+    const url = id.startsWith('.') ? new URL(id, file) : import.meta.resolve(id).replace('/index-server.js', '/index-client.js');
+    return `from '${url}'`;
+  });
+  return import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+}
+
+const { MailQueue } = await clientModule('mail-queue.svelte.js');
+const { default: ThreadDrafts } = await clientModule('ThreadDrafts.svelte');
+
+await check('a reply or forward hides the open row and advances, and Undo brings it back', async () => {
+  const rows = structuredClone(demo('/api/mail'));
+  const current = () => sortRows(q.laneRows('respond'))[0];
+  let toast;
+  const q = new MailQueue({
+    say: (text, undo, note) => { toast = { undo, note }; },
+    keepKey: () => current() ? keyOf(current()) : null,
+  });
   const original = globalThis.fetch;
   let starts = 0;
   globalThis.fetch = async (url) => {
-    if (url === '/api/mail') return Response.json([record]);
+    if (url === '/api/mail') return Response.json(rows);
     assert.equal(url, '/api/mail/act');
     starts++;
     return Response.json({ detached: true });
   };
   try {
     await q.load();
-    assert.ok(ask() && q.undo());
-    for (const session of ['one', 'two']) {
-      assert.ok(ask());
-      assert.ok(!q.hidden.has(current));
-      assert.ok(!ask(), 'a second press during the hold must not start another run');
-      q.pending.flush();
-      await new Promise(setImmediate);
-      await q.load();
-      assert.notEqual(q.draftSession(thread), session);
-      record = { ...record, state: 'drafted', draft_session: session };
-      await q.load();
-      assert.equal(q.draftSession(thread), session);
-      assert.equal(q.draftSession({ ...thread, account: 'home' }), undefined);
-      assert.equal(q.laneRows('respond').length, 1);
+    const [first, next] = sortRows(q.laneRows('respond'));
+    assert.equal(acceptVerb(first), 'reply');
+    for (const verb of ['reply', 'forward']) {
+      assert.ok(q.hold([{ verb, row: first }], verb));
+      assert.ok(q.hidden.has(keyOf(first)));
+      assert.equal(keyOf(current()), keyOf(next));
+      assert.notEqual(current().subject || current().summary, first.subject || first.summary);
+      assert.ok(toast.undo);
+      assert.match(toast.note, /In the outbox/);
+      assert.ok(q.undo());
+      assert.equal(keyOf(current()), keyOf(first));
     }
-    assert.equal(starts, 2);
-    current = null;
+    assert.equal(starts, 0);
+    assert.ok(q.hold([{ verb: 'reply', row: first }], 'Reply'));
+    q.pending.flush();
+    await new Promise(setImmediate);
     await q.load();
-    assert.equal(q.laneRows('drafted').length, 1);
+    assert.equal(starts, 1);
+    assert.ok(q.hidden.has(keyOf(first)));
+    rows.find((r) => keyOf(r) === keyOf(first)).state = 'drafted';
+    await q.load();
+    assert.equal(keyOf(current()), keyOf(next));
+    assert.ok(q.laneRows('drafted').some((r) => keyOf(r) === keyOf(first)));
   } finally {
+    q.pending.undo();
+    globalThis.fetch = original;
+  }
+});
+
+await check('a reopened thread reads the outbox again when its drafting session changes', async () => {
+  const q = new MailQueue({ say: () => {} });
+  const record = { ...thread, state: 'drafted', draft_session: 'one' };
+  const original = globalThis.fetch;
+  const reads = [];
+  globalThis.fetch = async (url) => {
+    if (url === '/api/mail') return Response.json([record]);
+    reads.push(url);
+    if (url === '/api/outbox') return Response.json({ pending: record.draft_session === 'two' ? [reply] : [] });
+    return Response.json(detail(reply));
+  };
+  let dispose;
+  try {
+    await q.load();
+    const reopened = q.laneRows('drafted')[0];
+    dispose = effect_root(() => {
+      const session = derived(() => q.draftSession(reopened));
+      ThreadDrafts(null, {
+        thread: reopened, messages, read: { status: 'ok', text: '' }, live: q.draftThreads,
+        get session() { return get(session); },
+      });
+    });
+    flush();
+    assert.deepEqual(reads, ['/api/outbox']);
+    await q.load();
+    flush();
+    assert.deepEqual(reads, ['/api/outbox']);
+    record.draft_session = 'two';
+    await q.load();
+    flush();
+    await new Promise(setImmediate);
+    assert.equal(q.draftSession({ ...thread, account: 'home' }), undefined);
+    assert.deepEqual(reads, ['/api/outbox', '/api/outbox', '/api/outbox/d']);
+  } finally {
+    dispose?.();
     globalThis.fetch = original;
   }
 });

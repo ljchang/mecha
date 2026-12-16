@@ -735,14 +735,17 @@ pub(super) async fn verb_now_named(state: &super::WebState, argv: &[&str]) -> Re
     }
 }
 
-/// A drafting verb: spawn and answer. The child is an agent run that stages
-/// into the outbox; the store is the record of how it went, and the thread
-/// shows the result — polling a child from an HTTP handler
+/// The child stages a draft for review on its thread or in the outbox.
+/// A forward that falls back to `mail_send` has no thread and appears only
+/// in the outbox. The store records how the run went. Polling the child here
 /// would tie a phone's request timeout to a model's writing speed.
 fn spawn_detached(args: &[&str]) -> Response {
     let mut argv = vec!["mail".to_string()];
     argv.extend(args.iter().map(|s| s.to_string()));
-    spawn_detached_note(&argv, "drafting — review the draft on its thread")
+    spawn_detached_note(
+        &argv,
+        "drafting — review the draft on its thread or in the outbox",
+    )
 }
 
 /// What every drafting caller said before the note became an argument.

@@ -658,10 +658,12 @@ label argument would put `spam` inside a verb that reads as harmless.
 | `needs-info --missing <what>` | parks it until somebody answers | the store |
 | `dismiss` | drops it from the queue without acting | the store |
 
-In the web app's **Mail** tab, choose **Reply** or **Forward** on a
-thread. When the draft is ready, its card appears under the message it
-answers. If you moved on, open the thread again to see it. Check who
-will receive it and open any files on the card. You can **Edit** or
+In the web app's **Mail** tab, **Reply** and **Forward** move you to the
+next thread. You have a few seconds to choose **Undo**. When the draft is
+ready, reopen the thread under **In the outbox** to see its card. A forward
+drafted as a new message appears only in the outbox.
+
+Check who will receive it and open any files on the card. You can **Edit** or
 **Discard** the draft there. Nothing goes out until you press **Send**.
 Send on the card is immediate, even at a desk.
 

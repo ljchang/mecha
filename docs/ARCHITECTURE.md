@@ -6016,18 +6016,25 @@ return a refresh token every time.
 Both readers use `ThreadDrafts.svelte`. They join pending rows from
 `GET /api/outbox` by thread id and account. A draft without an account
 still has to name the thread. The ids come from the arguments of
-`mail_reply` and `mail_forward` alone. A card follows its named message
-when present, otherwise the newest message, before the closing count.
+`mail_reply` and `mail_forward` alone. A forward that falls back to
+`mail_send` has no thread and appears only in the outbox. A card follows
+its named message. Without a message id, a reply follows the newest
+message and a forward follows the message its files come from. If the
+reader cannot locate the target, the card goes after the thread.
 The card's own recipient read and the outbox's release checks decide
 where the mail goes. Nothing in Mail sends through another path.
+
+**Every triage action hides its row and moves to the next thread.**
+Undo cancels the action during the hold. A reply or forward can take
+minutes to draft. When the owner returns to the thread under *In the
+outbox*, the reader shows the waiting draft.
 
 **Starting a drafting run says nothing about whether it staged a draft.**
 `/api/mail/act` answers while the run is still writing. The mail command
 records `draft_session` after staging, even on an already drafted thread.
-When the queue sees that change the open reader reads the outbox again,
-as it does on opening and after a card changes. Moving the open thread
-to the drafted lane at that moment would close the reader just as the
-draft arrived, so the queue defers that move while the owner reads it.
+The reader fetches the outbox list on opening and after a card changes. If the
+owner reopens a thread while a draft is being written, the change in
+`draft_session` triggers another read even when the lane stays the same.
 
 **The compose window's recipient fields hold bare addresses, never
 `Name <addr>`.** The Outlook path splits `to` on commas and sends each piece

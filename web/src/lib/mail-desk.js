@@ -38,7 +38,7 @@ export function laneOf(row) {
     case 'parked':
       return 'parked';
     case 'drafted':
-      return row.readingLane ?? 'drafted';
+      return 'drafted';
     case 'classified':
       // `ignore` is the classifier saying so; an unknown bucket is drift,
       // and lands with the owner for the same reason an unknown state does.
@@ -267,16 +267,14 @@ export class PendingActions {
     this.nextId = 1;
   }
 
-  /** An open thread stays in sight while its reply or forward is drafted.
-   * It is still busy, so another press cannot start the same run twice. */
-  hiddenKeys(includeVisible = false) {
+  /** Keys of every row with an action held or in flight. */
+  hiddenKeys() {
     const keys = new Set();
-    const add = (it) => { if (includeVisible || !it.stay) keys.add(keyOf(it.row)); };
-    for (const e of this.entries) for (const it of e.items) add(it);
-    for (const it of this.queue) add(it);
+    for (const e of this.entries) for (const it of e.items) keys.add(keyOf(it.row));
+    for (const it of this.queue) keys.add(keyOf(it.row));
     // In flight too: a commit is a CLI child that takes seconds, and a row
     // that reappeared meanwhile could be acted on twice.
-    for (const it of this.flight) add(it);
+    for (const it of this.flight) keys.add(keyOf(it.row));
     return keys;
   }
 
