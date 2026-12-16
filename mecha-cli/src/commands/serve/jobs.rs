@@ -728,7 +728,9 @@ pub async fn set_enabled(State(_): St, Json(body): Json<NameBody>) -> Response {
             Err(e) => return refuse(StatusCode::CONFLICT, format!("{e:#}")),
         };
         t.enabled = enabled;
-        match crate::commands::trigger::save_trigger(&store, &t) {
+        // Not a change of reach: an older carrying schedule must still
+        // switch off. A fire withholds `browse` from it either way.
+        match store.save(&t, false) {
             Ok(()) => Json(serde_json::json!({
                 "ok": true,
                 "version": version_of(&store.path_of(name)),

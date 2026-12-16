@@ -723,7 +723,9 @@ fn set_enabled(name: &str, enabled: bool) -> Result<()> {
     let store = open()?;
     let mut t = store.get(name)?;
     t.enabled = enabled;
-    save_trigger(&store, &t)?;
+    // Not a change of reach: a schedule written before the browser came on
+    // must still switch off. A fire withholds `browse` from it either way.
+    store.save(&t, false)?;
     println!("{} {}", if enabled { "enabled" } else { "disabled" }, name);
     Ok(())
 }
