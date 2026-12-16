@@ -818,25 +818,40 @@ what narrow the first step; nothing here removes the second.
   named failure, never a hang; the values of `--memory` and `--cpus` are set
   from M-C13.
 - **The last `update.googleapis.com`.** Answered: it is the on-device model
-  manifest (§12.2 item 8), and no policy or flag in Chromium stops it. Brave
-  stops it by patching the source with a deny list of component ids.
-  Playwright's builds, measured: Playwright 1.66 installs Google's Chrome
-  for Testing 160.0.8195.19 for Linux arm64 (from `cdn.playwright.dev`) and
-  its headless shell of the same version. With the same flags and the policy
-  at both `/etc/chromium` and `/etc/opt/chrome` paths, the full build still
-  asked for `clients2.google.com/time`, `www.google.com`, `content-
-  autofill.googleapis.com` and `redirector.gvt1.com`. The headless shell
-  asked for nothing but the page, on `example.com` and on a Wikipedia
-  article alike, and peaked at 123 MB in the guest for that article against
-  230 to 285 MB for Debian's Chromium. Under the flags of §12.3 (`nobody`,
-  no capabilities, read-only root) its renderer runs in its own user and PID
-  namespaces with `Seccomp: 2` and `NoNewPrivs: 1`, so item 7 holds for it.
-  The headless shell is a build for Linux x86_64 too, so both walls could
-  run it, which removes "the browser build" from BRM2's three differences.
-  Owed before choosing it: that step 1's CDP use and page reading work on
-  it, and how a pinned build is fetched and verified (a hash per
-  architecture). The owner rules between it and the residual stated; the
-  gate does not pass on a reinterpretation.
+  manifest (§12.2 item 8), and no policy or flag in Debian's Chromium stops
+  it. Brave stops it by patching the source with a deny list of component
+  ids. The owner wants the full browser, headless when it can be
+  (2026-12-16: "we want full browser, but can use headless when possible"),
+  so the headless shell, which made no request but the page's, is not the
+  answer on its own. Playwright's full build, measured: Playwright 1.66
+  installs Google's Chrome for Testing 160.0.8195.19 for Linux arm64 (from
+  `cdn.playwright.dev`). It reads policy only from
+  `/etc/opt/chrome_for_testing/policies` (its binary's only policy path; a
+  `URLBlocklist` there blocked the page, so it loads). With step 1's policy
+  there, two requests remained, each traced in Chromium's net log: `content-
+  autofill.googleapis.com`, gone with `--disable-
+  features=AutofillServerCommunication`, and the English spellcheck
+  dictionary from `redirector.gvt1.com`, which `SpellcheckEnabled: false`, a
+  language blocklist, `--disable-spell-checking` and `--accept-lang` all
+  left. It goes when the dictionary (`en-US-10-2.bdic`, 451,982 bytes,
+  fetched at image build and pinned by hash) is copied into the profile's
+  `Dictionaries` folder before launch; the browser's own folder is not read
+  for it. With all three, as `nobody` on a read-only root, two minutes
+  across five sites (Wikipedia in German, a GitHub login form, BBC News, Le
+  Monde, Amazon; 208 requests) made no request the browser started: the
+  Google hosts left (`googletagmanager`, `pagead2.googlesyndication`,
+  `securepubads` and `cm.g.doubleclick`) were started by `www.bbc.com` or by
+  an ad frame with an opaque origin, so they are the page's, and the proxy
+  rules on them as on any host. Headless Chrome for Testing takes one start
+  address (two exit with code 13); a run opens more by CDP, as step 1 does.
+  Still owed: Chromium's sandbox and the memory figure for this build
+  (measured above for Debian's Chromium and for the headless shell), and a
+  headed run, which needs a display the VM has none of (§7's live view is a
+  screencast, so needs none). The same build exists for Linux x86_64, so
+  both walls could run it, removing "the browser build" from BRM2's three
+  differences; that changes step 1's browser, so it is the Linux side's to
+  take up. The owner rules between it and the residual stated; the gate does
+  not pass on a reinterpretation.
 
 **The Macs this does not cover.** `container` needs macOS 26 or later,
 Apple silicon, an administrator's install (its package writes to
