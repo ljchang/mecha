@@ -19,6 +19,7 @@ pub mod hud;
 pub mod image_library;
 pub mod image_view;
 pub mod library;
+pub mod pattern;
 pub mod persona_propose;
 pub mod profile;
 pub mod propose_job;
@@ -121,7 +122,8 @@ pub struct ToolOutput {
 }
 
 /// Failure evidence produced by an in-process tool adapter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ToolFailureKind {
     Transport,
 }

@@ -186,6 +186,12 @@ pub(super) fn records(bytes: &[u8]) -> Result<Vec<Record>> {
             ensure!(!line.is_empty(), "ordinary transcript malformed");
             let v: crate::memory::plan_extraction::UniqueValue = serde_json::from_str(line)?;
             let record: Record = serde_json::from_value(v.0.clone())?;
+            // Execution metadata carries no capture authority. Preserve the
+            // physical line for passage pointers even when a newer writer
+            // adds fields or a disposition. Unique keys are still required.
+            if matches!(record, Record::Call { .. }) {
+                return Ok(record);
+            }
             // Compare with the encoding Session::append writes. Serializing
             // directly to Value widens f32 fields such as the load average.
             let encoded: serde_json::Value =
@@ -901,6 +907,7 @@ pub(super) fn capture(
             // audit of a recall decision.
             Record::Summary { .. }
             | Record::Title { .. }
+            | Record::Call { .. }
             | Record::ChatMemory { .. }
             | Record::GoalContextDecision { .. } => {}
             // A rewrite that lists nothing carries nothing to read.

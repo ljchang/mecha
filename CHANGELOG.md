@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Session files record what happened to each tool call.** You can tell
+  which calls ran, which went to the outbox, which you declined and which
+  the harness blocked. Each entry includes the order calls finished and
+  a fingerprint of the result before shortening, without copying its text.
 - **A calendar tab in the web app.** The week across every mail account's
   calendars, read without a model: a toggle per calendar, an event's time,
   place, people and description on a click, and the same week as a list on
@@ -336,7 +340,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-The owner's rulings of 2026-12-14 on which self-learning mechanisms stay.
+The owner's rulings of 2026-12-14 and 2026-12-15 on learning and appraisal.
 Records these wrote still load.
 
 - **`mecha harness`, all of it**: `ruminate`, `list`, `show`, `accept`,
@@ -414,6 +418,15 @@ Records these wrote still load.
   stored manifest is still read and switches nothing, so its arms hash as
   they did. A trial home's config no longer writes either key. A recorded
   session that holds either section still arms taint when it is resumed.
+- **Appraisal labels, valence totals and appraisal lessons.** `sessions
+  appraise` reports evidence by channel and owner act. A task closed as
+  done still stages a follow-up when its run was cut short, and for
+  nothing else. The TUI, web chat and Slack no longer show a run-end
+  appraisal, and voice no longer adjusts the next reply from it. The
+  `task_closed` hook's `readout` string is now counts only (`1 positive,
+  0 negative`), so a hook that parsed the old label or total needs the
+  same edit. Older records still load. Learning rules and reflections are
+  unchanged.
 
 ### Fixed
 

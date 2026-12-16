@@ -51,9 +51,8 @@ start — it runs with **no charter at all**, with one stderr line, until
 **attribution** and a **reading**. Attribution: a run that released a draft,
 parked a question or triaged a request is appraised *against that line*, with
 no plan and no `serves:`, which is how an ordinary run comes to reference the
-charter at all — and how a draft you sent unchanged can label `pride` — a
-delivery against the line, never a number that merely moved. The reading:
-each sensored line's current value shows beside it on `mecha charter`, the
+charter at all. A draft you sent unchanged counts as a delivery against the line.
+Each sensored line's current value shows beside it on `mecha charter`, the
 TUI's `/charter` and the web settings page (`3d 16h, past the 24h setpoint`,
 `nothing waiting`, or `store unreadable` — an unreadable store is never shown
 as zero), every run records it as it began, and `mecha doctor` judges stuck

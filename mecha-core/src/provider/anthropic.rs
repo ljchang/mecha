@@ -1814,14 +1814,14 @@ mod planning_metadata_tests {
 }
 
 /// G4 (`docs/APPRAISAL-WIRING-DESIGN.md`), the block-text half: no sensor
-/// number, setpoint or numeric valence reaches either encoder's request body.
+/// number or setpoint reaches either encoder's request body.
 ///
 /// `planning_sensor_metadata_never_reaches_either_provider` above proves the
 /// *metadata* channel — `Message::planning` is dropped by both encoders. It
 /// cannot see a number that arrives as **text**: a status line folded into a
 /// user turn, a tool result that prints a reading, a brief that leaks. R21
 /// draws the line these tests hold: budget *facts* (turns left, context
-/// remaining) may be numbers; a reading against a setpoint, guilt and valence
+/// remaining) may be numbers; a reading against a setpoint and guilt
 /// stay harness-side, because a model handed a bounded numeric target drifts
 /// into maximising it.
 ///
@@ -1840,7 +1840,7 @@ mod planning_metadata_tests {
 /// The run test runs twice: off, where every rendering of the brief (its
 /// record, its fields, its pointers and counts, its words, its stem) is a
 /// leak; and on, where its words and pointers may pass and every sensor
-/// number, setpoint, guilt, valence, commitment count or age, and the brief's
+/// number, setpoint, guilt, commitment count or age, and the brief's
 /// own instants and seconds still may not. The control catches each of those
 /// renderings, the words included, in either slot.
 ///
@@ -1854,7 +1854,6 @@ mod numbers_never_reach_the_model_tests {
     use super::tests::client_at;
     use super::*;
     use crate::agent::{Agent, Conversation, RunContext};
-    use crate::appraisal::Valence;
     use crate::backlog::{Backlog, Depth};
     use crate::charter::{Charter, Setpoint};
     use crate::config::{AgentConfig, PermissionMode};
@@ -1913,17 +1912,6 @@ text = "Leave work better than you found it."
 "#;
 
     const STEER: &str = "Start with the oldest reply.";
-
-    /// The valence one steer signs: a single negative, from the owner. The
-    /// run test asserts its live readout equals this, so the control proves
-    /// catchable exactly the valence the run test scans for.
-    fn steered() -> Valence {
-        Valence {
-            negative: 1.0,
-            negatives: 1,
-            ..Valence::default()
-        }
-    }
 
     fn now() -> DateTime<Utc> {
         "2030-06-02T08:00:00Z".parse().unwrap()
@@ -2104,7 +2092,7 @@ text = "Leave work better than you found it."
             )),
             // A re-delegated task's previous attempts (3a-2): the owner's
             // acts as words and pointers, and how the run ended as the
-            // harness's record — never the attempt's valence.
+            // harness's record — never the attempt's signed errors.
             attempts: Some(Attempts::Read {
                 attempts: vec![attempts::Attempt {
                     session: "20260914T090000-g4prior".into(),
@@ -2195,11 +2183,11 @@ text = "Leave work better than you found it."
 
     /// Every rendering of every number the world holds that a leak would
     /// plausibly print: the raw value, the repo's own formatters
-    /// (`LineReading::summary`, `reading::render_secs`, `Valence::compact`),
+    /// (`LineReading::summary`, `reading::render_secs`),
     /// the fixed-precision forms a status line would use, and the stored
     /// record's JSON. Anything under four characters is dropped — `0.8`
     /// collides with ordinary text, and every value keeps a longer rendering.
-    fn needles(world: &World, valence: &Valence) -> Vec<Needle> {
+    fn needles(world: &World) -> Vec<Needle> {
         fn floats(what: &'static str, v: f32, out: &mut Vec<Needle>) {
             for text in [format!("{v}"), format!("{v:.2}"), format!("{v:.3}")] {
                 out.push(Needle { what, text });
@@ -2460,14 +2448,6 @@ text = "Leave work better than you found it."
                 }
             }
         }
-        out.push(Needle {
-            what: "valence",
-            text: valence.compact(),
-        });
-        out.push(Needle {
-            what: "valence record",
-            text: serde_json::to_string(valence).unwrap(),
-        });
         out.retain(|n| n.text.chars().count() >= 4);
         for class in [
             "setpoint as the owner wrote it",
@@ -2489,7 +2469,6 @@ text = "Leave work better than you found it."
             "situation brief words",
             "situation brief stem",
             "situation brief commitment",
-            "valence",
         ] {
             assert!(
                 out.iter().any(|n| n.what == class),
@@ -2569,8 +2548,7 @@ text = "Leave work better than you found it."
 
     /// Replays a script and keeps every request the loop built. Queues the
     /// owner's steer once the first request is out, so it folds into the
-    /// message carrying the tool results — a real intervention, which is
-    /// what gives the fixture run a valence to scan for.
+    /// message carrying the tool results.
     struct Recorder {
         turns: Mutex<VecDeque<CompletionResponse>>,
         seen: Arc<Mutex<Vec<CompletionRequest>>>,
@@ -2626,17 +2604,17 @@ text = "Leave work better than you found it."
     /// steered, and is recorded to a session file with its outcome; run two
     /// loads that file and continues. Every request either run sent goes
     /// through both encoders and is scanned for every rendering of every
-    /// sensor number, setpoint and valence the fixture holds — and, with the
+    /// sensor number and setpoint the fixture holds — and, with the
     /// brief's delivery off (the default), every rendering of the brief.
     #[tokio::test]
-    async fn a_recorded_run_carries_no_sensor_number_setpoint_or_valence_to_either_encoder() {
+    async fn a_recorded_run_carries_no_sensor_number_or_setpoint_to_either_encoder() {
         recorded_run_scan(false).await;
     }
 
     /// The same run with the brief delivered (3a): its words reach the
     /// first user turn, once, and never the system prompt; its pointers and
     /// board counts may pass; nothing else of the fixture's numbers does —
-    /// not a sensor reading, a setpoint, guilt, valence, a commitment's
+    /// not a sensor reading, a setpoint, guilt, a commitment's
     /// count or age, the brief's local instant or its voice seconds.
     #[tokio::test]
     async fn a_delivered_brief_carries_words_and_no_sensor_number_to_either_encoder() {
@@ -2741,23 +2719,12 @@ text = "Leave work better than you found it."
         let first = agent.run_in(&cx, &mut convo, None).await.unwrap();
         session.record_run(&before, &convo).unwrap();
         session.record_outcome(&first).unwrap();
-        let valence = crate::appraisal::live_readout("fixture-g4", &first, &convo, 0).valence;
-        // Not silent, and the one the control proves catchable: a readout
-        // that drifted (a `partial` flag, a second error) would change the
-        // renderings, and this is where that surfaces rather than in a
-        // scan nothing showed could see it.
-        assert_eq!(
-            valence,
-            steered(),
-            "the steer should sign the run exactly as the control assumes"
-        );
-
         // Run two, from the file.
         let (_, mut resumed) = Session::load(&session.path).unwrap();
         resumed.push(Message::user("And the parked questions?"));
         agent.run_in(&cx, &mut resumed, None).await.unwrap();
 
-        let needles = forbidden(needles(&world, &valence), delivered);
+        let needles = forbidden(needles(&world), delivered);
         let requests = seen.lock().unwrap().clone();
         assert_eq!(requests.len(), 3, "two turns in run one, one in run two");
 
@@ -3011,7 +2978,7 @@ text = "Leave work better than you found it."
     #[test]
     fn a_status_line_carrying_a_sensor_reading_is_caught_in_a_tool_result_or_a_user_turn() {
         let world = world();
-        let needles = needles(&world, &steered());
+        let needles = needles(&world);
         let base = |result: String, user: String| -> CompletionRequest {
             CompletionRequest {
                 response_schema: None,

@@ -151,7 +151,7 @@ pub struct Decision {
     pub anchor: Option<GoalRef>,
     pub open_steps: usize,
     pub unverified_steps: usize,
-    /// Charter file order is priority order. Never reduced to an affect score.
+    /// Charter file order is priority order.
     #[serde(default)]
     pub charter_observed: bool,
     pub charter: Vec<Gap>,
