@@ -460,7 +460,9 @@
       <span class="grow"></span>
       <span class="muted mono">staged {ago(detail.created_at)}{detail.edited ? ` · ${editedLabel(detail.edited, detail.edited_by)}` : ''}</span>
     </div>
-    {#if title}<h1>{title}</h1>{/if}
+    <!-- The page's heading only where the card is the page. In a chat
+         or on a mail thread it sits under one. -->
+    {#if title}<svelte:element this={desk ? 'h1' : 'h2'} class="title">{title}</svelte:element>{/if}
 
     <!-- The bar carries an action's error; where there is no bar, here. -->
     {#if error && (stale || detail.delivery_uncertain || mode === 'event' || mode === 'prose')}<div class="warnline">{@render hazardGlyph()}<span>{error}</span></div>{/if}
@@ -889,7 +891,7 @@
   .dtop { display: flex; align-items: center; gap: 10px; }
   .backbtn { background: none; border: none; color: var(--text-muted); min-width: 40px; min-height: 40px; margin: -8px 0 -8px -12px; display: flex; align-items: center; justify-content: center; }
   .kpill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 10px 3px 8px; border-radius: 999px; background: #1d1f2c; }
-  h1 { margin: 0; font-size: 21px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+  .title { margin: 0; font-size: 21px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; overflow-wrap: anywhere; }
   .card { background: var(--bg); border: 1px solid #2a2a38; border-radius: var(--radius); }
   .kicker { font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); margin-bottom: 6px; }
   .taint { display: flex; gap: 8px; align-items: baseline; font-size: 12px; line-height: 1.45; color: var(--text-muted); }
