@@ -501,11 +501,13 @@ to the larger appraisal design.
 
 The step from Tested to Provisional puts a concept in front of live
 runs. `CLAUDE.md`'s rule is that a lane must not promote itself, with
-one exception by the owner's written ruling. Two things from the owner
-on 2026-12-15 settle it: "yes" to "may a tested concept reach live runs
-without you", and the knowledge graph's ruling that the design needs no
-confirmation from the owner because a step that waits for a verdict
-never happens. So **admission is computed, with no owner gate**:
+one exception by the owner's written ruling. The owner's answer
+on 2026-12-15 settles it: "yes" to "may a tested concept reach live runs
+without you" (ruling 1, §14). The knowledge graph's ruling of the same
+day, that its design needs no confirmation from the owner because a
+step that waits for a verdict never happens, points the same way; it is
+about that design and its text is not in this repository (§18), so
+nothing here rests on it. So **admission is computed, with no owner gate**:
 
 - **Shadow first, as a measurement and not a permission.** A tested
   concept is looked up and logged, never shown, until its shadow matches
@@ -640,8 +642,12 @@ because the alternative is a delivery that removes the retry it exists
 for, and it is to be looked at again when step 8 turns this paragraph
 into code.
 
-What arms an axis is a tool's declared `Capabilities` and whether its
-result is marked as from outside, never the bytes delivered. So step 8
+For a dispatched tool, what arms an axis is its declared `Capabilities`
+and whether its result is marked as from outside, never the bytes
+delivered. (A harness fold is different: `fold_situation_brief`'s fold
+site arms `private` itself, so a fold is taint-neutral only where its
+site chooses not to arm.) A recall after a failed call is a dispatched
+tool. So step 8
 cannot deliver this form through `concept_recall`, whose declaration
 would arm both: it needs a tool of its own, registered with the
 narrower declaration, and a test that a delivery through it leaves the

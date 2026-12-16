@@ -18,7 +18,7 @@ no content, names no session, and writes nothing to the home.
 
 | It | Rule |
 |---|---|
-| Reads | Session files in `Session::default_dir()`, through `Session::list_counting`; the tool surfaces a session cites (`surface::SurfaceStore::load`); for eligibility (checks 7 and 11) and grouping, the question store, the run markers and the trigger ledger; for outcome joins, the outbox, the expectation verdicts and the closure ledger |
+| Reads | Session files in `Session::default_dir()`, through `Session::list_counting`, and the marks ledger it applies; the tool surfaces a session cites (`surface::SurfaceStore::load`); for eligibility (checks 7 and 11) and grouping, the question store, the run markers and the trigger ledger; for outcome joins, the outbox, the expectation verdicts and the closure ledger |
 | Never reads | Persona chats (`persona::Store::sessions_dir`, a different directory), any home but the one it is run in (run inside an experiment's trial home it counts that home's sessions, §2, and no other's), the memory store, the knowledge graph, mail, anything over a network |
 | Asks | No model and no server |
 | Writes | A report to standard output, and the same as JSON on request. Nothing under the mecha home, no ledger, no cache |
@@ -63,11 +63,11 @@ funnel's rows are disjoint and sum to the admitted population.
 | 4 | `no_outcome` | At least one `Record::Outcome` | A run the provider failed, or a killed process, leaves none (`Session::record_outcome`) |
 | 5 | `several_runs` | Exactly one `Record::Outcome`, **and** exactly one user message that opens a run: the first message is a user message holding no `Block::ToolResult`, and no later user message without one carries words of the owner's (`agent::owner_text` is non-empty). A steer folds into the message carrying tool results, so it is no second opening; neither is the harness's own user-voice text after a turn that made no calls, which `agent::append_user_text` pushes as a message of its own. Harness text that `owner_text` cannot tell from the owner's still excludes the session: the error is toward leaving a session out | Messages in file order |
 | 6 | `rewritten` | No `Record::Rewrite` and no `Record::GoalContextClear` | Either means the messages on file are not the conversation the run had: a rewrite replaced history (compaction, a rollback), a clear dropped it. Version 1 rebuilds neither. Counted, so the cost of leaving these out is known |
-| 7 | `parked` | The outcome's `stop_cause` is not `StopCause::Parked`, and no `questions::Question` naming this session `is_open()` | Outcome; question store, read strictly. `QuestionStore::items` skips an entry it cannot read, and a skipped question may be the one naming this session, so the census reads the store itself and a question that cannot be read **stops the census**, as a marker does. A question, marker or draft file that went away between the listing and the open is gone, not unreadable: it names nothing any more |
+| 7 | `parked` | The outcome's `stop_cause` is not `StopCause::Parked`, and no `questions::Question` naming this session `is_open()` | Outcome; question store, read strictly. `QuestionStore::items` skips an entry it cannot read, and a skipped question may be the one naming this session, so the rule is `QuestionStore::items_counting`'s: any entry skipped, a failing directory entry included, **stops the census**, as a marker does. The census walks the directory itself, to the same rule, only because it opens no store through a door that may create it. A question, marker or draft file that went away between the listing and the open is gone, not unreadable: it names nothing any more |
 | 8 | `owed` | No tool result still beginning `imagegen::BEING_MADE` without a `Record::LateResult` for it, and no `Record::PendingNote` after the outcome (`Transcript::pending_notes`) | Records |
 | 9 | `uncovered` | A `Record::Taint` checkpoint covers the last message: `TaintTimeline::covering(last)` is `Some` | Unknown provenance is never clean, and a session with unknown provenance cannot be placed in §7.5 |
 | 10 | `untimed` | The outcome's `RunStats::ended_at` is recorded. Outcomes written before the field have none, and without it the quiet period of check 12 cannot be asked. Its own row because "an old row has no end time" and "a run is in flight" are opposite findings | Outcome |
-| 11 | `live` | No live run marker names the session, asked through the readers that cannot hide a store they could not read: `RunMarkers::live_names` with `peek_checked` for task runs and `LiveNames::unreadable` of zero; `trigger`'s `live_writer_checked`. Not `RunMarkers::live_writer_of`, which answers "no writer" for a marker directory it failed to read | Asked before the read and again after. Two different outcomes: a readable store that names this session excludes the session; a marker or marker directory that cannot be read **stops the census**, because any session might be the one it names |
+| 11 | `live` | No live run marker names the session, asked through the readers that cannot hide a store they could not read: `RunMarkers::live_names` with `peek_checked` for task runs and `LiveNames::unreadable` of zero, and stricter than it in one way: `live_names` drops a directory entry that fails to enumerate, and the census's own walk stops on one; `trigger`'s `live_writer_checked`. Not `RunMarkers::live_writer_of`, which answers "no writer" for a marker directory it failed to read | Asked before the read and again after. Two different outcomes: a readable store that names this session excludes the session; a marker or marker directory that cannot be read **stops the census**, because any session might be the one it names |
 | 12 | `quiet_period` | The outcome's `RunStats::ended_at` is at least 24 hours before the census started | Interactive surfaces write no marker, which is why the quiet period exists. Apart from `live`: "finished three hours ago" asks for waiting, "a run is in flight" does not |
 | 13 | `grew_while_read` | The file's length is the same after the row is computed as before it was read | A concurrency fault, not a fact about the run |
 
@@ -159,8 +159,13 @@ more than 5 sessions.
   it: a limit `tool::episodes` has too. A call to one of the harness's
   memory tools (`tool::episodes::MEMORY_TOOLS`) is left out the same way,
   though not handed on as refused: it is the harness's memory and never
-  an episode's subject, the miner's extractor drops those names, and the
-  census has to agree with it on what a call is. The live
+  an episode's subject. `tool::episodes::calls` drops those names;
+  `tool::pattern::calls` and `tool::concepts::calls` do not, and are
+  kept from them today only because every memory tool is an unprefixed
+  built-in that §7.2's server-named filter never passes. The miner
+  (design step 6) owes the same filter in its own pairing before that
+  narrowing is lifted, so that it and the census agree on what a call
+  is. The live
   refusal trace (`tool::episodes::refused_by_harness`) does not exist for
   a past run, so the census rebuilds what it can of it from the notices
   above.
