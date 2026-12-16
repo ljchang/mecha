@@ -40,6 +40,9 @@ pub struct Row {
     /// exactly what the modal shows. Never fed to a run from here.
     summary: String,
     state: String,
+    /// A detached run can stage another reply on an already drafted
+    /// thread. Its session changes even when the state stays the same.
+    draft_session: Option<String>,
     needs_me: bool,
     bucket: Option<String>,
     deadline: Option<String>,
@@ -70,6 +73,11 @@ fn row(r: &Record) -> Row {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| r.subject.clone()),
         state: r.state.clone(),
+        draft_session: r
+            .rest
+            .get(mecha_core::mail_triage::DRAFT_SESSION)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string),
         needs_me: r.state == CLASSIFIED && v.is_some_and(|v| v.bucket == Bucket::Respond)
             || r.state == FAILED,
         bucket: v.map(|v| v.bucket.as_str().to_string()),
@@ -635,8 +643,8 @@ pub struct ActBody {
 /// that reached the argv as a verb would make this route `mecha <anything>`
 /// with extra steps; unknown verbs are refused by name. The drafting verbs
 /// (`reply`, `forward`, `schedule`) are whole agent runs, so they spawn
-/// detached exactly as the TUI spawns them — the draft lands in the outbox,
-/// which is the one approval surface, and the response says so rather than
+/// detached exactly as the TUI spawns them. The draft lands in the outbox,
+/// the one approval path, and the response reports the start rather than
 /// waiting minutes on an HTTP request.
 pub async fn act(State(state): St, Json(body): Json<ActBody>) -> Response {
     let thread = body.thread.as_str();
@@ -728,13 +736,13 @@ pub(super) async fn verb_now_named(state: &super::WebState, argv: &[&str]) -> Re
 }
 
 /// A drafting verb: spawn and answer. The child is an agent run that stages
-/// into the outbox; the store is the record of how it went, and the outbox
-/// page is where the result appears — polling a child from an HTTP handler
+/// into the outbox; the store is the record of how it went, and the thread
+/// shows the result — polling a child from an HTTP handler
 /// would tie a phone's request timeout to a model's writing speed.
 fn spawn_detached(args: &[&str]) -> Response {
     let mut argv = vec!["mail".to_string()];
     argv.extend(args.iter().map(|s| s.to_string()));
-    spawn_detached_named(&argv)
+    spawn_detached_note(&argv, "drafting — review the draft on its thread")
 }
 
 /// What every drafting caller said before the note became an argument.

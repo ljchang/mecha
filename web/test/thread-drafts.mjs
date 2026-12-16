@@ -1,0 +1,159 @@
+// The two Mail readers share the list, its join and the card itself.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { compileModule } from 'svelte/compiler';
+import { ROUTES } from '../src/demo/index.js';
+import { keyOf } from '../src/lib/mail-desk.js';
+import { parseThread } from '../src/lib/mail-thread.js';
+import { placeDrafts, threadDrafts } from '../src/lib/thread-drafts.js';
+import { draftCard } from '../src/lib/draft-card.js';
+import { liveThread } from '../src/lib/outbox-view.js';
+
+let passed = 0;
+async function check(name, test) {
+  await test();
+  console.log('  ok    ' + name);
+  passed++;
+}
+
+const thread = { thread_id: 't', account: 'work' };
+const reply = {
+  ...thread, id: 'd', status: 'pending', tool: 'mail__mail_reply',
+  created_at: '2026-12-01T08:00:00Z', message_id: null,
+};
+const detail = ({ thread_id, message_id, account, ...row }) => ({
+  ...row, args: { thread_id, message_id, account },
+});
+const messages = [{ id: 'm1' }, { id: 'm2' }];
+
+await check('only pending drafts for this thread and account', () => {
+  const pending = [
+    reply,
+    { ...reply, id: 'implicit', account: null },
+    { ...reply, account: 'home' },
+    { ...reply, thread_id: 'other' },
+    { ...reply, account: null, thread_id: 'other' },
+    { ...reply, status: 'sent' },
+    { ...reply, status: 'rejected' },
+    { ...reply, tool: 'mail_send' },
+    { ...reply, kind: 'publish' },
+  ];
+  assert.deepEqual(threadDrafts({ pending }, thread).rows.map((r) => r.id), ['d', 'implicit']);
+});
+
+await check('pinned replies and forwards follow their message in staging order', () => {
+  const early = { ...reply, message_id: 'm1' };
+  const later = { ...early, id: 'f', tool: 'mail__mail_forward', created_at: '2026-12-01T09:00:00Z' };
+  const { rows } = threadDrafts({ pending: [later, early] }, thread);
+  const placed = placeDrafts(rows.map(detail), thread, messages);
+  assert.deepEqual(placed.get(0), [detail(early), detail(later)]);
+  assert.equal(placed.size, 1);
+});
+
+await check('missing and unpinned targets follow the newest message before the count', () => {
+  const parsed = parseThread([
+    'account: work', '', '--- first', 'Message id (for mail_reply): m1', '', 'hello',
+    '--- second', 'Message id (for mail_reply): ', '', 'again', '--- end of thread · 2 messages',
+  ].join('\n'));
+  const drafts = [detail(reply), detail({ ...reply, id: 'missing', message_id: 'gone' })];
+  assert.deepEqual(placeDrafts(drafts, thread, parsed.messages).get(1), drafts);
+  assert.deepEqual(placeDrafts(drafts, thread, []).get(-1), drafts);
+});
+
+await check('a settled or retargeted detail cannot mount on the old thread', () => {
+  for (const change of [{ status: 'sent' }, { account: 'home' }, { thread_id: 'new' }]) {
+    assert.equal(placeDrafts([detail({ ...reply, ...change })], thread, messages).size, 0);
+  }
+});
+
+await check('an unreadable list is different from an empty one', () => {
+  for (const list of [null, {}, { pending: 'error' }]) {
+    const result = threadDrafts(list, thread);
+    assert.ok(result.error);
+    assert.equal(result.rows, undefined);
+  }
+  assert.deepEqual(threadDrafts({ pending: [] }, thread), { rows: [] });
+});
+
+await check('both Mail pages mount the same keyed review', () => {
+  const source = (file) => readFileSync(new URL('../src/lib/' + file, import.meta.url), 'utf8');
+  for (const page of ['Mail.svelte', 'MailDesk.svelte']) {
+    assert.match(source(page), /{#key keyOf\(cur\)}\s*<ThreadDrafts/);
+    assert.doesNotMatch(source(page), /<DraftCard|<ReplyRecipients/);
+  }
+  const reader = source('ThreadDrafts.svelte');
+  assert.match(reader, /as detail \(detail.id\)}/);
+  assert.match(reader, /<DraftCard {detail} {live} onchange=/);
+  assert.doesNotMatch(reader, /setInterval|setTimeout/);
+});
+
+// The POST only starts a run. Drive the real queue across two later
+// store reads, the second with no state change to give the draft away.
+await check('a detached reply stays open through Undo and successive drafts', async () => {
+  const filename = 'mail-queue.svelte.js';
+  const file = new URL('../src/lib/' + filename, import.meta.url);
+  const code = compileModule(readFileSync(file, 'utf8'), { filename, generate: 'client' }).js.code
+    .replace(/from (["'])([^"']+)\1/g, (_, quote, id) =>
+      `from '${id.startsWith('.') ? new URL(id, file) : import.meta.resolve(id)}'`);
+  const { MailQueue } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+  let current = keyOf(thread);
+  const q = new MailQueue({ say: () => {}, keepKey: () => current });
+  let record = { ...thread, state: 'classified', bucket: 'respond' };
+  const ask = () => q.hold([{ verb: 'reply', row: q.rows[0] }], 'Reply');
+  const original = globalThis.fetch;
+  let starts = 0;
+  globalThis.fetch = async (url) => {
+    if (url === '/api/mail') return Response.json([record]);
+    assert.equal(url, '/api/mail/act');
+    starts++;
+    return Response.json({ detached: true });
+  };
+  try {
+    await q.load();
+    assert.ok(ask() && q.undo());
+    for (const session of ['one', 'two']) {
+      assert.ok(ask());
+      assert.ok(!q.hidden.has(current));
+      assert.ok(!ask(), 'a second press during the hold must not start another run');
+      q.pending.flush();
+      await new Promise(setImmediate);
+      await q.load();
+      assert.notEqual(q.draftSession(thread), session);
+      record = { ...record, state: 'drafted', draft_session: session };
+      await q.load();
+      assert.equal(q.draftSession(thread), session);
+      assert.equal(q.draftSession({ ...thread, account: 'home' }), undefined);
+      assert.equal(q.laneRows('respond').length, 1);
+    }
+    assert.equal(starts, 2);
+    current = null;
+    await q.load();
+    assert.equal(q.laneRows('drafted').length, 1);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+function demo(path) {
+  const url = new URL(path, 'https://example.com');
+  for (const [method, pattern, handler] of ROUTES) {
+    const match = pattern.exec(url.pathname);
+    if (match && method === 'GET') return handler(url, match.slice(1));
+  }
+  assert.fail(path);
+}
+
+const open = demo('/api/mail').find((row) => row.thread_id === 'thr-8812');
+const text = await demo('/api/mail/read?thread=thr-8812&account=work').text();
+await check('the demo thread carries ob-4417 under the newest sender', () => {
+  const list = threadDrafts(demo('/api/outbox'), open);
+  assert.deepEqual(list.rows.map((r) => r.id), ['ob-4417']);
+  const drafts = list.rows.map((r) => demo('/api/outbox/' + r.id));
+  const parsed = parseThread(text);
+  assert.deepEqual(placeDrafts(drafts, open, parsed.messages).get(2), drafts);
+  assert.equal(parsed.messages[2].id, demo('/api/outbox/ob-4417/recipients').answers.id);
+  assert.ok(liveThread(text, open.account).verified);
+  assert.ok(draftCard(drafts[0]).readThread.verified);
+});
+
+console.log(`\n${passed} passed, 0 failed`);

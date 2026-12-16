@@ -57,6 +57,10 @@ pub struct Row {
     edited_by: Option<&'static str>,
     /// Which mailbox or calendar account the draft acts as, when it names one.
     account: Option<String>,
+    /// Only a reply or forward belongs on a mail thread. These are the
+    /// draft's own ids, never a guess from the subject or a source read.
+    thread_id: Option<String>,
+    message_id: Option<String>,
     /// An event's start, verbatim (RFC 3339 or a date) — the list shows when
     /// an event is without opening it. `None` for everything that is not one.
     start_time: Option<String>,
@@ -157,11 +161,10 @@ fn row(item: &OutboxItem) -> Row {
         Some(a) if headline.is_empty() => a.subject.clone(),
         _ => headline,
     };
-    let is_calendar = item
-        .tool
-        .rsplit("__")
-        .next()
-        .is_some_and(|t| t.starts_with("calendar_"));
+    let suffix = item.tool.rsplit("__").next().unwrap_or(&item.tool);
+    let is_calendar = suffix.starts_with("calendar_");
+    let on_thread =
+        item.kind == OutboxKind::Message && (held_reply(item) || suffix == "mail_forward");
     Row {
         id: item.id.clone(),
         tool: item.tool.clone(),
@@ -175,6 +178,12 @@ fn row(item: &OutboxItem) -> Row {
         edited: item.edited(),
         edited_by: item.edited_by().map(|a| a.as_str()),
         account: item.args["account"].as_str().map(str::to_string),
+        thread_id: on_thread
+            .then(|| item.args["thread_id"].as_str().map(str::to_string))
+            .flatten(),
+        message_id: on_thread
+            .then(|| item.args["message_id"].as_str().map(str::to_string))
+            .flatten(),
         // Calendar calls only: another tool's `start_time` is not an event's.
         start_time: is_calendar
             .then(|| item.args["start_time"].as_str().map(str::to_string))
@@ -2695,6 +2704,47 @@ mod tests {
             "the file id is noise on a card"
         );
         assert!(row.snippet.contains("Office hours"));
+    }
+
+    #[test]
+    fn only_replies_and_forwards_carry_thread_and_message_ids_on_the_list() {
+        let mut draft = item("a", "pending", "2026-08-24T10:00:00Z");
+        let r = row(&draft);
+        assert_eq!(r.status, "pending");
+        assert_eq!(r.account.as_deref(), Some("a"));
+        assert_eq!(r.thread_id.as_deref(), Some("t"));
+        assert_eq!(r.message_id, None);
+
+        draft.args["message_id"] = json!("m");
+        for tool in ["mail__mail_reply", "mail_forward", "mail__mail_forward"] {
+            draft.tool = tool.into();
+            let r = row(&draft);
+            assert_eq!(r.thread_id.as_deref(), Some("t"));
+            assert_eq!(r.message_id.as_deref(), Some("m"));
+        }
+        // The very same arguments on another tool give it no place in Mail.
+        for tool in [
+            "mail__mail_send",
+            "mail__calendar_create_event",
+            "other_reply",
+        ] {
+            draft.tool = tool.into();
+            let r = row(&draft);
+            assert_eq!((r.thread_id, r.message_id), (None, None));
+        }
+        draft.kind = OutboxKind::Publish;
+        draft.tool = "mail__mail_reply".into();
+        let r = row(&draft);
+        assert_eq!((r.thread_id, r.message_id), (None, None));
+
+        let mut bad = item("b", "pending", "2026-08-24T10:00:00Z");
+        bad.args["message_id"] = json!({"id": "m"});
+        assert_eq!(row(&bad).message_id, None);
+        bad.args = json!({"thread_id": 7, "message_id": {"id": "m"}});
+        let (listed, resolved) = rows(vec![bad]);
+        assert_eq!((listed.len(), resolved), (1, 0));
+        let r = &listed[0];
+        assert!(r.thread_id.is_none() && r.message_id.is_none());
     }
 
     #[test]

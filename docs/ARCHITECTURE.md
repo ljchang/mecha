@@ -6012,6 +6012,23 @@ description kept in parentheses. Google's loopback PKCE flow sends
 `access_type=offline&prompt=consent` because Google needs both to reliably
 return a refresh token every time.
 
+**The Mail tab shows waiting replies and forwards on their thread.**
+Both readers use `ThreadDrafts.svelte`. They join pending rows from
+`GET /api/outbox` by thread id and account. A draft without an account
+still has to name the thread. The ids come from the arguments of
+`mail_reply` and `mail_forward` alone. A card follows its named message
+when present, otherwise the newest message, before the closing count.
+The card's own recipient read and the outbox's release checks decide
+where the mail goes. Nothing in Mail sends through another path.
+
+**Starting a drafting run says nothing about whether it staged a draft.**
+`/api/mail/act` answers while the run is still writing. The mail command
+records `draft_session` after staging, even on an already drafted thread.
+When the queue sees that change the open reader reads the outbox again,
+as it does on opening and after a card changes. Moving the open thread
+to the drafted lane at that moment would close the reader just as the
+draft arrived, so the queue defers that move while the owner reads it.
+
 **The compose window's recipient fields hold bare addresses, never
 `Name <addr>`.** The Outlook path splits `to` on commas and sends each piece
 verbatim as an address (`graph_mail::recipients`), so a display name like
@@ -9200,10 +9217,11 @@ nothing. Editor shell-outs from the TUI go through `self_cli_interactive`,
 which inherits the real terminal — `.output()` hands `$EDITOR` a pipe for a
 screen and a closed stdin for a keyboard, which was a real bug.
 
-**Every web draft review uses `DraftCard.svelte`.** The outbox pane and
-the chat that staged the draft mount it by draft id, with the whole
-`GET /api/outbox/{id}` detail. A page adds controls through props and
-callbacks, such as Later in chat or the outbox's keys and hold with Undo.
+**Every web draft review uses `DraftCard.svelte`.** The outbox pane,
+the chat that staged the draft and its thread in Mail mount it by draft
+id, with the whole `GET /api/outbox/{id}` detail. A page adds controls
+through props and callbacks, such as Later in chat or the outbox's keys
+and hold with Undo.
 A reply went to its own writer after approval in chat, where the old card
 omitted the newer sender the outbox would have shown.
 
@@ -9219,7 +9237,7 @@ mecha-mail ends every thread read with `--- end of thread · N messages`, the
 one line no body can reach, and a read that is clipped, or whose count does
 not match (a header forged inside a body adds a split), names nobody.
 
-**One press, then a held send: a web send waits `HOLD_MS` and `z` takes it
+**A send in the outbox pane waits `HOLD_MS` and `z` takes it
 back.** Since 2026-12-01 ↵ (and the Send button, which is the same path —
 `approve`) holds the send for five seconds, the draft leaves the list, and
 `commitHeld` makes it; *Undo* / `z` cancels and reopens the draft. A send
@@ -9231,6 +9249,9 @@ is the safe side. The keys are the shared keymap's
 (`web/src/lib/keymap.js`): `a` and ⌫ open *reject*, never send. Before this,
 `a` sent at once on the Outbox while `a` archived on the mail desk — one
 letter that was harmless in one tab and sent an email in the next.
+Chat and the Mail thread use the card's immediate Send. The mail desk's
+hold commits triage verbs through `/api/mail/act` and flushes on
+`pagehide`. It cannot take the card's captured outbox request.
 
 **`review now` reaches the web page and the call too, and the call is where
 it gets interesting.** `mecha serve` was the one surface with no release

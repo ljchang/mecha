@@ -8,6 +8,7 @@
   import { LANES, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups } from './mail-desk.js';
   import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN } from './mail-queue.svelte.js';
   import MailFiles from './MailFiles.svelte';
+  import ThreadDrafts from './ThreadDrafts.svelte';
   import MailStatement from './MailStatement.svelte';
   import MailBody from './MailBody.svelte';
   import RecipientInput from './RecipientInput.svelte';
@@ -25,11 +26,12 @@
   //   right swipe and says so, rather than guessing.
   // - The thread view leads with one big Accept, and acting on a thread opens
   //   the next one in place: triage is a run of threads, not a trip back to
-  //   the list after each.
-  // - Every action is held for a few seconds behind an Undo button, then
+  //   the list after each. Asking for a reply or forward keeps the thread
+  //   open so the card can appear under the message it answers.
+  // - Every triage action is held for a few seconds behind an Undo button, then
   //   commits. Replies, forwards and invites stage into the outbox, and a
-  //   schedule with no invitees makes a private hold directly; nothing
-  //   sends from here. Spam is the one verb that confirms first — it trains
+  //   schedule with no invitees makes a private hold directly. Only Send
+  //   on a draft releases it. Spam is the one verb that confirms first — it trains
   //   the provider's filter, the only effect outside the owner's mailbox.
 
   const INBOX = { id: 'inbox', label: 'Inbox' };
@@ -477,28 +479,34 @@
       {/if}
       {#if !curRead || curRead.status === 'loading'}
         <div class="empty">reading the thread…</div>
-      {:else if curRead.status === 'error'}
-        <div class="warnline">{@render hazardGlyph()}<span>Could not read this thread: {curRead.text}</span></div>
-      {:else if parsed}
-        {#each parsed.messages as msg, mi}
-          <div class="msg">
-            <div class="msg-meta">{msg.meta}</div>
-            {#if msg.subject && msg.subject !== cur.subject}<div class="msg-subject">{msg.subject}</div>{/if}
-            <!-- Third-party text: the gutter marks every line, the outbox
-                 source-read rule — a heading scrolls off, a per-line marker
-                 cannot. Formatted, with live links, at the owner's request
-                 (2026-09-23): this used to be plain text because a rendered
-                 link in a stranger's mail is a tap onto a stranger's URL.
-                 What answers that now is MailBody's rules — http, https and
-                 mailto only, redirectors unwrapped so the link shows and goes
-                 where it really leads, no image ever fetched. -->
-            <div class="quoted"><span class="gutter"></span><div class="mailbody"><MailBody text={msg.body} /></div></div>
-            <MailFiles account={cur.account} thread={cur.thread_id} id={msg.id} first={mi === 0} />
-            {#if invoicesOn && msg.id}<MailStatement account={cur.account} thread={cur.thread_id} id={msg.id} date={cur.date} />{/if}
-          </div>
-        {/each}
       {:else}
-        <div class="quoted"><span class="gutter"></span><div class="qtext">{curRead.text}</div></div>
+        {#key keyOf(cur)}
+          <ThreadDrafts thread={cur} messages={parsed?.messages ?? []} read={curRead} live={q.draftThreads} session={q.draftSession(cur)}>
+            {#snippet children(msg, mi)}
+              {#if msg}
+                <div class="msg">
+                  <div class="msg-meta">{msg.meta}</div>
+                  {#if msg.subject && msg.subject !== cur.subject}<div class="msg-subject">{msg.subject}</div>{/if}
+                  <!-- Third-party text: the gutter marks every line, the outbox
+                       source-read rule — a heading scrolls off, a per-line marker
+                       cannot. Formatted, with live links, at the owner's request
+                       (2026-09-23): this used to be plain text because a rendered
+                       link in a stranger's mail is a tap onto a stranger's URL.
+                       What answers that now is MailBody's rules — http, https and
+                       mailto only, redirectors unwrapped so the link shows and goes
+                       where it really leads, no image ever fetched. -->
+                  <div class="quoted"><span class="gutter"></span><div class="mailbody"><MailBody text={msg.body} /></div></div>
+                  <MailFiles account={cur.account} thread={cur.thread_id} id={msg.id} first={mi === 0} />
+                  {#if invoicesOn && msg.id}<MailStatement account={cur.account} thread={cur.thread_id} id={msg.id} date={cur.date} />{/if}
+                </div>
+              {:else if curRead.status === 'error'}
+                <div class="warnline">{@render hazardGlyph()}<span>Could not read this thread: {curRead.text}</span></div>
+              {:else}
+                <div class="quoted"><span class="gutter"></span><div class="qtext">{curRead.text}</div></div>
+              {/if}
+            {/snippet}
+          </ThreadDrafts>
+        {/key}
       {/if}
     </div>
     <div class="actions">
@@ -521,7 +529,7 @@
         <button class="abtn" onclick={() => ask('needs-info', 'What are you waiting for?', 'their dates, before I can book', cur, { required: true })}>Park…</button>
       </div>
       <button class="morebtn" onclick={() => (more = !more)}>{more ? 'fewer actions' : 'more actions'}</button>
-      <div class="barnote">Drafts land in the outbox for review; Add to calendar makes a private hold directly. Nothing sends from here.</div>
+      <div class="barnote">Replies and forwards appear on this thread. Nothing sends until you press Send on the draft. Add to calendar makes a private hold directly.</div>
     </div>
   {:else if screen === 'sweep'}
     <header class="threadhead">

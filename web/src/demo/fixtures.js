@@ -388,7 +388,7 @@ export const mailRead = {
   // The demo reply's thread as it is *now*: the two messages the draft was
   // written from, and one that arrived while it waited in the outbox — so
   // the outbox's reread has something to find.
-  'AAQkADFiNjVjOWI1LTlkNGEtNDcxMi04ZDVmLWM3N2ViOGMyNTRmOAAQAOg_w5GAV9dLsQg45HQVhMk=': {
+  'thr-8812': {
     raw: [
       '--- [work] From: Tomas Lindqvist <editor@example.edu> · 2026-08-27T13:20:00Z\nCalendar date: Thursday 2026-08-27 -04:00\nSubject: Review request — manuscript JAC-2291\nMessage id (for mail_reply): AAMkADFiNjVi…\n\nDear colleague,\n\nWould you be willing to review the attached manuscript?',
       '--- [work] From: Tomas Lindqvist <editor@example.edu> · 2026-08-28T15:02:11Z\nCalendar date: Friday 2026-08-28 -04:00\nSubject: Re: Review request — manuscript JAC-2291\nMessage id (for mail_reply): AAMkADFiNjVj…\n\nA gentle nudge — I would need to know by **Friday** whether you can take it on.',
@@ -396,7 +396,7 @@ export const mailRead = {
       '--- end of thread · 3 messages',
     ].join('\n\n'),
   },
-  'thr-8812': {
+  fallback: {
     subject: 'Review request — manuscript JAC-2291',
     meta: 'Tomas Lindqvist <editor@jac.example.org> · work · 2026-08-28 14:02',
     body: `Dear Professor,
@@ -421,6 +421,9 @@ Associate Editor`,
 
 const draftReply = {
   id: 'ob-4417',
+  thread_id: 'thr-8812',
+  message_id: null,
+  account: null,
   tool: 'mail__mail_reply',
   kind: 'message',
   label: 'Reply',
@@ -573,12 +576,12 @@ export const outboxDetail = {
     // account is looked up from the thread when it sends.
     headers: [],
     body: replyBody,
-    other: [['attachments', JSON.stringify([reviewFile])], ['reply_all', 'false'], ['thread_id', 'AAQkADFiNjVjOWI1LTlkNGEtNDcxMi04ZDVmLWM3N2ViOGMyNTRmOAAQAOg_w5GAV9dLsQg45HQVhMk=']],
+    other: [['attachments', JSON.stringify([reviewFile])], ['reply_all', 'false'], ['thread_id', draftReply.thread_id]],
     edited: false,
     error: null,
     delivery_uncertain: false,
     args: {
-      thread_id: 'AAQkADFiNjVjOWI1LTlkNGEtNDcxMi04ZDVmLWM3N2ViOGMyNTRmOAAQAOg_w5GAV9dLsQg45HQVhMk=',
+      thread_id: draftReply.thread_id,
       reply_all: false,
       body_markdown: replyBody,
       attachments: [reviewFile],

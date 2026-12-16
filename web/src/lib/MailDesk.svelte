@@ -8,6 +8,7 @@
   import { LANES, laneOf, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups, batchKeyVerb, askIsEmpty, askRefusal, askKey, isTyping } from './mail-desk.js';
   import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN } from './mail-queue.svelte.js';
   import MailFiles from './MailFiles.svelte';
+  import ThreadDrafts from './ThreadDrafts.svelte';
   import MailStatement from './MailStatement.svelte';
   import MailBody from './MailBody.svelte';
   import RecipientInput from './RecipientInput.svelte';
@@ -21,16 +22,17 @@
   // picks between them at 1200px (see the comment there).
   //
   // Same contract as the phone: the list is a store read, the reader is
-  // `mecha mail show`'s text, every action is a `mecha mail …` verb through
+  // `mecha mail show`'s text, every triage action is a `mecha mail …` verb through
   // /api/mail/act, and drafting verbs stage into the outbox — except a
-  // schedule with no invitees, which makes a private hold directly. Nothing
-  // sends from here. Spam still confirms, for the phone's reason: it is the one
+  // schedule with no invitees, which makes a private hold directly. Only Send
+  // on a draft releases it. Spam still confirms, for the phone's reason: it is the one
   // verb whose effect leaves the mailbox.
   //
   // What is new is timing. Each verb is a CLI child that starts the mail
   // provider, which is what made the phone page feel slow when every action
-  // waited on it. Here an action takes the row off the list at once and is
-  // held for a few seconds (`PendingActions`), so `z` can take it back, then
+  // waited on it. Here a triage action takes the row off the list at once
+  // (except a reply or forward requested on the open thread) and is held
+  // for a few seconds (`PendingActions`), so `z` can take it back, then
   // commits in the background. And the next threads are read ahead, so
   // moving the cursor opens a thread that is already loaded.
   //
@@ -87,7 +89,10 @@
 
   // The queue, its timing and its reads are shared with the phone page
   // (mail-queue.svelte.js); this file is the desk's layout and keymap.
-  const q = new MailQueue({ say: (text, undo) => say(text, undo), keepKey: () => (cur ? keyOf(cur) : null) });
+  const q = new MailQueue({
+    say: (text, undo) => say(text, undo),
+    keepKey: () => (mode === 'list' && !bulk && cur ? keyOf(cur) : null),
+  });
   q.attach({ inboxOpen: () => lane === 'inbox' });
   const rows = $derived(q.rows);
   const inbox = $derived(q.inbox);
@@ -802,20 +807,26 @@
             <!-- Third-party text: rendered as text nodes only, never markup. -->
             {#if !curRead || curRead.status === 'loading'}
               <div class="empty">reading the thread…</div>
-            {:else if curRead.status === 'error'}
-              <div class="warn">Could not read this thread: {curRead.text}</div>
-            {:else if parsed}
-              {#each parsed.messages as m, mi}
-                <article>
-                  <div class="msgmeta">{m.meta}</div>
-                  {#if m.subject && m.subject !== cur.subject}<div class="msgsubj">{m.subject}</div>{/if}
-                  <MailBody text={m.body} />
-                  <MailFiles account={cur.account} thread={cur.thread_id} id={m.id} first={mi === 0} />
-                  {#if invoicesOn && m.id}<MailStatement account={cur.account} thread={cur.thread_id} id={m.id} date={cur.date} />{/if}
-                </article>
-              {/each}
             {:else}
-              <pre class="raw">{curRead.text}</pre>
+              {#key keyOf(cur)}
+                <ThreadDrafts thread={cur} messages={parsed?.messages ?? []} read={curRead} live={q.draftThreads} session={q.draftSession(cur)}>
+                  {#snippet children(m, mi)}
+                    {#if m}
+                      <article>
+                        <div class="msgmeta">{m.meta}</div>
+                        {#if m.subject && m.subject !== cur.subject}<div class="msgsubj">{m.subject}</div>{/if}
+                        <MailBody text={m.body} />
+                        <MailFiles account={cur.account} thread={cur.thread_id} id={m.id} first={mi === 0} />
+                        {#if invoicesOn && m.id}<MailStatement account={cur.account} thread={cur.thread_id} id={m.id} date={cur.date} />{/if}
+                      </article>
+                    {:else if curRead.status === 'error'}
+                      <div class="warn">Could not read this thread: {curRead.text}</div>
+                    {:else}
+                      <pre class="raw">{curRead.text}</pre>
+                    {/if}
+                  {/snippet}
+                </ThreadDrafts>
+              {/key}
             {/if}
           </div>
 
@@ -933,7 +944,7 @@
           <p><kbd>p</kbd> park until someone replies</p>
           <p><kbd>t</kbd> make a task on the board</p>
           <p><kbd>⇧E</kbd> <kbd>⇧D</kbd> <kbd>⇧T</kbd> also work — and <kbd>⌘E</kbd> <kbd>⌘D</kbd> once more than one thread is selected</p></div>
-        <div><div class="kicker">Draft (to the outbox)</div>
+        <div><div class="kicker">Draft and schedule</div>
           <p><kbd>r</kbd> reply · <kbd>f</kbd> forward · <kbd>c</kbd> compose new</p>
           <p><kbd>s</kbd> add to calendar — a private hold, made directly</p>
           <p><kbd>⇧S</kbd> add to calendar, with instructions; naming people drafts an invitation</p></div>
@@ -943,7 +954,7 @@
           <p><kbd>z</kbd> undo (within {HOLD_MS / 1000}s)</p>
           <p><kbd>!</kbd> spam — confirms first</p></div>
       </div>
-      <p class="helpnote">Actions wait {HOLD_MS / 1000} seconds before they reach the server, so <kbd>z</kbd> can take one back. Replies, forwards and invites stage in the outbox; a private hold on your own calendar is made directly, and nothing sends from here.</p>
+      <p class="helpnote">Triage actions wait {HOLD_MS / 1000} seconds so <kbd>z</kbd> can take one back. Replies and forwards appear on the thread. Nothing sends until you press Send on the draft. Invitations wait in the outbox. A private hold goes straight to your calendar.</p>
     </div>
   {/if}
 

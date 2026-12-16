@@ -9,9 +9,10 @@
 //
 // - **The rows.** The store's queue (`/api/mail`) and, on demand, the plain
 //   inbox (`/api/mail/inbox`, one row per thread).
-// - **Undo as a delay.** Every action goes through `hold`, which hides its
-//   rows at once and keeps them in `PendingActions` for HOLD_MS, where
-//   `undo` cancels them outright. Past that they commit in the background.
+// - **Undo as a delay.** Every triage action goes through `hold`, which hides
+//   its rows (except a draft requested on the open thread) and keeps them in
+//   `PendingActions` for HOLD_MS, where `undo` cancels them outright.
+//   Past that they commit in the background.
 // - **What stays hidden after a commit.** `done` remembers the store state a
 //   row had when it was acted on; a fresh load drops the key once the store
 //   reports anything else, so a parked or drafted thread reappears in the
@@ -68,12 +69,20 @@ export class MailQueue {
   inbox = $state(null);
   inboxNote = $state(null);
   error = $state(null);
-  /** key -> { state, at, inbox }: committed this session (see the header). */
+  /** key -> { state, at, inbox, stay, session }: committed this session (see the header). */
   done = new SvelteMap();
   /** key -> why the server refused the last action on it. */
   failed = new SvelteMap();
-  /** key -> { status: 'loading' | 'ok' | 'error', text } */
+  /** key -> { status: 'loading' | 'ok' | 'error', text, at } */
   reads = new SvelteMap();
+  /** The review cards share their mailbox reads across thread changes. */
+  draftThreads = new SvelteMap();
+
+  // The plain inbox has no triage state. Look up the run by both ids
+  // there too, so its open reader sees a draft land on the queue.
+  draftSession(row) {
+    return this.rows?.find((r) => keyOf(r) === keyOf(row))?.draft_session;
+  }
 
   // `PendingActions` is plain JS; `#tick` is how its changes reach the
   // derivations below.
@@ -94,7 +103,8 @@ export class MailQueue {
       onChange: () => this.#tick++,
       onFail: (item, err) => {
         this.failed.set(keyOf(item.row), String(err?.message ?? err));
-        this.say(`${item.verb} failed for “${item.row.subject || item.row.summary}” — it is back in the list`);
+        const why = `${item.verb} failed for “${item.row.subject || item.row.summary}”`;
+        this.say(item.stay ? why : `${why} — it is back in the list`);
       },
     });
   }
@@ -102,7 +112,7 @@ export class MailQueue {
   hidden = $derived.by(() => {
     this.#tick;
     const keys = this.pending.hiddenKeys();
-    for (const k of this.done.keys()) keys.add(k);
+    for (const [k, d] of this.done) if (!d.stay) keys.add(k);
     return keys;
   });
   heldCount = $derived((this.#tick, this.pending.pendingCount));
@@ -135,7 +145,21 @@ export class MailQueue {
       const fresh = await res.json();
       const byKey = new Map(fresh.map((r) => [keyOf(r), r]));
       const now = Date.now();
+      // Moving the open row to the drafted lane would close the reader
+      // just as its card arrived. Defer that move while it is still open.
+      const keep = this.keepKey();
+      const open = byKey.get(keep);
+      if (open?.state === 'drafted') {
+        const previous = this.rows?.find((r) => keyOf(r) === keep);
+        if (previous && (previous.readingLane || open.draft_session !== previous.draft_session)) {
+          open.readingLane = laneOf(previous);
+        }
+      }
       for (const [k, d] of this.done) {
+        if (d.stay) {
+          if (!byKey.has(k) || byKey.get(k).draft_session !== d.session || now - d.at > DONE_GRACE_MS) this.done.delete(k);
+          continue;
+        }
         // The queue load says nothing about plain-inbox threads, which the
         // store may never have seen — `loadInbox` owns whether they are gone.
         // The grace window is still enforced here, because `loadInbox` only
@@ -205,7 +229,8 @@ export class MailQueue {
     }
   };
 
-  async #commitOne({ row, verb, extra }) {
+  async #commitOne({ row, verb, extra, stay }) {
+    const session = stay ? this.draftSession(row) : undefined;
     const res = await fetch('/api/mail/act', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -216,7 +241,7 @@ export class MailQueue {
     const text = await res.text();
     if (!res.ok) throw new Error(text.trim() || `HTTP ${res.status}`);
     this.failed.delete(keyOf(row));
-    this.done.set(keyOf(row), { state: row.state, at: Date.now(), inbox: !!row.fromInbox });
+    this.done.set(keyOf(row), { state: row.state, at: Date.now(), inbox: !!row.fromInbox, stay, session });
   }
 
   /**
@@ -236,6 +261,15 @@ export class MailQueue {
     if (drafts > MAX_DRAFTS) {
       this.say(`That would start ${drafts} drafting runs at once — choose ${MAX_DRAFTS} threads or fewer`);
       return false;
+    }
+    const busy = this.pending.hiddenKeys(true);
+    if (items.some(({ row, verb }) => busy.has(keyOf(row)) || (DRAFTING.has(verb) && this.done.get(keyOf(row))?.stay))) {
+      this.say('Already working on this thread');
+      return false;
+    }
+    const [first] = items;
+    if (items.length === 1 && ['reply', 'forward'].includes(first.verb) && keyOf(first.row) === this.keepKey()) {
+      first.stay = true;
     }
     // A retry clears the old failure, or the row would stay on screen while
     // its new action is held.
@@ -279,7 +313,7 @@ export class MailQueue {
       fetch(`/api/mail/read?${q}`)
         .then(async (res) => {
           const text = await res.text();
-          this.reads.set(keyOf(row), res.ok ? { status: 'ok', text } : { status: 'error', text: text.trim() });
+          this.reads.set(keyOf(row), res.ok ? { status: 'ok', text, at: Date.now() } : { status: 'error', text: text.trim() });
           // Insertion order is age: drop the oldest finished reads past the
           // cap — never the thread on screen, which would sit on "reading…".
           const keep = this.keepKey();

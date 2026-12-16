@@ -658,6 +658,13 @@ label argument would put `spam` inside a verb that reads as harmless.
 | `needs-info --missing <what>` | parks it until somebody answers | the store |
 | `dismiss` | drops it from the queue without acting | the store |
 
+In the web app's **Mail** tab, choose **Reply** or **Forward** on a
+thread. When the draft is ready, its card appears under the message it
+answers. If you moved on, open the thread again to see it. Check who
+will receive it and open any files on the card. You can **Edit** or
+**Discard** the draft there. Nothing goes out until you press **Send**.
+Send on the card is immediate, even at a desk.
+
 Everything here that reaches a third party **stages rather than sends**: a
 reply, a forward, and a `schedule` whose note names people to invite. A
 `schedule` with no invitees reaches nobody. It makes a private hold on your
@@ -1175,9 +1182,9 @@ recipients when you are replying to your own message; keep everyone on
 reply-all; drop the user's own address, which is known from the credential
 store; and add `Re:` only if the subject does not already carry it.
 
-The web review card in the outbox and in chat shows the full To and Cc
-addresses. On either provider, the card tells you when the reply follows a
-Reply-To address that differs from the sender. If the recipients change
+The web review card in the outbox, in chat and on the Mail thread shows
+the full To and Cc addresses. On either provider, the card tells you when
+the reply follows a Reply-To address that differs from the sender. If the recipients change
 between review and Send, mecha stops and asks you to review the reply again.
 
 Choose **Edit To and Cc** to change who gets the reply. Enter at least one

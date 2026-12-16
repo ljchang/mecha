@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Review drafts on the thread in Mail.** Replies and forwards appear
+  under the message they answer. You can edit, discard or send them there.
 - **Edit or discard a draft right in chat.** The card shows the files
   the draft carries, and you can open them before you send.
 - **Change To and Cc on a reply card in the outbox or chat.** Save your
