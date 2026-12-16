@@ -246,8 +246,9 @@ fn sessions_appraise_reads_every_verdict_the_owner_already_gives() {
     // shell made behind the approver signs nothing: stamped, and not the
     // owner's (ruling 2A→C, 2026-09-28 — it used to sign -1.0 actor-blind,
     // with only its words gated). The reopened closure's +0.5 is gone.
-    assert_eq!(v["valence"]["positive"], 0.5, "{v:#}");
-    assert_eq!(v["valence"]["negative"], 3.5, "{v:#}");
+    assert!(v.get("labels").is_none());
+    assert!(v.get("valence").is_none());
+    assert_eq!(v["positive_errors"], 1, "{v:#}");
 
     // The human readout names each channel.
     let text = f.ok(&["sessions", "appraise", "--include-tests"]);

@@ -157,14 +157,11 @@ you found, which never resends:
 mecha outbox reconcile DRAFT_ID --outcome delivered --evidence "Appears in Sent at 14:02"
 ```
 
-The web outbox offers the same reconcile action. Confirmed delivery is therefore
-the precondition for the retrospective `embarrassment` and `guilt` labels below.
-
-A linked exposed error can produce retrospective `embarrassment`; an attributable
-impact can produce `guilt`. An expectation miss is a negative owner verdict; it
-does not establish that no better alternative existed or replace the existing
-counterfactual distinction between regret and disappointment. These owner outcomes
-do not themselves stage automatic task follow-ups or author learned rules.
+The web outbox offers the same reconcile action. After confirmed delivery,
+an exposed error, attributable harm or missed expectation gives the run a
+negative owner verdict. The verdict alone cannot tell you whether a better
+alternative was available. It never stages a task follow-up or writes a
+learning rule on its own.
 
 Only one outcome per draft is active. To revise it, include `supersedes` with the
 previous outcome ID; withdrawal also requires that ID. Both records remain.
@@ -174,8 +171,8 @@ incident, avoiding duplicate rewards or penalties.
 A prediction can remain `pending`, become `changed`, `reassessed`, or `abandoned`,
 have `delivery_unknown`, await feedback, or become `observed`. Changing a message
 or checking before proceeding does not establish that the original forecast was
-wrong. Silence after delivery is not evidence of success. Retrospective guilt
-and embarrassment can occur even when the earlier check passed.
+wrong. Silence after delivery is not evidence of success. An error can still
+come to light after a check passed.
 
 ## How well the predictions held up
 

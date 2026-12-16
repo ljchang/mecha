@@ -559,8 +559,8 @@ async fn run_rollback(
     let switching = match holds.begin_switch(&base, Some("llama.cpp (mecha's)"), &to_label)? {
         Ok(s) => s,
         Err(other) => bail!(
-            "a switch to {} is already waiting on {base} (pid {}) — let it finish, or withdraw it \
-             with `mecha model cancel-switch`",
+            "a switch to {} is already pending on {base} (pid {}) — let it finish, or ask it to \
+             withdraw with `mecha model cancel-switch`",
             other.to,
             other.pid
         ),

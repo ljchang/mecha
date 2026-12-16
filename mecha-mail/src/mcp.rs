@@ -18,6 +18,13 @@ pub const DISPATCHED_KEY: &str = "mecha-factory.ai/dispatched";
 /// same key (`mcp::FILENAME_META`); a test on each side pins the literal.
 pub const FILENAME_KEY: &str = "mecha-factory.ai/filename";
 
+/// The `_meta` key on a `tools/list` entry naming the arguments the tool
+/// takes from mecha's release of a reviewed draft and from nothing else.
+/// They are not in the entry's input schema, because the schema is what a
+/// model is shown. mecha-core spells the same key
+/// (`carried::RELEASE_ONLY_META`); a test on each side pins the literal.
+pub const RELEASE_ONLY_KEY: &str = "mecha-factory.ai/release-only";
+
 /// A file a call hands back, sent as an MCP embedded `resource` with a
 /// base64 `blob`. mecha saves it into the calling chat's folder for a tool
 /// its own table declares so (`tool::effect::first_party`); any other

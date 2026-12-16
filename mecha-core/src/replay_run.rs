@@ -922,8 +922,9 @@ pub struct ReplayReport {
     /// the decision a branch point asks about, and the only turn whose world
     /// is surely the recording's: an `Arguments` divergence is not
     /// structural, so the run goes on and its next calls are answered with
-    /// results recorded for calls nobody made (`counterfactual::
-    /// repeat_verdict`). `None` for a whole replay, and for a branch whose
+    /// results recorded for calls nobody made. Its one reader, the repeat
+    /// validator, was removed on 2026-12-14; nothing grades by it now.
+    /// `None` for a whole replay, and for a branch whose
     /// first turn cannot be read back faithfully: a compaction rewrote the
     /// history, no turn was produced, or its calls do not open the trace.
     pub decision_turn_calls: Option<usize>,
@@ -1157,8 +1158,8 @@ pub async fn drive_branch(
 /// the two traces out of block order — and a positional check discarded
 /// every such turn (found on review of #729). Every one of the turn's calls
 /// is traced before the next turn's, so the first `n` entries are this
-/// turn's, in some order; the window [`crate::counterfactual`] grades is a
-/// set either way.
+/// turn's, in some order; the window the removed repeat validator graded
+/// was a set either way.
 fn decision_turn(
     messages: &[Message],
     seeded: usize,

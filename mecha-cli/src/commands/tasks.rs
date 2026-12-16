@@ -725,8 +725,7 @@ async fn set(
     // The project's open list is read *before* the task's own appraisal,
     // because that appraisal may stage a follow-up under the same project
     // (`stage_follow_up` copies `project`), and a follow-up lands in `inbox`
-    // — open. Read after, the disappointed closure — the one case whose
-    // reading matters most — would see its own follow-up holding the project
+    // — open. Read after, the closure would see its own follow-up holding the project
     // open and print nothing (found on review). The fold itself runs after,
     // so the task's appraisal and the project's agree about the closed task.
     let closed = project_closure_pending(&prepared, task, &before).await;
@@ -1226,7 +1225,7 @@ async fn appraise_closure(
     // `set` already printed the one machine-readable document
     // (`kg_task_update`'s own JSON) above, and Slack's Done tap
     // (`slack/actions.rs`) parses the whole of stdout as that one document —
-    // a second line here, on *every* closure regardless of label, broke
+    // a second line here on every closure broke
     // that read-back for exactly the tasks (delegated, with a session) that
     // button is offered on.
     mecha_core::appraisal::note_task_closure(&mut a, task_id, new_status);
@@ -1403,9 +1402,8 @@ fn project_closed_by(board: &Value, pid: &str, task_id: &str) -> Option<bool> {
 }
 
 /// One project's appraisal, folded from the sessions of every task ever
-/// filed under it. A reading, not a record: nothing stores it, and it is
-/// printed where the task's own appraisal is.
-#[derive(Debug, Default, PartialEq)]
+/// filed under it. Its summary travels on the task's closure record.
+#[derive(Debug, PartialEq)]
 struct ProjectReading {
     /// Tasks on the project, open or closed.
     tasks: usize,
@@ -1416,12 +1414,7 @@ struct ProjectReading {
     /// Tasks with a session this pass could not appraise: no outcome
     /// recorded, or a read failure said on stderr as it happened.
     unread: usize,
-    /// Derived labels, counted. `Debug` form like `describe`, prose for a
-    /// person.
-    labels: std::collections::BTreeMap<String, usize>,
-    /// The signed sums over every session read, positive and negative kept
-    /// apart as `Valence` keeps them; `partial` if any reading was.
-    valence: mecha_core::appraisal::Valence,
+    partial: bool,
 }
 
 impl ProjectReading {
@@ -1430,48 +1423,27 @@ impl ProjectReading {
         no_session: usize,
         unread: usize,
     ) -> ProjectReading {
-        let mut out = ProjectReading {
+        ProjectReading {
             tasks: readings.len() + no_session + unread,
             read: readings.len(),
             no_session,
             unread,
-            ..ProjectReading::default()
-        };
-        for (_, a) in readings {
-            *out.labels.entry(format!("{:?}", a.label)).or_default() += 1;
-            out.valence.merge(&mecha_core::appraisal::Valence::of(a));
+            partial: unread > 0 || readings.iter().any(|(_, a)| a.partial),
         }
-        // A task under the project whose session could not be read is a
-        // reading that was short: the sums must say so, not only the count
-        // beside them (found on review).
-        out.valence.partial |= unread > 0;
-        out
     }
 
     fn describe(&self) -> String {
-        let labels = if self.labels.is_empty() {
-            "no session read".to_string()
-        } else {
-            self.labels
-                .iter()
-                .map(|(l, n)| format!("{l} ×{n}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        let reading = match (self.valence.is_silent(), self.valence.partial) {
-            (true, true) => "nothing signed, partial reading".to_string(),
-            (true, false) => "nothing signed".to_string(),
-            (false, _) => self.valence.compact(),
-        };
         format!(
-            "{} task(s), {} read ({labels}) · {reading} ({} positive, {} negative); {} never \
-             delegated, {} unread",
+            "{} task(s), {} read, {} never delegated, {} unread{}",
             self.tasks,
             self.read,
-            self.valence.positives,
-            self.valence.negatives,
             self.no_session,
-            self.unread
+            self.unread,
+            if self.partial {
+                ", partial reading"
+            } else {
+                ""
+            }
         )
     }
 }
@@ -1539,8 +1511,7 @@ async fn project_closure_pending(
 /// `project_closure_pending` read before it.
 ///
 /// What it does not do, deliberately. It stages no follow-up: §5.4 allows
-/// one per closure and the task's appraisal owns that one, so a project
-/// that closes disappointed says so and puts nothing on the board — and if
+/// one per closure and the task's appraisal owns that one. If
 /// the task's appraisal just staged one under this project, the reading
 /// still prints, because the open list was read before it landed. It
 /// writes no record: there is no project store (the design's "no new
@@ -1635,68 +1606,13 @@ fn appraise_project(
     Some(line)
 }
 
-/// The follow-up gate. Two conditions, both load-bearing:
-///
-/// **The label.** Reads the *derived* label, never the raw signed errors:
-/// `affect_of` already reduced "does this need a human" down to one word, and
-/// re-deriving a threshold over raw signs here would be a second,
-/// less-tested version of exactly that reduction — and it would fire on
-/// almost every closure today, since the rung 7 corpus found a negative
-/// signal on 119 of 120 sessions. `Neutral`, the overwhelming common case,
-/// must never stage a follow-up nobody asked for; this stays rare today and
-/// gets richer for free as rung 7 lands more reachable labels, with no
-/// change needed here.
-///
-/// **And `Anger` staging is a decision, not an accident of "non-neutral".**
-/// §5.4's own wording is "a *disappointed* closure may stage a follow-up",
-/// and `Anger` is the label for what nothing here could have acted on — so
-/// gating on any non-`Neutral` looks, at first read, like it stages blame
-/// for a ceiling nobody chose. It stages *work*, not blame: the only free
-/// path to `Anger` on a closure is a ceiling stop (`MaxTurns`, a token or
-/// cost budget), and a ceiling-cut run the owner accepted as `done` anyway
-/// is precisely the closure most likely to have residue worth one task —
-/// the part the ceiling cut off. Since `Neutral` and `Anger` are the free
-/// readout's whole label range, narrowing this gate to the
-/// disappointment-family would also make it dead code until probes run at
-/// closure time, which nothing does. Revisit if a non-ceiling path to
-/// `Anger` ever lands on the closure appraisal (an `Agency::Other` counter,
-/// say) — a provider outage's residue is a retry, not a new task.
-///
-/// **The status.** §5.4's follow-up belongs to the *accepted* case alone:
-/// "the trigger is the owner accepting the work... a disappointed closure —
-/// the owner took it anyway." A `dropped` closure is the owner declining the
-/// work, not accepting mediocre work, so proposing a follow-up there
-/// overrides a decision the owner just made. Found on review: staging fired
-/// on any non-neutral `dropped` closure too — e.g. a `MaxTurns` run the
-/// owner gave up on got a "Revisit" task put right back on the board.
+/// Only accepted work that was cut short can need a follow-up. A rejection,
+/// steer or later delivery report alone does not establish that work
+/// remains. Nothing else is read here: a closure appraisal is built fresh,
+/// so `controllable` is never filled on it (only `sessions appraise --probe`
+/// writes that field).
 fn worth_a_follow_up(new_status: &str, a: &mecha_core::appraisal::Appraisal) -> bool {
-    // The label, or the typed residue predicate beside it. A ceiling used
-    // to reach this gate as the label `Anger`; it reaches it through
-    // `cut_short` now (the owner's own limit — `of_session`'s ceiling arm),
-    // which is the same closure named by what it actually is: a run the
-    // owner accepted with work cut off. No threshold over raw magnitudes is
-    // derived here.
-    //
-    // `names_residue`, not `!= Neutral`: since §17.1 ungated the label, a
-    // rejected draft or a steer labels `Distress` — a verdict the owner
-    // already delivered, with nothing in it to put on a board — and the
-    // gate must not stage a "revisit" task from one, or the ungating would
-    // have turned every rejected-draft closure into a follow-up nobody
-    // asked for. The split lives on the variant, beside the word.
-    let label = if a
-        .errors
-        .iter()
-        .any(|e| matches!(e.cite, mecha_core::appraisal::Cite::Outcome { .. }))
-    {
-        let mut prior = a.clone();
-        prior
-            .errors
-            .retain(|e| !matches!(e.cite, mecha_core::appraisal::Cite::Outcome { .. }));
-        mecha_core::appraisal::affect_of(&prior)
-    } else {
-        a.label
-    };
-    new_status == "done" && (label.names_residue() || a.cut_short())
+    new_status == "done" && a.cut_short()
 }
 
 /// Is `id` exactly one ordinary path component — never a root, a `..`,
@@ -2037,31 +1953,23 @@ fn appraise_session_with(
     Ok(Some(appraisal))
 }
 
-/// A one-line summary built only from typed fields — the label plus a count
-/// of the signed errors behind it — never from anything in the transcript.
-/// `GoalError::cite`'s own rule, carried out to what a human reads: a
-/// pointer, never prose.
+/// Summarise only typed evidence. The closure line can be shown outside the session.
 fn describe(a: &mecha_core::appraisal::Appraisal) -> String {
-    let v = mecha_core::appraisal::Valence::of(a);
-    // A silent reading drops `compact()`'s `…`, and silent-and-partial is
-    // exactly where the caveat matters most — every store unreadable
-    // reads as "nothing signed" (found on review).
-    let reading = match (v.is_silent(), v.partial) {
-        (true, true) => "nothing signed, partial reading".to_string(),
-        (true, false) => "nothing signed".to_string(),
-        (false, _) => v.compact(),
+    let positives = a.errors.iter().filter(|e| e.sign > 0.0).count();
+    let negatives = a.errors.iter().filter(|e| e.sign < 0.0).count();
+    let mut reading = if positives + negatives == 0 {
+        "nothing signed".to_string()
+    } else {
+        format!("{positives} positive, {negatives} negative")
     };
-    format!(
-        "{:?} · {reading} ({} positive, {} negative signal{})",
-        a.label,
-        v.positives,
-        v.negatives,
-        if v.negatives == 1 { "" } else { "s" }
-    )
+    if a.partial {
+        reading.push_str(", partial reading");
+    }
+    reading
 }
 
 /// The follow-up's `kg_task_create` arguments, from typed fields only —
-/// the label, which channels fired, the task's own **id**, and the project
+/// which channels fired, the task's own **id**, and the project
 /// it is filed under. Pure, so the one preference that matters is held by
 /// a test: the parent by its *id* where the board gave one, the name only
 /// on a board from before `project_id`, and never an empty string of
@@ -2075,17 +1983,7 @@ fn follow_up_args(task_id: &str, before: &Value, a: &mecha_core::appraisal::Appr
         .collect();
     let channels: Vec<String> = channels.into_iter().collect();
     let mut args = json!({
-        // `{:?}`, not `Affect::wire()`, and deliberately: this is prose for
-        // a human to read on the board, not a wire value another surface
-        // parses, so `Affect`'s `Debug` form ("Anger") reads better here
-        // than `wire()`'s snake_case ("anger") would. `wire()` exists for
-        // the case that bit this PR once already — a value crossing to a
-        // *different* reader — which this string never does.
-        "name": format!(
-            "Revisit {task_id} — mecha's own closure appraisal came back {:?} ({})",
-            a.label,
-            channels.join(", ")
-        ),
+        "name": format!("Revisit {task_id} — unfinished work ({})", channels.join(", ")),
         // `"session"` is a documented member of the closed `captured_from`
         // kind set, and — corrected after a review checked the claim
         // against the tree — it has a reader: `mecha tasks source`'s
@@ -2122,10 +2020,8 @@ fn follow_up_args(task_id: &str, before: &Value, a: &mecha_core::appraisal::Appr
     args
 }
 
-/// §5.4: "a disappointed closure may stage a follow-up... one follow-up per
-/// closure." Created via the same tool `add` already calls, composed
-/// entirely from typed fields the harness minted — the label, which channels
-/// fired, and the task's own **id**, never its name.
+/// Stage at most one follow-up per closure. Use only the channels that
+/// fired and the task's id. Its name may contain untrusted text.
 ///
 /// **The task's own name is not necessarily trusted board text, and an
 /// earlier version of this comment was wrong to call it that.** `mail task`
@@ -4632,11 +4528,7 @@ mod tests {
         );
     }
 
-    /// **`discuss_prompt` gets the same instruction**, because a task opened
-    /// as a conversation is exactly as reachable a `Frustration` candidate as
-    /// a detached one (`Pride` needs a charter line, not a task — unbuilt
-    /// regardless of `serves:`) — the postures differ in what happens when
-    /// nobody answers, not in whether the plan should name its task.
+    /// A conversation and a detached run both need to name the task in the plan.
     #[test]
     fn discuss_prompt_also_tells_the_model_to_serve_the_task() {
         let p = discuss_prompt(&task(), "2026-08-26", &reach());
@@ -4658,7 +4550,7 @@ mod tests {
 
     // --- §5.4: goal-closure appraisal ---
 
-    fn appraisal(label: mecha_core::appraisal::Affect) -> mecha_core::appraisal::Appraisal {
+    fn appraisal() -> mecha_core::appraisal::Appraisal {
         mecha_core::appraisal::Appraisal {
             id: "s1".into(),
             session_id: "s1".into(),
@@ -4666,7 +4558,6 @@ mod tests {
             attributed: Vec::new(),
             state: None,
             errors: Vec::new(),
-            label,
             origin: mecha_core::learning::Origin::Clean,
             taint: mecha_core::agent::Taint::default(),
             created_at: "2026-08-27T00:00:00Z".into(),
@@ -4712,8 +4603,7 @@ mod tests {
 
     #[test]
     fn a_follow_up_is_filed_under_the_project_by_id_then_name_and_never_empty() {
-        use mecha_core::appraisal::Affect;
-        let a = appraisal(Affect::Distress);
+        let a = appraisal();
         let by_id = follow_up_args(
             "task-1a2b3c4d",
             &json!({"project": "Tide pool study", "project_id": "proj-tide"}),
@@ -4917,69 +4807,25 @@ mod tests {
     }
 
     #[test]
-    fn a_project_reading_folds_labels_and_valence_and_counts_what_it_did_not_read() {
-        use mecha_core::appraisal::{Affect, Agency, Channel, Cite, GoalError};
-        let err = |sign: f32| GoalError {
-            related: Vec::new(),
-            goal: None,
-            channel: Channel::Counter,
-            sign,
-            agency: Agency::Own,
-            visible: false,
-            controllable: None,
-            cite: Cite::Counter("stop_cause".into()),
-        };
-        let mut good = appraisal(Affect::Neutral);
-        good.errors = vec![err(1.0)];
-        let mut bad = appraisal(Affect::Distress);
-        bad.errors = vec![err(-0.5), err(-1.0)];
-        bad.partial = true;
-        let readings = vec![("task-a".to_string(), good), ("task-b".to_string(), bad)];
+    fn project_readings_preserve_coverage_and_flag_missing_evidence() {
+        let mut short = appraisal();
+        short.partial = true;
+        let readings = vec![
+            ("task-a".to_string(), appraisal()),
+            ("task-b".to_string(), short),
+        ];
         let fold = ProjectReading::fold(&readings, 2, 1);
         assert_eq!(fold.tasks, 5);
         assert_eq!(fold.read, 2);
         assert_eq!(fold.no_session, 2);
         assert_eq!(fold.unread, 1);
-        assert_eq!(fold.labels.get("Neutral"), Some(&1));
-        assert_eq!(fold.labels.get("Distress"), Some(&1));
-        assert_eq!(fold.valence.positives, 1);
-        assert_eq!(fold.valence.negatives, 2);
-        assert!((fold.valence.positive - 1.0).abs() < f32::EPSILON);
-        assert!((fold.valence.negative - 1.5).abs() < f32::EPSILON);
-        assert!(
-            fold.valence.partial,
-            "one partial reading makes the fold partial"
+        assert!(ProjectReading::fold(&readings, 0, 0).partial);
+        assert!(ProjectReading::fold(&[], 0, 1).partial);
+        assert!(!ProjectReading::fold(&[], 2, 0).partial);
+        assert_eq!(
+            fold.describe(),
+            "5 task(s), 2 read, 2 never delegated, 1 unread, partial reading"
         );
-        // And an unread task alone makes it partial too.
-        let mut clean = appraisal(Affect::Neutral);
-        clean.errors = vec![err(1.0)];
-        let short = ProjectReading::fold(&[("task-c".to_string(), clean)], 0, 1);
-        assert!(
-            short.valence.partial,
-            "an unread session is a short reading"
-        );
-        assert!(
-            short.describe().contains("+1.0\u{2026}"),
-            "{}",
-            short.describe()
-        );
-        let whole = ProjectReading::fold(&[], 2, 0);
-        assert!(!whole.valence.partial, "nothing unread, nothing partial");
-        let line = fold.describe();
-        assert!(
-            line.contains("5 task(s), 2 read (Distress ×1, Neutral ×1)"),
-            "{line}"
-        );
-        assert!(line.contains("+1.0 \u{2212}1.5\u{2026}"), "{line}");
-        assert!(line.contains("2 never delegated, 1 unread"), "{line}");
-
-        let none = ProjectReading::fold(&[], 3, 0);
-        let line = none.describe();
-        assert!(
-            line.contains("3 task(s), 0 read (no session read)"),
-            "{line}"
-        );
-        assert!(line.contains("nothing signed"), "{line}");
     }
 
     #[test]
@@ -5083,25 +4929,10 @@ mod tests {
         }
     }
 
-    /// The follow-up gate reads the derived label and the typed residue
-    /// predicate, never a threshold over raw signs — `affect_of` already
-    /// reduced "does this need a human" down to one word, and re-deriving a
-    /// magnitude threshold here would be a second, less-tested version of
-    /// exactly that reduction. A `Neutral` closure with nothing cut off —
-    /// the overwhelming common case — must never stage a follow-up nobody
-    /// asked for, and neither must one whose only negative is a draft the
-    /// owner rejected: that is a verdict, not residue.
     #[test]
-    fn a_neutral_closure_never_stages_a_follow_up() {
-        assert!(!worth_a_follow_up(
-            "done",
-            &appraisal(mecha_core::appraisal::Affect::Neutral)
-        ));
-        // Labelled the way `of_session` labels it since §17.1 — `Distress`,
-        // not `Neutral` — because that is the record this gate actually
-        // receives; a fixture pinned at `Neutral` would have stayed green
-        // while the live gate staged a follow-up on every rejected draft.
-        let mut rejected = appraisal(mecha_core::appraisal::Affect::Distress);
+    fn no_error_or_a_draft_rejection_alone_never_stages_a_follow_up() {
+        assert!(!worth_a_follow_up("done", &appraisal()));
+        let mut rejected = appraisal();
         rejected.errors = vec![mecha_core::appraisal::GoalError {
             related: Vec::new(),
             goal: None,
@@ -5112,22 +4943,12 @@ mod tests {
             controllable: None,
             cite: mecha_core::appraisal::Cite::Draft("o1".into()),
         }];
-        assert_eq!(
-            mecha_core::appraisal::affect_of(&rejected),
-            mecha_core::appraisal::Affect::Distress,
-            "the fixture carries the label the derivation gives it"
-        );
         assert!(!worth_a_follow_up("done", &rejected));
     }
 
-    /// The residue-bearing case, pinned by shape rather than by label: a
-    /// ceiling-cut run the owner accepted as `done` anyway labels `Neutral`
-    /// now (the ceiling is the owner's own limit, not `Anger`) and reaches
-    /// the gate through `Appraisal::cut_short` — the follow-up captures the
-    /// cut-off work, not blame for the ceiling.
     #[test]
     fn a_ceiling_cut_run_accepted_anyway_stages_the_residue() {
-        let mut cut = appraisal(mecha_core::appraisal::Affect::Neutral);
+        let mut cut = appraisal();
         cut.errors = vec![mecha_core::appraisal::GoalError {
             related: Vec::new(),
             goal: None,
@@ -5144,8 +4965,8 @@ mod tests {
 
     #[test]
     fn post_delivery_owner_evidence_does_not_itself_stage_follow_up_work() {
-        use mecha_core::appraisal::{Affect, Agency, Channel, Cite, GoalError};
-        let mut a = appraisal(Affect::Guilt);
+        use mecha_core::appraisal::{Agency, Channel, Cite, GoalError};
+        let mut a = appraisal();
         a.errors.push(GoalError {
             related: Vec::new(),
             goal: None,
@@ -5160,65 +4981,7 @@ mod tests {
                 verdict: mecha_core::anticipation::Verdict::Harm,
             },
         });
-        assert_eq!(mecha_core::appraisal::affect_of(&a), Affect::Guilt);
         assert!(!worth_a_follow_up("done", &a));
-        a.errors.push(GoalError {
-            related: Vec::new(),
-            goal: None,
-            channel: Channel::Counter,
-            sign: -0.5,
-            agency: Agency::Own,
-            visible: false,
-            controllable: Some(true),
-            cite: Cite::Counter("measured".into()),
-        });
-        assert!(
-            worth_a_follow_up("done", &a),
-            "independent measured residue still counts"
-        );
-    }
-
-    #[test]
-    fn every_residue_naming_closure_is_worth_a_follow_up_and_a_verdict_is_not() {
-        // The whole alphabet, from the enum's own list rather than a
-        // hand-picked subset — the first cut named Embarrassment (which has
-        // no producer) and omitted Regret/Disappointment (which probes
-        // produce), so the test's names disagreed with the reachability
-        // facts this branch itself establishes. The gate is a pure function
-        // of the label's `names_residue`, so iterating everything is both
-        // the honest claim and the drift-proof one; the two words that name
-        // a verdict and no residue are the ones that must not stage.
-        for label in mecha_core::appraisal::Affect::ALL {
-            let stages = worth_a_follow_up("done", &appraisal(label));
-            // A verdict with nothing to put on a board, or a positive
-            // word: neither stages. `Pride` has a producer since §11.1's
-            // attribution, and a follow-up for a run that served a line
-            // well would override the owner's acceptance one sign over
-            // (found on review).
-            let no_residue = matches!(
-                label,
-                mecha_core::appraisal::Affect::Neutral
-                    | mecha_core::appraisal::Affect::Distress
-                    | mecha_core::appraisal::Affect::Pride
-                    | mecha_core::appraisal::Affect::Excitement
-            );
-            assert_eq!(stages, !no_residue, "{label:?}");
-        }
-    }
-
-    /// §5.4's follow-up is for the *accepted* case — "the owner took it
-    /// anyway" — never for one the owner declined. A `dropped` closure must
-    /// never stage a follow-up regardless of how disappointed the appraisal
-    /// is, or dropping a task the owner gave up on puts it right back on the
-    /// board under a different name.
-    #[test]
-    fn a_dropped_closure_never_stages_a_follow_up_however_disappointed() {
-        for label in mecha_core::appraisal::Affect::ALL {
-            assert!(
-                !worth_a_follow_up("dropped", &appraisal(label)),
-                "{label:?}"
-            );
-        }
     }
 
     /// Locks the exact shape `stage_follow_up`'s retry match keys off,
@@ -5284,7 +5047,7 @@ mod tests {
     /// carried out to what a human reads.
     #[test]
     fn describe_counts_signed_errors_and_never_quotes_anything() {
-        let mut a = appraisal(mecha_core::appraisal::Affect::Frustration);
+        let mut a = appraisal();
         a.errors = vec![
             mecha_core::appraisal::GoalError {
                 related: Vec::new(),
@@ -5308,17 +5071,13 @@ mod tests {
             },
         ];
         let s = describe(&a);
-        assert!(s.contains("Frustration"));
-        assert!(s.contains("+1.0 \u{2212}1.0"), "{s}");
-        assert!(s.contains("1 positive"));
-        assert!(s.contains("1 negative signal"));
+        assert_eq!(s, "1 positive, 1 negative");
         assert!(!s.contains("o1") && !s.contains("stop_cause"), "{s}");
     }
 
     #[test]
     fn describe_says_partial_when_silent_and_short() {
-        let mut a = appraisal(mecha_core::appraisal::Affect::Neutral);
-        a.errors.clear();
+        let mut a = appraisal();
         assert!(describe(&a).contains("nothing signed"));
         assert!(!describe(&a).contains("partial"));
         a.partial = true;

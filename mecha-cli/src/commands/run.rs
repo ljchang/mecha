@@ -400,15 +400,10 @@ pub async fn execute(
             names.push("goal_context".into());
         }
         memory.validate_surface(&names, &prepared.workspace, &ctx.tools.grants.all())?;
-        if !ctx.tools.goal_lessons.is_empty()
-            || !ctx.tools.goal_examples.is_empty()
-            || ctx.tools.success_examples.is_some()
-            || ctx.tools.goal_appraisals.is_some()
-        {
+        if !ctx.tools.goal_examples.is_empty() {
             eprintln!(
                 "mecha: episodic recall is unavailable with legacy goal evidence enabled. \
-                 Select --no-learned-rules --no-past-appraisals --no-success-examples \
-                 to run without those sources."
+                 Select --no-learned-rules to run without that source."
             );
         }
     }

@@ -216,6 +216,79 @@ impl CalendarProvider {
         Ok(parse_event(&result, calendar_id))
     }
 
+    /// One event as Google holds it, by id: an occurrence's place in its
+    /// series, or a series' master with its rule, neither of which a
+    /// listing carries (`crate::series`).
+    pub async fn event_raw(&self, calendar_id: &str, event_id: &str) -> Result<Value, MailError> {
+        let url = format!(
+            "https://www.googleapis.com/calendar/v3/calendars/{}/events/{}",
+            urlencode(calendar_id),
+            urlencode(event_id)
+        );
+        self.sent(self.client.get(&url)).await
+    }
+
+    /// A patch of exactly `body`, the guests told or not as `notify` says.
+    pub async fn patch_raw(
+        &self,
+        calendar_id: &str,
+        event_id: &str,
+        body: &Value,
+        notify: bool,
+    ) -> Result<Value, MailError> {
+        let url = format!(
+            "https://www.googleapis.com/calendar/v3/calendars/{}/events/{}",
+            urlencode(calendar_id),
+            urlencode(event_id)
+        );
+        let request = self
+            .client
+            .patch(&url)
+            .query(&[("sendUpdates", send_updates_word(notify))]);
+        self.sent(request.json(body)).await
+    }
+
+    /// A new event of exactly `body`, the guests told or not.
+    pub async fn insert_raw(
+        &self,
+        calendar_id: &str,
+        body: &Value,
+        notify: bool,
+    ) -> Result<CalendarEvent, MailError> {
+        let url = format!(
+            "https://www.googleapis.com/calendar/v3/calendars/{}/events",
+            urlencode(calendar_id)
+        );
+        let request = self
+            .client
+            .post(&url)
+            .query(&[("sendUpdates", send_updates_word(notify))]);
+        let made = self.sent(request.json(body)).await?;
+        Ok(parse_event(&made, calendar_id))
+    }
+
+    /// `patch_raw`, read back as the event it left.
+    pub async fn patch_event(
+        &self,
+        calendar_id: &str,
+        event_id: &str,
+        body: &Value,
+        notify: bool,
+    ) -> Result<CalendarEvent, MailError> {
+        let left = self.patch_raw(calendar_id, event_id, body, notify).await?;
+        Ok(parse_event(&left, calendar_id))
+    }
+
+    async fn sent(&self, request: reqwest::RequestBuilder) -> Result<Value, MailError> {
+        let resp = send_with_retry(request.bearer_auth(&self.access_token)).await?;
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let message = resp.text().await.unwrap_or_default();
+            return Err(MailError::ApiError { status, message });
+        }
+        Ok(resp.json().await?)
+    }
+
     pub async fn update_event(
         &self,
         calendar_id: &str,
@@ -236,31 +309,7 @@ impl CalendarProvider {
         event: &UpdateEventRequest,
         notify: Option<bool>,
     ) -> Result<CalendarEvent, MailError> {
-        let mut body = json!({});
-        if let Some(ref title) = event.title {
-            body["summary"] = json!(title);
-        }
-        if let Some(ref desc) = event.description {
-            body["description"] = json!(desc);
-        }
-        if let Some(ref loc) = event.location {
-            body["location"] = json!(loc);
-        }
-        if let Some(ref attendees) = event.attendees {
-            body["attendees"] = json!(attendees
-                .iter()
-                .map(|a| json!({"email": a}))
-                .collect::<Vec<_>>());
-        }
-
-        let all_day = event.all_day.unwrap_or(false);
-        let tz = event.timezone.as_deref().unwrap_or("UTC");
-        if let Some(ref start) = event.start_time {
-            body["start"] = patch_time(start, all_day, tz);
-        }
-        if let Some(ref end) = event.end_time {
-            body["end"] = patch_time(end, all_day, tz);
-        }
+        let body = update_body(event);
 
         let url = format!(
             "https://www.googleapis.com/calendar/v3/calendars/{}/events/{}",
@@ -424,6 +473,38 @@ pub(crate) fn rrule(repeat: &Repeat, all_day: bool, tz: &str) -> String {
         }
     }
     rule
+}
+
+/// The JSON body of an event patch: only what the request names. Pure, as
+/// its Graph twin is. A list of guests here is bare addresses, which is
+/// what a tool's update sends; the owner's page sends the event's own
+/// entries for guests who stay (`crate::guests::google_merge`).
+pub(crate) fn update_body(event: &UpdateEventRequest) -> Value {
+    let mut body = json!({});
+    if let Some(ref title) = event.title {
+        body["summary"] = json!(title);
+    }
+    if let Some(ref desc) = event.description {
+        body["description"] = json!(desc);
+    }
+    if let Some(ref loc) = event.location {
+        body["location"] = json!(loc);
+    }
+    if let Some(ref attendees) = event.attendees {
+        body["attendees"] = json!(attendees
+            .iter()
+            .map(|a| json!({"email": a}))
+            .collect::<Vec<_>>());
+    }
+    let all_day = event.all_day.unwrap_or(false);
+    let tz = event.timezone.as_deref().unwrap_or("UTC");
+    if let Some(ref start) = event.start_time {
+        body["start"] = patch_time(start, all_day, tz);
+    }
+    if let Some(ref end) = event.end_time {
+        body["end"] = patch_time(end, all_day, tz);
+    }
+    body
 }
 
 /// One bound of an event patch. A patch merges `start` and `end` key by

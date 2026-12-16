@@ -897,6 +897,7 @@ fn exhaustive(record: &Record) {
         | Record::Extend { .. }
         | Record::Notes { .. }
         | Record::Title { .. }
+        | Record::Call { .. }
         | Record::SpokenDirection(_)
         | Record::Outcome(_)
         | Record::LateResult { .. }

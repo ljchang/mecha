@@ -980,7 +980,9 @@ fn display_email_address(raw: &str) -> (String, String) {
     (String::new(), raw.to_owned())
 }
 
-fn parse_address_list(raw: &str) -> Option<Vec<String>> {
+/// The addresses in an address-list header, display names dropped. `None`
+/// when the header does not parse.
+pub(crate) fn parse_address_list(raw: &str) -> Option<Vec<String>> {
     Some(
         mailboxes(raw)?
             .into_inner()

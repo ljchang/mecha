@@ -901,16 +901,16 @@ mod tests {
         assert_eq!(readout_line(None), None);
         assert_eq!(readout_line(Some(&r(None, false, None))), None);
         assert_eq!(
-            readout_line(Some(&r(None, false, Some("project P closed: pride")))),
-            Some("project P closed: pride".to_string())
+            readout_line(Some(&r(None, false, Some("project P closed: 1 read")))),
+            Some("project P closed: 1 read".to_string())
         );
         assert_eq!(
             readout_line(Some(&r(
-                Some("distress −0.5"),
+                Some("0 positive, 1 negative"),
                 true,
                 Some("project P closed")
             ))),
-            Some("distress −0.5 · a follow-up was staged · project P closed".to_string())
+            Some("0 positive, 1 negative · a follow-up was staged · project P closed".to_string())
         );
     }
 
@@ -1025,19 +1025,19 @@ mod tests {
     }
 
     #[test]
-    fn the_readout_is_read_back_for_the_latest_transition() {
+    fn legacy_closure_readout_loads() {
         let s = store();
         let t = close("t1");
         s.append(&Entry::Transition(t.clone())).unwrap();
-        s.append(&Entry::Readout {
-            of: t.id.clone(),
-            task: "t1".into(),
-            at: Utc::now(),
-            readout: Some("Distress · −0.5".into()),
-            follow_up_staged: true,
-            project: None,
-        })
-        .unwrap();
+        let row = serde_json::json!({
+            "kind": "readout", "of": t.id, "task": "t1", "at": Utc::now(),
+            "readout": "Distress · −0.5", "follow_up_staged": true,
+            "project": "1 task(s), 1 read (Distress ×1) · −0.5",
+            "label": "distress", "valence": {"negative": 0.5}, "lessons": []
+        });
+        let mut raw = std::fs::read_to_string(s.ledger()).unwrap();
+        raw.push_str(&row.to_string());
+        std::fs::write(s.ledger(), raw).unwrap();
         let (_, readout) = s.latest_with_readout("t1").unwrap().unwrap();
         match readout {
             Some(Entry::Readout {

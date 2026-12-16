@@ -267,6 +267,7 @@ impl BoundNativeSession {
             let mut prepared = self.preparation();
             record_run_messages_and_metadata(
                 &mut prepared,
+                &transcript.meta.id,
                 before,
                 convo,
                 |sink, record| {

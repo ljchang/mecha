@@ -289,16 +289,6 @@ Practically: start something at the desk, finish it on a walk, read it back at
 the desk. The page fills in as you talk, so you can watch a call from a laptop
 while you speak into a phone.
 
-## A call hears the last turn's mood
-
-The local TTS takes a small per-answer nudge from the
-[affect label](/docs/features/appraisal/reference) of the run that just finished — and it
-**lags one turn by construction**, honestly rather than by accident. The label
-is a function of a *finished* run, so it is computed while the turn that earned
-it is still streaming; a call therefore reflects the previous turn's mood, not
-the current one. Nothing is spoken about it, and there is no path by which the
-label becomes words.
-
 ## What it does not do yet
 
 - **No phone number**, as above.

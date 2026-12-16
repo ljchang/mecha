@@ -2286,3 +2286,27 @@ fn the_preview_reads_a_reply_rules_thread_to_see_whether_you_joined() {
     unknown.direction_evidence = None;
     assert_eq!(owner_joined(&[inbound, unknown], &owners), None);
 }
+
+#[test]
+fn readdressed_rule_reply_settles_as_edited() {
+    use mecha_core::closure::Actor;
+    use mecha_core::outbox::{Answering, OutboxStore};
+    let dir = tempfile::tempdir().unwrap();
+    let store = OutboxStore::open(dir.path()).unwrap();
+    let item = store
+        .stage_by_harness_quoting_mail(
+            "mail__mail_reply",
+            json!({"thread_id":"t1","body_markdown":"Thursday works."}),
+            Answering {
+                to: "sender@example.edu".into(),
+                subject: "Plans".into(),
+            },
+        )
+        .unwrap();
+    let mut args = item.args;
+    args["recipients"] = json!({"to":["desk@example.edu"],"cc":[],
+        "answers":{"id":"m1","from":"sender@example.edu"}});
+    store.update_args(&item.id, args, Actor::Owner).unwrap();
+    store.resolve(&item.id, "sent", None, Actor::Owner).unwrap();
+    assert_eq!(staged_fate_in(&store, &item.id), StagedFate::Edited);
+}

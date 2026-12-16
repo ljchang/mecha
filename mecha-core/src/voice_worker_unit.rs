@@ -357,8 +357,8 @@ mod tests {
         crate::user_service::assert_rev(
             ID,
             (
-                1,
-                "6b55303329091640cd9057df60258f8bbd5fecccfbd5bb94278ee1c349af157c",
+                2,
+                "bb3993c14e54d15409ad48c4be78e26f4bf904ff131739f5aa084cca1fa841e8",
             ),
             &rendered,
         );

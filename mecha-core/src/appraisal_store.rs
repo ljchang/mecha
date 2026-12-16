@@ -6,10 +6,7 @@
 //! interpretation of meaning, in text (R17): what happened relative to what
 //! the run was for, why, what it means for the goal and the owner, what to
 //! expect next time. A few judgments are read out of it — good or bad per
-//! goal, the pointers its factual claims rest on — because arithmetic needs
-//! them; an emotion label, if the appraiser uses one, is a word inside the
-//! prose and never a field. There is deliberately no scalar here: no
-//! valence, no score, no confidence.
+//! goal and the pointers its factual claims rest on.
 //!
 //! This module is the store and nothing else. Its producer is the distiller,
 //! extended (R25, row 2a-2): a follow-up turn on the episode call's own
@@ -107,8 +104,6 @@ pub const ASSUMED_MAX_CHARS: usize = 300;
 pub const PREDICTION_MAX_CHARS: usize = 400;
 pub const HYPOTHESIS_MAX_CHARS: usize = 300;
 pub const MAX_HYPOTHESES: usize = 3;
-pub const LESSON_MAX_CHARS: usize = 400;
-pub const MAX_LESSONS: usize = 3;
 
 // ─── Pointers and claims ────────────────────────────────────────────────────
 
@@ -571,10 +566,11 @@ pub struct Draft {
     pub expected_act: Option<ExpectedAct>,
     /// Written after the fact, for a session distilled before the appraisal
     /// leg existed (ruling 3D→D, 2026-09-28; the pass that wrote these was
-    /// removed on 2026-12-14, and old rows carry the stamp). Set by the producer, never by a model; such a row
-    /// carries no `expected_act`, because the outcome was already known when
-    /// it was written — a prediction then is a postdiction. Nor any prose
-    /// `prediction`, for the same reason: the store drops both.
+    /// removed on 2026-12-14, and old rows carry the stamp). Set by the
+    /// producer, never by a model; such a row carries no `expected_act`,
+    /// because the outcome was already known when it was written — a
+    /// prediction then is a postdiction. Nor any prose `prediction`, for the
+    /// same reason: the store drops both.
     pub backfilled: bool,
     /// The harness did not ask for `expected_act` (ruling 1B,
     /// [`withholds_expectation`]) — set by the producer, never by a model,
@@ -587,15 +583,12 @@ pub struct Draft {
     /// Entries of a judgment's `because` the producer could not read as an
     /// index: dropped there, counted on the record.
     pub unreadable_support: usize,
-    /// Hypotheses and lessons the appraiser wrote as something other than
+    /// Hypotheses the appraiser wrote as something other than
     /// a sentence, passed over by the parser.
     pub unreadable_notes: usize,
     /// What the owner's reactions suggest they want (I4) — hypotheses, never
     /// a goal the run serves.
     pub goal_hypotheses: Vec<String>,
-    /// What to do differently, for the learner (row 2e) — clean records
-    /// only reach it.
-    pub lessons: Vec<String>,
     /// What the run took as true without checking.
     pub assumed: Vec<Assumption>,
     /// What to do next, from the closed set.
@@ -919,8 +912,6 @@ pub struct TextAppraisal {
     pub expected_act_withheld: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub goal_hypotheses: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub lessons: Vec<String>,
     /// What the run took as true without checking, and the check that would
     /// settle each. Absent on a row from before the field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -981,15 +972,12 @@ pub struct TextAppraisal {
     /// (2026-12-13): it was dropped and counted nowhere.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub support_unread: usize,
-    /// Hypotheses and lessons the appraiser wrote as something other than
-    /// a sentence. Each was passed over and the record kept, so the two
-    /// lists here can be shorter than their author meant. A floor: a
-    /// value that was no list counts once whatever it held. Zero on a row
-    /// from before the field, when such a reply was refused whole.
+    /// Malformed goal hypotheses skipped by the parser. Older rows also
+    /// counted malformed lessons here. A malformed list counts once.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub notes_unread: usize,
     /// A bound cut something: the interpretation, the prediction, a
-    /// hypothesis or lesson, the number of either, an assumption (either
+    /// hypothesis, the number of hypotheses, an assumption (either
     /// half, their number, or a blank one), or a judgment's support list (a
     /// repeated index). Claims are never cut — one over a bound is
     /// dropped and counted in `grounding`.
@@ -1233,7 +1221,6 @@ impl TextAppraisal {
             HYPOTHESIS_MAX_CHARS,
             &mut clipped,
         );
-        let lessons = bound_list(&draft.lessons, MAX_LESSONS, LESSON_MAX_CHARS, &mut clipped);
 
         // The structural half is kept even when the prose prediction is
         // empty: an expected act is a prediction on its own.
@@ -1269,7 +1256,6 @@ impl TextAppraisal {
             backfilled: draft.backfilled,
             expected_act_withheld: draft.expected_act_withheld,
             goal_hypotheses,
-            lessons,
             assumed,
             // What to do next, said after the outcome was known, is a
             // postdiction like the prediction a backfilled row may not keep.
@@ -1417,31 +1403,6 @@ impl CleanRead {
         )
     }
 
-    /// [`Self::same_situation_and_goal`], only of sessions that had ended
-    /// by `ended_by` — the earlier appraisals of a session appraised after
-    /// the fact. The cutoff is applied before the
-    /// newest `n` are taken, or the newest would crowd out every earlier
-    /// one (review of #388). `None` — this session's end unknown — shows
-    /// nothing.
-    pub fn same_situation_and_goal_ended_by(
-        &self,
-        evidence: &SessionEvidence,
-        ended_by: Option<DateTime<Utc>>,
-        n: usize,
-    ) -> Vec<&Clean> {
-        let Some(cutoff) = ended_by else {
-            return Vec::new();
-        };
-        newest_keyed(
-            self.appraisals
-                .iter()
-                .filter(|c| c.session_ended_at.unwrap_or(c.at) <= cutoff),
-            evidence.situation.as_ref(),
-            Some(evidence.session_id.as_str()),
-            n,
-        )
-    }
-
     fn keyed_as(&self, here: Option<&Situation>, not: Option<&str>, n: usize) -> Vec<&Clean> {
         newest_keyed(self.appraisals.iter(), here, not, n)
     }
@@ -1469,156 +1430,12 @@ fn newest_keyed<'a>(
         .filter(|c| region_key(c.situation.as_ref()).as_ref() == Some(&here))
         .collect();
     // Newest by the session's end, not the write: a row written after the
-    // fact is an old session's, and must not rank
-    // ahead of recent ones in either door (review of #388). A row from
-    // before the field falls back to its write.
+    // fact is an old session's, and must not rank ahead of recent ones in
+    // either door (review of #388). A row from before the field falls back
+    // to its write.
     out.sort_by_key(|c| std::cmp::Reverse(c.session_ended_at.unwrap_or(c.at)));
     out.truncate(n);
     out
-}
-
-/// What `goal_context` may serve a run (I2, built as 2c-2): up to
-/// [`PAST_SHOWN`] clean appraisals of the situation the run's rules block
-/// was matched against, the goal included. Only a [`Clean`] is held, so a
-/// tainted appraisal cannot be served whatever the caller loaded.
-///
-/// **Selected in two steps**, because the tool set a run records is not the
-/// one its block was matched against: a front-end takes tools off the
-/// registry after `setup::build` (`tasks work` and a question continuation
-/// withhold `kg_task_update`), and the run record — which a later appraisal
-/// of this run is keyed on — reads the registry as it is when the run
-/// starts. So `select` keeps the clean records that agree on every key but
-/// the tools, and [`Self::for_registry`], called by the loop at run start
-/// with the registry it actually carries, picks the newest that agree on
-/// the tools too. Without the second step a delegated task's retrieval
-/// never matched a past run of the same task (found building it).
-///
-/// No session is excluded, unlike the appraiser's door: a fresh run has no
-/// appraisal of its own, and a resumed session appraised earlier may be
-/// served its own, which is of the same situation and goal by construction.
-#[derive(Debug, Clone, Default)]
-pub struct PastAppraisals {
-    goal: Option<GoalRef>,
-    run: Situation,
-    pool: Vec<Clean>,
-    served: Vec<Clean>,
-    unread: Option<String>,
-}
-
-impl PastAppraisals {
-    /// The clean records toward `run` on every key but the tools, and the
-    /// first selection against `run`'s own tools.
-    pub fn select(read: CleanRead, run: &Situation) -> PastAppraisals {
-        let untooled = |s: &Situation| Situation {
-            tools: Vec::new(),
-            ..s.clone()
-        };
-        let here = region_key(Some(&untooled(run)));
-        let pool: Vec<Clean> = read
-            .appraisals
-            .into_iter()
-            .filter(|c| {
-                here.is_some() && region_key(c.situation.as_ref().map(untooled).as_ref()) == here
-            })
-            .collect();
-        let mut out = PastAppraisals {
-            goal: run
-                .goal
-                .as_ref()
-                .and_then(crate::situation::GoalKey::named)
-                .cloned(),
-            run: run.clone(),
-            pool,
-            served: Vec::new(),
-            unread: None,
-        };
-        let tools = run.tools.clone();
-        out.for_registry(&tools);
-        out
-    }
-
-    /// The store could not be read: nothing is served, and the answer says
-    /// why rather than reading as "no past appraisal".
-    pub fn unread(why: String, run: &Situation) -> PastAppraisals {
-        PastAppraisals {
-            goal: run
-                .goal
-                .as_ref()
-                .and_then(crate::situation::GoalKey::named)
-                .cloned(),
-            run: run.clone(),
-            unread: Some(why),
-            ..PastAppraisals::default()
-        }
-    }
-
-    /// Re-select against the tools the run carries — the registry the run
-    /// record will name.
-    pub fn for_registry(&mut self, tools: &[String]) {
-        let run = Situation {
-            tools: tools.to_vec(),
-            ..self.run.clone()
-        };
-        self.served = newest_keyed(self.pool.iter(), Some(&run), None, PAST_SHOWN)
-            .into_iter()
-            .cloned()
-            .collect();
-    }
-
-    /// The goal the selection is toward — the run's matched goal. Served
-    /// only to a request toward it.
-    pub fn goal(&self) -> Option<&GoalRef> {
-        self.goal.as_ref()
-    }
-
-    pub fn served(&self) -> &[Clean] {
-        &self.served
-    }
-
-    pub fn unread_reason(&self) -> Option<&str> {
-        self.unread.as_deref()
-    }
-}
-
-/// A [`CleanRead`] of `rows` through the same admission the store's door
-/// uses ([`Clean::admit`]) — for a test in another module that needs a
-/// `Clean`, which it cannot otherwise build. A tainted row is withheld here
-/// exactly as `AppraisalStore::clean` withholds it.
-#[cfg(test)]
-pub(crate) fn clean_read_of(rows: Vec<TextAppraisal>) -> CleanRead {
-    let mut read = CleanRead::default();
-    for row in rows {
-        match Clean::admit(row) {
-            Some(c) => read.appraisals.push(c),
-            None => read.withheld += 1,
-        }
-    }
-    read
-}
-
-/// A stored appraisal of session `session` in `situation`, clean or
-/// tainted — the shape `AppraisalStore::record` writes, for other modules'
-/// tests.
-#[cfg(test)]
-pub(crate) fn test_row(
-    session: &str,
-    situation: &Situation,
-    clean: bool,
-    at: &str,
-) -> TextAppraisal {
-    serde_json::from_value(serde_json::json!({
-        "id": format!("apr-{session}"),
-        "at": at,
-        "session_id": session,
-        "origin": if clean { "clean" } else { "untrusted" },
-        "taint": {"private": true, "untrusted": !clean},
-        "situation": situation,
-        "model": "local-model",
-        "interpretation": format!("In {session} the owner wanted the date quoted from the mail."),
-        "prediction": "Next time the owner will want the date confirmed.",
-        "lessons": ["Quote the date from the mail when passing it on."],
-    }))
-    .unwrap()
 }
 
 // ─── The store ──────────────────────────────────────────────────────────────
@@ -2845,7 +2662,6 @@ mod tests {
             unreadable_support: 0,
             unreadable_notes: 0,
             goal_hypotheses: vec!["The owner wants colleagues kept informed.".into()],
-            lessons: vec!["Quote the date from the mail when passing it on.".into()],
             assumed: Vec::new(),
             implication: None,
             expectation_kind: None,
@@ -3305,6 +3121,42 @@ mod tests {
         assert_eq!(got[0].text, "only b.md, and quickly");
     }
 
+    fn legacy_row() -> serde_json::Value {
+        serde_json::json!({
+            "id": "apr-old", "session_id": "s1", "at": "2026-10-01T00:00:00Z",
+            "interpretation": "One check passed.", "goal_hypotheses": ["Verify the export."],
+            "lessons": ["retired"], "affect": "neutral", "valence": {"positive": 1.0}
+        })
+    }
+
+    fn assert_legacy_read((rows, skipped): (Vec<TextAppraisal>, usize)) {
+        assert_eq!((rows.len(), skipped), (1, 0));
+        assert_eq!(rows[0].goal_hypotheses, ["Verify the export."]);
+        assert!(!rows[0].is_clean());
+        let row = serde_json::to_value(&rows[0]).unwrap();
+        for retired in ["lessons", "affect", "valence"] {
+            assert!(row.get(retired).is_none());
+        }
+    }
+
+    #[test]
+    fn legacy_nightly_row_loads() {
+        let store = AppraisalStore::open(temp_root("old-nightly")).unwrap();
+        std::fs::write(store.ledger(), legacy_row().to_string()).unwrap();
+        assert_legacy_read(store.for_owner().unwrap());
+    }
+
+    #[test]
+    fn legacy_in_run_row_loads() {
+        let store = AppraisalStore::open(temp_root("old-in-run")).unwrap();
+        let mut row = legacy_row();
+        row["point"] = serde_json::json!({"kind": "before_write", "turn": 2, "messages": 5});
+        std::fs::write(store.in_run_ledger(), row.to_string()).unwrap();
+        let read = store.in_run_for_owner().unwrap();
+        assert_eq!(read.0[0].point.unwrap().kind, PointKind::BeforeWrite);
+        assert_legacy_read(read);
+    }
+
     /// A newer build's words, fields this build lacks, and a torn line: each
     /// row loads, each unknown degrades toward "not clean" or "no value",
     /// and the torn line costs only itself.
@@ -3398,20 +3250,6 @@ mod tests {
                 },
             ),
             (
-                "lesson length",
-                Draft {
-                    lessons: vec!["l".repeat(LESSON_MAX_CHARS + 1)],
-                    ..draft()
-                },
-            ),
-            (
-                "lesson count",
-                Draft {
-                    lessons: vec!["l".into(); MAX_LESSONS + 1],
-                    ..draft()
-                },
-            ),
-            (
                 "hypothesis length",
                 Draft {
                     goal_hypotheses: vec!["h".repeat(HYPOTHESIS_MAX_CHARS + 1)],
@@ -3439,12 +3277,11 @@ mod tests {
                 .prediction
                 .as_deref()
                 .is_none_or(|p| p.chars().count() <= PREDICTION_MAX_CHARS));
-            assert!(got.lessons.len() <= MAX_LESSONS, "{what}");
+            assert!(got.goal_hypotheses.len() <= MAX_HYPOTHESES, "{what}");
             assert!(got
-                .lessons
+                .goal_hypotheses
                 .iter()
-                .chain(&got.goal_hypotheses)
-                .all(|t| t.chars().count() <= LESSON_MAX_CHARS.max(HYPOTHESIS_MAX_CHARS)));
+                .all(|t| t.chars().count() <= HYPOTHESIS_MAX_CHARS));
             assert!(
                 got.judgments.iter().all(|j| {
                     let mut d = j.because.clone();
@@ -3673,64 +3510,6 @@ mod tests {
         e
     }
 
-    /// I2 (2c-2): what a run is served is keyed like the appraiser's door,
-    /// clean only, and on the tool set the run record will name — the
-    /// registry after a front-end withheld a tool, not the one the block was
-    /// matched against. A tainted appraisal of the very same situation is
-    /// never served; another goal's never is; and a delegated task whose
-    /// block saw `kg_task_update` still finds its past runs, which recorded
-    /// the registry without it. Fails on a selection keyed on the build's
-    /// registry, which served the task nothing.
-    #[test]
-    fn a_run_is_served_clean_appraisals_of_its_recorded_situation_and_goal() {
-        use crate::situation::GoalKey;
-        let toward = |g: &str, tools: &[&str]| {
-            Situation::of_run(
-                &tools.iter().map(|t| t.to_string()).collect::<Vec<_>>(),
-                Some(Path::new("/project")),
-            )
-            .on(Some(SessionKind::Task))
-            .toward(Some(GoalKey::Named(g.parse().unwrap())))
-        };
-        let recorded = toward("task:t-budget", &["mail_search"]);
-        let read = clean_read_of(vec![
-            test_row("s-old", &recorded, true, "2026-09-20T00:00:00Z"),
-            test_row("s-new", &recorded, true, "2026-09-22T00:00:00Z"),
-            test_row("s-tainted", &recorded, false, "2026-09-23T00:00:00Z"),
-            test_row(
-                "s-other-goal",
-                &toward("task:t-other", &["mail_search"]),
-                true,
-                "2026-09-24T00:00:00Z",
-            ),
-        ]);
-        assert_eq!(read.withheld, 1, "the tainted row never becomes a Clean");
-        // The block was matched with `kg_task_update` registered; the run
-        // record, and so every past appraisal, names the registry without it.
-        let built = toward("task:t-budget", &["kg_task_update", "mail_search"]);
-        let mut past = PastAppraisals::select(read, &built);
-        assert!(
-            past.served().is_empty(),
-            "keyed on the build's registry: nothing"
-        );
-        past.for_registry(&["mail_search".to_string()]);
-        let got: Vec<&str> = past
-            .served()
-            .iter()
-            .map(|c| c.session_id.as_str())
-            .collect();
-        assert_eq!(
-            got,
-            vec!["s-new", "s-old"],
-            "newest first, clean, same goal"
-        );
-        assert_eq!(past.goal(), Some(&GoalRef::Task("t-budget".into())));
-        assert!(past.unread_reason().is_none());
-        let unread = PastAppraisals::unread("permission denied".into(), &built);
-        assert!(unread.served().is_empty());
-        assert_eq!(unread.unread_reason(), Some("permission denied"));
-    }
-
     /// The past an appraiser is shown: clean appraisals of the same
     /// situation and goal key — newest first, at most `n`, never the
     /// session's own, never a tainted one (the type cannot hold it). The
@@ -3827,6 +3606,20 @@ mod tests {
             drafts,
             ..OwnerActs::default()
         }
+    }
+
+    #[test]
+    fn readdressed_is_an_edit_for_the_appraisals_prediction() {
+        let drafts = [crate::outbox::readdressed_reply()];
+        let end: DateTime<Utc> = "2026-09-20T12:00:00Z".parse().unwrap();
+        let at = end + chrono::Duration::hours(1);
+        assert_eq!(
+            observe("s1", None, end, &acts(&drafts), at),
+            ObservedAct::Act {
+                act: ExpectedAct::Edited,
+                at
+            }
+        );
     }
 
     /// R37's boundary: "no act" becomes the act that happened only once the
@@ -4647,12 +4440,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A backfilled session's earlier appraisals are chosen with the cutoff
-    /// applied before the newest are taken: one qualifying older appraisal
-    /// behind three newer ones is still shown, where taking the newest three
-    /// first and filtering after would show nothing (review of #388).
+    /// An old session's appraisal written *last* — as the rows a backfill
+    /// left on disk were — does not rank ahead of recent ones for a new
+    /// session. Newest is by the session's end, not the write (review of
+    /// #388).
     #[test]
-    fn an_earlier_appraisal_is_found_behind_newer_ones_for_a_backfill() {
+    fn an_old_sessions_row_written_last_does_not_rank_ahead_of_recent_ones() {
         let root = temp_root("ended-by");
         let dir = root.join("sessions");
         let store = AppraisalStore::open(root.join("appraisals")).unwrap();
@@ -4668,34 +4461,10 @@ mod tests {
                 .unwrap();
             SessionEvidence::read(&path).unwrap()
         };
-        let older = aged(30);
-        store.record(&older, draft(), "m", &known()).unwrap();
-        for _ in 0..3 {
+        for _ in 0..PAST_SHOWN {
             let newer = SessionEvidence::read(&session(&dir, clean_taint())).unwrap();
             store.record(&newer, draft(), "m", &known()).unwrap();
         }
-        let target = aged(20);
-        let read = store.clean().unwrap();
-        let shown = read.same_situation_and_goal_ended_by(&target, target.ended_at(), PAST_SHOWN);
-        assert_eq!(
-            shown
-                .iter()
-                .map(|c| c.session_id.as_str())
-                .collect::<Vec<_>>(),
-            vec![older.session_id()]
-        );
-        // The order it replaces: the newest three, then the cutoff — empty.
-        let mut capped_first = read.same_situation_and_goal(&target, PAST_SHOWN);
-        capped_first.retain(|c| c.session_ended_at.unwrap_or(c.at) <= target.ended_at().unwrap());
-        assert!(capped_first.is_empty());
-        // An unknown end shows nothing.
-        assert!(read
-            .same_situation_and_goal_ended_by(&target, None, PAST_SHOWN)
-            .is_empty());
-
-        // The converse: an old session's appraisal written *last* — a
-        // backfill — does not rank ahead of recent ones for a new session.
-        // Newest is by the session's end, not the write (review of #388).
         let late = aged(40);
         store.record(&late, draft(), "m", &known()).unwrap();
         let fresh = SessionEvidence::read(&session(&dir, clean_taint())).unwrap();
