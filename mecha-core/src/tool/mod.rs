@@ -122,7 +122,8 @@ pub struct ToolOutput {
 }
 
 /// Failure evidence produced by an in-process tool adapter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ToolFailureKind {
     Transport,
 }
