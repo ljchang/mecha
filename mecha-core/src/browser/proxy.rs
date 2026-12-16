@@ -153,11 +153,23 @@ impl Policy {
         resolve: impl Fn(String, u16) -> Vec<SocketAddr> + Send + Sync + 'static,
         waived: impl Fn(&str) -> bool + Send + Sync + 'static,
     ) -> Self {
+        Self::for_tests_async(
+            move |host, port| std::future::ready(resolve(host, port)),
+            waived,
+        )
+    }
+
+    /// A fixture that also visits public sites must be able to await DNS.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn for_tests_async<F>(
+        resolve: impl Fn(String, u16) -> F + Send + Sync + 'static,
+        waived: impl Fn(&str) -> bool + Send + Sync + 'static,
+    ) -> Self
+    where
+        F: std::future::Future<Output = Vec<SocketAddr>> + Send + 'static,
+    {
         let mut policy = Policy::new(&[], &[]);
-        policy.resolve = Arc::new(move |host, port| {
-            let addrs = resolve(host, port);
-            Box::pin(async move { addrs })
-        });
+        policy.resolve = Arc::new(move |host, port| Box::pin(resolve(host, port)));
         policy.waived = Some(Arc::new(waived));
         policy
     }
