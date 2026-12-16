@@ -1,7 +1,7 @@
 # The concept census: what it may count, frozen before it reads
 
 2026-12-15. Step 2 of `CONCEPT-GRAPH-DESIGN.md` §13. Version 1 of the
-census contract. Nothing here is built.
+census contract.
 
 **Written before any session record was read.** Every claim below about
 what a session file holds comes from the code that writes and reads it,
@@ -61,7 +61,7 @@ funnel's rows are disjoint and sum to the admitted population.
 | 2 | `torn` | The file ends in a newline, has no empty line, and every line deserialises as a `session::Record` with no leniency and no duplicate key. A record kind this build cannot name fails here: the opposite of the usual rule that an unknown value degrades and never fails a record, on purpose, because a census that skipped what it could not read would count around it (§8, the build that wrote the records). For the records whose content the census rebuilds (`Message`, `Extend`, `LateResult`), nothing read may be dropped: every key and value on the line must survive re-encoding. A field the line lacks and the current type defaults is not a loss: a row written before a later field existed is an old row, not a torn one. Other records need only deserialise | Narrower than `memory_session::recording::records`, which requires exact re-encoding of every record and would fail an old row; the census has its own comparison, restated in the census because that module is behind a build feature; not `Session::parse`, which skips bad lines |
 | 3 | `kind_unknown` | `SessionMeta::kind` is recorded | Header |
 | 4 | `no_outcome` | At least one `Record::Outcome` | A run the provider failed, or a killed process, leaves none (`Session::record_outcome`) |
-| 5 | `several_runs` | Exactly one `Record::Outcome`, **and** exactly one user message that opens a run: the first message is the only user message holding no `Block::ToolResult`. A steer folds into the message carrying tool results, so it does not count as a second opening | Messages in file order |
+| 5 | `several_runs` | Exactly one `Record::Outcome`, **and** exactly one user message that opens a run: the first message is a user message holding no `Block::ToolResult`, and no later user message without one carries words of the owner's (`agent::owner_text` is non-empty). A steer folds into the message carrying tool results, so it is no second opening; neither is the harness's own user-voice text after a turn that made no calls, which `agent::append_user_text` pushes as a message of its own. Harness text that `owner_text` cannot tell from the owner's still excludes the session: the error is toward leaving a session out | Messages in file order |
 | 6 | `rewritten` | No `Record::Rewrite` and no `Record::GoalContextClear` | Either means the messages on file are not the conversation the run had: a rewrite replaced history (compaction, a rollback), a clear dropped it. Version 1 rebuilds neither. Counted, so the cost of leaving these out is known |
 | 7 | `parked` | The outcome's `stop_cause` is not `StopCause::Parked`, and no `questions::Question` naming this session `is_open()` | Outcome; question store |
 | 8 | `owed` | No tool result still beginning `imagegen::BEING_MADE` without a `Record::LateResult` for it, and no `Record::PendingNote` after the outcome (`Transcript::pending_notes`) | Records |
@@ -153,7 +153,14 @@ more than 5 sessions.
   check is the harness's own call, recorded as a real tool use with a
   real result. It is verification, never the run's work, so it is no
   finished call, opens no batch and can be no prediction point, and it
-  is handed to the extractor as refused, as a staged call is. The live
+  is handed to the extractor as refused, as a staged call is. The
+  refusal set is keyed on a call's name and input, so a call of the
+  model's own with the same name and input is dropped from §7.2 with
+  it: a limit `tool::episodes` has too. A call to one of the harness's
+  memory tools (`tool::episodes::MEMORY_TOOLS`) is left out the same way,
+  though not handed on as refused: it is the harness's memory and never
+  an episode's subject, the miner's extractor drops those names, and the
+  census has to agree with it on what a call is. The live
   refusal trace (`tool::episodes::refused_by_harness`) does not exist for
   a past run, so the census rebuilds what it can of it from the notices
   above.
@@ -270,7 +277,7 @@ them after.
 |---|---|
 | **Enough to build the miner** | Counting independent scoreable points (§7.3), which are at most one per origin group: at least 30 on the test side, with at least 5 succeeded and at least 5 not; and at least 90 on the train side. Two floors set on their own: the cut is by group count and the floors count points, so one does not imply the other, least of all when the newest fifth yields points at a different rate |
 | **Thin: record more first** | Anything less. The report then also gives the monthly rate of new independent scoreable points over the last three complete calendar months in UTC (the zone `RunStats::ended_at` is written in), each origin group dated by the end of the session that supplies its point, so "how long until enough" has an estimate |
-| **Inconclusive** | More than a tenth of the `.jsonl` files found (those listed plus those with no readable header) have no readable header; or more than a tenth of admitted sessions are `torn` (tornness is only asked of admitted sessions, so it has its own denominator); or a store an outcome join needs could not be read. Nothing is concluded either way |
+| **Inconclusive** | More than a tenth of the `.jsonl` files found (those listed plus those with no readable header) have no readable header; or more than a tenth of admitted sessions are `torn` (tornness is only asked of admitted sessions, so it has its own denominator; those over the size bound are never asked, so the share is if anything understated); or a store an outcome join needs could not be read. Nothing is concluded either way |
 
 **What "enough" licenses.** Building the miner, and nothing about what
 it will find. Thirty held-out points estimate the base rate itself only
@@ -316,9 +323,7 @@ lookups. Each has a column or a funnel row above that says how many
 sessions it leaves out, so the next version is chosen by what is being
 lost.
 
-One thing it counts that other readers do not: a model's own calls to
-the harness's memory tools (`tool::episodes::MEMORY_TOOLS`) are finished
-calls here, and a failed one can be a session's prediction point.
-`tool::episodes` and `attempts` leave those names out as never an
-episode's subject. Version 1 keeps "whatever the tool"; the next version
-decides.
+Three of the stores are stricter than "unknown, never zero" (§1), each
+on purpose: a marks ledger or a marker store that cannot be read stops
+the census, because any session might be the one it names; and an
+outcome store that cannot be read makes the reading inconclusive.
