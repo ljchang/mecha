@@ -33,7 +33,7 @@
   import { rowSummary, ROUTING_KEYS } from './outbox-view.js';
   import { placeDrafts, supersededBy, unfilled, unconfirmed, draftedLine, draftClock } from './chat-drafts.js';
   import ReplyRecipients from './ReplyRecipients.svelte';
-  import { mayRelease, approveRequest } from './reply-recipients.js';
+  import { mayRelease, approveRequest, hasSavedRecipients } from './reply-recipients.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { autoChip, autoCoversJobs, autoFrom, autoOffered } from './chat-auto.js';
@@ -778,6 +778,15 @@
     }
   }
 
+  function recipientsSaved(updated) {
+    // A chat read may have rebuilt the card during the save.
+    const entry = entries.find((e) => e.kind === 'draft' && e.id === updated.id);
+    if (entry) {
+      entry.draft = updated;
+      entry.error = null;
+    }
+  }
+
   async function releaseDraft(entry) {
     const { id } = entry;
     const { label, headline } = entry.draft;
@@ -788,8 +797,9 @@
     const card = () => entries.find((e) => e.kind === 'draft' && e.id === id);
     entry.busy = true;
     try {
-      // A reply goes with the recipients this card read, and is held to
-      // them; one whose recipients were not read is not sent from here.
+      // A reply goes with the recipients this card showed, the thread's
+      // or the ones the owner saved, and is held to them. A card that
+      // showed neither cannot send it.
       const res = await fetch(`/api/outbox/${id}/approve`, approveRequest(entry.draft.tool, entry.draft.args, entry.recipients));
       if (!res.ok) throw new Error((await res.text()).trim());
       // The card is replaced rather than ticked: it was a question, and a
@@ -2811,6 +2821,9 @@
       {:else if entry.kind === 'draft'}
         {@const d = entry.draft}
         {@const sum = rowSummary(d)}
+        {@const addressed = hasSavedRecipients(d.tool, d.args)}
+        {@const routing = addressed ? [...ROUTING_KEYS, 'recipients'] : ROUTING_KEYS}
+        {@const inline = ([k, v]) => !routing.includes(k) || (k === 'reply_all' && v === 'true' && !addressed)}
         <div class="qcard dcard">
           <div class="qhead">
             <span class="qkicker">drafted — send it?</span>
@@ -2835,19 +2848,25 @@
           {#each d.headers as [name, value]}
             <div class="dfield"><span class="dkey">{name}</span><span>{value}</span></div>
           {/each}
-          <ReplyRecipients id={entry.id} tool={d.tool} args={d.args} stamp={entry.rereadRecipients ?? 0} onread={(r) => (entry.recipients = r)} />
+          <ReplyRecipients
+            draft={d}
+            disabled={entry.busy}
+            stamp={entry.rereadRecipients ?? 0}
+            onread={(r) => (entry.recipients = r)}
+            onsaved={recipientsSaved}
+          />
           {#if d.body}<div class="dbody">{d.body}</div>{/if}
-          {#each d.other.filter(([k, v]) => !ROUTING_KEYS.includes(k) || (k === 'reply_all' && v === 'true')) as [name, value]}
+          {#each d.other.filter(inline) as [name, value]}
             <div class="dfield"><span class="dkey">{name}</span><span>{value}</span></div>
           {/each}
           <!-- Every argument stays reachable (DraftView's guarantee): the
                routing ids folded above are one click away, as in the outbox. -->
-          {#if d.other.some(([k]) => ROUTING_KEYS.includes(k))}
+          {#if d.other.some(([k]) => routing.includes(k))}
             <button class="dtoggle" onclick={() => (entry.showArgs = !entry.showArgs)}>
               {entry.showArgs ? 'hide' : 'show'} the exact arguments
             </button>
             {#if entry.showArgs}
-              {#each d.other.filter(([k, v]) => ROUTING_KEYS.includes(k) && !(k === 'reply_all' && v === 'true')) as [name, value]}
+              {#each d.other.filter((field) => !inline(field)) as [name, value]}
                 <div class="dfield"><span class="dkey">{name}</span><span>{value}</span></div>
               {/each}
             {/if}
@@ -2872,7 +2891,7 @@
             <div class="dwarn">The last attempt did not send: {entry.failed || d.error}</div>
           {/if}
           <div class="qrow">
-            <button class="qbtn" disabled={entry.busy} onclick={() => keepDraft(entry)}>
+            <button class="qbtn" disabled={entry.busy || entry.recipients?.editing} onclick={() => keepDraft(entry)}>
               Later
             </button>
             <button class="qbtn primary" disabled={entry.busy || !mayRelease(d.tool, d.args, entry.recipients)} onclick={() => releaseDraft(entry)}>

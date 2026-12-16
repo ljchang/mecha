@@ -2,14 +2,14 @@
 // §3.5). The page asks the server, which asks the mailbox; nothing here
 // works a recipient out. What is here is what the page does with the
 // answer: show it, say what is unusual about it, and refuse to offer Send
-// for a reply it could not read.
+// for a reply it could not read unless the owner saved a list.
 
 import { toolSuffix } from './outbox-view.js';
 
 /**
- * A reply whose recipients the server can read, and whose release from the
- * page is held to them (`review::held_reply` is the server's copy of this
- * rule, and the one that decides).
+ * A reply whose recipients the server can read. Unless the owner saved
+ * a list, the page's release is held to them (`review::held_reply` is
+ * the server's copy of this rule, and the one that decides).
  */
 export function isHeldReply(tool, args) {
   return toolSuffix(tool ?? '') === 'mail_reply' && typeof args?.thread_id === 'string';
@@ -30,6 +30,7 @@ export function heldEntry(json) {
   return {
     to,
     cc,
+    answerId: json.answers?.id,
     from: typeof json.answers?.from === 'string' ? json.answers.from.trim() : '',
     own: json.answers?.own === true,
     replyTo: addresses(json.reply_to ?? []) ?? [],
@@ -60,34 +61,91 @@ export function heldNotes(entry) {
   // not read as addresses it is the raw header. It is quoted, so it is
   // read as the message's words and never as a continuation of this
   // sentence.
-  const asked = entry.replyTo.map(quoted).join(', ');
-  if (entry.replyTo.length && entry.followsReplyTo) {
+  const replyTo = entry.replyTo ?? [];
+  const asked = replyTo.map(quoted).join(', ');
+  if (replyTo.length && entry.followsReplyTo) {
     notes.push(
       `The message asks for replies at ${asked}, so this reply goes there and not to its sender, ${quoted(entry.from)}.`,
     );
-  } else if (entry.replyTo.length) {
+  } else if (replyTo.length) {
     notes.push(`The message asks for replies at ${asked}. This reply does not go there.`);
   }
   return notes;
 }
 
-/**
- * May this draft be sent from the page? Anything that is not a held reply:
- * yes, as before. A held reply: only once its recipients were read. A page
- * that showed no recipients and still sent would be the failure this exists
- * to stop.
- */
-export function mayRelease(tool, args, read) {
-  return !isHeldReply(tool, args) || read?.status === 'ok';
+/** The thread still tells us whether the reply would answer a different
+ * message. Its addressing notes describe only its own list. */
+export function recipientReview(args, read, editedBy) {
+  const live = read?.status === 'ok' ? read : null;
+  if (!Object.hasOwn(args ?? {}, 'recipients')) {
+    return { list: live, notes: live ? heldNotes(live) : [], reset: null };
+  }
+  const saved = heldEntry(args.recipients);
+  if (!saved || typeof saved.answerId !== 'string' || !saved.answerId.trim()) {
+    return { list: null, notes: [], reset: live, warning: 'The saved recipients are incomplete. Review this reply again.' };
+  }
+  return {
+    list: saved,
+    notes: [editedBy === 'owner' ? 'You changed who this reply goes to.' : 'The recipients on this draft were changed.'],
+    reset: live,
+    warning: live && live.answerId !== saved.answerId
+      ? 'The thread has moved. Review this reply again before sending.'
+      : null,
+  };
 }
 
-/** The approve request for a draft: a held reply's carries the list read. */
+/** The saved list replaces reply-all. Its raw argument stays available
+ * under the exact arguments on both cards. */
+export function hasSavedRecipients(tool, args) {
+  return isHeldReply(tool, args) && Object.hasOwn(args, 'recipients');
+}
+
+export function canEditRecipients(draft) {
+  return draft.status === 'pending' && !draft.delivery_uncertain && isHeldReply(draft.tool, draft.args);
+}
+
+/** The editor shows full addresses. Reset puts the thread's list here
+ * for review before the same save, so the server decides what changed.
+ * `answers` is the message this card showed the reply answering when the
+ * edit began: the thread's as last read, or the saved one when the thread
+ * could not be read. The save carries it back, and the server saves
+ * nothing when its own read of the thread finds another message. */
+export function recipientFields(list, read) {
+  const live = read?.status === 'ok' ? read.answerId : null;
+  return { to: list.to.join(', '), cc: list.cc.join(', '), answers: live ?? list.answerId };
+}
+
+function post(body) {
+  return { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
+}
+
+export function saveRecipientsRequest(fields) {
+  const split = (text) => text.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
+  const to = split(fields.to);
+  const shown = typeof fields.answers === 'string' && fields.answers.trim() ? fields.answers : null;
+  return to.length && shown ? post({ to, cc: split(fields.cc), answers_id: shown }) : null;
+}
+
+/**
+ * May this draft be sent from the page? Anything that is not a held reply:
+ * yes, as before. A held reply: only once its recipients were read or the
+ * owner saved them. A page that showed no recipients and still sent would
+ * be the failure this exists to stop.
+ */
+export function mayRelease(tool, args, read) {
+  if (!isHeldReply(tool, args)) return true;
+  const review = recipientReview(args, read);
+  return !!review.list && !review.warning && !read?.editing;
+}
+
+/** The approve request for a draft: a held reply's carries the list this
+ * card showed, the owner's saved one included. The release compares it
+ * with the draft, so a card left showing another list sends nothing. */
 export function approveRequest(tool, args, read) {
   if (!isHeldReply(tool, args)) return { method: 'POST' };
-  if (read?.status !== 'ok') throw new Error('its recipients were not read, so it was not sent');
-  return {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ recipients: { to: read.to, cc: read.cc } }),
-  };
+  const review = recipientReview(args, read);
+  if (review.warning) throw new Error(review.warning);
+  if (read?.editing) throw new Error('Save or cancel the recipient changes first.');
+  if (!review.list) throw new Error('its recipients were not read, so it was not sent');
+  return post({ recipients: { to: review.list.to, cc: review.list.cc } });
 }

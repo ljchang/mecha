@@ -4,7 +4,7 @@
   import MailBody from './MailBody.svelte';
   import FileViewer from './FileViewer.svelte';
   import ReplyRecipients from './ReplyRecipients.svelte';
-  import { mayRelease, approveRequest } from './reply-recipients.js';
+  import { mayRelease, approveRequest, recipientReview, hasSavedRecipients } from './reply-recipients.js';
   import { pickRefusal, read as readFile, forRequest } from './compose-files.js';
   import {
     kindOf, KINDS, editsAsEvent, eventFields, eventArgs, inclusiveEnd, whenLabel, eventZone,
@@ -119,9 +119,10 @@
   const mailHeaders = $derived((detail?.headers ?? []).filter(([k]) => MAIL_HEADERS.includes(k)));
   // Routing arguments (a thread id, `reply_all: false`) are not rows: they
   // live under "exact arguments", and a reply-all is a chip on the letter.
-  const shown = ([k]) => !ROUTING_KEYS.includes(k);
+  const addressed = $derived(hasSavedRecipients(detail?.tool, args));
+  const shown = ([k]) => !ROUTING_KEYS.includes(k) && !(k === 'recipients' && addressed);
   const restHeaders = $derived((detail?.headers ?? []).filter(([k]) => !MAIL_HEADERS.includes(k)).filter(shown));
-  const replyAll = $derived(args.reply_all === true);
+  const replyAll = $derived(args.reply_all === true && !addressed);
   // The store prefixes an uncertain attempt's reason with what the heading
   // already says; the pane shows the heading and the reason once each.
   const failWhy = $derived((detail?.error ?? '').replace(/^Delivery outcome unknown[^.;]*[.;]\s*((inspect the destination|reconcile) before retrying\.\s*)?/i, '').trim());
@@ -373,7 +374,8 @@
   // The press holds the send for HOLD_MS and moves on; `commitHeld` makes
   // it. The button goes through the same hold as ↵ — one way to send.
   // Who the open reply goes to, as `ReplyRecipients` read it. A reply is
-  // sent from here only with that list, and the release is held to it.
+  // sent from here only with the list this card showed: that one, or the
+  // one the owner saved on the draft.
   // The read is kept with the draft it was made for: the next draft opens
   // in the same place, and must not be sendable on the last one's list.
   let heldRead = $state(null);
@@ -387,10 +389,18 @@
   const heldNow = $derived(heldRead && heldRead.id === detail?.id ? heldRead.read : null);
   const sendable = $derived(!!detail && mayRelease(detail.tool, detail.args, heldNow));
 
+  function recipientsSaved(updated) {
+    cache[updated.id] = updated;
+    if (detail?.id === updated.id) detail = updated;
+    loadList();
+  }
+
   async function approve(pending = null) {
     if (typeof pending !== 'string') pending = null;
     if (!detail || busy || detail.delivery_uncertain || sending.has(detail.id)) return;
     if (!sendable) {
+      const warning = recipientReview(detail.args, heldNow).warning;
+      if (warning) return say(warning);
       say(
         heldNow?.status === 'error'
           ? 'Who this reply goes to could not be read, so it cannot be sent. Try again on the card.'
@@ -523,8 +533,9 @@
   // the commonest review there is, "fix a word and send it".
   async function saveProse(andSend = false) {
     const id = detail.id;
+    if (busy || (andSend && !sendable)) return;
     const text = await act('edit', { body: editDraft });
-    if (text === null) return;
+    if (text === null || detail?.id !== id) return;
     const note = demotionLine(text);
     if (andSend) return approve(note);
     if (note) say(withNotes('Saved.', note));
@@ -534,7 +545,7 @@
   // words are not touched, and the card shows the files as the outbox now
   // holds them.
   // Files change only on a draft still waiting, and not mid-edit.
-  const isPending = $derived(!!detail && mode === 'read' && pending.some((p) => p.id === detail.id));
+  const isPending = $derived(!!detail && mode === 'read' && !heldNow?.editing && pending.some((p) => p.id === detail.id));
   let filePicker = $state(null);
   let fileNote = $state('');
   async function addFiles(e) {
@@ -680,7 +691,7 @@
       e.preventDefault();
       return;
     }
-    if (mode !== 'read') return;
+    if (mode !== 'read' || heldNow?.editing) return;
     switch (verb) {
       case 'next': move(1); break;
       case 'prev': move(-1); break;
@@ -1008,7 +1019,13 @@
             <div class="card pad"><div class="kicker">notes</div><MailBody text={args.description} compact /></div>
           {/if}
         {:else if kind === 'mail'}
-          <ReplyRecipients id={detail.id} tool={detail.tool} args={detail.args} stamp={heldStamp.id === detail.id ? heldStamp.n : 0} onread={(read, id) => (heldRead = { id, read })} />
+          <ReplyRecipients
+            draft={detail}
+            disabled={busy || mode !== 'read'}
+            stamp={heldStamp.id === detail.id ? heldStamp.n : 0}
+            onread={(read, id) => (heldRead = { id, read })}
+            onsaved={recipientsSaved}
+          />
           {#if readThread}
             <section class="answering" aria-label="What this answers">
               <!-- Only a verified split may say who a reply goes back to: a
@@ -1025,7 +1042,7 @@
                   <div class="newmail" role="status">
                     {@render hazardGlyph()}
                     <span><strong>{since.grew} new {since.grew === 1 ? 'message' : 'messages'} since this was drafted.</strong>
-                      The draft was written before {since.grew === 1 ? 'it' : 'them'}. Sending now replies to {since.newest.name || since.newest.address}.</span>
+                      The draft was written before {since.grew === 1 ? 'it' : 'them'}. The newest message is from {since.newest.name || since.newest.address}.</span>
                   </div>
                   {#if since.added}
                     {#each since.added as m}{@render message(m, m === since.newest)}{/each}
@@ -1242,7 +1259,7 @@
         {#if showArgs}<pre class="argdump">{JSON.stringify(detail.args, null, 2)}</pre>{/if}
       </div>
 
-      {#if !detail.delivery_uncertain && mode !== 'event' && mode !== 'prose'}
+      {#if !detail.delivery_uncertain && !heldNow?.editing && mode !== 'event' && mode !== 'prose'}
         <div class="bar">
           {#if error}
             <!-- At the button that was pressed: a failure reported at the top
@@ -1363,6 +1380,9 @@
   .openfile { padding: 0; border: 0; background: none; font: inherit; color: var(--accent-400); cursor: pointer; text-align: left; overflow-wrap: anywhere; }
   .openfile:hover { text-decoration: underline; }
   .addfile { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+  .addfile .ghost { background: none; color: inherit; border: 1px solid #2a2a38; border-radius: var(--radius-chip); padding: 5px 10px; font-size: 13px; cursor: pointer; }
+  .addfile .ghost:hover { border-color: var(--accent-700); }
+  .addfile .ghost:disabled { opacity: .55; cursor: default; }
   .hkey { font-family: var(--mono); font-size: 11px; color: var(--text-muted); min-width: 64px; padding-top: 1px; }
   .hval { overflow-wrap: anywhere; min-width: 0; }
   .prosebox { display: block; width: 100%; box-sizing: border-box; border: 0; background: var(--void); color: var(--text); font-family: var(--sans); font-size: 14px; line-height: 1.6; padding: 16px 20px; resize: vertical; outline: none; }

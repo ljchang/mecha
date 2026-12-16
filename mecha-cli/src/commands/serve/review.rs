@@ -21,6 +21,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Serialize;
+use serde_json::Value;
 
 use mecha_core::outbox::{DraftView, OutboxItem, OutboxKind, OutboxStore};
 use mecha_core::{outbox_source, session::Session};
@@ -1119,9 +1120,10 @@ pub async fn attach(
 /// the exact arguments on screen); `--yes` hands that confirmation to the
 /// CLI, exactly as the TUI modal does.
 ///
-/// **A reply is released from here only with the recipients its review
-/// showed** (`recipients`, the answer of [`recipients`]): the release is
-/// held to that list and refused when the thread now gives another
+/// **A reply is released only with the recipients its review showed**
+/// (`recipients`: the answer of [`recipients`], or the owner's saved list
+/// when the card showed that): the release is held to that list and
+/// refused when the thread, or the draft, now gives another
 /// (`DRAFTS-HOME-DESIGN.md` §3.5). A reply approved here without one was
 /// approved on a page that could not say who it goes to, which is how a
 /// reply reached its own writer on 2026-12-13, so it is refused and not
@@ -1137,7 +1139,7 @@ pub async fn approve(
         Ok(item) => item,
         Err(refusal) => return *refusal,
     };
-    match release_command(&id, held_reply(&item), list) {
+    match release_command(&id, &item, list) {
         Ok(command) => {
             let command: Vec<&str> = command.iter().map(String::as_str).collect();
             verb(&state, &command).await
@@ -1147,18 +1149,23 @@ pub async fn approve(
 }
 
 /// The release a page's approve becomes, or why there is none. A reply
-/// whose recipients mecha can read (`held`) is released only with the list
-/// its page showed, and held to it. This is the half of the rule that does
-/// not depend on the page: a page that showed no list, an old one or one
-/// rewritten, is refused here and nothing is sent unheld. A list sent with
-/// anything else is refused too, since nothing would hold that send to it.
+/// whose recipients mecha can read is held to the list its page showed,
+/// the owner's own list included: the page shows that one from the draft
+/// and sends it back, and the release compares the two
+/// (`outbox::release_args`). So a page still showing the thread's list
+/// after another card saved the owner's cannot send to a list it did not
+/// show (review of #1109). This is the half of the rule that does not
+/// depend on the page: a page that showed no list, an old one or one
+/// rewritten, is refused here and nothing is sent unheld. A list sent
+/// with anything else is refused too, since nothing would hold that send
+/// to it.
 fn release_command(
     id: &str,
-    held: bool,
-    list: Option<serde_json::Value>,
+    item: &OutboxItem,
+    list: Option<Value>,
 ) -> Result<Vec<String>, &'static str> {
     let mut command: Vec<String> = ["outbox", "approve", id, "--yes"].map(String::from).into();
-    match (held, list) {
+    match (held_reply(item), list) {
         (false, None) => {}
         // One token: the value is a flag's and never read as another flag.
         (true, Some(list)) => command.push(format!("--expect-recipients={list}")),
@@ -1221,30 +1228,41 @@ fn reply_recipients_args(item: &OutboxItem) -> Option<Vec<String>> {
 /// (`mecha-mail reply-recipients`), with no agent, tool or model in the
 /// path. `404` for a draft that is not a reply this can read. A failed
 /// read is an error and never an empty list: the page offers no Send for a
-/// reply it could not read.
+/// reply it could not read unless the owner saved a list.
 pub async fn recipients(State(state): St, UrlPath(id): UrlPath<String>) -> Response {
     let item = match staged(&state, &id) {
         Ok(item) => item,
         Err(refusal) => return *refusal,
     };
-    let Some(args) = reply_recipients_args(&item) else {
-        return (
-            StatusCode::NOT_FOUND,
-            "not a reply whose recipients can be read\n",
-        )
-            .into_response();
+    match read_recipients(&item).await {
+        Ok(answer) => Json(answer).into_response(),
+        Err(refusal) => *refusal,
+    }
+}
+
+async fn read_recipients(item: &OutboxItem) -> Result<Value, Box<Response>> {
+    let Some(args) = reply_recipients_args(item) else {
+        return Err(Box::new(
+            (
+                StatusCode::NOT_FOUND,
+                "not a reply whose recipients can be read\n",
+            )
+                .into_response(),
+        ));
     };
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let read = super::mail::mail_program(&args).await;
-    match read.map(|out| serde_json::from_slice::<serde_json::Value>(&out)) {
-        Ok(Ok(answer)) => Json(answer).into_response(),
-        Ok(Err(e)) => (
-            StatusCode::BAD_GATEWAY,
-            format!("unreadable recipients: {e}\n"),
+    let out = super::mail::mail_program(&args)
+        .await
+        .map_err(|e| Box::new(e.into_response()))?;
+    serde_json::from_slice(&out).map_err(|e| {
+        Box::new(
+            (
+                StatusCode::BAD_GATEWAY,
+                format!("unreadable recipients: {e}\n"),
+            )
+                .into_response(),
         )
-            .into_response(),
-        Err(e) => e.into_response(),
-    }
+    })
 }
 
 /// One staged draft, for a route that acts on it, by its whole id: the
@@ -1315,6 +1333,172 @@ pub async fn reject(
     verb(&state, &["outbox", "reject", &id, "--reason", reason]).await
 }
 
+/// The list the page names. The mail server checks each mailbox again at
+/// release with the same check (`parsed_address`), so one entry cannot
+/// turn into two recipients in a header. A Cc left out is no Cc, as the
+/// mail server reads it.
+fn recipient_list(list: &Value) -> Result<(Vec<String>, Vec<String>), &'static str> {
+    let field = |key: &str, what: &'static str| {
+        let entries = match &list[key] {
+            Value::Null if key == "cc" => return Ok(Vec::new()),
+            Value::Array(entries) => entries,
+            _ => return Err(what),
+        };
+        entries
+            .iter()
+            .map(|entry| {
+                entry
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| mecha_core::mail_rules::engine::parsed_address(s).is_some())
+                    .map(str::to_owned)
+                    .ok_or("use one bare address per To or Cc entry")
+            })
+            .collect::<Result<Vec<_>, _>>()
+    };
+    if list["to"].as_array().is_none_or(Vec::is_empty) {
+        return Err("a reply needs at least one To address");
+    }
+    Ok((
+        field("to", "To must be a list of addresses")?,
+        field("cc", "Cc must be a list of addresses")?,
+    ))
+}
+
+/// The list the mailbox read gave, as text to compare with: the mail
+/// server's own answer, so both fields are lists and To names someone, or
+/// the read is short. Its addresses are not put through the page's check.
+/// They are compared and never sent from here, and a thread whose own list
+/// holds an address that check would refuse can still be re-addressed
+/// (review of #1109).
+fn read_list(answer: &Value) -> Option<(Vec<String>, Vec<String>)> {
+    let field = |key: &str| {
+        answer[key]
+            .as_array()?
+            .iter()
+            .map(|e| e.as_str().map(str::trim).filter(|s| !s.is_empty()))
+            .map(|e| e.map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+    };
+    let to = field("to")?;
+    (!to.is_empty()).then_some(())?;
+    Some((to, field("cc")?))
+}
+
+/// The whole arguments to pass to the ordinary edit, or None when there
+/// is nothing to write. Saving the rule's own answer as an owner's list
+/// would turn off the comparison with the thread for an unchanged reply.
+async fn recipient_edit(
+    item: &OutboxItem,
+    page: &Value,
+    read: impl std::future::Future<Output = Result<Value, Box<Response>>>,
+) -> Result<Option<Value>, Box<Response>> {
+    let refuse =
+        |status: StatusCode, why: &str| Box::new((status, format!("{why}\n")).into_response());
+    if !held_reply(item) {
+        return Err(refuse(
+            StatusCode::BAD_REQUEST,
+            "not a reply whose recipients can be read",
+        ));
+    }
+    if item.status != "pending" || item.delivery_uncertain() {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            "this reply is not waiting for edits",
+        ));
+    }
+    let (to, cc) = recipient_list(page).map_err(|why| refuse(StatusCode::BAD_REQUEST, why))?;
+    // The message the card showed this reply answering. A precondition and
+    // never the stamp: with it the page can cause a refusal, nothing else.
+    let shown = page["answers_id"]
+        .as_str()
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| {
+            refuse(
+                StatusCode::BAD_REQUEST,
+                "the page did not say which message its recipients were read for",
+            )
+        })?;
+    let answer = read.await?;
+    let unreadable = || {
+        refuse(
+            StatusCode::BAD_GATEWAY,
+            "could not read the recipients and the message this reply answers",
+        )
+    };
+    let (rule_to, rule_cc) = read_list(&answer).ok_or_else(unreadable)?;
+    let id = answer["answers"]["id"]
+        .as_str()
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(unreadable)?;
+    let from = answer["answers"]["from"].as_str().ok_or_else(unreadable)?;
+    // This read is a second one: the card's list came from an earlier read.
+    // A message that arrived between them would be recorded as the one the
+    // owner reviewed, and every later check would compare it with itself.
+    if id != shown {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            "this reply would now answer a different message from the one this card showed. \
+             Nothing was saved. Read the thread again before changing who it goes to.",
+        ));
+    }
+    let set = |list: &[String]| {
+        list.iter()
+            .map(|s| s.to_ascii_lowercase())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let mut args = item.args.clone();
+    if set(&to) == set(&rule_to) && set(&cc) == set(&rule_cc) {
+        if args.get("recipients").is_none() {
+            return Ok(None);
+        }
+        args.as_object_mut()
+            .expect("held reply has a thread_id")
+            .remove("recipients");
+    } else {
+        args["recipients"] = serde_json::json!({
+            "to": to, "cc": cc, "answers": {"id": id, "from": from}
+        });
+    }
+    Ok(Some(args))
+}
+
+/// POST /api/outbox/{id}/recipients — the page names To and Cc, and the
+/// message its card showed the reply answering (`answers_id`). What is
+/// recorded comes from the mailbox read made here, and nothing is saved
+/// when that read finds another message than the card's.
+pub async fn save_recipients(
+    State(state): St,
+    UrlPath(id): UrlPath<String>,
+    Json(page): Json<Value>,
+) -> Response {
+    let item = match staged(&state, &id) {
+        Ok(item) => item,
+        Err(refusal) => return *refusal,
+    };
+    let args = match recipient_edit(&item, &page, read_recipients(&item)).await {
+        Ok(Some(args)) => args,
+        Ok(None) => {
+            return Json(serde_json::json!({"ok": true, "output": "no change"})).into_response()
+        }
+        Err(refusal) => return *refusal,
+    };
+    // The mailbox may take a minute. Do not put back a body or files
+    // another edit changed while we waited for it.
+    match staged(&state, &id) {
+        Ok(now) if now.args != item.args => {
+            return (
+                StatusCode::CONFLICT,
+                "the draft changed. Review it again.\n",
+            )
+                .into_response()
+        }
+        Err(refusal) => return *refusal,
+        _ => {}
+    }
+    edit_file(&state, &id, "--args-file", "json", &args.to_string()).await
+}
+
 /// POST /api/outbox/{id}/edit — the prose through `--body-file`, so the one
 /// implementation of "edit" (guards, learning capture, no-prose refusal)
 /// stays in the CLI.
@@ -1325,7 +1509,24 @@ pub async fn edit(
 ) -> Response {
     let (flag, ext, content) = match (body.body, body.args) {
         (Some(text), None) => ("--body-file", "md", text),
-        (None, Some(args)) if args.is_object() => ("--args-file", "json", args.to_string()),
+        (None, Some(args)) if args.is_object() => {
+            // The event editor sends whole arguments. It must not be a
+            // second way for the page to supply a reply's answers.id.
+            let item = match staged(&state, &id) {
+                Ok(item) => item,
+                Err(refusal) => return *refusal,
+            };
+            if item.tool.rsplit("__").next() == Some("mail_reply")
+                && args.get("recipients") != item.args.get("recipients")
+            {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    "change To and Cc on the reply card\n",
+                )
+                    .into_response();
+            }
+            ("--args-file", "json", args.to_string())
+        }
         (None, Some(_)) => {
             return (StatusCode::BAD_REQUEST, "`args` must be a JSON object\n").into_response()
         }
@@ -1337,12 +1538,22 @@ pub async fn edit(
                 .into_response()
         }
     };
-    let path = match write_private_temp(ext, &content) {
+    edit_file(&state, &id, flag, ext, &content).await
+}
+
+async fn edit_file(
+    state: &super::WebState,
+    id: &str,
+    flag: &str,
+    ext: &str,
+    content: &str,
+) -> Response {
+    let path = match write_private_temp(ext, content) {
         Ok(path) => path,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}\n")).into_response(),
     };
     let path_str = path.to_string_lossy().to_string();
-    let result = verb(&state, &["outbox", "edit", &id, flag, &path_str]).await;
+    let result = verb(state, &["outbox", "edit", id, flag, &path_str]).await;
     let _ = std::fs::remove_file(&path);
     result
 }
@@ -1942,7 +2153,7 @@ mod tests {
             "mail__mail_send",
             json!({"to": "priya@example.edu", "subject": "s", "body_markdown": "hi"}),
         );
-        let ask = |id: &str, body: Option<serde_json::Value>| {
+        let post = |id: &str, action: &str, body: Option<serde_json::Value>| {
             let mut state = super::super::tests::test_state();
             state.review = std::sync::Arc::new(ReviewState {
                 outbox_root: root.clone(),
@@ -1950,7 +2161,7 @@ mod tests {
             });
             let mut request = Request::builder()
                 .method("POST")
-                .uri(format!("/api/outbox/{id}/approve"))
+                .uri(format!("/api/outbox/{id}/{action}"))
                 .header("Tailscale-User-Login", "owner@example.com")
                 .header("x-mecha-request", "1");
             let body = match body {
@@ -1973,6 +2184,7 @@ mod tests {
             }
         };
 
+        let ask = |id: &str, body| post(id, "approve", body);
         let (status, said) = ask(&reply, None).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
         assert!(said.contains("recipients were not read"), "{said}");
@@ -1989,6 +2201,17 @@ mod tests {
         // A draft that is not there is not a store that would not open.
         let (status, _) = ask("no-such-draft", Some(list)).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+        // The save route refuses before a mailbox read, and the whole
+        // arguments edit cannot be used to choose the message from the page.
+        let empty = json!({"to": [], "cc": []});
+        let (status, said) = post(&reply, "recipients", Some(empty)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
+        assert!(said.contains("at least one To"), "{said}");
+        let forged = json!({"args": {"thread_id": "t", "recipients": thread_list()}});
+        let (status, said) = post(&reply, "edit", Some(forged)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
+        assert!(said.contains("change To and Cc"), "{said}");
+        assert!(!store.item(&reply).unwrap().edited());
         assert_eq!(store.item(&reply).unwrap().status, "pending");
         assert_eq!(store.item(&send).unwrap().status, "pending");
         let _ = std::fs::remove_dir_all(&root);
@@ -1999,13 +2222,16 @@ mod tests {
     /// showed, or not at all.
     #[test]
     fn a_reply_is_released_from_the_page_only_with_the_list_it_showed() {
+        let reply = item("d1", "pending", "2026-01-01T00:00:00Z");
+        let mut other = reply.clone();
+        other.tool = "mail__mail_send".into();
         let list = json!({"to": ["priya@example.edu"], "cc": []});
         assert_eq!(
-            release_command("d1", false, None).unwrap(),
+            release_command("d1", &other, None).unwrap(),
             ["outbox", "approve", "d1", "--yes"]
         );
         assert_eq!(
-            release_command("d1", true, Some(list.clone())).unwrap(),
+            release_command("d1", &reply, Some(list.clone())).unwrap(),
             [
                 "outbox",
                 "approve",
@@ -2015,14 +2241,215 @@ mod tests {
             ]
         );
         // The page that showed no list: nothing is released, held or not.
-        let why = release_command("d1", true, None).unwrap_err();
+        let why = release_command("d1", &reply, None).unwrap_err();
         assert!(
             why.contains("were not read") && why.contains("not sent"),
             "{why}"
         );
         // And a list nothing would hold the send to is not dropped quietly.
-        let why = release_command("d1", false, Some(list)).unwrap_err();
+        let why = release_command("d1", &other, Some(list)).unwrap_err();
         assert!(why.contains("nothing was sent"), "{why}");
+    }
+
+    #[test]
+    fn a_reply_with_saved_recipients_is_still_held_to_the_list_its_card_showed() {
+        let mut reply = item("d1", "pending", "2026-01-01T00:00:00Z");
+        assert!(release_command("d1", &reply, None).is_err());
+        let list = json!({"to": ["desk@example.edu"], "cc": []});
+        assert!(
+            release_command("d1", &reply, Some(list.clone())).unwrap()[4]
+                .starts_with("--expect-recipients=")
+        );
+        reply.args["recipients"] = json!({
+            "to": ["other@example.com"], "cc": [],
+            "answers": {"id": "m1", "from": "desk@example.edu"}
+        });
+        // Review of #1109: the pin was dropped here for such a draft, so a
+        // page that showed the thread's list sent to the owner's. It is
+        // passed on, whichever list it names, for the release to compare;
+        // and a page that showed none still sends nothing.
+        assert_eq!(
+            release_command("d1", &reply, Some(list.clone())).unwrap()[4],
+            format!("--expect-recipients={list}")
+        );
+        assert!(release_command("d1", &reply, None).is_err());
+    }
+
+    fn thread_list() -> Value {
+        json!({
+            "to": ["desk@example.edu", "Office@example.com"], "cc": ["team@example.edu"],
+            "answers": {"id": "m1", "from": "desk@example.edu", "own": false}
+        })
+    }
+
+    #[tokio::test]
+    async fn matching_the_thread_writes_nothing_or_removes_the_saved_list() {
+        let mut reply = item("d1", "pending", "2026-01-01T00:00:00Z");
+        let page = json!({"to": [" office@example.com ", "DESK@example.edu", "desk@example.edu"],
+            "cc": [" Team@example.edu "], "answers_id": "m1"});
+        let read = || async { Ok(thread_list()) };
+        assert_eq!(recipient_edit(&reply, &page, read()).await.unwrap(), None);
+        let before = reply.args.clone();
+        reply.args["recipients"] = json!({"to": ["another@example.com"], "cc": []});
+        assert_eq!(
+            recipient_edit(&reply, &page, read()).await.unwrap(),
+            Some(before)
+        );
+    }
+
+    #[tokio::test]
+    async fn changing_to_and_cc_records_only_the_message_the_mailbox_read() {
+        let reply = item("d1", "pending", "2026-01-01T00:00:00Z");
+        // Same addresses, different fields. A page cannot name the message.
+        let page = json!({
+            "to": [" team@example.edu "], "cc": ["desk@example.edu", "Office@example.com"],
+            "answers": {"id": "other", "from": "another@example.com"},
+            "answers_id": "m1",
+            "body_markdown": "different"
+        });
+        let mut expected = reply.args.clone();
+        expected["recipients"] = json!({
+            "to": ["team@example.edu"], "cc": ["desk@example.edu", "Office@example.com"],
+            "answers": {"id": "m1", "from": "desk@example.edu"}
+        });
+        assert_eq!(
+            recipient_edit(&reply, &page, async { Ok(thread_list()) })
+                .await
+                .unwrap(),
+            Some(expected)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_or_incomplete_read_cannot_save_recipients() {
+        let reply = item("d1", "pending", "2026-01-01T00:00:00Z");
+        let page = json!({"to": ["other@example.com"], "cc": [], "answers_id": "m1"});
+        let failed = async { Err(Box::new(StatusCode::SERVICE_UNAVAILABLE.into_response())) };
+        assert_eq!(
+            recipient_edit(&reply, &page, failed)
+                .await
+                .unwrap_err()
+                .status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        for key in ["id", "from", "to", "cc"] {
+            let mut incomplete = thread_list();
+            if matches!(key, "id" | "from") {
+                incomplete["answers"][key] = Value::Null;
+            } else {
+                incomplete[key] = Value::Null;
+            }
+            let refusal = recipient_edit(&reply, &page, async { Ok(incomplete) })
+                .await
+                .unwrap_err();
+            assert_eq!(refusal.status(), StatusCode::BAD_GATEWAY);
+        }
+    }
+
+    /// Review of #1109: the stamp came from the read made when Save was
+    /// pressed, so a message that arrived while the owner typed was recorded
+    /// as the one reviewed. The page says which message its card showed, and
+    /// a save for any other writes nothing; a page that says none is refused
+    /// before the mailbox is read.
+    #[tokio::test]
+    async fn a_save_for_a_message_the_card_did_not_show_writes_nothing() {
+        let mut reply = item("d1", "pending", "2026-01-01T00:00:00Z");
+        let mut page = json!({"to": ["other@example.com"], "cc": [], "answers_id": "m0"});
+        let moved = |reply: &OutboxItem, page: &Value| {
+            let (reply, page) = (reply.clone(), page.clone());
+            async move {
+                recipient_edit(&reply, &page, async { Ok(thread_list()) })
+                    .await
+                    .unwrap_err()
+                    .status()
+            }
+        };
+        assert_eq!(moved(&reply, &page).await, StatusCode::CONFLICT);
+        // Going back to the thread's list is a save too.
+        reply.args["recipients"] = json!({"to": ["another@example.com"], "cc": []});
+        page["to"] = thread_list()["to"].clone();
+        page["cc"] = thread_list()["cc"].clone();
+        assert_eq!(moved(&reply, &page).await, StatusCode::CONFLICT);
+        for unsaid in [Value::Null, json!(""), json!("  "), json!(7)] {
+            page["answers_id"] = unsaid;
+            let refusal = recipient_edit(&reply, &page, async {
+                panic!("read mail for a page that named no message")
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(refusal.status(), StatusCode::BAD_REQUEST);
+        }
+    }
+
+    /// Review of #1109: the thread's own list is compared and never sent
+    /// from here, so an address the page's check would refuse does not make
+    /// a good read a failed one; and a page that names no Cc names none.
+    #[tokio::test]
+    async fn a_thread_with_an_unusual_address_can_still_be_readdressed() {
+        let reply = item("d1", "pending", "2026-01-01T00:00:00Z");
+        let mut thread = thread_list();
+        thread["to"] = json!(["\"front desk\"@example.edu"]);
+        thread["cc"] = json!([]);
+        let page = json!({"to": ["desk@example.com"], "answers_id": "m1"});
+        let saved = recipient_edit(&reply, &page, async { Ok(thread.clone()) })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            saved["recipients"],
+            json!({"to": ["desk@example.com"], "cc": [],
+                "answers": {"id": "m1", "from": "desk@example.edu"}})
+        );
+        // The page still cannot name such an address itself.
+        let page = json!({"to": ["\"front desk\"@example.edu"], "cc": [], "answers_id": "m1"});
+        let refusal = recipient_edit(&reply, &page, async { Ok(thread) })
+            .await
+            .unwrap_err();
+        assert_eq!(refusal.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn only_a_pending_reply_with_a_to_and_bare_addresses_can_change_recipients() {
+        let mut reply = item("d1", "pending", "2026-01-01T00:00:00Z");
+        let mut page = json!({"to": ["desk@example.com"], "cc": [], "answers_id": "m1"});
+        for (field, value, why) in [
+            ("to", json!([]), "at least one To"),
+            ("to", json!(["Desk <desk@example.com>"]), "one bare address"),
+            (
+                "cc",
+                json!(["desk@example.com,other@example.com"]),
+                "one bare address",
+            ),
+            ("cc", json!([12]), "one bare address"),
+            ("to", json!(["nobody"]), "one bare address"),
+        ] {
+            page[field] = value;
+            let refusal = recipient_edit(&reply, &page, async { panic!("invalid edit read mail") })
+                .await
+                .unwrap_err();
+            let body = axum::body::to_bytes(refusal.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert!(String::from_utf8_lossy(&body).contains(why));
+            page = json!({"to": ["desk@example.com"], "cc": [], "answers_id": "m1"});
+        }
+        reply.status = "sent".into();
+        assert_eq!(
+            recipient_edit(&reply, &page, async { Ok(thread_list()) })
+                .await
+                .unwrap_err()
+                .status(),
+            StatusCode::CONFLICT
+        );
+        reply.status = "pending".into();
+        reply.tool = "mail__mail_send".into();
+        let refusal = recipient_edit(&reply, &page, async { Ok(thread_list()) })
+            .await
+            .unwrap_err();
+        let body = axum::body::to_bytes(refusal.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("not a reply"));
     }
 
     /// The read behind a reply's review is asked with the reply's own
