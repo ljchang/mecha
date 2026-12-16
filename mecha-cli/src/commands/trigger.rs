@@ -18,6 +18,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use mecha_core::agent::{CancelHandle, Conversation, RunContext};
+use mecha_core::conclusion::Conclusion;
 use mecha_core::config::PermissionMode;
 use mecha_core::message::Message;
 use mecha_core::questions::{ParkingAsker, QuestionStore, Resume};
@@ -529,6 +530,12 @@ fn print_run(r: &RunRecord) {
     }
     if let Some(cause) = r.stop_cause {
         line.push_str(&format!(" · {}", cause.describe()));
+    }
+    // Only where it says something the status column does not: a row whose
+    // status is `ok` and whose run was cut off or refused.
+    let conclusion = r.conclusion();
+    if r.status == RunStatus::Ok && conclusion.interrupts() {
+        line.push_str(&format!(" · {conclusion}"));
     }
     if let Some(c) = r.cost_usd {
         line.push_str(&format!(" · ${c:.3}"));
@@ -1044,8 +1051,23 @@ fn settle(
         }
         (Ok(text), None) => {
             record.status = RunStatus::Ok;
-            record.summary = first_line(&text);
-            Some(text)
+            // The status stays `ok`: it accounts for the slot, and the
+            // schedule and the carry both read it. What the owner is told is
+            // another matter. A run the wall clock or a ceiling ended left a
+            // partial answer, and one whose send was refused did not reach
+            // who it meant to; delivered bare, either reads as the answer.
+            let has_text = !text.trim().is_empty();
+            let Some((note, notice)) = ending_notice(t, record, has_text) else {
+                record.summary = first_line(&text);
+                return Some(text);
+            };
+            if has_text {
+                record.summary = first_line(&format!("{note}: {}", first_line(&text)));
+                Some(format!("{notice}\n\n{text}"))
+            } else {
+                record.summary = first_line(&note);
+                Some(notice)
+            }
         }
         (Err(e), None) => {
             record.status = RunStatus::Error;
@@ -1054,6 +1076,47 @@ fn settle(
             None
         }
     }
+}
+
+/// The ledger summary prefix and the delivery's opening line, both from
+/// the record's [`Conclusion`]. A staged draft is the outbox's to show.
+fn ending_notice(t: &Trigger, record: &RunRecord, has_text: bool) -> Option<(String, String)> {
+    let note = match record.conclusion() {
+        Conclusion::Blocked => {
+            let reason = match record.blocked_sends {
+                0 => "every call it made was refused".to_string(),
+                1 => "1 send was refused".to_string(),
+                n => format!("{n} sends were refused"),
+            };
+            return Some((
+                format!("blocked, {reason}"),
+                format!("The `{}` run finished, but {reason}.", t.name),
+            ));
+        }
+        Conclusion::Incomplete => match record.stop_cause {
+            Some(cause) => format!("incomplete, it {}", cause.describe()),
+            None => "incomplete".to_string(),
+        },
+        // A run that failed and still came back `Ok` (`StopCause::NoOutput`:
+        // the loop returns an outcome with empty text). Its ledger status is
+        // `ok` and, delivered bare, it is an empty message. A failure whose
+        // status is `error` never reaches this: that is `settle`'s other arm.
+        Conclusion::Failed => match record.stop_cause {
+            Some(cause) => format!("failed, it {}", cause.describe()),
+            None => "failed".to_string(),
+        },
+        _ => return None,
+    };
+    let tail = if has_text {
+        "What follows is what it left."
+    } else {
+        "It left nothing."
+    };
+    let notice = format!(
+        "The `{}` run did not finish cleanly ({note}). {tail}",
+        t.name
+    );
+    Some((note, notice))
 }
 
 /// What `notify` is handed when the run ended on a question: that it is
@@ -1572,19 +1635,29 @@ async fn run_agent(
     record.turns = outcome.turns;
     record.cost_usd = outcome.cost_usd;
     record.blocked_sends = outcome.blocked_sends;
-    record.staged = outcome.tool_calls.iter().filter(|c| c.staged).count() as u32;
-    record.tool_calls = outcome.tool_calls.len() as u32;
+    // A declared check the harness ran is not a call the model made
+    // (`step::CHECK_TRACE`), and `RunStats::of_run` leaves it out of the same
+    // four counts. They must agree: a conclusion compares refused calls
+    // with all calls, and a ledger row and a transcript that count
+    // differently would conclude the same run two ways.
+    let calls = || {
+        outcome
+            .tool_calls
+            .iter()
+            .filter(|c| c.name != mecha_core::step::CHECK_TRACE)
+    };
+    record.staged = calls().filter(|c| c.staged).count() as u32;
+    record.tool_calls = calls().count() as u32;
     // `unknown` counts: naming a tool that does not exist is the environment
     // refusing the call, and it costs the same turn. A denial does not — a
     // policy said no, which is the harness working — and that exclusion must
     // be written out, because a denied trace sets `is_error` as well. Without
     // it the shipped read-only `morning` trigger, which denies every call
     // outside its allowlist, raises a doctor finding for behaving correctly.
-    record.tool_errors = outcome
-        .tool_calls
-        .iter()
+    record.tool_errors = calls()
         .filter(|c| c.unknown || (c.is_error && !c.denied))
         .count() as u32;
+    record.tool_denied = Some(calls().filter(|c| c.denied).count() as u32);
     record.ended_on_failed_call = outcome.ended_on_failed_call;
     record.taint = outcome.taint;
     // Recorded only when it is news: `Completed` is the ordinary case, and a
@@ -2026,8 +2099,82 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("could not be written"));
-        assert!(notice.contains("has a question for you"), "{notice}");
+        assert!(
+            notice.starts_with("The `morning` run has a question for you"),
+            "{notice}"
+        );
         assert!(notice.contains("Which room is the review in?"), "{notice}");
+    }
+
+    #[test]
+    fn incomplete_and_failed_deliveries_say_what_the_run_left() {
+        let t = morning();
+        // A run its wall clock ended keeps `ok` for the slot, and the
+        // delivery and the summary both say it is partial.
+        let mut record = RunRecord::started("morning", None, false);
+        record.stop_cause = Some(mecha_core::agent::StopCause::Shutdown);
+        let notice = settle(&t, &mut record, Ok("Two meetings so far".into()), |_| {
+            String::new()
+        })
+        .expect("the partial answer is still delivered");
+        assert_eq!(record.status, RunStatus::Ok);
+        assert_eq!(
+            notice,
+            "The `morning` run did not finish cleanly (incomplete, it was shut down). \
+             What follows is what it left.\n\nTwo meetings so far"
+        );
+        assert!(
+            record.summary.starts_with("incomplete"),
+            "{}",
+            record.summary
+        );
+
+        // A run that produced no answer comes back `Ok` with empty text. It
+        // is said, and not delivered as an empty message.
+        let mut record = RunRecord::started("morning", None, false);
+        record.stop_cause = Some(mecha_core::agent::StopCause::NoOutput);
+        let notice = settle(&t, &mut record, Ok(String::new()), |_| String::new())
+            .expect("a run with no answer is still said");
+        assert_eq!(record.status, RunStatus::Ok);
+        assert_eq!(
+            notice,
+            "The `morning` run did not finish cleanly (failed, it produced no answer, \
+             and did not recover when asked). It left nothing."
+        );
+        assert!(record.summary.starts_with("failed"), "{}", record.summary);
+    }
+
+    #[test]
+    fn a_blocked_delivery_says_the_run_finished_and_what_was_refused() {
+        let t = morning();
+        for (sends, denied, reason) in [
+            (1, 0, "1 send was refused"),
+            (2, 0, "2 sends were refused"),
+            (0, 2, "every call it made was refused"),
+        ] {
+            let mut record = RunRecord::started("morning", None, false);
+            record.tool_calls = 2;
+            record.tool_denied = Some(denied);
+            record.blocked_sends = sends;
+            let notice = settle(&t, &mut record, Ok("Two meetings".into()), |_| {
+                String::new()
+            })
+            .unwrap();
+            assert_eq!(
+                notice,
+                format!("The `morning` run finished, but {reason}.\n\nTwo meetings")
+            );
+            assert_eq!(record.summary, format!("blocked, {reason}: Two meetings"));
+        }
+    }
+
+    #[test]
+    fn a_clean_answer_is_delivered_bare_and_an_error_sends_nothing() {
+        let t = morning();
+        let mut record = RunRecord::started("morning", None, false);
+        let notice = settle(&t, &mut record, Ok("All quiet".into()), |_| String::new()).unwrap();
+        assert_eq!(notice, "All quiet");
+        assert_eq!(record.summary, "All quiet");
 
         // Without a question, a failure is an error and nothing is sent.
         let mut record = RunRecord::started("morning", None, false);

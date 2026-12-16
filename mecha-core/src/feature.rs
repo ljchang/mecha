@@ -68,6 +68,10 @@ pub enum Feature {
     /// `system_read`: the machine's state for the assistant
     /// (`SYSTEM-STATE-DESIGN.md` §5, R3).
     System,
+    /// `browse`: a model drives a web browser that is signed in nowhere, in
+    /// a jail with no network but a vetting proxy (`BROWSER-DESIGN.md` §3,
+    /// §4). Linux only for now.
+    Browser,
     /// `code`: a short Python program over tool results, in the pinned monty
     /// worker under the platform's sandbox (`CODE-MODE-DESIGN.md` §7).
     /// Present in every build, and available only in one built with the
@@ -133,6 +137,7 @@ impl Feature {
         Feature::Publishing,
         Feature::Messages,
         Feature::System,
+        Feature::Browser,
         Feature::Code,
         Feature::Memory,
         Feature::Corrections,
@@ -173,6 +178,7 @@ impl Feature {
             Feature::Publishing => "publishing",
             Feature::Messages => "messages",
             Feature::System => "system",
+            Feature::Browser => "browser",
             Feature::Code => "code",
             Feature::Memory => "memory",
             Feature::Corrections => "corrections",
@@ -212,6 +218,7 @@ impl Feature {
             Feature::Publishing => "Publishing tools",
             Feature::Messages => "Messages between sessions",
             Feature::System => "Machine state for the assistant",
+            Feature::Browser => "Web browsing (signed in nowhere)",
             Feature::Code => "Code mode (programs over tool results)",
             Feature::Memory => "Memory (what the assistant keeps from its own runs)",
             Feature::Corrections => {
@@ -326,6 +333,8 @@ impl Feature {
             | Feature::Frontdoor
             | Feature::Messages
             | Feature::System
+            // Off, no conversation is offered `browse`.
+            | Feature::Browser
             | Feature::Code
             // Off, the web chat keeps no attempt, joins no verdict and hands
             // nothing over.
@@ -396,6 +405,9 @@ impl Feature {
             | Feature::Search
             // The operator's machine, read through its own series.
             | Feature::System
+            // The operator's Chrome and jail, and a route to the public web
+            // from the operator's address.
+            | Feature::Browser
             // Its worker is a sidecar under the operator's mecha home, and a
             // trial's home has none: switched on there, every trial would
             // fail its preflight and blame the trial rather than the line.
@@ -761,6 +773,10 @@ pub struct Facts {
     /// is checked every time a pool starts (`worker::verify`), not on every
     /// read of this row, which a page load makes.
     pub code_worker_installed: bool,
+    /// Launcher discovery, including the reason it failed. The jail itself
+    /// is checked at startup. No lookup while the switch is off.
+    #[cfg(target_os = "linux")]
+    pub browser: Option<Result<std::path::PathBuf, String>>,
     /// What the home holds of a memory store (`memory_home::store`): none of
     /// it, all of it, some of it, or unreadable. Never an open.
     pub memory_store: crate::memory_home::Store,
@@ -828,6 +844,9 @@ impl Facts {
                 std::fs::metadata(crate::interpreter::worker::installed_path(home))
                     .is_ok_and(|m| m.is_file() && m.len() == pin.binary_bytes)
             }),
+            #[cfg(target_os = "linux")]
+            browser: switched_on(global, Feature::Browser)
+                .then(|| crate::browser::chrome::Launcher::find().map(|l| l.browser)),
             memory_store: crate::memory_home::store(home),
             recall_index: match crate::tool::spans::standing(home) {
                 Ok(None) => RecallIndex::Absent,
@@ -1173,6 +1192,7 @@ fn evidence(facts: &Facts, f: Feature) -> bool {
         // either to lose.
         Feature::Messages
         | Feature::System
+        | Feature::Browser
         | Feature::Code
         | Feature::Memory
         | Feature::Corrections
@@ -1997,6 +2017,27 @@ fn tools_off(tool: &str) -> State {
     )
 }
 
+#[cfg(target_os = "linux")]
+fn browser_state(facts: &Facts) -> State {
+    if !facts.config.tools.registers(crate::tool::browse::BROWSE) {
+        return tools_off(crate::tool::browse::BROWSE);
+    }
+    let fix = "install Chrome or Chromium, and bubblewrap";
+    match &facts.browser {
+        Some(Ok(path)) => on(format!("`browse`, with {} in a jail", path.display())),
+        Some(Err(why)) => off(why, fix),
+        None => off("no browser found", fix),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn browser_state(_facts: &Facts) -> State {
+    off(
+        "the browser's jail is built for Linux only so far",
+        "run mecha on Linux for browsing",
+    )
+}
+
 fn own_state(facts: &Facts, f: Feature) -> State {
     let cfg = &facts.config;
     match f {
@@ -2284,6 +2325,11 @@ fn own_state(facts: &Facts, f: Feature) -> State {
             true => on("`system_read` over ~/.mecha/system/series.sqlite"),
             false => tools_off("system_read"),
         },
+        // What registration asks, short of starting anything: `[tools]`, and
+        // a browser and `bwrap` on this machine. Whether `bwrap` can make a
+        // jail is the tool's to say per call; asking here would start a
+        // process on every read of this table.
+        Feature::Browser => browser_state(facts),
         // What registration asks, in its order, short of starting a worker
         // (no process here, ever): `[tools]`, a worker pinned for this
         // platform, the sandbox the interpreter needs
@@ -3110,6 +3156,7 @@ mod tests {
                 | Feature::Publishing
                 | Feature::Messages
                 | Feature::System
+                | Feature::Browser
                 | Feature::Code
                 | Feature::Memory
                 | Feature::Corrections
@@ -3120,9 +3167,9 @@ mod tests {
                 | Feature::ImageLearning => {}
             }
         }
-        // The match above lists 34 — raise this with it, and a variant
+        // The match above lists 35 — raise this with it, and a variant
         // added to the match but not to `ALL` fails here.
-        assert_eq!(Feature::ALL.len(), 34);
+        assert_eq!(Feature::ALL.len(), 35);
     }
 
     #[test]
@@ -3177,6 +3224,7 @@ mod tests {
             Feature::Frontdoor,
             Feature::Messages,
             Feature::System,
+            Feature::Browser,
             Feature::Code,
         ] {
             assert_eq!(get(&rows, f).word(), "off", "{}", f.id());
@@ -3249,6 +3297,25 @@ mod tests {
         cfg.mcp.push(mcp("mail2", "mecha-mail"));
         facts.mail_accounts = Some(1);
         assert_eq!(state(&at(&cfg, &facts), Feature::Mail).word(), "on");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_browser_row_uses_only_the_recorded_launcher_lookup() {
+        let mut facts = empty_machine();
+        set_switch(&mut facts.config, Feature::Browser, true);
+        assert_eq!(state(&facts, Feature::Browser).word(), "unready");
+        facts.browser = Some(Err("no bwrap".into()));
+        assert!(
+            matches!(state(&facts, Feature::Browser), State::Unready { reason, .. } if reason == "no bwrap")
+        );
+        facts.browser = Some(Ok("/fixture/chrome".into()));
+        assert_eq!(
+            state(&facts, Feature::Browser),
+            on("`browse`, with /fixture/chrome in a jail")
+        );
+        facts.config.tools.disabled.push("browse".into());
+        assert_eq!(state(&facts, Feature::Browser).word(), "unready");
     }
 
     /// `Facts::read` carries the configuration it was given, and `state`

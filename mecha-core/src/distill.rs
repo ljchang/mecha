@@ -951,12 +951,18 @@ pub fn render_appraisal_inputs(i: &AppraisalInputs<'_>) -> String {
                 Some(crate::outbox::WritingOutcome::SentUnchanged) => {
                     let _ = writeln!(out, "{what}: it was released unchanged.");
                 }
+                Some(crate::outbox::WritingOutcome::SentReaddressed) => {
+                    let _ = writeln!(
+                        out,
+                        "{what}: the recipients changed and the reply went out as written."
+                    );
+                }
                 // The words only: a pin holds the owner's local path and a
                 // hash, and neither belongs in an episode.
                 Some(crate::outbox::WritingOutcome::SentEdited)
                     if d.owners_edit()
-                        && crate::carried::without_files(&d.args_before)
-                            == crate::carried::without_files(&d.args) =>
+                        && crate::carried::words(&d.tool, &d.args_before)
+                            == crate::carried::words(&d.tool, &d.args) =>
                 {
                     let _ = writeln!(
                         out,
@@ -965,8 +971,8 @@ pub fn render_appraisal_inputs(i: &AppraisalInputs<'_>) -> String {
                 }
                 Some(crate::outbox::WritingOutcome::SentEdited) if d.owners_edit() => {
                     let diff = crate::outbox::diff_args(
-                        &crate::carried::without_files(&d.args_before),
-                        &crate::carried::without_files(&d.args),
+                        &crate::carried::words(&d.tool, &d.args_before),
+                        &crate::carried::words(&d.tool, &d.args),
                     );
                     let _ = writeln!(
                         out,
@@ -3089,6 +3095,86 @@ mod tests {
         let evidence = crate::appraisal_store::SessionEvidence::read(&session.path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         evidence
+    }
+
+    fn reply_text(item: &crate::outbox::OutboxItem) -> String {
+        let evidence = inputs_evidence(crate::agent::Taint::default());
+        let known = KnownPointers::from_board(&json!({"items":[]}));
+        render_appraisal_inputs(&AppraisalInputs {
+            evidence: &evidence,
+            charter: None,
+            charter_unreadable: false,
+            brief: None,
+            homeostat: None,
+            drafts: &[item],
+            outbox_unreadable: false,
+            signed: None,
+            comparisons: &[],
+            comparisons_unreadable: false,
+            past: &[],
+            past_unreadable: false,
+            known: &known,
+        })
+    }
+
+    #[test]
+    fn readdressed_appraisal_input_records_the_change_without_addresses() {
+        let item = crate::outbox::readdressed_reply();
+        let text = reply_text(&item);
+        assert!(
+            text.contains("recipients changed") && text.contains("as written"),
+            "{text}"
+        );
+        assert!(!text.contains('@'), "{text}");
+    }
+
+    #[test]
+    fn readdressed_episode_keeps_the_words_and_recognises_a_file_edit() {
+        let mut item = crate::outbox::readdressed_reply();
+        item.args["body_markdown"] = json!("Friday works.");
+        let text = reply_text(&item);
+        assert!(
+            text.contains("Thursday works.") && text.contains("Friday works."),
+            "{text}"
+        );
+        assert!(!text.contains('@') && !text.contains("answers"), "{text}");
+
+        // The diff goes to the appraiser. The graph gets the draft's
+        // verdict as metadata beside the separately distilled body.
+        let appraisal = crate::appraisal::of_session(
+            "s1",
+            &crate::session::RunStats::default(),
+            &[],
+            &[],
+            crate::appraisal::SessionRecords {
+                drafts: &[&item],
+                ..Default::default()
+            },
+            Some(item.taint),
+            item.created_at.clone(),
+        );
+        let episode = upsert_args(
+            "s1",
+            "record",
+            &item.created_at,
+            "Friday works.",
+            Some(item.taint),
+            "local",
+            &[],
+            Some((&appraisal, &KnownPointers::none())),
+            &[],
+        );
+        assert!(episode["meta"]["goal_errors"]
+            .to_string()
+            .contains(&item.id));
+        assert!(!episode.to_string().contains('@'), "{episode}");
+
+        item.args["body_markdown"] = item.args_before["body_markdown"].clone();
+        item.args["attachments"] = json!([{"name":"note.pdf","path":"private/note.pdf","size":4,"sha256":"ab".repeat(32)}]);
+        assert!(!item.mineable_as_writing());
+        let text = reply_text(&item);
+        assert!(text.contains("changed the files it carries"), "{text}");
+        assert!(!text.contains('@') && !text.contains("note.pdf"), "{text}");
     }
 
     /// Ruling D3 carried to edits: the appraiser is shown an edit's diff as

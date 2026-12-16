@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Change To and Cc on a reply card in the outbox or chat.** Save your
+  own addresses or return to the thread's list. Only you can send a reply
+  to your saved list. It stays in its thread and stops for review if it
+  would answer a different message. Changing only recipients keeps the
+  draft's wording out of writing corrections.
+- **Session files record what happened to each tool call.** You can tell
+  which calls ran, which went to the outbox, which you declined and which
+  the harness blocked. Each entry includes the order calls finished and
+  a fingerprint of the result before shortening, without copying its text.
 - `mecha sessions census [--json]` counts repeated tool patterns and
   retry outcomes in completed sessions. It runs locally without a model
   and reports aggregate counts without copying session content.
@@ -427,6 +436,15 @@ Records these wrote still load.
 
 ### Fixed
 
+- **Browser rules and tool selection.** mecha rejects command patterns on
+  the driver's `browser` tool at startup. A rule without a pattern covers
+  every call. `--tool browse` now tells you when `[features]` or `[tools]`
+  has turned browsing off.
+- **A scheduled run that did not finish no longer goes out as if it had.**
+  A run its time limit or a turn limit ended, one that produced no answer,
+  and one whose send was refused were recorded `ok` and delivered as the
+  answer. The delivery and the run's summary now open by saying how it
+  ended, and `mecha trigger runs` shows the same word beside the status.
 - **Cancelling a model switch keeps runs waiting until the switch stops.**
   `mecha model cancel-switch` asks a waiting switch to withdraw and clears
   files left by exited switchers. If a load has begun, it finishes before

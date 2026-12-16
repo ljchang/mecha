@@ -192,6 +192,11 @@ pub struct GlobalOpts {
     #[arg(long, global = true)]
     pub no_system_read: bool,
 
+    /// Don't register `browse`, the web browser for the model. `mecha eval`
+    /// forces it: what it reads is the live web, on the day it ran.
+    #[arg(long, global = true)]
+    pub no_browse: bool,
+
     /// Don't apply `[[grant]]` or register `request_access`: jail the run
     /// to its workspace alone. `mecha eval` forces it.
     #[arg(long, global = true)]
@@ -978,6 +983,19 @@ async fn follow_the_loaded_model(global: &GlobalOpts, may_follow: bool) {
 
 #[tokio::main]
 async fn main() {
+    // The relay inside the browser's jail (`browser::chrome`): no home, no
+    // config and no arguments there, so it is answered before anything is
+    // read. Outside the jail it refuses, because nothing told it what to do.
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some(mecha_core::browser::chrome::INSIDE_COMMAND) {
+        match mecha_core::browser::chrome::run_inside() {
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                eprintln!("mecha: {e:#}");
+                std::process::exit(2);
+            }
+        }
+    }
     // Quiet by default; `MECHA_LOG=debug` turns on the internals.
     tracing_subscriber::fmt()
         .with_env_filter(
