@@ -868,6 +868,24 @@ from the rest: a name it cannot find contributes neither axis. Neither
 delivery tool can send, so nothing follows from that today, but it is
 on the list so that it is not found in review of the code.
 
+The registry also has three sweeps over its one map that a tool in a
+second map is invisible to: `Registry::forget_conversation_state` and
+`Registry::forget_conversation`, which are how forgetting reaches a
+tool's own state (rule 10), and `Registry::carried_state`, which
+carries tool state across a compaction. The delivery tools hold **no
+state of their own**: the per-run count is the loop's, and what they
+render is read from the store at each call. That is a rule for step 8
+and not an observation, with a test that neither tool keeps anything
+between calls; a delivery tool that grew state would have to be wired
+into all three sweeps first.
+
+A harness-issued delivery is in the trace like any call, and rule 3
+classes a tool the run's registry does not know as `Chosen`. So the
+miner skips the two delivery tools by name when it reads an
+arrangement, as it skips a delivery's stemmed text; otherwise every
+session that received a delivery would have its arrangement cut off at
+the delivery.
+
 Keeping the model out is the choice, and it is what makes the rest
 small. If the model could call the structure tool it would be an
 uncounted channel out of earlier sessions that arms nothing, and the
@@ -920,7 +938,15 @@ delivery is so marked, so the harness's own rendered identifiers are
 shown to the model in that envelope. That is the correct label for the
 identifier and it is the one place a harness-rendered string is
 presented as outside content; it is said here so that step 8 does not
-find it as a surprise.
+find it as a surprise. It has a measured cost elsewhere:
+`MEMORY-RETENTION-DESIGN.md` §11.6 found a model setting a correct
+hand-over aside and citing the outside-content wrapper around it, and
+`ResultRecall`'s `own_memory` exists to drop that wrapper. It is not
+dropped here, because for an unvouched identifier the label is true.
+So an unvouched delivery may be discounted by the model for its
+envelope, and the delivery experiment reports the unvouched arm apart
+from the own and vouched arms, so that "the model discounted it" is not
+read as "the concept did not help".
 
 The **vouched** class is itself a relaxation, separate from ruling 10,
 which covers only the unvouched case: it delivers a value that did
@@ -983,7 +1009,7 @@ different act: it *lightens* a value the record knows came from outside,
 and for that the absence of a mark is not enough. What vouches is an act the harness records
 as the owner's and that names the identifier in a structured field: a
 send the owner released to that address (the outbox's record of the
-release), a recipient the owner saved, a path the owner granted. This is
+release), a recipient the owner saved (no such store exists yet; the other two acts have records today), a path the owner granted. This is
 also what stops a correspondent the owner already writes to from being
 treated as a stranger.
 

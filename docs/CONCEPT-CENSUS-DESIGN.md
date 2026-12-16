@@ -419,7 +419,16 @@ requested while the conversation held no outside content. The front
 door's sender is in the front door's store, which §1 does not let the
 census read and version 2 does not add; mail and Slack record no
 sender. So front-door, mail and Slack sessions each count once per
-tool, and the floor-group count is that coarse on purpose. Like the
+tool, and the floor-group count is that coarse on purpose.
+
+That makes version 2's floor-group count a **lower bound** on what the
+miner computes: the miner can read the front door's sender, and from
+the design's step 6 a mail sender, and keeps distinct senders distinct.
+Fewer keys will appear to clear three groups here than the miner would
+find. The count must not on its own be read as evidence that three is
+too strict: an under-count tests nothing about the floor, and lowering
+a bound that carries a security argument on the strength of one would
+be the wrong direction. Like the
 opening-prompt key, they are compared in memory and never written: the
 report carries counts, and no identifier.
 
