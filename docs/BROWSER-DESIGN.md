@@ -3,19 +3,15 @@
 **2026-12-14.** What is being designed: a model in mecha drives a web
 browser, on any site, signed out or signed in as the owner. The owner
 ruled on every decision the day it was written (§0); §10 is the order.
-**Built so far (2026-12-16):** step 1's code is in `main`, behind
-`[features] browser`, off by default: the vetting proxy, Chrome in its
-jail, the page reading, the `browser` and `browse` tools, their
-registration, and the task-set gate (`mecha-core/src/browser/`,
-`tool/browse.rs`, `tool/browse_gate.rs`). **Not built, and step 1's
-gate row in §10 is unmet until it is:** both halves of §8 item 2. A
-scheduled run does not yet consult `Trigger::accepted_by` before it
-holds `browse`, so with the feature on a job accepted without the owner
-reading it, or a trigger file with no acceptance recorded, browses
-where §8 says it is refused; and a carrying schedule is not yet refused
-when it is written. Until both are in, the feature stays off. Also not
-built: the `download` action, the start-time refusal of a config
-subagent named `browse` (§8.1), and steps 2 onward.
+**Built so far (2026-12-16)** — Step 1 has the vetting proxy, Chrome in
+its jail, page readings, the `browser` and `browse` tools, registration and
+the task-set gate (`mecha-core/src/browser/`, `tool/browse.rs`,
+`tool/browse_gate.rs`). The schedule checks in §8 item 2 and the reserved
+driver names in §8.1 are in place. Loop tests cover the first call from
+a private conversation and from an already armed one separately.
+`[features] browser` remains off by default.
+**Not built** — the `download` action and its cap check in §10, and
+steps 2 onward.
 
 The owner's words (2026-12-14): "I want to allow general browsing I think.
 It will make the system more flexible and resilient to different ways to
@@ -352,7 +348,11 @@ weaken the interlock:
    schedule can reach the browser, not whether it names it: an empty
    `Trigger::tools` holds every tool, so the default carrying schedule
    holds `browse` once the feature is on, and is refused until its list
-   leaves the browser out. "What changed since last time" is asked
+   leaves the browser out. `TriggerStore::save` checks this for every
+   writer using the global feature switch. At fire time
+   `Trigger::browse_refusal` withholds the tool even on a first run
+   with nothing to carry. A schedule saved before the switch came on
+   still runs. "What changed since last time" is asked
    by a schedule that browses without carrying, or not at all.
 3. **A browse a model proposes from a private conversation is staged.**
    The owner sees the whole task text (`EGRESS-DESIGN.md` D8: an
@@ -473,11 +473,9 @@ write waits in Needs you, and the run ends `needs-you`.
   be caught only in the parent, by its derived reach. So the rule is held
   by a test that names each driver's whole registry, and not by the
   interlock. **And the exemption is not keyed on a name.** A registry is
-  last-write-wins. Today the config subagents register first and the
-  built-in driver after them, so a `[[subagents]]` profile named
-  `browse` is overwritten by the harness's own (silently, which the
-  start-time refusal below ends). That order is not what the exemption
-  may rest on: registered the other way round, a profile named
+  last-write-wins. The built-in driver used to silently overwrite a
+  `[[subagents]]` profile named `browse`. With the order reversed and
+  no check at startup, a profile named
   `browse_site`, holding `fs_read` and `http_fetch`, would replace the
   driver and inherit its exemption from a line of TOML, which this repo
   refuses everywhere else (an exemption, like `Blind`, is earned in

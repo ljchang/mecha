@@ -171,6 +171,7 @@ pub struct AddArgs {
     pub notify: Option<String>,
     /// Hand each run what the last one told you, so it can say what changed
     /// rather than repeat itself. The last run's taint comes with it.
+    /// With the browser on, use a nonempty --tool list that omits browse.
     #[arg(long)]
     pub carry_last_answer: bool,
     /// Create it switched off.
@@ -571,6 +572,16 @@ fn print_run(r: &RunRecord) {
 
 // ----------------------------------------------------------------- authoring
 
+/// Every writer uses the same global feature switch as a fire, even
+/// when invoked from a project or a long-running server.
+pub(super) fn save_trigger(store: &TriggerStore, t: &Trigger) -> Result<()> {
+    let cfg = mecha_core::config::Config::load_global()?;
+    store.save(
+        t,
+        mecha_core::feature::switched_on(&cfg, mecha_core::feature::Feature::Browser),
+    )
+}
+
 fn add(global: &GlobalOpts, a: AddArgs) -> Result<()> {
     Trigger::valid_name(&a.name)?;
     let store = open()?;
@@ -639,7 +650,7 @@ fn add(global: &GlobalOpts, a: AddArgs) -> Result<()> {
     // guarantee. Refuse at authoring time, where there is someone to tell.
     check_cost_cap(&t)?;
 
-    store.save(&t)?;
+    save_trigger(&store, &t)?;
     println!("wrote {}", store.path_of(&t.name).display());
     println!(
         "permission {} · timeout {} · catch up {}",
@@ -703,7 +714,7 @@ fn edit(name: &str) -> Result<()> {
     // does not fire, and the daemon would only say so at 03:00.
     let mut parsed: Trigger = toml::from_str(&edited).context("the edited file does not parse")?;
     parsed.name = name.to_string();
-    store.save(&parsed)?;
+    save_trigger(&store, &parsed)?;
     println!("saved {}", path.display());
     Ok(())
 }
@@ -712,7 +723,7 @@ fn set_enabled(name: &str, enabled: bool) -> Result<()> {
     let store = open()?;
     let mut t = store.get(name)?;
     t.enabled = enabled;
-    store.save(&t)?;
+    save_trigger(&store, &t)?;
     println!("{} {}", if enabled { "enabled" } else { "disabled" }, name);
     Ok(())
 }
@@ -1324,6 +1335,34 @@ fn first_turn(prompt: &str, carried: Option<String>) -> Message {
     user
 }
 
+fn run_options(global: &GlobalOpts, t: &Trigger) -> GlobalOpts {
+    GlobalOpts {
+        provider: t.provider.clone().or_else(|| global.provider.clone()),
+        model: t.model.clone().or_else(|| global.model.clone()),
+        // The trigger's own policy, never the config's `ask` — see the module
+        // docs on trigger.rs. `ask` stays expressible and means "read-only plus
+        // a denial that says so", which is what ModeApprover already does.
+        yes: t.permission_mode == mecha_core::config::PermissionMode::Allow,
+        read_only: t.permission_mode == mecha_core::config::PermissionMode::ReadOnly,
+        max_turns: t.max_turns,
+        max_output_tokens: t.max_output_tokens,
+        max_cost: t.max_cost_usd,
+        tools: t.tools.clone(),
+        tool_profile: t.tool_profile,
+        tools_from_trigger: !t.tools.is_empty(),
+        // Default closed: a scheduled run carries only the skills its file
+        // names. See `Trigger::skills` for why this is the opposite of the
+        // `tools` allowlist directly above it.
+        skills: t.skills.clone(),
+        no_skills: t.skills.is_empty(),
+        no_mcp: t.no_mcp,
+        no_browse: global.no_browse || t.browse_refusal().is_some(),
+        global_config_only: true,
+        surface: Some(mecha_core::session::SessionKind::Trigger),
+        ..GlobalOpts::default()
+    }
+}
+
 async fn run_agent(
     global: &GlobalOpts,
     store: &TriggerStore,
@@ -1392,40 +1431,28 @@ async fn run_agent(
     // S1), parsed once for the match and the anchor.
     let trigger_goal = super::run::structural_pointer(format!("trigger:{}", t.name));
     let opts = GlobalOpts {
-        provider: t.provider.clone().or_else(|| global.provider.clone()),
-        model: t.model.clone().or_else(|| global.model.clone()),
         system: Some(system),
         workspace: Some(workspace),
-        // The trigger's own policy, never the config's `ask` — see the module
-        // docs on trigger.rs. `ask` stays expressible and means "read-only plus
-        // a denial that says so", which is what ModeApprover already does.
-        yes: t.permission_mode == mecha_core::config::PermissionMode::Allow,
-        read_only: t.permission_mode == mecha_core::config::PermissionMode::ReadOnly,
-        max_turns: t.max_turns,
-        max_output_tokens: t.max_output_tokens,
-        max_cost: t.max_cost_usd,
-        tools: t.tools.clone(),
-        tool_profile: t.tool_profile,
-        tools_from_trigger: !t.tools.is_empty(),
-        // Default closed: a scheduled run carries only the skills its file
-        // names. See `Trigger::skills` for why this is the opposite of the
-        // `tools` allowlist directly above it.
-        skills: t.skills.clone(),
-        no_skills: t.skills.is_empty(),
-        no_mcp: t.no_mcp,
-        global_config_only: true,
-        surface: Some(mecha_core::session::SessionKind::Trigger),
-        // The trigger is the goal the block is matched toward — the same
-        // pointer seeded as the anchor below, parsed once — so a lesson
-        // learned in this trigger's runs can load in its next run and in no
-        // other trigger's.
+        // Match lessons against the same trigger pointer seeded below.
         goal: trigger_goal.clone(),
-        ..GlobalOpts::default()
+        ..run_options(global, t)
     };
 
     // Not interactive: no terminal approver. `ask_user` is registered below,
     // over the question store rather than a person (A1).
     let mut prepared = setup::prepare(&opts, false).await?;
+
+    // Setup has applied this trigger's tool list to the global config.
+    // Say why once, only when the browser would otherwise be offered.
+    if cfg!(target_os = "linux")
+        && !global.no_browse
+        && mecha_core::feature::switched_on(&prepared.config, mecha_core::feature::Feature::Browser)
+        && prepared.config.tools.registers("browse")
+    {
+        if let Some(why) = t.browse_refusal() {
+            eprintln!("mecha: trigger `{}`: browse not registered — {why}", t.name);
+        }
+    }
 
     let session = Session::create(
         &Session::default_dir()?,
@@ -1858,6 +1885,44 @@ mod tests {
 
     use super::*;
     use clap::CommandFactory;
+
+    #[test]
+    fn scheduled_browse_requires_the_owners_prompt_and_no_carry() {
+        use mecha_core::feature::{set_switch, Feature};
+        use mecha_core::followup::Acceptance;
+        use mecha_core::harness::Lever;
+        let mut cfg = mecha_core::config::Config::default();
+        set_switch(&mut cfg, Feature::Browser, true);
+        let global = GlobalOpts::default();
+        let check = |t: &Trigger, withheld: bool| {
+            let opts = run_options(&global, t);
+            assert_eq!(opts.no_browse, withheld);
+            assert_eq!(
+                setup::levers_off(&opts, &cfg).contains(&Lever::Browse),
+                withheld || !cfg!(target_os = "linux")
+            );
+        };
+
+        let mut t = Trigger::new("daily", "@daily".parse().unwrap(), "Read the title");
+        check(&t, false);
+        let off = GlobalOpts {
+            no_browse: true,
+            ..GlobalOpts::default()
+        };
+        assert!(run_options(&off, &t).no_browse);
+        t.carry_last_answer = true;
+        check(&t, true);
+        t.carry_last_answer = false;
+        t.proposal = Some("proposal-1".into());
+        check(&t, true);
+        for by in [Acceptance::Auto, Acceptance::Unknown, Acceptance::Owner] {
+            t.accepted_by = Some(by);
+            check(&t, by != Acceptance::Owner);
+        }
+        t.tools = vec!["browse".into()];
+        t.carry_last_answer = true;
+        check(&t, true);
+    }
 
     /// A trigger store and a sessions directory in one scratch place.
     /// The third value is the guard: the place is removed when it drops.

@@ -702,6 +702,13 @@ fn build(
     // *owner's* act on every path and `tasks set` is its one caller.
     crate::closure_guard::guard(&mut registry);
     for profile in &cfg.subagents {
+        // The registry replaces duplicates. Reserve both driver names even
+        // when this run would skip the profile or withhold the browser.
+        anyhow::ensure!(
+            !matches!(profile.name.as_str(), "browse" | "browse_site"),
+            "subagent `{}` uses a reserved browser tool name. Rename it in `[[subagents]]`.",
+            profile.name
+        );
         if opts.tool_profile.is_some() {
             // `code` is not in the pool yet (it is built after every other
             // tool, below), and `build_subagent` builds the child's own over
@@ -4413,6 +4420,34 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn browser_driver_names_are_reserved_even_when_browsing_is_off() {
+        let _home = crate::testenv::HomeGuard::new("reserved-browser");
+        let workspace = mecha_core::testdir::TestDir::new("reserved-browser");
+        let opts = GlobalOpts {
+            global_config_only: true,
+            workspace: Some(workspace.to_path_buf()),
+            model: Some("test-model".into()),
+            no_browse: true,
+            ..GlobalOpts::default()
+        };
+        for name in ["browse", "browse_site"] {
+            let mut tools = super::prepare_tools(&opts, false).await.unwrap();
+            tools
+                .config
+                .subagents
+                .push(mecha_core::subagent::SubagentProfile {
+                    name: name.into(),
+                    ..Default::default()
+                });
+            let err = super::build(tools, None, &opts)
+                .err()
+                .expect("reserved name");
+            let why = format!("{err:#}");
+            assert!(why.contains(name) && why.contains("reserved"), "{why}");
         }
     }
 
