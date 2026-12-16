@@ -138,6 +138,8 @@ pub struct LiveGate {
 /// §Session records and replay).
 pub const READ_ONLY_WRITERS: &[&str] = &[
     "ask_user",
+    // `type` with `submit: true` can post a public form.
+    "browser",
     "http_fetch",
     "hud_propose",
     "image_generate",
@@ -1663,6 +1665,12 @@ mod tests {
                 "mecha-core/src/tool/ask.rs",
                 "AskUserTool",
                 Some("ask_user"),
+                WRITES,
+            ),
+            (
+                "mecha-core/src/tool/browse.rs",
+                "BrowserTool",
+                Some("browser"),
                 WRITES,
             ),
             (
