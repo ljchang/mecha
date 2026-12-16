@@ -845,11 +845,13 @@ that the only record that the delivery armed anything is the session's
 taint record, and when that is torn or predates the field,
 `Taint::arm_for_content` re-derives taint from the transcript **by
 stem**. `fold_situation_brief`, the precedent for the `private` axis,
-arms in both places. So each delivery form has its own stem and
-`arm_for_content` knows all three: the unvouched entity stem arms
-both axes, the vouched entity stem arms `private`, and the structure
+arms in both places. So each of the four classes has its own stem and
+`arm_for_content` knows all four: the unvouched stem arms both axes,
+the vouched stem and the own stem each arm `private`, and the structure
 stem arms nothing and is registered so that it is recognised and not
-read as the owner's words. Without this, a rendered identifier that
+read as the owner's words. Own and vouched arm alike and are kept as
+two stems because the delivery experiment counts by class, and the
+stem is what tells the classes apart in a transcript. Without this, a rendered identifier that
 outside content supplied would sit in a resumed conversation with
 nothing arming the interlock.
 
@@ -925,6 +927,21 @@ send the owner released to that address (the outbox's record of the
 release), a recipient the owner saved, a path the owner granted. This is
 also what stops a correspondent the owner already writes to from being
 treated as a stranger.
+
+**What vouching widens.** A release in the outbox is an act over one
+message: the owner approved sending this text to that address. The
+vouched class reads it as a standing fact about the address, which is
+then delivered to every later run, unattended ones included, in
+conversations that never read the mail it came from, with `untrusted`
+silent and a model free to type it into a send (rule 2). There is also
+a circular route to it. In a conversation that holds outside content
+and no private data, the interlock does not fire, so a model can stage
+a send to an address it read in a fetched page; if the owner releases
+that draft, the address its author supplied is vouched from then on.
+The bar is then "the owner released one draft", which is a real act
+and a thinner one than the word suggests. This is a cost of having the
+class, it is the owner's to weigh, and the alternative is to deliver
+every `outside` value unvouched until a store the owner authors exists.
 
 Ruling 10 chose delivery over withholding for the unvouched class,
 and its cost is stated: such a delivery marks its result as from outside
@@ -1039,7 +1056,10 @@ and is stated rather than closed; step 6 reports, beside each admitted
 concept, how many floor groups it had and how many sources those groups
 named.
 
-The number three is the author's proposal, not a measurement. A
+The number three is the author's proposal, not a measurement. The
+first run of the census's version 2 is the occasion to revisit it:
+that run reports floor groups beside origin groups, and the number is
+restated with the contract's floors before it, and frozen with them. A
 scheduled trigger's runs stay one origin group however many days they
 span: counting each day's run as independent would let one sender who
 writes daily stand in for several origins, which is the lever the floor
@@ -1077,7 +1097,7 @@ measurement; step 8 measures it.
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
 | 6 | The miner over the pattern language. It is the first step that reads tainted sessions to learn from them, so `CLAUDE.md`'s "provenance gates learning" paragraph gains its named exception in the same change as the miner's code (rulings 9 and 10: concepts, entities and edges, with least-trusted words and the three-group floor; `learning` unchanged), with tests that a value's least-trusted word is never less restrictive than any sighting of it supports, that an unreadable one is `unknown`, that a later `own_store` sighting never lightens an `outside` value, that one sender on three threads is one floor group, that one sender whose messages name three different senders in their bodies is still one, that mail sessions with no recorded source are one floor group between them, that a value appearing only in owner text after outside content entered the conversation is `outside`, that a value at corroboration `confirmed` with no structured source and no recorded owner act is delivered unvouched, that `unknown` beats `outside` when a value has both, and that forgetting the session holding a value's only `outside` sighting leaves its word unchanged | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
 | 7 | A shadow reader: lookups logged, nothing shown. Only for concepts that passed step 6 | Shadow matches line up with what later happened at a stated rate |
-| 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire. Named tests on the two delivery tools: a structure delivery leaves `Conversation::taint` as it found it; a model's call to either tool is refused as withheld and a harness-issued one from the recall site is dispatched; a conversation resumed with an unvouched entity delivery in it and no readable taint record comes back armed on both axes, and with a vouched one on `private` alone; an entity edge with tainted support from one floor group is not delivered; an entity delivery at the unvouched class leaves `untrusted` armed, and at the vouched class leaves that axis as it found it, with the first of that pair checked to fail when the tool's `untrusted_input` declaration is removed, so the second is not passing for the wrong reason |
+| 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire. Named tests on the two delivery tools: a structure delivery leaves `Conversation::taint` as it found it; a model's call to either tool is refused as withheld and a harness-issued one from the recall site is dispatched; a conversation resumed with an unvouched entity delivery in it and no readable taint record comes back armed on both axes, and with a vouched or an own one on `private` alone; an entity edge with tainted support from one floor group is not delivered; an entity delivery at the unvouched class leaves `untrusted` armed, and at the vouched class leaves that axis as it found it, with the first of that pair checked to fail when the tool's `untrusted_input` declaration is removed, so the second is not passing for the wrong reason |
 | 9 | Labels, word search, the single query interface | Parity with the tools it wraps |
 | 10 | Proposed edges; reinterpretation; organising structure (§10) | Each its own measure |
 
