@@ -33,6 +33,7 @@
 //! store written by a newer binary carries fields this one cannot name, and
 //! a typed round-trip would drop them from every row that was *kept*.
 
+use crate::notification::NotificationStore;
 use crate::session::{Session, SessionMeta};
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -63,6 +64,7 @@ pub struct Roots {
     pub comparisons: PathBuf,
     pub closures: PathBuf,
     pub triggers: PathBuf,
+    pub notifications: PathBuf,
     pub workflows: PathBuf,
     /// The front door's requests: a stranger's request is not the
     /// conversation's, so it survives, un-pointed from the triage run.
@@ -112,6 +114,7 @@ impl Roots {
             comparisons: crate::comparison::ComparisonStore::default_root()?,
             closures: crate::closure::ClosureStore::default_root()?,
             triggers: crate::trigger::TriggerStore::default_root()?,
+            notifications: NotificationStore::default_root()?,
             workflows: home.join("workflows"),
             requests: home.join("requests"),
             triage: crate::mail_triage::TriageStore::default_root()?,
@@ -140,6 +143,7 @@ impl Roots {
             comparisons: home.join("comparisons"),
             closures: home.join("closures"),
             triggers: home.join("triggers"),
+            notifications: NotificationStore::root_under(home),
             workflows: home.join("workflows"),
             requests: home.join("requests"),
             triage: home.join("mail-triage"),
@@ -482,6 +486,33 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
                 m.remove("session_id");
                 m.remove("summary");
                 true
+            })
+        }),
+    );
+    // A clear counts posts in log order. Dropping one would silently mark
+    // a later arrival read. Keep the post and unlink its destinations.
+    report.attempt(
+        "notifications",
+        with_lock(&roots.notifications, || {
+            let log = NotificationStore::at(&roots.notifications).log_path();
+            edit_jsonl(&log, |v| {
+                let Some(m) = v.as_object_mut() else {
+                    return false;
+                };
+                if m.get("session").and_then(Value::as_str) == Some(id) {
+                    m.remove("session");
+                    m.remove("question");
+                    return true;
+                }
+                // A question can be the only pointer left.
+                if m.get("question")
+                    .and_then(Value::as_str)
+                    .is_some_and(|q| questions.iter().any(|gone| gone == q))
+                {
+                    m.remove("question");
+                    return true;
+                }
+                false
             })
         }),
     );
@@ -1249,6 +1280,7 @@ fn still_naming(roots: &Roots, id: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
         &roots.comparisons,
         &roots.closures,
         &roots.triggers,
+        &roots.notifications,
         &roots.workflows,
         &roots.requests,
         &roots.triage,

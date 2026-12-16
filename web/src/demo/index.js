@@ -411,6 +411,11 @@ export const ROUTES = [
   ['GET', /^\/api\/model$/, () => fx.modelList],
   ['POST', /^\/api\/incognito$/, () => ({ key: 'incognito-demo' })],
   ['POST', /^\/api\/incognito\/[^/]+\/(end|alive)$/, () => text('')],
+  // The bell. Its stream is an `EventSource` too, and stays silent here:
+  // the demo has no unattended runs, so the bell is drawn and empty.
+  ['GET', /^\/api\/notifications$/, () => ({ items: [], unread: 0, unreadable: 0 })],
+  ['POST', /^\/api\/notifications\/read$/, () => ({ items: [], unread: 0, unreadable: 0 })],
+  ['GET', /^\/api\/notifications\/events$/, () => text('')],
   // Never reached: `EventSource` is replaced wholesale below, so the stream
   // does not go through `fetch` at all. Listed anyway, because `check-demo`
   // asks this table whether every endpoint the app reaches is accounted for,
@@ -576,7 +581,10 @@ export function installDemo() {
       this.url = url;
       this.onmessage = null;
       this.readyState = 1;
-      stream = this;
+      // `stream` is the chat's, which a scripted run pushes to. The shell's
+      // bell opens a stream of its own for the page's whole life, and must
+      // not take the chat's place.
+      if (!String(url).startsWith('/api/notifications/')) stream = this;
     }
 
     push(event) {

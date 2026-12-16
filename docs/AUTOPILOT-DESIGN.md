@@ -1,8 +1,8 @@
 # Autopilot: one page for unattended work
 
-Design of 2026-12-14. Status: **step 1 is built** (`conclusion.rs`, the
-trigger ledger's refused count, an honest delivery for a run that did not
-finish cleanly); everything after it is designed and not built. Decisions
+Design of 2026-12-14. Status: **steps 1 and 2 are built** (the conclusion
+of a run, and in-app notifications for scheduled runs); everything after
+them is designed and not built. Decisions
 D1 and D4 are ruled; the rest of §9 is open and is the owner's.
 
 It follows a read of mecha's own unattended paths and web app at `main`
@@ -144,6 +144,35 @@ One page, named Autopilot, with three sections, newest first in each.
 - **Later, a run card can open the browser's live view** when a sign-in is
   waiting. No other change to the page is needed for that.
 
+### 5.1 What a waiting item shows (proposed, D9)
+
+Relayed by a peer session on 2026-12-14 from a review the owner asked for
+of an open-source "catch-up" skill (the `ketchup` skill in the pstack
+plugin, MIT). It is a display contract for Needs you, not a new store, and
+it is not ruled.
+
+- **The section leads with one sentence**: what waits on the owner, or that
+  nothing does.
+- **An item is only a call the owner alone can make**: a choice, an
+  approval, an irreversible act, access the run lacks. Work the run can
+  still do is never listed, and nothing is invented to fill the section.
+- **An item is decidable from the card**, without opening the run: the call
+  being asked, the pick, what it changes, the evidence, and the risk even
+  when low. A fact the call needs and the record lacks reads "unknown".
+- **Items that share one call are grouped under it**, each on its own
+  line, riskiest first. Never a count in place of the list.
+- **What happened stays apart from what waits**: one line per run, with its
+  conclusion. Nothing reads as done that still waits on the owner.
+- **Plain words.** No ids, paths or counts unless the owner needs one to
+  act.
+
+Two things it needs that mecha does not have yet. The "pick" and the
+"evidence" must come from the harness and not from the run's own account
+(a pointer `step.rs` or `grounding.rs` found), or the card is the model's
+summary under another name. And a question parked today carries the
+question and its options, not what each option costs; a card this complete
+needs the parked question to hold more.
+
 ## 6. Delivery
 
 - **`needs-you`, `blocked`, `failed` and `incomplete` interrupt, inside the
@@ -170,6 +199,10 @@ One page, named Autopilot, with three sections, newest first in each.
   notices as now. Outside them, items wait in Needs you.
 - **A notification carries a title and outcome, never content**, so nothing
   private lands on a lock screen.
+- **Nothing retires a line yet.** The log gains one line per notification
+  and one per read, and is read whole on each change. At a few lines a
+  week that is nothing; it wants a cut and a `doctor` reading before task
+  runs and follow-ups post too (step 3).
 
 ## 7. What it replaces, and what it does not
 
@@ -202,10 +235,12 @@ Each step is a small pull request and is useful without the next.
    scheduled run that did not finish cleanly says so in its delivery and
    its summary; `mecha trigger runs`, `/api/background` and a task card's
    run summary carry the outcome. No page reads it yet.
-2. **The notification layer**: durable notification records, one event
-   stream, and the toast, bell and tab-title count in the app shell.
-   Failures and blocks from step 1 are its first senders. A refused action
-   is recorded on the run.
+2. **Built.** The notification layer: durable records
+   (`notification.rs`, one append-only log, harness words only), the
+   endpoints and one event stream (`serve/notifications.rs`), and the
+   toast, bell and tab-title count in the app shell
+   (`Notifications.svelte`). Scheduled runs are its first and so far only
+   sender; task runs and follow-ups join with step 3's run feed.
 3. **One run feed on the server**, replacing the client-side merge of task
    runs into `/api/background`. `backlog.rs` learns follow-ups, proposed
    schedules and unseen results.
@@ -257,6 +292,12 @@ The 12-14 system ruling moves the agent's task queue into agent memory.
 
 **D7. Confirm the change to B1** (§7): acting from the card you are watching.
 
+**D9. Does Needs you follow the catch-up contract in §5.1?**
+- Adopt it as the rule for the section, built when the page is (step 5),
+  with the harness-sourced pick and evidence as its own later piece
+  (recommended).
+- Keep the simpler card (the question, answered in place) and revisit.
+
 **D8. Sequencing against open work.** PR #1066 and #1068 edit `Home.svelte`,
 `work-tabs.js` and `backlog.rs`; #1058 is about drafts. Steps 1 and 2 touch
 none of them and can start now. Step 3 should wait for #1066 to merge.
@@ -264,7 +305,14 @@ none of them and can start now. Step 3 should wait for #1066 to merge.
 ## 10. Not in this design
 
 - The browser service itself (the vault design owns it).
-- General, model-driven browsing.
+- General, model-driven browsing. **The owner wants it** (2026-12-14: "I
+  want to allow general browsing I think. It will make the system more
+  flexible and resilient to different ways to login and also help with
+  debugging"). That changes `VAULT-DESIGN.md` V4, which read the owner's
+  earlier words as recipes and "not a free-driving browser agent", so it
+  is a design of its own, written against that file and `TRIFECTA.md`
+  before any code. What this page owes it is the live view on a run card
+  (§5) and a place to take over a sign-in.
 - Slack: no new Slack sender or view. The Slack surface is to be redesigned
   as a whole after Autopilot works.
 - Event triggers (webhooks, file watchers); they fit the schedule object and
