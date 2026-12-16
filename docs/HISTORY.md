@@ -46,13 +46,13 @@ reply would reach, so the owner approved a thread the run had read and
 the reply went to a different message. The design is
 `DRAFTS-HOME-DESIGN.md` (#1058, merged 2026-12-15), with the owner's
 rulings, and its first step is the recipients named on the review and
-held at release (#1083 and #1085, merged the same day and not yet
-installed; HANDOFF has what is open). The lesson is older than this
+held at release (#1083 and #1085, merged the same day; HANDOFF has
+what is open). The lesson is older than this
 incident: a "sent" with no recipient on it is a report the owner cannot
 check, and only reading the artifact back found it.
 
 Step 2 gave the owner the list itself (#1107 and #1109, merged
-2026-12-16, not installed). To and Cc are editable on both web cards and
+2026-12-16). To and Cc are editable on both web cards and
 are kept in the reply's own arguments as `recipients`, with the message
 the card showed it answering (ruling D8). The first plan kept the list
 beside the draft, and review found ten readers that ask whether the
@@ -83,6 +83,10 @@ reviewed (`review::save_recipients` now takes the id the card showed as
 a precondition and saves nothing on a mismatch). The second and third
 were each found by a later review pass than one that had read the same
 code and passed it.
+
+Both steps were installed at 06:20 UTC on 2026-12-16 (main `c5a0ac93e`).
+No reply has gone through them yet; HANDOFF says what the first one
+measures.
 
 ### The vault, step 1: a token the model never holds, a month's invoices fetched by it, and a statement marked from mail (2026-12-13 to 12-15)
 
