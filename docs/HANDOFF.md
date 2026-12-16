@@ -200,9 +200,9 @@ left". Two things are open:
   default of 8 GiB, where the production presets set 16,384. Whether that
   is enough for two 262,144 slots is not measured.
 
-**A reply's review names who it reaches: merged, not installed
-(2026-12-15).** An Outlook reply the owner approved went to the owner
-(HISTORY, the 2026-12-13 to 12-15 entry). #1057 fixed that case and
+**A reply's review names who it reaches, and the owner can change it:
+merged, not installed (2026-12-16).** An Outlook reply the owner approved went to the owner
+(HISTORY, the 2026-12-13 to 12-16 entry). #1057 fixed that case and
 #1059 made a chat say what became of its drafts; neither showed the
 recipients before approval. `DRAFTS-HOME-DESIGN.md` is the design, with
 the owner's rulings D1 to D9 (#1058, merged `9f2f9f8e2`); its §6 is the
@@ -217,14 +217,34 @@ build order, seven steps.
   connect, and the web app rebuilt. No test ran against a real mailbox:
   the first reply sent from a card after the install is the measure,
   on both providers.
-- **Steps 2 to 7 are open**, all ruled. Step 2 is next: the owner's
-  recipient list on the card, kept in the draft's arguments (D8).
+- **Step 2 is merged**: To and Cc editable on both web cards, kept in
+  the reply's arguments as `recipients` (D8; #1107, merged `12089a612`,
+  core, the release gate and the mail server; #1109, merged `f736ad039`,
+  the cards and `review::save_recipients`). HISTORY has how it holds.
+  **It is not installed either**, and it needs the same install as step
+  1, in the same order: an older `mecha-mail` does not take `recipients`,
+  and the release then refuses the draft and sends nothing. Seen only in
+  a headless browser against the demo build; no real mailbox was read.
+- **Steps 3 to 7 are open**, all ruled. Step 3 is next: one review card,
+  and a reply's draft shown on its thread in the Mail tab.
+- **Left from step 2's review, none at the bar:** a thread whose own
+  list holds an address `mail_rules::engine::parsed_address` refuses can
+  be re-addressed from the card and not reset from it ("Use thread
+  recipients" answers 400); a card with a saved list offers Send before
+  its thread check lands, which §3.5 rules and is not open, but it also
+  offers Send for a list an editor other than the owner wrote, where
+  the release refuses; `review::save_recipients`' answer to
+  a draft that changed during its mailbox read has no test;
+  `recipients.answers.from` is recorded and never compared;
+  `carried::words` strips `recipients` and not `expect_recipients`; and
+  `distill.rs`'s re-addressed arm does not ask whose edit it was.
 - **Held only where a surface reads the list**: the web cards read a
   reply's recipients and pass them. The terminal can hold too, by
   `mecha outbox approve --expect-recipients`, but nothing reads the
   list for it; the TUI, Slack and a call release a reply with no list.
-  And the hold is over who receives a reply, not which message it
-  answers.
+  And for a reply the owner did not re-address, the hold is over who
+  receives it, not which message it answers; a re-addressed one records
+  the message and is refused when the reply would answer another.
 
 **Mail forwarding (2026-12-10).** `mail_forward` is merged and deployed
 (#973, main `d56a5acaf`); HISTORY has the entry. Deployed 13:13Z 2026-12-10:
