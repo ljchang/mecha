@@ -378,3 +378,36 @@ purpose: a marks ledger, a marker store or a question store that cannot
 be read stops the census, because any session might be the one it
 names; and an outcome store that cannot be read makes the reading
 inconclusive.
+
+## 10. Version 2, after the first run (2026-12-16)
+
+Version 1 is built and was run once, and its contract above stays as it
+was written: nothing in §§1–9 is edited after the fact. The run did not
+reach §8's floors, and the reason was not volume alone: the sessions
+that pass §3 are mostly unattended runs that read mail or the graph, so
+they carry outside content by their nature, and version 1 counts
+independent support over clean sessions only.
+
+The owner then ruled that the miner may learn from sessions that held
+outside content, with the gate moved to delivery
+(`CONCEPT-GRAPH-DESIGN.md` rule 11, rulings 9 and 10, §11). Version 2
+of this contract measures for that design. It is a new contract version
+with its own frozen thresholds, written before its first run, and it
+changes four things:
+
+| Change | Version 1 | Version 2 |
+|---|---|---|
+| The independent unit (§7.3, §7.6) | Clean, no delivery received, once per origin group | No delivery received, once per origin group, reported for all sessions and beside it for clean ones |
+| Arrangement support (§7.2) | By origin groups, clean only for the independence lines | The same, plus how many keys reach the three-group floor of the design's §11, and the session that received a delivery is left out here as in §7.3 |
+| Entities | Not measured | Counts of deterministic identifiers by first-seen word (design §5.3) and by kind, and how many recur across origin groups. Counts only: no identifier is written |
+| The episode unit (§3 check 5) | A session holding several runs is excluded | Unchanged in version 2. Widening to one run inside a multi-run session needs the boundary rule of the design's §5.4 first, and is its own change |
+
+What stays: every other check of §3, the origin groups of §5 (a
+trigger's runs remain one group; the design's §11 says why), the
+definitions of §6, read-only, counts only, and no figure from any run
+in a tracked file.
+
+The floors of §8 are restated for version 2 over the new independent
+unit before it runs. Whether they keep the same numbers is the author's
+proposal to make then and the owner's to overrule.
+

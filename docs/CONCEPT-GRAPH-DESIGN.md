@@ -41,6 +41,16 @@ v6 aligns with the knowledge graph's "Trust without review" ruling of
 `docs/SYSTEM-FUNCTION-DESIGN.md` §5.1 on its local branch. The main
 change: no step waits for the owner's verdict.
 
+v7 (2026-12-16) follows the first census run and two rulings the owner
+made on it (rulings 9 and 10, §14). Real work is tainted by its nature:
+the runs that do the most with tools are the ones that read mail and the
+graph. A miner that reads only clean sessions therefore has almost
+nothing to read. So the gate moves: **a tainted session is mined, every
+node and edge records where its content was first seen, and what a
+session's taint decides is how a thing is delivered, not whether it is
+learned** (rule 11; §11's delivery classes). Free-text learned rules are
+untouched: `learning`'s clean-only rule stays as it is.
+
 ## 1. What it is for
 
 The owner's requirement (2026-12-15): reasoning should be able to use
@@ -131,6 +141,15 @@ episodes, entities and outcomes, with a test for admission.
 9. **Delivery never changes the cached prefix.**
 10. **Forgetting reaches it.** Anything derived from a session is removed
     when the session is forgotten, and not recaptured.
+11. **Taint travels with the node; it does not exclude the session**
+    (ruling 9). A session that held outside content is mined like any
+    other. What it contributes is tagged with where the content was
+    first seen (§5.3), and that tag decides the delivery class (§11). A
+    missing or unreadable tag is the most restrictive class, never the
+    least. This rule is about concepts, entities and their edges only.
+    It gives no model's prose a new way into a prompt (rule 8 stands),
+    and it does not touch `learning`, where a reflection from a
+    non-clean session is still excluded with no knob.
 
 ## 4. What the record can and cannot show
 
@@ -257,6 +276,22 @@ Also: evidence locators and digests; completeness (full, partial,
 unknown); the four provenance facts of rule 7; times; and for concepts,
 a version and a status (§9).
 
+**Where content was first seen** (rule 11), one closed word on every
+node and edge that holds a value, from the taint the session *recorded*
+at that message and the block the value sits in:
+
+| Word | Meaning |
+|---|---|
+| `none` | The node holds no value from any session: a role, a concept's shape, a count |
+| `owner` | The value is in text the owner typed (`agent::owner_text`) |
+| `own_store` | A tool result returned it and the result was not marked as from outside |
+| `outside` | A result marked as from outside returned it, or the conversation already held outside content when a model wrote it into an argument |
+| `unknown` | The record does not say. Treated as `outside` everywhere |
+
+A value seen more than once keeps every sighting; the word used is the
+least restrictive one that a sighting **from a different origin group**
+supports, so one session cannot launder its own value by repeating it.
+
 Counts are kept in five separate columns, never one "held" number:
 **offered**, **acted on**, **independently verified**, **contradicted**,
 **unresolved**. Today `tool::concepts::fold` counts an offer as borne out
@@ -369,10 +404,10 @@ into runs through a structural channel. So:
 
 | Before it is | It must |
 |---|---|
-| Scored | Come from a local quarantined pass over authorised training inputs only. Parse in a bounded, closed, typed grammar: no unknown operator, no free string, no executable predicate, no invented reference, no recursion. Code rebuilds the bindings and checks the evidence itself |
+| Scored | Come from a local quarantined pass over authorised training inputs only. Authorised is about who may read a record (rule 7); a session's taint does not remove it from training (rule 11). Parse in a bounded, closed, typed grammar: no unknown operator, no free string, no executable predicate, no invented reference, no recursion. Code rebuilds the bindings and checks the evidence itself |
 | Stored | Be kept as model-proposed. Every revision consulted, including rivals and counterexamples, is rechecked for currency, authority and scope, and registered for forgetting |
 | Shadow-matched | Be a frozen version that passed an independent test. Matches are logged, protected and forgettable, and influence no action, question, prompt or learning |
-| Delivered | Have complete clean coverage, authorised dependencies, and admission by the computed rule of §9. What a run sees is rendered by the harness from verified bindings. No byte chosen by the proposer is ever rendered |
+| Delivered | Have complete coverage (every supporting record read, and the first-seen word of every value known), authorised dependencies, and admission by the computed rule of §9. What a run sees is rendered by the harness from verified bindings, at the delivery class its support earns (§11). No byte chosen by the proposer is ever rendered |
 
 The existing concept code is the model for the checks
 (`memory::concept::{prepare_concept_mode, recheck_sources,
@@ -432,12 +467,14 @@ episode raises its priority for alignment.
 
 v1's test could pass without measuring anything. The contract:
 
-0. **Clean episodes only, for anything that can be delivered.** Rule 7
+0. **Every eligible episode trains; its taint is carried, not used to
+   exclude it** (rule 11, replacing "clean episodes only"). Rule 7 still
    passes every consulted source's restrictions on, counterexamples
-   included, and §7.1 delivers only on complete clean coverage. So the
-   episodes a deliverable concept is mined, weighed and tested on are
-   the clean ones; untrusted episodes are counted (the census reports
-   them) and train nothing that reaches a run.
+   included: what it passes on now includes each value's first-seen
+   word (§5.3), and that decides the delivery class (§11). A concept
+   with any tainted support needs the three-group floor of §11 before
+   it is scored. Results are reported twice, over all episodes and over
+   clean ones alone, so the effect of the relaxation stays visible.
 1. **A frozen split manifest**, written before mining: train,
    validation and test; cut by time over origin groups, earliest to
    train and latest to test (`CONCEPT-CENSUS-DESIGN.md` §7.6 says why),
@@ -516,7 +553,8 @@ nothing here rests on it. So **admission is computed, with no owner gate**:
   concept is looked up and logged, never shown, until its shadow matches
   line up with what later happened at a declared rate.
 - **Then code admits it** as provisional, if every source is authorised
-  and clean (§7.1). Admission says the concept predicts. Whether
+  and its coverage complete (§7.1), and if its support meets the floor
+  for concepts with tainted support (§11). Admission says the concept predicts. Whether
   delivering it helps is a separate test, the paired on/off trial of §8
   item 9, and the first delivery is that experiment (step 8).
 - **Independence is by origin, decided by code.** Two runs of one task,
@@ -533,8 +571,8 @@ nothing here rests on it. So **admission is computed, with no owner gate**:
   once. Demotion is reversible and carries a reason; nothing is deleted.
 - **A list the owner can read and revoke**, which nothing waits on.
 
-Only clean, harness-rendered structure is delivered. A model's prose
-never is.
+Only harness-rendered structure and typed identifiers are delivered,
+each at its class (§11). A model's prose never is.
 
 ## 10. Organising structure
 
@@ -638,9 +676,10 @@ result counts as outside content varies. And "no value" is not "no
 information": which admitted concept fires is itself chosen from the
 owner's recorded sessions. The channel that leaves is bounded: one
 choice among the admitted set per delivery, at most two deliveries a
-run, drawn from clean episodes, with no byte from any earlier session.
-Clean means free of untrusted content, not of private content, so the
-bound is on size and not on origin. It is accepted for the experiment
+run, with no byte from any earlier session. Since ruling 9 the episodes
+behind that choice may have held outside content, so the bound is on
+size and on the floor below ("What a tainted source can still do"), not
+on origin. It is accepted for the experiment
 because the alternative is a delivery that removes the retry it exists
 for, and it is to be looked at again when step 8 turns this paragraph
 into code.
@@ -656,15 +695,82 @@ would arm both: it needs a tool of its own, registered with the
 narrower declaration, and a test that a delivery through it leaves the
 conversation's taint as it found it.
 
-**`untrusted`.** A structural concept's delivery
-does **not** arm `untrusted`: §7.1 admits only clean, complete coverage
-and the harness renders it from verified bindings, so no outside byte
-is in it. That matters because the first moment is after a failed
-call: arming `untrusted` there would have the interlock refuse the very
-retry the delivery is for, in any conversation already holding private
-data, and would end learning for the session. The existing prose
-deliveries keep their own rule (`tool::concepts`: outside content when
-any supporting run's was, or when a record could not be read).
+**`untrusted`.** A structural concept's delivery does **not** arm
+`untrusted`, whatever sessions it was mined from: the harness renders it
+from this run's own tool names and closed-vocabulary relations, so no
+outside byte is in it. Before ruling 9 that followed from admitting only
+clean coverage; now it follows from what is rendered, and from the floor
+below. It matters because the first moment is after a failed call:
+arming `untrusted` there would have the interlock refuse the very retry
+the delivery is for, in any conversation already holding private data.
+The existing prose deliveries keep their own rule (`tool::concepts`:
+outside content when any supporting run's was, or when a record could
+not be read).
+
+### Delivery classes (rulings 9 and 10)
+
+What a delivery arms is decided per rendered value, from its first-seen
+word (§5.3), and a delivery takes the union over what it renders.
+
+| Class | What is rendered | First seen | Arms |
+|---|---|---|---|
+| Structure | Roles, a concept's shape, counts | `none` | Neither axis |
+| Own | A typed identifier | `owner` or `own_store` | `private` |
+| Confirmed | A typed identifier | `outside`, and the knowledge graph holds it at its confirmed tier: an independent origin of a different kind (§5.3, §18) | `private` |
+| Unconfirmed | A typed identifier | `outside` or `unknown`, not confirmed | `private` and `untrusted` (ruling 10) |
+
+Ruling 10 chose delivery over withholding for the unconfirmed class,
+and its cost is stated: such a delivery marks its result as from outside
+(`ToolOutput::from_outside`), so in a conversation that holds private
+data, which the delivery itself arms, it completes the trifecta and the
+interlock refuses every `Chosen` send from then on. A recall can
+therefore switch the interlock on in a run that was clean until it
+asked. That is the honest reading of what was delivered, and it is why
+the three forms are kept apart: a run that needs only the structure is
+never charged for an entity it was not shown. The delivery experiment
+counts interlock refusals after a delivery by class, in both arms.
+
+Four rules hold for every class.
+
+1. **An entity is rendered only as a typed identifier** that parses in
+   the closed grammar for its kind (an address, a path within a
+   workspace, a store's id). A name, a subject line or any other free
+   string is never rendered, whatever its first-seen word. This is what
+   keeps "content" from meaning "prose".
+2. **No delivery supplies a recipient.** A value delivered by a concept
+   is never accepted by the harness as the destination of a staged or
+   direct send; the destination comes from the owner's words or the
+   thread being answered, as now.
+3. **No concept contains a tool whose recipient the model names**
+   (`Egress::Chosen`). An arrangement that ends in such a call is mined
+   up to the call and no further.
+4. **Matching is not delivery.** The miner and the shadow reader use
+   values of every class to align episodes, inside code that renders
+   nothing. Only what a run is shown is classed.
+
+### What a tainted source can still do
+
+Mining tainted sessions gives whoever wrote the outside content two
+levers, and each has a bound.
+
+| Lever | Bound |
+|---|---|
+| **Selection.** Steer a run into a sequence of calls so that the sequence is learned | A concept whose support includes any session that held outside content needs support from at least three origin groups (census contract §5) before it is scored, so one message, thread or sender's repeated mail cannot mint it. Rule 3 above keeps a send out of it. The run-time interlock is unchanged, and three offers with none borne out still retire it |
+| **Planting.** Repeat a pairing ("this kind of work, that identifier") until an edge between them is learned | An edge to an `outside` value is delivered at the unconfirmed class until an origin of a different kind confirms it, and rule 2 means it can never become a destination |
+
+The three-group floor is the author's proposal, not a measurement. A
+scheduled trigger's runs stay one origin group however many days they
+span: counting each day's run as independent would let one sender who
+writes daily stand in for several origins, which is the lever the floor
+exists to bound.
+
+What this accepts, plainly: a structural concept delivered at the
+structure class may have been mined entirely from sessions that held
+outside content, and it arms nothing. The argument that this is safe is
+that nothing in it was written by anyone (it is tool names from the
+registry and relations from a closed list) and that which arrangement
+gets chosen is bounded by the floor. It is an argument and not a
+measurement; step 8 measures it.
 
 ## 12. How the rest of the harness uses it
 
@@ -688,9 +794,9 @@ any supporting run's was, or when a record could not be read).
 | 3 | The walker and a **census** (`CONCEPT-CENSUS-DESIGN.md`; its arrangement counts use step 0's extractor): counts only, read-only, bounded, over completed sessions the existing readers already admit (`runlog::Scan::admits` and the narrower transcript rules), no session with an active writer, with the owner's go-ahead | A report: eligible sessions, repeated arrangements across services, usable outcomes, clean support, eligible prediction points, independent held-out matches |
 | 4 | Forgetting: suppression, dependency registration and deletion tests | See below. Covers nodes, manifest rows, indexes, queued work, weights, learned types, prediction records, shadow logs and the stable identifiers kept for graph entities (§5.1). Built before anything that names a session is written |
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
-| 6 | The miner over the pattern language | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
+| 6 | The miner over the pattern language. It is the first step that reads tainted sessions to learn from them, so `CLAUDE.md`'s "provenance gates learning" paragraph gains its named exception in this change (rulings 9 and 10: concepts, entities and edges, with first-seen words and the three-group floor; `learning` unchanged), with tests that a value's first-seen word is never less restrictive than the record supports and that an unreadable one is `unknown` | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
 | 7 | A shadow reader: lookups logged, nothing shown. Only for concepts that passed step 6 | Shadow matches line up with what later happened at a stated rate |
-| 8 | The admission rule of §9 (shadow rate met, clean sources), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains the row for the delivery that arms neither axis with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire |
+| 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire |
 | 9 | Labels, word search, the single query interface | Parity with the tools it wraps |
 | 10 | Proposed edges; reinterpretation; organising structure (§10) | Each its own measure |
 
@@ -735,6 +841,17 @@ and mining later.
 | 6 | Does analogy span the owner's world or stay with how work goes | **Work first, and see how it goes** |
 | 7 | Organising structure (§10) | **Keep as a late experiment** |
 | 8 | Existing prose concepts stay provisional beside the structural ones | **Agreed** |
+
+Rulings of 2026-12-16, after the first census run:
+
+| # | Question | Ruling |
+|---|---|---|
+| 9 | May the miner learn from sessions that held outside content? | **Yes: "we need to relax the security for the miner."** Not tool use alone: every node kind. Read as rule 11: mine the session, tag each value with where it was first seen, and gate at delivery |
+| 10 | An entity that outside content named and nothing has confirmed: withhold it, or deliver it and arm the `untrusted` axis? | **Deliver and arm the untrusted axis** |
+
+How ruling 9 is carried out (the first-seen words, the classes, the four
+rules and the three-group floor) is the author's design and is what this
+revision puts up for review.
 
 ## 15. Evidence
 
