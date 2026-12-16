@@ -3043,10 +3043,8 @@ pub fn remove(dir: &Path, name: &str) -> Result<PathBuf> {
 mod tests_support {
     use super::*;
 
-    pub fn scratch() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mecha-persona-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    pub fn scratch() -> crate::testdir::TestDir {
+        crate::testdir::TestDir::new("persona")
     }
 
     /// Whether `text` holds a calendar date in any of the shapes a stamp could
@@ -4314,7 +4312,7 @@ mod tests {
             created_at: chrono::Utc::now(),
             provider: "local".into(),
             model: "m".into(),
-            workspace: home.clone(),
+            workspace: home.to_path_buf(),
             title: None,
             kind,
         };

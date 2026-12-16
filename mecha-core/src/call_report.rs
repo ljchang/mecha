@@ -359,15 +359,12 @@ impl CallReport {
 mod tests {
     use super::*;
     use serde_json::{json, Value};
-    use std::path::PathBuf;
 
-    struct Home(PathBuf);
+    struct Home(crate::testdir::TestDir);
 
     impl Home {
         fn new() -> Self {
-            let path = std::env::temp_dir().join(format!("mecha-calls-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir(&path).unwrap();
-            Self(path)
+            Self(crate::testdir::TestDir::new("mecha-calls"))
         }
 
         fn write(&self, session: &str, kind: &str, rows: Vec<Value>) {
@@ -397,12 +394,6 @@ mod tests {
                 },
             )
             .unwrap()
-        }
-    }
-
-    impl Drop for Home {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 

@@ -3,7 +3,6 @@ use super::super::tests_support::{fill_core, names_a_date, new, no_lib, scratch}
 use super::*;
 use crate::agent::Taint;
 use crate::message::Message;
-use std::path::PathBuf;
 
 /// The clock every block here is read against: a fixed afternoon, so what a
 /// line says about how long ago never depends on the day the suite runs.
@@ -12,7 +11,7 @@ fn now() -> chrono::DateTime<chrono::Utc> {
 }
 
 struct World {
-    dir: PathBuf,
+    dir: crate::testdir::TestDir,
 }
 
 impl World {

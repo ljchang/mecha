@@ -304,33 +304,51 @@ fn registry_of(tools: Vec<Arc<dyn Tool>>) -> Registry {
     r
 }
 
+struct TestAgent {
+    agent: Agent,
+    _jail: crate::testdir::TestDir,
+}
+
+impl std::ops::Deref for TestAgent {
+    type Target = Agent;
+    fn deref(&self) -> &Agent {
+        &self.agent
+    }
+}
+
+impl std::ops::DerefMut for TestAgent {
+    fn deref_mut(&mut self) -> &mut Agent {
+        &mut self.agent
+    }
+}
+
 /// The real loop over `registry`, every person-facing door panicking, the
 /// jail a fresh scratch directory.
-fn agent_over(registry: Registry, turns: Vec<CompletionResponse>) -> Agent {
+fn agent_over(registry: Registry, turns: Vec<CompletionResponse>) -> TestAgent {
     agent_on(Box::new(Scripted(Mutex::new(turns))), registry, None)
 }
 
 /// The same loop over any provider.
-fn agent_on(provider: Box<dyn Provider>, registry: Registry, model: Option<&str>) -> Agent {
-    let jail = std::env::temp_dir().join(format!("mecha-code-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&jail).unwrap();
-    Agent::new(
+fn agent_on(provider: Box<dyn Provider>, registry: Registry, model: Option<&str>) -> TestAgent {
+    let jail = crate::testdir::TestDir::new("code-test");
+    let agent = Agent::new(
         provider,
         registry,
         Arc::new(Nobody),
         ToolCtx {
-            workspace: jail,
+            workspace: jail.to_path_buf(),
             spill_dir: None,
             ..Default::default()
         },
         AgentConfig::default(),
         model.map(str::to_string),
     )
-    .unwrap()
+    .unwrap();
+    TestAgent { agent, _jail: jail }
 }
 
 /// `tools`, then `code` built over them last, then the agent.
-fn with_code(tools: Vec<Arc<dyn Tool>>, interp: Arc<dyn Interpreter>) -> Agent {
+fn with_code(tools: Vec<Arc<dyn Tool>>, interp: Arc<dyn Interpreter>) -> TestAgent {
     let mut registry = registry_of(tools);
     let code = CodeTool::over(&registry, |_| false, interp).with_pool(BytePool::new(1 << 30));
     registry.insert(Arc::new(code));
@@ -3113,7 +3131,7 @@ fn on_passes(
     answers: Vec<&str>,
     structured: bool,
     local: bool,
-) -> (Agent, Arc<Mutex<Vec<CompletionRequest>>>) {
+) -> (TestAgent, Arc<Mutex<Vec<CompletionRequest>>>) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let mut registry = registry_of(tools);
     let code = CodeTool::over(&registry, |_| false, interp).with_pool(BytePool::new(1 << 30));
@@ -3583,7 +3601,7 @@ fn code_then_done(pass_usage: Usage) -> Vec<CompletionResponse> {
     ]
 }
 
-fn on_answers(answers: Vec<CompletionResponse>) -> Agent {
+fn on_answers(answers: Vec<CompletionResponse>) -> TestAgent {
     agent_on(
         Box::new(Passes {
             answers: Mutex::new(answers),
@@ -4110,7 +4128,7 @@ fn a_subagent_is_never_a_program_function() {
             ])),
             ..Default::default()
         },
-        Arc::new(child),
+        Arc::new(child.agent),
     )
     .unwrap();
     assert_eq!(
@@ -4169,7 +4187,7 @@ async fn an_analyst_childs_reads_come_up_under_its_call_and_stop_at_its_shape() 
             ])),
             ..Default::default()
         },
-        Arc::new(child),
+        Arc::new(child.agent),
     )
     .unwrap();
     let parent = agent_over(

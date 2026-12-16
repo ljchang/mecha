@@ -168,7 +168,6 @@ fn call_report_is_read_only_and_has_no_rate_without_evidence() {
     .unwrap();
     let before = std::fs::read(&f.session.path).unwrap();
     let text = read(&["-n", "1", "--kind", "chat"]);
-    println!("{text}");
     assert!(text.contains("no_output") && text.contains("100.0%"));
     let json: serde_json::Value = serde_json::from_str(&read(&["--json"])).unwrap();
     assert_eq!(json["model"]["total"]["failed"], 1);

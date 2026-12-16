@@ -413,7 +413,13 @@ impl Draft {
         if item.author() != Author::Model {
             return None;
         }
-        let act = if item.owners_unchanged_release() {
+        // An owner who changed only the recipients kept the writing.
+        // Naming that field as a correction would tell the next run it
+        // got a choice wrong that only the owner can make.
+        let act = if item.owners_unchanged_release()
+            || (item.writing_outcome() == Some(crate::outbox::WritingOutcome::SentReaddressed)
+                && item.owners_edit())
+        {
             Act::SentUnchanged
         } else if item.status == "sent" && item.owners_edit() {
             let (before, after) = (item.args_before.as_object()?, item.args.as_object()?);
@@ -1547,6 +1553,19 @@ mod tests {
         let mut taint = crate::agent::Taint::default();
         taint.arm_for_content(&[Message::user("an ask with no correction in it")]);
         assert!(!taint.private);
+    }
+
+    #[test]
+    fn readdressed_is_a_good_act_without_a_field_correction() {
+        let item = crate::outbox::readdressed_reply();
+        let draft = Draft::of(&item).unwrap();
+        assert_eq!(draft.act, Act::SentUnchanged);
+        let mut messages = vec![Message::user("Reply about the date")];
+        messages.extend(call(&draft.call, &item.tool, "staged", false));
+        let attempt = of_turn(&draft.session, &messages, 0, "t").unwrap();
+        let verdicts = of_drafts(&[attempt], &[draft], "t");
+        assert_eq!(verdicts.len(), 1);
+        assert!(verdicts[0].good && verdicts[0].why.is_none());
     }
 
     /// The gate on whose act a draft's fate is. Only the owner's own

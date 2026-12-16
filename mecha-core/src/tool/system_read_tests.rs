@@ -4,9 +4,8 @@ use chrono::{Duration, TimeZone};
 use rusqlite::{params, Connection};
 
 /// A series with a little of everything, an hour back from `now`.
-fn series() -> (std::path::PathBuf, DateTime<Utc>) {
-    let dir = std::env::temp_dir().join(format!("mecha-system-read-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+fn series() -> (crate::testdir::TestDir, std::path::PathBuf, DateTime<Utc>) {
+    let dir = crate::testdir::TestDir::new("system-read");
     let db = dir.join("series.sqlite");
     let c = Connection::open(&db).unwrap();
     c.execute_batch(crate::system::SCHEMA).unwrap();
@@ -49,11 +48,11 @@ fn series() -> (std::path::PathBuf, DateTime<Utc>) {
         )
         .unwrap();
     }
-    (db, now)
+    (dir, db, now)
 }
 
 fn ask(q: Option<&str>, w: Window, by: bool) -> ToolOutput {
-    let (db, now) = series();
+    let (_dir, db, now) = series();
     answer(&db, None, None, q, w, by, now).unwrap()
 }
 
@@ -120,7 +119,7 @@ fn speech_models_are_now_only() {
 /// last call was. It says only whether it is speaking now, with no time.
 #[test]
 fn a_speech_models_now_never_says_when_the_last_call_was() {
-    let (db, now) = series();
+    let (_dir, db, now) = series();
     let c = Connection::open(&db).unwrap();
     let at = |m: i64| {
         (now - Duration::minutes(m))
@@ -211,7 +210,7 @@ fn it_declares_private_and_nothing_else() {
 /// one minute is not diluted to 0.0 across its stretch (review of #660).
 #[test]
 fn a_counts_stretches_are_totals() {
-    let (db, now) = series();
+    let (_dir, db, now) = series();
     let c = Connection::open(&db).unwrap();
     let at = |m: i64| {
         (now - Duration::minutes(m))
@@ -251,8 +250,7 @@ fn a_counts_stretches_are_totals() {
 /// A series from before S2a has no `reading_minute`: said, not an error.
 #[test]
 fn an_older_series_is_said_not_failed() {
-    let dir = std::env::temp_dir().join(format!("mecha-system-read-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testdir::TestDir::new("system-read");
     let db = dir.join("series.sqlite");
     Connection::open(&db)
         .unwrap()
@@ -277,8 +275,7 @@ fn an_older_series_is_said_not_failed() {
 /// read as a window in which no server ran (review of #660).
 #[test]
 fn models_from_an_older_series_are_said_not_empty() {
-    let dir = std::env::temp_dir().join(format!("mecha-system-read-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testdir::TestDir::new("system-read");
     let db = dir.join("series.sqlite");
     Connection::open(&db)
         .unwrap()
@@ -307,7 +304,7 @@ fn models_from_an_older_series_are_said_not_empty() {
 /// (review of #660).
 #[test]
 fn unknown_minutes_are_said_apart_from_known_and_unrecorded() {
-    let (db, now) = series();
+    let (_dir, db, now) = series();
     let c = Connection::open(&db).unwrap();
     c.execute(
         "INSERT INTO reading_minute VALUES (?1, ?2, NULL)",

@@ -143,7 +143,7 @@ trait DraftReply {
 /// sender, so left to it the reply to a thread whose newest message the
 /// owner wrote is addressed to the owner alone, and reads "sent" (found in
 /// real use, 2026-12-13). And a held reply goes to the list the owner
-/// approved, which follows a `Reply-To` that points elsewhere.
+/// approved, either the rule's list or the one the owner chose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exactly {
     pub to: Vec<String>,
@@ -4423,6 +4423,48 @@ mod forward_tests {
             .calls()
             .iter()
             .any(|c| c.starts_with("add") || c.starts_with("send")));
+    }
+
+    #[tokio::test]
+    async fn readdressed_outlook_reply_sends_only_the_list_read_back() {
+        let messages = [parse_outlook_message(&json!({
+            "id":"m1", "conversationId":"t1",
+            "from":{"emailAddress":{"address":"sender@example.edu"}}
+        }))];
+        let args = json!({"recipients":{
+            "to":["desk@example.edu"], "cc":["chair@example.edu"],
+            "answers":{"id":"m1","from":"sender@example.edu"}
+        }});
+        let (target, only) =
+            crate::unified::reviewed_reply(&args, "t1", &messages, None, true, false).unwrap();
+        let f = Forwards::default();
+        let what = Outgoing::Reply {
+            message_id: &target.provider_id,
+            reply_all: false,
+            only: only.as_ref(),
+        };
+        send_with_files(&f, what, "<p>Yes.</p>", &[]).await.unwrap();
+        let sent = f.recipients.lock().unwrap();
+        assert_eq!(
+            sent["toRecipients"],
+            json!([{"emailAddress":{"address":"desk@example.edu"}}])
+        );
+        assert_eq!(
+            sent["ccRecipients"],
+            json!([{"emailAddress":{"address":"chair@example.edu"}}])
+        );
+        assert_eq!(sent["bccRecipients"], json!([]));
+        assert_eq!(
+            f.calls(),
+            [
+                "reply m1",
+                "body draft-1",
+                "patch draft-1",
+                "read draft-1",
+                "files draft-1",
+                "send draft-1"
+            ]
+        );
     }
 
     /// A reply to the owner's own message carries no file and still goes

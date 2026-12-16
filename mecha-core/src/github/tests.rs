@@ -3,18 +3,10 @@
 //! made up (`example-lab/...`); no real account, person or repository.
 
 use super::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static SEQ: AtomicUsize = AtomicUsize::new(0);
 
 /// A fresh directory: the mecha home is `<dir>/home`, the fake at `<dir>/gh`.
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "mecha-github-{name}-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::SeqCst)
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
+fn scratch(name: &str) -> crate::testdir::TestDir {
+    let dir = crate::testdir::TestDir::new(&format!("github-{name}"));
     std::fs::create_dir_all(dir.join("home")).unwrap();
     dir
 }

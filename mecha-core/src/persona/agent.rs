@@ -411,6 +411,9 @@ pub fn levers_off(
             // Not on a persona's tool list (`SYSTEM-STATE-DESIGN.md` R3):
             // personas have no use for the machine's state.
             Lever::SystemRead => true,
+            // Not on a persona's tool list: a character does not browse for
+            // the owner, and its chats hold the owner's words.
+            Lever::Browse => true,
             // A persona is a character, not the assistant: it is never given
             // the owner's directories, standing or asked for.
             Lever::Grants => true,
@@ -899,19 +902,19 @@ mod tests {
         ));
         pool.insert(Arc::new(crate::videogen::VideoPromptGuide::default()));
         pool.insert(Arc::new(crate::tool::image_library::ImageLibrary::new(
-            dir.clone(),
+            dir.to_path_buf(),
         )));
         pool.insert(Arc::new(
-            crate::tool::image_library::ImageLibraryPropose::new(dir.clone()),
+            crate::tool::image_library::ImageLibraryPropose::new(dir.to_path_buf()),
         ));
         pool.insert(Arc::new(
-            crate::tool::image_library::ImageLibraryReference::new(dir.clone()),
+            crate::tool::image_library::ImageLibraryReference::new(dir.to_path_buf()),
         ));
         // The assistant's door into the persona store: a persona chat must
         // never be able to stage personas (review of #493).
         pool.insert(Arc::new(crate::tool::persona_propose::PersonaPropose::new(
-            dir.clone(),
-            dir.clone(),
+            dir.to_path_buf(),
+            dir.to_path_buf(),
         )));
         pool.insert(Arc::new(crate::tool::recall::Recall::new(
             dir.join("t.jsonl"),

@@ -74,6 +74,7 @@ pub mod comfy;
 pub mod comfyui_unit;
 pub mod compact;
 pub mod comparison;
+pub mod conclusion;
 pub mod config;
 pub mod counterfactual;
 pub mod cron;
@@ -232,6 +233,8 @@ pub mod success;
 pub mod surface;
 pub mod system;
 pub mod tenure;
+#[doc(hidden)]
+pub mod testdir;
 pub(crate) mod text;
 pub mod title;
 pub mod tomlform;

@@ -1,0 +1,272 @@
+# Autopilot: one page for unattended work
+
+Design of 2026-12-14. Status: **step 1 is built** (`conclusion.rs`, the
+trigger ledger's refused count, an honest delivery for a run that did not
+finish cleanly); everything after it is designed and not built. Decisions
+D1 and D4 are ruled; the rest of §9 is open and is the owner's.
+
+It follows a read of mecha's own unattended paths and web app at `main`
+`7eccd66c6`, a source read of two open-source always-on harnesses (OpenClaw
+at `52142f778811`, Hermes Agent at `9a8f5e4f4c97`), and the public docs and
+reviews of three hosted ones. Where a rule below is borrowed, it says from
+which.
+
+## 1. The problem
+
+The Tasks tab was meant to be the one place to watch background work. Today:
+
+- **The same thing sits in several lists.** A scheduled job's run is on its
+  Jobs card, in "Running now" and in Results. A parked question is in
+  Results, "Running now", a Home count and a workflow line.
+- **What you can do depends on which list you are in.** Stop for a task run
+  is only on its board card. Stop for a scheduled run is only on its Jobs
+  card. "Running now" stops neither. A woken follow-up has no stop.
+- **"Job" has five meanings**: a tool's slow half (`jobs.rs`), a trigger, a
+  delegated board task, a systemd timer, and a proposed job.
+- **Two verdict vocabularies share one page**: useful / not useful / dismiss
+  for scheduled runs, done / dropped for task runs.
+- **Some things have no surface at all**: a failed scheduled run, a skipped
+  slot, what an unattended run was refused, a run's output files, and an
+  approval waiting in a chat that is not open.
+- **Nothing reaches you.** There is no push. A failed scheduled job does not
+  even call its notify command. A job cut off by its timeout records `ok`.
+- `Tasks.svelte` is 1,731 lines holding at least nine concerns.
+
+The hosted products were judged hardest on exactly this: reviewers forgave
+too many questions and did not forgive silence.
+
+## 2. The idea
+
+Three changes, in this order of importance.
+
+1. **Every unattended run ends with a typed outcome the harness decides.**
+2. **One page lists runs, whatever started them, with one card and one set
+   of actions.**
+3. **An outcome that needs you is delivered to you**, and one that does not
+   stays quiet.
+
+## 3. One object: the run
+
+A **run** is one unattended piece of work with a start, an end and a chat
+transcript. Three things start one today:
+
+| Started by | Today's name | Stays as |
+|---|---|---|
+| A schedule or event | trigger, "job" | a **schedule** (the definition) producing runs |
+| The owner handing over a task | delegated task, "run in background" | a **task** on the board producing runs |
+| A follow-up coming due | woken follow-up | a **follow-up** producing one run |
+
+The words, fixed: **schedule** is a definition that fires; **run** is one
+execution; **task** is a board item; **timer** is a systemd unit. "Job" is
+kept only for `jobs.rs` (a tool's slow half) and leaves the web app's labels.
+
+## 4. The outcome
+
+A closed set, [`Conclusion`](../mecha-core/src/conclusion.rs) in code. The
+name is a CI check's: its `status` says where a run stands, its
+`conclusion` how it went. Cards show the value itself ("blocked", "needs
+you"), so the page rarely needs the category's name.
+
+| Outcome | Meaning | Reaches you? |
+|---|---|---|
+| `done` | Finished with something to show | In the list; push only if the schedule asks |
+| `nothing-to-report` (step 6, not built) | Finished, looked, found nothing | No card, a ledger line only |
+| `needs-you` | Parked a question or staged something for approval | Yes |
+| `blocked` | A send was refused, or every call it made was, when it made two or more (one refused call alone is not "blocked") | Yes |
+| `failed` | Provider error, sandbox failure, crash | Yes |
+| `incomplete` | Timeout, shutdown, turn or budget cap, loop guard | Yes |
+| `stopped` | A person stopped it | No: their own act |
+| `skipped` | The slot did not run (downtime, catch-up rule, busy) | In the schedule's history |
+
+Rules that carry it:
+
+- **The harness derives it; the model does not report it.** It is a pure
+  function of what the run already records: the stop cause, the counts of
+  refused calls and refused sends, what was staged, whether a question was
+  parked. Nothing stores it, so a run from before it existed has one too.
+  This follows the repo's rule that what a model says about its own work is
+  hearsay.
+- **`blocked` is not "any refusal".** A read-only schedule refuses calls
+  outside its allowlist as a matter of course, and that is the harness
+  working. A block is a refused send, or a run in which nothing it called
+  was let through.
+- **`incomplete` is wider than `StopCause::cut_short`**, which leaves a
+  shutdown out because it grades the work. This asks whether the owner got
+  the whole answer, and has its own name so the two are never confused.
+- **It says how the run ended.** Whether its question has since been
+  answered, or its draft released, is live state the page joins.
+- **The one thing a model may signal is "nothing to report"**, with a quiet
+  token in its final reply. It is honoured only when the run succeeded and
+  nothing was refused. A failure or a block is never silenced. (Hermes
+  Agent's rule, read from its code.)
+- **A cut-off run is never delivered as an answer.** The ledger's status
+  stays `ok`, because it accounts for the slot and the schedule reads it;
+  the delivery and the summary say the run is incomplete, and every reader
+  takes the outcome from `Conclusion`, not from the status.
+- **Unknown is never done.** A record that does not say why the loop
+  stopped, and a cancellation that does not say who cancelled, are
+  `unknown`.
+- **The next run is told what happened to the last.** If the last result was
+  not seen or not delivered, the next run's prompt says so.
+
+## 5. The page
+
+One page, named Autopilot, with three sections, newest first in each.
+
+```
+ NEEDS YOU (3)                                   [ Pause all ]
+ ┌────────────────────────────────────────────────────────┐
+ │ ? Morning brief   asked: "Which of two dates…"  [Answer] │
+ │ ! Invoice fetch   blocked: sign-in needs you    [Open]   │
+ │ ✕ Weekly digest   failed: model did not answer  [Run again] │
+ └────────────────────────────────────────────────────────┘
+ RUNNING (1)
+   ● Draft the review reply   turn 14 · reading a file   [Stop]
+ FINISHED
+   ✓ Morning brief    07:00   [Open]
+   – Inbox watch      06:30   nothing to report (collapsed)
+```
+
+- **One card for every run.** It shows what started it, the outcome, one
+  line of result, and the same actions wherever it appears.
+- **Opening a run opens its chat.** You read the output there and continue
+  it by replying. Output files are listed at the top of that chat.
+- **Needs you is answerable in place.** A question takes its answer on the
+  card. An approval shows the thing itself (the draft, the action), as the
+  outbox does now.
+- **Running shows live state**: turn count and current tool. That needs a
+  server event feed for runs; today only a chat has one and every other
+  view polls.
+- **Controls are the same everywhere**: open, stop, run again, and one
+  "Pause all" that stops schedules from firing and keeps everything else.
+- **A second view, Schedules**, lists the definitions: next fire, last
+  outcome, on/off, run now, edit. It replaces "Jobs · Scheduled".
+- **Later, a run card can open the browser's live view** when a sign-in is
+  waiting. No other change to the page is needed for that.
+
+## 6. Delivery
+
+- **`needs-you`, `blocked`, `failed` and `incomplete` interrupt, inside the
+  web app, on whatever page is open** (ruled, D4). One notification layer
+  lives in the app shell, above every page: a toast when the event arrives,
+  a bell with a count and a list of what is unread, and the count in the
+  tab's title so a background tab shows it. Clicking a notification opens
+  the run on Autopilot.
+- **One event stream feeds it.** The server keeps one stream per signed-in
+  browser (server-sent events, as a chat already uses), and the same stream
+  carries the live run state the Running section needs. Notifications are
+  durable records, so one that arrives while no tab is open is waiting in
+  the bell on the next visit.
+- **It does not leave the web app.** No service worker, no operating-system
+  notification. The accepted limit: with no tab open, nothing interrupts
+  until the next visit. A Slack DM may cover that case later, but not
+  before the whole Slack surface is redesigned, which the owner wants to do
+  once Autopilot fully works (2026-12-14). So this design keeps
+  notifications as records any channel could read, and builds no Slack
+  sender.
+- **`done` is quiet by default** and can be set per schedule to notify.
+- **`nothing-to-report` sends nothing.**
+- **Active hours apply to every interruption**, not only to workflow
+  notices as now. Outside them, items wait in Needs you.
+- **A notification carries a title and outcome, never content**, so nothing
+  private lands on a lock screen.
+
+## 7. What it replaces, and what it does not
+
+| Today | Becomes |
+|---|---|
+| Review · Results | Finished and Needs you |
+| Jobs · Running now | Running |
+| Jobs · Scheduled | Schedules view |
+| Jobs · Workflows | Stays for now; follow-up runs appear as runs |
+| To do (the board) | Stays a board of tasks; its runs appear as runs |
+| Outbox sub-tab | Not this design's to move; PR #1058 proposes a new home for drafts |
+
+Mail triage, the graph review queue and the front door stay where they are.
+Needs you links to a staged draft but does not own it.
+
+**Earlier rulings this changes**, to be confirmed by the owner:
+
+- **J4** (12-02) put Jobs in as a fourth sub-tab "to be iterated once used".
+  This is that iteration.
+- **B1**, "a view, not a verb … one door per act", is why watching and acting
+  ended up on different pages. This design puts the act on the card you are
+  watching. It keeps one *implementation* per act, shared by every card.
+
+## 8. Build order
+
+Each step is a small pull request and is useful without the next.
+
+1. **Built.** The outcome type in core, derived from the record for a
+   scheduled run and a task run; the ledger keeps a refused-call count; a
+   scheduled run that did not finish cleanly says so in its delivery and
+   its summary; `mecha trigger runs`, `/api/background` and a task card's
+   run summary carry the outcome. No page reads it yet.
+2. **The notification layer**: durable notification records, one event
+   stream, and the toast, bell and tab-title count in the app shell.
+   Failures and blocks from step 1 are its first senders. A refused action
+   is recorded on the run.
+3. **One run feed on the server**, replacing the client-side merge of task
+   runs into `/api/background`. `backlog.rs` learns follow-ups, proposed
+   schedules and unseen results.
+4. **The page, read-only**, beside the old tabs.
+5. **Actions and Needs you** on the page; Pause all.
+6. **Quiet token and a no-model pre-check** for schedules.
+7. **Active hours** on notifications; other senders join the layer (mail,
+   calendar, the outbox) if the owner wants them.
+8. **Retire the old panes** and split `Tasks.svelte`.
+9. Later: the browser live view on a run card; wall-clock limit and queueing
+   for task runs; a daemon that does not let one long run delay the rest.
+
+## 9. Decisions for the owner
+
+Each has a recommendation; none is settled.
+
+**D1. What is the page called?** RULED 2026-12-14: **Autopilot**. The
+individual item is still a "run", in the code and on the cards.
+
+**D2. Does a finished run still get a verdict from you?**
+Today scheduled runs take useful / not useful / dismiss, and that verdict is
+the "acted on" measure.
+- Keep one verdict for every run, useful / not useful, optional
+  (recommended). It keeps the measure and removes the second vocabulary.
+- Drop verdicts; opening or continuing a run is the signal.
+
+**D3. Should a failed scheduled run be retried?**
+The current ruling is no: a failed slot is consumed.
+- Keep the ruling; failures are now delivered, which was the real gap
+  (recommended to start).
+- Retry only a run in which no model call completed, at 5, 15 and 30
+  minutes. This cannot duplicate work, which is what the ruling protects.
+
+**D4. What interrupts you first?** RULED 2026-12-14: an in-app notification
+system for the web UI that works on whatever page is open, and does not
+break out to the browser or operating system (§6).
+
+**D5. Where does the To do board live?**
+The 12-14 system ruling moves the agent's task queue into agent memory.
+- The board stays its own tab and its runs show on the new page
+  (recommended).
+- The board becomes a third view of the new page.
+
+**D6. How much goes in Needs you?**
+- Only what unattended runs produce: questions, approvals, blocks, failures
+  (recommended). Mail triage and graph review keep their own queues.
+- Everything waiting on you, in one list. This is the "periodic review"
+  idea in the system design (§9 there), and is better designed with it.
+
+**D7. Confirm the change to B1** (§7): acting from the card you are watching.
+
+**D8. Sequencing against open work.** PR #1066 and #1068 edit `Home.svelte`,
+`work-tabs.js` and `backlog.rs`; #1058 is about drafts. Steps 1 and 2 touch
+none of them and can start now. Step 3 should wait for #1066 to merge.
+
+## 10. Not in this design
+
+- The browser service itself (the vault design owns it).
+- General, model-driven browsing.
+- Slack: no new Slack sender or view. The Slack surface is to be redesigned
+  as a whole after Autopilot works.
+- Event triggers (webhooks, file watchers); they fit the schedule object and
+  come after step 6.
+- Any change to what an unattended run is allowed to do.

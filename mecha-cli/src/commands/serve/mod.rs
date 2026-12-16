@@ -1018,7 +1018,7 @@ fn api() -> gate::Owned {
         .at(
             "/api/outbox/{id}/recipients",
             Owner::Of(Feature::Mail),
-            get(review::recipients),
+            get(review::recipients).post(review::save_recipients),
         )
         .at(
             "/api/outbox/{id}/approve",

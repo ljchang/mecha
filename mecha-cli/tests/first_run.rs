@@ -1195,6 +1195,7 @@ fn setup_offers_every_feature_and_minimal_declines_them_without_touching_config(
         "frontdoor",
         "messages",
         "system",
+        "browser",
         // Built in by default since #781: the newest question setup asks.
         "code",
     ];
@@ -1299,6 +1300,7 @@ fn the_closing_note_names_each_way_back() {
         // Once a `false` here read as unanswered and stayed outstanding.
         "messages",
         "system",
+        "browser",
         // Built in by default since code mode's interpreter shipped, so a
         // no is an answer it needs too.
         "code",
