@@ -574,7 +574,7 @@ triggers · the HUD · system state · the run-quality corpus (the gate, diagnos
 the goal system (charter, appraisal, homeostat, boredom) · corrections ·
 the doctor ·
 features ·
-the experiment store ·
+the experiment store · the concept census ·
 context accounting · timezones · compaction · the eval rig.
 
 Read the section before changing the subsystem — nearly every paragraph in it

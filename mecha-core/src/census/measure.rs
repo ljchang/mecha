@@ -161,6 +161,11 @@ pub(super) struct Sample {
     row: Row,
     traffic: Traffic,
     shapes: bool,
+    /// The surface names at least one tool as a server's (`server__tool`).
+    /// A surface records no server flag, so a server whose tools keep
+    /// their raw names cannot be told from the harness, and a run on
+    /// such a surface was not asked about arrangements at all.
+    askable: bool,
     verdict: bool,
     closure: bool,
     planning: bool,
@@ -228,6 +233,7 @@ impl Sample {
             },
             traffic,
             shapes: shapes.is_some(),
+            askable: shapes.as_ref().is_some_and(|s| !s.is_empty()),
             verdict: stores
                 .verdicts
                 .as_ref()
@@ -258,6 +264,9 @@ impl Sample {
         if let Some(n) = &mut m.shapes_known {
             *n += usize::from(self.shapes);
         }
+        if let Some(n) = &mut m.server_tools_named {
+            *n += usize::from(self.askable);
+        }
         m.result_origin_recorded += usize::from(!self.traffic.missing_origin);
         m.received_delivery += usize::from(row.delivery);
         let support = if row.clean {
@@ -282,11 +291,11 @@ impl Sample {
         }
         calls.any_failed += usize::from(self.traffic.failed);
         m.predictions.add(row.point.as_ref());
-        m.arrangements.add(self.shapes, row.arrangement.as_ref());
+        m.arrangements.add(self.askable, row.arrangement.as_ref());
         if row.clean {
             m.clean_predictions.add(row.point.as_ref());
             m.clean_arrangements
-                .add(self.shapes, row.arrangement.as_ref());
+                .add(self.askable, row.arrangement.as_ref());
         }
         let o = &mut m.outcomes;
         o.ending += usize::from(t.stop.is_some());

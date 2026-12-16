@@ -133,6 +133,11 @@ pub struct Measures {
     pub effects_known: Option<usize>,
     pub surface_cited: usize,
     pub shapes_known: Option<usize>,
+    /// Of those, surfaces naming at least one tool `server__tool`. Only
+    /// these can be asked about arrangements: a server whose tools keep
+    /// their raw names is invisible here, so the arrangement counts are a
+    /// lower bound on what the live extractor would see.
+    pub server_tools_named: Option<usize>,
     pub result_origin_recorded: usize,
     pub received_delivery: usize,
     pub calls: Calls,

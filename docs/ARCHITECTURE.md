@@ -10642,6 +10642,13 @@ So `three_or_more_services` reads "three or more, with the harness as
 one", while `repeated_across_services` counts servers only, because an
 arrangement binds server tools alone.
 
+A recorded surface holds names and schemas and no server flag, so "a
+server's tool" here is a name of the form `<server>__<tool>`. A server
+set to keep its tools' raw names is invisible to the arrangement
+counts, which makes them a lower bound on what the live extractor
+(`Tool::provided_by_a_server`) would see. A surface naming no tool that
+way is counted as not asked, never as "neither".
+
 ### The gate
 
 `candidate.rs` decides what happens to a proposed change, and it is **pure**

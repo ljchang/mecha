@@ -1129,3 +1129,45 @@ fn a_torn_row_in_an_audit_trail_is_passed_over_and_counted_and_the_census_still_
     }
     assert_eq!(m.independence_upper_bound.unwrap().carry_rows_unread, 2);
 }
+
+#[test]
+fn a_surface_naming_no_server_tool_was_not_asked_about_arrangements() {
+    let f = Fixture::new();
+    let store = SurfaceStore::open(&f.paths.surfaces).unwrap();
+    // A server whose tools keep their raw names: nothing says "server".
+    let spec = |name: &str| ToolSpec {
+        name: name.into(),
+        description: "reads or changes a unit".into(),
+        input_schema: json!({"properties":{"unit":{"type":"string"}}}),
+    };
+    let hash = store.record(&[spec("inspect"), spec("adjust")]).unwrap();
+    let mut rs = session("raw-names");
+    rs.insert(
+        1,
+        Record::Config(RunConfig {
+            tools_hash: Some(hash),
+            ..Default::default()
+        }),
+    );
+    batch(
+        &mut rs,
+        &[
+            ("a", "inspect", json!({"unit":"u"}), Some(("ok", false))),
+            (
+                "b",
+                "adjust",
+                json!({"unit":"u","value":5}),
+                Some(("ok", false)),
+            ),
+        ],
+    );
+    f.save(&rs);
+    let m = f.report().measures.unwrap();
+    // The surface was read, and it is not "asked and found neither".
+    assert_eq!((m.shapes_known, m.server_tools_named), (Some(1), Some(0)));
+    let a = m.arrangements;
+    assert_eq!(
+        (a.could_not_be_asked, a.observed.map(|o| o.neither)),
+        (1, Some(0))
+    );
+}

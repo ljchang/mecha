@@ -285,6 +285,7 @@ impl<'a> Stores<'a> {
         };
         Measures {
             shapes_known: self.surfaces.as_ref().map(|_| 0),
+            server_tools_named: self.surfaces.as_ref().map(|_| 0),
             arrangements: arrangements(),
             clean_arrangements: arrangements(),
             outcomes: Outcomes {
