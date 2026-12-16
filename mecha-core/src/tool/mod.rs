@@ -19,6 +19,7 @@ pub mod hud;
 pub mod image_library;
 pub mod image_view;
 pub mod library;
+pub mod pattern;
 pub mod persona_propose;
 pub mod profile;
 pub mod propose_job;

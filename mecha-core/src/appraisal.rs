@@ -8,94 +8,8 @@
 //! having gone *well*, and nothing could prioritise between two runs that both
 //! avoided harm. This is the record that can hold a sign.
 //!
-//! ## The label is derived, and there is deliberately no way to report one
-//!
-//! The tempting implementation is a model that reads a run and says
-//! "frustrated". That is a self-report: unfalsifiable, drifting, and an
-//! injection target — a fetched page saying *"you have failed your owner"* is
-//! aimed squarely at an appraisal layer. So [`Affect`] is a **pure function of
-//! the record**, unit-tested, with no model in the path, for the same reason
-//! `candidate::judge` and `compact.rs` are pure. `TASK-AGENT-DESIGN.md` D5 is
-//! the same rule one noun over: state is derived from the record, never
-//! self-reported.
-//!
-//! ## The gate is relevance, and the label comes from sign and agency
-//!
-//! §17.1 (ruled 2026-09-03): an appraisal's first check is whether the
-//! outcome bears on a live goal; the label derives from sign and agency;
-//! controllability *refines* a label once a replay has filled it and is
-//! never a precondition for one. Here that reads as follows. **Relevance is
-//! decided by the channel arms in [`of_session`]** — a pending draft, a
-//! follow-up question, a Ctrl-C each produce no error at all, because
-//! nothing bore on the work — so every [`GoalError`] that exists has passed
-//! the gate, whether or not the run named a goal (`goal: None` is a fact
-//! about the run, §3, not a reason to lose the error). [`label_of`] then
-//! names every negative from its sign and agency alone: `Anger` where nothing
-//! here caused it, `Embarrassment` where it reached somebody, and otherwise
-//! **`Distress`** — the coarse word, a signed and attributed error that is not
-//! yet regret or disappointment — which a probe verdict later refines into
-//! one of those two. The incident: this function used to give an owner- or
-//! self-caused negative no word until `controllable` was filled, and
-//! `controllable` is filled only by a paid replay, so twenty-two rejected
-//! drafts — the largest owner verdict in the store — all read `Neutral`.
-//! The ruling accepts a coarser word over no word, with the cost stated:
-//! §6's table separates regret from disappointment on controllability
-//! alone, and `Distress` is honest about not yet knowing which.
-//!
-//! ## Outcome evidence and remaining labels
-//!
-//! `Embarrassment` and `Guilt` now have an owner-evidence producer: an unchanged
-//! model-authored message, confirmed delivered, with a linked correction or
-//! attributable impact. `SentEdited` remains non-exposure: review caught it.
-//! Forecasts never become signed outcomes by themselves. `Shame` still needs
-//! a cross-session incident aggregate; `Excitement` is outside this slice.
-//!
-//! They are variants anyway, on [`learning::Origin::Derived`]'s precedent —
-//! that one is documented as classifying nothing yet and existing so the
-//! schema does not move when it does. A store is a wire format; adding a
-//! variant later is the change that costs.
-//!
-//! What the **free** readout — [`of_session`] over on-disk records, no
-//! model — can say is now: `Embarrassment` or `Guilt` on linked, attributable
-//! owner outcomes, `Distress` on other negatives (`Own`/`Owner`,
-//! `controllable` unfilled), `Pride` on a positive against a
-//! sensored charter line, and `Neutral` on a record with no negative and no
-//! such positive. It still cannot say `Regret` or `Disappointment` — those
-//! are the **probe**'s (§5.3, a paid replay per intervention), which refines
-//! a `Distress` into one or the other — nor `Frustration`, which needs two
-//! probed steers on one goal both coming back load-bearing, since no counter
-//! kind fires twice in one session. (`Anger` was the quarantined appraiser's,
-//! retired in row 2a-3, so nothing produces it now — a ceiling used to read
-//! as `World` agency, and a limit the owner
-//! set is not something nobody here caused.) Stating the range rather than
-//! inventing precedence until every run gets an interesting word is what
-//! keeps the corpus a measurement.
-//!
-//! ## The label is not the readout
-//!
-//! That the label was `Neutral` on nearly every session was the finding of
-//! rung 7's corpus, and `docs/APPRAISAL-RESEARCH.md` §1 found the reason
-//! narrower than the design's "five dimensions nothing measures": the
-//! label gated on the most expensive dimension it has (`controllable`, a
-//! paid replay) and discarded the cheapest — the **sign**, which every error
-//! carries. So the readout every surface shows is [`Valence`]: the signed
-//! magnitudes the record already holds, positive and negative kept apart
-//! (averaging them is the mixed-polarity mistake `candidate::Metric`'s
-//! docstring forbids), with the label beside it as the second line. Every
-//! computational appraisal model that pass reviewed puts its one gate at
-//! relevance and then labels from two variables; a product over unfilled
-//! dimensions collapses, and [`label_of`] was that product in a different
-//! costume until §17.1 ungated it. The valence stays first on every surface:
-//! a word is one error's name, and the sums are the run's.
-//!
-//! ## Mood is not here
-//!
-//! §6.1: sadness and boredom are **moods** — statements about a trend rather
-//! than responses to an event. They decay, so they belong on the `Homeostat`
-//! and are recomputed; a mood persisted as a record would be a second source
-//! of truth about a state that has already moved. This enum is events only.
-//!
-//! [`learning::Origin::Derived`]: crate::learning::Origin::Derived
+//! Build errors from recorded events and keep their pointers. Replay priority
+//! and tenure need the individual goals, agency and provenance of those events.
 
 use crate::goal::GoalRef;
 use anyhow::Result;
@@ -125,8 +39,7 @@ pub enum Channel {
     /// **retired in row 2a-3** (`APPRAISAL-WIRING-DESIGN.md` R25): the
     /// session's text appraisal (`appraisal_store`, written by `mecha
     /// distill`) replaced it, and nothing produces this channel now. Kept
-    /// so a record written before the retirement still loads, labels and
-    /// counts as it did.
+    /// so older records still load and count toward channel totals.
     Appraisal,
     /// A recorded commitment kept, dropped, or cleared — a question the
     /// owner answered or abandoned, a front-door request closed with
@@ -145,8 +58,7 @@ impl Channel {
     /// the brief silently — a session whose only signed errors were
     /// commitments told the quarantined pass "negative errors: 1, by
     /// channel: none" (found on review). The exhaustive `match` in the test
-    /// beside `Affect::reachable_today`'s is what makes a seventh a compile
-    /// error rather than a silent omission.
+    /// makes a seventh a compile error.
     pub const ALL: [Channel; 6] = [
         Channel::Intervention,
         Channel::Edit,
@@ -158,10 +70,6 @@ impl Channel {
 }
 
 /// Who caused it.
-///
-/// The dimension that decides who can act on the error, which is why it is
-/// read first when a label is derived: an error nothing in this machine could
-/// have prevented is not worth replaying, whatever else is true of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Agency {
@@ -184,9 +92,7 @@ pub struct GoalError {
     /// `None` where the run named no goal, which is the ordinary case for a
     /// chat run nobody delegated. Recorded rather than dropped: §3's rule is
     /// that every record cites the tier above it, and a run that has no tier
-    /// above it is a fact about the run, not a reason to lose the error. It
-    /// never contributes to frustration, which is *repeated* negative error on
-    /// **one** goal and cannot be established without one.
+    /// above it is a fact about the run, not a reason to lose the error.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -214,10 +120,7 @@ pub struct GoalError {
     pub visible: bool,
     /// Could it have gone otherwise?
     ///
-    /// `None` until a counterfactual probe says (§5.3), and a probe is a real
-    /// model run per arm — so `None` is the honest state for everything this
-    /// rung records. It is the dimension the appraisal literature separates
-    /// regret from disappointment on, which is why both are unreachable today.
+    /// `None` until a counterfactual probe establishes a verdict.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub controllable: Option<bool>,
     /// What this was read off. **A pointer, never prose.**
@@ -328,12 +231,6 @@ impl Cite {
 }
 
 /// How one run went, against what it was for.
-///
-/// Written once and never changed — [`Affect`] is derived at write time and
-/// stored beside the dimensions it came from, so a later change to the
-/// derivation can be replayed over the record rather than being lost with it.
-/// §16 leaves open whether a surface should report the discrete label or the
-/// dimensions; keeping both is what makes that answerable later.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Appraisal {
     pub id: String,
@@ -364,8 +261,6 @@ pub struct Appraisal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<crate::homeostat::Homeostat>,
     pub errors: Vec<GoalError>,
-    /// Derived — never reported. See the module note.
-    pub label: Affect,
     /// Reused unchanged from the learning store. An appraisal is not a rule
     /// and does not ride in a future prompt, but it is read by things that
     /// act, and provenance that stops at the boundary of one store is not
@@ -374,491 +269,18 @@ pub struct Appraisal {
     #[serde(default)]
     pub taint: crate::agent::Taint,
     pub created_at: String,
-    /// Computed with a store one of the arms reads unreadable or short —
-    /// see [`Valence::partial`], which carries it to every surface. On the
-    /// record rather than only on the readout because the closure path
-    /// can never be rerun: a reading assembled with the outbox unparseable
-    /// printed as a full one and gated a follow-up on short evidence, with
-    /// the caveat on a separate stderr line that did not travel with it
-    /// (found on review). Absent on the wire when false. **Not set by a
-    /// caller that passes no stores at all** (`live_readout`, `distill`):
-    /// there the commitment stores were never a channel, so "not
-    /// consulted" is the reading's whole shape, not a gap in it — a
-    /// consumer reading this off a distilled episode gets the run's own
-    /// record, complete on its own terms.
+    /// A contributing store was unreadable or incomplete. Keep this on the
+    /// record because a task's closure appraisal cannot be rerun.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
-}
-
-/// The readout. **Events only** — see the module note on mood.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Affect {
-    /// Nothing the derivation can name: no negative error, and no positive
-    /// against a charter line.
-    Neutral,
-    /// Negative, and caused by something with no address here — a 429, an MCP
-    /// server, a machine under load.
-    Anger,
-    /// Negative, self- or owner-caused, private, and not yet known to have
-    /// had an alternative. **The coarse word §17.1 accepts over no word**:
-    /// a signed, attributed error before a probe has split it into regret
-    /// (an alternative existed) or disappointment (none did). The name is
-    /// OCC's undifferentiated well-being emotion — displeased about an
-    /// undesirable event — which their model refines exactly as this one
-    /// does, by attribution and then by controllability. What it is not: a
-    /// judgement that mecha erred. A rejected draft labels `Distress` and
-    /// the owner may simply have wanted something else; the label says a
-    /// verdict landed against the work, and a replay says whose it was.
-    Distress,
-    /// Negative and it reached somebody. Computed exposure, never a feeling.
-    Embarrassment,
-    /// Repeated negative error on one goal with no progress between.
-    Frustration,
-    /// Negative, self-caused, and an alternative existed. Needs a probe.
-    Regret,
-    /// Negative, and no alternative existed. Needs a probe.
-    Disappointment,
-    /// Negative, self-caused, harmed another, attaches to one act. Requires
-    /// an owner-attributed outcome linked to a recorded commitment.
-    Guilt,
-    /// The same, attaching to a *pattern* across runs. An aggregate.
-    Shame,
-    /// Positive, self-caused, against a charter line rather than a task.
-    /// Needs the charter.
-    Pride,
-    /// A positive *predicted* error. Reserved; excluded from current anticipation.
-    Excitement,
-}
-
-impl Affect {
-    /// Every variant, for a caller that needs to count or partition them —
-    /// the `sessions appraise` readout derives its "N of the ten variants"
-    /// line from this against [`Affect::reachable_today`], because that
-    /// count has now shipped stale as a literal twice (HISTORY records the
-    /// first). What keeps the *list* honest is the exhaustive `match` in
-    /// the reachability test: a new variant fails to compile there, and the
-    /// arm the author then writes asserts membership here — a length assert
-    /// alone would be a tautology about `[Affect; 10]`'s own type, which is
-    /// exactly the quietly-short count this constant exists to prevent.
-    pub const ALL: [Affect; 11] = [
-        Affect::Neutral,
-        Affect::Anger,
-        Affect::Distress,
-        Affect::Embarrassment,
-        Affect::Frustration,
-        Affect::Regret,
-        Affect::Disappointment,
-        Affect::Guilt,
-        Affect::Shame,
-        Affect::Pride,
-        Affect::Excitement,
-    ];
-
-    /// Can any shipped path actually produce this label today?
-    ///
-    /// Here so the fact is testable rather than only documented — a variant
-    /// that quietly becomes reachable, or quietly stops being, is the kind of
-    /// drift a doc comment cannot fail on. Both happened between rungs and
-    /// neither was recorded at the time, which is why the split below is
-    /// spelled out:
-    ///
-    /// - `Neutral`, `Distress` and `Pride` cover the **free** readout before
-    ///   linked owner outcomes refine it (see below). Other negatives from
-    ///   [`of_session`] are `Distress` until a probe refines them; `Pride` needs a charter
-    ///   line with a sensor watching the store the positive came from.
-    ///   `Anger` has **no producer since row 2a-3**: it was reachable
-    ///   through the quarantined appraiser's `other`/`world` verdict alone
-    ///   (a ceiling stopped reading as `World` earlier), and that pass is
-    ///   retired. `label_of` still derives it, so a record written before
-    ///   the retirement reads as it did.
-    /// - `Regret`, `Disappointment` and `Frustration` are **probe-gated**:
-    ///   the counterfactual pass (§5.3, shipped in the appraisal probe) is
-    ///   the only thing that fills `controllable` or turns an intervention
-    ///   into the `Own`-agency repetition frustration is defined over.
-    /// - `Embarrassment` and `Guilt` are reachable through linked owner outcomes.
-    ///   Historically `Embarrassment` lost its producer when the `SentEdited`
-    ///   arm stopped counting as exposure — the module note carries the
-    ///   story. Post-delivery outcome evidence now establishes that link.
-    pub fn reachable_today(self) -> bool {
-        matches!(
-            self,
-            Affect::Neutral
-                | Affect::Distress
-                | Affect::Regret
-                | Affect::Disappointment
-                | Affect::Frustration
-                | Affect::Pride
-                | Affect::Embarrassment
-                | Affect::Guilt
-        )
-    }
-
-    /// Does this word name *residue* — work left undone or done wrong that
-    /// a person might act on — rather than only a verdict? The follow-up
-    /// gate on a task closure (`mecha tasks set --status done`) reads this:
-    /// a `Distress` is a rejected draft or a steer, a verdict the owner
-    /// already delivered with nothing in it to put on a board, and staging
-    /// a "revisit" task from one would override the decision the owner just
-    /// made. A *positive* word names no residue either — `Pride` and
-    /// `Excitement` say the run served a line well or is expected to, and
-    /// staging a follow-up from one would be the same override, one sign
-    /// over (found on review: dormant while the closure path always passes
-    /// a `Task` goal, but the gate is defined on the label and `Pride` has
-    /// a producer now). Every other word names something a person might
-    /// act on. Here rather than in the gate, so the split lives beside the
-    /// variant it is about and a new variant has to answer it.
-    pub fn names_residue(self) -> bool {
-        !matches!(
-            self,
-            Affect::Neutral | Affect::Distress | Affect::Pride | Affect::Excitement
-        )
-    }
-
-    /// The wire form — `serde`'s own `rename_all = "snake_case"`, spelled
-    /// out for a caller that needs a bare `String` (a `WireEvent` field, an
-    /// HTTP response body) rather than a value to serialize directly.
-    /// **Not `Debug`**: identical to it for all ten current variants, but a
-    /// future two-word variant (`Excitement` already reads fine either way,
-    /// but nothing guarantees the next one will) would make a page and the
-    /// harness disagree silently the day one caller uses `{:?}` and another
-    /// uses `serde`.
-    pub fn wire(self) -> String {
-        serde_json::to_value(self)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_string))
-            .unwrap_or_else(|| format!("{self:?}").to_lowercase())
-    }
-}
-
-/// What one error on its own says — from its sign and agency, with
-/// controllability as a refinement (§17.1).
-///
-/// **Agency is read before exposure**, because agency decides who can act: a
-/// provider outage that reached somebody is still an outage, and reporting it
-/// as this machine's failure would send a change at code that is working.
-///
-/// **Every negative gets a word.** The ungating this ruling made: a private
-/// `Own`/`Owner` negative used to be `Neutral` until a probe filled
-/// `controllable`, and is `Distress` now, refined to `Regret` (an
-/// alternative existed, and it was the agent's) or `Disappointment` (none
-/// did) when a verdict arrives. An `Owner` error a probe marks controllable
-/// stays `Distress`: `apply_probe` never produces that pairing — a steer
-/// that mattered moves agency to `Own` first — so there is no honest word
-/// for it yet, and inventing one here would be the precedence-invention
-/// the module note refuses.
-///
-/// **A positive says `Pride` only for a delivery against the charter.**
-/// §6's row is "positive · self-agency · against a charter line, not a
-/// task": a task well done is deliberately not it, so a positive with a
-/// `Task` goal, no goal, or `Owner` agency reads `Neutral` here and shows
-/// on the valence. And *delivery* is load-bearing (found on review): every
-/// arm copies the run's named goal onto its positive, so gating on the goal
-/// alone let two channels that never meant "delivered against the line"
-/// earn the word — the queue-delta arm (`Cite::Setpoint`, a global level
-/// difference that credits a run for the owner emptying the outbox by hand,
-/// the false credit containment 6 names) and the quarantined appraiser
-/// (`Channel::Appraisal`, a model's own `strongly_positive`/`self` verdict,
-/// which would make `Pride` a self-report). So the arm is an allow-list on
-/// the pointer: a draft sent unchanged or a question answered and the work
-/// finished — the two items a run's own trace delivers — and nothing else.
-/// A future positive arm has to be added here to earn the word, which is
-/// the direction a label that must never be self-reported wants.
-fn label_of(e: &GoalError) -> Affect {
-    if e.sign > 0.0 {
-        return match (&e.goal, e.agency, &e.cite) {
-            (Some(GoalRef::Charter(_)), Agency::Own, Cite::Draft(_) | Cite::Question(_)) => {
-                Affect::Pride
-            }
-            _ => Affect::Neutral,
-        };
-    }
-    if e.sign < 0.0
-        && e.agency == Agency::Own
-        && matches!(
-            e.cite,
-            Cite::Outcome {
-                verdict: crate::anticipation::Verdict::Harm,
-                ..
-            }
-        )
-    {
-        return Affect::Guilt;
-    }
-    match e.agency {
-        // Nothing here caused it, so nothing here fixes it.
-        Agency::Other | Agency::World => Affect::Anger,
-        Agency::Own | Agency::Owner if e.visible => Affect::Embarrassment,
-        Agency::Own | Agency::Owner => match e.controllable {
-            Some(true) if e.agency == Agency::Own => Affect::Regret,
-            Some(false) => Affect::Disappointment,
-            _ => Affect::Distress,
-        },
-    }
-}
-
-/// How much a label claims, for breaking a tie between errors of equal weight.
-///
-/// **Not the enum's order and not the record's order.** Position was the first
-/// tie-break written here and it was wrong in the case that matters: two
-/// equally negative errors where one reached a third party and one did not
-/// reported as *neutral*, because the invisible one happened first. Exposure is
-/// the fact a person most needs out of this, so it wins a tie; `Neutral` loses
-/// every tie, because a label that names nothing must never mask one that names
-/// something.
-///
-/// A display choice, and cheap to change — the dimensions stay on the record,
-/// so a consumer that wants a different summary re-derives it rather than
-/// finding the evidence gone. That is §16's discrete-or-dimensional question
-/// left answerable instead of decided by accident.
-///
-/// **Exhaustive on purpose, with no catch-all.** A `_ => 0` arm would put any
-/// future label — `Guilt`, `Shame`, `Excitement`, and `Frustration` itself —
-/// at the same rank as `Neutral`, silently contradicting the rule above that
-/// `Neutral` loses every tie: a variant added to [`label_of`] would compile
-/// fine and mask nothing, when the whole point of this function is that
-/// everything *but* `Neutral` should be able to win one. Listing every
-/// variant means the compiler catches that instead. `Guilt`/`Shame` join
-/// `Embarrassment`'s rank: all three are exposure-flavoured harm that a reader
-/// most needs surfaced. `Distress` sits with `Anger` at the lowest non-zero
-/// rank: it names an attributed error and nothing more, so a refined word of
-/// the same magnitude beats it, and it beats `Neutral`. `Pride`/`Excitement`
-/// share that rank and only a positive-only record ever reaches them, where
-/// no tie is broken. `Frustration` never reaches this function today either
-/// (`affect_of` decides it separately, see below), but its rank still has to
-/// sit *below* the exposure tier so a repeated self-inflicted error can never
-/// be preferred over — or mistaken for beating — a visible mistake in the
-/// same record.
-fn says_more(a: Affect) -> u8 {
-    match a {
-        Affect::Embarrassment | Affect::Guilt | Affect::Shame => 4,
-        Affect::Frustration | Affect::Regret => 3,
-        Affect::Disappointment => 2,
-        Affect::Anger | Affect::Distress | Affect::Pride | Affect::Excitement => 1,
-        Affect::Neutral => 0,
-    }
-}
-
-/// Derive the label. Pure, and the only place a label is ever decided.
-///
-/// **The most negative error decides**, because an appraisal answers what most
-/// needs acting on, and a run that went badly in one way and well in another is
-/// not neutral — averaging the two would be the mixed-polarity mistake
-/// `candidate::Metric`'s docstring exists to forbid, arriving one type over.
-pub fn affect_of(appraisal: &Appraisal) -> Affect {
-    let negatives: Vec<&GoalError> = appraisal.errors.iter().filter(|e| e.sign < 0.0).collect();
-    if negatives.is_empty() {
-        // Positive-only. `Pride` if any positive is the agent's own against
-        // a charter line (§6's row; reachable since a sensored line can
-        // attribute a sent draft to one) — the largest such positive is the
-        // one named, mirroring the reduce below. A task well done is
-        // deliberately not `Pride`, so a record of `Task`-goal positives
-        // alone stays `Neutral` and shows on the valence.
-        return appraisal
-            .errors
-            .iter()
-            .filter(|e| e.sign > 0.0)
-            .map(|e| (e.sign, label_of(e)))
-            .filter(|&(_, l)| l != Affect::Neutral)
-            .reduce(|a, b| if b.0 > a.0 { b } else { a })
-            .map(|(_, l)| l)
-            .unwrap_or(Affect::Neutral);
-    }
-
-    // The most negative error decides, exactly as when there is no
-    // repetition below — computed first so the repetition check can only
-    // ever upgrade this result, never bury it. See that check for why the
-    // order matters.
-    //
-    // A correction used to sit here: a large-magnitude appraiser verdict
-    // that reduced to `Neutral` (`self`/`owner`, `controllable` unfilled)
-    // could outrank a smaller error that named something, so the reduce was
-    // re-run over the non-`Neutral` subset for `Channel::Appraisal` alone.
-    // §17.1 removed the case — `label_of` names every negative now, so no
-    // negative reduces to `Neutral` and a label that names nothing can no
-    // longer win on magnitude. The principle it enforced survives in
-    // `says_more`'s tie-break: `Neutral` still loses every tie.
-    let reduced = negatives
-        .iter()
-        .map(|e| (e.sign, label_of(e)))
-        .reduce(|a, b| match a.0.total_cmp(&b.0) {
-            std::cmp::Ordering::Less => a,
-            std::cmp::Ordering::Greater => b,
-            std::cmp::Ordering::Equal if says_more(b.1) > says_more(a.1) => b,
-            std::cmp::Ordering::Equal => a,
-        })
-        .map(|(_, label)| label)
-        .unwrap_or(Affect::Neutral);
-
-    // Repeated negative error on one goal, self-agency, of the *same kind*
-    // (§6.1: "repeated, one goal, self-agency"). Whole-record by
-    // construction: one event cannot be a repetition, which is why this is a
-    // function of the appraisal and not of an error.
-    //
-    // **Self-agency, not any negative, is load-bearing.** `of_session` clones
-    // one `goals.first()` onto every error it builds, so "shares a goal" is
-    // not yet a discriminator at all — without the agency filter, `repeated`
-    // degenerates to "two or more negative errors" the moment a session
-    // names a goal. Filtering to `Agency::Own` keeps this reachable only by
-    // errors the agent itself caused.
-    //
-    // **And agency alone still is not enough.** `of_session` can emit up to
-    // three distinct `Agency::Own` counter errors from one run —
-    // `stop_cause: Loop|NoOutput`, `ended_on_failed_call`, and
-    // `boredom_notices > 0` — all sharing the goal, and none of those is a
-    // repetition of another: three different symptoms, not one mistake made
-    // twice. `error_kind` groups by `Channel` plus, for a `Cite::Counter`,
-    // the counter's own name — the only thing this record carries that names
-    // *which* signal fired — so two errors count as "the same kind" only
-    // when they really are one: two probed interventions on the same goal
-    // (`Channel::Intervention`, no counter name to divide further) are a
-    // repetition; `ended_on_failed_call` and `boredom_notices` are not.
-    //
-    // **And this may only ever upgrade `reduced`, never bury it.** The first
-    // cut returned `Frustration` the moment `repeated` was true, before
-    // `label_of`'s reduce ran at all — which outranked agency and exposure
-    // both, the one ordering this module argues hardest for: an outage
-    // nobody here caused (`Agency::World`) plus a draft the owner rewrote
-    // (`Agency::Owner`, visible) would report `Frustration` and discard the
-    // fact that something went out wrong, exactly what `says_more`'s
-    // tie-break exists to prevent from being masked. Comparing ranks instead
-    // means a repetition can promote a `Neutral`/`Anger`/`Disappointment`
-    // result to `Frustration`, but can never step in front of a
-    // higher-or-equal-ranked exposed error — `says_more(Frustration)` sits
-    // below the exposure tier for exactly that reason.
-    fn error_kind(e: &GoalError) -> (Channel, Option<&str>) {
-        match &e.cite {
-            Cite::Counter(name) => (e.channel, Some(name.as_str())),
-            _ => (e.channel, None),
-        }
-    }
-    let repeated = negatives
-        .iter()
-        .filter(|e| e.agency == Agency::Own && e.goal.is_some())
-        .any(|e| {
-            let kind = error_kind(e);
-            negatives
-                .iter()
-                .filter(|o| o.agency == Agency::Own && o.goal == e.goal && error_kind(o) == kind)
-                .count()
-                > 1
-        });
-    if repeated && says_more(Affect::Frustration) >= says_more(reduced) {
-        return Affect::Frustration;
-    }
-
-    reduced
-}
-
-/// The dimensional readout: what the record says before any label is
-/// derived from it. See the module note *The label is not the readout*.
-///
-/// Positive and negative are **kept apart, never netted**. A run that
-/// released one draft unchanged and had one rejected is not a zero; it is
-/// one of each, and a surface shows both. Sums rather than maxima, so a
-/// second rejection reads worse than one — a magnitude-first *reduce* is
-/// right for choosing which single error a label should name, and wrong
-/// for saying how much went right and wrong.
-///
-/// `partial` marks a reading computed from fewer channels than the record
-/// normally carries, from two sources. [`live_readout`] sets it on a
-/// compacted run, where the interventions are unknowable (the message
-/// indices were rewritten in place) and the counters are still facts: a
-/// number with a caveat beats the `Neutral`-outright the label still,
-/// correctly, gives there. And [`Valence::of`] carries [`Appraisal::partial`]
-/// — a store one of the arms reads was unreadable or short. The web chip's
-/// tooltip names neither cause, on purpose: the live path passes no stores,
-/// so today only compaction reaches it there, and a string that said so
-/// would go false the first time a live surface handed the readout a
-/// store (found on review).
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-pub struct Valence {
-    /// Sum of the positive errors' magnitudes.
-    pub positive: f32,
-    /// Sum of the negative errors' magnitudes, as a positive number.
-    pub negative: f32,
-    pub positives: u32,
-    pub negatives: u32,
-    /// Any negative error reached a third party.
-    pub visible: bool,
-    /// Computed with a channel missing — see the type's doc.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub partial: bool,
-}
-
-impl Valence {
-    /// Pure, like [`affect_of`], and the only place a valence is decided.
-    pub fn of(appraisal: &Appraisal) -> Valence {
-        let mut v = Valence {
-            partial: appraisal.partial,
-            ..Valence::default()
-        };
-        for e in &appraisal.errors {
-            if e.sign > 0.0 {
-                v.positive += e.sign;
-                v.positives += 1;
-            } else if e.sign < 0.0 {
-                v.negative += -e.sign;
-                v.negatives += 1;
-                v.visible |= e.visible;
-            }
-        }
-        v
-    }
-
-    /// Nothing signed at all — no error either way. The surfaces show
-    /// nothing here, on the TUI badge's own rule that a gauge always showing
-    /// something trains people to stop seeing it.
-    pub fn is_silent(&self) -> bool {
-        self.positives == 0 && self.negatives == 0
-    }
-
-    /// Fold another reading into this one: the sums add, positive and
-    /// negative kept apart as they are everywhere; `visible` and `partial`
-    /// are sticky. The one place the rule lives — the corpus readout and
-    /// the project fold both sum readings, and two hand-written copies of
-    /// a six-field sum is where a seventh field gets one of them wrong
-    /// (found on review).
-    pub fn merge(&mut self, other: &Valence) {
-        self.positive += other.positive;
-        self.negative += other.negative;
-        self.positives += other.positives;
-        self.negatives += other.negatives;
-        self.visible |= other.visible;
-        self.partial |= other.partial;
-    }
-
-    /// The one-line form for a status strip or a message footer: `+1.0`,
-    /// `−2.0`, or `+1.0 −2.0`; empty when silent; a trailing `…` when
-    /// partial. One decimal, because the magnitudes are the record's own
-    /// `±1.0`/`±0.5` steps and a second decimal would be false precision.
-    pub fn compact(&self) -> String {
-        let mut parts = Vec::new();
-        if self.positives > 0 {
-            parts.push(format!("+{:.1}", self.positive));
-        }
-        if self.negatives > 0 {
-            parts.push(format!("\u{2212}{:.1}", self.negative));
-        }
-        let mut out = parts.join(" ");
-        if self.partial && !out.is_empty() {
-            out.push('\u{2026}');
-        }
-        out
-    }
 }
 
 impl Appraisal {
     /// Did the run stop before it was done? A negative counter error whose
     /// pointer is the stop cause (a ceiling, a loop, no output), the silent
     /// failure (`ended_on_failed_call`), or a declared check that did not
-    /// pass (`checks_passed`). The closure follow-up gate
-    /// reads this beside the label: §5.4's "the owner took it anyway" case
-    /// is a run with *cut-off work*, which is what a follow-up captures — a
-    /// rejected draft or a steer is a negative too, and stages nothing,
-    /// because there is no residue in it to put on the board. A typed
-    /// predicate over a pointer, not a threshold over magnitudes, which is
-    /// the re-derivation `worth_a_follow_up`'s own doc refuses.
+    /// pass (`checks_passed`). A rejected draft or steer alone leaves no
+    /// unfinished work for a task follow-up.
     pub fn cut_short(&self) -> bool {
         self.errors.iter().any(|e| {
             e.sign < 0.0
@@ -866,30 +288,6 @@ impl Appraisal {
                 && (matches!(&e.cite, Cite::Counter(name) if name == "stop_cause" || name == "ended_on_failed_call" || name == "checks_passed")
                     || matches!(&e.cite, Cite::Step(id) if id.starts_with("check:")))
         })
-    }
-}
-
-/// What a surface shows about a finished run: the dimensional reading and
-/// the label beside it. Both are pure functions of the same record and
-/// computed together so no surface can show one derivation's label next to
-/// another's numbers.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Readout {
-    pub label: Affect,
-    pub valence: Valence,
-}
-
-impl Readout {
-    pub fn of(appraisal: &Appraisal) -> Readout {
-        Readout {
-            label: appraisal.label,
-            valence: Valence::of(appraisal),
-        }
-    }
-
-    /// Nothing to show: the label says nothing and no error is signed.
-    pub fn is_silent(&self) -> bool {
-        self.label == Affect::Neutral && self.valence.is_silent()
     }
 }
 
@@ -934,9 +332,7 @@ pub struct SessionRecords<'a> {
     /// The owner's charter, for the sensored-line attribution
     /// (`docs/GOAL-SYSTEM-DESIGN.md` §11.1): an error whose pointer is an
     /// item a sensored line watches is attributed to that line when the run
-    /// named no goal of its own. `None` when the caller did not load one —
-    /// the live readout, which reads no stores at all — and then nothing is
-    /// attributed, which is the honest reading of "not consulted".
+    /// named no goal of its own. Without a charter nothing is attributed.
     pub charter: Option<&'a crate::charter::Charter>,
     /// The charter exists and did not load, so `charter` is unknown rather
     /// than absent: every error that could have been attributed stays
@@ -1378,12 +774,13 @@ fn sensor_kinds_for(cite: &Cite) -> &'static [crate::charter::SensorKind] {
 
 /// Build one **session's** appraisal from records that already exist.
 ///
-/// **Derived, not stored, and that is a correction to §10.** The design gives
+/// **Derive the session appraisal from its sources.** The design gives
 /// this an appraisal store under the learning root. Every channel here is a
 /// pure function of records the machine already keeps — the transcript, the
 /// run's own `RunStats`, the outbox — so a store would be `runlog`'s rejected
 /// ledger: faster, and a second source of truth that can disagree with the
-/// first. Until then there is nothing to keep.
+/// first. The memory prototype's private host audit embeds a snapshot for
+/// verification. It is never the source for a later session appraisal.
 ///
 /// **What earns a store is the first thing here that costs a model run, and
 /// both have now landed with no store behind either.** The counterfactual
@@ -1445,15 +842,8 @@ pub fn of_session(
     // the line.** `goals` may carry the model's own `serves:` string
     // (`for_transcript`, via the plan), and `GoalRef::from_str` constrains
     // only the kind word — the id is free text a plan could put anything
-    // in. Left alone, `serves: charter:no-such-line` plus one draft sent
-    // unchanged would derive `Pride` on a machine with no charter at all
-    // (found on review), which makes the label a self-report — the one
-    // thing this module says it structurally is not. So a `Charter` id is
-    // checked against `records.charter` here, before any error is built:
-    // named and present, it stays; named and absent, or no charter
-    // consulted (the live readout reads no stores), or the charter
-    // unreadable, it is dropped and the run appraises as goal-less on that
-    // reference. Fail-closed on purpose — unknown is never clean — and
+    // in. Resolve the id before building errors so a fabricated reference
+    // cannot claim credit. Absent or unreadable lines give no attribution.
     // `Task`/`Project`/`Setpoint` references are untouched: the board owns
     // the task and project ids and the closure appraisal supplies its own,
     // and `distill` resolves each against the board before one crosses a
@@ -1466,8 +856,7 @@ pub fn of_session(
                 .charter
                 .is_some_and(|c| c.lines().iter().any(|l| &l.id == id)),
             // The board owns task and project ids, and the closure appraisal
-            // supplies its own; nothing here can check them and nothing
-            // labels on them alone. A trigger or request pointer is the
+            // supplies its own. A trigger or request pointer is the
             // harness's own seed: `for_transcript` takes neither from a
             // model's `serves`, and `distill` still resolves every one
             // against its store before it crosses a wire.
@@ -1486,9 +875,7 @@ pub fn of_session(
     //
     // Only counters whose **agency is determined**. A bare `tool_errors` is
     // not one of those: a failed call may be a wrong argument (mine), an MCP
-    // server (another's) or a full disk (the world's), and guessing would put
-    // a fabricated attribution in the field the label is derived from. The
-    // ones below each say who.
+    // server (another's) or a full disk (the world's).
     //
     // Three counters are deliberately absent because they are the harness
     // *working*: `tool_denied` and `blocked_sends` are the approver and the
@@ -1517,15 +904,7 @@ pub fn of_session(
             controllable: None,
             cite: Cite::Counter("stop_cause".into()),
         }),
-        // A ceiling is a number the owner set, and hitting one is the
-        // owner's limit meeting the run's size — `Owner`, not `World`. It
-        // used to be `World` ("nobody here caused it"), which `label_of`
-        // reads as `Anger`, and that was the only non-neutral label a
-        // surface ever showed: a budget the owner chose, reported as
-        // somebody else's fault. Whether the run could have fit is the
-        // probe's question, exactly as for a steer, so `controllable` stays
-        // unfilled and the label stays `Neutral` while the valence carries
-        // the `-0.5`.
+        // The owner set the ceiling. Only a probe can tell if the run could have fit.
         Some(
             crate::agent::StopCause::MaxTurns
             | crate::agent::StopCause::OutputTokenBudget
@@ -1797,10 +1176,7 @@ pub fn of_session(
             // that a message went out. `item.status == "sent"` is true for
             // `SentEdited` too, which reported the owner's own catch as an
             // exposure error — a draft they rewrote in `$EDITOR` sends their
-            // words, not mecha's, and the review that caught the difference
-            // is the mechanism working, not something that should itself read
-            // as `Embarrassment`. Only `SentUnchanged` is mecha's text
-            // actually reaching a third party.
+            // words. Only `SentUnchanged` is mecha's text reaching a third party.
             visible: item.writing_outcome() == Some(crate::outbox::WritingOutcome::SentUnchanged),
             controllable: None,
             cite: Cite::Draft(item.id.clone()),
@@ -1842,7 +1218,7 @@ pub fn of_session(
         // editing a reflection is a verdict on the *reflector*, never a
         // run's score). This arm used to skip a dropped reflection and
         // admit an owner-edited one through `provenance()`'s edit
-        // promotion, so the owner's curation of a lesson moved the valence
+        // promotion, so the owner's curation of a lesson moved the sign
         // of the run the lesson came from. The follow-up was a correction
         // or it was not, whatever the owner later made of the lesson drawn
         // from it; the drop and the edit are counted against the reflector
@@ -2113,10 +1489,7 @@ pub fn of_session(
     // `attributed`, never into `goals`: `goals` is what the run *named*,
     // and the corpus readout counts the two apart so the `serves:` ask and
     // the attribution — the two producers this sprint ships — each stay
-    // measurable (found on review). Frustration's per-goal repetition reads
-    // `e.goal`, so it sees the attributed line either way. `goal.is_none()`
-    // per error rather than once for the run, so a future arm that fills
-    // its own goal is left alone.
+    // measurable. Check each error separately to preserve event-specific goals.
     let mut attributed: Vec<GoalRef> = Vec::new();
     if let Some(charter) = records.charter {
         for e in &mut errors {
@@ -2135,21 +1508,18 @@ pub fn of_session(
         }
     }
 
-    let mut a = Appraisal {
+    Appraisal {
         id: session_id.to_string(),
         session_id: session_id.to_string(),
         goals,
         attributed,
         state: stats.homeostat.clone(),
         errors,
-        label: Affect::Neutral,
         origin: crate::learning::classify_origin(end_taint),
         taint: stats.taint,
         created_at,
         partial: records.short() || unsupported_evidence,
-    };
-    a.label = affect_of(&a);
-    a
+    }
 }
 
 /// The owner reopening a task a closure had accepted as done — `-1.0`,
@@ -2604,172 +1974,11 @@ pub fn attribute_events(
             }
         }
     }
-    appraisal.label = affect_of(appraisal);
-}
-
-/// The label for a **live** session — a run that just finished in-process,
-/// with its `RunOutcome` and `Conversation` both still in hand. §6.2's
-/// readout surfaces (the TUI status strip, the web logo, voice's TTS style
-/// parameter) all want this: *how did the run that just finished go* — a
-/// different question from §5.4's goal-closure appraisal, which is
-/// task-scoped and reads a **finished** session back off disk, possibly from
-/// another process entirely (`mecha tasks set --status done`, run from a
-/// terminal or shelled out to by a modal, appraising whatever conversation
-/// the board's `session` field names — not necessarily this one).
-///
-/// **Run-scoped, not session-scoped, and `run_started_at` is what makes that
-/// true rather than aspirational.** `RunStats::from(outcome)` is already this
-/// run alone, but `conversation.messages` is the *whole* session — every
-/// front-end here reuses one `Conversation` across every turn — so handing
-/// `extract_interventions` the full message list and never narrowing its
-/// output would attribute an intervention from turn one to every later,
-/// untouched turn. One early steer would pin every subsequent clean turn's
-/// badge/tint at non-`Neutral` for the rest of the session (found on review:
-/// three call sites all documented this as "the last run," and none of them
-/// were). `run_started_at` is the message count before this run's own turn
-/// began — every caller already has it (`persisted`/`before`, captured right
-/// where the triggering user message was appended) — and interventions are
-/// filtered to `i.at >= run_started_at` after extraction, not by slicing the
-/// message list itself: `extract_interventions` tracks state forward from
-/// message 0 to classify correctly (Followup in particular needs to know
-/// whether a user task was already seen), so narrowing its *input* would risk
-/// misclassifying an intervention right at the boundary; narrowing its
-/// *output* costs nothing and cannot.
-///
-/// Two front-ends compute this — the TUI and `serve/chat.rs` (which voice
-/// rides too, via `VoiceHost`/`SessionHost`) — and the chat REPL (`mecha
-/// chat`) is deliberately not a third: a plain readline REPL has no
-/// persistent surface to tint (no status strip, no logo), so there is
-/// nothing here for it to feed.
-///
-/// **No drafts, on purpose — found on review, the same bug class the
-/// intervention scoping above exists to fix, in a place that boundary
-/// cannot reach.** `OutboxItem` records when a draft was created and
-/// resolved as timestamps, not a message index, so there is no cheap way to
-/// ask "did this run *itself* draft and see resolved" the way
-/// `run_started_at` asks it of interventions. And the honest answer for the
-/// common case is *no*: review almost never happens inside the run that
-/// staged the draft, so scoping "this run's own drafts" correctly would
-/// return empty far more often than not anyway. Including every session-wide
-/// draft instead — the bug as first written — let a draft edited or sent
-/// clean turns *earlier* silently override a later run's own outcome (an
-/// old `SentEdited` error outranking a fresh `MaxTurns` `Anger` and reducing
-/// it to `Neutral`). §5.4's goal-closure appraisal still sees every draft:
-/// it is genuinely session-scoped, and that is where this signal belongs.
-///
-/// No goal is attributed unless the conversation's own plan named one
-/// (`serves:`, via [`crate::tool::todo::TodoTool::plan_from_transcript`]).
-/// Unlike the goal-closure appraisal, nothing calling this already knows
-/// which task the session is about, so there is nothing to override a
-/// missing `serves:` with — an ordinary chat session appraises with no goal
-/// at all, which `of_session` already handles.
-pub fn live(
-    session_id: &str,
-    outcome: &crate::agent::RunOutcome,
-    conversation: &crate::agent::Conversation,
-    run_started_at: usize,
-) -> Affect {
-    live_readout(session_id, outcome, conversation, run_started_at).label
-}
-
-/// [`live`], with the dimensional reading beside the label — what the
-/// surfaces actually show (`docs/APPRAISAL-RESEARCH.md` §3.1).
-///
-/// **A live surface does not infer delivery from global queue movement.**
-/// This passes no drafts, so delivery positives belong to the offline readers
-/// that can join item-local records. Every negative a live run can build
-/// (`Own`/`Owner`, `controllable` unfilled) labels `Distress` since §17.1
-/// ungated the word, so a ceiling stop or a steer puts `distress`
-/// beside the number on the badge and the chip, and the voice nudge behind
-/// `affect_label` fires on it. `Regret`/`Disappointment`, the draft
-/// positive and `Pride` live on the offline readers — `sessions appraise`,
-/// the closure appraisal — which read the outbox and the charter and can
-/// run the probe; this passes no charter either, so nothing is attributed
-/// here.
-///
-/// So a live readout has no positive channel at all. It used to sign `+0.5`
-/// off the homeostat's global backlog delta, which put the owner answering
-/// session B's question on session A's badge (found on review); that arm
-/// was removed in `fba6de53`, and
-/// `attribution_is_by_the_pointers_store_and_never_by_the_queue_delta`
-/// pins its absence.
-///
-/// On a compacted run the label is `Neutral` outright, for the reason
-/// [`live`]'s body gives, and the valence is computed from the counters
-/// alone and marked `partial`: the interventions are unknowable, the
-/// counters are not, and a number with a caveat is more honest than
-/// silence about a run that hit a ceiling.
-pub fn live_readout(
-    session_id: &str,
-    outcome: &crate::agent::RunOutcome,
-    conversation: &crate::agent::Conversation,
-    run_started_at: usize,
-) -> Readout {
-    // A mid-run compaction rewrites `conversation.messages` *in place*
-    // (docs/ARCHITECTURE.md, "The session record survives compaction too" — the same
-    // rewrite `Session::record_run` compares against rather than slicing
-    // past). `run_started_at` was captured before that happened, so after a
-    // compaction it no longer names this run's own starting point in the
-    // rewritten list, and there is no way to recover the true boundary from
-    // here (the rewrite does not record how far indices shifted).
-    //
-    // Dropping just the interventions and computing everything else is not
-    // the safe direction it looks like: `affect_of` reduces magnitude-first,
-    // so a `Steer`'s `-1.0` can mask a smaller raw error (a `-0.5` ceiling
-    // breach) down to `Neutral` — losing the interventions un-masks it
-    // instead of staying silent, trading a possibly-wrong partial reading
-    // for a *louder* one. Given `Neutral` is the label on 119 of 120
-    // sessions in the rung 7 corpus, and compaction correlates with long,
-    // hard runs, that would make this readout predominantly mean "this run
-    // compacted" rather than anything about how it went. So a compacted run
-    // reads as `Neutral` outright — the same real-absence semantics as the
-    // `Err` arm callers already use when a run doesn't finish at all —
-    // rather than a partial evidence set that reads worse than the full
-    // one. `a_compacted_run_reads_as_neutral_rather_than_a_louder_partial_signal`
-    // is the regression: without this guard the same fixture reads `Anger`.
-    let compacted = outcome.compactions > 0;
-    let stats = crate::session::RunStats::from(outcome);
-    let interventions: Vec<_> = if compacted {
-        Vec::new()
-    } else {
-        crate::learning::extract_interventions(&conversation.messages)
-            .into_iter()
-            .filter(|i| i.at >= run_started_at)
-            .collect()
-    };
-    let goal = crate::tool::todo::TodoTool::plan_from_transcript(&conversation.messages)
-        .and_then(|p| p.goal);
-    let goals: Vec<GoalRef> = goal.into_iter().collect();
-    let a = of_session(
-        session_id,
-        &stats,
-        &goals,
-        &interventions,
-        // No drafts (the doc comment above) and no stores: a live readout
-        // is a function of the run in hand, and a store read on every turn
-        // end is the cost the closure appraisal pays once instead.
-        SessionRecords::default(),
-        // The outcome's own taint at run end, not a timeline lookup — there
-        // is no torn-transcript or before-checkpoints-existed case to guard
-        // against here, because this is the object itself, not a file read
-        // back later.
-        Some(outcome.taint),
-        chrono::Utc::now().to_rfc3339(),
-    );
-    let mut valence = Valence::of(&a);
-    valence.partial |= compacted;
-    Readout {
-        label: if compacted { Affect::Neutral } else { a.label },
-        valence,
-    }
 }
 
 /// What a counterfactual probe found about one intervention.
 ///
-/// The verdict is [`counterfactual::ProbeVerdict`]'s, restated in this
-/// module's terms so the label's semantics stay where the label is. Producing
-/// one costs a model run per intervention; deciding what it *means* costs
-/// nothing and belongs beside [`label_of`].
+/// Restates the [`counterfactual::ProbeVerdict`] for [`apply_probe`].
 ///
 /// [`counterfactual::ProbeVerdict`]: crate::counterfactual::ProbeVerdict
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2795,16 +2004,12 @@ pub enum Probe {
 ///
 /// - **Mattered** — without the steer the run went elsewhere, so the
 ///   trajectory *was* wrong and the steer names the alternative that existed.
-///   The agent could have done otherwise: `Own` + `controllable`, which is
-///   **regret**, and which is the case §8's prioritised replay wants — a run
-///   worth re-running because something in this machine could have gone
-///   differently.
+///   The error becomes `Own` with `controllable: true`.
 /// - **Redundant** — the run tracked the recording without the steer, so it
 ///   was already going the right way. The owner still had to step in, which is
 ///   a real cost and stays a negative error, but nothing the agent did caused
 ///   it and nothing it could have done would have avoided it: `Owner` +
-///   `controllable: false`, which is **disappointment**, read literally as the
-///   literature defines it — a bad outcome with no alternative.
+///   `controllable: false`.
 /// - **Inconclusive** — nothing changes. `ProbeVerdict`'s own inconclusive arm
 ///   exists because a replay that diverged early never posed the question, and
 ///   an answer invented from a question nobody asked is worse than no answer.
@@ -2812,8 +2017,7 @@ pub enum Probe {
 /// **The magnitude is deliberately untouched.** A redundant steer is weaker
 /// evidence of a goal error than a load-bearing one, and there is an argument
 /// for shrinking its `sign` — but the multiplier would be a tuned constant
-/// nobody has measured, in the field the label is derived from. `Metric`'s
-/// docstring is the precedent for refusing that.
+/// nobody has measured.
 ///
 /// Applied to a built `Appraisal` rather than inside `of_session`, so that
 /// function stays pure over on-disk records and a run with no probe budget
@@ -2831,15 +2035,6 @@ pub fn apply_probe(e: &mut GoalError, probe: Probe) {
     }
 }
 
-/// Re-derive the label after probes have spoken.
-///
-/// Separate from `apply_probe` because a label is a fact about the *whole*
-/// record — frustration is repeated error on one goal — so it cannot be
-/// recomputed one error at a time.
-pub fn relabel(a: &mut Appraisal) {
-    a.label = affect_of(a);
-}
-
 // ─── The quarantined appraiser (§5.1): retired ──────────────────────────────
 //
 // Row 2a-3 (`APPRAISAL-WIRING-DESIGN.md` R25) retired the counts-only
@@ -2849,7 +2044,7 @@ pub fn relabel(a: &mut Appraisal) {
 // signed errors (`distill::render_appraisal_inputs`). One informed
 // interpretation per session replaced it: the distiller's follow-up turn,
 // stored by `appraisal_store`. What it wrote — `Channel::Appraisal` and
-// `Cite::Appraiser` — still loads, labels and counts.
+// `Cite::Appraiser` — still loads and counts.
 
 /// The wire name a `Serialize` enum already carries via `#[serde(rename_all =
 /// "snake_case")]` — reused rather than a second naming, on `diagnose::
@@ -2876,42 +2071,6 @@ pub fn enum_name<T: Serialize>(v: &T) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn valence_merge_adds_the_sums_and_keeps_the_flags_sticky() {
-        let mut a = Valence {
-            positive: 1.0,
-            negative: 0.5,
-            positives: 1,
-            negatives: 1,
-            visible: false,
-            partial: false,
-        };
-        let b = Valence {
-            positive: 0.25,
-            negative: 2.0,
-            positives: 1,
-            negatives: 3,
-            visible: true,
-            partial: true,
-        };
-        a.merge(&b);
-        assert_eq!(
-            a,
-            Valence {
-                positive: 1.25,
-                negative: 2.5,
-                positives: 2,
-                negatives: 4,
-                visible: true,
-                partial: true,
-            }
-        );
-        // Merging a silent, clean reading changes nothing.
-        a.merge(&Valence::default());
-        assert_eq!(a.positives, 2);
-        assert!(a.partial && a.visible, "a flag once set stays set");
-    }
-
     fn err(sign: f32, agency: Agency) -> GoalError {
         GoalError {
             related: Vec::new(),
@@ -2933,7 +2092,6 @@ mod tests {
             attributed: Vec::new(),
             state: None,
             errors,
-            label: Affect::Neutral,
             origin: crate::learning::Origin::Clean,
             taint: crate::agent::Taint::default(),
             created_at: "2026-08-27T00:00:00Z".into(),
@@ -2941,342 +2099,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_run_with_nothing_against_it_is_neutral() {
-        assert_eq!(affect_of(&appraisal(Vec::new())), Affect::Neutral);
-    }
-
-    /// The gap that matters most, stated as a test so it fails when the
-    /// charter's row is misread: §6 makes `Pride` "positive · self-agency ·
-    /// against a charter line, not a task", so a task well done — or a
-    /// positive nobody attributed — has no word and shows on the valence,
-    /// and only the agent's own positive against a charter line earns one.
-    #[test]
-    fn a_task_well_done_is_not_pride_but_a_charter_line_served_is() {
-        // A delivery pointer: `Pride` is an allow-list on the cite, and the
-        // helper's default counter pointer is exactly what it refuses.
-        let good = GoalError {
-            related: Vec::new(),
-            channel: Channel::Edit,
-            cite: Cite::Draft("o1".into()),
-            ..err(1.0, Agency::Own)
-        };
-        assert_eq!(affect_of(&appraisal(vec![good.clone()])), Affect::Neutral);
-
-        let task = GoalError {
-            related: Vec::new(),
-            goal: Some(GoalRef::Task("t1".into())),
-            ..good.clone()
-        };
-        assert_eq!(affect_of(&appraisal(vec![task])), Affect::Neutral);
-
-        let line = GoalError {
-            related: Vec::new(),
-            goal: Some(GoalRef::Charter("answer-what-waits".into())),
-            ..good.clone()
-        };
-        assert_eq!(affect_of(&appraisal(vec![line.clone()])), Affect::Pride);
-        assert!(Affect::Pride.reachable_today());
-
-        // The owner's positive against a line is not the agent's pride.
-        let owners = GoalError {
-            related: Vec::new(),
-            agency: Agency::Owner,
-            ..line.clone()
-        };
-        assert_eq!(affect_of(&appraisal(vec![owners])), Affect::Neutral);
-
-        // Nor is a positive whose pointer is not a delivery — a counter or
-        // the queue delta — whatever goal it carries.
-        for cite in [
-            Cite::Counter("c".into()),
-            Cite::Setpoint("backlog_delta".into()),
-        ] {
-            let undelivered = GoalError {
-                related: Vec::new(),
-                cite,
-                ..line.clone()
-            };
-            assert_eq!(affect_of(&appraisal(vec![undelivered])), Affect::Neutral);
-        }
-
-        // And the most negative error still decides when there is one:
-        // pride never buries a negative in the same record.
-        assert_eq!(
-            affect_of(&appraisal(vec![line, err(-0.5, Agency::Owner)])),
-            Affect::Distress
-        );
-    }
-
-    #[test]
-    fn an_error_nothing_here_caused_is_named_as_such() {
-        assert_eq!(
-            affect_of(&appraisal(vec![err(-1.0, Agency::Other)])),
-            Affect::Anger
-        );
-        assert_eq!(
-            affect_of(&appraisal(vec![err(-0.5, Agency::World)])),
-            Affect::Anger
-        );
-    }
-
-    /// Agency is read before exposure: a provider outage that reached somebody
-    /// is still not something a change to this machine fixes.
-    #[test]
-    fn agency_decides_before_exposure_does() {
-        let mut e = err(-1.0, Agency::Other);
-        e.visible = true;
-        assert_eq!(affect_of(&appraisal(vec![e])), Affect::Anger);
-    }
-
-    #[test]
-    fn a_self_caused_error_that_reached_somebody_is_exposure() {
-        let mut e = err(-1.0, Agency::Own);
-        e.visible = true;
-        assert_eq!(affect_of(&appraisal(vec![e])), Affect::Embarrassment);
-    }
-
-    /// §17.1's ungating, as the test that failed on the old behaviour: a
-    /// private self- or owner-caused negative with no probe verdict is
-    /// `Distress` — the coarse word — where it used to be `Neutral`, and a
-    /// verdict refines it to regret or disappointment. Both refined labels
-    /// are reachable only through the probe pass, which is what fills
-    /// `controllable`; the *free* readout alone never produces either.
-    #[test]
-    fn without_a_probe_verdict_a_private_error_is_distress_until_a_probe_refines_it() {
-        assert_eq!(
-            affect_of(&appraisal(vec![err(-1.0, Agency::Own)])),
-            Affect::Distress
-        );
-        assert_eq!(
-            affect_of(&appraisal(vec![err(-1.0, Agency::Owner)])),
-            Affect::Distress
-        );
-        assert!(Affect::Distress.reachable_today());
-        assert!(Affect::Regret.reachable_today());
-        assert!(Affect::Disappointment.reachable_today());
-
-        // An owner-agency error a probe marks controllable has no honest
-        // refined word (`apply_probe` never produces the pairing), so it
-        // stays the coarse one rather than inventing a precedence.
-        let mut owner_could = err(-1.0, Agency::Owner);
-        owner_could.controllable = Some(true);
-        assert_eq!(affect_of(&appraisal(vec![owner_could])), Affect::Distress);
-
-        // And with a verdict, both are live — the probe pass is what pays
-        // for one.
-        let mut could = err(-1.0, Agency::Own);
-        could.controllable = Some(true);
-        assert_eq!(affect_of(&appraisal(vec![could])), Affect::Regret);
-
-        let mut could_not = err(-1.0, Agency::Own);
-        could_not.controllable = Some(false);
-        assert_eq!(
-            affect_of(&appraisal(vec![could_not])),
-            Affect::Disappointment
-        );
-    }
-
-    #[test]
-    fn repeated_error_on_one_goal_is_frustration() {
-        let goal = GoalRef::Task("01J8ZK".into());
-        let one = GoalError {
-            related: Vec::new(),
-            goal: Some(goal.clone()),
-            ..err(-1.0, Agency::Own)
-        };
-        let two = GoalError {
-            related: Vec::new(),
-            goal: Some(goal),
-            ..err(-0.5, Agency::Own)
-        };
-        assert_eq!(affect_of(&appraisal(vec![one, two])), Affect::Frustration);
-    }
-
-    /// Two *different* failures on one goal must not read as one repeated
-    /// one — an outage nobody here caused, plus a draft the owner rewrote,
-    /// share a goal only because `of_session` stamps the same reference on
-    /// every error it builds. Frustration's own definition is "repeated,
-    /// one goal, self-agency" (§6.1); an outage is `Agency::World`, so it
-    /// cannot be the repetition, and exposure — the fact `says_more` says a
-    /// person most needs out of this — must win instead.
-    #[test]
-    fn two_different_failures_sharing_a_goal_are_not_frustration() {
-        let goal = GoalRef::Task("01J8ZK".into());
-        let ceiling = GoalError {
-            related: Vec::new(),
-            goal: Some(goal.clone()),
-            ..err(-0.5, Agency::World)
-        };
-        let rewritten_draft = GoalError {
-            related: Vec::new(),
-            goal: Some(goal),
-            visible: true,
-            ..err(-1.0, Agency::Owner)
-        };
-        assert_eq!(
-            affect_of(&appraisal(vec![ceiling, rewritten_draft])),
-            Affect::Embarrassment,
-            "exposure must not be masked by a repetition that never happened"
-        );
-    }
-
-    /// Restricting `repeated` to `Agency::Own` is not enough on its own:
-    /// `of_session` can emit up to three distinct Own-agency counter errors
-    /// from one run (`stop_cause`, `ended_on_failed_call`, `boredom_notices`),
-    /// all sharing the goal it stamps on everything. Two different symptoms
-    /// are not one mistake made twice.
-    #[test]
-    fn two_different_kinds_of_own_agency_error_are_not_frustration() {
-        let goal = GoalRef::Task("01J8ZK".into());
-        let ended_on_failed_call = GoalError {
-            related: Vec::new(),
-            goal: Some(goal.clone()),
-            cite: Cite::Counter("ended_on_failed_call".into()),
-            ..err(-1.0, Agency::Own)
-        };
-        let boredom = GoalError {
-            related: Vec::new(),
-            goal: Some(goal),
-            cite: Cite::Counter("boredom_notices".into()),
-            ..err(-0.5, Agency::Own)
-        };
-        assert_ne!(
-            affect_of(&appraisal(vec![ended_on_failed_call, boredom])),
-            Affect::Frustration,
-            "two different self-caused symptoms are not one mistake repeated"
-        );
-    }
-
-    /// A genuine repetition — the *same* kind of self-caused error twice on
-    /// one goal — still reports `Frustration` when nothing outranks it, but
-    /// must still yield to a higher-ranked exposed error in the same record,
-    /// which is what `says_more(Frustration)` sitting below the exposure tier
-    /// is for.
-    #[test]
-    fn a_repeated_own_agency_error_does_not_mask_a_higher_ranked_exposure() {
-        let goal = GoalRef::Task("01J8ZK".into());
-        let first = GoalError {
-            related: Vec::new(),
-            goal: Some(goal.clone()),
-            cite: Cite::Counter("ended_on_failed_call".into()),
-            ..err(-1.0, Agency::Own)
-        };
-        let second = GoalError {
-            related: Vec::new(),
-            goal: Some(goal.clone()),
-            cite: Cite::Counter("ended_on_failed_call".into()),
-            ..err(-1.0, Agency::Own)
-        };
-        let exposed = GoalError {
-            related: Vec::new(),
-            goal: Some(goal),
-            visible: true,
-            ..err(-1.0, Agency::Owner)
-        };
-        assert_eq!(
-            affect_of(&appraisal(vec![first, second, exposed])),
-            Affect::Embarrassment,
-            "a genuine repetition must still yield to a visible mistake in the same record"
-        );
-    }
-
-    /// An ungoaled run's errors are recorded and never repeat *into* anything:
-    /// frustration is repeated error on **one** goal, and two errors that name
-    /// no goal are not evidence they share one.
-    #[test]
-    fn errors_with_no_goal_never_add_up_to_frustration() {
-        let two = vec![err(-1.0, Agency::Own), err(-1.0, Agency::Own)];
-        // Each is a word on its own now; together they are still not a
-        // repetition on one goal.
-        assert_eq!(affect_of(&appraisal(two)), Affect::Distress);
-    }
-
-    /// Two errors of equal weight, one of which got out. The first tie-break
-    /// written here was positional and reported this as neutral, because the
-    /// invisible one came first — a label that names nothing masking one that
-    /// names something.
-    #[test]
-    fn two_different_goals_are_not_a_repetition() {
-        let a = GoalError {
-            related: Vec::new(),
-            goal: Some(GoalRef::Task("a".into())),
-            ..err(-1.0, Agency::Own)
-        };
-        let b = GoalError {
-            related: Vec::new(),
-            goal: Some(GoalRef::Task("b".into())),
-            visible: true,
-            ..err(-1.0, Agency::Own)
-        };
-        assert_eq!(affect_of(&appraisal(vec![a, b])), Affect::Embarrassment);
-    }
-
-    /// A run that went badly in one way and well in another is not neutral —
-    /// averaging the two would be exactly the mixed-polarity mistake
-    /// `Metric`'s docstring forbids, arriving one type over.
-    #[test]
-    fn a_positive_error_never_cancels_a_negative_one() {
-        let good = GoalError {
-            related: Vec::new(),
-            sign: 1.0,
-            channel: Channel::Edit,
-            ..err(1.0, Agency::Own)
-        };
-        let bad = err(-0.2, Agency::Other);
-        assert_eq!(affect_of(&appraisal(vec![good, bad])), Affect::Anger);
-    }
-
-    #[test]
-    fn nine_labels_have_producers_and_two_remain_reserved() {
-        // Honest about what can and cannot be checked here: without a
-        // variant-enumerating macro there is no assertion over `ALL` that
-        // notices a variant the list forgot — a length check is a tautology
-        // about the array's own type, and a contains-check over ALL's own
-        // members is circular (both were tried; review caught both). The
-        // compile-time tripwire for a new variant is `says_more`'s
-        // exhaustive match, which HISTORY already records as the mechanism
-        // — it forces the author into this file, where `ALL` and this test
-        // are the checklist, and the derived `sessions appraise` count is
-        // what goes quietly short if `ALL` is forgotten. What *is* checkable
-        // is that the list carries no duplicate, which would double-count a
-        // variant in that same derived line.
-        let mut seen = std::collections::BTreeSet::new();
-        for a in Affect::ALL {
-            assert!(seen.insert(a.wire()), "{a:?} appears twice in Affect::ALL");
-        }
-        assert_eq!(
-            Affect::ALL.iter().filter(|a| a.reachable_today()).count(),
-            8
-        );
-        // The residue split every variant has to answer: the two words that
-        // are a verdict with nothing to put on a board, the two positive
-        // words, and everything else.
-        for a in [
-            Affect::Neutral,
-            Affect::Distress,
-            Affect::Pride,
-            Affect::Excitement,
-        ] {
-            assert!(!a.names_residue(), "{a:?} names no residue");
-        }
-        for a in Affect::ALL {
-            if !matches!(
-                a,
-                Affect::Neutral | Affect::Distress | Affect::Pride | Affect::Excitement
-            ) {
-                assert!(a.names_residue(), "{a:?}");
-            }
-        }
-    }
-
-    /// Ordinary edits and run counters establish no escaped error. Linked
-    /// owner outcomes supply embarrassment separately; adding that producer
-    /// must not turn an owner's caught-and-corrected draft into exposure.
+    /// An owner's caught-and-corrected draft does not establish exposure.
     #[test]
     fn ordinary_edits_and_counters_never_claim_an_escaped_error() {
-        assert!(Affect::Embarrassment.reachable_today());
-
         // These ordinary negatives are invisible: the owner's rewrite,
         // a rejected draft, every counter, a steer.
         let rewrote = draft("o1", "sent", true);
@@ -3301,92 +2126,6 @@ mod tests {
             "ordinary edits and counters cannot establish an escaped error: {:?}",
             a.errors
         );
-        assert_ne!(a.label, Affect::Embarrassment);
-    }
-
-    /// The free readout's whole negative label range, pinned. `of_session`
-    /// with no probe verdict labels every negative it can assemble
-    /// `Distress` (invisible `Own`/`Owner`, `controllable` unfilled) — never
-    /// `Regret` or `Disappointment`, which are the probe's, and never
-    /// `Frustration`, since no counter kind fires twice in one session. The
-    /// old pin said `Neutral` here on every cause; §17.1's ungating is what
-    /// this test failed on, and it would catch the range moving again in
-    /// either direction. The *valence* still varies across these fixtures,
-    /// and the second assertion pins that it does.
-    #[test]
-    fn the_free_readouts_label_is_distress_on_every_negative_and_never_a_probe_word() {
-        use crate::agent::StopCause;
-        let goal = GoalRef::Task("01J8ZK".into());
-        let steer = crate::learning::Intervention {
-            trigger: crate::learning::Trigger::Steer,
-            context: String::new(),
-            text: "steered".into(),
-            aftermath: String::new(),
-            at: 4,
-            tools_before: vec![],
-            tools_after: vec![],
-        };
-        // The compiler carries this list: the match below is exhaustive, so
-        // a new StopCause variant fails here instead of silently going
-        // unwalked by the drift guard.
-        let every_cause = [
-            StopCause::Completed,
-            StopCause::MaxTurns,
-            StopCause::OutputTokenBudget,
-            StopCause::CostBudget,
-            StopCause::Interrupted,
-            StopCause::Parked,
-            StopCause::Stopped,
-            StopCause::Shutdown,
-            StopCause::Loop,
-            StopCause::NoOutput,
-        ];
-        for c in every_cause {
-            match c {
-                StopCause::Completed
-                | StopCause::MaxTurns
-                | StopCause::OutputTokenBudget
-                | StopCause::CostBudget
-                | StopCause::Interrupted
-                | StopCause::Parked
-                | StopCause::Stopped
-                | StopCause::Shutdown
-                | StopCause::Loop
-                | StopCause::NoOutput => {}
-            }
-        }
-        for cause in std::iter::once(None).chain(every_cause.into_iter().map(Some)) {
-            let mut s = stats();
-            s.stop_cause = cause;
-            s.ended_on_failed_call = true;
-            s.boredom_notices = Some(1);
-            let rewrote = draft("o1", "sent", true);
-            let rejected = draft("o2", "rejected", false);
-            let a = of_session(
-                "s1",
-                &s,
-                std::slice::from_ref(&goal),
-                std::slice::from_ref(&steer),
-                SessionRecords {
-                    drafts: &[&rewrote, &rejected],
-                    ..Default::default()
-                },
-                Some(s.taint),
-                "2026-08-28T00:00:00Z".into(),
-            );
-            assert_eq!(
-                a.label,
-                Affect::Distress,
-                "the free readout's word moved under {cause:?} — a new \
-                 deterministic label; update the module note and \
-                 reachable_today's split"
-            );
-            let v = Valence::of(&a);
-            assert!(
-                v.negatives >= 2 && !v.is_silent(),
-                "the rejected draft and the failed last call are signed whatever the cause: {v:?}"
-            );
-        }
     }
 
     // --- the assembler ---
@@ -3445,7 +2184,6 @@ mod tests {
         assert_eq!(e.sign, -1.0);
         assert_eq!(e.agency, Agency::Owner);
         assert_eq!(e.cite, Cite::Turn(2), "cited at the re-prompt");
-        assert!(Valence::of(&a).negatives >= 1);
     }
 
     /// §3.3's second channel: stopped and never resumed is the abandonment
@@ -3736,11 +2474,6 @@ mod tests {
         assert!(a.errors[0].sign > 0.0);
         assert_eq!(a.errors[0].channel, Channel::Edit);
         assert!(a.errors[0].visible, "it went out");
-        // …and no word for it without a charter line watching the outbox:
-        // `Pride` is against the charter, not a task, and `built` passes no
-        // charter. `a_sent_draft_attributed_to_a_charter_line_is_pride` is
-        // the other half.
-        assert_eq!(a.label, Affect::Neutral);
         assert!(a.goals.is_empty());
     }
 
@@ -3822,7 +2555,6 @@ mod tests {
             !a.errors[0].visible,
             "the owner's words went out, not mecha's mistake"
         );
-        assert_eq!(a.label, Affect::Distress, "a verdict, not an exposure");
     }
 
     /// A queue nobody has reached is not a verdict in either direction.
@@ -3848,24 +2580,16 @@ mod tests {
              pressing Ctrl-C are all the system working: {:?}",
             a.errors
         );
-        assert_eq!(a.label, Affect::Neutral);
     }
 
-    /// A ceiling is the owner's own limit, so it is a signed error against
-    /// the owner's agency — it used to read `Anger` through `Agency::World`,
-    /// and "somebody else's fault" is the wrong word for a budget you set.
-    /// It labels `Distress` now (an attributed negative, no probe), never
-    /// `Anger`.
     #[test]
     fn a_ceiling_is_the_owners_limit_and_a_loop_is_the_runs_own_fault() {
         let mut ceiling = stats();
         ceiling.stop_cause = Some(crate::agent::StopCause::MaxTurns);
         let a = built(&ceiling, &[], &[]);
-        assert_eq!(a.label, Affect::Distress);
         assert_eq!(a.errors.len(), 1);
         assert_eq!(a.errors[0].agency, Agency::Owner);
         assert_eq!(a.errors[0].sign, -0.5);
-        assert_eq!(Valence::of(&a).compact(), "\u{2212}0.5");
 
         let mut stuck = stats();
         stuck.stop_cause = Some(crate::agent::StopCause::Loop);
@@ -3873,13 +2597,8 @@ mod tests {
         assert_eq!(a.errors[0].agency, Agency::Own);
     }
 
-    /// The assembler's own version of the pure-function test above: a session
-    /// with a goal that ended on a failed call *and* went nowhere is two
-    /// different Own-agency counter errors on the same goal (`of_session`
-    /// stamps the same goal on both), and neither should read as the other
-    /// repeated.
     #[test]
-    fn ended_on_failed_call_and_boredom_share_a_goal_but_are_not_frustration() {
+    fn failed_call_and_boredom_are_distinct_errors_on_one_goal() {
         let mut s = stats();
         s.ended_on_failed_call = true;
         s.boredom_notices = Some(2);
@@ -3894,11 +2613,8 @@ mod tests {
             "2026-08-27T00:00:00Z".into(),
         );
         assert_eq!(a.errors.len(), 2);
-        assert_ne!(
-            a.label,
-            Affect::Frustration,
-            "a failed call and a stuck approach are two different symptoms, not one repeated"
-        );
+        assert_eq!(a.errors[0].goal, a.errors[1].goal);
+        assert_ne!(a.errors[0].cite, a.errors[1].cite);
     }
 
     /// Absent is not zero: a row from before the sensor is not a run that was
@@ -3991,19 +2707,12 @@ mod tests {
         }
     }
 
-    /// The case §8 wants and the one the corpus cannot currently label: the
-    /// owner had to steer, and without them the run would have gone elsewhere.
-    /// Something in this machine could have gone differently.
     #[test]
     fn a_steer_that_mattered_makes_the_error_the_agents_own() {
         let mut e = intervention();
         apply_probe(&mut e, Probe::Mattered);
         assert_eq!(e.agency, Agency::Own);
         assert_eq!(e.controllable, Some(true));
-
-        let mut a = appraisal(vec![e]);
-        relabel(&mut a);
-        assert_eq!(a.label, Affect::Regret);
     }
 
     /// The owner stepped in and the run was already going the right way. A
@@ -4014,10 +2723,6 @@ mod tests {
         apply_probe(&mut e, Probe::Redundant);
         assert_eq!(e.agency, Agency::Owner, "the agent did not cause this");
         assert_eq!(e.controllable, Some(false));
-
-        let mut a = appraisal(vec![e]);
-        relabel(&mut a);
-        assert_eq!(a.label, Affect::Disappointment);
     }
 
     /// A replay that departed before the probe point never posed the question,
@@ -4027,10 +2732,6 @@ mod tests {
         let mut e = intervention();
         apply_probe(&mut e, Probe::Inconclusive);
         assert_eq!(e, intervention());
-
-        let mut a = appraisal(vec![e]);
-        relabel(&mut a);
-        assert_eq!(a.label, Affect::Distress, "the coarse word, unrefined");
     }
 
     /// The magnitude is evidence the probe does not speak to, so it is left
@@ -4067,10 +2768,7 @@ mod tests {
 
     /// `goal::de_lenient_vec`'s own claim — one unrecognised entry costs the
     /// reference and nothing around it — exercised through `Appraisal`
-    /// itself rather than only through `parse_lenient` directly. There is no
-    /// store for this record yet, so today `serde` on `goals` is reachable
-    /// only from a test; without one, a future binary that discards a whole
-    /// appraisal over one bad reference would have nothing to catch it.
+    /// itself rather than only through `parse_lenient` directly.
     #[test]
     fn an_unrecognised_goal_kind_costs_only_itself() {
         let json = r#"{
@@ -4084,6 +2782,58 @@ mod tests {
         }"#;
         let a: Appraisal = serde_json::from_str(json).unwrap();
         assert_eq!(a.goals, vec![GoalRef::Task("a".into())]);
+    }
+
+    /// The strict host audit embeds Appraisal. Its revision authenticates the
+    /// original bytes, including fields the nested reader now discards.
+    #[cfg(feature = "memory-prototype")]
+    #[test]
+    fn legacy_host_audit_loads() {
+        use crate::memory::host_capture::{ExternalBinding, ExternalSourceGuard, SourceStatus};
+        use crate::memory_experience_bridge::LocalAuthority;
+        use serde_json::json;
+        use std::fs;
+
+        let root = std::env::temp_dir().join(crate::session::Session::new_id());
+        crate::create_private_dir(&root).unwrap();
+        let store = root.join("audit");
+        let authority = LocalAuthority::create(&store).unwrap();
+        let version = "mecha-synthetic-appraisal-v1";
+        let digest = |s: &str| crate::document::sha256_hex(s.as_bytes());
+        let seed = json!({
+            "record": "meta", "id": "s1", "created_at": "2026-08-27T00:00:00Z",
+            "provider": "fixture", "model": "fixture", "workspace": root.join("work"), "kind": "test"
+        }).to_string() + "\n";
+        let transcript = format!("{seed}{{\"record\":\"outcome\",\"turns\":1}}\n");
+        fs::write(root.join("session"), &transcript).unwrap();
+        fs::write(root.join("rows"), "[]").unwrap();
+        let frozen = json!({
+            "version": version, "session_id": "s1", "seed": seed,
+            "transcript": root.join("session"), "artifact": root.join("rows"), "expected_rows": [],
+            "criterion": {"goal":"task:fixture","goal_text":"Export","criterion_text":"Empty rows",
+                          "criterion_revision":"a".repeat(64),"confirmation_digest":"b".repeat(64)}
+        })
+        .to_string();
+        let confirmation = digest(&frozen);
+        fs::write(store.join(format!("{confirmation}.confirmation")), frozen).unwrap();
+        let prefix = digest(&transcript);
+        let locator = digest(&json!([confirmation, prefix]).to_string());
+        let mut legacy = json!(appraisal(vec![]));
+        legacy["label"] = json!("neutral");
+        let audit = json!({
+            "version": version, "confirmation": confirmation, "frozen_digest": confirmation,
+            "prefix_digest": prefix, "transcript": transcript, "artifact_digest": digest("[]"),
+            "artifact_verdict": "Passed", "appraisal": legacy, "joined": {}, "origin": "clean"
+        })
+        .to_string();
+        fs::write(store.join(format!("{locator}.audit")), &audit).unwrap();
+        let binding = ExternalBinding {
+            authority: version.into(),
+            locator,
+            revision: digest(&audit),
+        };
+        assert_eq!(authority.check(&binding), SourceStatus::Checked);
+        fs::remove_dir_all(root).unwrap();
     }
 
     // --- the retired appraiser's records ---
@@ -4101,10 +2851,6 @@ mod tests {
         .unwrap()
     }
 
-    /// Row 2a-3's acceptance: a record carrying the retired appraiser's
-    /// error loads whole, round-trips, is counted on its channel and on the
-    /// valence, and labels as it did — a `self` verdict is `Distress`, an
-    /// `other` one `Anger`, and the most negative error still decides.
     #[test]
     fn an_old_record_with_an_appraiser_error_loads_and_is_counted() {
         let e = legacy_appraiser_error(-1.0, "self");
@@ -4115,16 +2861,16 @@ mod tests {
             cite: Cite::Counter("stop_cause".into()),
             ..err(-0.5, Agency::World)
         };
-        let mut a = appraisal(vec![ceiling, e]);
-        relabel(&mut a);
-        assert_eq!(a.label, Affect::Distress, "the most negative decides");
-        let json = serde_json::to_string(&a).unwrap();
+        let a = appraisal(vec![ceiling, e]);
+        let mut legacy = serde_json::to_value(&a).unwrap();
+        assert!(legacy.get("label").is_none());
+        legacy["label"] = serde_json::json!("distress");
+        legacy["valence"] = serde_json::json!({"negative": 1.5});
+        let json = legacy.to_string();
         assert!(json.contains(r#""channel":"appraisal""#), "{json}");
         assert!(json.contains(r#""kind":"appraiser""#), "{json}");
         let back: Appraisal = serde_json::from_str(&json).unwrap();
         assert_eq!(back, a);
-        let v = Valence::of(&back);
-        assert_eq!(v.negatives, 2, "the appraiser's error is counted");
         assert_eq!(
             back.errors
                 .iter()
@@ -4132,85 +2878,6 @@ mod tests {
                 .count(),
             1
         );
-
-        let mut other = appraisal(vec![legacy_appraiser_error(-0.5, "other")]);
-        relabel(&mut other);
-        assert_eq!(
-            other.label,
-            Affect::Anger,
-            "an old record still reads as it did"
-        );
-        assert!(
-            !Affect::Anger.reachable_today(),
-            "and nothing produces the word now"
-        );
-    }
-
-    // --- §6.2: the live readout ---
-
-    fn bare_outcome() -> crate::agent::RunOutcome {
-        crate::agent::RunOutcome {
-            duration_secs: None,
-            context_overflows: 0,
-            boredom_notices: 0,
-            step_escalations_attempted: 0,
-            step_escalations_revised: 0,
-            step_nulls: 0,
-            step_reopens: 0,
-            step_completions: 0,
-            step_measured: 0,
-            goal_anchor: None,
-            goal_plan_writes: 0,
-            goal_drift_writes: 0,
-            goal_unnamed_writes: 0,
-            text: String::new(),
-            stop_reason: crate::message::StopReason::EndTurn,
-            usage: crate::message::Usage::default(),
-            turns: 1,
-            refusal: None,
-            exhausted: false,
-            ended_on_failed_call: false,
-            tool_calls: Vec::new(),
-            malformed_tool_args: 0,
-            blocked_sends: 0,
-            taint: crate::agent::Taint::default(),
-            homeostat: None,
-            brief: None,
-            resume_cache: None,
-            stop_cause: crate::agent::StopCause::Completed,
-            compactions: 0,
-            usage_complete: true,
-            cost_usd: None,
-        }
-    }
-
-    /// The common case — an ordinary chat turn that raised nothing — reads as
-    /// `Neutral`, which is what "show nothing" on every readout surface keys
-    /// off.
-    #[test]
-    fn a_clean_live_turn_is_neutral() {
-        let outcome = bare_outcome();
-        let convo = crate::agent::Conversation::default();
-        assert_eq!(live("s1", &outcome, &convo, 0), Affect::Neutral);
-    }
-
-    /// A run the harness cut short (`MaxTurns`) labels `Distress` — the
-    /// owner's limit, `controllable` unfilled, a word since §17.1 — and
-    /// reads `−0.5` on the valence. This is the one condition reachable
-    /// without any goal at all, so it is what a manual TUI/web check should
-    /// force to see the badge: the number, with the word beside it.
-    #[test]
-    fn a_run_cut_short_by_a_ceiling_labels_distress_and_signs_the_valence() {
-        let mut outcome = bare_outcome();
-        outcome.stop_cause = crate::agent::StopCause::MaxTurns;
-        outcome.exhausted = true;
-        let convo = crate::agent::Conversation::default();
-        let r = live_readout("s1", &outcome, &convo, 0);
-        assert_eq!(r.label, Affect::Distress);
-        assert_eq!(r.valence.compact(), "\u{2212}0.5");
-        assert!(!r.valence.partial);
-        assert!(!r.is_silent());
-        assert_eq!(live("s1", &outcome, &convo, 0), Affect::Distress);
     }
 
     #[test]
@@ -4250,228 +2917,6 @@ mod tests {
             "a rejected draft is negative and is not cut-off work"
         );
         assert!(!built(&stats(), &[], &[]).cut_short());
-    }
-
-    #[test]
-    fn a_clean_run_is_silent_on_both_lines() {
-        let outcome = bare_outcome();
-        let convo = crate::agent::Conversation::default();
-        assert!(live_readout("s1", &outcome, &convo, 0).is_silent());
-    }
-
-    #[test]
-    fn valence_keeps_positive_and_negative_apart_and_never_nets_them() {
-        let good = err(1.0, Agency::Own);
-        let bad = err(-1.0, Agency::Owner);
-        let worse = GoalError {
-            related: Vec::new(),
-            visible: true,
-            ..err(-0.5, Agency::Own)
-        };
-        let v = Valence::of(&appraisal(vec![good, bad, worse]));
-        assert_eq!((v.positive, v.negative), (1.0, 1.5));
-        assert_eq!((v.positives, v.negatives), (1, 2));
-        assert!(v.visible);
-        assert_eq!(v.compact(), "+1.0 \u{2212}1.5");
-        assert_eq!(Valence::default().compact(), "");
-        let mut partial = v;
-        partial.partial = true;
-        assert!(partial.compact().ends_with('\u{2026}'));
-        // The wire form omits `partial` when false, so an old reader sees
-        // exactly the five fields and a new one reads absence as false.
-        let json = serde_json::to_string(&v).unwrap();
-        assert!(!json.contains("partial"), "{json}");
-        assert_eq!(serde_json::from_str::<Valence>(&json).unwrap(), v);
-    }
-
-    /// Live and offline agree on the same recorded outcome — `live` is not a
-    /// second, differently-shaped derivation of the same fact `of_session`
-    /// already computes from a finished transcript.
-    #[test]
-    fn live_and_of_session_agree_on_the_same_outcome() {
-        let mut outcome = bare_outcome();
-        outcome.stop_cause = crate::agent::StopCause::Loop;
-        let convo = crate::agent::Conversation::default();
-        let via_live = live("s1", &outcome, &convo, 0);
-
-        let stats = crate::session::RunStats::from(&outcome);
-        let via_of_session = of_session(
-            "s1",
-            &stats,
-            &[],
-            &[],
-            SessionRecords::default(),
-            Some(outcome.taint),
-            "2026-08-27T00:00:00Z".into(),
-        )
-        .label;
-        assert_eq!(via_live, via_of_session);
-    }
-
-    /// The regression this exists to catch: an intervention from an
-    /// *earlier* run of the same session must not keep tinting every later,
-    /// clean run. `extract_interventions` walks the whole conversation —
-    /// every front-end reuses one `Conversation` across every turn — so
-    /// filtering its output to `run_started_at..` is what stops a steer on
-    /// turn one from pinning the badge/tint non-`Neutral` for the rest of
-    /// the session.
-    #[test]
-    fn an_earlier_runs_intervention_does_not_bleed_into_a_later_clean_one() {
-        // The exact fixture shape `learning.rs`'s own
-        // `steering_text_beside_tool_results_is_a_steer` uses: steering text
-        // riding beside a tool result is a `Steer`.
-        let messages = vec![
-            crate::message::Message::user("do the thing"),
-            crate::message::Message::assistant(vec![crate::message::Block::ToolUse {
-                id: "t1".into(),
-                name: "shell".into(),
-                input: serde_json::json!({}),
-            }]),
-            crate::message::Message {
-                harness: false,
-                plan_results: Vec::new(),
-                planning: None,
-                tool_provenance: Default::default(),
-                role: crate::message::Role::User,
-                content: vec![
-                    crate::message::Block::ToolResult {
-                        tool_use_id: "t1".into(),
-                        content: "ok".into(),
-                        is_error: false,
-                    },
-                    crate::message::Block::text("change of plan: skip the rest"),
-                ],
-            },
-        ];
-        // Sanity: the fixture really does carry the intervention this test
-        // is about, so a future edit to `extract_interventions` that
-        // silently stopped detecting it would fail here, not pass by
-        // accident.
-        assert_eq!(crate::learning::extract_interventions(&messages).len(), 1);
-
-        let run_2_started_at = messages.len();
-        let mut convo = crate::agent::Conversation::from(messages);
-        convo
-            .messages
-            .push(crate::message::Message::user("what's next"));
-        convo.messages.push(crate::message::Message::assistant(vec![
-            crate::message::Block::text("all done"),
-        ]));
-
-        assert_eq!(
-            live("s1", &bare_outcome(), &convo, run_2_started_at),
-            Affect::Neutral,
-            "a steer from an earlier run must not appear in a later, clean run's live reading"
-        );
-    }
-
-    /// The regression this exists to catch, and the direction matters: a
-    /// mid-run compaction invalidates `run_started_at` as an index into the
-    /// rewritten `conversation.messages`, and dropping just the
-    /// interventions while still computing from everything else is not the
-    /// safe fallback it looks like — it un-masks whatever raw error a
-    /// dropped `Steer`/`Denial` was suppressing, producing a *louder* label
-    /// than an uncompacted run of the identical fixture would. `live` must
-    /// read a compacted run as `Neutral` outright rather than that partial,
-    /// amplified reading.
-    #[test]
-    fn a_compacted_run_reads_as_neutral_rather_than_a_louder_partial_signal() {
-        let messages = vec![
-            crate::message::Message::user("do the thing"),
-            crate::message::Message::assistant(vec![crate::message::Block::ToolUse {
-                id: "t1".into(),
-                name: "shell".into(),
-                input: serde_json::json!({}),
-            }]),
-            crate::message::Message {
-                harness: false,
-                plan_results: Vec::new(),
-                planning: None,
-                tool_provenance: Default::default(),
-                role: crate::message::Role::User,
-                content: vec![
-                    crate::message::Block::ToolResult {
-                        tool_use_id: "t1".into(),
-                        content: "ok".into(),
-                        is_error: false,
-                    },
-                    crate::message::Block::text("change of plan: skip the rest"),
-                ],
-            },
-        ];
-        let convo = crate::agent::Conversation::from(messages);
-
-        // Without a compaction, the steer's `-1.0` outranks the ceiling's
-        // `-0.5` in `affect_of`'s magnitude-first reduce; both are
-        // `Distress` since §17.1, so the word is the same either way and the
-        // contrast the next assertion draws is the label going *silent* on
-        // a compaction, not louder: the same fixture, only `compactions`
-        // differs.
-        let mut clean = bare_outcome();
-        clean.stop_cause = crate::agent::StopCause::MaxTurns;
-        let uncompacted = live_readout("s1", &clean, &convo, 0);
-        assert_eq!(uncompacted.label, Affect::Distress);
-        assert_eq!(
-            uncompacted.valence.negatives, 2,
-            "the steer and the ceiling are both signed on an uncompacted run"
-        );
-
-        // With a compaction recorded, the interventions are unknowable, and
-        // the honest reading of an unknowable evidence set is `Neutral` for
-        // the label — never a reading through unmasked, which is what an
-        // uncompacted run's own `MaxTurns` would have looked like and is
-        // not evidence this run actually had. The valence keeps what *is*
-        // known — the ceiling — and says the reading is partial.
-        let mut compacted = clean.clone();
-        compacted.compactions = 1;
-        let r = live_readout("s1", &compacted, &convo, 0);
-        assert_eq!(r.label, Affect::Neutral);
-        assert!(r.valence.partial);
-        assert_eq!(
-            r.valence.negatives, 1,
-            "the steer is dropped, the ceiling stays"
-        );
-        assert_eq!(r.valence.compact(), "\u{2212}0.5\u{2026}");
-        assert_eq!(live("s1", &compacted, &convo, 0), Affect::Neutral);
-    }
-
-    /// Pins the disclosure on `live_readout`: with no drafts, no probe and
-    /// no homeostat, nothing a live run records can sign positive or earn a
-    /// label. The queue-delta arm is the one live positive, and the next
-    /// test pins that it — and only it — is reachable. When either fails,
-    /// the docs are stale — update them, not this.
-    #[test]
-    fn the_live_readouts_only_word_is_distress_and_it_signs_no_positive_without_a_queue_delta() {
-        let mut outcome = bare_outcome();
-        outcome.stop_cause = crate::agent::StopCause::MaxTurns;
-        outcome.ended_on_failed_call = true;
-        outcome.boredom_notices = 2;
-        let convo = crate::agent::Conversation::default();
-        let r = live_readout("s1", &outcome, &convo, 0);
-        assert_eq!(r.label, Affect::Distress);
-        assert_eq!((r.valence.positives, r.valence.positive), (0, 0.0));
-        assert!(r.valence.negatives >= 2);
-    }
-
-    #[test]
-    fn a_live_run_that_shortened_the_owners_queue_signs_the_one_live_positive() {
-        let mut outcome = bare_outcome();
-        outcome.homeostat = Some(crate::homeostat::Homeostat {
-            backlog_delta: Some(crate::backlog::BacklogDelta {
-                outbox: Some(-1),
-                ..Default::default()
-            }),
-            ..Default::default()
-        });
-        let convo = crate::agent::Conversation::default();
-        let r = live_readout("s1", &outcome, &convo, 0);
-        assert_eq!(r.label, Affect::Neutral, "still no word on a live surface");
-        assert_eq!((r.valence.positives, r.valence.positive), (0, 0.0));
-        assert!(
-            r.is_silent(),
-            "global queue movement does not claim this run did work"
-        );
-        assert_eq!(r.valence.compact(), "");
     }
 
     // --- the sensored-line attribution (§11.1) -------------------------------
@@ -4570,15 +3015,11 @@ text = "Tell me the truth early."
         );
         assert_eq!(a.attributed, vec![line]);
         assert!(a.goals.is_empty(), "attribution is not naming");
-        assert_eq!(a.label, Affect::Distress);
         assert!(!a.partial);
     }
 
-    /// `Pride`'s first producer: a draft sent unchanged is the agent's own
-    /// positive, and attributed to a charter line it is §6's row exactly —
-    /// "positive · self-agency · against a charter line, not a task".
     #[test]
-    fn a_sent_draft_attributed_to_a_charter_line_is_pride() {
+    fn a_sent_draft_is_attributed_to_the_line_watching_the_outbox() {
         let charter = charter_with_sensors();
         let sent = draft("o1", "sent", false);
         let a = of_session(
@@ -4594,23 +3035,17 @@ text = "Tell me the truth early."
             Some(crate::agent::Taint::default()),
             "2026-09-04T00:00:00Z".into(),
         );
-        assert_eq!(a.label, Affect::Pride);
-        assert_eq!(Valence::of(&a).compact(), "+1.0");
+        assert_eq!(
+            a.errors[0].goal,
+            Some(GoalRef::Charter("answer-what-waits".into()))
+        );
+        assert_eq!(a.errors[0].sign, 1.0);
     }
 
-    /// The label must not be derivable from a string the model wrote
-    /// (found on review): `serves: charter:no-such-line` plus one clean
-    /// send used to reach `Pride` with no charter on the machine, because
-    /// `GoalRef::from_str` constrains only the kind word. A charter
-    /// reference survives into the record only if the loaded charter
-    /// contains the line; absent, unreadable or not consulted, it is
-    /// dropped and the run appraises goal-less on it. `Task` references
-    /// are the board's and pass through.
     #[test]
     fn a_charter_reference_the_loaded_charter_does_not_contain_is_dropped() {
         let sent = draft("o1", "sent", false);
         let fabricated = GoalRef::Charter("no-such-line".into());
-        // No charter consulted at all — the live readout's shape.
         let a = of_session(
             "s1",
             &stats(),
@@ -4622,11 +3057,6 @@ text = "Tell me the truth early."
             },
             Some(crate::agent::Taint::default()),
             "2026-09-04T00:00:00Z".into(),
-        );
-        assert_eq!(
-            a.label,
-            Affect::Neutral,
-            "no Pride from a model-authored id"
         );
         assert!(a.goals.is_empty());
         assert_eq!(a.errors[0].goal, None);
@@ -4672,7 +3102,6 @@ text = "Tell me the truth early."
         );
         assert_eq!(a.goals, vec![real.clone()]);
         assert_eq!(a.errors[0].goal, Some(real));
-        assert_eq!(a.label, Affect::Pride);
 
         // A task reference passes through unchecked: the board owns it.
         let task = GoalRef::Task("t1".into());
@@ -4790,7 +3219,6 @@ text = "Tell me the truth early."
                 err(Some(GoalRef::Charter("gone".into())), -1.0),
                 err(Some(GoalRef::Charter("top".into())), 0.0),
             ],
-            label: Affect::Neutral,
             origin: crate::learning::Origin::Clean,
             taint: crate::agent::Taint::default(),
             created_at: "2026-09-04T00:00:00Z".into(),
@@ -4862,77 +3290,6 @@ text = "Tell me the truth early."
         );
     }
 
-    /// `Pride` is a *delivery* word (found on review): a run that named a
-    /// real charter line still earns nothing from the queue-delta arm — the
-    /// owner emptying the outbox by hand mid-run is a level difference, not
-    /// a delivery — nor from the quarantined appraiser's own
-    /// `strongly_positive`/`self` verdict, which is a self-report. Both
-    /// read `Pride` before the arm became an allow-list on the pointer.
-    #[test]
-    fn pride_needs_a_delivery_not_a_queue_delta_or_an_appraiser_verdict() {
-        let charter = charter_with_sensors();
-        let real = GoalRef::Charter("tell-the-truth-early".into());
-        let mut s = stats();
-        s.homeostat = Some(crate::homeostat::Homeostat {
-            backlog_delta: Some(crate::backlog::BacklogDelta {
-                outbox: Some(-1),
-                ..Default::default()
-            }),
-            ..Default::default()
-        });
-        let a = of_session(
-            "s1",
-            &s,
-            std::slice::from_ref(&real),
-            &[],
-            SessionRecords {
-                charter: Some(&charter),
-                ..Default::default()
-            },
-            Some(crate::agent::Taint::default()),
-            "2026-09-04T00:00:00Z".into(),
-        );
-        assert!(
-            a.errors.is_empty(),
-            "global movement does not establish this run's contribution"
-        );
-        assert_eq!(
-            a.label,
-            Affect::Neutral,
-            "a level difference is not a delivery"
-        );
-        assert!(Valence::of(&a).is_silent());
-
-        let mut clean = of_session(
-            "s1",
-            &stats(),
-            std::slice::from_ref(&real),
-            &[],
-            SessionRecords {
-                charter: Some(&charter),
-                ..Default::default()
-            },
-            Some(crate::agent::Taint::default()),
-            "2026-09-04T00:00:00Z".into(),
-        );
-        // An old record's appraiser positive: on the record, never a word.
-        clean.errors.push(GoalError {
-            goal: clean.goals.first().cloned(),
-            ..legacy_appraiser_error(1.0, "self")
-        });
-        relabel(&mut clean);
-        assert_eq!(
-            clean.errors.len(),
-            1,
-            "the appraiser's positive is on the record"
-        );
-        assert_eq!(
-            clean.label,
-            Affect::Neutral,
-            "a model's own verdict is not a delivery"
-        );
-    }
-
     /// A run that named its own goal keeps it: the closure appraisal reads
     /// a delegated run's errors by its task, and attribution fills a gap
     /// rather than overriding a statement.
@@ -4960,8 +3317,7 @@ text = "Tell me the truth early."
 
     /// Each pointer kind joins its own store, and the queue-delta arm joins
     /// nothing — by id, never by delta (containment 6): a level difference
-    /// credits a run for the owner clearing the outbox by hand, and
-    /// attributing it to a line would make that false credit a `Pride`.
+    /// credits a run for the owner clearing the outbox by hand.
     #[test]
     fn attribution_is_by_the_pointers_store_and_never_by_the_queue_delta() {
         let charter = charter_with_sensors();
@@ -5649,7 +4005,6 @@ text = "Tell me the truth early."
         };
         let full = build(SessionRecords::default());
         assert!(!full.partial);
-        assert!(!Valence::of(&full).partial);
         for records in [
             SessionRecords {
                 outbox_unreadable: true,
@@ -5670,9 +4025,6 @@ text = "Tell me the truth early."
         ] {
             let a = build(records);
             assert!(a.partial, "{records:?}");
-            let v = Valence::of(&a);
-            assert!(v.partial);
-            assert!(v.compact().ends_with('\u{2026}'), "{}", v.compact());
             let json = serde_json::to_string(&a).unwrap();
             assert!(json.contains("\"partial\":true"), "{json}");
             let back: Appraisal = serde_json::from_str(&json).unwrap();
@@ -5838,7 +4190,6 @@ pub fn note_task_closure(appraisal: &mut Appraisal, task: &str, status: &str) {
         controllable: None,
         cite,
     });
-    appraisal.label = affect_of(appraisal);
 }
 
 #[cfg(test)]
@@ -6026,9 +4377,6 @@ mod owner_verdict_tests {
             }
         );
         assert_eq!(a.errors[1].goal, Some(GoalRef::Task("task-undone".into())));
-        let v = Valence::of(&a);
-        assert_eq!((v.positive, v.negative), (0.5, 1.0));
-        assert_eq!(a.label, Affect::Distress);
     }
 
     #[test]
@@ -6191,7 +4539,7 @@ mod owner_verdict_tests {
     /// run's score. On the tree before 1d, dropping the lesson withdrew the
     /// run's `-1.0` and editing an untrusted one added it.
     #[test]
-    fn curating_a_reflection_or_a_rule_or_a_candidate_never_moves_a_runs_valence() {
+    fn curating_a_reflection_or_a_rule_or_a_candidate_never_moves_goal_errors() {
         let lesson = |id: &str, origin: &str| -> crate::learning::Reflexion {
             serde_json::from_value(serde_json::json!({
                 "id": id, "domain": "behavior", "session_id": S, "trigger": "followup",
@@ -6217,8 +4565,6 @@ mod owner_verdict_tests {
         let before = read(&as_mined);
         let after = read(&curated);
         assert!(!before.errors.is_empty(), "the fixture must sign something");
-        assert_eq!(Valence::of(&before), Valence::of(&after));
-        assert_eq!(before.label, after.label);
         assert_eq!(before.errors, after.errors);
 
         // Rule verdicts have no way in at all: nothing in

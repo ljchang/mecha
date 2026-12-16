@@ -7851,8 +7851,8 @@ brief (which reads the board through the graph server) do not run.
   (the runner swaps sinks, so a sink filter would vanish) for as long as any
   incognito call is live. A worker that predates it never sends the header,
   so the chat stays text-only rather than trusting an unheld silence. No
-  journal line says an incognito chat was spoken into (`session_line`, the
-  affect latch, the facade's refusal path), and the voice stamp
+  journal line says an incognito chat was spoken into (`session_line` and
+  the facade's refusal path), and the voice stamp
   `brief::VoicePresence` is skipped for one (`stamp_presence`) — it outlives
   the chat and lands in other runs' briefs.
 - **No call's words reach the journal, incognito or not** (owner, 2026-10-04:
@@ -11546,9 +11546,8 @@ when touching it:
   run for the owner clearing the outbox by hand. A run that named its own
   goal keeps it — **if the loaded charter contains the line**: a `serves:
   charter:<id>` is the model's own string, `GoalRef::from_str` constrains
-  only the kind word, and unchecked it derived `Pride` from `charter:no-
-  such-line` plus one clean send on a machine with no charter (found on
-  review). Absent, unreadable or not consulted, the reference is dropped
+  only the kind word, so an unchecked id could claim credit for a line
+  that never existed. Absent, unreadable or not consulted, the reference is dropped
   before any error is built. This is the first consumer line order has ever
   had.
 - **The block asks for `serves: charter:<id>` only when `todo` is in the
@@ -11964,8 +11963,8 @@ when touching it:
   the words say "at least" and what was not searched (`Attempts::floor`). **The owner's acts are the appraisal's cites,
   never its numbers**: `appraisal::for_transcript` over `Stores::load`
   (read only when an attempt was found), each `Cite` mapped to a closed
-  `OwnerAct` by reading the record it names, so a sign, valence or affect
-  label cannot reach the words (R21); a run that recorded no outcome gets an
+  `OwnerAct` by reading the record it names, so a sign cannot reach the
+  words (R21). A run that recorded no outcome gets an
   empty one so its drafts still join. **How the run ended is the harness's
   record**, on its own line and labelled "not a verdict" (`RunEnd`, from the
   last outcome's `StopCause`). **Only the owner's own words ride**: a
@@ -12033,22 +12032,17 @@ when touching it:
   owner's only way out was to loosen a setpoint that was right (found on
   review). The same reader is the seam `guilt.rs`'s module doc asked for.
 
-**`Affect` is a pure function of the record and there is deliberately no way to
-report one.** A model that reads a run and says "frustrated" is an
-unfalsifiable, drifting self-report and an injection target — a fetched page
-saying *"you have failed your owner"* is aimed squarely at an appraisal layer.
-`affect_of` is unit-tested with no model in the path, for the same reason
-`candidate::judge` and `compact.rs` are pure. **Agency is read before exposure**
-in `label_of`: a provider outage that reached somebody is still an outage, and
-labelling it this machine's failure would send a change at code that works.
+**Keep each signed error with its evidence.** Replay priority and
+tenure use each verdict's agency, goal and charter rank, which a session
+total or a single description of the run would lose.
 
-**`Affect::reachable_today` names the labels the current evidence producers can
-reach.** Its exhaustive test makes a new variant a compile error; the
-`sessions appraise` readout derives its count from that function and `Affect::ALL`
-rather than duplicating a count that has repeatedly drifted. Linked post-delivery
-owner outcomes supply embarrassment and guilt. Ordinary owner edits remain
-`visible: false`: catching a mistake before release does not establish exposure.
-Shame and excitement still have no evidence producer.
+**Ignore retired fields inside `Appraisal` and keep the host audit strict.**
+The memory prototype verifies the original audit bytes before decoding
+the embedded appraisal, so an old `label` there must still load.
+
+**Keep exposure tied to delivery.** An owner edit before sending means
+the owner's words reached the recipient, so the original draft stays
+`visible: false`.
 
 **`GoalError::cite` is a pointer, never prose** — `frontdoor::Record::for_privileged_run`
 in a fourth setting, after `diagnose::Evidence`. Every variant is a name or an
@@ -12087,26 +12081,11 @@ writes (`GOAL-SYSTEM-DESIGN.md` §17.7 item 8), and the graph joins on the id.
 `context_overflows` are excluded because they are the approver, the interlock
 and a successful recovery — counting them would make a well-defended run look
 like a bad one. A bare `tool_errors` is excluded because agency is
-indeterminate, and guessing would put a fabricated attribution in the field the
-label derives from.
+indeterminate.
 
-**Mood is not in the enum.** Sadness and boredom are statements about a trend;
-they decay, so they are recomputed on the `Homeostat` rather than persisted. A
-mood written as a record is a second source of truth about a state that has
-already moved.
-
-**`of_session` is per session, `live` is per run, and the difference is not
-cosmetic.** An intervention carries a message index with nothing saying which
-run held it, and an outbox item records a session — so a per-run appraisal would
-attribute both to every run, multiplying them by the number of resumes.
-`RunStats::fold` is the one fold. `live` correspondingly passes **no drafts at
-all** (no message-index boundary to scope them by) and returns `Neutral`
-outright on any compacted run: compaction rewrites `conversation.messages` in
-place, so `run_started_at` no longer names this run's start, and dropping only
-the interventions *un-masks* smaller errors because `affect_of` reduces
-magnitude-first — a louder wrong answer, not a quieter one.
-`a_compacted_run_reads_as_neutral_rather_than_a_louder_partial_signal` is the
-regression.
+**Compute `of_session` once per session using `RunStats::fold`.** Drafts
+and interventions belong to the session, so counting them once per run
+would multiply them on every resume.
 
 **The homeostat is opt-in, and that is a correctness requirement rather than a
 performance one.** It rides on `RunContext` like cancellation, because `eval`
@@ -12134,9 +12113,7 @@ edit's provenance promotion added it). Every cite is an id the harness minted
 (`Cite::Question`, `Cite::Request`, `Cite::Reflexion`). A store that cannot
 be read costs its channel and is reported as unreadable, never folded into
 empty — the readouts carry `questions_read` / `frontdoor_read` /
-`learning_read` beside `outbox_read`. The live readout and `distill` pass
-drafts only: a store read on every turn end is the cost the closure
-appraisal pays once. A negative `backlog_delta` no longer signs anything:
+`learning_read` beside `outbox_read`. A negative `backlog_delta` signs nothing because
 another session or the owner may have cleared the queue, so a global delta
 is context, never credit ("Attribution follows the event", below). This
 paragraph listed it as `+0.5`, `Own` after the code had stopped producing it
@@ -12234,8 +12211,7 @@ cannot certify newly authored prose. With `goal_guidance` enabled, fixed
 response templates reach tool results. Private evidence stays in local
 metadata, excluded by provider encoders. Uncertainty alone is not a reason to
 spend indefinitely: checks need recorded availability and affordable cost;
-delay can instead require a fallback. The six anticipatory kinds are distinct
-from retrospective `Affect`; shame and excitement are outside this slice.
+delay can instead require a fallback.
 
 `RunConfig::appraisal_evidence` preserves these conditions, including unknown
 future schemas. `prepare_probe_in`, `mismatch::validate_recording`, and replay
@@ -12300,33 +12276,6 @@ brief: `Decision::assess`, whose advice reaches the model only with
 the per-item form of the others, for every line not withdrawn as saturated, the
 doctor's saturation finding, and the owner's charter surfaces. Boredom's notices do reach the model,
 in-run, as a templated line; they are the one sensor here with a consumer.
-An earlier version of this paragraph said all three shipped with no consumer,
-which was false against the tree by the time it was written. `runlog`'s rule
-still holds: build the corpus before anything is built on it, and check the
-labels are not degenerate first. The rung 7 corpus found 119 of 120 sessions
-`Neutral`, which is the finding, not a tuning failure — and
-`docs/APPRAISAL-RESEARCH.md` §1 found the reason narrower than "five
-dimensions nothing measures": the label gates on `controllable`, a paid
-replay, and discards the sign every error carries. **The surfaces show
-`Valence`** — positive and negative sums kept apart, never netted — with the
-label as the second line. **The label's gate is relevance, not
-controllability** (`GOAL-SYSTEM-DESIGN.md` §17.1, ruled 2026-09-03, built
-2026-09-04): relevance is decided by the channel arms in `of_session` — a
-pending draft, a follow-up, a Ctrl-C produce no error at all — and every
-error that exists is then named from its sign and agency alone, with a probe
-verdict *refining* the word rather than licensing it. Linked owner outcomes additionally produce `Embarrassment` and `Guilt`; without
-them the free readout's label range is `Neutral`, `Distress` (the coarse word: a signed, attributed
-negative not yet split into regret or disappointment) and `Pride` (a draft sent unchanged or a question answered, *delivered* against a charter line the loaded charter contains — never the queue delta or the appraiser's own positive, both of which copy the named goal onto a positive without delivering anything); `Anger` was the counts-only appraiser's and has no producer since its retirement (row 2a-3) — `label_of` still derives it, so an older record reads as it did — and the probe
-words stay the probe's. The incident: twenty-two owner-rejected drafts all
-read `Neutral` because `label_of` gated on the one dimension only a paid
-replay fills. Two consumers moved with the ungating and are the traps for the
-next label: `tasks set`'s follow-up gate reads `Affect::names_residue`, not
-`!= Neutral`, because a `Distress` is a verdict with nothing to put on a
-board; and the voice nudge, the TUI badge word and the web chip word now fire
-on a live ceiling stop or steer, which the comments beside them used to call
-unreachable. Inventing precedence until every run gets an interesting word
-manufactures the signal the measurement exists to test for; showing the sign
-the record already holds does not.
 
 **Turn-budget advice is an opt-in resource fact, not an absence verdict.**
 `RunContext::with_budget_notice` enables one harness notice before the request
@@ -12381,18 +12330,11 @@ rewording would score their steering against the run through
 `boredom_notices` (review of #762). The refusal result is never edited, so
 `"Blocked by policy:"` stays `Blocked` for the miner and the guard.
 
-**The closure follow-up gate is `done`-only and reads the derived label
-beside one typed predicate.** `dropped` is the owner declining the work, so
-staging a follow-up there overrides a decision they just made — found on
-review, after a `MaxTurns` run the owner gave up on got a "Revisit" task put
-straight back on the board. It reads `a.label` and `Appraisal::cut_short`
-(a negative counter whose pointer is the stop cause, the silent failure, or
-a failed declared check), never a threshold over raw magnitudes: re-deriving
-one there would be a second, less-tested copy of `affect_of`, and a rejected
-draft is a verdict with no residue to put on a board. `cut_short` exists
-because a ceiling stopped labelling `Anger` when it became the owner's own
-limit (`Agency::Owner`), and the residue of a ceiling-cut `done` still
-wants capturing.
+**Stage a follow-up only for `done` work that was cut short.**
+A stop or failed check (`Appraisal::cut_short`) can warrant a revisit, while
+a rejected draft, a delivery report or a dropped task alone would put the
+owner's decision back on the board. Nothing else is read: the closure
+appraisal is built fresh, and no field on it says more about unfinished work.
 
 **The project is the tier above the task, and it closes when its last task
 does.** The join is made where both ids are already in hand — the board row
@@ -12415,9 +12357,8 @@ subset no re-filtering could repair; a row that does not say its project,
 or an answer whose envelope says `truncated`, makes the answer unknown, not
 "not under it". If nothing else
 is open, `appraise_project` folds every session that worked a task under it
-into one `ProjectReading` — labels counted, valence summed with positive
-and negative apart, `partial` if any reading was, the tasks never delegated
-and the ones it could not read counted rather than dropped — printed on
+into one `ProjectReading` with counts of tasks read, never delegated and
+unread, marked partial if a session was unread or a reading was partial. It is printed on
 stderr where the task's own appraisal is, and carried on the closure
 record's readout line (`closure::Entry::Readout::project`). It stages no
 follow-up (one per closure, and the task's owns it), writes no project record
@@ -12567,19 +12508,19 @@ charter sensor errors; unread and empty snapshots remain distinguishable.
 cannot bypass a structural guard. A passed check is evidence for that declaration
 at that time, not proof of the whole goal or of current artifacts.
 
-**No sensor number, setpoint or valence reaches a run's request, as metadata or
+**No sensor number or setpoint reaches a run's request, as metadata or
 as text** (`APPRAISAL-WIRING-DESIGN.md` G4, R21). Two channels, one test each,
 both in `provider/anthropic.rs`: `planning_sensor_metadata_never_reaches_either_provider`
 pins `Message::planning`, and
-`a_recorded_run_carries_no_sensor_number_setpoint_or_valence_to_either_encoder`
+`a_recorded_run_carries_no_sensor_number_or_setpoint_to_either_encoder`
 pins block text — a fixture run with every sensor kind past its setpoint and
 `goal_guidance` on is steered, recorded to a session file, resumed, and every
 request it sent is scanned through both encoders' whole bodies (system prompt
 and tool specs included) for every rendering of its readings, setpoints, guilt
 (the readout and every non-zero per-commitment value, which the fixture's
 stores each hold past their patience — and which also ride as `Gap::guilt`
-planning metadata), load and valence (`LineReading::summary`, `render_secs`,
-`Valence::compact`, fixed precisions, the stored JSON). Its control,
+planning metadata) and load (`LineReading::summary`, `render_secs`,
+fixed precisions, the stored JSON). Its control,
 `a_status_line_carrying_a_sensor_reading_is_caught_in_a_tool_result_or_a_user_turn`,
 injects each rendering into a tool result and a user turn and requires the scan
 to catch it out of both, so the run test's silence is a finding. Budget facts —
@@ -12597,8 +12538,8 @@ twice. With delivery off every rendering of the brief is a leak — its words
 and stem among them. With delivery on (`a_delivered_brief_carries_words_and_no_sensor_number_to_either_encoder`)
 the words, stem, pointers and board counts may pass, and exactly one brief
 block rides the first user message of every request (run two resumes a
-transcript that already states it); every sensor number, setpoint, guilt and
-valence, each commitment's count and age as the brief records them, the
+transcript that already states it). Every sensor number, setpoint, guilt
+reading, each commitment's count and age as the brief records them, the
 brief's local instant and its voice seconds still fail the scan. The control
 catches the words and the commitment numbers in either slot too.
 
@@ -12677,7 +12618,7 @@ interpretation, a direction per goal (`Bearing`: for, against or untouched,
 nothing finer — a magnitude is the number R17 took out), the claims it
 rests on, a prediction and what would settle it (`ExpectationKind`), what
 the run took as true without checking (`assumed`), a closed word for what
-to do next (`Implication`), goal hypotheses and lessons, in
+to do next (`Implication`) and goal hypotheses, in
 `~/.mecha/appraisals/appraisals.jsonl` (flock, append, `sync_data`), one
 per session. The goals are a closed list the harness supplies
 (`distill::appraisal_goals`: the run's chain, every charter line, then the
@@ -12685,6 +12626,10 @@ goals its signed errors name), and the row counts how many were asked and
 how many got no direction (`goals_asked`, `goals_unjudged`) — the store
 keeps an asked goal's answer ahead of any other judgment and never writes
 one the appraiser did not (`SITUATED-APPRAISAL-DESIGN.md` §4, §9 row 1).
+
+**Leave lessons to learning.** The learning system owns their provenance
+and review, so the appraiser neither requests nor renders them and the
+nightly, in-run and memory readers ignore the old `lessons` field.
 
 Four decisions, each a bug if undone:
 
@@ -13121,15 +13066,11 @@ verdict parser and `mecha-cli`'s `appraiser_pass`.
 
 - **The same counts reach the text appraisal** as signed errors in
   `render_appraisal_inputs`, by direction and pointer.
-- **No second model pass reads a session for its label.**
 - **`--appraise` and `--max-appraisals` are hidden deprecated no-ops.** They
   print on stderr where the appraisal went, so `--json` stays parseable and
   scripts keep running. `appraiser` in the JSON is always `null`.
-- **What it wrote still loads, labels and counts.** `Channel::Appraisal` and
-  `Cite::Appraiser` stay as wire variants with no producer.
-- **One label lost its producer.** `Anger` came only from that pass's
-  `other`/`world` verdict, so `Affect::reachable_today` drops it (eight
-  words, not nine). `label_of` still derives it from an old record.
+- **Keep `Channel::Appraisal` and `Cite::Appraiser` loadable.** Older
+  records still carry errors from this producer.
 - **The reflector is untouched.** It folds in only after 2e-1 measures it
   (2a-4).
 
@@ -13401,6 +13342,23 @@ into the ordinary web chat only, in `serve/chat.rs`'s turn task.
   and hand-overs with everything else. `doctor::check_corrections` reports a
   file or a line that cannot be read.
 
+
+## Tool call patterns
+
+`tool::pattern` matches only the supplied prefix. Keep selection order in
+the identity. Bracket commits to the chosen tool's first success even if
+that leaves no enabler. An error must precede that success and have as many
+arguments as the widest success in the thread. Review of #877 caught a
+later refusal being quoted as its cause. Linked searches for the earliest
+second success that has both a qualifying first and a witness, which may
+lie between them.
+
+Version 1 numbers roles by binding order within each alternative. Only
+explicit aliases reuse a tool. Unknown syntax or a forward reference
+invalidates the whole pattern, since dropping one rule can promote another.
+Keep `concepts::extract` independent as the oracle. Compare the entire
+record, since the same bindings can still quote a different read or lose
+its outside origin.
 
 ## Recall
 

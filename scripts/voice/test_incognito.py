@@ -4,7 +4,6 @@ the worker's own lines that keep their measurements and lose the words. Run
 in the worker's venv:
 `~/models/voice-worker-venv/bin/python scripts/voice/test_incognito.py`."""
 
-import asyncio
 import contextlib
 import importlib
 import inspect
@@ -17,10 +16,7 @@ sys.path.insert(0, __file__.rsplit("/", 1)[0])
 
 from loguru import logger  # noqa: E402
 
-from echo_filter import BotSpeech  # noqa: E402
 from worker import (  # noqa: E402
-    LocalTTS,
-    OpenAITTSService,
     Unlogged,
     is_incognito,
     named_chat_session,
@@ -136,36 +132,7 @@ class TheWorkersOwnLines(unittest.TestCase):
 
 
 class TheChatsName(unittest.TestCase):
-    INCOGNITO_AFFECT_KEY = f"chat:{INCOGNITO_KEY}"
-
-    @staticmethod
-    def latch_lines(affect_key: str) -> list[str]:
-        """The affect latch, driven on the real class once, as the pipeline
-        does per answer, against a facade that is not there."""
-        tts = LocalTTS(
-            api_key="unused",
-            base_url="http://127.0.0.1:9/v1",
-            settings=OpenAITTSService.Settings(voice="x", model="tts"),
-            echo_window=BotSpeech(),
-        )
-        tts.set_affect_key(affect_key)
-        with Captured() as cap:
-            asyncio.run(tts.on_turn_context_created("ctx-1"))
-        return [line for line in cap.lines if "voice affect latch" in line]
-
-    def test_the_affect_latch_says_nothing_of_an_incognito_chat(self):
-        # `LocalTTS` lives in the worker, so its records are not `pipecat`'s
-        # and the silence does not reach them. Redacting the key would still
-        # say an incognito chat was spoken into, so the line is not written.
-        lines = self.latch_lines(self.INCOGNITO_AFFECT_KEY)
-        self.assertEqual(lines, [])
-
-    def test_the_affect_latch_still_logs_every_other_call(self):
-        # The non-vacuous half: the latch line is how a hook that stopped
-        # firing is caught, so an ordinary call must still write it.
-        lines = self.latch_lines("chat:main")
-        self.assertEqual(len(lines), 1)
-        self.assertIn("key=chat:main", lines[0])
+    INCOGNITO_SESSION_KEY = f"chat:{INCOGNITO_KEY}"
 
     def test_a_call_into_an_incognito_chat_starts_as_one_that_named_none(self):
         line = session_line("webrtc-1a2b", INCOGNITO_KEY)
@@ -174,7 +141,7 @@ class TheChatsName(unittest.TestCase):
         self.assertIn("'main'", session_line("webrtc-1a2b", "main"))
 
     def test_only_an_incognito_chat_key_is_recognised(self):
-        self.assertTrue(names_incognito(self.INCOGNITO_AFFECT_KEY))
+        self.assertTrue(names_incognito(self.INCOGNITO_SESSION_KEY))
         self.assertFalse(names_incognito("chat:main"))
         self.assertFalse(names_incognito("voice:webrtc-1a2b"))
         self.assertFalse(names_incognito(None))

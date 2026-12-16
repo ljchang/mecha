@@ -1772,7 +1772,10 @@ mod tests {
 
         let out = with_closure_record(
             base(),
-            Ok(Some((close.clone(), Some(readout(Some("Pride · +0.5")))))),
+            Ok(Some((
+                close.clone(),
+                Some(readout(Some("1 positive, 0 negative"))),
+            ))),
         );
         assert_eq!(out.status, "done", "the board's word stays the status");
         assert!(
@@ -1780,7 +1783,7 @@ mod tests {
             "{}",
             out.line
         );
-        assert!(out.line.contains("Pride · +0.5"), "{}", out.line);
+        assert!(out.line.contains("1 positive, 0 negative"), "{}", out.line);
 
         let out = with_closure_record(base(), Ok(Some((close.clone(), Some(readout(None))))));
         assert!(out.line.contains("nothing to appraise"), "{}", out.line);

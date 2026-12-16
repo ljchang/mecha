@@ -611,13 +611,10 @@ runs, with `—` for a missing rate (`null` in JSON). A run without a matching
 outcome has its own row. These observations cannot establish cause. The
 command reads local files, prints no conversation content and takes no action.
 
-`appraise` is the third question: not what runs cost, nor how they went, but how
-they went **against what they were for** — the signed error per channel and the
-label derived from it. Nothing is stored; each appraisal is derived on the spot
-from transcripts, outcomes, drafts, questions, front-door records, clean
-correction reflections, and the charter. Read the separate positive/negative
-valence alongside the label counts, goal-confirmation coverage, and source
-readability flags. The one paid pass, `--probe`, is off by default; in
+`appraise` shows how runs went **against what they were for**. It derives
+signed errors from transcripts and recorded outcomes. Read the counts by
+channel and owner act alongside goal coverage and source readability.
+The paid pass, `--probe`, is off by default. In
 `--json` its `probe` object is `null` when it did not run, which is a
 different fact from finding nothing. `appraiser` is always `null`: that
 pass is retired, not merely skipped.
@@ -637,7 +634,7 @@ mecha sessions calls --days 30
 mecha sessions calls --json | jq '.runs.by_stop'
 mecha sessions appraise --days 30
 mecha sessions appraise --days 7 --probe --max-probes 10
-mecha sessions appraise --json | jq '.labels'
+mecha sessions appraise --json | jq '.channels'
 cat "$(mecha sessions path 20260805T091500)"
 mecha sessions programs --replay
 ```
@@ -1135,13 +1132,10 @@ due date every time somebody changed a status.
 
 **Closing a task appraises the run that served it.** The transition *into*
 `done` or `dropped` — and only that transition, once — builds an appraisal off
-the session the task was delegated to and prints the verdict. A `done` closure
-whose label names residue — or whose run was cut short — may stage a follow-up
-task for it; a `distress` closure does not, because a rejected draft or a steer
-is a verdict you already delivered with nothing in it to put on the board; a
-`dropped` one never does, because dropping is you declining the work rather than
-accepting mediocre work, and proposing a follow-up there would override the
-decision you just made. All of it is best-effort: the status change lands
+the linked session and prints positive and negative event counts. A `done`
+closure may stage a follow-up for work cut short. A rejected draft or a steer
+alone triggers none. A `dropped` closure never stages a follow-up.
+The status change lands whether or not the appraisal does. See
 whether or not the appraisal does. See
 [Appraisal reference](/docs/features/appraisal/reference#closing-a-task-appraises-it).
 

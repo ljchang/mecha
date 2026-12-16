@@ -98,15 +98,11 @@ pub enum Args {
     /// Compare recorded tool calls and plan checks with how runs ended.
     Calls(CorpusArgs),
 
-    /// How past runs went against what they were *for* — the signed record,
-    /// and the label derived from it.
-    ///
-    /// Observation only: nothing consumes these, and the number worth reading
-    /// is how many come back with no label at all.
+    /// How past runs went against their goals, by channel and owner act.
     ///
     /// Given a session id (or unique prefix), prints that session's text
     /// appraisal instead — the interpretation, its grounded claims, the
-    /// prediction and lessons, with its taint label — clean or not: the
+    /// prediction, with its taint label — clean or not: the
     /// owner's readout reads every appraisal (R19). `--text` prints every
     /// text appraisal on record the same way, newest first.
     Appraise {
@@ -148,8 +144,7 @@ pub enum Args {
         /// **This is the paid pass.** Without it `appraise` reads records
         /// already on disk and costs nothing; with it every intervention
         /// drives one replay of the recorded run *without* the steering text,
-        /// which is a model run apiece. That is what fills `controllable` —
-        /// the field 100% of the corpus's labels were stuck on.
+        /// which is a model run apiece. That is what fills `controllable`.
         ///
         /// Unlike the free readout (and unlike `--appraise`, whose
         /// quarantined call has no tools by construction), a replay builds a
@@ -1571,7 +1566,7 @@ fn render_verdict(v: &mecha_core::expectation::Verdict) -> String {
 ///
 /// **Every line of prose is fenced**, at a fixed indent behind a bar. A
 /// newline survives the strip here on purpose (the split comes first, so a
-/// paragraph stays a paragraph), and a lesson's second line at column 0
+/// paragraph stays a paragraph), and a hypothesis's second line at column 0
 /// could print a whole second record — header, a `clean` label and all —
 /// under a tainted one (found on review of #314). Behind the fence no line
 /// of model text can stand where a header or a label stands. The one-line
@@ -1705,9 +1700,6 @@ fn render_text_appraisal(r: &mecha_core::appraisal_store::TextAppraisal, in_run:
     for h in &r.goal_hypotheses {
         let _ = writeln!(out, "goal hypothesis:\n{}", para(h));
     }
-    for l in &r.lessons {
-        let _ = writeln!(out, "lesson:\n{}", para(l));
-    }
     let g = &r.grounding;
     let reasons: Vec<String> = g
         .dropped_by
@@ -1738,10 +1730,7 @@ fn render_text_appraisal(r: &mecha_core::appraisal_store::TextAppraisal, in_run:
             String::new()
         },
         if r.notes_unread > 0 {
-            format!(
-                " · {} hypothesis or lesson entry(ies) were no sentence and were passed over",
-                r.notes_unread
-            )
+            format!(" · {} malformed note(s) skipped", r.notes_unread)
         } else {
             String::new()
         },
@@ -1936,11 +1925,6 @@ fn probe_json(tally: crate::appraisal_probe::Tally, budget: usize) -> serde_json
 }
 
 /// `mecha sessions appraise` — the readout rung 7 exists to produce.
-///
-/// **Observation only.** Nothing consumes an appraisal, and the number worth
-/// reading is the neutral share: §14's own test is that if the labels come back
-/// degenerate the channel is dead, and that is learned cheaply here rather than
-/// after something is built on it.
 ///
 /// Derived on the spot from the transcripts, the outbox and each run's own
 /// record — see `appraisal::of_session` on why there is no store yet.
@@ -2286,15 +2270,13 @@ async fn appraise(
             if tally.over_budget > 0 {
                 eprintln!(
                     "budget stopped at {max_probes}; {} replayable intervention(s) went \
-                     unprobed, so the labels below describe the newest sessions, not the \
-                     whole store",
+                     unprobed (newest sessions probed first)",
                     tally.over_budget
                 );
             }
         }
     }
 
-    let mut labels: std::collections::BTreeMap<String, usize> = Default::default();
     let mut channels: std::collections::BTreeMap<String, usize> = Default::default();
     let mut positive = 0usize;
     // Whether any session names what it serves is the corpus's own open
@@ -2333,11 +2315,6 @@ async fn appraise(
         }
         (asked.len(), answered.len())
     };
-    // The dimensional readout, summed: how many sessions the record has
-    // anything signed to say about, and how much either way. This is the
-    // number `docs/APPRAISAL-RESEARCH.md` §1 found the label hiding.
-    let mut signed = 0usize;
-    let mut valence = appraisal::Valence::default();
     // The owner's acts on runs, by what the owner did (R16, R16b–e) — the
     // new owner-verdict channels ride the `commitment` channel, so they are
     // counted apart here or a reopen and an answered question would read as
@@ -2364,7 +2341,6 @@ async fn appraise(
         }
     }
     for a in &appraisals {
-        *labels.entry(enum_key(a.label)).or_default() += 1;
         if !a.goals.is_empty() {
             named_a_goal += 1;
         }
@@ -2377,15 +2353,6 @@ async fn appraise(
             .any(|g| matches!(g, mecha_core::goal::GoalRef::Charter(_)))
         {
             cite_a_charter_line += 1;
-        }
-        let v = appraisal::Valence::of(a);
-        // Partial whether or not anything was signed: a silent reading
-        // over a short store is the one that most needs the mark — and a
-        // silent reading adds zero to every sum, so the merge is
-        // unconditional and only the count is gated.
-        valence.merge(&v);
-        if !v.is_silent() {
-            signed += 1;
         }
         for e in &a.errors {
             *channels.entry(enum_key(e.channel)).or_default() += 1;
@@ -2428,6 +2395,7 @@ async fn appraise(
         },
     );
 
+    let partial = appraisals.iter().any(|a| a.partial);
     if json {
         println!(
             "{}",
@@ -2450,18 +2418,7 @@ async fn appraise(
                 // `null` when the charter did not load: unknown, not
                 // `false` — a dash is never zero.
                 "charter_has_sensors": charter.as_ref().map(|c| c.has_sensors()),
-                "labels": labels,
-                "valence": {
-                    "signed_sessions": signed,
-                    "positive": valence.positive,
-                    "negative": valence.negative,
-                    "positives": valence.positives,
-                    "negatives": valence.negatives,
-                    "visible": valence.visible,
-                    // Any session's reading was computed over a short
-                    // store — the four `*_read` flags below say which.
-                    "partial": valence.partial,
-                },
+                "partial": partial,
                 "channels": channels,
                 "positive_errors": positive,
                 "outbox_read": !outbox_unreadable,
@@ -2636,43 +2593,9 @@ async fn appraise(
         return Ok(());
     }
 
-    println!(
-        "  valence          {signed} of {} signed{}",
-        appraisals.len(),
-        if valence.is_silent() {
-            String::new()
-        } else {
-            format!(" · {} across them", valence.compact())
-        }
-    );
-    println!("  label");
-    for (label, n) in &labels {
-        let pct = *n as f64 / appraisals.len() as f64 * 100.0;
-        println!("    {label:<16} {n:>5}  ({pct:.0}%)");
+    if partial {
+        println!("  Partial appraisal coverage. Some evidence was unavailable.");
     }
-    // The one that decides whether this rung goes further. Said out loud
-    // rather than left to be read off the table, because it is the finding.
-    // The count is derived, not typed: this line has shipped stale as a
-    // literal twice ("six" survived both the probe landing and
-    // Embarrassment losing its producer), and a number nothing fails on is
-    // a number that drifts.
-    let neutral = labels.get("neutral").copied().unwrap_or(0);
-    let unreachable = appraisal::Affect::ALL
-        .iter()
-        .filter(|a| !a.reachable_today())
-        .count();
-    println!(
-        "\n  {:.0}% carry no label — {unreachable} of the {} `Affect` variants have no current evidence producer",
-        neutral as f64 / appraisals.len() as f64 * 100.0,
-        appraisal::Affect::ALL.len(),
-    );
-    // The other number the corpus turns on: frustration and every
-    // goal-attributed label are unreachable for a session that names no
-    // goal, and `serves:` coverage has never been measurable from the
-    // instrument itself since #91's counter was lost in its merge. The
-    // charter half says whether attribution could have happened at all —
-    // a zero beside a charter with no sensored line is not a finding about
-    // the sessions.
     println!(
         "  {named_a_goal} of {} named a goal (`serves:`); {attributed_by_sensor} attributed \
          to a charter line by a sensor; {cite_a_charter_line} cite a charter line either way{}",
@@ -2703,10 +2626,7 @@ async fn appraise(
     for (channel, n) in &channels {
         println!("    {channel:<16} {n:>5}");
     }
-    println!(
-        "    {:<16} {:>5}  — the only channel that can say a run went well",
-        "of which +ve", positive
-    );
+    println!("    {:<16} {positive:>5}", "of which positive");
 
     // The owner's verdicts, by act. The run-scoring ones first: each is an
     // error above, on the `commitment` channel.
@@ -2757,11 +2677,11 @@ async fn appraise(
             tally.driven
         );
         println!(
-            "    {:<16} {:>5}  — the steer was load-bearing: regret",
+            "    {:<16} {:>5}  — the steer changed the result",
             "mattered", tally.mattered
         );
         println!(
-            "    {:<16} {:>5}  — the run got there anyway: disappointment",
+            "    {:<16} {:>5}  — the run got there anyway",
             "redundant", tally.redundant
         );
         // Kept apart on purpose. An inconclusive probe cost a model run and
@@ -3392,10 +3312,10 @@ mod probe_readout_tests {
 
     /// The owner's prose readout of a tainted appraisal whose model-written
     /// fields try to print a second, clean-labelled record under it: a
-    /// newline in a lesson or the interpretation, a forged header and label,
+    /// newline in a hypothesis or the interpretation, a forged header and label,
     /// an escape and a bare `\r`. Exactly one header and one label survive,
     /// and the label is the record's own. Fails on the first cut, where a
-    /// lesson's second line landed at column 0 (review of #314).
+    /// hypothesis's second line landed at column 0 (review of #314).
     /// A backfilled row says so on the row, with its session's own end, so
     /// its missing prediction is never read as the appraiser declining one
     /// (review of #388).
@@ -3420,7 +3340,7 @@ mod probe_readout_tests {
     }
 
     /// What the parser passed over is said on the record's own readout:
-    /// support that named no claim, and a hypothesis or lesson that was no
+    /// support that named no claim, and a hypothesis that was no
     /// sentence. A record with neither says neither.
     #[test]
     fn what_the_parser_passed_over_is_said_on_the_grounding_line() {
@@ -3437,16 +3357,13 @@ mod probe_readout_tests {
             out.contains("3 support entry(ies) named no claim and were dropped"),
             "{out}"
         );
-        assert!(
-            out.contains("2 hypothesis or lesson entry(ies) were no sentence and were passed over"),
-            "{out}"
-        );
+        assert!(out.contains("2 malformed note(s) skipped"), "{out}");
         let mut whole = r.clone();
         whole.support_unread = 0;
         whole.notes_unread = 0;
         let out = super::render_text_appraisal(&whole, false);
         assert!(
-            !out.contains("passed over") && !out.contains("named no claim"),
+            !out.contains("malformed note") && !out.contains("named no claim"),
             "{out}"
         );
     }
@@ -3488,7 +3405,6 @@ mod probe_readout_tests {
             "interpretation:",
             "prediction:",
             "goal hypothesis:",
-            "lesson:",
             "claim 1:",
             "grounding:",
         ];

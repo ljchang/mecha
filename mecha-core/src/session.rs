@@ -4861,6 +4861,25 @@ mod tests {
         assert!(wire.contains(r#""features_on":["frontdoor"]"#), "{wire}");
     }
 
+    #[test]
+    fn legacy_outcome_loads() {
+        let session = Session::create(&tmpdir(), meta_with_id("20260101T000000-legacy")).unwrap();
+        let mut row = serde_json::to_value(Record::Outcome(RunStats {
+            duration_secs: Some(1.5),
+            ..Default::default()
+        }))
+        .unwrap();
+        row["label"] = serde_json::json!("neutral");
+        row["valence"] = serde_json::json!({"positive": 1.0});
+        row["lessons"] = serde_json::json!(["retired"]);
+        let mut text = std::fs::read_to_string(&session.path).unwrap();
+        text.push_str(&row.to_string());
+        std::fs::write(&session.path, text).unwrap();
+        let t = Session::read(&session.path).unwrap();
+        assert_eq!(t.outcomes.len(), 1);
+        assert_eq!(t.outcomes[0].duration_secs, Some(1.5));
+    }
+
     /// `Transcript::outcomes` / `outcome_positions`: every run's outcome, in
     /// order, each with the message count when it was written — the
     /// per-run placement the appraisal's stop reading needs, since the
