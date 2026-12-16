@@ -436,3 +436,45 @@ fn mutation_during_sync_is_caught_by_the_post_sync_read() {
     fs::write(&f.session.path, original).unwrap();
     refused(&mut w);
 }
+
+#[test]
+fn call_record_preserves_strict_native_lines_and_legacy_bytes() {
+    let f = Fixture::new();
+    let mut writer = f.bind();
+    let legacy = Session {
+        meta: f.session.meta.clone(),
+        path: f.dir.join("legacy.jsonl"),
+    };
+    fs::copy(&f.session.path, &legacy.path).unwrap();
+    let mut convo = Conversation::user("test");
+    let input = serde_json::json!({"value":"data"});
+    let calls = convo
+        .calls
+        .issue([("id", "read", &input)], false, &[], |_| {
+            crate::tool::effect::EffectClass::Read
+        });
+    calls[0]
+        .as_mut()
+        .unwrap()
+        .executed(0, &crate::tool::ToolOutput::ok("output"));
+    writer.record_run(&[], &convo).unwrap();
+    legacy.record_run(&[], &convo).unwrap();
+    let proof = writer.sync_verified().unwrap();
+    assert_eq!(proof.bytes(), fs::read(legacy.path).unwrap());
+    let bytes = std::str::from_utf8(proof.bytes()).unwrap();
+    let future = bytes.replace(
+        r#""disposition":"ran""#,
+        r#""disposition":"future","extra":42"#,
+    );
+    assert_ne!(future, bytes);
+    for text in [bytes, &future] {
+        let decoded = super::super::recording::records(text.as_bytes()).unwrap();
+        assert_eq!(decoded.len(), 5);
+        assert!(
+            matches!(&decoded[2],Record::Call { session_id,.. } if session_id == &f.session.meta.id)
+        );
+        assert!(matches!(decoded[3], Record::Grants { .. }));
+    }
+    let lossy = future.replace(r#""role":"user""#, r#""role":"user","extra":42"#);
+    assert!(super::super::recording::records(lossy.as_bytes()).is_err());
+}
