@@ -283,7 +283,7 @@ at that message and the block the value sits in:
 | Word | Meaning |
 |---|---|
 | `none` | The node holds no value from any session: a role, a concept's shape, a count |
-| `owner` | The value is in text the owner typed (`agent::owner_text`) |
+| `owner` | The value is in the owner's text (`agent::owner_text`) in a conversation that held no outside content at that message. Owner text in a conversation already armed `untrusted` is `outside`: that is where the owner quotes what is under discussion |
 | `own_store` | A tool result returned it and the result was not marked as from outside |
 | `outside` | A result marked as from outside returned it, or the conversation already held outside content when a model wrote it into an argument |
 | `unknown` | The record does not say. Delivered as `outside` is, and never confirmed: a value whose provenance cannot be read has nothing for a confirmation to be independent of |
@@ -300,9 +300,26 @@ name is kept only because "first seen" is what the tag is asked for.
 Nothing relabels a value downwards. The one way to a lighter delivery
 is the confirmed class of §11, which has its own bar.
 
-The word is read from `Message::tool_provenance`, which records per
-result whether it was marked as from outside; an entry that is absent,
-as on old recordings, is `unknown`.
+Two readers supply the word, and step 6 needs both. Whether a result
+was marked as from outside is `Message::tool_provenance`, per result; an
+entry that is absent, as on old recordings, is `unknown`. Whether the
+conversation already held outside content at a message is the taint
+timeline (`TaintTimeline::covering`), the reader the census uses for its
+check 9.
+
+**What `owner` and `own_store` cannot see, stated plainly.** Neither
+word proves a value was not written by someone else. The owner may paste
+a mail into a conversation that was clean until then, and `fs_read` may
+return an attachment; `agent::owner_text` cannot tell typed from pasted,
+and no mark is set in either case. These two words therefore mean "the
+live harness did not treat this as outside content when it arrived", no
+more. That is the same blind spot the live interlock has: the
+conversation in which the paste happened was not armed by it either. So
+a delivery at the Own class (§11) is no weaker than the run the value
+came from, and no stronger. The design does not claim to close a gap the
+taint record itself has; it declines to widen it, which is why nothing
+relabels downwards and why §11's confirmation asks for more than the
+absence of a mark.
 
 Counts are kept in five separate columns, never one "held" number:
 **offered**, **acted on**, **independently verified**, **contradicted**,
@@ -744,8 +761,44 @@ at render time. There are **two registered tools**:
   untrusted axis however its result was marked, and ruling 10's cost
   would silently go unpaid.
 
-Which tool a delivery goes through is the harness's choice from what
-the matched concept would render, never the model's.
+Both tools are in the registry, and the registry has no harness-only
+slot: every registered tool is on the model's surface, and a surface
+restriction is a union and cannot be relied on to keep one off. So the
+model can call either on its own, and the bounds on the channel are
+**the tools' own**, not the recall slot's:
+
+- neither takes an argument that selects a concept or names a value.
+  What comes back is the harness's match over this run's calls so far,
+  the same match a harness-issued recall would get;
+- the limits of this section (two deliveries a run, nothing twice) are
+  counted per run inside the tool, over harness-issued and
+  model-issued calls together. A call past the limit returns an
+  expected failure that says so and delivers nothing;
+- every call, whoever issued it, is tracked as a delivery
+  (`recording::Walk::delivery`), so a model-issued one is reconciled and
+  excluded from independent evidence like any other.
+
+This matters most for the structure tool, which arms nothing: without
+limits of its own it would be an uncounted channel out of earlier
+sessions. Which tool a harness-issued recall goes through is the
+harness's choice from what the matched concept would render.
+
+When `[security] mark_untrusted_output` is on, `jobs::render` wraps a
+result marked as from outside as third-party data. An unconfirmed
+delivery is so marked, so the harness's own rendered identifiers are
+shown to the model in that envelope. That is the correct label for the
+identifier and it is the one place a harness-rendered string is
+presented as outside content; it is said here so that step 8 does not
+find it as a surprise.
+
+The **confirmed** class is itself a relaxation, separate from ruling 10,
+which covers only the unconfirmed case: it delivers a value that did
+arrive in outside content without marking the result as from outside.
+The live rule is that taint keys off that mark. What is offered in
+exchange is the bar above. It is the author's design and is listed in
+the pull request among what the owner may overrule; the conservative
+alternative is to have no confirmed class and deliver every `outside`
+value at the unconfirmed one.
 
 | Class | What is rendered | First seen | Arms |
 |---|---|---|---|
@@ -759,8 +812,11 @@ The first two conditions are the knowledge graph's confirmed tier
 own text". `agent::owner_text` cannot tell what the owner wrote from
 what the owner pasted, and quoting the mail under discussion into a chat
 is ordinary use, so free owner text naming an identifier would confirm
-whatever a sender put in the mail: the same laundering §5.3 refuses for
-a file read back from disk. What confirms is an act the harness records
+whatever a sender put in the mail. §5.3 accepts that signal for the
+`owner` word, where it only reproduces what the live harness already
+believed about a value never seen as outside. Confirmation is a
+different act: it *lightens* a value the record knows came from outside,
+and for that the absence of a mark is not enough. What confirms is an act the harness records
 as the owner's and that names the identifier in a structured field: a
 send the owner released to that address (the outbox's record of the
 release), a recipient the owner saved, a path the owner granted. This is
@@ -825,11 +881,13 @@ coarser in two ways, because those groups were defined to count support
 and are an upper bound on independence, and a bound that carries a
 security argument must err the other way.
 
-- **Groups that share a source of outside content are one.** Where a
-  result marked as from outside names who wrote it or where it was
-  fetched from by a deterministic identifier (a mail's sender address, a
-  fetched page's host), two groups that share one are merged for the
-  floor. Origin groups key mail by thread, so without this one sender on
+- **Groups that share a source of outside content are one.** The
+  source is read from a field the sender does not write: the mail
+  provider's own sender for the message, never a header or name inside
+  the body; and the host a fetch **requested**, never a host named in
+  the page or a redirect's target. Two groups that share one are merged
+  for the floor. A source parsed from the result's own bytes would let
+  one sender name a new source in every message. Origin groups key mail by thread, so without this one sender on
   three threads would be three.
 - **Sessions with no origin key count once between them.** A
   harness-composed opening with no goal reference, thread or hand-over
@@ -882,9 +940,9 @@ measurement; step 8 measures it.
 | 3 | The walker and a **census** (`CONCEPT-CENSUS-DESIGN.md`; its arrangement counts use step 0's extractor): counts only, read-only, bounded, over completed sessions the existing readers already admit (`runlog::Scan::admits` and the narrower transcript rules), no session with an active writer, with the owner's go-ahead | A report: eligible sessions, repeated arrangements across services, usable outcomes, clean support, eligible prediction points, independent held-out matches |
 | 4 | Forgetting: suppression, dependency registration and deletion tests | See below. Covers nodes, manifest rows, indexes, queued work, weights, learned types, prediction records, shadow logs and the stable identifiers kept for graph entities (§5.1). Built before anything that names a session is written |
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
-| 6 | The miner over the pattern language. It is the first step that reads tainted sessions to learn from them, so `CLAUDE.md`'s "provenance gates learning" paragraph gains its named exception in this change (rulings 9 and 10: concepts, entities and edges, with first-seen words and the three-group floor; `learning` unchanged), with tests that a value's first-seen word is never less restrictive than any sighting of it supports, that an unreadable one is `unknown`, that a later `own_store` sighting never lightens an `outside` value, and that one sender on three threads is one floor group | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
+| 6 | The miner over the pattern language. It is the first step that reads tainted sessions to learn from them, so `CLAUDE.md`'s "provenance gates learning" paragraph gains its named exception in this change (rulings 9 and 10: concepts, entities and edges, with first-seen words and the three-group floor; `learning` unchanged), with tests that a value's first-seen word is never less restrictive than any sighting of it supports, that an unreadable one is `unknown`, that a later `own_store` sighting never lightens an `outside` value, that one sender on three threads is one floor group, and that one sender whose messages name three different senders in their bodies is still one | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
 | 7 | A shadow reader: lookups logged, nothing shown. Only for concepts that passed step 6 | Shadow matches line up with what later happened at a stated rate |
-| 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire. Named tests on the two delivery tools: a structure delivery leaves `Conversation::taint` as it found it; an entity delivery at the unconfirmed class leaves `untrusted` armed, and at the confirmed class leaves that axis as it found it, with the first of that pair checked to fail when the tool's `untrusted_input` declaration is removed, so the second is not passing for the wrong reason |
+| 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire. Named tests on the two delivery tools: a structure delivery leaves `Conversation::taint` as it found it; a model-issued call counts against the same per-run limit as a harness-issued one and a call past it delivers nothing; an entity delivery at the unconfirmed class leaves `untrusted` armed, and at the confirmed class leaves that axis as it found it, with the first of that pair checked to fail when the tool's `untrusted_input` declaration is removed, so the second is not passing for the wrong reason |
 | 9 | Labels, word search, the single query interface | Parity with the tools it wraps |
 | 10 | Proposed edges; reinterpretation; organising structure (§10) | Each its own measure |
 
