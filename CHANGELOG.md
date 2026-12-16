@@ -333,6 +333,10 @@ Records these wrote still load.
 
 ### Fixed
 
+- **Browser rules and tool selection.** mecha rejects command patterns on
+  the driver's `browser` tool at startup. A rule without a pattern covers
+  every call. `--tool browse` now tells you when `[features]` or `[tools]`
+  has turned browsing off.
 - **A nightly appraisal is no longer thrown away for an oddly written
   hypothesis or lesson.** When the model wrote one of its own notes as
   something other than a sentence, `mecha distill` refused the whole

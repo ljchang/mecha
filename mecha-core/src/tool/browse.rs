@@ -356,6 +356,10 @@ impl Tool for Browse {
         true
     }
 
+    fn has_child_tool(&self, name: &str) -> bool {
+        self.prototype.has_child_tool(name)
+    }
+
     fn read_only(&self) -> bool {
         self.prototype.read_only()
     }

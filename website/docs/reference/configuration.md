@@ -550,11 +550,16 @@ conversation is offered `browse`: a separate run that drives a web browser
 for one task and answers in prose. The browser is signed in nowhere, gets a
 new profile for every task, and runs in a jail with no network of its own:
 its one way out is a proxy that refuses any address on this machine or its
-local networks, whatever a page asks. It needs Chrome or Chromium and
-`bubblewrap`. Like `http_fetch`, it is refused in a conversation that
-already holds your private data and outside content. `[security]
-blocked_domains` and `allowed_domains` apply to it. `mecha eval` throws it
-off (`--no-browse`). The design is `docs/BROWSER-DESIGN.md`.
+local networks, whatever a page asks. Like `http_fetch`, it is refused in
+a conversation that already holds your private data and outside content.
+`[security] blocked_domains` and `allowed_domains` apply to it. `mecha eval`
+turns it off (`--no-browse`).
+
+With `[features] browser = true`, `run`, `chat`, `tui`, triggers and web chat
+refuse to start if mecha cannot find Chrome or Chromium, or if `bubblewrap`
+is missing or cannot create the jail. Use `--no-browse` for one start or
+run `mecha features disable browser` to turn browsing off until you enable
+it again.
 
 `github` defaults off. Its repository list is `~/.mecha/github/repos.toml`,
 never this file or a project's, so a cloned repository cannot add itself to
