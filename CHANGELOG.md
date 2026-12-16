@@ -438,6 +438,8 @@ Records these wrote still load.
 
 ### Fixed
 
+- **Mail you write yourself no longer counts as a model's draft you sent
+  unchanged.** This covers the compose form and `mecha mail compose`.
 - **Browser rules and tool selection.** mecha rejects command patterns on
   the driver's `browser` tool at startup. A rule without a pattern covers
   every call. `--tool browse` now tells you when `[features]` or `[tools]`

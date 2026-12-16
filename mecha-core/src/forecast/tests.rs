@@ -169,7 +169,7 @@ fn staging_forecasts_only_a_model_message_and_only_when_asked() {
             Provenance::default(),
         )
         .unwrap();
-    // The owner's own typed draft (`mecha mail send`: no staging session)
+    // An older `mecha mail compose` draft (model, no staging session)
     // is not forecast, and is not history either.
     store
         .stage(
@@ -191,6 +191,28 @@ fn staging_forecasts_only_a_model_message_and_only_when_asked() {
     );
     assert_eq!(store.items().unwrap().len(), 5, "the ledger is not an item");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_owners_own_mail_gets_no_forecast() {
+    let dir = crate::testdir::TestDir::new("owner-forecast");
+    let store = OutboxStore::open(dir.as_path())
+        .unwrap()
+        .with_forecasts(Window::Fixed(hours(DAY)));
+    let mut owner = store
+        .stage_by_owner(
+            "mail__mail_send",
+            json!({"to": "desk@example.edu", "body_markdown": "Friday works."}),
+        )
+        .unwrap();
+    assert!(owner.predictions.is_empty());
+    assert!(load(&dir).unwrap().0.is_empty());
+
+    // Isolate the author check. A missing session alone rules out a forecast.
+    owner.session_id = Some("session".into());
+    assert!(!forecasts(&owner));
+    owner.author = "model".into();
+    assert!(forecasts(&owner));
 }
 
 /// `record` forecasts from settled history, and never from the draft

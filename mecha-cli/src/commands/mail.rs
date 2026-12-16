@@ -1032,22 +1032,33 @@ fn compose(
     // hashed now, attached when the draft is released.
     mecha_core::carried::pin_owned(&mut args, mecha_core::carried::ARG, attach, store.root())
         .map_err(|why| anyhow::anyhow!(why))?;
-    // The owner's own words: a clean taint, honestly — nothing untrusted
-    // was in front of whoever typed this.
-    let item = store.stage(
-        &tool_name,
-        mecha_core::outbox::OutboxKind::Message,
-        args,
-        mecha_core::agent::Taint::default(),
-        // Nothing to record: a person typed this, so there is no run, no jail
-        // and no staging call for `outbox_source` to walk back through.
-        mecha_core::outbox::Provenance::default(),
-    )?;
+    let item = stage_composed(&store, &tool_name, args, super::actor::acting_actor())?;
     println!(
         "staged {} — review and send with `mecha outbox` (or the phone's Outbox)",
         item.id
     );
     Ok(())
+}
+
+fn stage_composed(
+    store: &mecha_core::outbox::OutboxStore,
+    tool: &str,
+    args: Value,
+    by: mecha_core::closure::Actor,
+) -> Result<mecha_core::outbox::OutboxItem> {
+    // A run's shell can invoke this command too. Even an approved command
+    // is still the model's text. Keep the old route unless the same check
+    // that stamps an edit can say the owner typed it.
+    if by == mecha_core::closure::Actor::Owner {
+        return store.stage_by_owner(tool, args);
+    }
+    store.stage(
+        tool,
+        mecha_core::outbox::OutboxKind::Message,
+        args,
+        mecha_core::agent::Taint::default(),
+        mecha_core::outbox::Provenance::default(),
+    )
 }
 
 async fn write(global: &GlobalOpts) -> Result<()> {
@@ -3380,6 +3391,37 @@ fn finish_triage(
         .mark(account, thread_id, action, mecha_core::mail_triage::ACTED)
         .with_context(|| format!("{frame} — could not record completion"))?;
     Ok(format!("{completed} {short} — {}", outcome.message))
+}
+
+#[cfg(test)]
+mod compose_tests {
+    use super::stage_composed;
+    use mecha_core::closure::Actor;
+    use mecha_core::outbox::{Author, OutboxStore};
+
+    #[test]
+    fn compose_records_the_owner_only_for_the_owners_own_command() {
+        let root = mecha_core::testdir::TestDir::new("compose-author");
+        let store = OutboxStore::open(root.as_path()).unwrap();
+        for (by, author) in [
+            (Actor::Owner, Author::Owner),
+            (Actor::OwnerApproved, Author::Model),
+            (Actor::Unknown, Author::Model),
+        ] {
+            let draft = stage_composed(
+                &store,
+                "mail__mail_send",
+                serde_json::json!({"to": "desk@example.edu", "body_markdown": "See you Friday."}),
+                by,
+            )
+            .unwrap();
+            let stored = store.item(&draft.id).unwrap();
+            assert_eq!(stored.author(), author, "{by:?}");
+            assert_eq!(stored.author, author.as_str());
+            assert_eq!(stored.session_id, None);
+            assert_eq!(stored.call_id, None);
+        }
+    }
 }
 
 #[cfg(test)]
