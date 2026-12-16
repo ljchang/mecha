@@ -27,6 +27,7 @@
 import { onDestroy } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { apiFetch as fetch } from './api.js';
+import { refreshDraftCount } from './draft-count.svelte.js';
 import { LANES, laneOf, keyOf, PendingActions, DRAFTING, splitSender, verbWorksOn } from './mail-desk.js';
 
 // The shared hold, defined with the keymap that names it; re-exported for
@@ -41,7 +42,7 @@ const MAX_DRAFTS = 5;
 const MAX_READS = 60;
 const DONE_GRACE_MS = 3 * 60 * 1000;
 export const UNSEEN = 'Only archive, trash and spam work on a thread the classifier has not seen yet';
-export const DRAFT_NOTE = `When your reply or forward is ready, review it on its thread under “${LANES.find((l) => l.id === 'drafted').label}”. Nothing sends until you press Send on the draft.`;
+export const DRAFT_NOTE = `When your reply or forward is ready, review it in Drafts or on its thread under “${LANES.find((l) => l.id === 'drafted').label}”. Nothing sends until you press Send on the draft.`;
 
 export const VERB_PAST = {
   archive: 'Archived',
@@ -329,6 +330,17 @@ export class MailQueue {
    */
   attach({ inboxOpen = () => false } = {}) {
     this.load();
+
+    // A detached reply may land while a different thread is open.
+    // The start of a run earns no count. A new staging session tells
+    // us when to ask the store, even on an already drafted thread.
+    let sessions;
+    $effect(() => {
+      if (!this.rows) return;
+      const fresh = new Set(this.rows.map((r) => r.draft_session).filter(Boolean));
+      if (sessions && [...fresh].some((id) => !sessions.has(id))) refreshDraftCount();
+      sessions = fresh;
+    });
 
     // New mail is classified through the day, and drafts land minutes after
     // they start: keep the list current without a manual refresh.

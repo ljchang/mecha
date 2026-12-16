@@ -1044,7 +1044,7 @@ fn compose(
         mecha_core::outbox::Provenance::default(),
     )?;
     println!(
-        "staged {} — review and send with `mecha outbox` (or the phone's Outbox)",
+        "staged {} — review and send with `mecha outbox` (or open Drafts on the phone)",
         item.id
     );
     Ok(())

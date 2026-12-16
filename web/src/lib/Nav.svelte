@@ -1,4 +1,5 @@
 <script>
+  import { draftCount } from './draft-count.svelte.js';
   import { features } from './features.svelte.js';
   import { VIEW_FEATURE, isShown, banner } from './features.js';
 
@@ -9,6 +10,7 @@
     ['chat', 'M4 5h16v11H9l-5 4z'],
     ['calendar', 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5'],
     ['mail', 'M3 7l9 6 9-6M3 5h18v14H3z'],
+    ['drafts', 'M4 5h10M4 5v15h15V10M10 14l1-4 8-8 3 3-8 8z'],
     ['graph', 'M5 7a2 2 0 104 0 2 2 0 10-4 0M15 17a2 2 0 104 0 2 2 0 10-4 0M15 5.5a2 2 0 104 0 2 2 0 10-4 0M8.7 8.2l5.4 7.4M9 6.7l4-0.5'],
     ['review', 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5'],
     ['tasks', 'M4 6h2M4 12h2M4 18h2M9 6h11M9 12h11M9 18h11'],
@@ -24,8 +26,9 @@
   // and a mark; Settings → Features lists everything, off included.
   // One tab for tasks and review since 2026-12-01 (Work.svelte): while the
   // board is on, `tasks` is that tab and lights for `#review/…` too. With the
-  // board off there is no To do, so Review keeps its own entry and the
-  // Outbox stays one tap away.
+  // board off there is no To do, so Review keeps its own entry.
+  // With Mail off, Drafts takes its place and carries the same count.
+  const mailOn = $derived(isShown(features.rows, 'mail'));
   const boardOn = $derived(isShown(features.rows, VIEW_FEATURE.tasks));
   // Both directions: with the board off, `#tasks/jobs` (Home's Questions
   // card) still opens, and Review is the entry it belongs under.
@@ -36,7 +39,7 @@
   const shown = $derived(
     items
       .filter(([label]) => isShown(features.rows, VIEW_FEATURE[label]))
-      .filter(([label]) => !(boardOn && label === 'review'))
+      .filter(([label]) => !(boardOn && label === 'review') && !(mailOn && label === 'drafts'))
       .map(([label, d]) => [label, d, banner(features.rows, VIEW_FEATURE[label]) !== null]),
   );
   // Settings deliberately takes no slot here: it is chrome, and the shell
@@ -56,6 +59,12 @@
         <path {d} />
       </svg>
       {#if unready}<span class="mark" aria-hidden="true"></span>{/if}
+      <!-- Drawn only for drafts that wait. Nothing waiting and a count
+           that could not be read both leave the tab bare; the list itself
+           says which, with its error line. -->
+      {#if label === (mailOn ? 'mail' : 'drafts') && $draftCount}
+        <span class="badge" aria-label={`${$draftCount} drafts waiting`}>{$draftCount}</span>
+      {/if}
       <span>{label}</span>
     </button>
   {/each}
@@ -103,6 +112,16 @@
   }
   .nav-item.active {
     color: var(--accent-400);
+  }
+  .badge {
+    position: absolute;
+    top: 0;
+    right: 50%;
+    padding: 1px 4px;
+    background: var(--accent-400);
+    color: var(--void);
+    border-radius: var(--radius-chip);
+    font-weight: 600;
   }
   /* Switched on, not working yet: a mark, never a grey-out. */
   .mark {

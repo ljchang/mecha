@@ -87,7 +87,7 @@ const shape = (entries) => entries.map((e) => (e.kind === 'draft' || e.kind === 
   is([model.send, model.canEdit, model.canDiscard], [null, false, false], 'the shared card offers reconciliation alone');
   is(
     draftedLine(draftEntry({ ...unsure, status: 'sent' })),
-    'mecha could not confirm this was sent — Re: Plans. Check your sent mail, then settle it in the outbox',
+    'mecha could not confirm this was sent — Re: Plans. Check your sent mail, then settle it in Drafts',
     'an unconfirmed outcome on a settled item still says what to do'
   );
 
@@ -162,7 +162,7 @@ const shape = (entries) => entries.map((e) => (e.kind === 'draft' || e.kind === 
   );
   is(
     draftedLine(draftEntry({ id: 'd5', status: 'held', label: 'Reply', headline: 'Re: Plans' })),
-    'Re: Plans — the outbox says "held"; open the outbox to see it',
+    'Re: Plans — the outbox says "held". Open Drafts to see it',
     'an unknown state names itself and claims nothing'
   );
   is(

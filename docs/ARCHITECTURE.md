@@ -5874,7 +5874,7 @@ injection wants, so the review is made structural rather than expected:
   `mecha mail compose --attach` and the web compose form), without a jail:
   the owner named them. No tool call reaches that function.
 - **The owner can add to a draft already staged, or take a file off**
-  (`mecha outbox attach`, and the web Outbox's button through it): the pins
+  (`mecha outbox attach`, and the button in Drafts through it): the pins
   are added to the ones the draft has, with the caps and the one-name rule
   asked of the whole list, and a file taken off loses its kept copy unless
   another pending draft pins it or the draft was staged with it (then it
@@ -6012,12 +6012,26 @@ description kept in parentheses. Google's loopback PKCE flow sends
 `access_type=offline&prompt=consent` because Google needs both to reliably
 return a refresh token every time.
 
+**Drafts opens beside the inbox on both Mail pages** (D4, 2026-12-14).
+The button is in the header so it stays visible when the lane chips
+scroll. `#mail/drafts` opens the one list in `Outbox.svelte` in place of
+either inbox reader. Only the mounted page registers its keys. With Mail
+off the list lives at `#drafts` (§The outbox). The tab counts every
+waiting draft. Home and Chat already read the backlog, and the list,
+Calendar and the thread reader already read the pending rows.
+`draft-count.svelte.js` keeps only the count from the latest read.
+An unreadable store clears the count, and a late answer from an earlier
+page cannot put it back. The tab draws a badge only for a count above
+zero, so nothing waiting and a count not read both leave it bare; the
+list says which, with its error line. The list's header carries the way
+back to the inbox when it sits in Mail (`inbox`, from `App.svelte`).
+
 **The Mail tab shows waiting replies and forwards on their thread.**
 Both readers use `ThreadDrafts.svelte`. They join pending rows from
 `GET /api/outbox` by thread id and account. A draft without an account
 still has to name the thread. The ids come from the arguments of
 `mail_reply` and `mail_forward` alone. A forward that falls back to
-`mail_send` has no thread and appears only in the outbox. A card follows
+`mail_send` has no thread and appears only in Drafts. A card follows
 its named message. Without a message id, a reply follows the newest
 message and a forward follows the message its files come from. If the
 reader cannot locate the target, the card goes after the thread.
@@ -6026,8 +6040,7 @@ where the mail goes. Nothing in Mail sends through another path.
 
 **Every triage action hides its row and moves to the next thread.**
 Undo cancels the action during the hold. A reply or forward can take
-minutes to draft. When the owner returns to the thread under *In the
-outbox*, the reader shows the waiting draft.
+minutes to draft. When the owner returns to the thread under *Drafted*, the reader shows the waiting draft.
 
 **Starting a drafting run says nothing about whether it staged a draft.**
 `/api/mail/act` answers while the run is still writing. The mail command
@@ -6746,25 +6759,28 @@ turn the board into "no tasks". The one shared helper is `setup::find_tool`,
 because two copies of that rule is two places for a hardcoded `graph__` to
 creep back in.
 
-**On the web, the board and the review queues are one tab: To do · Review ·
-Outbox** (owner's ruling, 2026-12-01; `web/src/lib/Work.svelte`). The
-Outbox part is overruled by `DRAFTS-HOME-DESIGN.md` §3.4, ruling D4,
-2026-12-14: the outbox page moves into the Mail tab. This text is still
-what is built, and changes when that is. The split is
-by who acts next. *To do* is the owner's own tasks; *Review* is what mecha
-needs a verdict on — agent jobs, run questions, the graph queue, the front
-door, proposals, and what is running; *Outbox* is what is ready to send. A
+**On the web, the board and the review queues share one tab with
+To do, Review and Jobs** (`web/src/lib/Work.svelte`). The split is by who
+acts next. *To do* is the owner's own tasks. *Review* is what mecha needs
+a verdict on — results, run questions, the graph queue, the front door and
+proposals. *Jobs* holds scheduled jobs, runs in flight and workflows.
+D4 (2026-12-14, `DRAFTS-HOME-DESIGN.md` §3.4) reverses the Outbox part of
+the 2026-12-01 ruling. Drafts now lives in Mail, beside the inbox, because
+a separate trip through Tasks left ready drafts unseen. A
 task is an agent job when it was **delegated** and is not closed: it has a
 run's `session` and is `waiting` (on the agent in flight, handed back to the
 owner after), or the board says its run is gone (`stalled`) — never merely
 because a conversation about it was opened, which sets `session` without
 moving the status (`home-view.js::isJob`), derived from the board like every run state (D5) —
 and Home's Tasks card counts with the same predicate the view filters with.
-**No link changed:** `#tasks/…` and `#review/…` both land in the one tab and
-keep their meanings (`work-tabs.js`), because about twenty links — Home's
-cards, the server's proposal URLs, bookmarks — named the old hashes. With the
-board's feature off there is no To do, so Review keeps its own nav entry and
-the Outbox stays reachable. The tab uses the shared keymap
+`#tasks/…` and `#review/…` still reach the tab (`work-tabs.js`).
+Home's cards, proposal links and bookmarks name those hashes. Bare
+`#review` and an unknown Review pane open Results, the first chip, which
+also opens with the board off. The old `#review/outbox` address goes
+straight to Drafts, including a draft id. With the board off there is
+no To do and the Review nav entry holds Review and Jobs. With Mail off
+Drafts has its own nav entry at `#drafts`, whatever the board setting.
+The tab uses the shared keymap
 (`web/src/lib/keymap.js`): ↵ and `a` mark done, ⌫ drops, every change held
 `HOLD_MS` with `z` to undo, the circle going through the same hold. To do
 orders by due date across the view (`byDue`), not status-first as the board
@@ -9224,15 +9240,25 @@ nothing. Editor shell-outs from the TUI go through `self_cli_interactive`,
 which inherits the real terminal — `.output()` hands `$EDITOR` a pipe for a
 screen and a closed stdin for a keyboard, which was a real bug.
 
-**Every web draft review uses `DraftCard.svelte`.** The outbox pane,
+**One web list owns every kind of draft.** Home links to `#drafts`.
+`draftsRoute` in `features.js` resolves that address, `#mail/drafts` and
+the old `#review/outbox` to `#mail/drafts` with Mail on or `#drafts` with
+it off, preserving a trailing id. App replaces the history entry so Back
+does not stop on the alias. The list opens on Mail in the server's
+newest-first order. A linked id opens only a waiting row, under its own
+kind. The filter counts everything outside Mail together so a publish
+cannot disappear behind a screen of replies. No second store or release
+path follows the move.
+
+**Every web draft review uses `DraftCard.svelte`.** The Drafts list,
 the chat that staged the draft and its thread in Mail mount it by draft
 id, with the whole `GET /api/outbox/{id}` detail. A page adds controls
-through props and callbacks, such as Later in chat or the outbox's keys
+through props and callbacks, such as Later in chat or the Drafts list's keys
 and hold with Undo.
 A reply went to its own writer after approval in chat, where the old card
 omitted the newer sender the outbox would have shown.
 
-**The web outbox sends in one press, armed or not — the TUI still confirms.**
+**The web card sends in one press, armed or not — the TUI still confirms.**
 The two review surfaces differ in what "reviewed" costs, deliberately. Every
 draft the assistant writes is armed (it read the owner's mail to write it), so
 the web's armed-only confirm sheet of raw JSON sat in front of every draft and
@@ -9244,7 +9270,7 @@ mecha-mail ends every thread read with `--- end of thread · N messages`, the
 one line no body can reach, and a read that is clipped, or whose count does
 not match (a header forged inside a body adds a split), names nobody.
 
-**A send in the outbox pane waits `HOLD_MS` and `z` takes it
+**A send in the Drafts list waits `HOLD_MS` and `z` takes it
 back.** Since 2026-12-01 ↵ (and the Send button, which is the same path —
 `approve`) holds the send for five seconds, the draft leaves the list, and
 `commitHeld` makes it; *Undo* / `z` cancels and reopens the draft. A send
@@ -14370,7 +14396,13 @@ in five different ways. The design and its open steps are
   and the landing of a queue card kept because something waits. Home keeps
   those cards whatever the switch says, and a redirect would keep the card
   and refuse the tap; `every_place_home_lands_opens_whatever_its_view_s_switch_says`
-  holds Home's destinations to the list (review of #449). An unready view
+  holds Home's destinations to the list (review of #449).
+  `mail/drafts` also opens anyway. The list and Home's `outbox drafts`
+  queue are core, so neither belongs in the optional feature maps.
+  `featureOf` gives the list no Mail banner, and `draftsRoute` resolves
+  its address before the bounce check. The reply recipient lookup still
+  needs Mail. With Mail off the card explains that limit and keeps the
+  same rule for Send (§The outbox). An unready view
   keeps its tab, with a mark, and a banner naming the first switched-on need
   that is not ready. Settings → Features lists every
   row with its command and runs none of them (design §8). No route changed

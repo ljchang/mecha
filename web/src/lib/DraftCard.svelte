@@ -13,6 +13,8 @@
   import { onMount, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { apiFetch as fetch } from './api.js';
+  import { features } from './features.svelte.js';
+  import { isShown } from './features.js';
   import MailBody from './MailBody.svelte';
   import FileViewer from './FileViewer.svelte';
   import ReplyRecipients from './ReplyRecipients.svelte';
@@ -41,6 +43,7 @@
   // onwrite tells the page a write to this draft is about to be sent, so
   // a page that keeps a copy can drop it whatever the answer is.
   let { detail, onchange, onhold, desk, live: threads, onwrite, onlater, footnote } = $props();
+  const mailOn = $derived(isShown(features.rows, 'mail'));
   const wide = $derived(desk?.wide);
   const id = untrack(() => detail.id);
   let alive = true;
@@ -112,7 +115,7 @@
   // read-only `mecha mail show` per draft opened, reused for two minutes.
   const live = untrack(() => threads ?? new SvelteMap());
   async function checkLive(d) {
-    if (!checkThread || !shouldReread(live.get(id))) return;
+    if (!mailOn || !checkThread || !shouldReread(live.get(id))) return;
     const account = d.args.account ?? threadOf(d.sources)?.account;
     if (!account) return;
     // Marked before the wait for a turn, so a second check does not queue
@@ -121,7 +124,7 @@
     await inTurn(async () => {
       // The card went away while it waited: read nothing, and leave no
       // "loading" behind for the next card of this draft to trust.
-      if (!alive) {
+      if (!alive || !mailOn) {
         live.delete(id);
         return;
       }
@@ -343,6 +346,7 @@
   }
 
   async function loadCalendars() {
+    if (!mailOn) return;
     calendars = 'loading';
     try {
       const res = await fetch('/api/mail/calendars');
@@ -363,7 +367,7 @@
   });
   // The pane names the calendar an event lands on; ask once, lazily.
   $effect(() => {
-    if (asEvent && calendars === null) loadCalendars();
+    if (mailOn && asEvent && calendars === null) loadCalendars();
   });
 
   const calKey = (account, id) => `${account}\u0000${id}`;
@@ -880,6 +884,8 @@
   /* ---- the draft ---- */
   .pane { overflow-wrap: anywhere; flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
   .pane.inline { flex: none; border: 1px solid var(--accent-500); border-radius: var(--radius); background: var(--surface); }
+  /* The Tasks tabs used to keep the top of a phone draft clear of the gear. */
+  .pane:not(.inline, .wide) .scroll { padding-top: 54px; }
   .inline .scroll { flex: none; overflow: visible; }
   .inline .bar { background: none; }
   /* Third-party text, marked on every line: a heading scrolls off, a gutter

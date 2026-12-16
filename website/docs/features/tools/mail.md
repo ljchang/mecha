@@ -324,7 +324,7 @@ drafting a send or a reply can attach files from its chat's folder the same
 way, and they go only when you release the draft.
 
 A draft already waiting in the outbox can gain a file too, or lose one: the
-**Attach files** button on the draft in the web Outbox, or
+**Attach files** button on the draft in **Mail → Drafts**, or
 `mecha outbox attach <id> --attach <path>` (`--remove <name>` takes one
 off). The draft's words are not touched. This works for a new email and a
 reply; a forward carries only what its message already held.
@@ -660,8 +660,9 @@ label argument would put `spam` inside a verb that reads as harmless.
 
 In the web app's **Mail** tab, **Reply** and **Forward** move you to the
 next thread. You have a few seconds to choose **Undo**. When the draft is
-ready, reopen the thread under **In the outbox** to see its card. A forward
-drafted as a new message appears only in the outbox.
+ready, reopen the thread under **Drafted** to see its card. The **Drafts**
+button in the inbox header opens every waiting draft, including forwards
+written as new messages. Those have no thread to return to.
 
 Check who will receive it and open any files on the card. You can **Edit** or
 **Discard** the draft there. Nothing goes out until you press **Send**.
@@ -1184,7 +1185,7 @@ recipients when you are replying to your own message; keep everyone on
 reply-all; drop the user's own address, which is known from the credential
 store; and add `Re:` only if the subject does not already carry it.
 
-The web review card in the outbox, in chat and on the Mail thread shows
+The web review card in **Drafts**, in chat and on the Mail thread shows
 the full To and Cc addresses. On either provider, the card tells you when
 the reply follows a Reply-To address that differs from the sender. If the recipients change
 between review and Send, mecha stops and asks you to review the reply again.

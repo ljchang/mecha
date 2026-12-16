@@ -120,7 +120,7 @@ fn show(p: &JobProposal) -> String {
         ));
         out.push_str(
             "if accepted   a read-only job, switched on, in Tasks → Jobs; anything it would \
-             send waits in the Outbox\n",
+             send waits in Drafts\n",
         );
     }
     out.push_str(&format!("from chat     {}\n", p.session_id));

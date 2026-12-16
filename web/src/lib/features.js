@@ -15,7 +15,7 @@
 
 /**
  * The view each nav place belongs to. A view not named is core — home,
- * chat, review and settings are there whatever is switched on. `factory`
+ * chat, drafts, review and settings are there whatever is switched on. `factory`
  * rides `frontdoor`: a factory is what the front door is the door of, so one
  * switch hides both and the two cannot disagree about whether one is here.
  * `calendar` rides `mail` the same way: the calendars are the mail
@@ -30,6 +30,19 @@ export const VIEW_FEATURE = {
   library: 'library',
   factory: 'frontdoor',
 };
+
+// Drafts belongs to a core store even when it sits beside the inbox.
+// Resolve the address before asking about banners or a bounce to Home:
+// neither Mail nor the board owns the review (D4, 2026-12-14).
+export const isDrafts = (view, sub) => view === 'drafts' || (view === 'mail' && sub === 'drafts');
+
+export function draftsRoute(rows, path) {
+  const [view, sub, tail] = path.split('/');
+  if (!isDrafts(view, sub) && !(view === 'review' && sub === 'outbox')) return path;
+  const id = view === 'drafts' ? sub : tail;
+  const base = isShown(rows, VIEW_FEATURE.mail) ? 'mail/drafts' : 'drafts';
+  return id ? `${base}/${id}` : base;
+}
 
 /**
  * Panes of a core view that belong to a feature: a link to one whose feature
@@ -72,6 +85,7 @@ function paneFeatures(view, sub) {
  * what is on.
  */
 export function featureOf(view, sub) {
+  if (isDrafts(view, sub)) return null;
   return paneFeatures(view, sub)[0] ?? VIEW_FEATURE[view] ?? null;
 }
 
@@ -113,7 +127,7 @@ export const QUEUE_FEATURE = {
  * sub-views that open (`opens`), or its own controls would bounce the same
  * way one level in.
  */
-export const OPENS_ANYWAY = ['tasks/jobs', 'tasks/workflows', 'tasks/background', 'library/voices'];
+export const OPENS_ANYWAY = ['mail/drafts', 'tasks/jobs', 'tasks/workflows', 'tasks/background', 'library/voices'];
 
 /** Whether `view/sub` opens even with its view's feature hidden. */
 export function opensAnyway(view, sub) {
@@ -165,6 +179,17 @@ export function bounceFor(rows, view, sub) {
   if (paneF.length && paneF.every((id) => refuses(rows, id))) return paneF[0];
   if (viewF && !isShown(rows, viewF) && !opensAnyway(view, sub)) return viewF;
   return null;
+}
+
+// A store can open with its feature off while an optional read on the
+// same page refuses. The server may see a switch change before we do.
+export function featureOff(status, text) {
+  if (status !== 404) return false;
+  try {
+    return JSON.parse(text)?.error === 'feature_off';
+  } catch {
+    return false;
+  }
 }
 
 /** Whether `id` is shown. `id` null is core, always shown. */

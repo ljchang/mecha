@@ -1,10 +1,12 @@
 <script>
+  import { onMount } from 'svelte';
   import Home from './lib/Home.svelte';
   import Chat from './lib/Chat.svelte';
   import Nav from './lib/Nav.svelte';
   import Mail from './lib/Mail.svelte';
   import MailDesk from './lib/MailDesk.svelte';
   import MailRules from './lib/MailRules.svelte';
+  import Outbox from './lib/Outbox.svelte';
   import Work from './lib/Work.svelte';
   import Library from './lib/Library.svelte';
   import Personas from './lib/Personas.svelte';
@@ -13,21 +15,25 @@
   import Hud from './lib/Hud.svelte';
   import Factory from './lib/Factory.svelte';
   import Calendar from './lib/Calendar.svelte';
+  import { refreshDraftCount } from './lib/draft-count.svelte.js';
   import { features, loadFeatures } from './lib/features.svelte.js';
-  import { featureFor, isShown, banner, hiddenLine, bounceFor } from './lib/features.js';
+  import { draftsRoute, isDrafts, featureFor, isShown, banner, hiddenLine, bounceFor } from './lib/features.js';
 
   // Hash routing keeps back/forward and reload honest with zero machinery.
   // A hash may carry a sub-view after a slash (#review/frontdoor), which the
-  // view's component interprets; the router only splits it.
-  const views = ['home', 'chat', 'mail', 'calendar', 'review', 'tasks', 'graph', 'personas', 'library', 'factory', 'settings', 'hud', 'jobs'];
-  const fromHash = () => {
-    let [h, s] = location.hash.slice(1).split('/');
+  // view's component interprets. Drafts also carries a card id. Resolve
+  // the alias before the feature check, even when the switches change.
+  const views = ['home', 'chat', 'mail', 'drafts', 'calendar', 'review', 'tasks', 'graph', 'personas', 'library', 'factory', 'settings', 'hud', 'jobs'];
+  let path = $state(location.hash.slice(1));
+  const destination = $derived(draftsRoute(features.rows, path));
+  const route = $derived.by(() => {
+    let [h, s, id] = destination.split('/');
     // The notes tab folded into graph (NOTES-GRAPH-DESIGN.md D1); the old
     // hash keeps working so bookmarks and habits do.
     if (h === 'notes') h = 'graph';
+    if (isDrafts(h, s)) return { view: h, sub: h === 'mail' ? s : null, draft: (h === 'mail' ? id : s) ?? null };
     return views.includes(h) ? { view: h, sub: s ?? null } : { view: 'home', sub: null };
-  };
-  let route = $state(fromHash());
+  });
   const view = $derived(route.view);
 
   // Mail is the one view with a separate desktop build: triage at a desk is
@@ -56,8 +62,9 @@
   // same fragment, and the first Back then moves between them without
   // changing the URL — no event, no re-render, a dead button press.
   function navigate(to, { replace = false } = {}) {
+    to = draftsRoute(features.rows, to);
     const [v] = to.split('/');
-    // `fromHash` falls back to home for an unknown hash on purpose — a person
+    // The hash reader falls back to home for an unknown hash on purpose — a person
     // can type anything into the URL bar. `navigate` must not inherit that
     // leniency: it is only ever called with the app's own constants, so an
     // unknown view here is a bug, and silently honouring it is what makes a
@@ -66,7 +73,7 @@
     // `review.rs` catches the home page's table; this catches every other
     // caller, and says so where someone can see it.
     if (!views.includes(v)) console.error(`navigate(): no view named "${v}" (from "${to}")`);
-    route = { view: v, sub: to.split('/')[1] ?? null };
+    path = to;
     const url = `${location.pathname}${location.search}${to === 'home' ? '' : `#${to}`}`;
     const depth = history.state?.mechaDepth ?? 0;
     // Navigating to where you already are must not add an entry. Assigning
@@ -78,6 +85,12 @@
     if (replace || url === here) history.replaceState({ mechaDepth: depth }, '', url);
     else history.pushState({ mechaDepth: depth + 1 }, '', url);
   }
+
+  // A bookmark or a feature change can move Drafts. Keep the current
+  // history entry and its depth, so Back never visits an alias first.
+  $effect(() => {
+    if (path !== destination) navigate(destination, { replace: true });
+  });
 
   /// Undo a navigation. Inside the app that is a real `history.back()`, so the
   /// entry is popped rather than duplicated; on a cold deep link there is
@@ -92,8 +105,15 @@
   // the app opens and each time it comes back into view, since the route
   // re-reads the owner's config per request.
   loadFeatures();
-  $effect(() => {
-    const onShow = () => document.visibilityState === 'visible' && loadFeatures();
+  // Only a cold link needs a count of its own. The other four pages
+  // already read the backlog or the list when they open.
+  onMount(() => {
+    if (!['home', 'chat', 'calendar'].includes(view) && !isDrafts(view, route.sub)) refreshDraftCount();
+    const onShow = () => {
+      if (document.visibilityState !== 'visible') return;
+      loadFeatures();
+      if (view !== 'home') refreshDraftCount(); // Home refreshes its summary.
+    };
     document.addEventListener('visibilitychange', onShow);
     return () => document.removeEventListener('visibilitychange', onShow);
   });
@@ -128,7 +148,7 @@
 
   $effect(() => {
     const onNav = () => {
-      route = fromHash();
+      path = location.hash.slice(1);
     };
     window.addEventListener('popstate', onNav);
     window.addEventListener('hashchange', onNav);
@@ -166,12 +186,14 @@
     {/if}
     {#if view === 'chat'}
       <Chat resume={route.sub} />
+    {:else if isDrafts(view, route.sub)}
+      <Outbox wanted={route.draft} inbox={view === 'mail' ? () => navigate('mail') : null} />
     {:else if view === 'mail'}
       <!-- #mail/rules is one responsive page for both builds; the pane's
            feature (PANE_FEATURE) sends a link home while it refuses. -->
       {#if route.sub === 'rules'}<MailRules {navigate} />{:else if wide}<MailDesk {navigate} />{:else}<Mail {navigate} />{/if}
     {:else if view === 'review' || view === 'tasks' || view === 'jobs'}
-      <!-- One tab since 2026-12-01: To do · Review · Outbox (Work.svelte).
+      <!-- One tab since 2026-12-01: To do · Review · Jobs (Work.svelte).
            Both hashes land here and keep their meanings (work-tabs.js). -->
       <Work {view} sub={route.sub} {navigate} />
     {:else if view === 'graph'}

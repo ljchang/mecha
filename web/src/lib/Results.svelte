@@ -160,7 +160,7 @@
         {/each}
         <span class="grow"></span>
         {#if c.drafts?.some((d) => d.status === 'pending')}
-          <button onclick={() => navigate('review/outbox')}>Outbox</button>
+          <button onclick={() => navigate('drafts')}>Drafts</button>
         {/if}
         {#if href}<button onclick={() => (location.hash = href)}>Open chat</button>{/if}
       </div>
