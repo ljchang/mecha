@@ -914,8 +914,8 @@ floor groups, where it limits a sender's reach, and not for
 The third condition is deliberately narrower than that tier's "the
 owner's own text". `agent::owner_text` cannot tell what the owner wrote from
 what the owner pasted, and quoting the mail under discussion into a chat
-is ordinary use, so free owner text naming an identifier would confirm
-whatever a sender put in the mail. §5.3 accepts that signal for the
+is ordinary use, so free owner text naming an identifier would vouch
+for whatever a sender put in the mail. §5.3 accepts that signal for the
 `owner` word, where it only reproduces what the live harness already
 believed about a value never seen as outside. Vouching is a
 different act: it *lightens* a value the record knows came from outside,
