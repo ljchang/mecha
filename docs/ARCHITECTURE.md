@@ -5419,13 +5419,31 @@ real Chrome (`browser/`). The design and its rulings are
 `docs/BROWSER-DESIGN.md`; this section is what a change must not break.
 Step 1 only: the open browser, signed in nowhere. Linux only so far.
 
-- **The jail is the first layer, the flags the second.** Chrome runs in
-  `bwrap --unshare-all`, loopback included, and its one route out is a
-  socket file bound into the jail, on which the vetting proxy
-  (`browser/proxy.rs`) listens. A relay inside (`mecha browser-inside`,
-  answered at the top of `main` and refusing to run unless the jail told it
-  what to do) gives Chrome the loopback port `--proxy-server` needs. A flag
-  a later Chrome ignores costs pages, never a page reaching this machine.
+- **Only stdio crosses the browser wall.** Linux uses
+  `bwrap --unshare-all`, with private loopback and no writable host bind.
+  The same `mecha browser-inside` program can run in a Linux VM. It handles
+  the command before configuration, requires the jail's instructions and
+  binds the proxy port on its own loopback. Chrome's flags direct requests
+  there. The wall prevents a page that ignores them from going elsewhere.
+  There is no shared socket path to validate. The relay uses inherited
+  pipes, and the inside cannot name a host socket in its instructions.
+- **Block AF_VSOCK before starting Chrome.** A VM without networking can
+  still reach its host over vsock. The inside sets no-new-privileges and
+  installs an inherited seccomp filter on both paths. `Launcher` rejects
+  unsupported audit architectures up front. A failed install stops startup.
+  Through `Browser.getVersion`, a launch error includes up to 4 KiB of
+  escaped stderr from bwrap or the inside. Drain past the cap so the child
+  can reach HELLO or exit. Chrome's own stderr stays disconnected.
+- **The relay multiplexes bytes. Only the proxy may dial a host.** In
+  `browser/relay.rs`, HELLO on stream 0 checks the protocol and version.
+  Stream 1 carries CDP. Only the inside may open further streams, one per
+  loopback connection. All go to the outside vetting proxy. Each direction
+  gets 256 KiB per stream, replenished as the reader drains it. Waiting
+  on one stream in the frame reader would let a slow site stop CDP.
+  At the live stream limit, refuse only the new loopback connection.
+  Propagating that local error would kill the browser and every CDP call.
+  RESET aborts one stream. A protocol error or a broken pipe ends the
+  wall and fails outstanding and future calls on that connection.
 - **The proxy resolves, refuses on *any* internal answer, and connects only
   to the addresses it vetted.** No setting loosens it; the owner's lists
   only narrow, and an allowlist that lowers to nothing admits nothing (it
@@ -5437,9 +5455,11 @@ Step 1 only: the open browser, signed in nowhere. Linux only so far.
   the jail; flags did not stop them (Chrome 158 contacted its maker three
   times with no page asking). A real-browser test fails on any host the
   page did not ask for.
-- **Driven over a pipe, never a port** (`browser/cdp.rs`): fds 3 and 4. A
-  new pipe is often already 3 and 4, and `dup2` onto itself keeps
-  close-on-exec, so the ends are lifted to 20 and above first.
+- **Driven over a pipe, never a port** (`browser/cdp.rs`). Only the
+  inside sets up fds 3 and 4 and copies the NUL-delimited messages
+  between Chrome and stream 1. A new pipe is often already 3 and 4,
+  and `dup2` onto itself keeps close-on-exec, so the ends are lifted
+  to 20 and above first.
 - **A page cannot write a line of a reading** (`browser/page.rs`): every
   name and text is a quoted JSON string, references come from the last
   reading's map and never from text, and any action ends them. Only
