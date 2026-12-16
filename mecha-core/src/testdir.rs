@@ -70,8 +70,18 @@ fn process_dir() -> (PathBuf, fs::File) {
     {
         use std::os::unix::fs::MetadataExt;
         // SAFETY: geteuid has no preconditions.
-        assert_eq!(meta.uid(), unsafe { libc::geteuid() });
-        assert_eq!(meta.mode() & 0o022, 0);
+        assert_eq!(
+            meta.uid(),
+            unsafe { libc::geteuid() },
+            "{} belongs to another user; remove it and rerun",
+            root.display()
+        );
+        assert_eq!(
+            meta.mode() & 0o022,
+            0,
+            "{} is writable by group or others; remove it and rerun",
+            root.display()
+        );
     }
     // Serialize the first sweep and creation. A reused PID cannot start
     // writing between another sweeper's liveness check and removal.
@@ -149,9 +159,19 @@ mod tests {
         fs::create_dir(&live).unwrap();
         fs::create_dir(&dead).unwrap();
         fs::write(live.join("marker"), "").unwrap();
+        // A pid the sweeper calls gone, but whose folder a run still holds:
+        // a reused pid, or one hidden by another pid namespace.
+        let held = dir.join((i32::MAX - 1).to_string());
+        fs::create_dir(&held).unwrap();
+        let lease = fs::File::open(&held).unwrap();
+        lease.lock_shared().unwrap();
         sweep(&dir);
         assert!(!dead.exists());
         assert!(live.join("marker").is_file());
+        assert!(held.is_dir(), "a locked folder is a live run's");
+        drop(lease);
+        sweep(&dir);
+        assert!(!held.exists(), "a released folder is swept");
         drop(dir);
         assert!(!path.exists());
     }
@@ -185,6 +205,11 @@ mod tests {
                         // A lone test-only helper can precede production code.
                         // Track its indentation until the end of that item.
                         let indent = line.len() - code.len();
+                        // A line left of the opener ends it: a test-only
+                        // field closes with its struct's brace.
+                        if item.is_some_and(|i| !code.is_empty() && indent < i) {
+                            item = None;
+                        }
                         if code.starts_with("#[cfg(test)]")
                             || code.starts_with("#[cfg(all(test,")
                             || code.starts_with("#[test]")
