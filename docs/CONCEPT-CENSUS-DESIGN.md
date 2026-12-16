@@ -398,9 +398,14 @@ changes four things:
 | Change | Version 1 | Version 2 |
 |---|---|---|
 | The independent unit (§7.3, §7.6) | Clean, no delivery received, once per origin group | No delivery received, once per origin group, reported for all sessions and beside it for clean ones |
-| Arrangement support (§7.2) | By origin groups, clean only for the independence lines | The same, plus how many keys reach the three-group floor of the design's §11, and the session that received a delivery is left out here as in §7.3 |
+| Arrangement support (§7.2) | By origin groups, clean only for the independence lines | The same, plus how many keys reach three **floor groups** (the design's §11: origin groups merged where they share a named source of outside content, and keyless sessions of one kind counted once), with both the origin-group and the floor-group count shown. The session that received a delivery is left out here as in §7.3 |
 | Entities | Not measured | Counts of deterministic identifiers by first-seen word (design §5.3) and by kind, and how many recur across origin groups. Counts only: no identifier is written |
 | The episode unit (§3 check 5) | A session holding several runs is excluded | Unchanged in version 2. Widening to one run inside a multi-run session needs the boundary rule of the design's §5.4 first, and is its own change |
+
+Check 9 (`uncovered`) stays, so no session in the population has
+unknown taint; the design's `unknown` first-seen word is per value, for
+a result whose provenance entry is absent in a session that is otherwise
+covered. The two are different readers at different grain.
 
 What stays: every other check of §3, the origin groups of §5 (a
 trigger's runs remain one group; the design's §11 says why), the

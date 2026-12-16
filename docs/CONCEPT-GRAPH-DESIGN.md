@@ -288,9 +288,21 @@ at that message and the block the value sits in:
 | `outside` | A result marked as from outside returned it, or the conversation already held outside content when a model wrote it into an argument |
 | `unknown` | The record does not say. Treated as `outside` everywhere |
 
-A value seen more than once keeps every sighting; the word used is the
-least restrictive one that a sighting **from a different origin group**
-supports, so one session cannot launder its own value by repeating it.
+A value seen more than once keeps every sighting, and the word used is
+the **most restrictive** any sighting supports, in the order `unknown`
+and `outside`, then `own_store`, then `owner`. One sighting in outside
+content makes a value `outside` however often the owner's own stores
+return it afterwards, because a file read back from local disk may be an
+attachment the same sender wrote: `fs_read` marks nothing as from
+outside. So the word does not say where a value was *first* seen in
+time; it says the least trusted place it has ever been seen, and the
+name is kept only because "first seen" is what the tag is asked for.
+Nothing relabels a value downwards. The one way to a lighter delivery
+is the confirmed class of §11, which has its own bar.
+
+The word is read from `Message::tool_provenance`, which records per
+result whether it was marked as from outside; an entry that is absent,
+as on old recordings, is `unknown`.
 
 Counts are kept in five separate columns, never one "held" number:
 **offered**, **acted on**, **independently verified**, **contradicted**,
@@ -716,8 +728,15 @@ word (§5.3), and a delivery takes the union over what it renders.
 |---|---|---|---|
 | Structure | Roles, a concept's shape, counts | `none` | Neither axis |
 | Own | A typed identifier | `owner` or `own_store` | `private` |
-| Confirmed | A typed identifier | `outside`, and the knowledge graph holds it at its confirmed tier: an independent origin of a different kind (§5.3, §18) | `private` |
+| Confirmed | A typed identifier | `outside`, and it meets the knowledge graph's confirmed tier (§18): an independent origin of a different kind, a structured source, or the owner's own text naming it. All three count here; the owner typing an address is the common case, and it is what stops a correspondent the owner already writes to from being treated as a stranger | `private` |
 | Unconfirmed | A typed identifier | `outside` or `unknown`, not confirmed | `private` and `untrusted` (ruling 10) |
+
+The confirmed tier is ruled on the graph side and not built there yet
+(§18). Until it is, the confirmed class is decided here from this
+store's own sightings by the same three conditions, with an origin "of
+a different kind" read narrowly: a sighting in a different service from
+a different origin group. A sighting that is merely `own_store` is not
+one, for the reason given in §5.3.
 
 Ruling 10 chose delivery over withholding for the unconfirmed class,
 and its cost is stated: such a delivery marks its result as from outside
@@ -755,10 +774,33 @@ levers, and each has a bound.
 
 | Lever | Bound |
 |---|---|
-| **Selection.** Steer a run into a sequence of calls so that the sequence is learned | A concept whose support includes any session that held outside content needs support from at least three origin groups (census contract §5) before it is scored, so one message, thread or sender's repeated mail cannot mint it. Rule 3 above keeps a send out of it. The run-time interlock is unchanged, and three offers with none borne out still retire it |
+| **Selection.** Steer a run into a sequence of calls so that the sequence is learned | A concept whose support includes any session that held outside content needs support from at least three **floor groups** (below) before it is scored, so one message or one thread cannot mint it, and one sender cannot where the record names the sender. Rule 3 above keeps a send out of it. The run-time interlock is unchanged, and three offers with none borne out still retire it |
 | **Planting.** Repeat a pairing ("this kind of work, that identifier") until an edge between them is learned | An edge to an `outside` value is delivered at the unconfirmed class until an origin of a different kind confirms it, and rule 2 means it can never become a destination |
 
-The three-group floor is the author's proposal, not a measurement. A
+**Floor groups** are the census contract's origin groups (its §5), made
+coarser in two ways, because those groups were defined to count support
+and are an upper bound on independence, and a bound that carries a
+security argument must err the other way.
+
+- **Groups that share a source of outside content are one.** Where a
+  result marked as from outside names who wrote it or where it was
+  fetched from by a deterministic identifier (a mail's sender address, a
+  fetched page's host), two groups that share one are merged for the
+  floor. Origin groups key mail by thread, so without this one sender on
+  three threads would be three.
+- **Sessions with no origin key count once between them.** A
+  harness-composed opening with no goal reference, thread or hand-over
+  stands alone as its own origin group. For the floor, all such sessions
+  of one kind are a single group.
+
+Both merge too much on purpose: two unrelated senders at one large mail
+host become one source. What neither can do is separate sources the
+record does not name, so a sender who writes from three addresses at
+three hosts still makes three groups. That limit is real and is stated
+rather than closed; step 6 reports, beside each admitted concept, how
+many floor groups it had and how many sources those groups named.
+
+The number three is the author's proposal, not a measurement. A
 scheduled trigger's runs stay one origin group however many days they
 span: counting each day's run as independent would let one sender who
 writes daily stand in for several origins, which is the lever the floor
@@ -794,7 +836,7 @@ measurement; step 8 measures it.
 | 3 | The walker and a **census** (`CONCEPT-CENSUS-DESIGN.md`; its arrangement counts use step 0's extractor): counts only, read-only, bounded, over completed sessions the existing readers already admit (`runlog::Scan::admits` and the narrower transcript rules), no session with an active writer, with the owner's go-ahead | A report: eligible sessions, repeated arrangements across services, usable outcomes, clean support, eligible prediction points, independent held-out matches |
 | 4 | Forgetting: suppression, dependency registration and deletion tests | See below. Covers nodes, manifest rows, indexes, queued work, weights, learned types, prediction records, shadow logs and the stable identifiers kept for graph entities (§5.1). Built before anything that names a session is written |
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
-| 6 | The miner over the pattern language. It is the first step that reads tainted sessions to learn from them, so `CLAUDE.md`'s "provenance gates learning" paragraph gains its named exception in this change (rulings 9 and 10: concepts, entities and edges, with first-seen words and the three-group floor; `learning` unchanged), with tests that a value's first-seen word is never less restrictive than the record supports and that an unreadable one is `unknown` | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
+| 6 | The miner over the pattern language. It is the first step that reads tainted sessions to learn from them, so `CLAUDE.md`'s "provenance gates learning" paragraph gains its named exception in this change (rulings 9 and 10: concepts, entities and edges, with first-seen words and the three-group floor; `learning` unchanged), with tests that a value's first-seen word is never less restrictive than any sighting of it supports, that an unreadable one is `unknown`, that a later `own_store` sighting never lightens an `outside` value, and that one sender on three threads is one floor group | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
 | 7 | A shadow reader: lookups logged, nothing shown. Only for concepts that passed step 6 | Shadow matches line up with what later happened at a stated rate |
 | 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire |
 | 9 | Labels, word search, the single query interface | Parity with the tools it wraps |
