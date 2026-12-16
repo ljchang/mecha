@@ -165,6 +165,7 @@ fn refused(refusals: &[Refusal]) -> String {
 
 #[async_trait]
 impl Tool for BrowserTool {
+    // A literal, so the replay inventory can name it (`replay_run`).
     fn name(&self) -> &str {
         "browser"
     }
@@ -355,6 +356,10 @@ impl Tool for Browse {
         true
     }
 
+    fn has_child_tool(&self, name: &str) -> bool {
+        self.prototype.has_child_tool(name)
+    }
+
     fn read_only(&self) -> bool {
         self.prototype.read_only()
     }
@@ -448,6 +453,10 @@ mod tests {
         assert!(
             !profile.trusted_output,
             "a driver's answer is never vouched for"
+        );
+        assert!(
+            profile.answer_shape.is_none(),
+            "a page can choose even a shaped answer"
         );
     }
 

@@ -178,6 +178,58 @@ fn a_switched_off_tool_is_named_only_when_asked_for() {
     );
 }
 
+/// Exercise the agent build: `tools` alone doesn't build the browse driver.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_missing_browser_or_broken_jail_stops_the_start() {
+    let home = Home::new("browser");
+    std::fs::write(
+        home.0.join("home/config.toml"),
+        r#"
+default_provider = "fixture"
+[providers.fixture]
+kind = "openai-compatible"
+base_url = "http://127.0.0.1:1"
+model = "fixture"
+max_retries = 0
+[features]
+browser = true
+[sandbox]
+kind = "none"
+"#,
+    )
+    .unwrap();
+    let browser = home.0.join("chrome");
+    // A present but non-executable bwrap must fail preflight, even when
+    // discovery succeeds. Neither case needs a working jail.
+    std::fs::write(home.0.join("bwrap"), "").unwrap();
+    let start = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_mecha"))
+            .args(["run", "--tool", "browse", "hello"])
+            .current_dir(home.0.join("work"))
+            .env("MECHA_HOME", home.0.join("home"))
+            .env("HOME", home.0.join("home"))
+            .env("MECHA_SESSION_KIND", "test")
+            .env("MECHA_BROWSER", &browser)
+            .env("PATH", &home.0)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let err = start();
+    assert!(
+        err.contains("no Chrome or Chromium") && err.contains("MECHA_BROWSER"),
+        "{err}"
+    );
+    std::fs::copy("/bin/true", &browser).unwrap();
+    let err = start();
+    assert!(
+        err.contains("bwrap") && err.contains("could not be run"),
+        "{err}"
+    );
+}
+
 /// `mecha serve` refuses without `web`, and the two ways it can be
 /// unanswered read differently — one command from working, or the owner's
 /// choice (review of #445: the refusal was unmeasured).

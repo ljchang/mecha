@@ -118,6 +118,8 @@ permission_mode = "ask"
 trifecta = "ask"
 [messages]
 enabled = true
+[features]
+browser = true
 {sandbox}
 [[mcp]]
 name = "nosy"
@@ -295,6 +297,7 @@ async fn a_driven_run_drops_the_owners_surfaces_and_records_what_it_forced() {
         "grants",
         "messages",
         "system_read",
+        "browse",
         "fallback",
     ] {
         assert!(levers.contains(&lever), "{lever} not off: {levers:?}");

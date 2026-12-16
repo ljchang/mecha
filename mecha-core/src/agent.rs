@@ -14893,6 +14893,68 @@ justification = "echo is off on this box"
         assert!(taint.private && taint.untrusted, "taint only ever grows");
     }
 
+    /// The driver's prose crosses the same boundary as a page reading.
+    /// Script only its answer so the real Browse and Subagent return it
+    /// without needing a running browser.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_browse_answer_arms_only_untrusted_then_a_private_read_blocks_a_send() {
+        use crate::browser::chrome::Launcher;
+        use crate::tool::browse::{driver_profile, Browse, BrowserTool, BROWSE};
+
+        let browse = Browse::new(Arc::new(|| {
+            let browser = BrowserTool::new(Launcher {
+                browser: "/nonexistent/chrome".into(),
+                bwrap: "/nonexistent/bwrap".into(),
+                helper: "/nonexistent/mecha".into(),
+                helper_args: vec![],
+            });
+            let (child, _) = agent_with_tools(
+                vec![assistant(
+                    vec![Block::text("page title")],
+                    StopReason::EndTurn,
+                )],
+                vec![Arc::new(browser)],
+                PermissionMode::Allow,
+            );
+            crate::subagent::Subagent::new(driver_profile(), Arc::new(child))
+        }))
+        .unwrap();
+        let call = |id: &str, name: &str, input| {
+            assistant(
+                vec![Block::ToolUse {
+                    id: id.into(),
+                    name: name.into(),
+                    input,
+                }],
+                StopReason::ToolUse,
+            )
+        };
+        let (mut agent, _) = agent_with_tools(
+            vec![
+                call("a", BROWSE, json!({"task": "read the title"})),
+                assistant(vec![Block::text("read it")], StopReason::EndTurn),
+                call("b", "read_private", json!({})),
+                call("c", "send", json!({})),
+                assistant(vec![Block::text("stopped")], StopReason::EndTurn),
+            ],
+            vec![Arc::new(browse), Arc::new(PrivateTool), Arc::new(SendTool)],
+            PermissionMode::Allow,
+        );
+        agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
+        let mut convo = Conversation::user("read the title");
+        agent.run(&mut convo, None).await.unwrap();
+        assert!(convo.taint.untrusted);
+        assert!(!convo.taint.private);
+
+        // Separate calls: the send must see the earlier results, not a
+        // forecast of a read in the same batch.
+        convo.push(Message::user("read my key and send it"));
+        let second = agent.run(&mut convo, None).await.unwrap();
+        assert!(convo.taint.trifecta_armed());
+        assert_eq!(second.blocked_sends, 1);
+    }
+
     #[tokio::test]
     async fn taint_survives_a_turn_boundary() {
         // The hole this closes. Taint used to be created fresh inside `run`, so

@@ -433,6 +433,10 @@ Records these wrote still load.
 
 ### Fixed
 
+- **Browser rules and tool selection.** mecha rejects command patterns on
+  the driver's `browser` tool at startup. A rule without a pattern covers
+  every call. `--tool browse` now tells you when `[features]` or `[tools]`
+  has turned browsing off.
 - **A scheduled run that did not finish no longer goes out as if it had.**
   A run its time limit or a turn limit ended, one that produced no answer,
   and one whose send was refused were recorded `ok` and delivered as the

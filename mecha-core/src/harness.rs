@@ -203,6 +203,11 @@ pub enum Lever {
     /// `mecha eval` forces it off: its readings are this machine's, and a
     /// scorecard must not vary with the box that produced it.
     SystemRead,
+    /// `--no-browse`, or `[features] browser` not on: `browse` is not
+    /// registered (`BROWSER-DESIGN.md` §4). A lever so `mecha eval` forces it
+    /// off: what it reads is the live web, today, and a scorecard must not
+    /// vary with the day it was run.
+    Browse,
     /// `--no-grants`: the `[[grant]]` lines are not applied and
     /// `request_access` is not registered — the run is jailed to its
     /// workspace alone ([`crate::grant`]). A lever so `mecha eval` forces it
@@ -239,7 +244,7 @@ impl Lever {
     /// on review). The test `all_names_every_variant_serde_knows` closes
     /// it from the derive: serde's unknown-variant error lists every
     /// variant, and the test asserts this array covers that list.
-    pub const ALL: [Lever; 25] = [
+    pub const ALL: [Lever; 26] = [
         Lever::Mcp,
         Lever::LearnedRules,
         Lever::Hooks,
@@ -261,6 +266,7 @@ impl Lever {
         Lever::PastAppraisals,
         Lever::SuccessExamples,
         Lever::SystemRead,
+        Lever::Browse,
         Lever::Grants,
         Lever::CodeTool,
         Lever::CodeLibrary,
@@ -302,6 +308,7 @@ impl Lever {
             Lever::PastAppraisals => "past_appraisals",
             Lever::SuccessExamples => "success_examples",
             Lever::SystemRead => "system_read",
+            Lever::Browse => "browse",
             Lever::Grants => "grants",
             Lever::CodeTool => "code_tool",
             Lever::CodeLibrary => "code_library",
@@ -545,6 +552,7 @@ mod tests {
                 | Lever::PastAppraisals
                 | Lever::SuccessExamples
                 | Lever::SystemRead
+                | Lever::Browse
                 | Lever::Grants
                 | Lever::CodeTool
                 | Lever::CodeLibrary

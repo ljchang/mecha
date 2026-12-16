@@ -684,6 +684,12 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// Can a scripted refusal fire in a child this tool runs? Only for
+    /// startup diagnostics (`inert_rules`), never for dispatch.
+    fn has_child_tool(&self, _name: &str) -> bool {
+        false
+    }
+
     /// Does this tool run a program whose calls come back to the dispatch
     /// running it, as host calls (`CODE-MODE-DESIGN.md` §7)?
     ///
@@ -2199,8 +2205,8 @@ impl FileDenyApprover {
     }
 }
 
-/// The rules that can never fire in a run because they name a tool no
-/// registered tool answers to — a typo, or a tool an arm's lever removed.
+/// Rules that can never fire because neither the run nor a child it can
+/// start has the named tool. Children inherit scripted refusals too.
 /// Nothing narrower: a read-only tool reaches an approver under a `prompt`
 /// rule or the interlock, and calling its rule inert told an operator to
 /// delete a live one (found on review). Checked by `setup::build` against
@@ -2214,10 +2220,8 @@ pub fn inert_rules<'a>(
         if r.tool == "*" {
             return None;
         }
-        match registry.get(&r.tool) {
-            None => Some((r, "names no tool in this run")),
-            Some(_) => None,
-        }
+        (registry.get(&r.tool).is_none() && !registry.iter().any(|t| t.has_child_tool(&r.tool)))
+            .then_some((r, "names no tool in this run"))
     })
 }
 

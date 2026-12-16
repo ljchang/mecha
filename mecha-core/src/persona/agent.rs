@@ -411,6 +411,9 @@ pub fn levers_off(
             // Not on a persona's tool list (`SYSTEM-STATE-DESIGN.md` R3):
             // personas have no use for the machine's state.
             Lever::SystemRead => true,
+            // Not on a persona's tool list: a character does not browse for
+            // the owner, and its chats hold the owner's words.
+            Lever::Browse => true,
             // A persona is a character, not the assistant: it is never given
             // the owner's directories, standing or asked for.
             Lever::Grants => true,

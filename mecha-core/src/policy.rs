@@ -227,6 +227,8 @@ const NON_COMMAND_BUILTINS: &[&str] = &[
     "http_fetch",
     "web_search",
     "web_open",
+    "browse",
+    "browser",
     "image_generate",
     "image_view",
     "video_generate",
@@ -1962,10 +1964,16 @@ mod tests {
 
     #[test]
     fn a_patterned_rule_on_a_commandless_tool_is_never_silently_inert() {
-        let mut r = rule("fs_write", &[&["/etc/passwd"]], RuleDecision::Forbid);
-        r.examples = vec!["/etc/passwd".into()];
-        let err = ExecPolicy::from_config(&[r], true).unwrap_err().to_string();
-        assert!(err.contains("takes no command"), "{err}");
+        for (tool, word) in [
+            ("fs_write", "/etc/passwd"),
+            ("browse", "open"),
+            ("browser", "open"),
+        ] {
+            let mut r = rule(tool, &[&[word]], RuleDecision::Forbid);
+            r.examples = vec![word.into()];
+            let err = ExecPolicy::from_config(&[r], true).unwrap_err().to_string();
+            assert!(err.contains("takes no command"), "{tool}: {err}");
+        }
 
         // An MCP tool the crate cannot know about: the rule loads, and at
         // call time asks with the reason rather than doing nothing.

@@ -138,7 +138,9 @@ pub struct LiveGate {
 /// §Session records and replay).
 pub const READ_ONLY_WRITERS: &[&str] = &[
     "ask_user",
-    // `type` with `submit: true` can post a public form.
+    // A page's form can be submitted, signed in nowhere
+    // (`BROWSER-DESIGN.md` §8.1): `type` with `submit: true` posts it, and
+    // every page it opens is a request out.
     "browser",
     "http_fetch",
     "hud_propose",

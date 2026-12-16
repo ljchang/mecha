@@ -5412,6 +5412,51 @@ whoever serves that page. A per-conversation budget of blind calls is the
 bound, and it has not shipped yet. `http_fetch` is unchanged: a URL from
 anywhere else goes through it and is refused when armed.
 
+## The browser
+
+`browse` (`tool/browse.rs`) is a driver run with one tool, `browser`, over
+real Chrome (`browser/`). The design and its rulings are
+`docs/BROWSER-DESIGN.md`; this section is what a change must not break.
+Step 1 only: the open browser, signed in nowhere. Linux only so far.
+
+- **The jail is the first layer, the flags the second.** Chrome runs in
+  `bwrap --unshare-all`, loopback included, and its one route out is a
+  socket file bound into the jail, on which the vetting proxy
+  (`browser/proxy.rs`) listens. A relay inside (`mecha browser-inside`,
+  answered at the top of `main` and refusing to run unless the jail told it
+  what to do) gives Chrome the loopback port `--proxy-server` needs. A flag
+  a later Chrome ignores costs pages, never a page reaching this machine.
+- **The proxy resolves, refuses on *any* internal answer, and connects only
+  to the addresses it vetted.** No setting loosens it; the owner's lists
+  only narrow, and an allowlist that lowers to nothing admits nothing (it
+  once admitted everything, review of #1087). `Host` is written from the
+  vetted address, never carried from the client.
+- **`--host-resolver-rules` must exclude the proxy's own address**, or no
+  page loads at all; inside the jail that address holds only the relay.
+- **Chrome's own requests are off by managed policy**, bound read-only into
+  the jail; flags did not stop them (Chrome 158 contacted its maker three
+  times with no page asking). A real-browser test fails on any host the
+  page did not ask for.
+- **Driven over a pipe, never a port** (`browser/cdp.rs`): fds 3 and 4. A
+  new pipe is often already 3 and 4, and `dup2` onto itself keeps
+  close-on-exec, so the ends are lifted to 20 and above first.
+- **A page cannot write a line of a reading** (`browser/page.rs`): every
+  name and text is a quoted JSON string, references come from the last
+  reading's map and never from text, and any action ends them. Only
+  `http`/`https` are opened.
+- **`browser` is `Chosen` unconditionally.** Never narrowed by its jail the
+  way `shell` is by a sandbox with no network: this jail keeps a route out
+  on purpose.
+- **`browse` is a fresh `Subagent` per call**, so a new browser and
+  profile per task, at most two at once. Its reach is derived from the
+  driver's registry. **The driver holds the browser and nothing else**, and
+  that is held by `the_browse_driver_holds_the_browser_and_nothing_else` in
+  setup, not by the interlock: a private reader added there would make
+  `browse` declare private data, refused from most chats.
+- Off by `[features] browser` (default off), `--no-browse`, and
+  `Lever::Browse`, which `mecha eval` throws and an experiment refuses to
+  force on. Never on a persona's list.
+
 ## mecha-mail
 
 `mecha-mail/` is a **library plus four thin MCP binaries**, and it is how
