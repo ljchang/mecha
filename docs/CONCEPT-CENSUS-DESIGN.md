@@ -413,8 +413,13 @@ grain.
 Version 2 extends what the census **holds in memory** (§1), and says
 so: beside one transcript at a time, the per-session rows of counts and
 the grouping keys of §5, it holds the deterministic source identifiers
-the floor-group merge keys on (a sender address, a fetched host) and
-the entity identifiers it counts recurrence over. Like the
+the floor-group merge keys on and the entity identifiers it counts
+recurrence over. In version 2 the only such source is a fetched host
+requested while the conversation held no outside content. The front
+door's sender is in the front door's store, which §1 does not let the
+census read and version 2 does not add; mail and Slack record no
+sender. So front-door, mail and Slack sessions each count once per
+tool, and the floor-group count is that coarse on purpose. Like the
 opening-prompt key, they are compared in memory and never written: the
 report carries counts, and no identifier.
 

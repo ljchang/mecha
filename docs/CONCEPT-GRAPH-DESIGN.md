@@ -815,7 +815,7 @@ conversation, `jobs::arm`: `private` when the tool **declares** it, and
 from outside (`ToolOutput::external`). Both axes need the declaration;
 the mark only decides the second. A recall after a failed call is a
 dispatched tool (`ErrorRecall`'s `tool`), and a declaration is fixed
-when the tool is registered, so the classes cannot be a union computed
+when the tool is built, so the classes cannot be a union computed
 at render time. There are **two tools**:
 
 - a **structure tool**, declaring neither axis, that can render only the
@@ -860,7 +860,13 @@ in `jobs::render`, the same arming in `jobs::arm`. The declaration
 arming reads is the tool's own, read from the tool in the second map,
 never supplied by the caller. The only thing that differs is which map
 a name is resolved in, and that is decided by where the call was
-issued.
+issued. Three lookups resolve a name today and all three must consult
+the second map for such a call: dispatch itself, `Agent::terms` (which
+feeds `jobs::arm` and `jobs::render`), and `Agent::turn_taint`, the
+forecast the interlock is gated against. The last fails the other way
+from the rest: a name it cannot find contributes neither axis. Neither
+delivery tool can send, so nothing follows from that today, but it is
+on the list so that it is not found in review of the code.
 
 Keeping the model out is the choice, and it is what makes the rest
 small. If the model could call the structure tool it would be an
@@ -1069,6 +1075,10 @@ silent: vouching bounds which identifier, not what it is paired
 with. So an edge whose support includes any session that held outside
 content is not delivered until three floor groups support it.
 
+**Where the floor sits.** For a concept, before it is scored (§8 item
+0), and admission checks it again (§9). For an entity edge, which is
+not scored, before it is delivered.
+
 **Floor groups** are the census contract's origin groups (its §5), made
 coarser in two ways, because those groups were defined to count support
 and are an upper bound on independence, and a bound that carries a
@@ -1077,10 +1087,15 @@ security argument must err the other way.
 - **Groups that share a source of outside content are one.** The
   source is read from a field the sender does not write, and never
   parsed from a result's own bytes, where one sender could name a new
-  source in every message. One such field exists in a recorded session
-  today: the sender the front door (`frontdoor`) and the Slack
-  transport keep in their own records, which the transport writes. Two
-  groups that share one are merged for the floor.
+  source in every message. One such field exists today, and it is not
+  in the session file: the front door's `frontdoor::Record::reply_to`,
+  the address the box proved a stranger controls, written by the drain
+  and joined to a session by `Record::triage_session`. Two groups that
+  share one are merged for the floor. The Slack transport keeps no
+  sender durably (its attach record has channel, thread and session;
+  the one sender it holds lasts only while the connector runs), so a
+  Slack session has no recorded source and falls under the
+  once-per-tool rule below until a transport writes one.
 - **A fetched host is such a field only when nothing outside chose
   it.** The host a fetch requested is in the call's input, which a
   model wrote, and §5.3 already says what that is worth: in a
