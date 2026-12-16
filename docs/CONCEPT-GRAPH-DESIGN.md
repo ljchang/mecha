@@ -419,7 +419,7 @@ into runs through a structural channel. So:
 | Scored | Come from a local quarantined pass over authorised training inputs only. Authorised is about who may read a record (rule 7); a session's taint does not remove it from training (rule 11). Parse in a bounded, closed, typed grammar: no unknown operator, no free string, no executable predicate, no invented reference, no recursion. Code rebuilds the bindings and checks the evidence itself |
 | Stored | Be kept as model-proposed. Every revision consulted, including rivals and counterexamples, is rechecked for currency, authority and scope, and registered for forgetting |
 | Shadow-matched | Be a frozen version that passed an independent test. Matches are logged, protected and forgettable, and influence no action, question, prompt or learning |
-| Delivered | Have complete coverage (every supporting record read, and the first-seen word of every value known), authorised dependencies, and admission by the computed rule of §9. What a run sees is rendered by the harness from verified bindings, at the delivery class its support earns (§11). No byte chosen by the proposer is ever rendered |
+| Delivered | Have complete coverage (every supporting record read, and the first-seen word of every value resolved; `unknown` is a resolution, §5.3), authorised dependencies, and admission by the computed rule of §9. What a run sees is rendered by the harness from verified bindings, at the delivery class its support earns (§11). No byte chosen by the proposer is ever rendered |
 
 The existing concept code is the model for the checks
 (`memory::concept::{prepare_concept_mode, recheck_sources,
@@ -721,22 +721,51 @@ not be read).
 
 ### Delivery classes (rulings 9 and 10)
 
-What a delivery arms is decided per rendered value, from its first-seen
-word (§5.3), and a delivery takes the union over what it renders.
+What a delivery arms follows from the first-seen word (§5.3) of what it
+renders. The two axes arm by different mechanisms, and the classes are
+built on that difference and not on a union computed at render time.
+`private` is armed from a tool's **declared** `Capabilities` when the
+call is dispatched (`Agent::turn_taint`), before any result exists;
+`untrusted` is armed per result, from `ToolOutput::external`. A recall
+after a failed call is a dispatched tool (`ErrorRecall`'s `tool`). So
+there are **two registered tools**:
+
+- a **structure tool**, declaring neither axis, that can render only the
+  structure class. It is the tool whose test is that a delivery leaves
+  the conversation's taint as it found it;
+- an **entity tool**, declaring `private`, that renders identifiers. It
+  arms `private` on every call, whatever it renders, and marks its
+  result as from outside exactly when an unconfirmed identifier is in
+  it.
+
+Which tool a delivery goes through is the harness's choice from what
+the matched concept would render, never the model's.
 
 | Class | What is rendered | First seen | Arms |
 |---|---|---|---|
 | Structure | Roles, a concept's shape, counts | `none` | Neither axis |
 | Own | A typed identifier | `owner` or `own_store` | `private` |
-| Confirmed | A typed identifier | `outside`, and it meets the knowledge graph's confirmed tier (§18): an independent origin of a different kind, a structured source, or the owner's own text naming it. All three count here; the owner typing an address is the common case, and it is what stops a correspondent the owner already writes to from being treated as a stranger | `private` |
+| Confirmed | A typed identifier | `outside`, and confirmed by one of: an independent origin of a different kind; a structured source; or **the owner's recorded act on it** (below) | `private` |
 | Unconfirmed | A typed identifier | `outside` or `unknown`, not confirmed | `private` and `untrusted` (ruling 10) |
 
+The first two conditions are the knowledge graph's confirmed tier
+(§18). The third is deliberately narrower than that tier's "the owner's
+own text". `agent::owner_text` cannot tell what the owner wrote from
+what the owner pasted, and quoting the mail under discussion into a chat
+is ordinary use, so free owner text naming an identifier would confirm
+whatever a sender put in the mail: the same laundering §5.3 refuses for
+a file read back from disk. What confirms is an act the harness records
+as the owner's and that names the identifier in a structured field: a
+send the owner released to that address (the outbox's record of the
+release), a recipient the owner saved, a path the owner granted. This is
+also what stops a correspondent the owner already writes to from being
+treated as a stranger.
+
 The confirmed tier is ruled on the graph side and not built there yet
-(§18). Until it is, the confirmed class is decided here from this
-store's own sightings by the same three conditions, with an origin "of
-a different kind" read narrowly: a sighting in a different service from
-a different origin group. A sighting that is merely `own_store` is not
-one, for the reason given in §5.3.
+(§18). Until it is, the class is decided here from this store's own
+records, with an origin "of a different kind" read narrowly: a sighting
+in a different service from a different floor group (below). A sighting
+that is merely `own_store` is not one, for the reason given in §5.3.
 
 Ruling 10 chose delivery over withholding for the unconfirmed class,
 and its cost is stated: such a delivery marks its result as from outside
@@ -745,8 +774,9 @@ data, which the delivery itself arms, it completes the trifecta and the
 interlock refuses every `Chosen` send from then on. A recall can
 therefore switch the interlock on in a run that was clean until it
 asked. That is the honest reading of what was delivered, and it is why
-the three forms are kept apart: a run that needs only the structure is
-never charged for an entity it was not shown. The delivery experiment
+there are two tools: a run that needs only the structure goes through
+the structure tool and is never charged for an entity it was not
+shown. The delivery experiment
 counts interlock refusals after a delivery by class, in both arms.
 
 Four rules hold for every class.
@@ -760,9 +790,16 @@ Four rules hold for every class.
    is never accepted by the harness as the destination of a staged or
    direct send; the destination comes from the owner's words or the
    thread being answered, as now.
-3. **No concept contains a tool whose recipient the model names**
-   (`Egress::Chosen`). An arrangement that ends in such a call is mined
-   up to the call and no further.
+3. **No concept contains a tool whose recipient the model can name**
+   (`Egress::Chosen`). The class is taken from the **widest declaration
+   the tool can make**, not from the run it was recorded in: `shell` is
+   `Chosen` unconfined and `None` confined, the surface store keeps a
+   tool's name and schema and never its capabilities, and an arrangement
+   mined from a confined run would otherwise be delivered into an
+   unconfined one. So `shell` is always out, a sandboxed server's tools
+   are classed as if unconfined, and a tool the current registry does
+   not know is `Chosen`. An arrangement that ends in such a call is
+   mined up to the call and no further.
 4. **Matching is not delivery.** The miner and the shadow reader use
    values of every class to align episodes, inside code that renders
    nothing. Only what a run is shown is classed.

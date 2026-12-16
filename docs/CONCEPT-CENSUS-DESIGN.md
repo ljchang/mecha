@@ -407,6 +407,14 @@ unknown taint; the design's `unknown` first-seen word is per value, for
 a result whose provenance entry is absent in a session that is otherwise
 covered. The two are different readers at different grain.
 
+Version 2 extends what the census **holds in memory** (§1), and says
+so: beside one transcript at a time, the per-session rows of counts and
+the grouping keys of §5, it holds the deterministic source identifiers
+the floor-group merge keys on (a sender address, a fetched host) and
+the entity identifiers it counts recurrence over. Like the
+opening-prompt key, they are compared in memory and never written: the
+report carries counts, and no identifier.
+
 What stays: every other check of §3, the origin groups of §5 (a
 trigger's runs remain one group; the design's §11 says why), the
 definitions of §6, read-only, counts only, and no figure from any run
