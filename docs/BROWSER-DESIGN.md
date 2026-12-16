@@ -819,12 +819,24 @@ what narrow the first step; nothing here removes the second.
   from M-C13.
 - **The last `update.googleapis.com`.** Answered: it is the on-device model
   manifest (§12.2 item 8), and no policy or flag in Chromium stops it. Brave
-  stops it by patching the source with a deny list of component ids. Left is
-  the choice: another pinned source (Playwright's Chromium for arm64, which
-  would also make Linux and the VM run one browser build, BRM1's words taken
-  literally, if that build lacks the component), or the residual stated,
-  with the proxy refusing those hosts for the open browser as the evidence.
-  The owner rules then; the gate does not pass on a reinterpretation.
+  stops it by patching the source with a deny list of component ids.
+  Playwright's builds, measured: Playwright 1.66 installs Google's Chrome
+  for Testing 160.0.8195.19 for Linux arm64 (from `cdn.playwright.dev`) and
+  its headless shell of the same version. With the same flags and the policy
+  at both `/etc/chromium` and `/etc/opt/chrome` paths, the full build still
+  asked for `clients2.google.com/time`, `www.google.com`, `content-
+  autofill.googleapis.com` and `redirector.gvt1.com`. The headless shell
+  asked for nothing but the page, on `example.com` and on a Wikipedia
+  article alike, and peaked at 123 MB in the guest for that article against
+  230 to 285 MB for Debian's Chromium. Under the flags of §12.3 (`nobody`,
+  no capabilities, read-only root) its renderer runs in its own user and PID
+  namespaces with `Seccomp: 2` and `NoNewPrivs: 1`, so item 7 holds for it.
+  The headless shell is a build for Linux x86_64 too, so both walls could
+  run it, which removes "the browser build" from BRM2's three differences.
+  Owed before choosing it: that step 1's CDP use and page reading work on
+  it, and how a pinned build is fetched and verified (a hash per
+  architecture). The owner rules between it and the residual stated; the
+  gate does not pass on a reinterpretation.
 
 **The Macs this does not cover.** `container` needs macOS 26 or later,
 Apple silicon, an administrator's install (its package writes to
