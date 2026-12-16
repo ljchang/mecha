@@ -9200,6 +9200,13 @@ nothing. Editor shell-outs from the TUI go through `self_cli_interactive`,
 which inherits the real terminal — `.output()` hands `$EDITOR` a pipe for a
 screen and a closed stdin for a keyboard, which was a real bug.
 
+**Every web draft review uses `DraftCard.svelte`.** The outbox pane and
+the chat that staged the draft mount it by draft id, with the whole
+`GET /api/outbox/{id}` detail. A page adds controls through props and
+callbacks, such as Later in chat or the outbox's keys and hold with Undo.
+A reply went to its own writer after approval in chat, where the old card
+omitted the newer sender the outbox would have shown.
+
 **The web outbox sends in one press, armed or not — the TUI still confirms.**
 The two review surfaces differ in what "reviewed" costs, deliberately. Every
 draft the assistant writes is armed (it read the owner's mail to write it), so

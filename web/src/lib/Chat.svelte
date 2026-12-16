@@ -30,10 +30,9 @@
   import ClipPlayer from './ClipPlayer.svelte';
   import { carriesFiles, droppedFiles, withAttachments } from './attach.js';
   import { parseGrantCommand, revocable } from './grants.js';
-  import { rowSummary, ROUTING_KEYS } from './outbox-view.js';
-  import { placeDrafts, supersededBy, unfilled, unconfirmed, draftedLine, draftClock } from './chat-drafts.js';
-  import ReplyRecipients from './ReplyRecipients.svelte';
-  import { mayRelease, approveRequest, hasSavedRecipients } from './reply-recipients.js';
+  import DraftCard from './DraftCard.svelte';
+  import { SvelteMap } from 'svelte/reactivity';
+  import { draftEntry, placeDrafts, supersededBy, unfilled, draftedLine, draftClock } from './chat-drafts.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { autoChip, autoCoversJobs, autoFrom, autoOffered } from './chat-auto.js';
@@ -762,7 +761,7 @@
       const draft = await res.json();
       // And one that landed while this was on the wire.
       if (drawn()) return;
-      pushEntry({ kind: 'draft', id, draft, busy: false, showSource: false });
+      pushEntry(draftEntry(draft, { draft }));
     } catch (e) {
       if (drawn()) return;
       // "Could not read it back" and "nothing was staged" are opposite
@@ -778,53 +777,27 @@
     }
   }
 
-  function recipientsSaved(updated) {
-    // A chat read may have rebuilt the card during the save.
-    const entry = entries.find((e) => e.kind === 'draft' && e.id === updated.id);
-    if (entry) {
-      entry.draft = updated;
-      entry.error = null;
-    }
-  }
+  // Each draft card's read of its thread as it is now, by draft id. Kept
+  // here and not in the card: Later and "review it" unmount a card, and a
+  // card that forgot its last read would ask the mailbox again on every
+  // toggle (each is a `mecha mail show` and a provider round trip).
+  const draftThreads = new SvelteMap();
 
-  async function releaseDraft(entry) {
-    const { id } = entry;
-    const { label, headline } = entry.draft;
-    // The card is looked up by id after every wait, as `fillDrafts` does: a
-    // re-read rebuilds each listed card, so the object this started from
-    // may no longer be the one on the page. Written to a card that had been
-    // replaced, `busy = false` never landed, and the card sat at "sending…".
-    const card = () => entries.find((e) => e.kind === 'draft' && e.id === id);
-    entry.busy = true;
-    try {
-      // A reply goes with the recipients this card showed, the thread's
-      // or the ones the owner saved, and is held to them. A card that
-      // showed neither cannot send it.
-      const res = await fetch(`/api/outbox/${id}/approve`, approveRequest(entry.draft.tool, entry.draft.args, entry.recipients));
-      if (!res.ok) throw new Error((await res.text()).trim());
-      // The card is replaced rather than ticked: it was a question, and a
-      // question that has been answered is a fact about what happened.
-      const sent = { kind: 'drafted', id, state: 'sent', status: 'sent', when: new Date().toISOString(), label, headline };
-      entries = entries.map((e) => (e.kind === 'draft' && e.id === id ? sent : e));
-    } catch (e) {
-      const failed = card();
-      if (failed) {
-        failed.busy = false;
-        failed.error = String(e?.message ?? e);
-        // The thread may be why: read who the reply goes to again.
-        failed.rereadRecipients = (failed.rereadRecipients ?? 0) + 1;
-      }
-      // A release that failed may have left the store unsure whether it
-      // went. Read the draft again, so the card stops offering Send if so.
-      try {
-        const res = await fetch(`/api/outbox/${id}`);
-        const draft = res.ok ? await res.json() : null;
-        const now = card();
-        if (draft && now) now.draft = draft;
-      } catch {
-        // The error above already says the send did not go through.
-      }
+  function draftChanged(updated, note) {
+    // A chat read may have rebuilt the entry during the save. Look it
+    // up by id after every wait, as `fillDrafts` does. The card itself
+    // stays keyed by id, so its busy flag and editor stay with it too.
+    const entry = entries.find((e) => e.kind === 'draft' && e.id === updated.id);
+    if (!entry) return;
+    if (updated.status === 'pending') {
+      entry.draft = updated;
+      entry.failed = updated.error ?? null;
+      return;
     }
+    // The card is replaced rather than ticked: it was a question, and a
+    // question that has been answered is a fact about what happened.
+    const settled = draftEntry({ ...updated, resolved_at: new Date().toISOString() });
+    entries = entries.map((e) => e === entry ? { ...settled, note } : e);
   }
 
   // Later folds the card to a line. It is still waiting, so it still says
@@ -850,7 +823,7 @@
           if (!res.ok) throw new Error((await res.text()).trim());
           const draft = await res.json();
           const entry = card();
-          if (entry) entry.draft = draft;
+          if (entry) draftChanged(draft);
         })
         .catch((e) => {
           const entry = card();
@@ -2605,7 +2578,9 @@
     {#if error}
       <div class="notice">{error}</div>
     {/if}
-    {#each entries as entry, i}
+    <!-- A catch-up can move the live card under its call. Key it by id
+         so a read cannot lose an edit or give it to the next draft. -->
+    {#each entries as entry, i (entry.kind === 'draft' ? `draft:${entry.id}` : i)}
       {#if entry.kind === 'user' && followUpWake(entry.text) !== null}
         <!-- The harness waking this chat for a follow-up it proposed: not the
              owner's words, so not the owner's bubble. -->
@@ -2799,19 +2774,12 @@
       {:else if entry.kind === 'notice'}
         <div class="notice">{entry.text}</div>
       {:else if entry.kind === 'drafted'}
-        <div class="notice">{draftedLine(entry, draftClock)}</div>
+        <div class="notice">{draftedLine(entry, draftClock)}{entry.note ? ` ${entry.note}` : ''}</div>
       {:else if entry.kind === 'draft' && !entry.draft}
         <div class="notice">
           {entry.error
             ? `a draft was staged — ${entry.error}`
             : `a draft is waiting — ${entry.headline || entry.label || 'reading it'}…`}
-        </div>
-      {:else if entry.kind === 'draft' && unconfirmed(entry)}
-        <!-- Sending again before anyone checks is how a mail goes out twice
-             (Outbox.svelte): no Send here, and the outbox is where the owner
-             says what the destination shows. -->
-        <div class="notice">
-          {draftedLine({ state: 'uncertain', headline: entry.draft.headline, label: entry.draft.label })}
         </div>
       {:else if entry.kind === 'draft' && entry.later}
         <div class="notice">
@@ -2819,86 +2787,17 @@
           <button class="dtoggle" onclick={() => (entry.later = false)}>review it</button>
         </div>
       {:else if entry.kind === 'draft'}
-        {@const d = entry.draft}
-        {@const sum = rowSummary(d)}
-        {@const addressed = hasSavedRecipients(d.tool, d.args)}
-        {@const routing = addressed ? [...ROUTING_KEYS, 'recipients'] : ROUTING_KEYS}
-        {@const inline = ([k, v]) => !routing.includes(k) || (k === 'reply_all' && v === 'true' && !addressed)}
-        <div class="qcard dcard">
-          <div class="qhead">
-            <span class="qkicker">drafted — send it?</span>
-            <span class="qtool">{d.label}</span>
-          </div>
-          <!-- The taint warning sits above everything, as it does in every
-               other review surface: it is the one thing that changes how the
-               rest should be read. -->
-          {#if d.taint?.armed}
-            <div class="dwarn">
-              Written while third-party text was in this conversation — read the
-              addressing carefully.
-            </div>
-          {/if}
-          <!-- A reply's arguments are a thread id and prose: say who and what
-               from the thread it read, as the outbox does — a sender only
-               from a verified read (outbox-view.js, rowSummary). -->
-          {#if d.headline || sum?.subject}<div class="dheadline">{d.headline || sum.subject}</div>{/if}
-          {#if sum?.who && !d.headers.some(([k]) => k === 'to')}
-            <div class="dfield"><span class="dkey">replying to</span><span>{sum.who}</span></div>
-          {/if}
-          {#each d.headers as [name, value]}
-            <div class="dfield"><span class="dkey">{name}</span><span>{value}</span></div>
-          {/each}
-          <ReplyRecipients
-            draft={d}
-            disabled={entry.busy}
-            stamp={entry.rereadRecipients ?? 0}
-            onread={(r) => (entry.recipients = r)}
-            onsaved={recipientsSaved}
-          />
-          {#if d.body}<div class="dbody">{d.body}</div>{/if}
-          {#each d.other.filter(inline) as [name, value]}
-            <div class="dfield"><span class="dkey">{name}</span><span>{value}</span></div>
-          {/each}
-          <!-- Every argument stays reachable (DraftView's guarantee): the
-               routing ids folded above are one click away, as in the outbox. -->
-          {#if d.other.some(([k]) => routing.includes(k))}
-            <button class="dtoggle" onclick={() => (entry.showArgs = !entry.showArgs)}>
-              {entry.showArgs ? 'hide' : 'show'} the exact arguments
-            </button>
-            {#if entry.showArgs}
-              {#each d.other.filter((field) => !inline(field)) as [name, value]}
-                <div class="dfield"><span class="dkey">{name}</span><span>{value}</span></div>
-              {/each}
-            {/if}
-          {/if}
-          <!-- A reply's reviewable object includes what it replies to, and
-               these bytes are third-party text: every line is marked, because
-               a heading scrolls off and a per-line gutter cannot. -->
-          {#if d.sources?.length}
-            <button class="dtoggle" onclick={() => (entry.showSource = !entry.showSource)}>
-              {entry.showSource ? 'hide' : 'show'} what this answers
-            </button>
-            {#if entry.showSource}
-              {#each d.sources as src}
-                <div class="dsrchead">{src.heading}</div>
-                <div class="dsrc">{src.text}</div>
-              {/each}
-            {/if}
-          {/if}
-          {#if entry.error}
-            <div class="dwarn">{entry.error}</div>
-          {:else if entry.failed || d.error}
-            <div class="dwarn">The last attempt did not send: {entry.failed || d.error}</div>
-          {/if}
-          <div class="qrow">
-            <button class="qbtn" disabled={entry.busy || entry.recipients?.editing} onclick={() => keepDraft(entry)}>
-              Later
-            </button>
-            <button class="qbtn primary" disabled={entry.busy || !mayRelease(d.tool, d.args, entry.recipients)} onclick={() => releaseDraft(entry)}>
-              {entry.busy ? 'sending…' : 'Send now'}
-            </button>
-          </div>
-          <div class="qfoot">Later leaves it in the outbox — nothing here throws a draft away</div>
+        <div class="draft-review">
+          <DraftCard
+            detail={entry.failed ? { ...entry.draft, error: entry.failed } : entry.draft}
+            live={draftThreads}
+            onchange={draftChanged}
+            onlater={() => keepDraft(entry)}
+          >
+            {#snippet footnote()}
+              <div class="qfoot">Later leaves it in the outbox. You can review it here again.</div>
+            {/snippet}
+          </DraftCard>
         </div>
       {:else if entry.kind === 'question' && entry.qkind === 'approval'}
         <div class="qcard">
@@ -4011,44 +3910,8 @@
     flex-direction: column;
     gap: 10px;
   }
-  .dcard {
-    gap: 8px;
-  }
-  .dwarn {
-    font-size: 12px;
-    line-height: 1.45;
-    color: var(--hazard);
-    border-left: 2px solid var(--hazard);
-    padding-left: 10px;
-  }
-  .dheadline {
-    font-size: 15px;
-    font-weight: 500;
-    line-height: 1.35;
-  }
-  .dfield {
-    display: flex;
-    gap: 8px;
-    font-size: 13px;
-    line-height: 1.45;
-  }
-  .dkey {
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    min-width: 62px;
-    flex-shrink: 0;
-    padding-top: 3px;
-  }
-  .dbody {
-    font-size: 14px;
-    line-height: 1.55;
-    white-space: pre-wrap;
-    padding: 8px 0;
-    border-top: 1px solid var(--accent-900);
-    border-bottom: 1px solid var(--accent-900);
+  .draft-review .qfoot {
+    padding: 0 var(--gutter) 12px;
   }
   .dtoggle {
     background: none;
@@ -4059,21 +3922,6 @@
     font-size: 11px;
     text-align: left;
     cursor: pointer;
-  }
-  .dsrchead {
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--text-muted);
-  }
-  /* Third-party text, marked on every line: a heading scrolls off, a gutter
-     cannot. */
-  .dsrc {
-    font-size: 13px;
-    line-height: 1.5;
-    white-space: pre-wrap;
-    color: var(--text-muted);
-    border-left: 2px solid var(--accent-900);
-    padding-left: 10px;
   }
   .qhead {
     display: flex;

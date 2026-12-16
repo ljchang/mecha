@@ -30,12 +30,12 @@
 import * as fx from './fixtures.js';
 
 // Who a staged reply goes to, as `mecha-mail reply-recipients` answers:
-// the sender of the message it answers, here the editor who asked.
+// the newest sender, who wrote after the draft was staged.
 const threadRecipients = {
   account: 'work',
-  to: ['editor@example.edu'],
+  to: ['ines@example.edu'],
   cc: [],
-  answers: { id: 'demo-message', from: 'editor@example.edu', own: false },
+  answers: { id: 'AAMkADFiNjVk…', from: 'ines@example.edu', own: false },
   reply_to: [],
   follows_reply_to: false,
 };
@@ -177,7 +177,10 @@ export const ROUTES = [
   ['GET', /^\/api\/outbox$/, () => fx.outbox],
   // A draft's carried file: built into a URL and fetched by the viewer, so
   // `check-demo`'s scanner does not see it. Named here by hand.
-  ['GET', /^\/api\/outbox\/[^/]+\/file$/, () => new Response('the demo keeps no files', { status: 404 })],
+  ['GET', /^\/api\/outbox\/([^/]+)\/file$/, (url, [id]) =>
+    id === 'ob-4417' && url.searchParams.get('name') === 'schedule.txt'
+      ? text(fx.reviewSchedule)
+      : new Response('no such file', { status: 404 })],
   ['GET', /^\/api\/outbox\/[^/]+\/recipients$/, () => threadRecipients],
   [
     'POST',
@@ -396,7 +399,7 @@ export const ROUTES = [
   // and End rather than the fixture conversation under an incognito key.
   ['GET', /^\/api\/chat\/([^/]+)$/, (_url, [key]) =>
     key.startsWith('incognito-')
-      ? { ...fx.transcript, entries: [], todo: [], taint: { private: false, untrusted: false }, usage: null, incognito: true }
+      ? { ...fx.transcript, entries: [], drafts: [], todo: [], taint: { private: false, untrusted: false }, usage: null, incognito: true }
       : fx.transcript],
   // The plan alone, as the transcript read above carries it — an incognito
   // chat's is empty, like the rest of it.
