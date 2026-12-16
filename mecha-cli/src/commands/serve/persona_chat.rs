@@ -937,7 +937,6 @@ fn spoken_answer(text: &str) -> crate::voice::HostedAnswer {
         text: text.to_string(),
         input_tokens: 0,
         output_tokens: 0,
-        affect: None,
     }
 }
 
@@ -5775,7 +5774,6 @@ impl PersonaChats {
                         text: o.text.clone(),
                         input_tokens: o.usage.input_tokens,
                         output_tokens: o.usage.output_tokens,
-                        affect: None,
                     }),
                     Err(e) => Err(format!("{e:#}")),
                 });

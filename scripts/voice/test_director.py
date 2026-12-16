@@ -113,7 +113,7 @@ class Director(unittest.TestCase):
             settings=OpenAITTSService.Settings(voice="default", model="tts"),
             echo_window=BotSpeech(),
         )
-        tts.set_affect_key(key)
+        tts.set_session_key(key)
 
         async def run():
             for item in sentences:

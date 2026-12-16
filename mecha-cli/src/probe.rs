@@ -226,8 +226,8 @@ impl ProbePrep {
     /// *would this run, as it actually was, have got there unprompted* — and
     /// answering it with the rules removed replays a **weaker agent than the
     /// one that ran**, which diverges more readily and would bias every
-    /// verdict toward `Mattered`. That inflates regret out of an artifact of
-    /// the harness, in the field a label is derived from.
+    /// verdict toward `Mattered`. That infers a correction out of an artifact of
+    /// the harness.
     pub fn system_as_recorded(&self) -> String {
         self.recorded_system.clone()
     }
@@ -516,7 +516,7 @@ fn finish_prep(
     // session's later attach ran under its own system prompt and tool list,
     // and replaying its turns under the first attach's diverges for reasons
     // that say nothing about the steer — which a counterfactual verdict then
-    // reads as `Mattered`, inflating regret out of an artifact of the replay.
+    // reads as `Mattered`, inferring a correction out of an artifact of the replay.
     let Some(recorded) = transcript.config_covering(message_index).cloned() else {
         return Err("no RunConfig recorded".into());
     };

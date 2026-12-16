@@ -31,11 +31,10 @@ pub(crate) struct ReplyDraft {
     /// Entries of a judgment's `because` that were no index: dropped and
     /// counted, the judgment and the reply kept.
     pub unreadable_support: usize,
-    /// Hypotheses and lessons written as something other than a sentence,
+    /// Hypotheses written as something other than a sentence,
     /// passed over.
     pub unreadable_notes: usize,
     pub goal_hypotheses: Vec<String>,
-    pub lessons: Vec<String>,
     /// Read by the session appraiser only: the memory store's record does
     /// not carry these yet (SITUATED-APPRAISAL-DESIGN §9).
     pub assumed: Vec<Assumption>,
@@ -172,33 +171,26 @@ pub(crate) fn parse_reply(text: &str) -> std::result::Result<ReplyDraft, Malform
             Some(_) => Err(Malformed::Shape(k)),
         }
     };
-    // The two lists that are the model's own notes, read with the
-    // leniency support has: an entry that is no sentence is passed over
-    // and counted, and a sentence where a list was asked for is a list of
-    // one. Refusing the reply for either lost the whole appraisal, claims
-    // and judgments with it, to a field nothing is judged by.
+    // A single hypothesis can stand alone. Count malformed entries without
+    // losing the claims and judgments in the same reply.
     let mut unreadable_notes = 0usize;
-    let mut notes = |k: &str| -> Vec<String> {
-        match present(k) {
-            None => Vec::new(),
-            Some(Value::Array(a)) => {
-                let kept: Vec<String> = a
-                    .iter()
-                    .filter_map(|v| v.as_str().map(str::to_string))
-                    .collect();
-                unreadable_notes += a.len() - kept.len();
-                kept
-            }
-            Some(Value::String(s)) if s.trim().is_empty() => Vec::new(),
-            Some(Value::String(s)) => vec![s.clone()],
-            Some(_) => {
-                unreadable_notes += 1;
-                Vec::new()
-            }
+    let goal_hypotheses = match present("goal_hypotheses") {
+        None => Vec::new(),
+        Some(Value::Array(a)) => {
+            let kept: Vec<String> = a
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
+            unreadable_notes += a.len() - kept.len();
+            kept
+        }
+        Some(Value::String(s)) if s.trim().is_empty() => Vec::new(),
+        Some(Value::String(s)) => vec![s.clone()],
+        Some(_) => {
+            unreadable_notes += 1;
+            Vec::new()
         }
     };
-    let goal_hypotheses = notes("goal_hypotheses");
-    let lessons = notes("lessons");
 
     let interpretation = string("interpretation")?.unwrap_or_default();
     if interpretation.trim().is_empty() {
@@ -327,7 +319,6 @@ pub(crate) fn parse_reply(text: &str) -> std::result::Result<ReplyDraft, Malform
         unreadable_support,
         unreadable_notes,
         goal_hypotheses,
-        lessons,
     })
 }
 
@@ -408,7 +399,7 @@ mod tests {
     /// leaves the claims and judgments read. Two nightly appraisals were
     /// refused whole for `shape:goal_hypotheses` on 2026-12-13.
     #[test]
-    fn a_hypothesis_or_lesson_that_is_no_string_costs_itself_not_the_reply() {
+    fn a_hypothesis_that_is_no_string_costs_itself_not_the_reply() {
         let reply = |notes: &str| {
             format!(
                 r#"{{"interpretation": "The run did its task.",
@@ -423,7 +414,6 @@ mod tests {
         ))
         .expect("the reply is read");
         assert_eq!(got.goal_hypotheses, vec!["Wants a draft first."]);
-        assert_eq!(got.lessons, vec!["Stage before sending."]);
         // The object and the number, counted.
         assert_eq!(got.unreadable_notes, 2);
         assert_eq!((got.judgments.len(), got.claims.len()), (1, 1));
@@ -431,11 +421,16 @@ mod tests {
             r#""goal_hypotheses": {"task:t-1": "Wants it short."}, "lessons": null"#,
         ))
         .expect("the reply is read");
-        assert!(got.goal_hypotheses.is_empty() && got.lessons.is_empty());
+        assert!(got.goal_hypotheses.is_empty());
         // One for the value, however many notes it held: a floor.
         assert_eq!(got.unreadable_notes, 1);
-        let got = parse_reply(&reply(r#""lessons": "  ""#)).expect("the reply is read");
-        assert!(got.lessons.is_empty());
+        let got = parse_reply(&reply(r#""goal_hypotheses": "  ""#)).expect("the reply is read");
+        assert!(got.goal_hypotheses.is_empty());
+        let got = parse_reply(&reply(
+            r#""goal_hypotheses": "A single hypothesis", "lessons": 7"#,
+        ))
+        .unwrap();
+        assert_eq!(got.goal_hypotheses, ["A single hypothesis"]);
         assert_eq!(got.unreadable_notes, 0);
         assert_eq!((got.judgments.len(), got.claims.len()), (1, 1));
     }

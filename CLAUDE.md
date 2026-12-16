@@ -217,9 +217,7 @@ boredom.rs   an approach that has stopped teaching the run anything, named
 attempts.rs  what the assistant tried in real use and what the owner made of
              it: a verdict read off their own acts, joined by id, and named
              when a later run retraces it — clean words and tool names only
-appraisal.rs how a run went against what it was for: a signed error per
-             channel, a valence summed from them, and a label derived from
-             them and never self-reported by a model
+appraisal.rs signed goal errors with evidence pointers, agency and provenance
 appraisal_run.rs the appraiser a run's starter may give it: told each decision
              point, never waited on; a quarantined pass, the live taint, its own ledger
 expectation.rs an in-run appraisal's expectation against what the run received
@@ -287,6 +285,8 @@ replay_run.rs  the driver behind that, shared with the validation probes
 work.rs      ~/.mecha/work/<producer>/ — a run's workspace, and its retention
 workspace_files.rs descriptor-relative upload and download I/O in a session jail
 batch.rs     bounded-concurrency fan-out over many prompts
+browser/     a browser a model drives, in steps: so far its one way out, a forward
+             proxy that vets every connection; internal addresses refused, no setting
 eval.rs      case types, graders, the LLM judge
 experiment.rs a designed comparison over a chosen set of runs: the manifest
              written before the run, one trial per arm × task × seed, an
@@ -604,14 +604,12 @@ trip over from *outside* the subsystem:
 - **Compaction**: the cut must land on an assistant message (an orphaned
   `tool_result` is a 400), taint and carried tool state survive it, and the
   session file records a `rewrite` when history is edited.
-- **The goal system**: the charter's rule is about the **author, not the verb**
-  — the owner edits it from anywhere (`mecha charter edit`, `/charter`, the web
-  settings page), no model ever authors a line, and there is no tool and no
-  configurable path; `Affect` is a pure function of the record with no way to
-  report one, and the surfaces show `Valence` (signed sums, positive and
-  negative kept apart) with the label beside it; the homeostat and
-  `anticipated_guilt` are sensors whose only reader is the diagnostician's
-  brief (`diagnose::Evidence`), and nothing narrows a run on either yet.
+- **The goal system** keeps each signed error with its evidence. Replay
+  priority and tenure need each verdict's agency and the rank of the charter
+  line it serves. Only the owner authors the charter, through `mecha charter
+  edit`, `/charter` or web settings. No tool can write it or configure its
+  path. The homeostat and `anticipated_guilt` inform the diagnostician's
+  brief (`diagnose::Evidence`). Neither narrows a run.
 
 ## Testing without credentials
 
