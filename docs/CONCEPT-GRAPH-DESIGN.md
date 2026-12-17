@@ -871,12 +871,17 @@ map and is an unknown tool, refused like any other.
 
 The harness's call still goes through `Agent::dispatch`, the one path
 every call takes, and not a second one beside it: the same order of
-interlock, hook and approver, the same trace accounting, the same cap
-in `jobs::render`, the same arming in `jobs::arm`. The declaration
+interlock, hook and approver, the same cap in `jobs::render`, the same
+arming in `jobs::arm`. The declaration
 arming reads is the tool's own, read from the tool in the second map,
-never supplied by the caller. The only thing that differs is which map
-a name is resolved in, and that is decided by where the call was
-issued. Three lookups resolve a name today and all three must consult
+never supplied by the caller. Two things differ. One is which map a
+name is resolved in, decided by where the call was issued. The other
+is the trace: both existing recall sites hand `dispatch` a trace they
+then discard, and the delivery keeps that, so a harness-issued delivery
+is not in the run's trace. Its record is the stemmed user message it
+leaves, which `recording::Walk::delivery` reads once it knows the
+delivery stems (below) and which the delivery experiment of step 8
+counts. Three lookups resolve a name today and all three must consult
 the second map for such a call: `Agent::check`, where dispatch
 resolves the name (it also applies the active surface restriction and
 the run's denylist, and a harness-issued delivery inherits neither, or
@@ -899,13 +904,15 @@ and not an observation, with a test that neither tool keeps anything
 between calls; a delivery tool that grew state would have to be wired
 into all three sweeps first.
 
-A harness-issued delivery is in the trace like any call, and delivery
-rule 3 (below) classes a tool the run's registry does not know as
-`Chosen`. So the
-miner skips the two delivery tools by name when it reads an
-arrangement, as it skips a delivery's stemmed text; otherwise every
-session that received a delivery would have its arrangement cut off at
-the delivery.
+A harness-issued delivery therefore leaves no call for the miner to
+read: it is not in the run's trace and it leaves no call and result in
+the transcript. The miner still skips the two delivery tools by name
+when it reads an arrangement, as it skips a delivery's stemmed text.
+That is a second guard and not the first: delivery rule 3 (below)
+classes a tool the run's registry does not know as `Chosen`, so if a
+later change did record the call, every session that received a
+delivery would otherwise have its arrangement cut off at the
+delivery.
 
 Keeping the model out is the choice, and it is what makes the rest
 small. If the model could call the structure tool it would be an
@@ -1302,6 +1309,12 @@ without arming the untrusted axis:
 |---|---|---|
 | 11 | Identifiers the owner typed or the owner's stores returned (the Own class) are delivered arming `private` alone, though a pasted address then travels to every later run. Keep that? | **"That's fine."** The Own class stands as §11 has it |
 | 12 | Outside identifiers the owner has acted on once (the vouched class) are delivered arming `private` alone, though one released draft vouches for its address from then on. Keep the class? | **"Let's keep it for now."** The class stands; "for now" is read as open to revisiting, and the first occasion is a store of recipients the owner authors |
+
+Ruling of 2026-12-17, on the sessions the census excludes:
+
+| # | Question | Ruling |
+|---|---|---|
+| 13 | Most excluded sessions are old: those with no recorded kind all predate the field, and most of them recorded no outcome. Change the eligibility rules to recover them? | **No. "Let's exclude the older sessions with no outcomes. We will soon have lots of data when we start using the new features."** The eligibility checks stay as they are, no kind is inferred for an old session, and the census is run again once newer sessions have accumulated |
 
 The rest of how ruling 9 is carried out (the least-trusted words, the
 four delivery rules and the three-group floor) is the author's design.
