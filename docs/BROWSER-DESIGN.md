@@ -741,8 +741,9 @@ what narrow the first step; nothing here removes the second.
   makes a socket without the `socket` call), and kills a process of any
   architecture but x86_64 and aarch64, which also closes i386's
   `socketcall`. Chromium inherits it, and its own filters stack on top. It
-  is the inside program's (`browser::chrome::install_filter`, called from
-  `run_inside`), built once for both walls (#1106).
+  is the inside program's (`install_filter`, called from `run_inside`: in
+  `browser::chrome` today, in `browser::inside` once step 7 moves the
+  inside program there), built once for both walls (#1106).
 - **Downloads cross on the pipe, never by a share.** Chromium saves inside
   the VM. The inside program offers the file on stream 0 (base name and
   size). Both are the untrusted side's word. Which names the outside
