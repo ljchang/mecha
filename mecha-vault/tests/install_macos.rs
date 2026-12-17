@@ -91,6 +91,12 @@ fn the_daemon_is_for_this_owner_and_its_socket_is_where_the_binary_looks() {
     assert_eq!(plist(&file, "UserName"), "_mechavault");
     assert_eq!(plist(&file, "GroupName"), "_mechavault");
     assert_eq!(plist(&file, "Umask"), "63", "0077");
+    // launchd keeps nothing a daemon says unless told where: the vault's
+    // own refusals at start land in its own directory.
+    assert_eq!(
+        plist(&file, "StandardErrorPath"),
+        "/var/db/mecha-vault/serve.log"
+    );
     let socket = "Sockets.Listener";
     assert_eq!(
         plist(&file, &format!("{socket}.SockPathName")),

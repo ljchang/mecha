@@ -241,6 +241,7 @@ daemon_plist() {
   <key>UserName</key><string>$VAULT_USER</string>
   <key>GroupName</key><string>$VAULT_USER</string>
   <key>Umask</key><integer>63</integer>
+  <key>StandardErrorPath</key><string>$HOME_DIR/serve.log</string>
   <key>Sockets</key>
   <dict>
     <key>Listener</key>
@@ -418,6 +419,14 @@ fi
 
 # ---- ask the installed thing, not the files --------------------------------
 
+# launchd makes the socket a moment after the bootstrap returns: wait for it,
+# up to ten seconds, rather than asking a path that is not there yet.
+for _ in $(seq 50); do
+  [ -S "$SOCKET" ] && break
+  sleep 0.2
+done
+[ -S "$SOCKET" ] || die "launchd made no socket at $SOCKET; see: launchctl print system/$LABEL"
+
 as_owner() {
   # sudo from root to the owner records nothing for the owner's own sudo.
   sudo -u "$owner" -- "$@"
@@ -427,7 +436,9 @@ if as_owner "$BIN" list >/dev/null 2>"$staging/list.err"; then
   echo "the vault answers $owner at $SOCKET"
 else
   cat "$staging/list.err" >&2
-  die "installed, and the vault does not answer $owner; see: launchctl print system/$LABEL, and log show --predicate 'process == \"mecha-vault\"' --last 5m"
+  echo "the vault's own words, from $HOME_DIR/serve.log:" >&2
+  tail -n 5 "$HOME_DIR/serve.log" >&2 2>/dev/null || true
+  die "installed, and the vault does not answer $owner; see: launchctl print system/$LABEL, and sudo tail $HOME_DIR/serve.log"
 fi
 
 # The socket is the owner's alone: another account is refused at connect,

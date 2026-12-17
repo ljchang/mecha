@@ -937,15 +937,24 @@ fn inherited(socket: &Path) -> Result<Option<std::os::unix::net::UnixListener>, 
         ));
     }
     let listener = owned.remove(0);
-    let at = listener
-        .local_addr()
-        .map_err(|e| format!("what launchd handed over is not a socket: {e}"))?;
-    if at.as_pathname() != Some(socket) {
+    // launchd binds under a name of its own and moves the socket to the
+    // plist's path, so the address the socket reports is not where it is
+    // (measured 2026-12-17: `/var/run/com.apple.launchd.…/Listener`), and
+    // it cannot be compared with the vault's. Nor can a connection prove
+    // it: launchd starts the vault on a client's connect, so the queue
+    // holds that client's before any probe. The path is the plist's, which
+    // is root's in a directory only root writes (the installer checks
+    // both); what is asked here is that a socket stands at it.
+    use std::os::unix::fs::FileTypeExt;
+    let there = std::fs::symlink_metadata(socket).map_err(|e| {
+        format!(
+            "launchd handed over a socket, and there is none at the vault's path {}: {e}",
+            socket.display()
+        )
+    })?;
+    if !there.file_type().is_socket() {
         return Err(format!(
-            "the daemon's socket is at {}, and the vault's is at {}",
-            at.as_pathname()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|| "no path".into()),
+            "launchd handed over a socket, and {} is not one",
             socket.display()
         ));
     }
