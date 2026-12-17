@@ -251,6 +251,9 @@ pub fn bootstrap(differences: &[f64], seed: u64) -> Result<Interval, Error> {
         means.push(sum / n as f64);
     }
     means.sort_unstable_by(f64::total_cmp);
+    // Both are public constants one edit from a panic below: a rank of
+    // zero has no element before it.
+    const { assert!(RESAMPLES * (100 - INTERVAL_PERCENT) / 200 >= 1) };
     let outside = RESAMPLES * (100 - INTERVAL_PERCENT) / 200;
     Ok(Interval {
         lower: means[outside - 1],
@@ -465,48 +468,41 @@ pub fn verdict(facts: TestFacts) -> Result<Verdict, Error> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shadow {
-    NotAtLook,
-    Admit,
+    /// No look has admitted and a later look remains.
     Continue,
+    /// Admitted at the look this many matches in.
+    Admit {
+        look: usize,
+    },
     ReturnToCandidate,
 }
 
-/// Read only the three cumulative looks (§6). The caller supplies valid
-/// matches only and counts failures in favor of a lower forecast.
-pub fn shadow_gate(
-    base: f64,
-    forecast: f64,
-    matches: usize,
-    in_favor: usize,
-) -> Result<Shadow, Error> {
+/// Read the three looks of §6 over the valid shadow matches in the order
+/// their logs were written, `true` where the outcome went the forecast's
+/// way (a failure, for a lower forecast).
+///
+/// The gate takes the matches and not a running count. Validity is settled
+/// after the fact, so a count can step from 19 to 21 in one sweep; a gate
+/// asked "is 21 a look" would say no, and a concept could pass 60 with
+/// every look unread. Each look is the first 20, 40 and 60 matches, so a
+/// look is the same reading whenever it is asked and none can be skipped.
+pub fn shadow_gate(base: f64, forecast: f64, in_favor: &[bool]) -> Result<Shadow, Error> {
     probability(base)?;
     probability(forecast)?;
-    if in_favor > matches {
-        return Err(Error::InvalidCounts);
+    for look in SHADOW_LOOKS {
+        let Some(read) = in_favor.get(..look) else {
+            return Ok(Shadow::Continue);
+        };
+        let way = read.iter().filter(|&&w| w).count();
+        let successes = if forecast > base { way } else { look - way };
+        let mean = gain(base, forecast, successes, look, look)?;
+        let test = exact_test(base, forecast, look, way)?;
+        if mean > 0.0 && matches!(test, ExactTest::PValue(p) if p <= SHADOW_LEVEL) {
+            return Ok(Shadow::Admit { look });
+        }
     }
-    if matches > SHADOW_LOOKS[SHADOW_LOOKS.len() - 1] {
-        return Ok(Shadow::ReturnToCandidate);
-    }
-    if !SHADOW_LOOKS.contains(&matches) {
-        return Ok(Shadow::NotAtLook);
-    }
-    let successes = if forecast > base {
-        in_favor
-    } else {
-        matches - in_favor
-    };
-    let mean = gain(base, forecast, successes, matches, matches)?;
-    let test = exact_test(base, forecast, matches, in_favor)?;
-    // A miss at the last look decides it (§6): there is no later look to
-    // continue to, and a caller told to continue would log a 61st match
-    // against a concept that can no longer be admitted.
-    if mean > 0.0 && matches!(test, ExactTest::PValue(p) if p <= SHADOW_LEVEL) {
-        Ok(Shadow::Admit)
-    } else if matches == SHADOW_LOOKS[SHADOW_LOOKS.len() - 1] {
-        Ok(Shadow::ReturnToCandidate)
-    } else {
-        Ok(Shadow::Continue)
-    }
+    // A miss at the last look decides it (§6): there is no later look.
+    Ok(Shadow::ReturnToCandidate)
 }
 
 #[cfg(test)]

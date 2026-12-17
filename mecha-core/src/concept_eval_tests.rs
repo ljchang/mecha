@@ -129,6 +129,12 @@ fn holm_preserves_input_order_and_never_drops_an_earlier_penalty() {
     assert!(holm(&[]).unwrap().is_empty());
 }
 
+// `way` of the first `m` matches go the concept's way, the misses first, so
+// an earlier look sees as few as the count allows.
+fn log(m: usize, way: usize) -> Vec<bool> {
+    (0..m).map(|i| i >= m - way).collect()
+}
+
 #[test]
 fn shadow_admits_at_the_printed_counts_only_at_the_declared_looks() {
     use Shadow::*;
@@ -138,17 +144,41 @@ fn shadow_admits_at_the_printed_counts_only_at_the_declared_looks() {
         (0.75, 0.35, [15, 26, 36]),
     ] {
         for (m, need) in [20, 40, 60].into_iter().zip(counts) {
-            assert_eq!(shadow_gate(b, f, m, need), Ok(Admit));
+            assert_eq!(shadow_gate(b, f, &log(m, need)), Ok(Admit { look: m }));
             let miss = if m == 60 { ReturnToCandidate } else { Continue };
-            assert_eq!(shadow_gate(b, f, m, need - 1), Ok(miss));
+            assert_eq!(shadow_gate(b, f, &log(m, need - 1)), Ok(miss));
         }
     }
-    for m in [0, 19, 21, 39, 41, 59] {
-        assert_eq!(shadow_gate(0.5, 0.9, m, m), Ok(NotAtLook));
+    // Between looks nothing new is read, however good the newest matches.
+    for m in [0, 19] {
+        assert_eq!(shadow_gate(0.5, 0.9, &log(m, m)), Ok(Continue));
     }
-    assert_eq!(shadow_gate(0.5, 0.5, 20, 20), Ok(Continue));
-    assert_eq!(shadow_gate(0.5, 0.9, 61, 61), Ok(ReturnToCandidate));
+    let mut early = log(20, 18);
+    early.extend([true; 19]);
+    assert_eq!(shadow_gate(0.5, 0.9, &early), Ok(Continue));
+    assert_eq!(shadow_gate(0.5, 0.5, &log(20, 20)), Ok(Continue));
+    assert_eq!(shadow_gate(0.5, 0.5, &log(60, 60)), Ok(ReturnToCandidate));
 }
+
+#[test]
+fn a_count_that_steps_over_a_look_still_reads_it() {
+    use Shadow::*;
+    // Validity is settled after the fact, so the caller can first ask at 21
+    // or at 61. A gate keyed on the count being exactly a look read nothing
+    // and returned a concept with 61 of 61 to Candidate.
+    assert_eq!(shadow_gate(0.5, 0.9, &log(21, 21)), Ok(Admit { look: 20 }));
+    assert_eq!(shadow_gate(0.5, 0.9, &log(61, 61)), Ok(Admit { look: 20 }));
+    // A look is the same reading whenever it is asked: matches after the
+    // 60th cannot rescue a concept that missed all three.
+    let mut late = log(60, 40);
+    late.extend([true; 40]);
+    assert_eq!(shadow_gate(0.5, 0.9, &late), Ok(ReturnToCandidate));
+    // The second look is the first 40, not the newest 40.
+    let mut second = log(20, 17);
+    second.extend([true; 21]);
+    assert_eq!(shadow_gate(0.5, 0.9, &second), Ok(Admit { look: 40 }));
+}
+
 fn facts() -> TestFacts {
     TestFacts {
         train: Side {
@@ -349,13 +379,12 @@ fn impossible_inputs_never_become_evidence() {
     assert_eq!(gain(0.5, 0.9, 0, 0, 0), Err(EmptySide));
     assert_eq!(bootstrap(&[], 42), Err(EmptySide));
     assert_eq!(exact_test(0.5, 0.9, 2, 3), Err(InvalidCounts));
-    assert_eq!(shadow_gate(0.5, 0.9, 19, 20), Err(InvalidCounts));
     for bad in [f64::NAN, f64::INFINITY, -1.1, 1.1] {
         assert_eq!(difference(bad, 0.0, true), Err(InvalidProbability));
         assert_eq!(gain(0.5, bad, 1, 1, 2), Err(InvalidProbability));
         assert_eq!(holm(&[bad]), Err(InvalidProbability));
         assert_eq!(exact_test(0.5, bad, 0, 0), Err(InvalidProbability));
-        assert_eq!(shadow_gate(bad, 0.9, 19, 19), Err(InvalidProbability));
+        assert_eq!(shadow_gate(bad, 0.9, &[]), Err(InvalidProbability));
         assert_eq!(bootstrap(&[bad], 7), Err(InvalidDifference));
         assert_eq!(selection_score(bad, 1, 1, 0), Err(InvalidDifference));
         assert_eq!(
