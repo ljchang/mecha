@@ -60,7 +60,11 @@ pub(crate) const STILL_STUCK: u32 = 6;
 
 /// The readings for one run or episode. Zero crossings means the detector
 /// ran and found none. Rung numbers follow §9.1, independent of tie-breaking.
+///
+/// It is written inside a `RunStats` row, so every field defaults: a row
+/// missing one still loads, and takes the run's other counters with it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Rungs {
     pub count: u32,
     pub highest: Option<u8>,
@@ -842,5 +846,20 @@ mod tests {
         // than pointing at a tool that is not there.
         let alone = Rung::Delegate.notice("build", &bare);
         assert!(alone.contains("blocking") && !alone.contains("researcher"));
+    }
+    /// A `RunStats` row is append-only: a nested record missing a field
+    /// must load, or the row's other counters are lost with it.
+    #[test]
+    fn rungs_missing_a_field_still_load() {
+        let r: Rungs = serde_json::from_str(r#"{"highest":1}"#).unwrap();
+        assert_eq!(
+            r,
+            Rungs {
+                count: 0,
+                highest: Some(1)
+            }
+        );
+        let r: Rungs = serde_json::from_str("{}").unwrap();
+        assert_eq!(r, Rungs::default());
     }
 }

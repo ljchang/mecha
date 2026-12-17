@@ -461,8 +461,8 @@ impl Corpus {
     /// all; not over runs with any completion, since a step written
     /// straight to completed or started in an earlier turn cannot be a
     /// null; and not over runs that only reopened a step, for the same
-    /// reason (each found on review). `None` over no such rows, on
-    /// `boredom_rate`'s rule.
+    /// reason (each found on review). `None` over no such rows: a rate
+    /// over an empty denominator is unknown, never zero.
     pub fn step_null_rate(&self) -> Option<f64> {
         Self::share_positive(self.measured().map(|r| r.stats.step_nulls.unwrap_or(0)))
     }
@@ -555,8 +555,8 @@ impl Corpus {
     /// it (`GOAL-SYSTEM-DESIGN.md` §17.7 item 4, the sensor half). Not over
     /// every anchored run (one that never planned could not drift) and not
     /// over every run that planned (one whose writes all named nothing
-    /// could not have changed the pointer). `None` over no such rows, on
-    /// `boredom_rate`'s rule.
+    /// could not have changed the pointer). `None` over no such rows: a rate
+    /// over an empty denominator is unknown, never zero.
     pub fn goal_drift_rate(&self) -> Option<f64> {
         Self::share_positive(
             self.named_under_an_anchor()

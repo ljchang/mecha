@@ -12275,7 +12275,9 @@ After the 2026-11-09 experiment passed 17 of 24 tasks in each arm, the
 owner ruled out notices on 2026-12-14 and kept detection on 2026-12-15.
 
 `Boredom::observe_turn` counts a threshold once per streak (`==`), at most
-one crossing per turn and three per run. It keys on the call *and* its
+one crossing per turn, with no limit per run: the count is bounded only by
+the turn ceiling, and a stall late in a long run is still read. Streaks
+are tracked for the whole run. It keys on the call *and* its
 result so polling a changing value never counts as stuck.
 `RunStats::boredom_rungs` records the count and highest rung. Disabled and
 older runs have no reading and stay out of `Corpus::boredom_rate`.

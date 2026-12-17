@@ -1275,7 +1275,7 @@ pub struct RunStats {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boredom_rungs: Option<crate::boredom::Rungs>,
     /// How many step-escalation candidates (`GOAL-SYSTEM-DESIGN.md` §5.5)
-    /// actually spent a quarantined call this run. `boredom_notices`'s own
+    /// actually spent a quarantined call this run. `boredom_rungs`'s own
     /// reason: the pre-filter's thresholds are argued, not measured, and a
     /// row from before the mechanism existed knows nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1286,7 +1286,7 @@ pub struct RunStats {
     /// Plan steps completed with no call behind them, and completed steps
     /// set back to in progress — the null-step and restart counters
     /// `GOAL-SYSTEM-DESIGN.md` §17.7 item 2 says must be read before a
-    /// mid-run rule delivery is switched on. `Option` on `boredom_notices`'s
+    /// mid-run rule delivery is switched on. `Option` on `boredom_rungs`'s
     /// rule: a row from before the sensor knows nothing and must not read
     /// as a run with none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
