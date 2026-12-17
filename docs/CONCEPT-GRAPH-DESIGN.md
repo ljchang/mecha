@@ -1,5 +1,9 @@
 # The concept graph: design
 
+**Addendum, 2026-12-17.** Steps 0 to 5 of §13 are merged; `HISTORY.md`
+has the entry ("The concept graph, steps 0 to 5"). The paragraph below
+is the state when this was written.
+
 2026-12-15. The owner's rulings are in §14. Step 0 (the pattern language,
 `tool::pattern`) is built. The first slice of step 1 (the per-call
 execution record) and step 3 (the census) are in review. Nothing else

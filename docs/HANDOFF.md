@@ -22,6 +22,44 @@ maps which document holds what.
 
 ## Where the work is
 
+**The concept graph (2026-12-17).** Steps 0 to 5 of
+`CONCEPT-GRAPH-DESIGN.md` §13 are merged: the design, the census,
+forgetting, the evaluation contract and its arithmetic, the split
+manifest, and prediction records with scoring. HISTORY has the entry.
+The installed build (`4ac27f2e1`) has all of it but the last two pull
+requests; none of the evaluation code has a caller. Open work:
+- **The store is far short of the contract's floors, and waiting will
+  not fix it.** The contract's unit is one point per origin group
+  (`CONCEPT-EVAL-DESIGN.md` §1), and the census run on 2026-12-17 found
+  origin groups a small fraction of what the train and test floors
+  need. Scheduled runs share a prompt and join one group; a web chat of
+  more than one turn holds several runs and is excluded
+  (`excluded.several_runs`). The lever is the unit: per-run episodes
+  inside a multi-run session, which the contract lists under "not in
+  version 1". That is a change to the census and the contract and is
+  the owner's to rule. Run `mecha sessions census --json` for the
+  current counts; they are not written here.
+- **Step 6, the miner, is half started.** Its search (a pure function
+  over points handed to it) is being built; its driver, which reads
+  sessions and takes the named exception to "provenance gates learning"
+  in `CLAUDE.md`, waits for the unit.
+- **Every threshold in `CONCEPT-EVAL-DESIGN.md` is the author's
+  proposal**, as is the rule that a generation never predicted is
+  retired by the next cut. None is ruled.
+- **A torn, oversized or changed-while-read transcript stops the group
+  walk** (`read::Stores::for_groups`, strict), and so stops a cut. A
+  `session::Record` variant the reader does not know counts as torn.
+  The driver's report must name a refused walk.
+- **`Snapshot::strays` erases rows of sessions not in the groups it is
+  handed**, so a caller must hand whole groups.
+- **Schema version 11 was changed in place twice** (`graph_generation`,
+  then its `retired` word), on the ground that only tests call
+  `Memory::enable_concept_graph`. Check that again before a third time.
+- **Small:** `GraphRef`'s field is visible across `memory`; the grouping
+  test no longer covers a file where a store directory should be; two
+  `hold::tests` fail now and then under a full local suite and pass
+  alone.
+
 **Appraisal refactor (2026-12-17).** The label, valence and lessons are
 gone, each tool call is recorded, the repeat notice is off with
 detection kept, and `mecha sessions calls` reads the call rows; HISTORY
