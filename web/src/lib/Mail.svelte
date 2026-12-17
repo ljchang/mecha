@@ -1,5 +1,6 @@
 <script>
   import { pickRefusal, read as readFile, forRequest } from './compose-files.js';
+  import { refreshDraftCount } from './draft-count.svelte.js';
   import { sizeLabel } from './outbox-view.js';
   import { onDestroy, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -233,7 +234,8 @@
       cNames = new Map();
       cFiles = [];
       cFileNote = '';
-      say('Staged — review it in the Outbox before it sends');
+      refreshDraftCount();
+      say('Staged — review it in Drafts before it sends');
       q.error = null;
     } catch (e) {
       q.error = String(e?.message ?? e);
@@ -365,6 +367,7 @@
       <div class="titlerow">
         <span class="title">Mail</span>
         {#if q.rows !== null}<span class="left">{leftCount} left</span>{/if}
+        <button class="ruleslink" onclick={() => navigate('mail/drafts')}>Drafts</button>
         {#if rulesOn}<button class="ruleslink" onclick={() => navigate('mail/rules')}>Rules</button>{/if}
       </div>
       <div class="lanes" role="tablist" aria-label="Lanes">
@@ -657,10 +660,13 @@
   .kicker { font-family: var(--mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent-500); }
 
   .listhead { padding: 14px var(--gutter-gear) 10px var(--gutter); border-bottom: 1px solid var(--accent-900); display: flex; flex-direction: column; gap: 10px; }
-  .titlerow { display: flex; align-items: baseline; gap: 10px; }
+  .titlerow { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
   .title { font-weight: 500; font-size: 17px; letter-spacing: -0.02em; }
   .left { font-size: 12px; color: var(--text-muted); }
-  .ruleslink { margin-left: auto; background: none; border: 1px solid var(--accent-900); border-radius: var(--radius-chip); color: var(--accent-300); font-family: var(--mono); font-size: 12px; padding: 0 12px; min-height: 36px; cursor: pointer; }
+  /* On the first button, not on the count beside the title: the count is
+     absent while the inbox loads, and the buttons must not jump when it lands. */
+  .titlerow .ruleslink:first-of-type { margin-left: auto; }
+  .ruleslink { background: none; border: 1px solid var(--accent-900); border-radius: var(--radius-chip); color: var(--accent-300); font-family: var(--mono); font-size: 12px; padding: 0 12px; min-height: 36px; cursor: pointer; }
   .lanes { display: flex; gap: 6px; overflow-x: auto; margin: 0 calc(-1 * var(--gutter-gear)) 0 0; padding-right: var(--gutter); -webkit-overflow-scrolling: touch; }
   .lanes::-webkit-scrollbar { display: none; }
   .sweeptabs { padding: 10px var(--gutter); margin: 0; border-bottom: 1px solid var(--accent-900); }

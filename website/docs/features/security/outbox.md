@@ -82,8 +82,8 @@ mecha outbox reconcile DRAFT_ID --outcome not-delivered --evidence "Destination 
 ```
 
 Reconciliation never sends. Confirmed delivery resolves the draft; confirmed
-non-delivery allows a fresh review and retry. The web outbox exposes the same
-recovery. [Workflow checks](/docs/features/automation/workflows#check-the-result) count only
+non-delivery allows a fresh review and retry. In the web app, open **Mail → Drafts**
+for the same recovery. With Mail off, open **Drafts** on Home. [Workflow checks](/docs/features/automation/workflows#check-the-result) count only
 confirmed delivery as evidence of completion.
 
 ## A reply is shown with the message it replies to
@@ -161,11 +161,18 @@ An item keeps two copies of the arguments:
 
 | Field | What it is |
 |---|---|
-| `args_before` | The arguments as the agent drafted them. Never modified. |
+| `args_before` | The arguments as first staged. Never modified. |
 | `args` | What a release will execute. Starts equal to `args_before`; `edit` rewrites this one. |
 
-The pair is a **measurement**, not bookkeeping. `mecha reflect` mines
-`diff(args_before, args)` on sent-with-edits items into `writing`-domain
+Mail you write in the compose form or with `mecha mail compose` is your
+own draft, even if you used **Write it for me**. Sending it unchanged
+gives the model no credit. Editing or discarding it teaches the model
+no writing lesson. You can still release it from `/review`. With
+`/review auto`, mail you compose during a run still goes out with the
+run's other eligible drafts.
+
+For a model's drafts, the pair is a **measurement**. `mecha reflect`
+mines `diff(args_before, args)` on sent-with-edits items into `writing`-domain
 reflections — trigger `edit`, its own reflector prompt, its own
 `mined_outbox.jsonl` ledger — and `mecha learn` consolidates that domain with
 its own frame: voice rules, a positive/negative mix, and never a
@@ -190,7 +197,7 @@ So an item carries a kind, set at staging from `[outbox] publish_tools`:
 | The reviewable object | the arguments | the **rendered page** |
 | `show` | prints the arguments | names the bundle directory and `index.html` |
 | `edit` | opens `$EDITOR` | **refused** — edit the source and re-render |
-| Mined for `writing` rules | yes | **no** |
+| Mined for `writing` rules | only for a model's draft | **no** |
 
 The last row is the load-bearing one: a `writing` reflection becomes a rule in
 every future run's cached prefix, so mining the diff of a changed *path* would

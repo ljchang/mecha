@@ -7,9 +7,8 @@
   import Proposals from './Proposals.svelte';
 
   // Rendered only inside the one Tasks tab (Work.svelte), whose Review chips
-  // are the tab row and whose Outbox tab owns the outbox pane — so this file
-  // keeps the panes' list (read by the Rust reachability test) and draws the
-  // non-outbox panes, nothing else.
+  // are the tab row. This file keeps the panes' list (read by the Rust
+  // reachability test) and draws the queues.
   let { initial = null, navigate = () => {} } = $props();
   // The four proposal stores are panes in their own right rather than one
   // `proposals` pane with hidden state: each is a card on the home page, and
@@ -20,8 +19,8 @@
   // and failed loudly on a `...spread`, which is the guard working. The
   // proposal stores are what is left after the panes that own their own
   // component, so the two lists cannot drift.
-  const panes = ['outbox', 'graph', 'frontdoor', 'rules', 'entities', 'followups', 'proposedjobs'];
-  const ownPanes = ['outbox', 'graph', 'frontdoor'];
+  const panes = ['graph', 'frontdoor', 'rules', 'entities', 'followups', 'proposedjobs'];
+  const ownPanes = ['graph', 'frontdoor'];
   const proposalStores = panes.filter((p) => !ownPanes.includes(p));
   // Derived, never copied into state — `Settings.svelte` records this trap
   // verbatim: App does not remount this component on a hash change, it only
@@ -31,10 +30,8 @@
   // navigating, so the URL could name one pane while another was on screen.
   // One direction of truth instead — the route names the pane, every tab and
   // chip navigates, and the two cannot disagree because there is only one.
-  // Never 'outbox' here: the Outbox is Work.svelte's own tab, and an unknown
-  // pane never reaches this file (`workTab`). The fallback names the pane the
-  // markup below actually draws for it, the graph queue.
-  const pane = $derived(panes.includes(initial) && initial !== 'outbox' ? initial : 'graph');
+  // Work sends an unknown pane to Results before it gets here.
+  const pane = $derived(panes.includes(initial) ? initial : 'graph');
   const inProposals = $derived(proposalStores.includes(pane));
 </script>
 

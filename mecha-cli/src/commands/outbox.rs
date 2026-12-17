@@ -93,8 +93,8 @@ pub enum Cmd {
         body_file: Option<std::path::PathBuf>,
         /// Replace the whole arguments with this file's JSON object — `--json`
         /// without the editor, for a surface that edits fields rather than
-        /// prose (the web outbox's event editor: a time, a calendar, a
-        /// location). The tool is unchanged; only its arguments are.
+        /// prose (such as a time, calendar or location in the Drafts event
+        /// editor). The tool is unchanged; only its arguments are.
         #[arg(long, conflicts_with_all = ["json", "body_file"], value_name = "FILE")]
         args_file: Option<std::path::PathBuf>,
     },
@@ -1145,7 +1145,8 @@ fn edit(
         // Not the owner's edit end to end, so never the owner's writing.
         println!("edited; `send` will use the new text");
     } else if updated.edited() {
-        // A harness-authored card: the miner structurally never sees it.
+        // The miner never sees a harness-authored card or the owner's own
+        // mail. Neither edit corrects a model's writing.
         println!("edited; `send` will use the new text");
     } else {
         println!("no change");

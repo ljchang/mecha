@@ -226,7 +226,7 @@ fn write_uploads(dir: &std::path::Path, files: &[ComposeFile]) -> Result<Vec<Str
 }
 
 /// POST /api/mail/compose — stage a new email for review. Nothing sends:
-/// the CLI stages under the routed send tool and the outbox page is where
+/// the CLI stages under the routed send tool and Drafts is where
 /// it goes out.
 pub async fn compose(State(state): St, Json(b): Json<ComposeBody>) -> Response {
     let mut args = vec![
@@ -690,7 +690,7 @@ pub async fn act(State(state): St, Json(body): Json<ActBody>) -> Response {
                     .collect();
                 return spawn_detached_note(
                     &argv,
-                    "adding to your calendar — a private hold is made directly; an event that invites people lands in the outbox for review",
+                    "adding to your calendar — a private hold is made directly. Invitations wait in Drafts for review",
                 );
             }
             spawn_detached(&args)
@@ -735,30 +735,29 @@ pub(super) async fn verb_now_named(state: &super::WebState, argv: &[&str]) -> Re
     }
 }
 
-/// The child stages a draft for review on its thread or in the outbox.
+const DRAFT_NOTE: &str = "drafting — review the draft on its thread or in Drafts";
+
+/// The child stages a draft for review on its thread or in Drafts.
 /// A forward that falls back to `mail_send` has no thread and appears only
-/// in the outbox. The store records how the run went. Polling the child here
+/// in Drafts. The store records how the run went. Polling the child here
 /// would tie a phone's request timeout to a model's writing speed.
 fn spawn_detached(args: &[&str]) -> Response {
     let mut argv = vec!["mail".to_string()];
     argv.extend(args.iter().map(|s| s.to_string()));
-    spawn_detached_note(
-        &argv,
-        "drafting — review the draft on its thread or in the outbox",
-    )
+    spawn_detached_note(&argv, DRAFT_NOTE)
 }
 
 /// What every drafting caller said before the note became an argument.
 pub(super) fn spawn_detached_named(argv: &[String]) -> Response {
-    spawn_detached_note(argv, "drafting — the result lands in the outbox for review")
+    spawn_detached_note(argv, "drafting — the result lands in Drafts for review")
 }
 
 /// The whole-argv detached spawn, shared with the frontdoor and board pages.
 ///
 /// The note is the caller's because the callers do different things. Mail and
-/// the front door draft, so "the result lands in the outbox" is true of them;
+/// the front door draft, so "the result lands in Drafts" is true of them;
 /// a task run may write files, ask a question, or simply report, and telling
-/// its owner to go and look in the outbox sends them to an empty queue.
+/// its owner to go and look in Drafts sends them to an empty queue.
 ///
 /// **Detached from the request, and from the service too.** Left in
 /// `mecha-serve`'s cgroup the child would be killed when serve stops (the

@@ -113,9 +113,16 @@ function demo(path, request = { method: 'GET' }) {
   assert.fail(`missing demo route ${path}`);
 }
 
+check('the demo backlog counts the same newest-first list, including non-mail', () => {
+  const { pending } = demo('/api/outbox');
+  assert.equal(demo('/api/summary').queues.find((q) => q.queue === 'outbox drafts').depth, pending.length);
+  assert.ok(pending.some((r) => r.tool.includes('calendar_')));
+  assert.deepEqual(pending, [...pending].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)));
+});
+
 check('the demo chat and outbox review the same reply', () => {
   const chat = demo('/api/chat/main');
-  const [row] = demo('/api/outbox').pending;
+  const row = demo('/api/outbox').pending.find((r) => r.id === 'ob-4417');
   const placed = placeDrafts(chat.entries, chat.drafts);
   const at = placed.findIndex((e) => e.kind === 'draft' && e.id === row.id);
   assert.equal(placed[at - 1]?.name, 'mail__mail_reply');

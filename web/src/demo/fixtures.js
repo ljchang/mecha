@@ -54,8 +54,8 @@ export const summary = {
     },
     {
       queue: 'outbox drafts',
-      depth: 3,
-      detail: '2 replies, 1 calendar hold',
+      depth: 4,
+      detail: '2 replies, 1 new message, 1 calendar hold',
       opens: 'mecha outbox',
     },
     {
@@ -484,7 +484,7 @@ const draftStuck = {
 };
 
 export const outbox = {
-  pending: [draftReply, draftStuck, draftNomination, draftHold],
+  pending: [draftHold, draftNomination, draftReply, draftStuck],
   // A count, not a list: the pane renders `{pending.length} pending ·
   // {resolved} resolved` and never draws the resolved rows.
   resolved: 2,

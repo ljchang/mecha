@@ -29,12 +29,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Old read alerts retire automatically. `mecha doctor` reports a large
   or damaged log. On a phone, view headers leave room for the bell beside
   the gear.
+- **Drafts moved from Tasks to Mail.** The Mail tab shows how many drafts
+  are waiting. Open **Drafts** for the newest mail first, then choose a
+  kind to review other work. With Mail off, **Drafts** has its own tab.
+  Old links still open the same drafts.
 - **Review drafts on the thread in Mail.** Reply and Forward move you to
   the next thread. When the draft is ready, reopen the thread under
-  **In the outbox** to edit, discard or send it.
+  **Drafted** to edit, discard or send it.
 - **Edit or discard a draft right in chat.** The card shows the files
   the draft carries, and you can open them before you send.
-- **Change To and Cc on a reply card in the outbox or chat.** Save your
+- **Change To and Cc on a reply card in Drafts or chat.** Save your
   own addresses or return to the thread's list. Only you can send a reply
   to your saved list. It stays in its thread and stops for review if it
   would answer a different message. Changing only recipients keeps the
@@ -61,8 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that runs more than 120 times in the month is not drawn, and its tick
   says so. The ticks are remembered until the page is reloaded.
 - **Staged invitations on the calendar tab.** A new event waiting in the
-  outbox is drawn as a dashed block where it would land (**Waiting in the
-  outbox**, under **mecha**). Clicking it opens that card in the outbox.
+  outbox is drawn as a dashed block where it would land (**Waiting in
+  Drafts**, under **mecha**). Clicking it opens that card in Drafts.
   A draft whose times cannot be placed is counted on the tick.
 - **Drag to move or resize on the calendar tab.** On the day and week
   views, drag an event to another time or day, or pull its lower edge to
@@ -250,7 +254,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that is missing or older than the server is named on the page with the
   command that installs it.
 - **A file can be looked at in the page.** A file a chat saved (**View** on
-  its row) and a file a draft in the Outbox will send (its name) open in a
+  its row) and a file a draft in Drafts will send (its name) open in a
   viewer: pictures, text and CSV, and PDFs as their pages. The app paints a
   PDF itself with a bundled PDF.js; the server still serves only pictures
   with a type a browser renders, so nothing a stranger sent is opened as a
@@ -467,6 +471,8 @@ Records these wrote still load.
 - **Browser startup errors** now include the jail's reason for refusing
   to start. When the relay is full, only the new connection is refused
   and the browser keeps running.
+- **Mail you write yourself no longer counts as a model's draft you sent
+  unchanged.** This covers the compose form and `mecha mail compose`.
 - **Browser rules and tool selection.** mecha rejects command patterns on
   the driver's `browser` tool at startup. A rule without a pattern covers
   every call. `--tool browse` now tells you when `[features]` or `[tools]`

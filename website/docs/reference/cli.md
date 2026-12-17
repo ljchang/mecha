@@ -731,7 +731,7 @@ mecha outbox [list|show|edit|attach|review|approve|reconcile|reject|anticipate|o
 | `edit` | `<ID>` | Open the draft's prose in `$EDITOR`. |
 | `edit` | `--json` | Edit all arguments, including recipients, as JSON. |
 | `edit` | `--body-file <FILE>` | Replace prose from a file; conflicts with `--json`. |
-| `edit` | `--args-file <FILE>` | Replace all arguments with a file's JSON object — `--json` without the editor; the web outbox's event editor writes through it. |
+| `edit` | `--args-file <FILE>` | Replace all arguments with a file's JSON object — `--json` without the editor; the event editor in **Drafts** writes through it. |
 | `attach` | `<ID> --attach <PATH>` | Add a file to a pending email draft (a new email or a reply); repeat for more. The file is copied into the outbox now. |
 | `attach` | `--remove <NAME>` | Take the file with that name off the draft. |
 | `review` | `[IDS]...` | Walk items one at a time, deciding each. Ids, or unique prefixes; several is fine. |

@@ -17,7 +17,7 @@
   } from './calendar.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
-  import { outboxWant } from './outbox-want.svelte.js';
+  import { readDrafts } from './draft-count.svelte.js';
 
   // Pixels an hour is tall in the grid.
   const HOUR = 48;
@@ -80,7 +80,7 @@
   const tasksOn = $derived(isShown(features.rows, 'tasks'));
   const tasks = $derived(taskEvents(tasksBoard));
   const jobs = $derived(jobEvents(jobsByMonth[month]));
-  // Staged new events waiting in the outbox, drawn where they would land.
+  // Staged new events waiting in Drafts, drawn where they would land.
   let outbox = $state(null);
   let pendingError = $state('');
   const waiting = $derived(pendingEvents(outbox));
@@ -91,17 +91,14 @@
   ]);
   async function readOutbox() {
     try {
-      const res = await fetch('/api/outbox');
-      if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
-      outbox = await res.json();
+      outbox = await readDrafts();
       pendingError = '';
     } catch (e) {
       pendingError = String(e?.message ?? e);
     }
   }
   function openDraft(id) {
-    outboxWant.id = id;
-    navigate('review/outbox');
+    navigate(`drafts/${encodeURIComponent(id)}`);
   }
   async function readTasks() {
     try {
@@ -645,10 +642,10 @@
             <span class="lname" class:hazardtext={jobsError || jobs.problems}>Scheduled jobs</span>
             <span class="count">{jobsError ? 'unread' : jobs.problems ? `${jobs.problems} unread` : jobs.dense.length ? `${jobs.dense.length} too often` : view === 'month' ? 'day and week' : ''}</span>
           </label>
-          <label class="layer" style={tint(PENDING_LAYER)} title={pendingError ? `Could not be read: ${pendingError}` : waiting.unread ? 'Some staged events have times that could not be placed; they are in the outbox' : 'New events waiting for you in the outbox'}>
+          <label class="layer" style={tint(PENDING_LAYER)} title={pendingError ? `Could not be read: ${pendingError}` : waiting.unread ? 'Some staged events have times that could not be placed; they are in Drafts' : 'New events waiting for you in Drafts'}>
             <input type="checkbox" checked={!calendarView.off[PENDING_LAYER]} onchange={(e) => (calendarView.off[PENDING_LAYER] = !e.currentTarget.checked)} />
             <span class="dot"></span>
-            <span class="lname" class:hazardtext={pendingError}>Waiting in the outbox</span>
+            <span class="lname" class:hazardtext={pendingError}>Waiting in Drafts</span>
             <span class="count">{pendingError ? 'unread' : waiting.unread ? `${waiting.unread} not placed` : ''}</span>
           </label>
         </div>
@@ -820,8 +817,8 @@
         <div class="dacts"><button class="pg word" onclick={() => navigate('tasks')}>Open Tasks</button></div>
       {:else if picked.kind === 'pending'}
         <div class="dline">{whenLine(picked, zone)}</div>
-        <div class="dline muted">Not on a calendar yet: a draft waiting in the outbox{picked.for_account ? ` for ${picked.for_account}` : ''}.{picked.tainted ? ' Written after reading outside content.' : ''}</div>
-        <div class="dacts"><button class="pg word" onclick={() => openDraft(picked.draft)}>Open in the outbox</button></div>
+        <div class="dline muted">Not on a calendar yet: a draft waiting in Drafts{picked.for_account ? ` for ${picked.for_account}` : ''}.{picked.tainted ? ' Written after reading outside content.' : ''}</div>
+        <div class="dacts"><button class="pg word" onclick={() => openDraft(picked.draft)}>Open in Drafts</button></div>
       {:else if picked.kind === 'job'}
         <div class="dline">Runs {whenLine(picked, zone).replace(/ – .*$/, '')}</div>
         <div class="dline muted">The scheduled job “{picked.job}”, not an event.</div>

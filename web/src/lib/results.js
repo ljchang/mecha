@@ -29,7 +29,7 @@ export function earlierLine(card) {
 /** One staged draft as a line: what it does and where it stands. */
 export function draftLine(d) {
   const what = (d?.summary ?? '').trim() || d?.tool || 'a draft';
-  const status = d?.status === 'pending' ? 'waiting in Outbox' : d?.status || 'unknown';
+  const status = d?.status === 'pending' ? 'waiting in Drafts' : d?.status || 'unknown';
   return `${what} — ${status}`;
 }
 

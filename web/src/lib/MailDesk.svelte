@@ -1,5 +1,6 @@
 <script>
   import { pickRefusal, read as readFile, forRequest } from './compose-files.js';
+  import { refreshDraftCount } from './draft-count.svelte.js';
   import { sizeLabel } from './outbox-view.js';
   import { onDestroy, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -372,7 +373,8 @@
       cNames = new Map();
       cFiles = [];
       cFileNote = '';
-      say('Staged — review it in the Outbox before it sends');
+      refreshDraftCount();
+      say('Staged — review it in Drafts before it sends');
     } catch (e) {
       q.error = String(e?.message ?? e);
     }
@@ -627,6 +629,7 @@
         {#if heldCount}{heldCount} held{/if}{#if heldCount && sendingCount} · {/if}{#if sendingCount}{sendingCount} sending{/if}
       </span>
     {/if}
+    <button class="ghost" onclick={() => navigate('mail/drafts')}>Drafts</button>
     {#if rulesOn}<button class="ghost" onclick={() => navigate('mail/rules')}>Rules</button>{/if}
     <button class="ghost" onclick={() => (composing = true)}>Compose <kbd>c</kbd></button>
     <button class="ghost" onclick={() => (lane === 'inbox' ? loadInbox() : load())}>Refresh</button>
@@ -953,7 +956,7 @@
           <p><kbd>z</kbd> undo (within {HOLD_MS / 1000}s)</p>
           <p><kbd>!</kbd> spam — confirms first</p></div>
       </div>
-      <p class="helpnote">Triage actions wait {HOLD_MS / 1000} seconds so <kbd>z</kbd> can take one back. {DRAFT_NOTE} Invitations wait in the outbox. A private hold goes straight to your calendar.</p>
+      <p class="helpnote">Triage actions wait {HOLD_MS / 1000} seconds so <kbd>z</kbd> can take one back. {DRAFT_NOTE} Invitations wait in Drafts. A private hold goes straight to your calendar.</p>
     </div>
   {/if}
 
@@ -986,7 +989,7 @@
       </div>
       {#if cFileNote}<p class="writenote">{cFileNote}</p>{/if}
       <div class="composebar">
-        <span class="grow">Staged in the outbox for review — nothing sends from here.</span>
+        <span class="grow">Staged in Drafts for review — nothing sends from here.</span>
         <button class="ghost" type="button" onclick={() => (composing = false)}>Cancel</button>
         <button class="primary" type="submit" disabled={writing || !cTo.trim() || !cSubject.trim() || !cBody.trim()}>Stage it</button>
       </div>

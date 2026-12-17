@@ -1,5 +1,7 @@
 <script>
   import { apiFetch as fetch } from './api.js';
+  import { features } from './features.svelte.js';
+  import { featureOff, isShown } from './features.js';
   import { untrack } from 'svelte';
   import { demotionLine } from './outbox-view.js';
   import { isHeldReply, heldEntry, recipientReview, canEditRecipients, recipientFields, saveRecipientsRequest } from './reply-recipients.js';
@@ -19,6 +21,7 @@
   // the thread moved leaves the same draft on screen with a list that is no
   // longer true, and the same list would be refused again.
   let { draft, disabled = false, stamp = 0, onread, onsaved } = $props();
+  const mailOn = $derived(isShown(features.rows, 'mail'));
   const { id, tool, args } = $derived(draft);
   let read = $state(null);
   let fields = $state(null);
@@ -28,7 +31,7 @@
   let note = $state('');
   const review = $derived(recipientReview(args, read, draft.edited_by));
   const request = $derived(fields && saveRecipientsRequest(fields));
-  const editable = $derived(canEditRecipients(draft) && !disabled);
+  const editable = $derived(mailOn && canEditRecipients(draft) && !disabled);
 
   // One read per draft and per set of arguments that decide the list. A
   // key and not the objects: a reloaded draft is a new object with the same
@@ -51,6 +54,13 @@
     untrack(() => onread(value, current));
   });
 
+  // The store is core, but this read and save belong to Mail. The
+  // server can see a switch change before the next feature refresh.
+  function refusal(status, text) {
+    if (featureOff(status, text)) return 'Turn on Mail to check recipients.';
+    return text.trim() || `the server answered ${status}`;
+  }
+
   function start(list) {
     fields = list ? recipientFields(list, read) : null;
     error = '';
@@ -71,7 +81,7 @@
           // A refused save may mean the thread moved: read it again, so
           // Cancel shows the card as it now is.
           if (current === id) again += 1;
-          throw new Error(text.trim() || `the server answered ${res.status}`);
+          throw new Error(refusal(res.status, text));
         }
         if (current === id) {
           saved = true;
@@ -106,7 +116,7 @@
 
   $effect(() => {
     again; // "Try again" runs the read once more
-    if (!key) {
+    if (!key || !mailOn) {
       read = null;
       return;
     }
@@ -117,7 +127,7 @@
       try {
         const res = await fetch(`/api/outbox/${encodeURIComponent(current)}/recipients`);
         const text = await res.text();
-        if (!res.ok) throw new Error(text.trim() || `the server answered ${res.status}`);
+        if (!res.ok) throw new Error(refusal(res.status, text));
         const entry = heldEntry(JSON.parse(text));
         if (!entry) throw new Error('the answer named no recipient');
         if (live) read = { status: 'ok', ...entry };
@@ -163,7 +173,9 @@
         {#if review.reset}<button class="retry" onclick={() => start(review.reset)}>Use thread recipients</button>{/if}
       </div>
     {/if}
-    {#if read?.status === 'loading' && !review.list}
+    {#if !mailOn}
+      <div class="rnote">Turn on Mail to check or change this reply’s recipients.</div>
+    {:else if read?.status === 'loading' && !review.list}
       <div class="rnote">Reading who this reply goes to…</div>
     {:else if read?.status === 'error'}
       <div class="rnote bad" role="alert">

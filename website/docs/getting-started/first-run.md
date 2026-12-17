@@ -185,8 +185,8 @@ mecha outbox
 ```
 
 Answer a parked question with `mecha questions answer`, or review a draft with
-`mecha outbox review`. The browser offers the same decisions: drafts under
-Review → Outbox, questions in the task board's *waiting* view. See
+`mecha outbox review`. In the browser, open **Mail → Drafts** or use
+**Drafts** on Home, even with Mail off. Questions are in **Review → Results**. See
 [Workflows and Today](/docs/features/automation/workflows) to add commitments, reminders,
 and explicit completion checks.
 
