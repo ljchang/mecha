@@ -337,7 +337,7 @@ The costs:
 
 | Axis | Linux: bwrap + `systemd-run` | macOS: Seatbelt | macOS: `container` (option A) |
 |---|---|---|---|
-| **Network** | Every namespace unshared, nothing bound [V] (`Confinement::argv`) | `(deny network*)`, as designed for poppler's per-call profile (`DOCUMENT-EXTRACTION-DESIGN.md` §3.1) [I for the worker] | `--network none` creates **no interface at all** (`Utility.containerConfigFromFlags` sets `config.networks = []`; another network beside `none` is refused) [V]. The VM keeps vsock to its own runtime helper, which carries stdio and the agent [V] (`vminitd` `StandardIO`). A guest process **can** open `AF_VSOCK`, and nothing listened on the host (M-C7, measured 2026-12-15, §8): the framework's seccomp profile would deny it, but no seccomp is on by default (next row) [V] |
+| **Network** | Every namespace unshared, nothing bound [V] (`Confinement::argv`) | `(deny network*)`, as designed for poppler's per-call profile (`DOCUMENT-EXTRACTION-DESIGN.md` §3.1) [I for the worker] | `--network none` creates **no interface at all** (`Utility.containerConfigFromFlags` sets `config.networks = []`; another network beside `none` is refused) [V]. The VM keeps vsock to its own runtime helper, which carries stdio and the agent [V] (`vminitd` `StandardIO`). A guest process **can** open `AF_VSOCK`, and every connect sampled was reset (99,999 host ports of 2³², M-C7, measured 2026-12-15, §8), so nothing listened on what was tried. That is a sample, not a proof, which is why `BROWSER-DESIGN.md` §12.3 denies the call instead: the framework's seccomp profile would deny it, but no seccomp is on by default (next row) [V] |
 | **Filesystem** | Only the static binary, read-only at `/monty`. The root is empty and read-only [V] | Deny-default with explicit reads (the libraries a Mach-O names), and the home denied, as designed for poppler (§3.1 there) [I for the worker] | The guest sees its image and only the shares named with `-v`/`--mount`, each a virtiofs mount. Option A names none [V] (technical overview, "Privacy"). `--read-only` exists [V]; whether a scratch image boots with it is M-C4, since #1737 reports bootstrap failing on images without a writable `/etc` |
 | **Memory** | cgroup `memory.max` (`[sandbox] memory_mb`); a kill reads `End::Backstop` [V] | **None.** `ulimit -v`, `-d` and `-m` of 1 GiB all fail to set on macOS 26.6.2, and a 3 GiB string then allocates (RSS 3.23 GB) [V] (CI run 41145654354). Monty's own allocator limit is the only bound | **The VM's RAM is a hard ceiling** (`--memory` + 128 MiB), with a cgroup limit of `--memory` inside the guest [V] (`LinuxContainer.Configuration.memoryInBytes`, `RuntimeService`). Enforcement by the guest's OOM killer is M-C5 |
 | **CPU** | cgroup `cpu.max` (`[sandbox] cpus`) [V] | `RLIMIT_CPU` and the wall clock, as designed for poppler (§3.1 there) [I for the worker] | `--cpus` vCPUs (+1 overhead) and a guest cgroup limit [V] |
@@ -808,9 +808,8 @@ container kill ac-host ac-sleep ac-mem ac-busy ac-idle 2>/dev/null; container de
 **What decides it:**
 - M-C9 decided that option A needs a reaper (measured in part, §8: a
   killed client leaves its VM running).
-- M-C1 and M-C13 decide whether the cost is acceptable beside (M-C2 is
-  measured: boots serialize at about 0.55 s each, §8)
-  bwrap's 4 ms.
+- M-C1 and M-C13 decide whether the cost is acceptable beside bwrap's
+  4 ms. (M-C2 is measured: boots serialize at about 0.55 s each, §8.)
 - M-C5 decides whether the isolation table in §4 holds as written. M-C7
   and M-C8 are measured (§8). M-C7 answered against §4: vsock is open to
   a guest process, so option A owes a seccomp filter of its own, as the
