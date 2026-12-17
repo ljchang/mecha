@@ -122,12 +122,15 @@ answers come back on standard input.
 **The flags are the second layer, not the first.** The browser's process
 has no network of its own: it runs in a jail with every namespace
 unshared, and its one route out is that pipe to the proxy. A flag that a
-later Chrome renames or ignores then costs pages that fail to load, not a page that reaches this machine. So the
-jail is load-bearing, and **a jail or a pipe that cannot be built
-refuses the call; it never falls through to a browser outside it.** With
-the feature on, a machine that cannot build the jail (no `bwrap`, user
-namespaces off) refuses the start, as a sandbox that does not work does
-(`Sandbox::preflight`), and a jail that fails later refuses that call.
+later Chrome renames or ignores then costs pages that fail to load, not a
+page that reaches this machine. So the jail is load-bearing, and **a jail
+or a pipe that cannot be built refuses the call; it never falls through to
+a browser outside it.** With the feature on, a machine that cannot build
+the jail (no `bwrap`, user namespaces off) refuses the start, as a sandbox
+that does not work does (`Sandbox::preflight`), and a jail that fails
+later refuses that call. One exception, ruled as BRM4: a Mac whose
+browser image is not built yet starts without `browse` and says so,
+rather than refusing (§12.3); it never runs a browser outside the wall.
 A WebRTC data channel is answered the same way. No test opens one: the
 flags that turn its direct routes off are asserted in the argument list,
 and what keeps it in is the jail, which has no network for a datagram to
@@ -833,7 +836,12 @@ what narrow the first step; nothing here removes the second.
   sandbox by running something through it. This is the one list of its
   conditions; §10 step 7 and the Linux bullet above refer to it.
   Conditions 1 to 3 are checked once per mecha process, and failing one
-  refuses the start of `run`, `chat` or `tui`; condition 3, the reaper's
+  refuses the start of `run`, `chat` or `tui`, and of `serve`'s chat: the
+  agent builder is one (`setup::build`), and `serve` comes up
+  dashboard-only when it fails, as on any build failure
+  (`ChatState::build`). Whether `serve` should instead drop `browse` and
+  keep chat, as code mode's `serve` path does, is the owner's to rule; BRM4
+  ruled only the image; condition 3, the reaper's
   query, is asked again by the sweep before each browse, where a failure
   refuses that call. 4 to 7 are checked in each
   run's own VM before Chromium starts, so the probe adds no boot of its own
@@ -924,7 +932,11 @@ what narrow the first step; nothing here removes the second.
   address (two exit with code 13); a run opens more by CDP, as step 1 does.
   Under §12.3's flags its renderers run in their own user and PID namespaces
   with `Seccomp: 2` and `NoNewPrivs: 1`, so item 7 holds for it, and it
-  peaked at 255 to 308 MB in the guest on the Wikipedia article. Still owed:
+  peaked at 255 to 308 MB on the Wikipedia article, read by the same probe
+  as Chromium's 230 to 285 MB above, so the two compare directly. Whether
+  that probe's figure is on top of the idle VM's 58 to 105 MB or includes
+  it was not recorded, so neither sizes `--memory`; M-C13, measured whole,
+  does. Still owed:
   a headed run, which needs a display the VM has none of (§7's live view is
   a screencast, so needs none). The same build exists for Linux x86_64, so
   both walls could run it, removing "the browser build" from BRM2's three
