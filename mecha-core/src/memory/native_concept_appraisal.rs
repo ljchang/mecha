@@ -152,7 +152,7 @@ impl Memory {
         ensure!(
             matches!(
                 tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-                8..=10
+                8..=11
             ),
             "native concept appraisal requires version 8"
         );

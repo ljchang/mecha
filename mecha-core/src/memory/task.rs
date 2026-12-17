@@ -208,7 +208,7 @@ pub(super) fn version(conn: &Connection) -> Result<i64> {
 }
 pub(super) fn require_live(conn: &Connection) -> Result<()> {
     ensure!(
-        matches!(version(conn)?, 9 | 10),
+        matches!(version(conn)?, 9..=11),
         "session tasks require explicit schema v9 migration"
     );
     check_identity(conn)?;
@@ -726,7 +726,7 @@ pub(super) fn validate_schema(conn: &Connection) -> Result<()> {
     Ok(())
 }
 pub(super) fn invalidate_forgotten(conn: &Connection) -> Result<()> {
-    if !matches!(version(conn)?, 9 | 10) {
+    if !matches!(version(conn)?, 9..=11) {
         return Ok(());
     }
     conn.execute("UPDATE task_operation SET payload_hash=NULL,receipt_id=NULL,task_object=NULL,before_revision=NULL,after_revision=NULL,operation=NULL,state='forgotten' WHERE task_object IN (SELECT id FROM doomed)", [])?;

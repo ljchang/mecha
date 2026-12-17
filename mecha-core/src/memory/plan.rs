@@ -340,7 +340,7 @@ fn require(
     guard: Option<&dyn host_capture::ExternalSourceGuard>,
 ) -> Result<()> {
     ensure!(
-        task::version(conn)? == 10,
+        matches!(task::version(conn)?, 10 | 11),
         "plans require explicit schema v10 migration"
     );
     task::session_check(conn, instance, session)?;
@@ -927,7 +927,7 @@ fn validate_transition(old: Option<&PlanSnapshot>, new: &PlanSnapshot) -> Result
 }
 
 pub(super) fn invalidate_forgotten(conn: &Connection) -> Result<()> {
-    if task::version(conn)? != 10 {
+    if !matches!(task::version(conn)?, 10 | 11) {
         return Ok(());
     }
     conn.execute("UPDATE plan_operation SET payload_hash=NULL,receipt_id=NULL,task_object=NULL,plan_object=NULL,before_revision=NULL,after_revision=NULL,attachment_digest=NULL,turn_id=NULL,permit_digest=NULL,ordinal=NULL,state='forgotten' WHERE task_object IN (SELECT id FROM doomed) OR plan_object IN (SELECT id FROM doomed)",[])?;

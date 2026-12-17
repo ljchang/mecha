@@ -2,6 +2,7 @@
 //! Explicit storage selection supports synthetic fixtures and keyed SQLCipher stores.
 pub mod chat_observation;
 pub mod concept;
+pub(crate) mod concept_graph;
 pub mod context;
 pub mod decision;
 pub mod durable;

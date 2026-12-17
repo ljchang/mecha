@@ -136,7 +136,7 @@ impl SessionMemory {
     pub fn validate_planning(&self) -> Result<()> {
         let db = self.memory()?;
         ensure!(
-            db.session_schema_version()? == 10,
+            matches!(db.session_schema_version()?, 10 | 11),
             "task chat requires explicit memory-session enable-planning (schema v10)"
         );
         db.task_session(&self.request.account, "planning-preflight", self.access())?;
@@ -152,7 +152,7 @@ impl SessionMemory {
                     db.enable_session_plans()?;
                 }
                 9 => db.enable_session_plans()?,
-                10 => {}
+                10 | 11 => {}
                 _ => anyhow::bail!("unsupported planning schema"),
             }
             db.task_session(&self.request.account, "planning-preflight", self.access())?;

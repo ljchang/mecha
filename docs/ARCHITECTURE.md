@@ -15475,6 +15475,14 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   the transcript, never an empty answer; a build without memory cannot
   open the store and names it in the residue. Before 2026-12-07 the walk
   did not ask the store at all and did not say so.
+- **Forget the exact support a graph result used** (`memory::concept_graph`,
+  explicit keyed v11 migration). A shared node can survive on another
+  session, but a prediction computed over the lost evidence cannot.
+  `Memory::forget_session` suppresses the fixed graph source even before
+  the first projection, and `purge_seeded` follows the inputs. Only the
+  node’s `least_trusted` word survives a lost sighting, since recomputing
+  it could turn outside content into a local value. The last sighting
+  takes the node and its stable identifier.
 - **The code library is kept in the home store and read by no one else**
   (`tool::library`, `SessionMemory::library_kept`). Six kinds of evidence
   record under connectors that begin `memory::HIDDEN_FROM_RECALL`, which
