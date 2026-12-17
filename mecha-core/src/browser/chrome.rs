@@ -202,6 +202,18 @@ impl Launcher {
         &self.bwrap
     }
 
+    /// What the inside program is told under bwrap. Pure, so a test can
+    /// read it: Chromium without its own sandbox, which bwrap's one user
+    /// namespace cannot give it, and no VM's start conditions to ask.
+    pub(crate) fn inside(&self) -> Inside {
+        Inside {
+            browser: browser_inside(&self.browser),
+            args: browser_args(RELAY_PORT, true),
+            probe: false,
+            dictionaries: None,
+        }
+    }
+
     /// The command that runs the relay inside the jail, with the policy it
     /// binds written into `scratch`.
     fn wall(&self, scratch: &Path) -> Result<(tokio::process::Command, Option<super::vm::Run>)> {
@@ -212,12 +224,7 @@ impl Launcher {
             serde_json::to_vec_pretty(&self::policy())?,
         )
         .context("writing the browser's policy")?;
-        let inside = Inside {
-            browser: browser_inside(&self.browser),
-            args: browser_args(RELAY_PORT, true),
-            probe: false,
-            dictionaries: None,
-        };
+        let inside = self.inside();
         let mut command = tokio::process::Command::new(&self.bwrap);
         command.args(jail_args(self, scratch, &inside)?).env_clear();
         Ok((command, None))
@@ -255,17 +262,23 @@ impl Launcher {
         &self.vm.container
     }
 
+    /// What the inside program is told in the VM. Pure, so a test can read
+    /// it: Chromium keeps its own sandbox, the VM's start conditions 4 to 6
+    /// are asked before it starts, and its dictionary is seeded.
+    pub(crate) fn inside(&self) -> Inside {
+        Inside {
+            browser: self.browser.to_string_lossy().into_owned(),
+            args: browser_args(RELAY_PORT, false),
+            probe: true,
+            dictionaries: Some(super::vm::DICTIONARIES.into()),
+        }
+    }
+
     /// The command that boots this run's VM, named for the run and
     /// labelled with its owner, and the guard that deletes it.
     fn wall(&self, _scratch: &Path) -> Result<(tokio::process::Command, Option<super::vm::Run>)> {
         self.vm.sweep().map_err(anyhow::Error::msg)?;
-        let inside = Inside {
-            browser: super::vm::BROWSER.into(),
-            args: browser_args(RELAY_PORT, false),
-            probe: true,
-            dictionaries: Some(super::vm::DICTIONARIES.into()),
-        };
-        let (args, run) = self.vm.run_args(&inside)?;
+        let (args, run) = self.vm.run_args(&self.inside())?;
         let mut command = tokio::process::Command::new(&self.vm.container);
         command.args(args).env_clear();
         Ok((command, Some(run)))
@@ -634,6 +647,44 @@ impl Drop for Chrome {
 #[cfg(test)]
 mod args_tests {
     use super::*;
+
+    /// Each wall's own instructions, as its launch sends them: the VM's
+    /// start conditions are asked on a Mac and only there, since a missing
+    /// `probe` reads as `false` and nothing else would notice it gone
+    /// (review of #1123); and only bwrap drops Chromium's sandbox.
+    #[test]
+    fn each_wall_tells_the_inside_what_its_wall_needs() {
+        #[cfg(target_os = "linux")]
+        let (launcher, vm) = (
+            Launcher {
+                browser: PathBuf::from("/usr/bin/chromium"),
+                bwrap: PathBuf::from("/usr/bin/bwrap"),
+                helper: PathBuf::from("/usr/local/bin/mecha"),
+                helper_args: vec![INSIDE_COMMAND.into()],
+            },
+            false,
+        );
+        #[cfg(target_os = "macos")]
+        let (launcher, vm) = (
+            Launcher {
+                browser: PathBuf::from(super::super::vm::BROWSER),
+                vm: super::super::vm::Vm {
+                    container: PathBuf::from("/usr/local/bin/container"),
+                    kernel: PathBuf::from("/nonexistent/vmlinux"),
+                    image: "mecha-browser:test".into(),
+                },
+            },
+            true,
+        );
+        let inside = launcher.inside();
+        assert_eq!(
+            inside.probe, vm,
+            "the VM's start conditions are asked in a VM"
+        );
+        assert_eq!(inside.dictionaries.is_some(), vm);
+        assert_eq!(inside.args.iter().any(|a| a == "--no-sandbox"), !vm);
+        assert_eq!(inside.args, browser_args(RELAY_PORT, !vm));
+    }
 
     #[test]
     fn only_bwrap_drops_chromiums_sandbox() {
