@@ -14,8 +14,8 @@ the statement mark and its panel in the mail reader are on main;
 §The vault says what each holds. It was installed on 2026-12-14 and a
 real invoice has been fetched by the owner's own command, but not in a
 chat; nothing of step 2 is built. `HANDOFF.md` has what the gate needs.
-§9 is the order; §11 holds two questions, O12 and O13; §12 is the
-vault on a Mac. This is the design
+§9 is the order; §11 holds one question, O12; §12 is the vault on a
+Mac. This is the design
 `GITHUB-DASHBOARD-DESIGN.md` G9 and §8 were waiting for, and that file's
 collector becomes a later client (§10).
 
@@ -67,6 +67,12 @@ Taken on 2026-12-13, to the three questions §11 then held and to half of one it
 | V18 | **A vendor's definition is a file root places, not code in this repository.** Put to the owner on 2026-12-13 as the first of three decisions the fetch was waiting on, each with a recommendation; this one read "where the vendor's definition lives (I recommend a root-owned file placed at install, not code in the public repo)". The owner's answer to the three was "Let's go with your recs". Read as: §3's step-1 definition is data the vault reads from a directory only root can write, the approval names the file's contents, and no vendor's name, host or statement descriptor is in the repository (which V14 already asked of this file). |
 | V19 | **The owner marks the mail itself as the month's statement.** Asked as O10, with (b) recommended; ruled by the same answer as V18. So §7's mark is on a message, behind the same guard as the mark on a file: mecha's own code fetches that one message, pins its body by hash and reads its table, with no model on the way. |
 | V20 | **A charge newer than the list is gathered from mail first, with no sign-in.** Asked as O11, with (b) recommended; ruled by the same answer as V18. So "no statement, no fetch" (§8, §10) stands as written, V11 is untouched, and a receipt already in the mailbox is gathered with the mail tools mecha has. Nothing in this design changes for it. |
+
+Taken on 2026-12-16, for the vault on a Mac (§12):
+
+| # | Ruling |
+|---|---|
+| V21 | **On a Mac the vault's key is a file only the vault's user can read, kept out of Time Machine.** Asked as O13, with (a), the Secure Enclave, and (b), this, laid out. The owner first put two needs: "we need to make sure the agent can access the vault without owner permission and that things work reliably". Asked whether (b) answered them, the owner's answer was "yes". Read as: §12.3's (b), the installer making the key as root into the vault's home and excluding it from backups, the service reading it at every start with no one at the Mac, and a start refused by name when the file is missing, the wrong length, readable by another user or not excluded. (a) is not built; it would come back to the owner. |
 
 The 2026-11-18 ruling was that vault research waits until autonomous work
 has a shape, so its use cases are known. The owner asking for it with a use
@@ -1120,34 +1126,12 @@ Stated so nobody mistakes it for closed.
      served by handing the value to a child process, which is the verb §3
      says does not exist. Each needs a design of its own, and the second
      may stay outside the vault.
-- **macOS** is §12, measured on 2026-12-16; its one open question is O13.
+- **macOS** is §12, measured and ruled (V21) on 2026-12-16.
 
 ## 11. Open
 
-Two questions are open: O12, raised while step 1 was built (2026-12-14),
-and O13, from §12 (2026-12-16).
-
-**O13. On a Mac, where does the vault's key come from?** §12.3 lays out
-two ways and what each protects; the choice is the owner's, since it
-decides what a Mac's copied backup holds and how often the vault may be
-down. Under either, the agent's use of an entry needs no one: the
-service opens its key at start with nobody at the Mac, and only adding or
-approving an entry asks for the owner. (a) Sealed to the Secure Enclave by
-the vault's own user, the file of it useless off this Mac and to any other
-user of it; (b) a plain file only the vault's user can read, kept out of
-Time Machine; the System keychain was considered and is not an option: the
-vault's user could not read it without running as root, which V13's user
-of its own rules out. The owner's answer on 2026-12-16 put two needs
-first: the agent uses the vault without the owner's permission, and it
-works reliably. Recommended for those: (b). It has the fewest ways to
-fail: no Secure Enclave, no undocumented attribute, and nothing a restart
-or an update of macOS could change. What (a) adds over (b) is that root,
-or someone with the disk and the owner's password, cannot read the file;
-root can become the vault's user under either, and FileVault and the
-backup exclusion cover a copied disk or backup. (a) stays the choice if
-the owner wants that margin, and before it is built a restart that nobody
-logs in after (an automatic update's) must be shown to leave the key
-openable, which was not measured.
+One question is open, O12, raised while step 1 was built (2026-12-14).
+O13, from §12, was ruled on 2026-12-16 as V21.
 
 **O12. Does a month need the owner to say "that is all of it"?** As
 built, a month's list is every vendor its marked mails showed, and each
@@ -1264,7 +1248,7 @@ The same parts as §3's first row, each in its Mac form:
 | the service | a system unit | a LaunchDaemon in `/Library/LaunchDaemons`, root's, `0644`, `UserName` the vault's user |
 | the socket | `mecha-vault.socket`, `/run/mecha-vault/vault.sock` | the daemon's `Sockets` entry, `/var/run/mecha-vault.sock`, where the probe measured it; the service takes it from `launch_activate_socket` where Linux takes `LISTEN_FDS`. A Mac has no `/run`, so `relay::SOCKET`, documented today as the path "on every machine", becomes one value per system. On both systems the socket's own owner, group and mode are its gate (Linux's directory is `0755`); a Mac's is flat in `/var/run`, which macOS empties at boot, and launchd makes it again at each |
 | the binaries | `/usr/local/bin`, root's | the same, root's (`/usr/local/bin` is `root:wheel` `0755` on a Mac); `install.sh`'s check that only root can write the directory reads a Mac's access lists with `ls -le`, as Linux's reads `getfacl` |
-| the key | `LoadCredentialEncrypted=` | O13; recommended, a file only the vault's user reads, kept out of Time Machine (§12.3) |
+| the key | `LoadCredentialEncrypted=` | a file only the vault's user reads, kept out of Time Machine (V21, §12.3) |
 | the definitions | `/etc/mecha-vault-vendors`, root's | the same path, which is `/private/etc` |
 | approval | `sudo mecha-vault approve`, `timestamp_timeout=0` | the same drop-in in `/private/etc/sudoers.d` |
 
@@ -1286,12 +1270,13 @@ without being root, which V13 rules out):
 | | A copied disk or backup | The owner's processes | Root |
 |---|---|---|---|
 | (a) Sealed to the Secure Enclave by the vault's user | nothing: the token opens on this Mac only (§12.1 item 5) | nothing: refused even with the file in hand | can become the vault's user |
-| (b) **A plain file the vault's user can read, excluded from Time Machine** (recommended) | a disk: nothing while FileVault is locked; a backup: not in it (§12.1 item 6) | nothing, by the file's mode | reads it |
+| (b) **A plain file the vault's user can read, excluded from Time Machine** (ruled, V21) | a disk: nothing while FileVault is locked; a backup: not in it (§12.1 item 6) | nothing, by the file's mode | reads it |
 
 (b) is the simplest that holds: the installer makes 32 random bytes as
 root into the vault's home, `0600`, the vault's, and excludes the file from
 Time Machine; the service reads it at start, with no one at the Mac, after
-any restart. It is recommended for the owner's two needs (O13). (a) is the
+any restart. The owner ruled it (V21) for two needs: the agent uses the
+vault with no one at the Mac, and it works reliably. (a) is the
 row closest to Linux's host credential, and stronger in one way: the file
 alone opens nothing even to root. It works so: at its first
 start, with no key, the service makes 32 random bytes, a Secure Enclave
@@ -1313,15 +1298,10 @@ types in again from their password manager.
 Step 1 on a Mac is §9's step 1 with this layout, and its gate is §9's,
 plus:
 
-- with (b), the service refuses to start, by name, with its key file
-  missing, of the wrong length, readable by anyone but the vault's user, or
-  not excluded from Time Machine, and starts with its own; after a restart
-  nobody logs in after, a fetch is served;
-- with (a), it refuses to start without the seal, by name, with the token
-  removed, with it changed by a bit, and with a token another user made,
-  and starts with its own; a copy of the vault's files opens no secret as
-  the owner or as root; and after a restart nobody logs in after, a fetch
-  is served;
+- the service refuses to start, by name, with its key file missing, of
+  the wrong length, readable by anyone but the vault's user, or not
+  excluded from Time Machine, and starts with its own (V21); after a
+  restart nobody logs in after, a fetch is served;
 - the socket is the vault's, the owner's group, `0660`, and a user outside
   the group is refused;
 - `approve` asks for the password seconds after another `sudo`;
