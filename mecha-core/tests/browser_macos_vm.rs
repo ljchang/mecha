@@ -193,6 +193,22 @@ fn with_a_network(args: &mut Vec<String>) {
 }
 
 /// A directory of this test's, removed when dropped, passed or panicked.
+/// VMs of this test's, deleted by name when dropped, passed or panicked.
+struct Deleted(std::path::PathBuf, Vec<String>);
+
+impl Drop for Deleted {
+    fn drop(&mut self) {
+        for name in &self.1 {
+            let _ = Command::new(&self.0)
+                .env_clear()
+                .args(["delete", "--force", name])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+}
+
 struct Scratch(std::path::PathBuf);
 
 impl Scratch {
@@ -399,18 +415,24 @@ async fn the_sweep_reaps_a_vm_whose_owner_is_gone_and_leaves_a_live_ones() {
         assert!(status.success());
     };
     let (orphan, live) = (name(), name());
+    // Both deleted whatever happens below, a failed assertion included.
+    let _cleanup = Deleted(vm.container.clone(), vec![orphan.clone(), live.clone()]);
     boot(&orphan, owner.id(), &owner_started);
     let me = std::process::id();
     boot(&live, me, &vm::process_started(me).unwrap());
     owner.kill().unwrap();
     owner.wait().unwrap();
 
+    // The other tests' launches sweep too, so the orphan may be gone by
+    // another sweep's hand; what is held is that it is gone and the live
+    // one is not, whichever sweep did it.
     let swept = vm.sweep().unwrap();
-    assert!(swept.reaped.contains(&orphan), "{swept:?}");
     assert!(!swept.reaped.contains(&live), "{swept:?}");
-    assert!(!listed(vm, &orphan));
+    assert!(
+        !listed(vm, &orphan),
+        "{orphan} outlived its owner's sweep: {swept:?}"
+    );
     assert!(listed(vm, &live), "a live run's VM was touched");
-    let _ = container(vm).args(["delete", "--force", &live]).status();
 }
 
 /// A reaper that cannot ask refuses the start: never a VM it could not
