@@ -699,7 +699,7 @@
 
 <style>
   .page { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
-  .head { display: flex; align-items: center; gap: 8px; padding: 12px var(--gutter) 0; padding-right: 56px; }
+  .head { display: flex; align-items: center; gap: 8px; padding: 12px var(--gutter) 0; padding-right: var(--gutter-gear); }
   .chips { display: flex; gap: 8px; overflow-x: auto; flex: 1; }
   .chipbtn { flex-shrink: 0; display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 13px; background: var(--bg); border: 1px solid var(--accent-900); border-radius: var(--radius-chip); color: var(--text-muted); font-family: var(--mono); font-size: 12px; cursor: pointer; }
   .chipbtn.active { color: var(--text); background: var(--accent-900); border-color: var(--accent-700); }

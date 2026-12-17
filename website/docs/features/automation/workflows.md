@@ -13,8 +13,8 @@ read is reported as unavailable.
 
 In the web interface the workflows themselves are a view of the task board —
 **Tasks → workflows** — and the home page's **Follow-through** line opens it.
-Drafts and questions stay where they are answered: the outbox under Review, and
-the board's *waiting* view.
+Review drafts in **Mail → Drafts**, or open **Drafts** on Home even with
+Mail off. Answer questions in **Review → Results**.
 
 Delegating a task creates a workflow automatically. The same record follows its
 web conversation, background work and answered questions. It links the existing
@@ -139,7 +139,7 @@ changes and produces reminders; it does not start a model or send external messa
 
 If a send loses its response or its process stops, the outbox retains an unknown
 attempt and blocks resending. Check the destination's history, then record what
-you established in the outbox's web detail or the CLI:
+you established on the card in **Drafts** or in the CLI:
 
 ```bash
 mecha outbox reconcile DRAFT_ID --outcome delivered --evidence "Sent message m-123"

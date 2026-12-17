@@ -48,6 +48,7 @@ every trial runs with (see [`exp`](#exp)).
 | `--no-compact-tool` | Withhold the model's `compact` tool; automatic compaction remains available. |
 | `--no-code-library` | Don't offer `code` the functions earlier sessions' programs left in the memory store. `mecha eval` forces it. |
 | `--no-code-tool` | Withhold `code`, code mode's program tool, even with `[features] code` on. `mecha eval` forces it. |
+| `--no-browse` | Withhold `browse` for this run even when the browser is on. `mecha eval` forces it. |
 | `--no-step-escalation` | Disable quarantined checks of ambiguous completed plan steps. |
 | `--no-step-checks` | Do not execute declared plan checks. |
 | `--no-goal-guidance` | Disable goal and charter planning guidance. |
@@ -730,7 +731,7 @@ mecha outbox [list|show|edit|attach|review|approve|reconcile|reject|anticipate|o
 | `edit` | `<ID>` | Open the draft's prose in `$EDITOR`. |
 | `edit` | `--json` | Edit all arguments, including recipients, as JSON. |
 | `edit` | `--body-file <FILE>` | Replace prose from a file; conflicts with `--json`. |
-| `edit` | `--args-file <FILE>` | Replace all arguments with a file's JSON object — `--json` without the editor; the web outbox's event editor writes through it. |
+| `edit` | `--args-file <FILE>` | Replace all arguments with a file's JSON object — `--json` without the editor; the event editor in **Drafts** writes through it. |
 | `attach` | `<ID> --attach <PATH>` | Add a file to a pending email draft (a new email or a reply); repeat for more. The file is copied into the outbox now. |
 | `attach` | `--remove <NAME>` | Take the file with that name off the draft. |
 | `review` | `[IDS]...` | Walk items one at a time, deciding each. Ids, or unique prefixes; several is fine. |
@@ -1478,6 +1479,7 @@ mecha trigger [list|add|show|edit|rm|enable|disable|next|run|tick|daemon|cancel|
 | `add` | `--timeout <DUR>` | Wall-clock ceiling on one run. `20m` by default. |
 | `add` | `--catch-up <SPEC>` | `always` (default), `never`, or a duration like `2h`. |
 | `add` | `--notify <CMD>` | Command run with the answer on stdin. |
+| `add` | `--carry-last-answer` | Give each run the previous answer. With browsing on, name the tools to keep with `--tool` and leave out `browse`, or omit this flag. See [Browsing on a schedule](/docs/features/automation/triggers#browsing-on-a-schedule). |
 | `add` | `--disabled` | Create it switched off. |
 | `add` | `--force` | Overwrite an existing trigger of the same name. |
 | `show` | `<NAME>` | The trigger's settings and its recent runs. |

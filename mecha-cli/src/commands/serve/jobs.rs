@@ -669,7 +669,7 @@ fn save_blocking(body: SaveBody) -> Response {
             Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
         }
     }
-    if let Err(e) = store.save(&t) {
+    if let Err(e) = crate::commands::trigger::save_trigger(&store, &t) {
         return refuse(StatusCode::BAD_REQUEST, format!("{e:#}"));
     }
     let now = Utc::now();
@@ -728,7 +728,9 @@ pub async fn set_enabled(State(_): St, Json(body): Json<NameBody>) -> Response {
             Err(e) => return refuse(StatusCode::CONFLICT, format!("{e:#}")),
         };
         t.enabled = enabled;
-        match store.save(&t) {
+        // Not a change of reach: an older carrying schedule must still
+        // switch off. A fire withholds `browse` from it either way.
+        match store.save(&t, false) {
             Ok(()) => Json(serde_json::json!({
                 "ok": true,
                 "version": version_of(&store.path_of(name)),
@@ -1089,6 +1091,33 @@ mod tests {
         (status, String::from_utf8_lossy(&bytes).into_owned())
     }
 
+    #[tokio::test]
+    async fn jobs_form_refuses_carry_with_browse_on_create_and_edit() {
+        let home = crate::testenv::HomeGuard::new("jobs-browse");
+        std::fs::write(home.dir.join("config.toml"), "[features]\nbrowser = true\n").unwrap();
+        let mut job = serde_json::json!({
+            "name": "brief", "create": true, "prompt": "anything new?",
+            "schedule": "0 7 * * *", "carry_last_answer": true,
+        });
+        let (status, why) = post("/api/jobs/save", job.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{why}");
+        assert!(
+            why.contains("browse") && why.contains("carry_last_answer"),
+            "{why}"
+        );
+
+        job["carry_last_answer"] = false.into();
+        let (status, body) = post("/api/jobs/save", job.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        job["create"] = false.into();
+        job["version"] =
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()["version"].clone();
+        job["carry_last_answer"] = true.into();
+        let (status, why) = post("/api/jobs/save", job).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{why}");
+        assert!(why.contains("browse"), "{why}");
+    }
+
     /// Through the router over a scratch home: create, a duplicate refused,
     /// an edit from a stale version refused, an edit from the right one
     /// written, and the file still holding what the form never showed.
@@ -1116,7 +1145,7 @@ mod tests {
         let opened = version_of(&store.path_of("brief"));
         std::thread::sleep(std::time::Duration::from_millis(20));
         t.notify = Some("cat >/dev/null".into());
-        store.save(&t).unwrap();
+        store.save(&t, false).unwrap();
 
         let edit = |version: &str| {
             serde_json::json!({
@@ -1175,11 +1204,10 @@ mod tests {
         let home = crate::testenv::HomeGuard::new("serve-jobs-marker");
         let store = TriggerStore::open(TriggerStore::root_under(&home.dir)).unwrap();
         store
-            .save(&Trigger::new(
-                "brief",
-                "0 7 * * *".parse().unwrap(),
-                "anything new?",
-            ))
+            .save(
+                &Trigger::new("brief", "0 7 * * *".parse().unwrap(), "anything new?"),
+                false,
+            )
             .unwrap();
         let locks = TriggerStore::locks_dir_under(&home.dir);
         std::fs::create_dir_all(&locks).unwrap();
@@ -1216,7 +1244,10 @@ mod tests {
         let store = TriggerStore::open(TriggerStore::root_under(&home.dir)).unwrap();
         for name in ["brief", "sweep", "never"] {
             store
-                .save(&Trigger::new(name, "0 7 * * *".parse().unwrap(), "x"))
+                .save(
+                    &Trigger::new(name, "0 7 * * *".parse().unwrap(), "x"),
+                    false,
+                )
                 .unwrap();
         }
         let at = |days: i64, name: &str, session: &str| {

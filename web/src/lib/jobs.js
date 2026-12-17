@@ -161,7 +161,7 @@ export function proposedChip(by, outside = false) {
 
 /** The permission a job's file grants, in words. */
 export function permissionWords(p) {
-  if (p === 'read_only') return 'reads and drafts — anything it would send waits in your Outbox';
+  if (p === 'read_only') return 'reads and drafts — anything it would send waits in Drafts';
   if (p === 'allow') return 'may write files and run commands unattended (set in its file)';
   if (p === 'ask') return 'asks before writing — unattended, that means writes are refused';
   return `permission ${p ?? 'unknown'}`;
@@ -178,7 +178,7 @@ export const STARTERS = [
     prompt:
       'Look at the mail that arrived since yesterday morning. For each message that needs a reply from me, ' +
       'draft one in my voice — short, and only what I would actually say. Skip newsletters, notifications and ' +
-      'anything automated. The drafts wait in my Outbox; list what you drafted and why, one line each.',
+      'anything automated. Leave the replies in Drafts. List what you drafted and why, one line each.',
   },
   {
     label: 'Friday task sweep',

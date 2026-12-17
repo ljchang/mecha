@@ -163,7 +163,7 @@ await check('a reply or forward hides the open row and advances, and Undo brings
       assert.equal(keyOf(current()), keyOf(next));
       assert.notEqual(current().subject || current().summary, first.subject || first.summary);
       assert.ok(toast.undo);
-      assert.match(toast.note, /In the outbox/);
+      assert.match(toast.note, /in Drafts or on its thread under “Drafted”/);
       assert.ok(q.undo());
       assert.equal(keyOf(current()), keyOf(first));
     }

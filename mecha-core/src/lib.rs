@@ -187,6 +187,7 @@ pub mod memory_support_workflow;
 #[cfg(feature = "memory-prototype")]
 pub mod memory_trial_provider;
 pub mod message;
+pub mod notification;
 pub mod office;
 pub mod on_demand;
 pub mod onboarding;

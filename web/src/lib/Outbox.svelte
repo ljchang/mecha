@@ -1,14 +1,15 @@
 <script>
   import { apiFetch as fetch } from './api.js';
+  import { untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import DraftCard, { hazardGlyph, kindGlyph } from './DraftCard.svelte';
   import {
-    kindOf, KINDS, whenLabel, ago, rowSummary, docEdit, REJECT_REASONS, tooSoon,
+    kindOf, KINDS, draftCounts, draftSelection, whenLabel, ago, rowSummary, docEdit, REJECT_REASONS, tooSoon,
     sinceDrafted, readOf, demotionLine, withNotes, editedLabel,
   } from './outbox-view.js';
   import { verbOf, isHeldRepeat, HOLD_MS } from './keymap.js';
   import { orphaned } from './outbox-orphan.svelte.js';
-  import { outboxWant } from './outbox-want.svelte.js';
+  import { readDrafts } from './draft-count.svelte.js';
 
   // The outbox lists every draft waiting on the owner. DraftCard renders
   // the whole reviewable object — taint warning, headers, prose, every
@@ -29,6 +30,9 @@
   // taught clicking through; the one thing the JSON showed that the page did
   // not, a link's real destination, the page now shows beside the link.
 
+  // `inbox` is the way back to the inbox when the list sits in the Mail
+  // tab. With Mail off the page stands alone and there is none to offer.
+  let { wanted = null, inbox = null } = $props();
   let pending = $state([]);
   // Every pending draft's detail, fetched once and kept: the rows need a
   // reply's thread to say who and what it answers (its arguments carry
@@ -61,7 +65,8 @@
   let noticeTimer = null;
   let openedAt = 0; // when the open draft was shown: ↵ is refused on one not yet seen
   let listError = $state(null); // the list poll's own, cleared by the next poll
-  let filter = $state('all');
+  let filter = $state('mail');
+  let help = $state(null);
   let selectedId = $state(null);
 
   let card = $state(null);
@@ -81,38 +86,57 @@
   // The list without a draft whose send is held: it has left the owner's
   // hands, and showing it would invite a second press on it.
   const listed = $derived(pending.filter((p) => p.id !== held?.id && !sending.has(p.id)));
-  const counts = $derived.by(() => {
-    const c = { all: listed.length };
-    for (const p of listed) c[kindOf(p.tool)] = (c[kindOf(p.tool)] ?? 0) + 1;
-    return c;
-  });
+  const counts = $derived(loaded && !listError ? draftCounts(listed) : null);
   const visible = $derived(filter === 'all' ? listed : listed.filter((p) => kindOf(p.tool) === filter));
+  // Changing kind opens another card at a desk. Keep an edit in place.
+  const canFilter = $derived(!card || card.reading());
+
+  function pickKind(kind, id = null) {
+    filter = kind;
+    const next = id ?? (wide ? visible[0]?.id : null);
+    if (next) open(next);
+    else {
+      selectedId = null;
+      detail = null;
+    }
+  }
+
+  // The calendar used to pass a card once, in memory. The address now
+  // survives a reload and Back. A poll must never reopen it over an edit.
+  let followed;
+  $effect(() => {
+    const id = wanted;
+    if (!loaded || id === followed) return;
+    followed = id;
+    untrack(() => {
+      const pick = draftSelection(listed, id);
+      pickKind(pick.filter, pick.id);
+      if (id && !pick.id) say('That draft is no longer waiting.');
+    });
+  });
+
   async function loadList() {
     try {
-      const res = await fetch('/api/outbox');
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).trim()}`);
-      const data = await res.json();
+      const data = await readDrafts();
+      // The server orders pending drafts newest first. Filtering keeps it.
       pending = data.pending;
       resolved = data.resolved;
       if (unsent && !pending.some((p) => p.id === unsent.id)) unsent = null;
+      const first = !loaded;
       loaded = true;
       listError = null;
       const ids = new Set(pending.map((p) => p.id));
       for (const id of Object.keys(cache)) if (!ids.has(id)) delete cache[id];
       prefetch(pending.map((p) => p.id).filter((id) => !cache[id]));
-      // A card another page asked for comes before the desk's first one.
-      const want = outboxWant.id;
-      outboxWant.id = null;
-      if (want && pending.some((p) => p.id === want)) open(want);
       // At a desk the pane is never empty while there is something to read.
-      else if (wide && !selectedId && visible.length) open(visible[0].id);
+      if (!first && wide && !selectedId && visible.length) open(visible[0].id);
     } catch (e) {
       listError = String(e?.message ?? e);
     }
   }
 
   async function fetchDetail(id) {
-    const res = await fetch(`/api/outbox/${id}`);
+    const res = await fetch(`/api/outbox/${encodeURIComponent(id)}`);
     if (!res.ok) throw new Error((await res.text()).trim());
     const d = await res.json();
     cache[id] = d;
@@ -147,6 +171,9 @@
   // draft has left the outbox (`loadList`).
   /** The cached detail at once when there is one; the fetched one always. */
   async function open(id, { fresh = false } = {}) {
+    // Undo or a failed send can bring a draft back after a filter change.
+    const row = pending.find((p) => p.id === id);
+    if (row && filter !== 'all') filter = kindOf(row.tool);
     selectedId = id;
     error = null;
     const hit = fresh ? null : cache[id];
@@ -331,6 +358,10 @@
   }
   function onKey(e) {
     if (!wide || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (help?.open) {
+      if (e.key === '?') help.close();
+      return; // the dialog owns Escape and every key until it closes
+    }
     const t = e.target;
     const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
     // A held key repeats: a held `a` once sent every draft in the list
@@ -347,6 +378,11 @@
       return;
     }
     if (typing) return;
+    if (e.key === '?') {
+      help?.showModal();
+      e.preventDefault();
+      return;
+    }
     const reason = REJECT_REASONS[Number(e.key) - 1];
     if (reason && card?.shortcut('reject', reason)) {
       e.preventDefault();
@@ -417,10 +453,13 @@
   {#if wide || !detail}
     <aside class="listpane">
       <header class="listhead">
-        <span class="title">Outbox</span>
-        <span class="count">{listed.length} waiting</span>
-        <span class="grow"></span>
-        <span class="muted">{resolved} done</span>
+        {#if inbox}<button class="inbox" onclick={inbox}>‹ Inbox</button>{/if}
+        <span class="title">Drafts</span>
+        {#if counts}
+          <span class="count">{counts.all} waiting</span>
+          <span class="grow"></span>
+          <span class="muted">{resolved} done</span>
+        {/if}
       </header>
       {#if unsent}
         <div class="notice failed" role="alert">
@@ -437,14 +476,15 @@
       <!-- Not an alternative to the hold bar: "this draft just opened" and
            "already sent" arrive while a send is held, and must show. -->
       {#if notice}<div class="notice" role="status">{notice}</div>{/if}
-      {#if listed.length}
+      {#if counts?.all}
         <div class="filters" aria-label="Kind">
-          <button class="fchip" class:on={filter === 'all'} onclick={() => (filter = 'all')}>All <span>{counts.all}</span></button>
+          <button class="fchip" disabled={!canFilter} class:on={filter === 'all'} onclick={() => pickKind('all')}>All <span>{counts.all}</span></button>
           {#each KINDS as k}
-            {#if counts[k.id]}
-              <button class="fchip" class:on={filter === k.id} onclick={() => (filter = k.id)}>{k.label} <span>{counts[k.id]}</span></button>
+            {#if counts[k.id] || k.id === 'mail' || k.id === filter}
+              <button class="fchip" disabled={!canFilter} class:on={filter === k.id} onclick={() => pickKind(k.id)}>{k.label} <span>{counts[k.id] ?? 0}</span></button>
             {/if}
           {/each}
+          {#if counts.nonMail}<span class="muted">{counts.nonMail} non-mail</span>{/if}
         </div>
       {/if}
       <div class="rows" bind:this={listEl}>
@@ -481,13 +521,26 @@
             </span>
           </button>
         {:else}
-          <div class="empty">
-            {#if !loaded}reading the outbox…{:else if filter !== 'all'}Nothing of this kind is waiting.{:else}Nothing waiting on you.{/if}
-          </div>
+          {#if !listError}
+            <div class="empty">
+              {#if !loaded}reading drafts…{:else if listed.length}Nothing of this kind is waiting.{:else}Nothing waiting on you.{/if}
+            </div>
+          {/if}
         {/each}
       </div>
       {#if wide}
-        <footer class="keys"><span><kbd>j</kbd><kbd>k</kbd> move</span><span><kbd>↵</kbd> send</span><span><kbd>z</kbd> undo</span><span><kbd>e</kbd> edit</span><span><kbd>a</kbd>/<kbd>⌫</kbd> discard</span><span><kbd>esc</kbd> cancel</span></footer>
+        <footer class="keys"><span><kbd>j</kbd><kbd>k</kbd> move</span><span><kbd>↵</kbd> send</span><span><kbd>z</kbd> undo</span><span><kbd>e</kbd> edit</span><span><kbd>a</kbd>/<kbd>⌫</kbd> discard</span><span><kbd>esc</kbd> cancel</span>
+          <button onclick={() => help.showModal()}><kbd>?</kbd> all keys</button>
+        </footer>
+        <dialog bind:this={help} aria-label="Drafts keyboard shortcuts">
+          <strong>Drafts keyboard shortcuts</strong>
+          <p>j / ↓ next · k / ↑ previous · e edit</p>
+          <p>↵ send · z undo within {HOLD_MS / 1000} seconds</p>
+          <p>Ctrl or ⌘ + ↵ save edited text and send</p>
+          <p>a / ⌫ / Delete / x discard · 1–{REJECT_REASONS.length} choose a reason</p>
+          <p>Esc cancel an edit or discard</p>
+          <button class="undo" onclick={() => help.close()}>Esc or ? to close</button>
+        </dialog>
       {/if}
     </aside>
   {/if}
@@ -498,7 +551,7 @@
     {/key}
   {:else if wide}
     <section class="pane empty-pane">
-      <div class="empty">{listed.length ? 'Pick a draft on the left.' : 'Nothing waiting on you.'}</div>
+      {#if counts && visible.length}<div class="empty">Pick a draft on the left.</div>{/if}
     </section>
   {/if}
 </div>
@@ -514,11 +567,12 @@
   /* ---- the list ---- */
   .listpane { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
   .wide .listpane { flex: 0 0 400px; border-right: 1px solid #2a2a38; }
-  .listhead { display: flex; align-items: baseline; gap: 10px; padding: 14px var(--gutter) 10px; }
+  .listhead { display: flex; align-items: baseline; gap: 10px; padding: 20px var(--gutter-gear) 14px var(--gutter); }
   .wide .listhead { padding: 16px 18px 10px; }
   .title { font-weight: 600; font-size: 17px; letter-spacing: -0.02em; }
+  .inbox { background: none; border: none; padding: 0; color: var(--accent-300); font-family: var(--mono); font-size: 12px; cursor: pointer; }
   .count { font-family: var(--mono); font-size: 12px; color: var(--accent-400); }
-  .filters { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 var(--gutter) 10px; border-bottom: 1px solid #2a2a38; }
+  .filters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 0 var(--gutter) 10px; border-bottom: 1px solid #2a2a38; }
   .wide .filters { padding: 0 18px 12px; }
   .fchip { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid #2a2a38; background: none; color: var(--text-muted); }
   .fchip span { font-family: var(--mono); font-size: 11px; margin-left: 4px; opacity: 0.8; }
@@ -544,6 +598,9 @@
   .rsnip.strong { color: #7fc4b8; }
   .edited { font-family: var(--mono); font-size: 10px; color: var(--accent-400); }
   .keys { display: flex; gap: 14px; flex-wrap: wrap; padding: 9px 18px; border-top: 1px solid #2a2a38; font-size: 11px; color: var(--text-muted); }
+  .keys button { background: none; border: none; padding: 0; }
+  dialog { color: var(--text); background: var(--bg); border: 1px solid var(--accent-700); border-radius: var(--radius); padding: 24px; }
+  dialog::backdrop { background: rgb(0 0 0 / 55%); }
   .keys kbd { margin: 0 2px 0 0; }
   .empty { color: var(--text-muted); font-size: 14px; padding: 40px 20px; text-align: center; }
 

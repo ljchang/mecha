@@ -1034,7 +1034,7 @@ fn compose(
         .map_err(|why| anyhow::anyhow!(why))?;
     let item = stage_composed(&store, &tool_name, args, super::actor::acting_actor())?;
     println!(
-        "staged {} — review and send with `mecha outbox` (or the phone's Outbox)",
+        "staged {} — review and send with `mecha outbox` (or open Drafts on the phone)",
         item.id
     );
     Ok(())

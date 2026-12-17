@@ -848,11 +848,11 @@ mod tests {
         };
         let mut brief = job("brief", "30 7 * * *");
         brief.description = Some("Morning brief".into());
-        store.save(&brief).unwrap();
+        store.save(&brief, false).unwrap();
         let mut off = job("off", "0 9 * * *");
         off.enabled = false;
-        store.save(&off).unwrap();
-        store.save(&job("sweep", "* * * * *")).unwrap();
+        store.save(&off, false).unwrap();
+        store.save(&job("sweep", "* * * * *"), false).unwrap();
         std::fs::write(root.join("broken.toml"), "schedule = [").unwrap();
 
         let read = read_job_fires(&root, min, max, New_York).unwrap();

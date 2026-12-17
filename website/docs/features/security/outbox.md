@@ -82,8 +82,8 @@ mecha outbox reconcile DRAFT_ID --outcome not-delivered --evidence "Destination 
 ```
 
 Reconciliation never sends. Confirmed delivery resolves the draft; confirmed
-non-delivery allows a fresh review and retry. The web outbox exposes the same
-recovery. [Workflow checks](/docs/features/automation/workflows#check-the-result) count only
+non-delivery allows a fresh review and retry. In the web app, open **Mail → Drafts**
+for the same recovery. With Mail off, open **Drafts** on Home. [Workflow checks](/docs/features/automation/workflows#check-the-result) count only
 confirmed delivery as evidence of completion.
 
 ## A reply is shown with the message it replies to

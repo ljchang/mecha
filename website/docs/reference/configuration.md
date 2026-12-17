@@ -550,13 +550,20 @@ conversation is offered `browse`: a separate run that drives a web browser
 for one task and answers in prose. The browser is signed in nowhere, gets a
 new profile for every task, and runs in a jail with no network of its own:
 its one way out is a proxy that refuses any address on this machine or its
-local networks, whatever a page asks. Like `http_fetch`, it is refused in
-a conversation that already holds your private data and outside content.
+local networks, whatever a page asks. The default interlock refuses
+`browse` as soon as a conversation holds private data, even before the
+first page loads, because the browser would bring in outside content.
 `[security] blocked_domains` and `allowed_domains` apply to it. `mecha eval`
 turns it off (`--no-browse`).
 
-With `[features] browser = true`, `run`, `chat`, `tui`, triggers and web chat
-refuse to start if mecha cannot find Chrome or Chromium, or if `bubblewrap`
+Only [scheduled jobs](/docs/features/automation/triggers#browsing-on-a-schedule)
+you wrote or accepted yourself can browse. A job that carries the last
+answer must exclude `browse` from a nonempty tool list when the feature
+is on. The names `browse` and `browse_site` are reserved even when it is
+off. Rename any `[[subagents]]` entry using either name before starting.
+
+With `[features] browser = true`, runs that offer `browse` refuse to
+start if mecha cannot find Chrome or Chromium, or if `bubblewrap`
 is missing or cannot create the jail. Use `--no-browse` for one start or
 run `mecha features disable browser` to turn browsing off until you enable
 it again.

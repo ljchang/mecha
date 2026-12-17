@@ -21,7 +21,7 @@ export const LANES = [
   { id: 'respond', label: 'Needs you', key: '1' },
   { id: 'notify', label: 'FYI', key: '2' },
   { id: 'parked', label: 'Parked', key: '3' },
-  { id: 'drafted', label: 'In the outbox', key: '4' },
+  { id: 'drafted', label: 'Drafted', key: '4' },
 ];
 
 /**

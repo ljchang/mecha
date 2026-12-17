@@ -6,7 +6,7 @@
 // a key the form does not show dropped on save, an empty attendee field sent
 // as `[""]`. Each of those looks fine in the form and is wrong on the
 // calendar.
-import { kindOf, stampIn, wallIn, eventFields, eventArgs, inclusiveEnd, whenLabel, attendeesOf, editsAsEvent, unreadableAccounts, unreadableNote, threadOf, threadMessages, answeredMessage, rowSummary, docEdit, tooSoon, replySubject, forwardSubject, forwardedFiles, carriedFiles, takesFiles, heldFiles, unpinnedFiles, sizeLabel, forwardedMessage, liveThread, sinceDrafted, readOf, shouldReread, demotionLine, withNotes, editedLabel } from '../src/lib/outbox-view.js';
+import { draftCounts, draftSelection, kindOf, stampIn, wallIn, eventFields, eventArgs, inclusiveEnd, whenLabel, attendeesOf, editsAsEvent, unreadableAccounts, unreadableNote, threadOf, threadMessages, answeredMessage, rowSummary, docEdit, tooSoon, replySubject, forwardSubject, forwardedFiles, carriedFiles, takesFiles, heldFiles, unpinnedFiles, sizeLabel, forwardedMessage, liveThread, sinceDrafted, readOf, shouldReread, demotionLine, withNotes, editedLabel } from '../src/lib/outbox-view.js';
 
 let pass = 0;
 let fail = 0;
@@ -19,6 +19,20 @@ const t = (name, cond) => {
     console.log('  FAIL ', name);
   }
 };
+
+const waiting = [
+  { id: 'm', tool: 'mail__mail_reply' }, { id: 'p', tool: 'factory__bundle_publish' },
+  { id: 'c', tool: 'mail__calendar_create_event' }, { id: 'f', tool: 'mail_forward' },
+];
+const counts = draftCounts(waiting);
+t('the tab counts all waiting drafts and the filter counts non-mail separately',
+  counts.all === 4 && counts.mail === 2 && counts.nonMail === 2 && counts.other === 1 && counts.event === 1);
+t('an unreadable list is no count', [null, undefined, {}, ''].every((list) => draftCounts(list) === null));
+t('a measured empty list is zero', draftCounts([]).all === 0 && draftCounts([]).nonMail === 0);
+t('only non-mail waiting still has a Mail filter at zero', draftCounts([waiting[1]]).mail === 0 && draftCounts([waiting[1]]).nonMail === 1);
+t('Drafts starts on Mail and a linked event opens under Calendar', draftSelection(waiting).filter === 'mail'
+  && draftSelection(waiting, 'c').filter === 'event' && draftSelection(waiting, 'c').id === 'c');
+t('a link cannot fetch a draft outside the pending list', draftSelection(waiting, 'gone').id === null);
 
 // ---- kinds ----
 t('a reply is mail', kindOf('mail__mail_reply') === 'mail');

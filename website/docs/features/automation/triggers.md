@@ -46,6 +46,26 @@ The action is a **prompt**, never a command. Scheduled commands are what cron
 is for, and giving one a home here would mean re-answering how it gets
 confined and which environment it sees.
 
+## Browsing on a schedule
+
+With `[features] browser = true`, a job can use `browse` if you wrote it
+or accepted its proposal yourself. Jobs accepted automatically and
+proposals with missing or unrecognised acceptance still run without
+`browse`. The runner says why when it leaves the tool out.
+
+A job that carries its previous answer cannot browse. With the browser
+on, saving such a job from the CLI or the web app fails if its `tools`
+list includes `browse` or is empty. An empty list allows all tools.
+Choose one of these options.
+
+- To keep the previous answer, list only the tools the job needs, for
+  example `tools = ["fs_read"]` in `mecha trigger edit briefing`.
+- To keep browsing, turn off `carry_last_answer` or omit
+  `--carry-last-answer` when creating the job.
+
+If you enable the browser after saving a carrying job, it continues to
+run without `browse`, even the first time it runs.
+
 ## `tick` is the primitive; `daemon` is a loop over it
 
 Being due is a function of the ledger and the clock, not of anything the
