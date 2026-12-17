@@ -193,7 +193,7 @@ fn a_directory_others_can_write_by_mode_or_by_access_list_is_not_roots_alone() {
     assert_eq!(why(), "");
     if me != "0" {
         assert!(function("not_roots_alone", &[at]).contains("is not root's"));
-        assert_eq!(function("not_roots_alone", &["/usr/local/bin"]), "");
+        assert_eq!(function("not_roots_alone", &["/usr/bin"]), "");
     }
     assert!(function("not_roots_alone", &["/private/tmp"]).contains("written by others"));
     assert!(function("not_roots_alone", &["/nonexistent-dir"]).contains("there is no"));
@@ -254,7 +254,7 @@ fn a_directory_others_can_write_by_mode_or_by_access_list_is_not_roots_alone() {
 fn the_walk_to_the_top_follows_etc_to_what_it_names() {
     assert_eq!(function("not_roots_alone_to_the_top", &["/etc"]), "");
     assert_eq!(
-        function("not_roots_alone_to_the_top", &["/usr/local/bin"]),
+        function("not_roots_alone_to_the_top", &["/usr/bin"]),
         ""
     );
     assert_eq!(

@@ -293,8 +293,21 @@ done
 "$binary" serve --help 2>/dev/null | grep -qF -- "$VENDORS" \
   || die "$binary does not read definitions from $VENDORS; it is not the vault this script installs"
 
+# A clean Mac has `/usr/local` and no `/usr/local/bin`: whatever installs
+# there first makes it. Made here, root's, only under a `/usr/local` that is
+# root's alone, which the walk below then checks with the rest.
+if [ ! -e "$(dirname "$BIN")" ]; then
+  why=$(not_roots_alone_to_the_top "$(dirname "$(dirname "$BIN")")")
+  [ -z "$why" ] || die "$why; $(dirname "$BIN") would not be root's alone"
+  install -d -o root -g wheel -m 0755 "$(dirname "$BIN")"
+  echo "made $(dirname "$BIN")"
+fi
 for guarded in "$(dirname "$BIN")" "$(dirname "$PLIST")" "$(dirname "$VENDORS")"; do
   why=$(not_roots_alone_to_the_top "$guarded")
+  if [ -n "$why" ] && [ "$guarded" = "$(dirname "$BIN")" ]; then
+    # Intel Homebrew hands /usr/local to the console user.
+    die "$why; a binary there could be replaced by that user. Make it root's (sudo chown -R root:wheel $guarded, after checking what else lives there) or install elsewhere"
+  fi
   [ -z "$why" ] || die "$why; what the vault runs from would not be root's alone"
 done
 # Where the key and the entries go: a directory above it that someone else
@@ -382,6 +395,14 @@ install -o root -g wheel -m 0440 "$staging/mecha-vault.sudoers" "$SUDOERS"
 
 if [ "$loaded" = yes ] && [ "$changed" = yes ]; then
   launchctl bootout "system/$LABEL" 2>/dev/null || true
+  # bootout can return before the job has left the domain, and a bootstrap
+  # then fails; wait for it to go, up to ten seconds.
+  for _ in $(seq 50); do
+    launchctl print "system/$LABEL" >/dev/null 2>&1 || break
+    sleep 0.2
+  done
+  launchctl print "system/$LABEL" >/dev/null 2>&1 \
+    && die "the old daemon did not leave launchd; see: launchctl print system/$LABEL"
   loaded=no
   echo "the daemon's file changed; it is loaded again"
 fi
