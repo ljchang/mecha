@@ -55,7 +55,7 @@ fn print_report(r: &CallReport) {
     println!(
         "\nObserved order only. This shows what came before what and says nothing about cause."
     );
-    println!("Both issuers in issue order. Repeat means a recorded boredom notice.");
+    println!("Both issuers in issue order. Repeat means the run crossed a repeat threshold.");
     println!(
         "{:<24} {:>5} {:>16} {:>16} {:>17} {:>16}",
         "Run ending", "runs", "failed", "blocked", "adjacent failures", "repeat"
@@ -81,6 +81,12 @@ fn print_counts(label: &str, c: &CallCounts) {
         "    met {} · failed {} · denied by owner {} · blocked by harness {} · staged {}",
         c.met, c.failed, c.denied, c.blocked, c.staged
     );
+    if c.settled_late > 0 {
+        println!(
+            "      {} of met and failed arrived after the run closed",
+            c.settled_late
+        );
+    }
     for (guard, n) in &c.blocked_by {
         println!("      {guard} {n}/{} blocked", c.blocked);
     }
@@ -105,6 +111,6 @@ fn print_signals(label: &str, s: &Signals) {
         fraction(&s.failed),
         fraction(&s.blocked),
         fraction(&s.consecutive_failures),
-        fraction(&s.repeat_notices)
+        fraction(&s.repeats)
     );
 }

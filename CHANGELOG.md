@@ -11,7 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`mecha sessions calls`** shows tool call outcomes by issuer and effect,
   plan forecast misses and which signals preceded each run ending, with
-  `--json` for the same counts and denominators.
+  `--json` for the same counts and denominators. A result that arrived
+  after its run closed counts for its call, and the repeat column reads
+  the count of repeats a run crossed.
 - **Browse signed-out sites on Linux.** Set `browser = true` under
   `[features]` to offer `browse`. Each task gets a fresh browser profile.
   Browsing defaults off. Use `--no-browse` to skip it for one run.

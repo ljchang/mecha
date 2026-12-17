@@ -22,6 +22,27 @@ maps which document holds what.
 
 ## Where the work is
 
+**Appraisal refactor (2026-12-17).** The label, valence and lessons are
+gone, each tool call is recorded, the repeat notice is off with
+detection kept, and `mecha sessions calls` reads the call rows; HISTORY
+has the entry. #1108 and #1110 are merged and not installed. Open work:
+- **Nothing reads the call report yet.** It is observational by design.
+  The next steps are to document the paths that skip appraisal, write
+  trigger events to the session as typed diagnostic records, and add
+  the control call that records and delivers nothing.
+- **A late success whose message was compacted away stays pending** in
+  the report; the host writes no record for it (`land` in
+  `serve/late.rs`).
+- **`appraisal::of_session` still falls back to `boredom_notices`** on a
+  row without `boredom_rungs`, where `sessions health` and the call
+  report leave such a row out. New rows are unaffected.
+- **`LoopGuard::REFUSED_REPEATS` is still `STILL_STUCK + 1`**, a number
+  chosen so the notice came first; with no notice it has no reason.
+- **`levers_off = ["boredom"]` in an experiment now compares nothing**
+  the run can feel: it switches off detection only.
+- **`sessions health` still observes the router** before it reads
+  (`Command::runs_a_model`), unlike `calls` and `census`.
+
 **The calendar page (2026-12-15).** Steps 1 to 4 of `CALENDAR-DESIGN.md`
 §7 are merged and deployed (`3d59ed38f`), step 3's three layers among
 them (due tasks, scheduled jobs, pending); the pending layer has one of

@@ -596,20 +596,25 @@ reading (`charter_readings` in `--json`). See [Run quality](/docs/features/learn
 to the outbox. It separates the model's calls from the harness's own calls
 and groups each by effect. The denominator is the row count for that group.
 The guard breakdown covers only blocked calls. Pending, unsettled, discarded
-and unknown calls have no outcome on record. A pending call stays pending
-here even when its result arrived after the run closed, so a run whose only
-failure came late shows no failure. A session with no call rows
+and unknown calls have no outcome on record. A pending call whose result
+arrived after the run closed is counted as met or failed, and the report
+says how many arrived that way (`settled_late` in JSON). It stays pending
+only when the result succeeded after its message had been compacted away.
+A session with no call rows
 may have been recorded before call records existed or had no calls to save.
 
 The plan counts cover steps with feedback still in the conversation. A
-forecast miss needs both a call estimate and a measured count. Only checks
+forecast miss needs both a call estimate and a measured count, and the
+count must reach three times the estimate and at least six calls. Only checks
 that passed or failed enter the failed-check denominator. The record cannot
 say whether a free-text expectation came true.
 
 The run table shows how often each signal preceded each ending. It includes
 both issuers and counts consecutive failures in issue order. A repeat means
-the run recorded a boredom notice, which can also flag a repeated error
-pattern. Only runs that recorded the counter enter that column. A ceiling is
+the run crossed a repeat threshold at least once: the same call with the
+same outcome, or one tool failing the same way, several times in a row.
+Only runs that recorded the crossing count enter that column
+(`repeats` in JSON). A ceiling is
 a turn, output-token or cost limit. Each cell gives the count and eligible
 runs, with `—` for a missing rate (`null` in JSON). A run without a matching
 outcome has its own row. These observations cannot establish cause. The
