@@ -407,6 +407,9 @@ if [ "$loaded" = yes ] && [ "$changed" = yes ]; then
   done
   launchctl print "system/$LABEL" >/dev/null 2>&1 \
     && die "the old daemon did not leave launchd; see: launchctl print system/$LABEL"
+  # The old socket's name stays behind with nothing listening; gone, the
+  # wait below waits for launchd's new one rather than finding the old.
+  rm -f "$SOCKET"
   loaded=no
   echo "the daemon's file changed; it is loaded again"
 fi
@@ -432,7 +435,17 @@ as_owner() {
   sudo -u "$owner" -- "$@"
 }
 
-if as_owner "$BIN" list >/dev/null 2>"$staging/list.err"; then
+# The first answer is asked for a few seconds: launchd starts the vault on
+# the first connect, and a daemon just loaded may still be coming up.
+answered=no
+for _ in $(seq 20); do
+  if as_owner "$BIN" list >/dev/null 2>"$staging/list.err"; then
+    answered=yes
+    break
+  fi
+  sleep 0.5
+done
+if [ "$answered" = yes ]; then
   echo "the vault answers $owner at $SOCKET"
 else
   cat "$staging/list.err" >&2
