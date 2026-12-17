@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   ago,
   badge,
@@ -11,6 +12,23 @@ import {
   shown,
   titleWith,
 } from '../src/lib/notifications.js';
+
+// The wire enum uses serde kebab-case. A missing sentence must fail even
+// for Unknown itself, which conclusionOf also returns as its fallback.
+const rust = readFileSync(new URL('../../mecha-core/src/conclusion.rs', import.meta.url), 'utf8');
+const variants = rust.match(/pub enum Conclusion \{([\s\S]*?)\n\}/)[1];
+const words = [...variants.matchAll(/^\s*(\w+),/gm)].map(([, v]) => v.replace(/(?!^)[A-Z]/g, '-$&').toLowerCase());
+assert.ok(words.includes('needs-you') && words.includes('unknown'));
+for (const word of words) {
+  assert.equal(conclusionOf(word), word);
+  assert.doesNotMatch(sentence({ conclusion: word }), /undefined$/);
+}
+for (const source of ['task', 'follow-up']) {
+  assert.equal(kindOf(source), source);
+  // A parked question is answered in Review whatever started the run.
+  assert.equal(hrefOf({ source, session: 's-2', question: 'q-2' }), '#tasks/jobs');
+  assert.equal(hrefOf({ source, session: 's-2' }), '#chat/s-2');
+}
 
 // Conclusions: a known word, or unknown — never done for a newer build's.
 assert.equal(conclusionOf('failed'), 'failed');

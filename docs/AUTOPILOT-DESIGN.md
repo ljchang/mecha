@@ -1,8 +1,8 @@
 # Autopilot: one page for unattended work
 
-Design of 2026-12-14. Status: **steps 1 and 2 are built** (the conclusion
-of a run, and in-app notifications for scheduled runs); everything after
-them is designed and not built. Decisions
+Design of 2026-12-14. **Steps 1, 2 and 3a are built.** The
+server lists all three sources of runs and all three can ring the bell.
+The backlog changes in step 3 and the later steps remain open. Decisions
 D1 and D4 are ruled; the rest of §9 is open and is the owner's.
 
 It follows a read of mecha's own unattended paths and web app at `main`
@@ -199,10 +199,10 @@ needs the parked question to hold more.
   notices as now. Outside them, items wait in Needs you.
 - **A notification carries a title and outcome, never content**, so nothing
   private lands on a lock screen.
-- **Nothing retires a line yet.** The log gains one line per notification
-  and one per read, and is read whole on each change. At a few lines a
-  week that is nothing; it wants a cut and a `doctor` reading before task
-  runs and follow-ups post too (step 3).
+- **The log retires read history.** At 256 KiB a writer keeps unread
+  alerts and the latest 200 posts. Retired posts still count toward the
+  number a page sends back to clear the bell. `mecha doctor` reports a
+  large log, torn records and a log it cannot read.
 
 ## 7. What it replaces, and what it does not
 
@@ -234,15 +234,16 @@ Each step is a small pull request and is useful without the next.
    scheduled run and a task run; the ledger keeps a refused-call count; a
    scheduled run that did not finish cleanly says so in its delivery and
    its summary; `mecha trigger runs`, `/api/background` and a task card's
-   run summary carry the outcome. No page reads it yet.
+   run summary carry the outcome.
 2. **Built.** The notification layer: durable records
-   (`notification.rs`, one append-only log, harness words only), the
+   (`notification.rs`, one log, harness words only), the
    endpoints and one event stream (`serve/notifications.rs`), and the
    toast, bell and tab-title count in the app shell
-   (`Notifications.svelte`). Scheduled runs are its first and so far only
-   sender; task runs and follow-ups join with step 3's run feed.
-3. **One run feed on the server**, replacing the client-side merge of task
-   runs into `/api/background`. `backlog.rs` learns follow-ups, proposed
+   (`Notifications.svelte`). Scheduled runs were its first sender.
+3. **Built in 3a.** One server feed (`/api/background`) lists scheduled
+   runs, delegated tasks and woken follow-ups. The last two now post to
+   the bell too. The notification log has a cut and a doctor reading.
+   **Still open in 3b.** Teach `backlog.rs` about follow-ups, proposed
    schedules and unseen results.
 4. **The page, read-only**, beside the old tabs.
 5. **Actions and Needs you** on the page; Pause all.

@@ -7,11 +7,10 @@ import {
   CLOSED_STATUSES,
   QUIET_STOPS,
   assistantRows,
-  delegatedRow,
-  delegatedRows,
   jobLine,
   jobState,
   openChatHref,
+  runBadge,
   runState,
   sectionOf,
   sortKey,
@@ -30,6 +29,11 @@ assert.equal(runState('toString'), 'unknown', 'an inherited name is not a state'
 assert.equal(jobState('ok'), 'ok');
 assert.equal(jobState('activating'), 'unknown');
 
+assert.equal(runBadge({ state: 'done', conclusion: 'incomplete' }).word, 'incomplete');
+assert.equal(runBadge({ state: 'done', conclusion: 'blocked' }).word, 'blocked');
+assert.equal(runBadge({ state: 'done', conclusion: 'later-build' }).word, 'state unknown');
+assert.equal(runBadge({ state: 'done', conclusion: 'needs-you', question: 'q-1' }).word, 'done');
+
 // Sections: rows, error, unavailable — and a missing one is an error, never empty.
 assert.deepEqual(sectionOf({ triggers: { rows: [] } }, 'triggers'), { rows: [], unreadable: 0, truncated: false });
 assert.deepEqual(sectionOf({ triggers: { error: 'disk' } }, 'triggers'), { error: 'disk' });
@@ -43,54 +47,6 @@ assert.equal(taintBadge({ taint: { private: true, untrusted: true } }), 'outside
 assert.equal(taintBadge({ taint: { private: true, untrusted: false } }), null);
 assert.equal(taintBadge({ taint: null }), 'unknown', 'not recorded is not clean');
 assert.equal(taintBadge({}), 'unknown');
-
-// Delegated task runs, off the board item.
-const task = (over) => ({ id: 'task-1', name: 'check the nightly build', status: 'next', session: '20261120T090000-aaaa', ...over });
-const ran = (over) => ({ recorded: true, transcript: true, stop_cause: 'completed', cut_short: false, ended_on_failed_call: false, ended_at: hoursAgo(2), taint: { private: false, untrusted: false }, ...over });
-assert.equal(delegatedRow(task({ session: undefined })), null, 'never delegated is not a run');
-assert.equal(delegatedRow(task({ status: 'waiting', waiting_on: 'mecha', run: ran() })).state, 'running');
-const waiting = delegatedRow(task({ run: ran() }), [{ id: 'q-1', task: 'task-1' }]);
-assert.equal(waiting.state, 'waiting');
-assert.equal(waiting.question, 'q-1');
-assert.equal(delegatedRow(task({ status: 'waiting', waiting_on: 'mecha', stalled: true })).state, 'unknown', 'a dead run is not running');
-assert.equal(delegatedRow(task({})).state, 'unknown', 'no summary is unknown');
-assert.equal(delegatedRow(task({ run: { recorded: false, transcript: true } })).state, 'unknown', 'no outcome is unknown, never done');
-assert.equal(delegatedRow(task({ run: ran() })).state, 'done');
-assert.equal(delegatedRow(task({ run: ran({ stop_cause: 'stopped', cut_short: false }) })).state, 'done', 'a person stopping it is not a failure');
-assert.equal(delegatedRow(task({ run: ran({ cut_short: true, stop_cause: 'timeout' }) })).state, 'failed');
-assert.equal(delegatedRow(task({ run: ran({ ended_on_failed_call: true }) })).state, 'failed');
-assert.equal(delegatedRow(task({ run: ran({ taint: undefined }) })).taint, null, 'an older server sends no taint: unknown');
-
-// The window: a finished run older than seven days is out; running and
-// waiting are always in; a run with no time — unknown, or a done or failed
-// one from a record older than `ended_at` — only while the task is open.
-// Dropping an open task's undated run left the view saying "no assistant
-// runs" about a task the board still shows.
-const rows = delegatedRows(
-  [
-    task({ id: 'old', run: ran({ ended_at: hoursAgo(24 * 8) }) }),
-    task({ id: 'new', run: ran() }),
-    task({ id: 'live', status: 'waiting', waiting_on: 'mecha' }),
-    task({ id: 'lost-open' }),
-    task({ id: 'lost-closed', status: 'done' }),
-    task({ id: 'untimed', run: ran({ ended_at: null }) }),
-    task({ id: 'untimed-failed', run: ran({ ended_at: undefined, cut_short: true, stop_cause: 'timeout' }) }),
-    task({ id: 'untimed-closed', status: 'dropped', run: ran({ ended_at: null }) }),
-  ],
-  [],
-  now,
-);
-assert.deepEqual(rows.map((r) => r.task).sort(), ['live', 'lost-open', 'new', 'untimed', 'untimed-failed']);
-const untimed = rows.find((r) => r.task === 'untimed');
-assert.equal(untimed.state, 'done');
-assert.equal(untimed.finished_at, null, 'no time is made up for it');
-assert.equal(rows.find((r) => r.task === 'untimed-failed').state, 'failed');
-assert.equal(sortKey(untimed), -Infinity, 'and it sorts last');
-assert.deepEqual(
-  assistantRows({}, [task({ id: 'untimed', run: ran({ ended_at: null }) })], [], now).map((r) => r.task),
-  ['untimed'],
-  'the only run the view knows of is still shown',
-);
 
 // One copy of the board's words: Tasks.svelte imports them from here rather
 // than keeping its own (the home-view precedent for `isActionable`).
@@ -115,10 +71,11 @@ const body = {
     { kind: 'trigger', name: 'nightly', state: 'running', started_at: hoursAgo(0.2), finished_at: null, session: null, taint: null },
     { kind: 'trigger', name: 'later-build', state: 'brand-new', started_at: hoursAgo(1), finished_at: hoursAgo(1), session: 's-t2', taint: null },
   ] },
+  tasks: { rows: [{ kind: 'task', task: 't1', name: 'check the nightly build', state: 'done', finished_at: hoursAgo(3), conclusion: 'blocked' }] },
   follow_ups: { error: 'workflow store unreadable' },
   jobs: { unavailable: 'no systemctl' },
 };
-const merged = assistantRows(body, [task({ run: ran({ ended_at: hoursAgo(3) }) })], [], now);
+const merged = assistantRows(body);
 assert.deepEqual(merged.map((r) => r.name), ['nightly', 'later-build', 'check the nightly build', 'morning-brief']);
 assert.equal(merged[1].state, 'unknown', 'a state this build cannot name is drawn unknown');
 assert.equal(sortKey({ state: 'done' }), -Infinity);

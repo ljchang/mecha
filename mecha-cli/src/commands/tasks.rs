@@ -2271,6 +2271,29 @@ fn markers_dir_under(home: &std::path::Path) -> std::path::PathBuf {
 /// ceiling for a delegation without touching what a chat turn gets.
 pub(crate) const TASK_MAX_TURNS: u32 = 200;
 
+/// Both starting a delegation and answering its question end a distinct
+/// run. Take the facts from this turn, never the previous one on disk.
+pub(super) fn notify_task_run(
+    task: &str,
+    run_id: &str,
+    session: &str,
+    unattended: bool,
+    outcome: &Result<mecha_core::agent::RunOutcome>,
+    question: Option<String>,
+) {
+    let stats = outcome
+        .as_ref()
+        .ok()
+        .map(mecha_core::session::RunStats::from);
+    let conclusion =
+        mecha_core::conclusion::of_turn(stats.as_ref(), outcome.is_err(), question.is_some());
+    if let Some(note) = mecha_core::notification::Notification::of_task_run(
+        task, run_id, session, unattended, conclusion, question,
+    ) {
+        note.post_best_effort();
+    }
+}
+
 pub(crate) const AGENT: &str = "mecha";
 
 /// Whoever this graph is about, resolved graph-side so mecha never has to
@@ -3213,6 +3236,14 @@ async fn work(
     // this *is* the question's taint — and where a question shared a turn
     // with something that armed it, over-tainting is the direction to err in.
     asker.stamp_taint(convo.taint);
+    notify_task_run(
+        task_id,
+        _workflow_run.run_id(),
+        &session.meta.id,
+        unattended,
+        &outcome,
+        asker.parked().into_iter().next(),
+    );
     let workflow_recording = workflows.finish_task(
         task_id,
         _workflow_run.run_id(),
@@ -4083,6 +4114,35 @@ fn work_prompt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_unattended_task_turns_ring_and_each_resume_has_its_own_id() {
+        use mecha_core::notification::{NotificationStore, Source};
+        let home = crate::testenv::HomeGuard::new("task-bell");
+        let store = NotificationStore::at(NotificationStore::root_under(&home.dir));
+        let failed = Err(anyhow::anyhow!("private diagnostic"));
+        notify_task_run("task-a", "foreground", "chat", false, &failed, None);
+        assert_eq!(store.list(10).unwrap().posted, 0);
+        for _ in 0..2 {
+            notify_task_run("task-a", "one", "chat", true, &failed, None);
+        }
+        notify_task_run("task-a", "two", "chat", true, &failed, Some("q1".into()));
+        let listing = store.list(10).unwrap();
+        assert_eq!(listing.unread, 2);
+        assert!(!serde_json::to_string(&listing)
+            .unwrap()
+            .contains("private diagnostic"));
+        let parked = listing
+            .items
+            .iter()
+            .find(|i| i.notification.question.is_some())
+            .unwrap();
+        let n = &parked.notification;
+        assert_eq!(n.source, Source::Task);
+        assert_eq!(n.name, "task-a");
+        assert_eq!(n.session.as_deref(), Some("chat"));
+        assert_eq!(n.conclusion, mecha_core::conclusion::Conclusion::NeedsYou);
+    }
 
     /// A run's marker under the owner's home is seen from a process whose
     /// `MECHA_HOME` is an empty directory: the union, not the first home.

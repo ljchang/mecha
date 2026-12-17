@@ -9828,10 +9828,22 @@ which clears), woken follow-ups' states from their workflow events, and the
 `{rows}`, `{error}` or (jobs) `{unavailable}`, so one unreadable store never
 blanks another and none renders its failure as empty; `RunStatus::Unknown`
 and an unnamed state are `unknown`, never done, and a waiting row whose
-question the store shows closed is done. Delegated runs come from the board's
-own `run` summary (now carrying `taint` and `ended_at`), so the view adds no
-graph read. It answers, stops and dismisses nothing — those stay with
-Waiting, the board card and the workflow card.
+question the store shows closed is done.
+
+The server shares `board::read_board` with `/api/tasks` and checks
+the same feature gate. While this view is open the browser skips the
+board fetch and its watcher. One bounded child lists tasks, including
+closed ones, and at most 200 named transcripts and workflows are joined
+directly. A prefix search per missing transcript would scan the session
+directory once per missing row. Live and waiting tasks stay visible.
+An undated run stays only on an open task. A dead marker is unknown.
+A workflow can record failure even where the transcript has no outcome.
+`Session::outcome_and_taint` takes the first outcome between the workflow
+claim and finish. Writers record the outcome before finishing the
+workflow. Looking at the last outcome would give a follow-up the
+conclusion of the owner's next turn.
+Answers stay in Review, stops on the board card and dismissals on the
+workflow card.
 
 **What the owner did about a woken answer is a sensor nothing reads**
 (`followup::measure`, `mecha followups measure`, design §Step 4): replied,
@@ -9998,7 +10010,13 @@ the app's shell.
   summary never rides in one: it is read at a glance, out of the context
   that marks prose as a model's, and a run that read outside content would
   otherwise choose the words.
-- **Only a scheduled run whose conclusion interrupts is posted.**
+- **Only an unattended run whose conclusion interrupts is posted.**
+  Task starts and question resumes use their explicit `--unattended`
+  flag. The workflow run id changes on each resume. A follow-up wakes
+  once, so its workflow id identifies the run. Use the task key and a
+  short follow-up key on the bell. A captured task name can repeat a
+  mail subject and both the follow-up title and expectation quote model
+  text. `conclusion::of_turn` serves both the feed and these writers.
   `Conclusion::interrupts` includes needs you, blocked, failed, incomplete
   and delivery failed. A run that would otherwise be done concludes
   `DeliveryFailed` when `RunRecord::notify_error` is set. The slot stays
@@ -10010,11 +10028,16 @@ the app's shell.
   as `forget` before opening the log so a rewrite cannot lose an append.
   Forgetting strips the links and keeps the post. Dropping it would shift
   a `ReadThrough` count onto a later, unseen notification.
+  At `CUT_BYTES` the writer folds the log under that lock and replaces
+  it by rename. It keeps every unread post and the last `HISTORY` posts.
+  `Retired` carries the absolute position after each gap, so even a clear
+  from a page opened before the cut stops at the right post. Unread
+  alerts can exceed the target. Doctor reports the size and torn lines.
 - **The stream watches the file.** The writers are other processes (the
   trigger daemon, a detached run), so there is no channel to subscribe to;
   `GET /api/notifications/events` re-sends the folded listing when the
-  log's length changes. An unreadable log is an `error` on the page and
-  never an empty bell, and unreadable lines make the unread count a lower
+  file changes, including a same-length replacement. An unreadable
+  log is an `error` on the page. Unreadable lines make the unread count a lower
   bound that the badge marks.
 
 It stays inside the web app by the owner's ruling (2026-12-14): no service

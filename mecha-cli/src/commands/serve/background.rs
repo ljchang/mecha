@@ -1,14 +1,13 @@
 //! Tasks → Background: every unattended run in one place
 //! (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Tasks → Background, ruling B1).
 //!
-//! **A view, not a verb.** `GET /api/background` reads three things and
-//! changes none of them: the trigger ledger with its running markers, the
-//! woken follow-ups in the workflow store, and the machine's `mecha-*`
-//! systemd timers. Answering stays in Tasks → Review, stopping a delegated
-//! run on its board card, dismissing on the workflow card — one door per
-//! act. The fourth kind of assistant run, a delegated task's, is drawn by
-//! the page from the board it already holds (`/api/tasks`' `run` summary),
-//! so this adds no second reader of the graph store.
+//! This view lists and links. The board still owns Stop, Review owns
+//! answers and a workflow owns dismissal. The browser skips its board
+//! and question requests here. Instead this endpoint shares `read_board`
+//! with /api/tasks (one CLI child with a 30-second timeout, behind the
+//! same feature gate), reads open questions and live markers once and
+//! joins at most `TASK_ROWS` workflows and transcripts by exact filename.
+//! No graph schema, prefix searches or per-card children.
 //!
 //! **Each section carries its own answer.** `{"rows": […]}`, `{"error": …}`,
 //! or — jobs only — `{"unavailable": …}`. One unreadable store never blanks
@@ -17,8 +16,8 @@
 //! dash-never-zero rule). A Mac runs these jobs under launchd, so there the
 //! jobs section says it cannot read them, never "no jobs".
 //!
-//! **Bounded work per request.** One ledger tail scan, one marker-directory
-//! read, one workflow-store listing, and exactly two `systemctl` calls (the
+//! **Other reads.** One ledger tail scan, one trigger marker-directory
+//! read, one workflow-store listing, and up to two `systemctl` calls (the
 //! timer list, then every service's state at once), each under a timeout —
 //! plus, per row, one question-store read for each `waiting` trigger row
 //! (at most `TRIGGER_ROWS`), one transcript read for each failed trigger row
@@ -36,9 +35,11 @@ use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
-use mecha_core::agent::Taint;
+use mecha_core::agent::{StopCause, Taint};
+use mecha_core::conclusion::{of_turn, Conclusion};
 use mecha_core::questions::QuestionStore;
 use mecha_core::runmarker::RunMarkers;
+use mecha_core::session::{RunStats, Session};
 use mecha_core::trigger::{RunRecord, RunStatus, TriggerStore};
 use mecha_core::workflow::{
     Workflow, WorkflowStore, FOLLOW_UP_ANSWERED, FOLLOW_UP_ASKED, FOLLOW_UP_FAILED,
@@ -56,6 +57,8 @@ pub(super) const WINDOW: chrono::Duration = chrono::Duration::days(7);
 /// section says when it stopped short (`truncated`) rather than implying it
 /// showed everything.
 pub(super) const TRIGGER_ROWS: usize = 200;
+
+const TASK_ROWS: usize = 200;
 
 /// How long either `systemctl` call may take before the section says so.
 const SYSTEMCTL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -116,6 +119,7 @@ pub(super) enum RunState {
 #[serde(rename_all = "snake_case")]
 pub(super) enum Kind {
     Trigger,
+    Task,
     FollowUp,
 }
 
@@ -123,7 +127,7 @@ pub(super) enum Kind {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub(super) struct RunRow {
     pub kind: Kind,
-    /// What it is: the trigger's name, or the follow-up's own words.
+    /// What it is: the schedule or task name, or the follow-up's words.
     pub name: String,
     pub state: RunState,
     pub started_at: Option<DateTime<Utc>>,
@@ -140,12 +144,13 @@ pub(super) struct RunRow {
     pub summary: Option<String>,
     /// Why it failed, why it is unknown, or what became of its question.
     pub detail: Option<String>,
+    /// The board key for a delegated run.
+    pub task: Option<String>,
     /// A follow-up's workflow, for the workflow card.
     pub workflow: Option<String>,
     /// How the run ended, from its record (`mecha_core::conclusion`). It is
     /// what `state` cannot say: a `done` row whose run was cut off or
-    /// refused. `None` while it runs, and for a follow-up, whose workflow
-    /// events do not carry the counts it is derived from.
+    /// refused. Absent while running, unknown on insufficient evidence.
     pub conclusion: Option<mecha_core::conclusion::Conclusion>,
 }
 
@@ -162,21 +167,22 @@ impl RunRow {
             taint: None,
             summary: None,
             detail: None,
+            task: None,
             workflow: None,
             conclusion: None,
         }
     }
 }
 
-/// GET /api/background — the triggers, woken follow-ups and scheduled jobs
+/// GET /api/background — the three kinds of runs and the system timers
 /// of the last seven days. Read-only.
 pub async fn list(State(state): St) -> Response {
-    let _ = state;
     let now = Utc::now();
     // Store reads off the executor — a slow disk must not stall the SSE
     // streams and approval cards this process is also holding — and beside
     // the systemctl calls rather than after them.
-    let (stores, jobs) = tokio::join!(
+    let (tasks, stores, jobs) = tokio::join!(
+        task_section(&state, now),
         tokio::task::spawn_blocking(move || default_stores(now)),
         jobs(OsStr::new("systemctl"), SYSTEMCTL_TIMEOUT),
     );
@@ -189,6 +195,7 @@ pub async fn list(State(state): St) -> Response {
     };
     Json(serde_json::json!({
         "triggers": triggers,
+        "tasks": tasks,
         "follow_ups": follow_ups,
         "jobs": jobs,
     }))
@@ -214,6 +221,178 @@ pub(super) fn default_stores(now: DateTime<Utc>) -> (Section<RunRow>, Section<Ru
         Err(e) => Section::error(format!("{e:#}")),
     };
     (triggers, follow_ups)
+}
+
+async fn task_section(state: &super::WebState, now: DateTime<Utc>) -> Section<RunRow> {
+    if let Some(off) = state
+        .gate
+        .refusal(mecha_core::feature::Feature::Tasks)
+        .await
+    {
+        return Section::error(off.sentence());
+    }
+    let board = match super::board::read_board(state).await {
+        Ok(board) => board,
+        Err(e) => return Section::error(format!("{e:#}")),
+    };
+    match tokio::task::spawn_blocking(move || task_rows(&board, now)).await {
+        Ok(Ok(rows)) => rows,
+        Ok(Err(e)) => Section::error(format!("{e:#}")),
+        Err(e) => Section::error(format!("reading task runs: {e}")),
+    }
+}
+
+fn task_rows(board: &serde_json::Value, now: DateTime<Utc>) -> anyhow::Result<Section<RunRow>> {
+    use anyhow::Context;
+    let items = board["items"]
+        .as_array()
+        .context("the board returned no task list")?;
+    let sessions = Session::default_dir()?;
+    let store = WorkflowStore::default_store()?;
+    let live = crate::commands::tasks::markers()?.live_names()?;
+    let (questions, skipped) =
+        QuestionStore::at(QuestionStore::default_root()?).items_counting()?;
+    // The question store lists newest first. Keep the first per task.
+    let mut open = HashMap::new();
+    for q in questions.into_iter().filter(|q| q.is_open()) {
+        if let Some(task) = q.task_id {
+            open.entry(task).or_insert(q.id);
+        }
+    }
+    let mut rows = Vec::new();
+    let mut truncated = board["truncated"].as_bool().unwrap_or(false);
+    for (index, t) in items
+        .iter()
+        .filter(|t| t["session"].as_str().is_some_and(|s| !s.is_empty()))
+        .enumerate()
+    {
+        if index >= TASK_ROWS {
+            truncated = true;
+            break;
+        }
+        let task = t["id"].as_str().context("a delegated task has no id")?;
+        let session = t["session"].as_str().context("missing session")?;
+        let workflow = match store.get(task) {
+            Ok(w) => Some(w),
+            Err(e)
+                if e.downcast_ref::<std::io::Error>()
+                    .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                None
+            }
+            Err(e) => return Err(e.context("reading a task workflow")),
+        };
+        let run = workflow.as_ref().filter(|w| {
+            w.task_id.as_deref() == Some(task) && w.session_id.as_deref() == Some(session)
+        });
+        let end = run.and_then(|w| {
+            w.events
+                .iter()
+                .rev()
+                .find(|e| matches!(e.kind.as_str(), "started" | "failed" | "run_finished"))
+        });
+        let start = run.and_then(|w| w.events.iter().rev().find(|e| e.kind == "started"));
+        // A later chat turn cannot complete a task run that left no
+        // outcome. Task writers finish the workflow after recording.
+        let during = start.zip(end).map(|(a, b)| (a.at, b.at));
+        let failure = end.filter(|e| e.kind == "failed").map(|e| e.at);
+        let path = sessions.join(format!("{session}.jsonl"));
+        let transcript = super::board::is_bare_path_component(session) && path.try_exists()?;
+        let (stats, taint) = if transcript {
+            Session::outcome_and_taint(&path, during)?
+        } else {
+            (None, None)
+        };
+        let held = t["waiting_on"] == crate::commands::tasks::AGENT;
+        let stalled = t["stalled"] == true || (held && !live.names.iter().any(|name| name == task));
+        let mut row = delegated_row(
+            t,
+            stats.as_ref(),
+            failure,
+            open.get(task).cloned(),
+            stalled,
+            transcript,
+        );
+        row.taint = taint;
+        let closed = matches!(t["status"].as_str(), Some("done" | "dropped"));
+        if matches!(row.state, RunState::Running | RunState::Waiting)
+            || row.finished_at.map_or(!closed, |at| at >= now - WINDOW)
+        {
+            rows.push(row);
+        }
+    }
+    Ok(Section::Rows {
+        rows,
+        unreadable: skipped + live.unreadable,
+        truncated,
+    })
+}
+
+/// An open question takes priority. A dead marker and a missing outcome
+/// prove no success. A workflow can positively record a failure even when
+/// the loop returned no stats.
+fn delegated_row(
+    t: &serde_json::Value,
+    stats: Option<&RunStats>,
+    failure: Option<DateTime<Utc>>,
+    question: Option<String>,
+    stalled: bool,
+    transcript: bool,
+) -> RunRow {
+    let task = t["id"].as_str().unwrap_or_default();
+    let name = t["name"].as_str().unwrap_or(task);
+    let mut row = RunRow::new(Kind::Task, name.into(), RunState::Unknown);
+    row.task = Some(task.into());
+    row.session = t["session"].as_str().map(str::to_owned);
+    row.question = question;
+    row.conclusion = Some(of_turn(stats, failure.is_some(), row.question.is_some()));
+    if row.question.is_some() {
+        row.state = RunState::Waiting;
+    } else if stalled {
+        row.detail = Some("the board says mecha has it, and no run is alive".into());
+        row.conclusion = Some(Conclusion::Unknown);
+    } else if t["status"] == "waiting" && t["waiting_on"] == crate::commands::tasks::AGENT {
+        row.state = RunState::Running;
+        row.conclusion = None;
+    } else if failure.is_some() {
+        row.state = RunState::Failed;
+        row.finished_at = failure;
+    } else if let Some(stats) = stats {
+        row.finished_at = stats.ended_at;
+        match stats.stop_cause {
+            Some(
+                cause @ (StopCause::Interrupted
+                | StopCause::Parked
+                | StopCause::Stopped
+                | StopCause::Shutdown),
+            ) => {
+                row.state = RunState::Done;
+                row.detail = Some(cause.describe().into());
+            }
+            cause if stats.ended_on_failed_call || cause.is_some_and(|c| c.cut_short()) => {
+                row.state = RunState::Failed;
+                row.detail = Some(if stats.ended_on_failed_call {
+                    "stopped on a failed call".into()
+                } else {
+                    cause
+                        .map_or("no cause recorded", StopCause::describe)
+                        .into()
+                });
+            }
+            Some(_) => row.state = RunState::Done,
+            None => row.detail = Some("no stop cause recorded".into()),
+        }
+    } else {
+        row.detail = Some(
+            if transcript {
+                "no outcome recorded"
+            } else {
+                "its conversation is gone"
+            }
+            .into(),
+        );
+    }
+    row
 }
 
 /// What became of a parked question, when the question store can say it
@@ -418,6 +597,7 @@ pub(super) fn follow_up_row(
         row.started_at = w.woken_at;
         row.session = w.session_id.clone();
         row.workflow = Some(w.id.clone());
+        row.conclusion = Some(Conclusion::Unknown);
         row.detail = Some("claimed for waking, with no record of the run".into());
         return Some(row);
     };
@@ -458,10 +638,24 @@ pub(super) fn follow_up_row(
             }
         }
     }
-    row.taint = match (sessions, &row.session) {
-        (Some(dir), Some(id)) => transcript_taint(dir, id),
-        _ => None,
-    };
+    let during = row
+        .finished_at
+        .map(|end| (w.woken_at.unwrap_or(woken.at), end));
+    let (stats, taint) = sessions
+        .zip(row.session.as_deref())
+        .filter(|(_, id)| super::board::is_bare_path_component(id))
+        .and_then(|(dir, id)| {
+            Session::outcome_and_taint(&dir.join(format!("{id}.jsonl")), during).ok()
+        })
+        .unwrap_or_default();
+    row.taint = taint;
+    row.conclusion = outcome.map(|e| {
+        of_turn(
+            stats.as_ref(),
+            e.kind == FOLLOW_UP_FAILED,
+            e.kind == FOLLOW_UP_ASKED,
+        )
+    });
     Some(row)
 }
 
@@ -1451,6 +1645,148 @@ mod tests {
         );
     }
 
+    #[test]
+    fn delegated_rows_keep_live_waiting_and_undated_open_work_only() {
+        use serde_json::json;
+        let home = crate::testenv::HomeGuard::new("delegated-rows");
+        let now = Utc::now();
+        let dir = Session::default_dir().unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut items = vec![json!({"id":"never"})];
+        for (id, status, stop, at, bad_call) in [
+            (
+                "old",
+                "next",
+                StopCause::Completed,
+                Some(now - Duration::days(8)),
+                false,
+            ),
+            (
+                "edge",
+                "done",
+                StopCause::Completed,
+                Some(now - WINDOW),
+                false,
+            ),
+            ("quiet", "next", StopCause::Stopped, None, true),
+            ("cut", "next", StopCause::MaxTurns, None, false),
+            ("untimed", "next", StopCause::Completed, None, false),
+            ("closed", "dropped", StopCause::Completed, None, false),
+            ("bad", "next", StopCause::Completed, Some(now), true),
+        ] {
+            let row = RunStats {
+                stop_cause: Some(stop),
+                ended_at: at,
+                ended_on_failed_call: bad_call,
+                ..Default::default()
+            };
+            std::fs::write(
+                dir.join(format!("{id}.jsonl")),
+                serde_json::to_vec(&mecha_core::session::Record::Outcome(row)).unwrap(),
+            )
+            .unwrap();
+            items.push(json!({"id":id,"session":id,"status":status}));
+        }
+        items.extend([
+            json!({"id":"lost","session":"gone"}),
+            json!({"id":"gone","session":"gone","status":"done"}),
+            json!({"id":"live","session":"old","status":"waiting","waiting_on":"mecha"}),
+            json!({"id":"stalled","session":"bad","status":"waiting","waiting_on":"mecha"}),
+            json!({"id":"asked","session":"old","status":"waiting","waiting_on":"mecha"}),
+        ]);
+        let q = QuestionStore::open(home.dir.join("questions"))
+            .unwrap()
+            .park(
+                "Which one?",
+                vec![],
+                "old",
+                Some("asked".into()),
+                None,
+                Taint::default(),
+                None,
+            )
+            .unwrap();
+        crate::commands::tasks::markers()
+            .unwrap()
+            .mark_running_for("live", None, Some("old"))
+            .unwrap();
+        let got = rows(&task_rows(&json!({"items": items}), now).unwrap());
+        assert_eq!(got.len(), 9, "{got:?}");
+        let by = |id: &str| got.iter().find(|r| r.task.as_deref() == Some(id)).unwrap();
+        assert_eq!(by("edge").state, RunState::Done);
+        assert_eq!(by("quiet").conclusion, Some(Conclusion::Stopped));
+        assert_eq!(by("quiet").state, RunState::Done);
+        assert_eq!(by("cut").state, RunState::Failed);
+        assert_eq!(by("cut").conclusion, Some(Conclusion::Incomplete));
+        assert_eq!(by("bad").state, RunState::Failed);
+        assert_eq!(by("untimed").finished_at, None);
+        assert_eq!(by("live").state, RunState::Running);
+        assert_eq!(by("live").conclusion, None);
+        assert_eq!(by("asked").state, RunState::Waiting);
+        assert_eq!(by("asked").question.as_ref(), Some(&q.id));
+        for id in ["lost", "stalled"] {
+            assert_eq!(by(id).state, RunState::Unknown);
+            assert_eq!(by(id).conclusion, Some(Conclusion::Unknown));
+            assert_eq!(by(id).taint, None);
+        }
+    }
+
+    #[test]
+    fn the_workflow_selects_its_own_turn_and_records_a_failure_without_an_outcome() {
+        let home = crate::testenv::HomeGuard::new("feed-turn");
+        let now = Utc::now();
+        let start = now - Duration::minutes(5);
+        let mut w = follow_up("turn", "check a build", Some(start));
+        w.record(FOLLOW_UP_WOKEN, "chat", start);
+        w.record(FOLLOW_UP_ANSWERED, "chat", now);
+        let dir = Session::default_dir().unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("chat.jsonl");
+        let mut log = String::new();
+        for (at, blocked_sends) in [
+            (start - Duration::seconds(1), 0),
+            (start + Duration::seconds(1), 1),
+            (now + Duration::seconds(1), 0),
+        ] {
+            let stats = RunStats {
+                stop_cause: Some(StopCause::Completed),
+                ended_at: Some(at),
+                blocked_sends,
+                ..Default::default()
+            };
+            log.push_str(
+                &serde_json::to_string(&mecha_core::session::Record::Outcome(stats)).unwrap(),
+            );
+            log.push('\n');
+        }
+        std::fs::write(path, log).unwrap();
+        let row = follow_up_row(&w, Some(&dir), None).unwrap();
+        assert_eq!(row.conclusion, Some(Conclusion::Blocked));
+        let workflows = WorkflowStore::default_store().unwrap();
+        let run = workflows
+            .start_task("task-a", "build", "chat", &home.dir, start)
+            .unwrap();
+        workflows
+            .finish_task("task-a", run.run_id(), true, vec![], vec![], now)
+            .unwrap();
+        let board = serde_json::json!({"items":[{"id":"task-a","session":"chat"}]});
+        let got = rows(&task_rows(&board, now).unwrap());
+        assert_eq!(got[0].conclusion, Some(Conclusion::Failed));
+        assert_eq!(got[0].finished_at, Some(now));
+
+        // A successful slot with no outcome of its own must not borrow
+        // the answer written a second later.
+        let run = workflows
+            .start_task("task-b", "build", "chat", &home.dir, now)
+            .unwrap();
+        workflows
+            .finish_task("task-b", run.run_id(), false, vec![], vec![], now)
+            .unwrap();
+        let board = serde_json::json!({"items":[{"id":"task-b","session":"chat"}]});
+        let got = rows(&task_rows(&board, now).unwrap());
+        assert_eq!(got[0].conclusion, Some(Conclusion::Unknown));
+    }
+
     /// The real handler, through the router, over a scratch home: the
     /// trigger ledger cannot be read, and the follow-ups section still has
     /// its row — one unreadable store never blanks the others.
@@ -1468,13 +1804,26 @@ mod tests {
         w.record(FOLLOW_UP_WOKEN, "20261118T050000-end00001", at);
         workflows.create(w).unwrap();
 
-        let response = super::super::tests::test_router()
-            .oneshot(
-                Request::builder()
-                    .uri("/api/background")
-                    .header("Tailscale-User-Login", "owner@example.com")
-                    .body(Body::empty())
-                    .unwrap(),
+        let bin = home.dir.join("board");
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(
+            &bin,
+            r#"#!/bin/sh
+echo '{"items":[{"id":"task-a","session":"gone"}],"truncated":true}'
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let response = super::super::review::JSON_CHILD_EXE
+            .scope(
+                bin,
+                super::super::tests::test_router().oneshot(
+                    Request::builder()
+                        .uri("/api/background")
+                        .header("Tailscale-User-Login", "owner@example.com")
+                        .body(Body::empty())
+                        .unwrap(),
+                ),
             )
             .await
             .unwrap();
@@ -1484,6 +1833,9 @@ mod tests {
             .unwrap();
         let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert!(v["triggers"]["error"].is_string(), "{v}");
+        assert_eq!(v["tasks"]["rows"][0]["kind"], "task", "{v}");
+        assert_eq!(v["tasks"]["rows"][0]["conclusion"], "unknown");
+        assert_eq!(v["tasks"]["truncated"], true);
         let follow_ups = v["follow_ups"]["rows"].as_array().unwrap();
         assert_eq!(follow_ups.len(), 1, "{v}");
         assert_eq!(follow_ups[0]["state"], "running");
