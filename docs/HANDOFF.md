@@ -23,7 +23,8 @@ maps which document holds what.
 ## Where the work is
 
 **The concept graph (2026-12-17).** Steps 0 to 5 of
-`CONCEPT-GRAPH-DESIGN.md` §13 are merged: the design, the census,
+`CONCEPT-GRAPH-DESIGN.md` §13 are merged: the pattern language, the
+per-call record (in the appraisal entry), the design, the census,
 forgetting, the evaluation contract and its arithmetic, the split
 manifest, and prediction records with scoring. HISTORY has the entry.
 The installed build (`4ac27f2e1`) has all of it but the last two pull

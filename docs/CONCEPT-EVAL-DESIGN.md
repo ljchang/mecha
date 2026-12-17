@@ -1,5 +1,11 @@
 # Concept evaluation: the contract, frozen before mining
 
+**Addendum, 2026-12-17.** §2 to §4, §6 and §7 are built: the
+arithmetic (`concept_eval`), the split manifest
+(`memory::concept_manifest`) and prediction records with scoring.
+`HISTORY.md` has the entry ("The concept graph, steps 0 to 5"). No
+miner exists and nothing has been scored.
+
 Step 5 of `CONCEPT-GRAPH-DESIGN.md` (§13). That design's §8 says what a
 test of a concept must be; this document fixes the numbers and the
 rules §8 item 4 says are declared in advance, and the details §7.2

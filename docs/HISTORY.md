@@ -21,7 +21,9 @@ roles, entities, outcomes and concepts over the agent's own work, with
 concepts mined from recorded sessions and admitted by a computed rule.
 Its §13 orders the build, and steps 0 to 5 are merged. Nothing here
 mines, matches or delivers anything yet, and nothing outside tests
-calls the evaluation code.
+calls the evaluation code. Step 0, the pattern language
+(`tool::pattern`), landed earlier in `3bbcac6f0`; step 1, the per-call
+record, is #1103 and #1110 in the appraisal entry below. The rest:
 
 - **#1104 (`384ea1d3d`) and #1119 (`190b8c29d`)** are the design and
   the owner's rulings (§14), version 7 of which mines tainted sessions
@@ -51,7 +53,7 @@ calls the evaluation code.
 Installed: `mecha 0.1.25 (git 4ac27f2e1)` holds everything through
 #1131. #1134 and #1135 are not installed, and have no caller.
 
-Four traps.
+Three traps.
 
 A test that flips the signs of paired differences does not hold its
 level when the two possible differences differ in size. The contract's
@@ -72,9 +74,8 @@ binary: a filtered run reported no tests because the binary was the
 other tree's. `touch` a source file when switching trees, and never
 build two at once.
 
-Labelling a pull request `ready` in the same minute as a push cancels
-the run the push started (the CI concurrency group), and the checks
-then read as failed. Remove and re-add the label.
+The `ready` label was raced with a push again on #1127; that trap and
+its remedy are already below (#1009: re-run the head's own run by id).
 
 ### Appraisal slimmed to the signed error, and the call record it will read (2026-12-15 to 12-17)
 
