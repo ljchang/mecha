@@ -319,14 +319,27 @@ impl Drop for Run {
         // Off this thread, which may be the runtime's: a delete waits for
         // the VM to stop. A process that exits first leaves it to the next
         // start's sweep.
+        // A delete that fails leaves a VM this process's sweep will not
+        // reap (its owner is alive), so it is said, never dropped.
         std::thread::spawn(move || {
-            let _ = std::process::Command::new(container)
+            let deleted = std::process::Command::new(container)
                 .args(["delete", "--force", &name])
                 .env_clear()
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .status();
+            match deleted {
+                Ok(status) if status.success() => {}
+                Ok(status) => tracing::warn!(
+                    "browser VM {name} was not deleted at the end of its call ({status}); \
+                     it runs until this mecha exits and the next start's sweep"
+                ),
+                Err(e) => tracing::warn!(
+                    "browser VM {name} was not deleted at the end of its call ({e}); \
+                     it runs until this mecha exits and the next start's sweep"
+                ),
+            }
         });
     }
 }
