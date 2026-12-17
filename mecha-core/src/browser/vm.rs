@@ -459,10 +459,18 @@ mod mac {
     }
 
     /// Every VM `container` lists, read and never changed, for `doctor`.
-    /// `Ok(None)` when this Mac has no pinned `container` or its service is
-    /// not running, so it holds no VM to report.
+    /// Any `container` at a pinned path is asked, whatever its version: a
+    /// Mac that moved off the pin no longer starts or sweeps a browser, and
+    /// that is when a VM left by an earlier run most needs naming (review of
+    /// #1123). The read is the same command on any version and
+    /// `parse_list` refuses what it cannot read. `Ok(None)` when no
+    /// `container` is there or its service is not running, so no VM runs.
     pub fn listed_now() -> std::result::Result<Option<(PathBuf, Vec<Listed>)>, String> {
-        let Ok(container) = pinned_container() else {
+        let Some(container) = CONTAINER_PATHS
+            .iter()
+            .map(PathBuf::from)
+            .find(|p| p.is_file())
+        else {
             return Ok(None);
         };
         if service_running(&container).is_err() {
