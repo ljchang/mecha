@@ -46,12 +46,20 @@ fn key(dir: &Path) -> PathBuf {
     // A Mac's service takes a key only as V21 holds it: this user's alone
     // and out of Time Machine, as its installer leaves it.
     #[cfg(target_os = "macos")]
-    assert!(Command::new("/usr/bin/tmutil")
-        .arg("addexclusion")
-        .arg(&path)
-        .status()
-        .unwrap()
-        .success());
+    {
+        let out = Command::new("/usr/bin/tmutil")
+            .arg("addexclusion")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "tmutil addexclusion {} failed, so no service test here can start: {}{}",
+            path.display(),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
     path
 }
 

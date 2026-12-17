@@ -293,11 +293,14 @@ done
 "$binary" serve --help 2>/dev/null | grep -qF -- "$VENDORS" \
   || die "$binary does not read definitions from $VENDORS; it is not the vault this script installs"
 
-# A clean Mac has `/usr/local` and no `/usr/local/bin`: whatever installs
-# there first makes it. Made here, root's, only under a `/usr/local` that is
-# root's alone, which the walk below then checks with the rest.
+# A clean Mac may lack `/usr/local/bin`, or `/usr/local` itself: whatever
+# installs there first makes it. Made here, root's, every missing level,
+# only under the nearest directory that is there and root's alone; the walk
+# below then checks it with the rest.
 if [ ! -e "$(dirname "$BIN")" ]; then
-  why=$(not_roots_alone_to_the_top "$(dirname "$(dirname "$BIN")")")
+  there=$(dirname "$BIN")
+  while [ ! -e "$there" ]; do there=$(dirname "$there"); done
+  why=$(not_roots_alone_to_the_top "$there")
   [ -z "$why" ] || die "$why; $(dirname "$BIN") would not be root's alone"
   install -d -o root -g wheel -m 0755 "$(dirname "$BIN")"
   echo "made $(dirname "$BIN")"
