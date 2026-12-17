@@ -698,7 +698,7 @@ Per-run levers:
 | `learned_rules` | `--no-learned-rules` | the rules block from the cached prefix |
 | `charter` | `--no-charter` | the charter block |
 | `skills` | `--no-skills` | the level-1 skill block |
-| `boredom` | `[agent] boredom` | the in-run notice (`boredom::NOTICE_STEM`) |
+| `boredom` | `[agent] boredom` | the stall detector's reading (`RunStats::boredom_rungs`); the in-run notice is no longer sent, so off removes the sensor and nothing from the model's context |
 | `step_escalation` | `[agent] step_escalation` | the quarantined revise-the-step pass |
 | `predictive_compaction` | **none** — `pressure.rs` has no off | compacting on the *forecast* of the next request; the threshold stays, because a lever may only remove a disposition above a structural check, never the check (`GOAL-SYSTEM-DESIGN.md` §7.3) |
 | `compact_validate` | `[agent] compact_validate` | the summary check |
@@ -897,7 +897,7 @@ Ranked:
 
 - **Every metric is lower-is-better** (D4), and **no appraisal quantity is
   ever an objective** (`GOAL-SYSTEM-DESIGN.md` §8.3). Valence, labels,
-  guilt and boredom notices enter a trial record as *covariates*, and as
+  guilt and boredom readings enter a trial record as *covariates*, and as
   Q1's *predictions*; the gate never sees one as a cost. The reason is the
   null run: an agent graded on its own appraisal optimises the appraiser.
 - **Q1**: discrimination (AUROC) and calibration per channel against the

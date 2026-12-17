@@ -2891,19 +2891,11 @@ fn health(
     // rather than a zero on a corpus with no sensor, like the line above: a
     // detector that has never fired and one that was not there yet are opposite
     // findings, and this is the field that exists to tell them apart.
-    let sensed_boredom = corpus
-        .rows
-        .iter()
-        .filter(|r| r.stats.boredom_notices.is_some())
-        .count();
-    let bored = corpus
-        .rows
-        .iter()
-        .filter(|r| r.stats.boredom_notices.is_some_and(|n| n > 0))
-        .count();
+    let sensed_boredom = corpus.boredom_counts().count();
+    let bored = corpus.boredom_counts().filter(|&n| n > 0).count();
     if sensed_boredom > 0 {
         print!(
-            "  went nowhere        {bored} run(s) told an approach had stopped moving ({})",
+            "  went nowhere        {bored} run(s) with a repeated outcome or failure ({})",
             pct(corpus.boredom_rate())
         );
         // Same caveat as overflows, for the same reason: worth saying only

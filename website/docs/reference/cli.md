@@ -52,7 +52,7 @@ every trial runs with (see [`exp`](#exp)).
 | `--no-step-escalation` | Disable quarantined checks of ambiguous completed plan steps. |
 | `--no-step-checks` | Do not execute declared plan checks. |
 | `--no-goal-guidance` | Disable goal and charter planning guidance. |
-| `--no-boredom` | Disable notices about approaches that stop yielding new evidence. |
+| `--no-boredom` | Disable detection of repeated outcomes and failures. |
 | `--no-compact-validate` | Skip omission checks on compaction summaries. |
 | `--no-predictive-compaction` | Trigger on reported context size only; output budgeting and headroom forecasts remain active. |
 | `--no-carried-state` | Do not carry tool-owned plan state across compaction. |

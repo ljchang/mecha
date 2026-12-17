@@ -51,7 +51,7 @@ The transcript is rendered head-and-tail bounded (6,000 characters of head,
 18,000 of tail) so a long session cannot overflow the distiller's own context.
 The tail gets the larger share because outcomes live at the end.
 The rendering labels mecha's own voice in a user-role message — a peer's
-delivered message, a boredom notice, a plan-step nudge — as `[harness]`
+delivered message, a historical boredom notice, a plan-step nudge — as `[harness]`
 rather than as you, so none of it reaches the graph as something the owner
 said.
 

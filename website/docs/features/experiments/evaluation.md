@@ -268,7 +268,7 @@ line, because its fixture workspaces are what make that defensible.
 | Step escalation | off by default, but a machine's own `config.toml` could turn it on, and a scorecard must not depend on that either |
 | Step checks | on by default: the loop executes a plan's declared post-condition checks through ordinary tool dispatch, and whether it does is this machine's config to say |
 | Goal guidance | opt-in: fixed guidance from goal, charter and planning discrepancies is text in the model's context, decided by this machine's config and this owner's goals |
-| Boredom, compact validation | the two `[agent]` switches that ship *on*: a notice in the model's context and a second model call per compaction, each decided by this machine's config. Forced since the lever set named them; a scorecard taken before that ran with whatever the box said |
+| Boredom, compact validation | both ship on by default. Eval disables repeat detection and the extra model call that checks a compaction summary. |
 | Predictive compaction, carried state | the two in-run dispositions that had no off position until the lever set gave them one: the compaction trigger firing on the forecast of the next request (the threshold stays, and so does the forecast-sized tool-output budget), and the plan riding verbatim across a compaction. Both ship on; a scorecard grades the model without either |
 | [Approval rules](/docs/features/tools#approval) | a `forbid` in this box's rules file would score a case's `shell` call as `Blocked by policy:` here and not there |
 

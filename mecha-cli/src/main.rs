@@ -247,18 +247,14 @@ pub struct GlobalOpts {
     #[arg(skip)]
     pub no_rules: bool,
 
-    /// Don't issue the in-run boredom notice, even if `[agent] boredom` is
-    /// set — an opt-out for one of the two config switches that ship on
-    /// (`compact_validate` is the other). Forced by
-    /// `mecha eval`: the notice is a sentence in the model's context that
-    /// this machine's config decides, and a scorecard must not depend on it.
+    /// Disable detection of repeated outcomes and failures, even if
+    /// `[agent] boredom` is set. Forced by `mecha eval`.
     #[arg(long, global = true)]
     pub no_boredom: bool,
 
     /// Don't check a compaction summary for omissions, even if
-    /// `[agent] compact_validate` is set. Forced by `mecha eval` for the
-    /// same reason as `--no-boredom`: the check is a second model call that
-    /// this machine's config turns on.
+    /// `[agent] compact_validate` is set. Forced by `mecha eval` because
+    /// the check is a second model call that this machine's config turns on.
     #[arg(long, global = true)]
     pub no_compact_validate: bool,
 

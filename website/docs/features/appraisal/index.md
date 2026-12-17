@@ -163,9 +163,8 @@ default:
   step*. It also reports a step that ended on a failed call, a refused call,
   or a declared check that failed. The finding goes back to the model on the
   plan tool's result, and the model decides what to do about it.
-- **Boredom.** When the same call keeps returning the same result, the run
-  gets one notice per level of repetition before the loop guard would have
-  ended it.
+- **[Boredom](/docs/features/appraisal/reference#boredom).** Mecha records
+  repeated outcomes and failures without sending a notice to the model.
 
 Both also leave a counter on the run's outcome record.
 
@@ -195,7 +194,7 @@ error. These are all of them:
 | The run got stuck in a loop or produced nothing | −1.0 | mecha | |
 | The run's last tool call failed and it answered anyway | −1.0 | mecha | The silent failure. |
 | A step's declared check failed | −1.0 | mecha | The model wrote both the claim and the test. |
-| A boredom notice fired | −0.5 | mecha | |
+| Mecha detected a repeated outcome or failure | −0.5 | mecha | |
 | The run hit a turn, token or cost ceiling | −0.5 | you | The limit is one you set. |
 | After delivery, you reported an error or harm | −1.0 | mecha if its unchanged text caused it | Replaces the draft's `+1.0`. One incident, one entry. |
 

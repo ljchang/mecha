@@ -660,9 +660,7 @@ pub trait Tool: Send + Sync {
     /// same reason: the loop learns that *some* tool starts clean, never that
     /// subagents are a thing.
     ///
-    /// One caller — boredom (`docs/GOAL-SYSTEM-DESIGN.md` §9.1 rung 3), where
-    /// a fresh `Conversation` is the strongest available escape from a context
-    /// that has talked itself into a corner. Nothing else could answer it: a
+    /// The original caller was the retired boredom notice. A
     /// delegate's *name* is whatever the user called it in config, and its
     /// capabilities are derived from its child's tools, so neither the
     /// registry nor the capability signature distinguishes it from an ordinary
@@ -674,8 +672,8 @@ pub trait Tool: Send + Sync {
     /// for happening there — the child's own taint, jail and approver decide
     /// that, and they are the parent's rules inherited rather than relaxed.
     ///
-    /// **It is load-bearing in the other direction.** A second caller,
-    /// `replay_run::LiveGate`, *refuses* a tool that answers `true`, because a
+    /// **It is load-bearing in the other direction.**
+    /// `replay_run::LiveGate` *refuses* a tool that answers `true`, because a
     /// subagent reports `read_only()` and derives no `destructive` from its
     /// child, so its capability legs would read as a pure read while the child
     /// writes. A new tool that starts a child run must therefore override

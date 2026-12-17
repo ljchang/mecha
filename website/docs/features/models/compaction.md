@@ -345,7 +345,7 @@ could have written: the distinction survives compaction even when the text does
 not.
 
 The rendering labels each line with who said it, and harness text that rides
-in a user message — a peer's delivered message, a boredom notice, a plan-step
+in a user message — a peer's delivered message, a historical boredom notice, a plan-step
 nudge — is labelled `[harness]`, not as the owner. Labelled by role alone, the
 summary would say the owner had said them, and it lands in the task message
 where it outlives every turn it describes; `mecha distill` reuses the same
@@ -441,8 +441,8 @@ unchanged call is not polling. The measurement came from 1,031 recorded
 transcripts. At three, the stop would have ended two runs that recovered on the
 next turn, after the "nothing is being learned" notice. From four to seven it
 catches only the loop that prompted it: a persona chat resending one refused
-picture request forty times. So the stop comes one turn after the notice's
-second rung.
+picture request forty times. The stop threshold remains seven even when
+repeat detection is disabled.
 
 For both checks, a call you, a hook, a policy or the trifecta interlock refused
 never counts, because that is the harness working.

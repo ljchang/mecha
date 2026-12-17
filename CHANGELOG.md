@@ -303,6 +303,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Runs are no longer told when they repeat themselves. Mecha still
+  counts the repeats and reports them in `mecha sessions health`.
 - **`http_fetch` and `web_open` refuse two more kinds of address.** With
   `block_private_ips` on it now refuses a multicast address in either
   family, and an internal IPv4 address spelled behind a NAT64 prefix

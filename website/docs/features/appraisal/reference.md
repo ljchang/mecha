@@ -73,10 +73,8 @@ separate harness replay selection does use free charter attribution. Frequent
 readouts are deterministic; model-based analysis is separately enabled and
 budgeted.
 
-[Boredom](#boredom-naming-an-approach-that-has-stopped-teaching-the-run-anything)
-also fires inside the run, but it is a different kind of object — a mood, a
-statement about a trend, named while there is still something to do about it —
-and it is covered at the end of this page.
+[Boredom](#boredom) tracks repeated outcomes during a run. The readings
+contribute to the appraisal when the run ends.
 
 ## What appraisal is for
 
@@ -320,7 +318,7 @@ argument, a broken MCP server or a full disk. A count alone cannot tell you whic
 | A loop stop, empty output, or final failed call | `−1.0`, self agency. |
 | A declared step check that did not pass | `−1.0`, self agency; the model wrote both the claim and the check. |
 | A follow-up the reflector judged a correction | `−1.0`, owner agency; reflections that were clean as mined only. Your later dropping or editing the lesson does not change it — that is a verdict on the reflector, not the run. |
-| A turn/token/cost ceiling or boredom notice | `−0.5`; ceilings are attributed to the owner's limit. |
+| A turn/token/cost ceiling or a detected stall | `−0.5`; ceilings are attributed to the owner's limit. |
 | The owner closing a board task as `done` | `+0.5`, owner agency, on the `commitment` channel; `dropped` adds a zero-signed entry. Read back from the [closure record](#closing-a-task-appraises-it) for the sessions the closure names. |
 | The owner reopening a task after `done` | `−1.0`, owner agency, on the session that closed it, however long ago; the closure's `+0.5` is withdrawn. Reopening a `dropped` task signs nothing. |
 | The owner closing a [workflow](/docs/features/automation/workflows) | `+0.5`, owner agency, on the session the workflow tracked. |
@@ -699,33 +697,28 @@ readout says so. Re-filing and closing a task in one command appraises the
 project it moved **to**; closure of the project it left is not detected by that
 same action.
 
-## Boredom: naming an approach that has stopped teaching the run anything
+## Boredom
 
-The loop guard was the crudest possible version of this, and until recently the
-only one — it fires on an identical call with an identical result, and its
-response is to end the run. So a run going nowhere had exactly two states,
-*proceeding* and *dead*. Boredom is the graded version, and it fires earlier for
-the same reason context pressure is predicted rather than reacted to.
+Mecha counts repeated outcomes without telling the model or changing its
+plan. In a comparison with notices on and off, each group passed 17 of
+24 tasks. The [loop guard](/docs/features/models/compaction) still stops
+loops independently.
 
-Three properties, each of which is a bug if undone:
+- Three identical outcomes in a streak reach rung 1. Six reach rung 3.
+  A changing result counts as polling. Reads of the same target can match
+  across tools. Different successful edits to one file count as separate work.
+- The same failure on new targets over three turns also reaches rung 1.
+  This includes reworded calls blocked by policy. Your own refusals stay
+  out of this check.
+- Mecha records the strongest crossing each turn, with no limit per run.
+  The outcome's `boredom_rungs` holds `count` and `highest`. A run with no
+  crossings records zero and `null`. To disable detection, set `boredom = false`
+  under `[agent]` or pass `--no-boredom`.
 
-- **Keyed on the call *and* its result.** Identical arguments with a changing
-  result is polling, and a poll must never grade as stuck. The key is the call's
-  *target*, so two different tools reading the same file and getting the same
-  bytes count as the same thing learned twice — which is exactly what this is
-  looking for.
-- **Once per rung, never per turn.** A notice repeated every turn would be worse
-  than useless: a model is measurably likelier to fail a step when its context
-  holds its own earlier errors, so nagging about being stuck is a way of making
-  it stick.
-- **The response is the model's.** The harness names the condition and what is
-  actually reachable; it does not change the approach, because the approach is
-  the model's. Asking and stopping are not here — questions and the loop guard
-  already own them.
-
-It **spends nothing**, which is what makes it ungated: the run was going to
-happen, and boredom only changes *how*. `mecha sessions health` reports how
-often it fired.
+`mecha sessions health` reports the share of measured runs with at least
+one crossing (`boredom_rate`). Disabled runs and older records have no
+reading and are excluded. Appraisal still recognizes notices in older
+records and counts a stall only once per episode.
 
 ## Checking whether the appraisal is useful
 

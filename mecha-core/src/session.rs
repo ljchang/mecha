@@ -1267,18 +1267,15 @@ pub struct RunStats {
     /// [`crate::homeostat`] and [`crate::backlog`] both state at length.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_overflows: Option<u32>,
-    /// Times the harness told this run an approach had stopped teaching it
-    /// anything (`GOAL-SYSTEM-DESIGN.md` §9.1).
-    ///
-    /// `Option` for `context_overflows`' reason, one field up: every threshold
-    /// behind it was argued rather than measured, and this is the field that
-    /// makes them answerable. A row from before the detector existed knows
-    /// nothing, and reading it as a run that was never bored would dilute the
-    /// rate it was added to establish.
+    /// Notices sent. New runs record zero, even if detection is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boredom_notices: Option<u32>,
+    /// Crossings and highest rung. Absent before silent detection or when
+    /// disabled, distinct from an observed run with no crossings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boredom_rungs: Option<crate::boredom::Rungs>,
     /// How many step-escalation candidates (`GOAL-SYSTEM-DESIGN.md` §5.5)
-    /// actually spent a quarantined call this run. `boredom_notices`'s own
+    /// actually spent a quarantined call this run. `boredom_rungs`'s own
     /// reason: the pre-filter's thresholds are argued, not measured, and a
     /// row from before the mechanism existed knows nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1289,7 +1286,7 @@ pub struct RunStats {
     /// Plan steps completed with no call behind them, and completed steps
     /// set back to in progress — the null-step and restart counters
     /// `GOAL-SYSTEM-DESIGN.md` §17.7 item 2 says must be read before a
-    /// mid-run rule delivery is switched on. `Option` on `boredom_notices`'s
+    /// mid-run rule delivery is switched on. `Option` on `boredom_rungs`'s
     /// rule: a row from before the sensor knows nothing and must not read
     /// as a run with none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1581,6 +1578,12 @@ impl RunStats {
             (Some(a), Some(b)) => Some(a + b),
             (a, b) => a.or(b),
         };
+        // Keep historical notices separate even in a mixed episode.
+        if let Some(rungs) = other.boredom_rungs {
+            let total = self.boredom_rungs.get_or_insert_default();
+            total.count = total.count.saturating_add(rungs.count);
+            total.highest = total.highest.max(rungs.highest);
+        }
         // Same shape as boredom_notices, same reason.
         self.checks_declared = match (self.checks_declared, other.checks_declared) {
             (Some(a), Some(b)) => Some(a + b),
@@ -1725,6 +1728,7 @@ impl RunStats {
             // the `None` case exists only for rows written before the sensor.
             context_overflows: Some(o.context_overflows),
             boredom_notices: Some(o.boredom_notices),
+            boredom_rungs: o.boredom_rungs,
             step_escalations_attempted: Some(o.step_escalations_attempted),
             step_escalations_revised: Some(o.step_escalations_revised),
             step_nulls: Some(o.step_nulls),
@@ -3749,6 +3753,7 @@ mod homeostat_record_tests {
             duration_secs: None,
             context_overflows: 0,
             boredom_notices: 0,
+            boredom_rungs: None,
             step_escalations_attempted: 0,
             step_escalations_revised: 0,
             step_nulls: 0,
@@ -5489,6 +5494,7 @@ mod tests {
             resume_cache: None,
             context_overflows: 0,
             boredom_notices: 0,
+            boredom_rungs: None,
             step_escalations_attempted: 0,
             step_escalations_revised: 0,
             step_nulls: 0,
@@ -5588,6 +5594,7 @@ mod tests {
                 resume_cache: None,
                 context_overflows: 0,
                 boredom_notices: 0,
+                boredom_rungs: None,
                 step_escalations_attempted: 0,
                 step_escalations_revised: 0,
                 step_nulls: 0,
@@ -5661,6 +5668,66 @@ mod tests {
         assert!(stats.taint.private);
     }
 
+    #[test]
+    fn recorded_boredom_notice_is_still_harness_voice() {
+        let dir = tmpdir();
+        let session = Session::create(&dir, meta_with_id("20260101T000000-boredom")).unwrap();
+        // Built from the renderer kept for old transcripts, never written
+        // out: the literal line is harness text that real chats contain.
+        let notice = crate::boredom::Rung::Change
+            .notice("build", &crate::boredom::Escapes { delegate: None });
+        let notice = notice.as_str();
+        let mut results = Message::user(notice);
+        results.content.insert(
+            0,
+            Block::ToolResult {
+                tool_use_id: "t1".into(),
+                content: "ok".into(),
+                is_error: false,
+            },
+        );
+        session
+            .append_messages(&[
+                Message::user("go"),
+                Message::assistant(vec![Block::ToolUse {
+                    id: "t1".into(),
+                    name: "build".into(),
+                    input: serde_json::json!({}),
+                }]),
+                results,
+            ])
+            .unwrap();
+        let messages = Session::read(&session.path).unwrap().convo.messages;
+        assert!(crate::agent::is_harness_voice(&messages[2].text()));
+        assert!(crate::learning::extract_interventions(&messages).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn boredom_rungs_are_unknown_on_old_records_and_fold_separately() {
+        use crate::boredom::Rungs;
+        let mut stats: RunStats = serde_json::from_str(r#"{"boredom_notices":2}"#).unwrap();
+        assert_eq!(stats.boredom_rungs, None);
+        for (count, highest) in [(2, 3), (1, 1)] {
+            stats.merge(&RunStats {
+                boredom_notices: Some(0),
+                boredom_rungs: Some(Rungs {
+                    count,
+                    highest: Some(highest),
+                }),
+                ..Default::default()
+            });
+        }
+        assert_eq!(stats.boredom_notices, Some(2));
+        assert_eq!(
+            stats.boredom_rungs,
+            Some(Rungs {
+                count: 3,
+                highest: Some(3)
+            })
+        );
+    }
+
     /// `merge` had no arm for this field at all, so `fold`'s first-row seed
     /// kept whatever the first run recorded and every later run's notices
     /// were silently dropped — diluting the exact rate the sensor exists to
@@ -5684,6 +5751,7 @@ mod tests {
         // other's silence as zero.
         let mut unsampled = RunStats {
             boredom_notices: None,
+            boredom_rungs: None,
             ..RunStats::default()
         };
         unsampled.merge(&RunStats {
@@ -5705,6 +5773,7 @@ mod tests {
             resume_cache: None,
             context_overflows: 0,
             boredom_notices: 0,
+            boredom_rungs: None,
             step_escalations_attempted: 0,
             step_escalations_revised: 0,
             step_nulls: 0,
@@ -6289,6 +6358,7 @@ mod tests {
             duration_secs: None,
             context_overflows: 0,
             boredom_notices: 0,
+            boredom_rungs: None,
             step_escalations_attempted: 0,
             step_escalations_revised: 0,
             step_nulls: 0,
