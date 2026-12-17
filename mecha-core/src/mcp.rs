@@ -696,7 +696,11 @@ impl McpClient {
         sandbox: &Sandbox,
         workspace: &Path,
     ) -> Result<Arc<Self>> {
-        if crate::tool::effect::FirstParty::of(cfg) == Some(crate::tool::effect::FirstParty::Vault)
+        // `FirstParty::of` is asked only of the operator's own entry, as at
+        // every other call site.
+        if cfg.from_operator
+            && crate::tool::effect::FirstParty::of(cfg)
+                == Some(crate::tool::effect::FirstParty::Vault)
         {
             // `[documents]` is the owner's alone (a project layer's is
             // ignored), so the global config is the one that confines the
@@ -1998,10 +2002,18 @@ pub fn vault_reach_refusal(
 /// Unreadable is allowed: a profile this cannot read is not one shown to
 /// deny.
 fn seatbelt_profile_allows_network(profile: &str) -> bool {
+    // Every operation an `allow` clause names counts, not only its first:
+    // the operations run from `allow` to the first filter's `(` or the
+    // clause's `)`, across line breaks.
     profile.is_empty()
         || profile.split('(').any(|rule| {
-            let rule = rule.trim_start();
-            rule.starts_with("allow network") || rule.starts_with("allow default")
+            let mut words = rule
+                .split(')')
+                .next()
+                .unwrap_or_default()
+                .split_whitespace();
+            words.next() == Some("allow")
+                && words.any(|op| op == "default" || op.starts_with("network"))
         })
 }
 
@@ -2095,6 +2107,17 @@ mod vault_reach_tests {
         ));
         assert!(seatbelt_profile_allows_network(
             "(version 1)\n(allow default)\n"
+        ));
+        // A network operation anywhere in a clause counts, not only first.
+        assert!(seatbelt_profile_allows_network(
+            "(version 1)\n(deny default)\n(allow file-read* network*)\n"
+        ));
+        assert!(seatbelt_profile_allows_network(
+            "(version 1)\n(deny default)\n(allow\n  network-outbound)\n"
+        ));
+        // A filter naming network is not an operation.
+        assert!(!seatbelt_profile_allows_network(
+            "(version 1)\n(deny default)\n(allow file-read* (subpath \"/network\"))\n"
         ));
     }
 

@@ -253,10 +253,7 @@ fn a_directory_others_can_write_by_mode_or_by_access_list_is_not_roots_alone() {
 #[test]
 fn the_walk_to_the_top_follows_etc_to_what_it_names() {
     assert_eq!(function("not_roots_alone_to_the_top", &["/etc"]), "");
-    assert_eq!(
-        function("not_roots_alone_to_the_top", &["/usr/bin"]),
-        ""
-    );
+    assert_eq!(function("not_roots_alone_to_the_top", &["/usr/bin"]), "");
     assert_eq!(
         function("not_roots_alone_to_the_top", &["/Library/LaunchDaemons"]),
         ""
