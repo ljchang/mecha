@@ -175,6 +175,56 @@ of kind `Artifact::Prediction` whose source is the point's session and
 whose inputs include the concept's support, so forgetting either
 removes it.
 
+**The order is kept by the store, not by the caller.** Each generation
+has a state that only moves forward: `cut` when its rows are written,
+`predicted` when the first test-side predictions are, `scored` when the
+test outcomes are handed in. The state outlives its rows, so a
+generation whose every session was forgotten is still a generation that
+was cut. The next cut needs the one before it scored.
+
+- **A concept** is named by a revision of its support and a version; a
+  point by its session on its side. A forecast is written once: one
+  point per origin group for a version, one baseline for a generation's
+  validation and test sides, one matched rate for a version across
+  them. An abstention's forecast is the baseline.
+- **Scoring** takes every concept carried to test and one list of test
+  outcomes for all of them, once. It reads the forecast, the match and
+  the baseline from the records, never from the caller. A smaller
+  family or a shorter list than the predictions cover is refused. If an
+  outcome is handed in for a point some concept has no prediction for,
+  the generation is void for every concept (§7), nothing is stored, and
+  it is still `scored`: the outcomes were read.
+- **The family** is corrected together. A concept with no direction or
+  no matches has no p-value of its own and still takes a place in the
+  correction (as a p-value of one).
+- **The interval's seed** is the first eight bytes of the SHA-256 of
+  the generation and the concept's revision id, and the points are
+  resampled in the order of their source digests, so a result can be
+  recomputed and does not depend on the order the caller listed them.
+- **A result** is a graph record whose inputs are every prediction the
+  family's correction read. Forgetting any session whose outcome it
+  used removes it, with the rest of that family's results.
+- **A result that a later build cannot read** keeps its numbers and
+  holds no verdict; nothing is admitted from it.
+- **Under a floor after a forget** (§7) is reported when the floor that
+  fails is on a side that lost a row to forgetting since the cut. It
+  says the order of events and gives the count as it stands; the store
+  does not keep what the side held before, so it does not say the side
+  had cleared the floor.
+- **A test side with nothing left** (every prediction went with a
+  forgotten session) is closed with a reading of zero test points and
+  no result.
+- **A join after scoring** adds a note to each result of that
+  generation that read the joined point, with the count; the result and
+  its verdict are not rewritten. The note is written once for a result
+  and the group that lost its place, however often the join is asked
+  for.
+
+Not settled here: how a generation that was cut and can never be
+predicted is retired. Until it is, such a generation stops the next
+cut, since the next cut needs this one scored and scoring needs it
+predicted.
+
 ## 4. Declared in advance
 
 | What | Value | Why this value |

@@ -380,6 +380,7 @@ fn migration_is_explicit_and_damage_refuses_open() -> Result<()> {
         .support_node(vague, node(NodeKind::Concept, "amber"))
         .is_err());
     for statement in [
+        "DROP TABLE graph_generation",
         "DROP TABLE graph_input",
         "DROP INDEX graph_dependents",
         "ALTER TABLE graph_node RENAME COLUMN least_trusted TO trust",
