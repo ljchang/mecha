@@ -274,7 +274,7 @@ Every reflection carries an `Origin`:
 |---|---|
 | `clean` | No third-party content had entered the conversation when the intervention happened — or it had, and the reflector was shown only the user's own words (below) |
 | `untrusted` | Evidence that could include third-party content: a reflection recorded before provenance existed, or a mismatch from a tainted conversation |
-| `derived` | Not the user correcting mecha: mecha's own words landing in the user role (the empty-turn and final-answer nudges, the boredom notice) |
+| `derived` | Not the user correcting mecha: mecha's own words landing in the user role (the empty-turn and final-answer nudges, the former boredom notice) |
 
 `classify_origin` is deterministic code over the transcript's **recorded** taint
 (`Session::taint_timeline`) — never inferred from the text, because prose

@@ -1,22 +1,10 @@
 //! Nothing is being learned from this approach — `docs/GOAL-SYSTEM-DESIGN.md`
 //! §9.1, rungs 1 and 3.
 //!
-//! **The loop guard is the crudest possible version of this**, and until now
-//! the only one: it fires on an identical call with an identical result inside
-//! a window after a compaction, and its response is rung 5 — end the run. So a
-//! run that is going nowhere had exactly two states, *proceeding* and *dead*.
-//! (Its second trigger, one call failing identically for `STILL_STUCK + 1`
-//! turns, waits for this ladder to finish on purpose — `agent::LoopGuard`.)
-//! This is the graded version, and it fires earlier for the reason §4.4 gives
-//! for predicting context pressure rather than reacting to it: acting before a
-//! deviation beats reacting to one.
+//! Detection is silent. Record the strongest crossing each turn for
+//! session health and appraisal. Only `agent::LoopGuard` can stop the run.
 //!
-//! **It spends nothing, which is what makes it ungated.** The run was going to
-//! happen; boredom only changes *how*. That is the whole distinction from
-//! curiosity (§9.2), which starts work nobody asked for and is therefore
-//! preempted by everything with a person attached.
-//!
-//! Three properties, each of which is a bug if undone:
+//! Two properties keep the reading meaningful:
 //!
 //! - **Keyed on the call *and* its result**, on the loop guard's rule.
 //!   Identical arguments with a changing result is polling, and a poll must
@@ -31,28 +19,9 @@
 //!   got the notice, and one obeyed it). Boredom is for an approach that has
 //!   stopped teaching the run anything; it must never interrupt one that is
 //!   still changing the world.
-//! - **Once per rung, never per turn.** The count is compared with `==` rather
-//!   than `>=`, so crossing a rung fires exactly once. A notice repeated every
-//!   turn would be the distractor shape `evict_superseded_results` exists to
-//!   remove, and worse than that: a model is measurably likelier to fail a step
-//!   when its context holds its own earlier errors, so nagging about being
-//!   stuck is a way of making it stick.
-//! - **The response is the model's.** The harness names the condition and what
-//!   is actually reachable; it does not change the approach, because the
-//!   approach is the model's. Rungs 4 and 5 — ask, and stop — are not here:
-//!   `questions.rs` and the loop guard already own them.
-//!
-//! **Rung 2 — consult — is deliberately missing, and the reason is not
-//! sequencing.** §9.1 offers two things to consult: a marker for this
-//! situation, which is §7.4's and does not exist, and a skill, which does —
-//! but nothing in the `Tool` trait identifies the tool that loads one.
-//! `narrows_surface_to` is the closest and answers `None` until a skill is
-//! already loaded, so it recognises the state this notice exists to escape
-//! only after the escape has been taken. Naming `skill` by name from the loop
-//! is the alternative and is the thing the trait family exists to avoid: the
-//! loop learns that *some* tool has a property, never which tool has it. So
-//! the rung waits for a property worth adding rather than being approximated
-//! by a string.
+//! - **Once per rung, never per turn.** Compare with `==` so a streak
+//!   produces a single crossing at three and another at six. The design
+//!   numbers these rungs 1 and 3. Rung 2 (consult) was never implemented.
 //!
 //! **A second way to reach rung 1: the same failure on changing arguments.**
 //! The key above cannot see a model *guessing* — `fs_list` on one path
@@ -70,14 +39,9 @@
 //! repeats: an unchanged call is the first key's (and the loop guard's), and
 //! an unchanged call whose error moves is a poll, which this second key
 //! cannot count because its target is not new. A call the *machine* refused
-//! (`ToolCallTrace::blocked`: a policy, a hook, the interlock) is told so in
-//! different words — a refusal is about what the call does, and rewording it
-//! is the one response guaranteed to be refused again. **A person's
-//! `Decision::Deny` never reaches this key**: it is a correction, every
-//! interactive approver words it alike, and "stop asking" is exactly the
-//! wrong thing to say about one (review of #762). The notice is added beside
-//! the results; the refusal itself is never touched, so `"Blocked by
-//! policy:"` stays `Blocked` for every reader downstream.
+//! (`ToolCallTrace::blocked`: policy, hook, interlock) counts as rewording.
+//! **A person's `Decision::Deny` never reaches this key** because interactive
+//! approvers word corrections alike (review of #762).
 
 use std::collections::{HashMap, HashSet};
 
@@ -88,21 +52,23 @@ use std::collections::{HashMap, HashSet};
 /// outcomes is the model not learning anything from the last two. Deliberately
 /// *not* the loop guard's threshold of two: that one fires only after a
 /// compaction, where the failure is specific and expensive, and it kills the
-/// run. This one watches all of ordinary work and only speaks, so it has to be
-/// slower to accuse.
+/// run. This one watches all of ordinary work.
 const STUCK: u32 = 3;
 
-/// …and after which the cheap escapes have demonstrably not worked.
+/// The second threshold for an identical outcome.
 pub(crate) const STILL_STUCK: u32 = 6;
 
-/// What one run may say about being stuck.
+/// The readings for one run or episode. Zero crossings means the detector
+/// ran and found none. Rung numbers follow §9.1, independent of tie-breaking.
 ///
-/// A notice stays true — unlike a headroom reading, it does not go stale — so
-/// the bound is about bulk and about self-conditioning rather than about
-/// accuracy. Three is enough for a run that is stuck on genuinely different
-/// things and short of the point where the transcript is mostly the harness
-/// talking about the harness.
-const MAX_NOTICES: u32 = 3;
+/// It is written inside a `RunStats` row, so every field defaults: a row
+/// missing one still loads, and takes the run's other counters with it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Rungs {
+    pub count: u32,
+    pub highest: Option<u8>,
+}
 
 /// How many turns may pass between two occurrences of the same target before
 /// they stop counting as one streak.
@@ -118,17 +84,8 @@ const MAX_NOTICES: u32 = 3;
 /// defines "stuck" without the two numbers arguing with each other.
 const RECENCY_WINDOW: u32 = STUCK;
 
-/// How every notice opens.
-///
-/// **A constant, because the transcript is the only thing that can tell a
-/// reader who spoke.** A notice is folded into the message carrying the tool
-/// results — steering's slot — and `learning::extract_interventions` reads text
-/// riding beside tool results as *the user steering*, which is right for
-/// everything else that lands there. Without a stem the harness's own words
-/// would be mined as a correction from a person who never spoke, and rules
-/// learned from them would ride in every future prompt: the
-/// `"Blocked by a hook:"` mistake in a third costume. `agent::is_harness_voice`
-/// is the one place that recognition lives, and it matches on this.
+/// Legacy transcript marker. Old notices rode beside tool results and
+/// would be mined as owner steering without `agent::is_harness_voice`.
 pub const NOTICE_STEM: &str = "Nothing is being learned here:";
 
 /// Which rung of §9.1's ladder the run has reached.
@@ -141,20 +98,17 @@ pub enum Rung {
     Delegate,
     /// Rung 1 again, reached by the shape key: one tool failing the same way
     /// across `STUCK` turns that each brought a new target. `arguments` is
-    /// how many distinct targets the streak holds — the number the notice
-    /// states, which is not the turn count: a parallel batch brings several,
-    /// and a target retried is still one.
+    /// how many distinct targets the streak holds. A parallel batch can
+    /// bring several, and a target retried is still one.
     Guessing { arguments: usize },
     /// Rung 1 for a call the machine refused (policy, hook, interlock, an
     /// approver's `Blocked`) on `STUCK` different targets — never a person's
-    /// `Deny`, which the loop keeps out of the shape key. Its own words because the
-    /// response differs: a refusal is not a puzzle to reword. `arguments` as
-    /// for `Guessing`.
+    /// `Deny`, which the loop keeps out of the shape key.
     Rewording { arguments: usize },
 }
 
 impl Rung {
-    /// Which notice wins when one turn crosses several: the higher rung, and
+    /// Which crossing wins when one turn crosses several: the higher rung, and
     /// within rung 1 the exact repeat, which names the more specific thing.
     fn weight(self) -> u8 {
         match self {
@@ -247,17 +201,9 @@ struct Shape {
     refused: bool,
 }
 
-/// What a bored run can actually reach, read off the registry by the loop.
-///
-/// Named rather than assumed, on `compact`'s rule about not naming `todo`:
-/// pointing the model at a tool that is not registered spends a turn on a call
-/// that can only fail. A run with nothing here still gets the notice — *stop
-/// repeating this* is the part that does the work, and the rest is where to
-/// go instead.
+/// The delegate named in a historical notice, for transcript validation.
 #[derive(Debug, Clone, Default)]
 pub struct Escapes {
-    /// A tool that runs its work in a conversation of its own, found by
-    /// [`Tool::runs_a_fresh_conversation`](crate::tool::Tool::runs_a_fresh_conversation).
     pub delegate: Option<String>,
 }
 
@@ -267,17 +213,15 @@ pub struct Boredom {
     /// Per key: how many turns have produced this outcome, the tool that
     /// produced it, and the turn number of the most recent one — the third
     /// is what lets a gap past `RECENCY_WINDOW` reset the streak instead of
-    /// letting it accumulate for the life of the run. The name is kept and
-    /// the arguments are not — the notice needs something concrete to point
-    /// at, and a rendered argument list can be most of a turn and can hold
-    /// the user's data.
+    /// letting it accumulate for the life of the run. Keep only the
+    /// tool name for the trace, never the user's arguments.
     seen: HashMap<u64, (u32, String, u32)>,
     /// The shape key's streaks, by [`Failure::class`].
     shapes: HashMap<u64, Shape>,
     /// Turns observed so far. Monotonic within one `Boredom`, meaningless
     /// outside it — the same shape as `step::next_run`.
     turn: u32,
-    notices: u32,
+    rungs: Rungs,
 }
 
 impl Boredom {
@@ -288,10 +232,9 @@ impl Boredom {
         }
     }
 
-    /// How many times this run has been told it is going nowhere — the
-    /// counter that makes the thresholds above falsifiable.
-    pub fn notices(&self) -> u32 {
-        self.notices
+    /// A disabled detector has no measurement.
+    pub fn rungs(&self) -> Option<Rungs> {
+        self.enabled.then_some(self.rungs)
     }
 
     /// One outcome, as this counts them.
@@ -366,12 +309,12 @@ impl Boredom {
     /// Per turn rather than per call, on the loop guard's reasoning: a model
     /// that emits the same call twice in one parallel batch is being wasteful,
     /// not stuck, and the repetition this watches for is across turns. At most
-    /// one notice per turn, because two at once is one thing to say.
+    /// one crossing per turn, with ties resolved by `Rung::weight`.
     pub fn observe_turn<'a>(
         &mut self,
         turn: impl IntoIterator<Item = Outcome<'a>>,
     ) -> Option<(Rung, String)> {
-        if !self.enabled || self.notices >= MAX_NOTICES {
+        if !self.enabled {
             return None;
         }
         self.turn += 1;
@@ -446,33 +389,36 @@ impl Boredom {
                 cross(rung, &shape.tool);
             }
         }
-        if crossed.is_some() {
-            self.notices += 1;
+        if let Some((rung, _)) = &crossed {
+            let level = match rung {
+                Rung::Delegate => 3,
+                Rung::Change | Rung::Guessing { .. } | Rung::Rewording { .. } => 1,
+            };
+            self.rungs.count += 1;
+            self.rungs.highest = self.rungs.highest.max(Some(level));
         }
         crossed
     }
 }
 
 impl Rung {
-    /// What the model is told, folded into the message carrying the tool
-    /// results.
-    ///
-    /// **Wording is load-bearing**, on `EMPTY_TURN_NUDGE`'s evidence: a vague
-    /// nudge invites a model to start the task over from the top, which burns
-    /// the budget that was already the problem. So each line names the cause,
-    /// forbids the repeat rather than the task, and offers concrete
-    /// continuations — and never more than the run can actually reach.
+    /// Reconstruct a legacy notice for exact matching by
+    /// `memory_session::inline_notes`. Never send this text to a run.
+    /// The counts are the ones the notice was sent with, held apart, so
+    /// tuning `STUCK` or `STILL_STUCK` leaves recorded notices matching.
     pub fn notice(self, tool: &str, escapes: &Escapes) -> String {
+        const SENT_STUCK: u32 = 3;
+        const SENT_STILL_STUCK: u32 = 6;
         match self {
             Rung::Change => format!(
                 "{NOTICE_STEM} `{tool}` has now returned exactly the same thing \
-                 {STUCK} times. Do not start the task over — keep what you have \
+                 {SENT_STUCK} times. Do not start the task over — keep what you have \
                  worked out, and either take a different route to this one piece or \
                  revise the plan if the step itself is the wrong shape."
             ),
             Rung::Delegate => {
                 let mut s = format!(
-                    "{NOTICE_STEM} `{tool}` has returned the same thing {STILL_STUCK} \
+                    "{NOTICE_STEM} `{tool}` has returned the same thing {SENT_STILL_STUCK} \
                      times now, and changing the approach inside this conversation has \
                      not moved it."
                 );
@@ -793,7 +739,13 @@ mod tests {
             .observe_turn([same, failed("fs_list", "/z", &jail("/z"), false)])
             .unwrap();
         assert_eq!(crossed.0, Rung::Change);
-        assert_eq!(b.notices(), 1, "one notice per turn");
+        assert_eq!(
+            b.rungs().unwrap(),
+            Rungs {
+                count: 1,
+                highest: Some(1)
+            }
+        );
     }
 
     /// The count the notice states is distinct targets: a target retried
@@ -814,7 +766,7 @@ mod tests {
     }
 
     #[test]
-    fn the_new_notices_say_what_is_true() {
+    fn legacy_shape_notices_preserve_their_wording() {
         let guess = Rung::Guessing { arguments: 9 }.notice("image_view", &Escapes::default());
         assert!(
             guess.starts_with(NOTICE_STEM),
@@ -843,26 +795,35 @@ mod tests {
     }
 
     #[test]
-    fn a_run_stops_talking_about_itself_eventually() {
+    fn a_late_worse_stall_is_still_read() {
+        // The old limit of three bounded what the harness said. As a
+        // sensor bound it hid a rung 3 reached after three rung 1s.
         let mut b = Boredom::new(true);
         for key in 0..5 {
             for _ in 0..STUCK {
                 turn(&mut b, key);
             }
         }
-        assert_eq!(b.notices, MAX_NOTICES);
+        assert_eq!(b.rungs().unwrap().count, 5);
+        assert_eq!(b.rungs().unwrap().highest, Some(1));
+        for _ in STUCK..STILL_STUCK {
+            turn(&mut b, 4);
+        }
+        assert_eq!(b.rungs().unwrap().count, 6);
+        assert_eq!(b.rungs().unwrap().highest, Some(3));
     }
 
     #[test]
-    fn switched_off_it_says_nothing() {
+    fn switched_off_it_has_no_reading() {
         let mut b = Boredom::new(false);
         for _ in 0..20 {
             assert!(turn(&mut b, 1).is_none());
         }
+        assert_eq!(b.rungs(), None);
     }
 
     #[test]
-    fn a_notice_names_only_what_the_run_can_reach() {
+    fn legacy_exact_repeat_notices_preserve_their_wording() {
         let bare = Escapes::default();
         let change = Rung::Change.notice("build", &bare);
         assert!(change.contains("`build`") && change.contains("different route"));
@@ -885,5 +846,20 @@ mod tests {
         // than pointing at a tool that is not there.
         let alone = Rung::Delegate.notice("build", &bare);
         assert!(alone.contains("blocking") && !alone.contains("researcher"));
+    }
+    /// A `RunStats` row is append-only: a nested record missing a field
+    /// must load, or the row's other counters are lost with it.
+    #[test]
+    fn rungs_missing_a_field_still_load() {
+        let r: Rungs = serde_json::from_str(r#"{"highest":1}"#).unwrap();
+        assert_eq!(
+            r,
+            Rungs {
+                count: 0,
+                highest: Some(1)
+            }
+        );
+        let r: Rungs = serde_json::from_str("{}").unwrap();
+        assert_eq!(r, Rungs::default());
     }
 }

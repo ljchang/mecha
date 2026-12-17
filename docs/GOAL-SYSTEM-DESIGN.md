@@ -1,5 +1,8 @@
 # The goal system — design
 
+> **2026-12-15** — The detector in §9.1 now records crossings silently.
+> An on/off comparison on 2026-11-09 found no effect of the notice (17 of 24 tasks in both arms), and the owner ruled it out on 2026-12-14 and off on 2026-12-15.
+
 > **Implementation addendum, 2026-09-09:** the first behavioral slice of §7.4
 > is implemented (merged to `main` as PR #221, `fa77852c`, the same day; the
 > `feat/anticipatory-appraisal` branch is a stale duplicate): owner-bound evidence

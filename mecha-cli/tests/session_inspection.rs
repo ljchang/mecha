@@ -128,3 +128,59 @@ fn pretty_inspection_refuses_malformed_memory_marked_history() {
     );
     assert_eq!(std::fs::read(&f.session.path).unwrap(), before);
 }
+
+#[test]
+fn call_report_is_read_only_and_has_no_rate_without_evidence() {
+    // The report leaves out sessions marked as tests. The fixture's session
+    // is made in this process, so a mark exported in the shell running the
+    // suite would relabel it and empty the report.
+    mecha_core::session::ignore_kind_env_for_tests();
+    let f = Fixture::new("ordinary-chat-memory-v3");
+    let read = |extra: &[&str]| {
+        let args = [&["sessions", "calls"][..], extra].concat();
+        let output = f.run(&args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = String::from_utf8(output.stdout).unwrap();
+        for private in ["garden", "fixture-model", "private", &f.session.meta.id] {
+            assert!(!text.contains(private), "{text}");
+        }
+        text
+    };
+    let empty = read(&[]);
+    assert!(empty.contains("1 recorded before call records"));
+    assert!(empty.contains('—') && !empty.contains('%'), "{empty}");
+
+    let row = serde_json::json!({
+        "record":"call","session_id":f.session.meta.id,"run_id":"private",
+        "batch":0,"ordinal":0,"version":1,"tool_use_id":"","name":"private",
+        "harness":false,"effect":"read","disposition":"ran","is_error":true,
+        "not_dispatched":false,"input_sha256":"private","input_bytes":10,"completion_order":0
+    });
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&f.session.path)
+        .unwrap();
+    writeln!(file, "{row}").unwrap();
+    writeln!(
+        file,
+        r#"{{"record":"outcome","stop_cause":"no_output","boredom_notices":0}}"#
+    )
+    .unwrap();
+    let before = std::fs::read(&f.session.path).unwrap();
+    let text = read(&["-n", "1", "--kind", "chat"]);
+    assert!(text.contains("no_output") && text.contains("100.0%"));
+    let json: serde_json::Value = serde_json::from_str(&read(&["--json"])).unwrap();
+    assert_eq!(json["model"]["total"]["failed"], 1);
+    assert_eq!(json["runs"]["by_stop"]["no_output"]["failed"]["count"], 1);
+    assert_eq!(json["runs"]["no_outcome"]["runs"], 0);
+    assert_eq!(json["runs"]["all"]["failed"]["rate"], 1.0);
+    assert_eq!(
+        json["runs"]["no_outcome"]["failed"],
+        serde_json::json!({"count":0,"denominator":0,"rate":null})
+    );
+    assert_eq!(std::fs::read(&f.session.path).unwrap(), before);
+}

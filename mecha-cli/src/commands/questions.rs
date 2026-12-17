@@ -565,10 +565,30 @@ async fn answer_and_resume(
     if let Some(task) = q.task_id.as_deref() {
         run_markers.clear(task);
     }
-    if let Some((store, id, _guard)) = &workflow {
+    // The workflow finish bounds this turn in the transcript. Even a
+    // failed write must still let the workflow finish and the bell ring.
+    let recording = session
+        .record_run(&recorded, &convo)
+        .and_then(|()| session.append(&Record::Taint(convo.taint)));
+    if recording.is_ok() {
+        if let Ok(o) = &outcome {
+            if let Err(e) = session.record_outcome(o) {
+                eprintln!("warning: this run's outcome was not recorded: {e:#}");
+            }
+        }
+    }
+    if let Some((store, id, guard)) = &workflow {
+        super::tasks::notify_task_run(
+            id,
+            guard.run_id(),
+            &q.session_id,
+            unattended,
+            &outcome,
+            asker.parked().into_iter().next(),
+        );
         if let Err(e) = store.finish_task(
             id,
-            _guard.run_id(),
+            guard.run_id(),
             outcome.is_err(),
             crate::setup::staged_ids(&q.session_id)
                 .into_iter()
@@ -579,23 +599,7 @@ async fn answer_and_resume(
             eprintln!("warning: workflow outcome could not be recorded: {e:#}");
         }
     }
-    session.record_run(&recorded, &convo)?;
-    session.append(&Record::Taint(convo.taint))?;
-    // **How the run went, beside what it said.** A resumed delegation is a
-    // run like any other, and every other front-end writes this — without it
-    // a task's transcript records what was said and nothing about whether the
-    // saying worked, so `runlog` cannot see delegations at all and a card has
-    // no way to tell "it finished" from "it broke" (D16's rule that `failed`
-    // must never render as `idle`).
-    //
-    // After the transcript, never before, and by reference so the failure
-    // branch below still owns the error: an outcome describes a transcript
-    // that is already safe on disk.
-    if let Ok(o) = &outcome {
-        if let Err(e) = session.record_outcome(o) {
-            eprintln!("warning: this run's outcome was not recorded: {e:#}");
-        }
-    }
+    recording?;
     asker.stamp_taint(convo.taint);
 
     if let Err(e) = outcome {

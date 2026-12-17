@@ -966,10 +966,17 @@ pub fn of_session(
         }
     }
 
-    // An approach that stopped teaching the run anything (§9.1). Absent is not
-    // zero: a row from before the sensor says nothing, and reading it as a run
-    // that was never stuck is the dilution the field is `Option` to prevent.
-    if stats.boredom_notices.is_some_and(|n| n > 0) {
+    // One error per episode, including episodes spanning the change.
+    // Older runs recorded each crossing as a notice. Cite the actual
+    // evidence and never charge for both counters.
+    let stall = if stats.boredom_rungs.is_some_and(|r| r.count > 0) {
+        Some("boredom_rungs")
+    } else if stats.boredom_notices.is_some_and(|n| n > 0) {
+        Some("boredom_notices")
+    } else {
+        None
+    };
+    if let Some(counter) = stall {
         errors.push(GoalError {
             related: Vec::new(),
             goal: goal.clone(),
@@ -978,7 +985,7 @@ pub fn of_session(
             agency: Agency::Own,
             visible: false,
             controllable: None,
-            cite: Cite::Counter("boredom_notices".into()),
+            cite: Cite::Counter(counter.into()),
         });
     }
 
@@ -2662,7 +2669,25 @@ mod tests {
 
         let mut some = stats();
         some.boredom_notices = Some(2);
-        assert_eq!(built(&some, &[], &[]).errors.len(), 1);
+        let check = |stats: &crate::session::RunStats, counter: &str| {
+            let a = built(stats, &[], &[]);
+            assert_eq!(a.errors.len(), 1);
+            let e = &a.errors[0];
+            assert_eq!(e.channel, Channel::Counter);
+            assert_eq!(e.sign, -0.5);
+            assert_eq!(e.agency, Agency::Own);
+            assert_eq!(e.cite, Cite::Counter(counter.into()));
+        };
+        check(&some, "boredom_notices");
+        some.boredom_rungs = Some(crate::boredom::Rungs::default());
+        check(&some, "boredom_notices");
+        some.boredom_rungs = Some(crate::boredom::Rungs {
+            count: 2,
+            highest: Some(3),
+        });
+        check(&some, "boredom_rungs");
+        some.boredom_notices = Some(0);
+        check(&some, "boredom_rungs");
     }
 
     #[test]

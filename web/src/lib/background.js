@@ -4,22 +4,15 @@
 // A view, not a verb: it lists and links. Answering stays in Tasks → Review,
 // stopping a delegated run on its board card, dismissing on the workflow card.
 //
-// Three of the four kinds come from `GET /api/background` (scheduled
-// triggers, woken follow-ups, and the machine's `mecha-*` jobs); the fourth,
-// a delegated task's run, is read off the board the page already holds
-// (`/api/tasks`' `run` summary), so the view adds no second reader of the
-// graph store.
+// GET /api/background supplies one section per run source, plus timers.
 //
 // Unknown is said, never zero: a section the server could not read is a line
 // saying so, a state this build cannot name is `unknown` and never drawn as
 // done, and a run whose taint was not recorded says so rather than looking
 // clean.
 
+import { conclusionOf } from './notifications.js';
 import { chatHref } from './question-resume.js';
-
-/// How far back the view looks — the server's window, applied to the board's
-/// rows too.
-export const WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /// The assistant-run states, in words. A closed set: anything else is
 /// `unknown`.
@@ -45,6 +38,18 @@ export const KIND_WORDS = { trigger: 'scheduled', follow_up: 'follow-up', task: 
 export const runState = (s) => (Object.hasOwn(RUN_STATES, s) ? s : 'unknown');
 export const jobState = (s) => (Object.hasOwn(JOB_STATES, s) ? s : 'unknown');
 
+// A finished slot may have produced a partial or blocked answer. Keep the
+// live state for a parked question that has since been answered or closed.
+export function runBadge(row) {
+  const state = runState(row.state);
+  if (state !== 'done' && state !== 'failed') return RUN_STATES[state];
+  const end = conclusionOf(row.conclusion);
+  if (end === 'done' || (end === 'needs-you' && row.question)) return RUN_STATES[state];
+  if (end === 'unknown') return RUN_STATES.unknown;
+  const cls = end === 'needs-you' ? 'needs' : end === 'stopped' ? 'ready' : 'broke';
+  return { word: end.replaceAll('-', ' '), cls };
+}
+
 /// One section of the endpoint's body: `{rows}`, `{error}`, or
 /// `{unavailable}`. A missing or malformed section is an error, because "the
 /// server said nothing" is not "there is nothing".
@@ -66,9 +71,7 @@ export function taintBadge(row) {
   return row.taint.untrusted ? 'outside' : null;
 }
 
-// The board's own vocabulary, said once: `Tasks.svelte` imports these for
-// its cards rather than keeping a copy, so the card and this view cannot
-// come to disagree about what a task's run is (pinned in test/background.mjs).
+// Vocabulary used by the board cards in Tasks.svelte.
 
 /// Who `waiting_on` names when the assistant has a task.
 export const AGENT = 'mecha';
@@ -80,71 +83,6 @@ export const CLOSED_STATUSES = ['done', 'dropped'];
 /// say which.
 export const QUIET_STOPS = ['interrupted', 'parked', 'stopped', 'shutdown'];
 
-/// A delegated task's run, as a row — or null when the task never had one.
-///
-/// Read off the board item and the open questions the page already holds:
-/// `waiting_on` naming the agent is a run in flight, an open question on the
-/// task is waiting on you, a `stalled` task (the board names the agent and no
-/// run marker stands) is unknown, and the transcript's outcome record says
-/// how a finished one went. No outcome recorded is unknown, never done.
-export function delegatedRow(t, questions = []) {
-  if (!t?.session) return null;
-  const run = t.run ?? null;
-  const q = questions.find((x) => x.task === t.id);
-  let state;
-  let detail = null;
-  if (q) state = 'waiting';
-  else if (t.stalled) {
-    state = 'unknown';
-    detail = 'the board says mecha has it, and no run is alive';
-  } else if (t.status === 'waiting' && t.waiting_on === AGENT) state = 'running';
-  else if (!run || !run.recorded) {
-    state = 'unknown';
-    detail = run?.transcript === false ? 'its conversation is gone' : 'no outcome recorded';
-  } else if (QUIET_STOPS.includes(run.stop_cause)) {
-    state = 'done';
-    detail = `stopped: ${run.stop_cause}`;
-  } else if (run.cut_short || run.ended_on_failed_call) {
-    state = 'failed';
-    detail = run.ended_on_failed_call ? 'stopped on a failed call' : `cut short: ${run.stop_cause ?? 'no cause recorded'}`;
-  } else state = 'done';
-  return {
-    kind: 'task',
-    name: t.name ?? t.id,
-    state,
-    started_at: null,
-    finished_at: state === 'running' || state === 'waiting' ? null : (run?.ended_at ?? null),
-    session: t.session,
-    question: q?.id ?? null,
-    taint: run?.taint ?? null,
-    summary: null,
-    detail,
-    task: t.id,
-    closed: CLOSED_STATUSES.includes(t.status),
-  };
-}
-
-/// Which delegated rows belong in a seven-day view: anything running or
-/// waiting; a finished one that ended inside the window; and one with no
-/// end time — unknown, or a done or failed run from a record older than its
-/// `ended_at` — only while its task is still open (a closed task's old run
-/// is history the board card already keeps quiet). An undated run of an
-/// open task dropped here would leave the view saying "no assistant runs"
-/// about a task the board still shows; it is drawn "no time recorded" and
-/// sorts last (`sortKey`).
-function inWindow(row, now) {
-  if (row.state === 'running' || row.state === 'waiting') return true;
-  const at = Date.parse(row.finished_at ?? '');
-  if (Number.isFinite(at)) return at >= now - WINDOW_MS;
-  return !row.closed;
-}
-
-export function delegatedRows(items, questions = [], now = Date.now()) {
-  return (items ?? [])
-    .map((t) => delegatedRow(t, questions ?? []))
-    .filter((r) => r && inWindow(r, now));
-}
-
 /// Newest first by when the run ended (or started, while it has not). A run
 /// in flight or waiting with no time at all sorts to the top — it is about
 /// now — and any other row with no time sorts last rather than pretending to
@@ -155,15 +93,12 @@ export function sortKey(row) {
   return row.state === 'running' || row.state === 'waiting' ? Infinity : -Infinity;
 }
 
-/// Every assistant run the view shows: the endpoint's trigger and follow-up
-/// rows (where their sections answered) and the board's delegated ones.
-export function assistantRows(body, items, questions = [], now = Date.now()) {
-  const fromServer = ['triggers', 'follow_ups'].flatMap((k) => sectionOf(body, k).rows ?? []);
-  const rows = [
-    ...fromServer.map((r) => ({ ...r, state: runState(r.state) })),
-    ...delegatedRows(items, questions, now),
-  ];
-  return rows.sort((a, b) => sortKey(b) - sortKey(a));
+/// Sort only the sections that answered. The page names the others.
+export function assistantRows(body) {
+  return ['triggers', 'follow_ups', 'tasks']
+    .flatMap((k) => sectionOf(body, k).rows ?? [])
+    .map((r) => ({ ...r, state: runState(r.state) }))
+    .sort((a, b) => sortKey(b) - sortKey(a));
 }
 
 /// A time as a short relative phrase: `5m ago`, `in 2h`, `3d ago`, or

@@ -234,6 +234,12 @@ impl QuestionStore {
         root.is_dir().then_some(QuestionStore { root })
     }
 
+    /// A reader that creates nothing and lets the listing distinguish
+    /// an absent directory from one it could not open.
+    pub fn at(root: PathBuf) -> Self {
+        Self { root }
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

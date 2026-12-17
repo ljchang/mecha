@@ -99,6 +99,47 @@ impl Finding {
     }
 }
 
+/// A busy unread bell can remain over the cut size. Say how large it
+/// actually is and whether its count can be trusted, without opening a writer.
+fn check_notifications(home: &Path) -> Vec<Finding> {
+    use crate::notification::{NotificationStore, CUT_BYTES};
+    let store = NotificationStore::at(NotificationStore::root_under(home));
+    let path = store.log_path();
+    let failed = |why: String| {
+        Finding::unreadable(
+            "notifications",
+            "the notification log",
+            format!("{}: {why}", path.display()),
+        )
+    };
+    let size = match path.metadata() {
+        Ok(meta) => meta.len(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return vec![],
+        Err(e) => return vec![failed(e.to_string())],
+    };
+    let listing = match store.list(0) {
+        Ok(l) => l,
+        Err(e) => return vec![failed(format!("{e:#}"))],
+    };
+    let mut out = vec![];
+    if listing.unreadable > 0 {
+        out.push(failed(format!(
+            "{} unreadable lines in {size} bytes. The unread count is a lower bound.",
+            listing.unreadable
+        )));
+    }
+    if size >= CUT_BYTES {
+        out.push(Finding {
+            component: "notifications".into(),
+            severity: Severity::Attention,
+            summary: format!("notification log holds {size} bytes"),
+            detail: format!("History is trimmed at {CUT_BYTES} bytes. Unread alerts are kept ({} visible in the log).", listing.unread),
+            remedy: None,
+        });
+    }
+    out
+}
+
 /// The corrections file (`attempts`): one that cannot be read hands nothing
 /// to any run and says so nowhere else, and a line that cannot be read is a
 /// verdict or an attempt silently missing. A file that is not there is the
@@ -794,6 +835,7 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
     findings.extend(check_mail_rules(home, mail, now));
     findings.extend(check_outbox(&home.join("outbox"), now, charter));
     findings.extend(check_questions(&home.join("questions"), now, charter));
+    findings.extend(check_notifications(home));
     findings.extend(check_followups(&home.join("followups"), now));
     findings.extend(check_job_proposals(&home.join("job-proposals")));
     findings.extend(check_statements(home));
@@ -3643,6 +3685,31 @@ fn render_age(now: DateTime<Utc>, stamp: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notification_log_distress_reaches_doctor_without_creating_a_store() {
+        use crate::notification::{NotificationStore, CUT_BYTES};
+        let home = crate::testdir::TestDir::new("doctor-bell");
+        let root = NotificationStore::root_under(&home);
+        let log = NotificationStore::at(&root).log_path();
+        let findings = || {
+            examine_with(&home, &MailStores::under(&home), Utc::now())
+                .into_iter()
+                .filter(|f| f.component == "notifications")
+                .collect::<Vec<_>>()
+        };
+        assert!(findings().is_empty());
+        assert!(!root.exists());
+        std::fs::create_dir_all(&log).unwrap();
+        assert_eq!(findings().len(), 1);
+        std::fs::remove_dir(&log).unwrap();
+        std::fs::write(&log, vec![b'{'; CUT_BYTES as usize]).unwrap();
+        let got = findings();
+        assert!(got.iter().any(|f| f.detail.contains("1 unreadable")));
+        assert!(got
+            .iter()
+            .any(|f| f.summary.contains(&CUT_BYTES.to_string())));
+    }
 
     /// No store is no finding, and neither is a proposal left waiting; a
     /// record that cannot be read is one, because it stops every new proposal.

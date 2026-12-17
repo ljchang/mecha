@@ -455,7 +455,7 @@ impl Tool for ReplayTool {
     }
 
     /// Delegated with the rest of the family: `LiveGate` refuses a tool that
-    /// starts a child run, and boredom looks for one. The wrapper answering
+    /// starts a child run. The wrapper answering
     /// `false` for a subagent would be the silently wrong default.
     fn runs_a_fresh_conversation(&self) -> bool {
         self.inner.runs_a_fresh_conversation()

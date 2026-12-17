@@ -2794,8 +2794,12 @@ async fn retained_agent_harness_notice(web: bool, empty_retry: bool) {
             "empty reply is not persisted"
         );
     } else {
-        assert_eq!(outcome.boredom_notices, 1);
-        assert!(convo.messages.iter().any(|m| m.content.iter().any(|b| matches!(b, Block::Text { text } if text.starts_with("Nothing is being learned here: `fs_read`")))));
+        assert_eq!(outcome.boredom_notices, 0);
+        assert_eq!(outcome.boredom_rungs.unwrap().count, 1);
+        // The owner's literal quotation is the only copy.
+        assert!(convo.messages[before.len()..]
+            .iter()
+            .all(|m| !m.text().contains(mecha_core::boredom::NOTICE_STEM)));
     }
     let bindings: Vec<_> = recorded_context(&s)
         .decisions()
@@ -2877,7 +2881,7 @@ async fn native_empty_retry_notice_retains_exact_owner_and_decision_histories() 
 }
 
 #[tokio::test]
-async fn native_boredom_notice_retains_exact_owner_and_decision_histories() {
+async fn native_silent_boredom_retains_exact_owner_and_decision_histories() {
     for web in [false, true] {
         retained_agent_harness_notice(web, false).await;
     }

@@ -9828,10 +9828,22 @@ which clears), woken follow-ups' states from their workflow events, and the
 `{rows}`, `{error}` or (jobs) `{unavailable}`, so one unreadable store never
 blanks another and none renders its failure as empty; `RunStatus::Unknown`
 and an unnamed state are `unknown`, never done, and a waiting row whose
-question the store shows closed is done. Delegated runs come from the board's
-own `run` summary (now carrying `taint` and `ended_at`), so the view adds no
-graph read. It answers, stops and dismisses nothing — those stay with
-Waiting, the board card and the workflow card.
+question the store shows closed is done.
+
+The server shares `board::read_board` with `/api/tasks` and checks
+the same feature gate. While this view is open the browser skips the
+board fetch and its watcher. One bounded child lists tasks, including
+closed ones, and at most 200 named transcripts and workflows are joined
+directly. A prefix search per missing transcript would scan the session
+directory once per missing row. Live and waiting tasks stay visible.
+An undated run stays only on an open task. A dead marker is unknown.
+A workflow can record failure even where the transcript has no outcome.
+`Session::outcome_and_taint` takes the first outcome between the workflow
+claim and finish. Writers record the outcome before finishing the
+workflow. Looking at the last outcome would give a follow-up the
+conclusion of the owner's next turn.
+Answers stay in Review, stops on the board card and dismissals on the
+workflow card.
 
 **What the owner did about a woken answer is a sensor nothing reads**
 (`followup::measure`, `mecha followups measure`, design §Step 4): replied,
@@ -9998,7 +10010,13 @@ the app's shell.
   summary never rides in one: it is read at a glance, out of the context
   that marks prose as a model's, and a run that read outside content would
   otherwise choose the words.
-- **Only a scheduled run whose conclusion interrupts is posted.**
+- **Only an unattended run whose conclusion interrupts is posted.**
+  Task starts and question resumes use their explicit `--unattended`
+  flag. The workflow run id changes on each resume. A follow-up wakes
+  once, so its workflow id identifies the run. Use the task key and a
+  short follow-up key on the bell. A captured task name can repeat a
+  mail subject and both the follow-up title and expectation quote model
+  text. `conclusion::of_turn` serves both the feed and these writers.
   `Conclusion::interrupts` includes needs you, blocked, failed, incomplete
   and delivery failed. A run that would otherwise be done concludes
   `DeliveryFailed` when `RunRecord::notify_error` is set. The slot stays
@@ -10010,11 +10028,16 @@ the app's shell.
   as `forget` before opening the log so a rewrite cannot lose an append.
   Forgetting strips the links and keeps the post. Dropping it would shift
   a `ReadThrough` count onto a later, unseen notification.
+  At `CUT_BYTES` the writer folds the log under that lock and replaces
+  it by rename. It keeps every unread post and the last `HISTORY` posts.
+  `Retired` carries the absolute position after each gap, so even a clear
+  from a page opened before the cut stops at the right post. Unread
+  alerts can exceed the target. Doctor reports the size and torn lines.
 - **The stream watches the file.** The writers are other processes (the
   trigger daemon, a detached run), so there is no channel to subscribe to;
   `GET /api/notifications/events` re-sends the folded listing when the
-  log's length changes. An unreadable log is an `error` on the page and
-  never an empty bell, and unreadable lines make the unread count a lower
+  file changes, including a same-length replacement. An unreadable
+  log is an `error` on the page. Unreadable lines make the unread count a lower
   bound that the badge marks.
 
 It stays inside the web app by the owner's ruling (2026-12-14): no service
@@ -10816,6 +10839,33 @@ often a run finished over a failure — deliberately separate from `sessions
 stats`, which answers what runs *cost*: different question, different units,
 different audience.
 
+`mecha sessions calls` measures how often a call missed the default
+expectation of success and which signals preceded each run ending. It is
+observational. No model, prompt, ranking or scheduling decision reads it.
+
+- **Start with calls, never zip runs to outcomes.** `CallReport::scan`
+  applies the same `Scan` admission to the marked session listing. Within
+  each session it groups on `Call::run_id` and orders by batch and ordinal.
+  `RunStats` has no run ID. The writer appends the calls together before
+  the closing metadata and optional outcome. A later run can have an
+  outcome even if the previous one failed mid-flight. Only associate the
+  outcome following that block, leaving unmatched runs visible.
+- **Use the disposition before the error flag.** A denial and an unsettled
+  call can both carry an error flag. Only `Ran` can meet or fail. A
+  positive `boredom_notices` counts a run with a notice, including a repeated
+  error shape. Missing counters stay outside that denominator.
+- **Count retained `StepFeedback` once.** A rewrite replaces the message
+  list. `PlanResultAudit` indexes the same feedback, and post-run artifact
+  criteria share its type. Neither is another plan step. Only measured
+  spans can miss a forecast, and a refused or skipped check has no verdict.
+- **It asks no server, and a pending call never resolves in it.**
+  `Command::runs_a_model` is false for `calls` as it is for `census`, so
+  the reader starts without observing the router. `CallReport::session`
+  passes over `Record::LateResult` and `Record::LateFailure`: a call that
+  was pending when its run closed stays in the no-outcome group, and a
+  run whose only failure arrived late shows none. `sessions health` does
+  count those, through `Session::outcomes_attributed`.
+
 The design decisions, each of which is a bug if undone:
 
 - **It reads the transcripts; there is no ledger file.** The transcript
@@ -10976,6 +11026,12 @@ set to keep its tools' raw names is invisible to the arrangement
 counts, which makes them a lower bound on what the live extractor
 (`Tool::provided_by_a_server`) would see. A surface naming no tool that
 way is counted as not asked, never as "neither".
+
+`concept_eval` scores forecasts and decides the held-out verdict and the
+shadow gate from numbers alone. It has no caller yet. Keep these rules
+together so selection, testing and later admission measure the same
+paired loss. [CONCEPT-EVAL-DESIGN.md](CONCEPT-EVAL-DESIGN.md) fixes the
+unit, thresholds and order in which outcomes may be read.
 
 ### The gate
 
@@ -12585,8 +12641,8 @@ sensored line against the owner's setpoint, and it has more readers than the
 brief: `Decision::assess`, whose advice reaches the model only with
 `goal_guidance` and which reads per-commitment guilt for an age kind's line and
 the per-item form of the others, for every line not withdrawn as saturated, the
-doctor's saturation finding, and the owner's charter surfaces. Boredom's notices do reach the model,
-in-run, as a templated line; they are the one sensor here with a consumer.
+doctor's saturation finding, and the owner's charter surfaces. Boredom's notice
+is no longer sent: its detection is recorded (`RunStats::boredom_rungs`) and read by the corpus.
 
 **Turn-budget advice is an opt-in resource fact, not an absence verdict.**
 `RunContext::with_budget_notice` enables one harness notice before the request
@@ -12601,11 +12657,22 @@ whose boredom notice arrived after its eighth and final call: the model had
 never received the warning. The trial explicitly opts in; ordinary runs remain
 unchanged pending behavioral qualification.
 
-**Boredom fires once per rung, never per turn** (`==`, not `>=`). A model is
-measurably likelier to fail a step when its context holds its own earlier
-errors, so nagging about being stuck is a way of making it stick. It keys on the
-call *and* its result — identical arguments with a changing result is polling,
-which must never grade as stuck.
+**Detect stalls silently and keep the readings out of the prompt.**
+After the 2026-11-09 experiment passed 17 of 24 tasks in each arm, the
+owner ruled out notices on 2026-12-14 and kept detection on 2026-12-15.
+
+`Boredom::observe_turn` counts a threshold once per streak (`==`), at most
+one crossing per turn, with no limit per run: the count is bounded only by
+the turn ceiling, and a stall late in a long run is still read. Streaks
+are tracked for the whole run. It keys on the call *and* its
+result so polling a changing value never counts as stuck.
+`RunStats::boredom_rungs` records the count and highest rung. Disabled and
+older runs have no reading and stay out of `Corpus::boredom_rate`.
+`boredom_notices` still counts deliveries, now zero. For a mixed episode
+`appraisal::of_session` cites a positive rung count first, then a positive
+legacy notice count, for at most one stall error. Keep the old stem in
+`agent::is_harness_voice` to protect owner attribution and the exact text
+in `Rung::notice` for `memory_session::inline_notes`.
 
 **Boredom serves exploration and must never hinder work** (the owner's rule,
 2026-11-08). So only a declared read (`Effect::Read`, `ReadThatRecords`) is
@@ -12633,13 +12700,11 @@ most model-side failures. It counts turns that bring the shape back on a
 target the streak had not seen, so an unchanged call (a poll, or the first
 key's stuck repeat) never adds to it. Unlike the loop guard it counts calls the
 *machine* refused (`ToolCallTrace::blocked`: policy, hook, interlock, phase
-gate), and says so in its own words (`Rung::Rewording`, no delegate offered: a
-child inherits the policy). **A person's `Decision::Deny` never enters the
+gate) as `Rung::Rewording`. **A person's `Decision::Deny` never enters the
 shape key** — the interactive approvers word every decline alike, so three
 declined calls would share a shape, and naming the owner's corrections as
-rewording would score their steering against the run through
-`boredom_notices` (review of #762). The refusal result is never edited, so
-`"Blocked by policy:"` stays `Blocked` for the miner and the guard.
+rewording would score their steering against the run (review of #762).
+The refusal result is never edited, so `"Blocked by policy:"` stays `Blocked` for the miner and the guard.
 
 **Stage a follow-up only for `done` work that was cut short.**
 A stop or failed check (`Appraisal::cut_short`) can warrant a revisit, while
@@ -15198,14 +15263,8 @@ The things that decide the design:
   prompts it will ever send. Gradeable via `expect.stop_cause: "loop"`; no shipped case asserts
   it, because a case cannot reliably make a model loop, and a case that
   asserts an outcome it may never exercise is worse than no case.
-  **It is the last rung of a ladder now, not the only one** — `boredom.rs`
-  (`[agent] boredom`, `GOAL-SYSTEM-DESIGN.md` §9.1) names an approach that has
-  stopped teaching a run anything, three identical outcomes in, while there is
-  still something to do about it; the guard remains the backstop that ends the
-  run. Boredom only speaks, so it costs nothing and is ungated; and it is
-  bounded hard — once per rung, once per turn, three times per run — because a
-  model is measurably likelier to fail a step when its context holds its own
-  earlier errors, which makes nagging a stuck run a way of keeping it stuck.
+  The guard operates independently of `[agent] boredom`, which only
+  records repeated outcomes (see the goal system above).
 - **One loop the guard watches without a compaction: the same call refused
   the same way in seven consecutive turns** (`LoopGuard::REFUSED_REPEATS`,
   one past boredom's last rung), under the same switch and the same
@@ -15216,15 +15275,12 @@ The things that decide the design:
   `image_generate` forty times a run, twice, holding the GPU while another
   chat drew. At three it would also have stopped two mail runs that
   recovered on the next turn, after boredom's first notice named the
-  repeat. So both of boredom's notices reach the model before the stop, and
-  persona chats now carry boredom from the base config rather than
-  switching it off. **The persona door ends it at three**
+  repeat. **The persona door ends it at three**
   (`Agent::with_refused_repeats`, held to `LoopGuard::FEWEST_REPEATS`): the
   notices did not turn its runs around. On 2026-11-10 one refused picture
   call was resent 31 times across three runs, each stopped at the seventh
   with both notices read, 25 of the calls byte-identical to the one before.
-  At three the stop arrives with boredom's first notice and before its
-  second; one retry is still allowed, since a second identical failure is
+  One retry is still allowed, since a second identical failure is
   what a server mid-restart looks like. The count keys on the error's text,
   which an outage repeats as exactly as a deterministic refusal does, so
   **a persona's `Loop` can mean the image server was down for three tries,

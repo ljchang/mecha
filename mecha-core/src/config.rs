@@ -687,16 +687,9 @@ pub struct AgentConfig {
     /// (`agent::LoopGuard::REFUSED_REPEATS`, and the measurement it rests
     /// on).
     pub loop_guard: bool,
-    /// Tell a run when an approach has stopped teaching it anything
-    /// (`docs/GOAL-SYSTEM-DESIGN.md` §9.1).
-    ///
-    /// On by default, beside `loop_guard`, and the pair is the point: the
-    /// guard *ends* a run that is re-living what a compaction dropped, and
-    /// this speaks to one that is going nowhere while there is still something
-    /// to do about it. It spends nothing — the run was going to happen — so
-    /// there is no cost to weigh against the no-config user getting it. Off is
-    /// for pinning a scorecard, where any harness-authored text is part of
-    /// what a case measures.
+    /// Detect repeated outcomes and failures and record the thresholds
+    /// reached. On by default. Detection adds no messages and leaves
+    /// `loop_guard` independent.
     pub boredom: bool,
     /// Check each summary against the transcript it replaces before
     /// installing it, and regenerate once with the omissions named.

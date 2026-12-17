@@ -229,6 +229,21 @@ pub fn of_stats(stats: &RunStats, errored: bool, asked: bool) -> Conclusion {
     .conclusion()
 }
 
+/// A failed run may leave no outcome. The workflow still records its
+/// failure and a parked question takes precedence over it. Without any
+/// of those facts, there is no evidence of completion.
+pub fn of_turn(stats: Option<&RunStats>, errored: bool, asked: bool) -> Conclusion {
+    match stats {
+        Some(stats) => of_stats(stats, errored, asked),
+        None => Facts {
+            errored,
+            asked,
+            ..Facts::default()
+        }
+        .conclusion(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

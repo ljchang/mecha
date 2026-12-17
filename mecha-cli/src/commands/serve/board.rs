@@ -17,6 +17,12 @@ use super::review::{self_json, verb};
 
 type St = State<super::WebState>;
 
+/// Shared with the run feed. One capped graph listing through the CLI,
+/// including closed tasks whose runs might still be in the feed's window.
+pub(super) async fn read_board(state: &super::WebState) -> anyhow::Result<serde_json::Value> {
+    self_json(state, &["tasks", "list", "--closed", "--json"]).await
+}
+
 /// GET /api/tasks — the board, straight off `kg_task_list`'s own JSON, with
 /// how each delegated run *went* attached (D16).
 ///
@@ -43,7 +49,7 @@ pub async fn tasks(State(state): St) -> Response {
     // finished nothing" rather than as a filter that cannot match. No other
     // view widens: the three above it select `next|inbox`, `scheduled` and
     // `waiting`, none of which a closed task can be.
-    let mut board = match self_json(&state, &["tasks", "list", "--closed", "--json"]).await {
+    let mut board = match read_board(&state).await {
         Ok(v) => v,
         Err(e) => return (StatusCode::BAD_GATEWAY, format!("{e:#}\n")).into_response(),
     };

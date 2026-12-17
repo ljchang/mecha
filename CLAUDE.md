@@ -212,8 +212,8 @@ statement.rs a card statement's rows against the vendors the owner approved: the
 step.rs      what a finished plan step actually did, from the run's own trace
 planning.rs  verified step feedback, bounded advice, and goal-specific context
 mismatch.rs  isolated artifact-task grading and owner-bound criterion evidence
-boredom.rs   an approach that has stopped teaching the run anything, named
-             while there is still something to do about it
+boredom.rs   repeated outcomes and failures, counted silently for session
+             health and appraisal
 attempts.rs  what the assistant tried in real use and what the owner made of
              it: a verdict read off their own acts, joined by id, and named
              when a later run retraces it — clean words and tool names only
@@ -269,6 +269,8 @@ session.rs   append-only JSONL transcripts; a rewrite record when compaction edi
 runlog.rs    the run-quality corpus: every recorded outcome, read back across sessions
 census/      counts of completed sessions, independent origins, call patterns and
              retry outcomes, with no content or identifiers in the report
+concept_eval.rs the arithmetic for scoring a concept on held-out points and
+             deciding whether its later shadow matches justify admission
 homeostat.rs the conditions a run happened under, recorded beside what it did
 system.rs    the machine's state, read in one place: a per-minute series of numbers
              and closed categories, plus a model's name (R6) and never a unit's;

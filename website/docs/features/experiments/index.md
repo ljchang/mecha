@@ -67,7 +67,10 @@ design](#sizing-a-design) says how many trials a verdict needs.
 
 ## The manifest
 
-The design is a TOML file, written once:
+The design is a TOML file, written once. This example preserves the
+original prediction about boredom notices. Older manifests still load.
+Running this design today switches only detection on and off, so neither
+arm receives a notice.
 
 ```toml
 name = "boredom"
@@ -182,7 +185,7 @@ value.
 | `step_escalation` | An ambiguous finished plan step is not escalated to a quarantined check. Ships off. |
 | `step_checks` | Declared plan-step checks are not run. |
 | `goal_guidance` | No guidance from the goal, charter and planning discrepancies is added. Ships off. |
-| `boredom` | The notice that an approach has stopped teaching the run anything is never raised. |
+| `boredom` | Detection of repeated outcomes and failures is off. |
 | `compact_validate` | A compaction summary is not checked for omissions against what it replaced. |
 | `predictive_compaction` | Compaction triggers on the reported size only, never on the forecast. |
 | `carried_state` | Tool state (the plan) does not carry across a compaction. |

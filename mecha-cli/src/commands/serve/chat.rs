@@ -1161,6 +1161,7 @@ impl ChatState {
         let text = mecha_core::followup::render_wake(what, proposed_at, tz);
         let store =
             mecha_core::workflow::WorkflowStore::default_store().map_err(|_| WakeSkip::Later)?;
+        let claimed_at;
         let started = {
             let mut sessions = self.sessions.lock().await;
             let key = match sessions
@@ -1229,6 +1230,7 @@ impl ChatState {
             // lock, so a second `serve` on this home that saw the same due
             // workflow loses here instead of writing the same transcript
             // (review of #897).
+            claimed_at = chrono::Utc::now();
             store
                 .update(&w.id, |w| {
                     // The whole rule, re-read under the lock: a workflow the
@@ -1241,7 +1243,7 @@ impl ChatState {
                     // The mark alone: the event waits until the turn has
                     // started, so a claim given back leaves nothing behind
                     // (review of #897).
-                    w.woken_at = Some(chrono::Utc::now());
+                    w.woken_at = Some(claimed_at);
                     Ok(())
                 })
                 .map_err(|_| WakeSkip::Later)?;
@@ -1307,6 +1309,25 @@ impl ChatState {
                 park.stamp_taint(t.convo.taint);
             }
         }
+        let finished = chrono::Utc::now();
+        let failed = !matches!(ended, Ok(Ok(_)));
+        let stats = if failed || asked.is_some() {
+            None
+        } else {
+            Session::outcome_and_taint(&path, Some((claimed_at, finished)))
+                .unwrap_or_else(|e| {
+                    tracing::warn!("could not read the follow-up outcome: {e:#}");
+                    (None, None)
+                })
+                .0
+        };
+        let conclusion = mecha_core::conclusion::of_turn(stats.as_ref(), failed, asked.is_some());
+        let note = mecha_core::notification::Notification::of_follow_up(
+            &w.id,
+            &session_id,
+            conclusion,
+            asked.clone(),
+        );
         let (kind, detail) = match (ended, asked) {
             (_, Some(question)) => (mecha_core::workflow::FOLLOW_UP_ASKED, question),
             (Ok(Ok(_)), None) => (FOLLOW_UP_ANSWERED, session_id),
@@ -1314,10 +1335,13 @@ impl ChatState {
             (Err(_), None) => (FOLLOW_UP_FAILED, "the run ended without an answer".into()),
         };
         if let Err(e) = store.update(&w.id, |w| {
-            w.record(kind, detail.clone(), chrono::Utc::now());
+            w.record(kind, detail.clone(), finished);
             Ok(())
         }) {
             tracing::warn!(workflow = %w.id, "could not record the follow-up's outcome: {e:#}");
+        }
+        if let Some(note) = note {
+            note.post_best_effort();
         }
         Ok(())
     }
@@ -5633,26 +5657,6 @@ fn begin_turn(
         }
         let outcome = agent.run_in(&cx, &mut conversation, Some(tx)).await;
         let _ = forwarder.await;
-        if let Some((store, id, _guard)) = &workflow {
-            if let Err(e) = store.finish_task(
-                id,
-                _guard.run_id(),
-                outcome.is_err(),
-                Vec::new(),
-                Vec::new(),
-                chrono::Utc::now(),
-            ) {
-                tracing::error!("workflow outcome could not be recorded: {e:#}");
-            }
-            // The store discovers drafts/questions by session, including partial effects.
-            let out = OutboxStore::open(&outbox_root).ok();
-            let questions = mecha_core::questions::QuestionStore::open_existing_default();
-            if let Err(e) = store.refresh(id, out.as_ref(), questions.as_ref(), chrono::Utc::now())
-            {
-                tracing::error!("workflow references could not be refreshed: {e:#}");
-            }
-        }
-
         // The transcript, when there is one. An incognito run records
         // nothing — its conversation is rolled back all the same on failure,
         // below, because the next request reads it from memory.
@@ -5691,6 +5695,28 @@ fn begin_turn(
                 }
             }
         }
+        // End the workflow after the outcome. Its timestamps bound
+        // this turn in a chat that may continue after the task run.
+        if let Some((store, id, _guard)) = &workflow {
+            if let Err(e) = store.finish_task(
+                id,
+                _guard.run_id(),
+                outcome.is_err(),
+                Vec::new(),
+                Vec::new(),
+                chrono::Utc::now(),
+            ) {
+                tracing::error!("workflow outcome could not be recorded: {e:#}");
+            }
+            // The store discovers drafts/questions by session, including partial effects.
+            let out = OutboxStore::open(&outbox_root).ok();
+            let questions = mecha_core::questions::QuestionStore::open_existing_default();
+            if let Err(e) = store.refresh(id, out.as_ref(), questions.as_ref(), chrono::Utc::now())
+            {
+                tracing::error!("workflow references could not be refreshed: {e:#}");
+            }
+        }
+
         // Taint is kept either way — a failed turn that read a hostile page
         // still read it, and taint only ever grows.
         if let Some(session) = &kept {
@@ -12407,6 +12433,22 @@ mod wake_tests {
             w.events
         );
         assert_eq!(last.detail, q.id);
+        let bell = mecha_core::notification::NotificationStore::open_default()
+            .unwrap()
+            .list(10)
+            .unwrap();
+        assert_eq!(bell.unread, 1);
+        let note = &bell.items[0].notification;
+        assert_eq!(note.source, mecha_core::notification::Source::FollowUp);
+        assert_eq!(note.question.as_deref(), Some(q.id.as_str()));
+        assert_eq!(note.session.as_deref(), Some(session.as_str()));
+        assert_eq!(
+            note.conclusion,
+            mecha_core::conclusion::Conclusion::NeedsYou
+        );
+        assert!(!serde_json::to_string(note)
+            .unwrap()
+            .contains(followup::wake_words(&w)));
         assert!(
             !w.events.iter().any(|e| e.kind == FOLLOW_UP_ANSWERED),
             "a turn that asked was recorded as answered"
