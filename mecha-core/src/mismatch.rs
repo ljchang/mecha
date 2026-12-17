@@ -216,7 +216,7 @@ fn regular_bytes(path: &Path) -> Result<Vec<u8>> {
 
 // Duplicate object keys make an artifact ambiguous even if a JSON parser's
 // last-wins policy happens to recover the expected value. Apply at every depth.
-struct UniqueValue(Value);
+pub(crate) struct UniqueValue(pub(crate) Value);
 impl<'de> Deserialize<'de> for UniqueValue {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         struct Visitor;

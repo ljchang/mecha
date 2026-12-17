@@ -66,6 +66,7 @@ pub mod candidate;
 pub mod capture;
 pub mod carried;
 pub mod catalog;
+pub mod census;
 pub mod charter;
 pub mod clock;
 pub mod closure;
