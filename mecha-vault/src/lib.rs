@@ -25,6 +25,8 @@
 //! This crate must not depend on the agent, and the agent must not depend
 //! on it (`tests/no_edge.rs`).
 
+#[cfg(target_os = "macos")]
+pub mod accounts;
 pub mod attach;
 pub mod client;
 pub mod definition;

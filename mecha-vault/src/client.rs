@@ -107,14 +107,28 @@ fn answered_by(socket: &Path, stream: &UnixStream, want: libc::uid_t) -> Result<
             io::Error::last_os_error()
         )));
     }
+    // launchd calls `listen` on the socket it makes, and a unix socket's
+    // peer credentials are the listener's, so the vault started by launchd
+    // reads as root; only root could stand there that way. The vault's own
+    // uid is the other honest answer (a vault that bound its own socket),
+    // taken only while no other account holds it: an account sharing the
+    // uid is the same principal to the kernel (§12.2's uid row).
+    if uid == 0 {
+        return Ok(());
+    }
     if uid != want {
         return Err(refused(format!(
-            "what answers at {} is uid {uid}, not the vault's (`{MAC_VAULT_USER}`, \
-             uid {want}); nothing was sent",
+            "what answers at {} is uid {uid}, not root's or the vault's \
+             (`{MAC_VAULT_USER}`, uid {want}); nothing was sent",
             socket.display()
         )));
     }
-    Ok(())
+    crate::accounts::uid_is_one_account(uid).map_err(|why| {
+        refused(format!(
+            "what answers at {} is uid {uid}, and {why}; nothing was sent",
+            socket.display()
+        ))
+    })
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -134,6 +148,7 @@ mod peer_tests {
         let (_accepted, _) = listener.accept().unwrap();
         // SAFETY: getuid cannot fail.
         let me = unsafe { libc::getuid() };
+        // This user is one account's, so as the expected uid it passes.
         assert_eq!(answered_by(&path, &stream, me), Ok(()));
         let why = answered_by(&path, &stream, me + 1).unwrap_err();
         assert!(why.message.contains("nothing was sent"), "{why}");

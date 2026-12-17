@@ -205,7 +205,7 @@ fn a_service_that_cannot_keep_its_promises_does_not_start() {
     let out = serve_with(&socket, &store, &short, "4242");
     assert!(!out.status.success());
     assert!(
-        said(&out).contains("vault.key")
+        said(&out).contains("short/vault.key")
             && !said(&out).contains("canary")
             && !said(&out).contains("Time Machine")
             && !said(&out).contains("read by others"),
