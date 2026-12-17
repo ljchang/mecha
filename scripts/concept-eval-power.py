@@ -1,36 +1,41 @@
 #!/usr/bin/env python3
-"""Power of the Tested rule in docs/CONCEPT-EVAL-DESIGN.md (§4), by simulation.
+"""Power of the Tested rule in docs/CONCEPT-EVAL-DESIGN.md (§4), computed exactly.
 
-Reads nothing: no session, no store. It is arithmetic about the contract.
+Reads nothing: no session, no store. It is arithmetic about the contract,
+with no sampling and so no seed.
 
-    uv run --with numpy python scripts/concept-eval-power.py [BASE_RATE]
+    python3 scripts/concept-eval-power.py [BASE_RATE]
 
-One simulated test side has N independent points. A concept matches each
-point with probability COVER; where it matches it forecasts Q and the
-outcome is 1 with probability Q (the forecast frozen on train is exactly
-right, which is kind to the concept); elsewhere it abstains and the paired
-difference is zero. Q is the base rate moved towards whichever end has
-room: up at a base rate of one half or under, down above it, where the
-concept worth having is the one that says the failure persists. A row that
-cannot exist is left out and named, never clamped or printed: a move the
-base rate has no room for, or a share of points matched that the base rate
-cannot carry (the base rate is over all points, so matching half of them at
-0.35 under a base rate of 0.75 would need the rest to succeed at 1.15).
-Each row has its own seed, so adding a row changes no other row. A side counts as found when it meets every part of the
-Tested rule: at least 8 matches, a gain of at least 0.04, and a one-sided
-sign-flip p-value at or under the level. Two levels are printed: 0.05 (one
-concept tested) and 0.01 (the first of five under Holm, the worst case).
+A test side has N independent points. A concept matches each point with
+probability COVER; where it matches it forecasts Q and the outcome is 1 with
+probability Q (the forecast frozen on train is exactly right, which is kind
+to the concept); elsewhere it abstains and the paired difference is zero. Q
+is the base rate moved towards whichever end has room: up at a base rate of
+one half or under, down above it, where the concept worth having is the one
+that says the failure persists. A row that cannot exist is left out and
+named, never clamped or printed: a move the base rate has no room for, or a
+share of points matched that the base rate cannot carry (the base rate is
+over all points, so matching half of them at 0.35 under a base rate of 0.75
+would need the rest to succeed at 1.15).
+
+A side counts as found when it meets every part of the Tested rule: at
+least 8 matches, a gain of at least 0.04, and the exact one-sided binomial
+p-value at or under the level. Two levels are printed: 0.05 (one concept
+tested) and 0.01 (the first of five under Holm, the worst case).
+
+The test. A matched point's paired difference is (b - q)(b + q - 2y), so
+its mean is above zero exactly when the true matched rate is on the
+concept's side of the midpoint (b + q) / 2. "No better than the baseline"
+is therefore a statement about one binomial rate, and the p-value is its
+exact tail at the midpoint.
 """
 import sys
+from math import comb
 
-SEED = 20261217
-SIDES = 2000
-DRAWS = 10000
 MATCHES = 8
 GAIN = 0.04
-
-
 MOVES = ((0.4, 0.5), (0.4, 0.25), (0.3, 0.5), (0.3, 0.25), (0.2, 0.5))
+SIZES = (30, 60, 120, 240)
 ROOM = 0.02
 
 
@@ -61,44 +66,72 @@ def rows(base):
     return [(m, c, forecast(base, m)) for m, c in MOVES if left_out(base, m, c) is None]
 
 
-def power(rng, n, cover, base, q):
-    found = [0, 0, 0]
-    for _ in range(SIDES):
-        matched = rng.random(n) < cover
-        m = int(matched.sum())
-        y = (rng.random(m) < q).astype(float)
-        d = difference(base, q, y)
-        gain = d.sum() / n
-        if gain <= 0 or m == 0:
+def pmf(k, n, p):
+    return comb(n, k) * p**k * (1 - p) ** (n - k)
+
+
+def p_value(k, m, base, q):
+    """Exact one-sided p for k successes in m matches: the chance of a result
+    at least this far towards the concept when the true matched rate sits at
+    the midpoint, where the concept is exactly no better than the baseline."""
+    mid = (base + q) / 2
+    if q > base:
+        return sum(pmf(j, m, mid) for j in range(k, m + 1))
+    return sum(pmf(j, m, mid) for j in range(0, k + 1))
+
+
+def gain(k, m, n, base, q):
+    return (k * difference(base, q, 1.0) + (m - k) * difference(base, q, 0.0)) / n
+
+
+def found(n, cover, base, q, level, rate=None, rule=True):
+    """The chance a side meets the rule. `rate` is the true matched success
+    rate (the forecast itself unless given); `rule=False` asks the p-value alone."""
+    rate = q if rate is None else rate
+    total = 0.0
+    for m in range(0, n + 1):
+        pm = pmf(m, n, cover)
+        if pm == 0.0 or (rule and m < MATCHES):
             continue
-        signs = rng.choice([-1.0, 1.0], size=(DRAWS, m))
-        null = (signs * d).sum(axis=1) / n
-        p = (1 + int((null >= gain - 1e-12).sum())) / (DRAWS + 1)
-        found[0] += p <= 0.05
-        if m >= MATCHES and gain >= GAIN:
-            found[1] += p <= 0.05
-            found[2] += p <= 0.01
-    return [f / SIDES for f in found]
+        inner = 0.0
+        for k in range(0, m + 1):
+            if rule and gain(k, m, n, base, q) < GAIN - 1e-12:
+                continue
+            if m > 0 and p_value(k, m, base, q) <= level:
+                inner += pmf(k, m, rate)
+        total += pm * inner
+    return total
+
+
+def needed(m, base, q, level):
+    """The fewest matches going the concept's way that pass at this level, or None."""
+    order = range(0, m + 1) if q > base else range(m, -1, -1)
+    for k in order:
+        if p_value(k, m, base, q) <= level and gain(k, m, m, base, q) > 0:
+            return k if q > base else m - k
+    return None
 
 
 def main():
     base = float(sys.argv[1]) if len(sys.argv) > 1 else 0.5
-    import numpy as np
-
-    print(f"base rate {base}; {SIDES} sides a row, {DRAWS} sign-flip draws")
+    print(f"base rate {base}; exact")
     print("moved cover true_gain points | p_only  rule@0.05  rule@0.01")
     for moved, cover in MOVES:
         why = left_out(base, moved, cover)
         if why:
             print(f"{moved:.2f}  {cover:.2f}  left out at a base rate of {base}: {why}")
     for moved, cover, q in rows(base):
-        for n in (30, 60, 120, 240):
-            seed = [SEED, round(moved * 100), round(cover * 100), n]
-            p_only, one, five = power(np.random.default_rng(seed), n, cover, base, q)
+        for n in SIZES:
             print(
                 f"{abs(q - base):.2f}  {cover:.2f}  {cover * (base - q) ** 2:.3f}     {n:4d}  |"
-                f" {p_only:.2f}    {one:.2f}       {five:.2f}"
+                f" {found(n, cover, base, q, 0.05, rule=False):.2f}"
+                f"    {found(n, cover, base, q, 0.05):.2f}"
+                f"       {found(n, cover, base, q, 0.01):.2f}"
             )
+    print("shadow gate (§6), level 0.05 / 3: matches that must go the concept's way")
+    for b, q in ((0.5, 0.9), (0.5, 0.8), (0.75, 0.35)):
+        print(f"  baseline {b}, forecast {q}: " + ", ".join(
+            f"{needed(m, b, q, 0.05 / 3)} of {m}" for m in (20, 40, 60)))
 
 
 if __name__ == "__main__":

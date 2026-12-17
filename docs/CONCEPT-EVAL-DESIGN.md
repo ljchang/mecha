@@ -43,8 +43,8 @@ failed tool and one of those calls did not fail, and 0 otherwise.
 Written once per **generation**, before that generation's mining reads
 any outcome.
 
-- **The cut.** Every eligible origin group, with a scoreable point or
-  without one, is ordered by its latest session and cut 60 / 20 / 20 by
+- **The first cut.** Every eligible origin group, with a scoreable
+  point or without one, is ordered by its latest session and cut 60 / 20 / 20 by
   count into train, validation and test, earliest to train: the cut of
   `CONCEPT-CENSUS-DESIGN.md` §7.6, which says why the order is by the
   latest session. It is the same population on purpose, so the per-side
@@ -159,7 +159,7 @@ removes it.
 | Smallest gain worth having | 0.04 | What a concept earns by covering a quarter of the points and moving the forecast there by 0.4, or half of them by 0.28. Under it, delivering the concept could not change much of what a run does next |
 | Search bounds (step 6) | At most 6 roles and 6 constraints in a pattern, nesting one deep, and at most 200 candidates scored on train per generation | Bounds the number of things tried before validation sees any |
 | Selection budget | At most 5 concepts go from validation to test in a generation, chosen by gain on validation net of the cost of structure | The correction below is paid per concept tested |
-| How uncertainty is stated | The gain, a 90% percentile bootstrap interval over points (10,000 seeded resamples; a draw with replacement and a seeded sign draw are new in `sample.rs`, which has neither today, so no second seeded generator exists), and a one-sided sign-flip permutation p-value on the matched points' `d_i`: every sign assignment when 20 or fewer matched, 10,000 seeded draws otherwise | The differences are paired and far from normal: most are zero and the rest take two values per concept. The sign-flip test assumes only that, were the concept no better than the baseline, each difference would be as likely negative as positive |
+| How uncertainty is stated | The gain; a 90% percentile bootstrap interval for it over points (10,000 seeded resamples; a draw with replacement is new in `sample.rs`, which has none today, so no second seeded generator exists); and an exact one-sided binomial p-value on the matched points: the chance of at least as many of them going the concept's way as did, were the true rate among them at the midpoint of `b` and the concept's forecast | A matched point's difference is `(b - f)(b + f - 2y)`, so its mean is above zero exactly when the true matched rate is on the concept's side of that midpoint. "No better than the baseline" is then one statement about one binomial rate, and its exact tail is at or under the stated level at every size. A test that flips the signs of the differences is not: their two values differ in size, so equal signs is not a mean of zero, and at a level of 0.05 it passed a concept no better than the baseline one time in ten |
 | Correction for several candidates | Holm, over the concepts tested in the generation, at 0.05 for the family | Controls the chance that any admitted concept is noise |
 | Shadow rate | §6: the paired difference again over at least 20 shadow matches, at 0.05 divided by its three looks | The same loss the concept was tested on, and the one gate that admits anything gets a stated error rate |
 
@@ -175,54 +175,55 @@ admitted.
 
 ## 5. What this can and cannot detect
 
-The Tested rule was simulated before any record was read, so what
+The Tested rule was worked out before any record was read, so what
 follows is arithmetic about the contract and not a measurement of the
 owner's work. `scripts/concept-eval-power.py` prints it; it reads no
-session and no store. Each row is 2,000 simulated test sides at a
-baseline of 0.5: a concept matches each point with the stated chance
-and is right about its own success rate there. A side counts as found
-only when it meets **every part** of the Tested rule of §4: 8 matches,
-a gain of at least 0.04, and the sign-flip p-value (10,000 draws, where
-§4 enumerates under 21 matches) at or under the level. "Five tested" is
-the worst case under Holm, 0.01 for the first.
+session and no store, and it is exact, with no sampling and no seed.
+Each row is a test side at a baseline of 0.5: a concept matches each
+point with the stated chance and is right about its own success rate
+there. A side counts as found only when it meets **every part** of the
+Tested rule of §4: 8 matches, a gain of at least 0.04, and the p-value
+at or under the level. "Five tested" is the worst case under Holm, 0.01
+for the first.
 
 | Forecast moved by | Chance a point is matched | True gain | Points | Found, one tested | Found, five tested |
 |---|---|---|---|---|---|
-| 0.4 | a half | 0.080 | 30 | 0.71 | 0.51 |
-| 0.4 | a half | 0.080 | 60 | 0.91 | 0.75 |
-| 0.4 | a half | 0.080 | 120 | 0.99 | 0.97 |
+| 0.4 | a half | 0.080 | 30 | 0.47 | 0.17 |
+| 0.4 | a half | 0.080 | 60 | 0.81 | 0.55 |
+| 0.4 | a half | 0.080 | 120 | 0.99 | 0.93 |
 | 0.4 | a half | 0.080 | 240 | 1.00 | 1.00 |
-| 0.4 | a quarter | 0.040 | 30 | 0.25 | 0.18 |
-| 0.4 | a quarter | 0.040 | 60 | 0.52 | 0.46 |
-| 0.4 | a quarter | 0.040 | 120 | 0.54 | 0.54 |
-| 0.4 | a quarter | 0.040 | 240 | 0.53 | 0.53 |
-| 0.3 | a half | 0.045 | 30 | 0.44 | 0.25 |
-| 0.3 | a half | 0.045 | 60 | 0.59 | 0.37 |
-| 0.3 | a half | 0.045 | 120 | 0.62 | 0.61 |
-| 0.3 | a half | 0.045 | 240 | 0.69 | 0.69 |
-| 0.3 | a quarter | 0.023 | 30 | 0.16 | 0.09 |
-| 0.3 | a quarter | 0.023 | 60 | 0.13 | 0.12 |
+| 0.4 | a quarter | 0.040 | 30 | 0.12 | 0.01 |
+| 0.4 | a quarter | 0.040 | 60 | 0.45 | 0.17 |
+| 0.4 | a quarter | 0.040 | 120 | 0.52 | 0.50 |
+| 0.4 | a quarter | 0.040 | 240 | 0.51 | 0.51 |
+| 0.3 | a half | 0.045 | 30 | 0.24 | 0.08 |
+| 0.3 | a half | 0.045 | 60 | 0.48 | 0.21 |
+| 0.3 | a half | 0.045 | 120 | 0.63 | 0.54 |
+| 0.3 | a half | 0.045 | 240 | 0.68 | 0.68 |
+| 0.3 | a quarter | 0.023 | 30 | 0.07 | 0.01 |
+| 0.3 | a quarter | 0.023 | 60 | 0.13 | 0.07 |
 | 0.3 | a quarter | 0.023 | 120 | 0.06 | 0.06 |
 | 0.3 | a quarter | 0.023 | 240 | 0.01 | 0.01 |
-| 0.2 | a half | 0.020 | 30 | 0.16 | 0.07 |
-| 0.2 | a half | 0.020 | 60 | 0.13 | 0.12 |
+| 0.2 | a half | 0.020 | 30 | 0.13 | 0.03 |
+| 0.2 | a half | 0.020 | 60 | 0.13 | 0.08 |
 | 0.2 | a half | 0.020 | 120 | 0.05 | 0.05 |
 | 0.2 | a half | 0.020 | 240 | 0.01 | 0.01 |
 
 Read plainly:
 
-- **A strong concept is found.** One that covers about half the
-  failures and moves the forecast by 0.4 (twice the smallest gain worth
-  having) is found seven times in ten at the floor of 30 test points
-  when it is the only one tested, nine in ten at 60, and almost always
-  at 120.
+- **A strong concept is found, given enough points.** One that covers
+  about half the failures and moves the forecast by 0.4 (twice the
+  smallest gain worth having) is found a little under half the time at
+  the floor of 30 test points when it is the only one tested, eight
+  times in ten at 60, and almost always at 120. As one of five tested
+  it is found one time in six at 30.
 - **A concept exactly at the smallest gain worth having is found about
   half the time, however much data there is.** The rule asks the
   measured gain to reach 0.04, and a concept whose true gain is 0.04
   measures above it about as often as below. More points do not move
   that; they only stop the p-value from being the part that fails. At
-  30 points it is a quarter of the time, because 8 matches are then
-  scarce as well.
+  30 points it is one time in eight, because 8 matches are then scarce
+  as well.
 - **A concept under the smallest gain worth having is almost never
   admitted, and less often with more data.** That is the rule doing
   what it says: 0.04 is a floor on what is worth delivering, not a
@@ -232,11 +233,16 @@ Read plainly:
   worth trying, not where it becomes reliable. The selection budget is
   a ceiling: with few points, carrying one or two concepts to test
   keeps more power than carrying five.
-- The simulation is kind to the concept in one way: it assumes the
+- The table is kind to the concept in one way: it assumes the
   forecast frozen on train is exactly right on test. A forecast
   estimated from 8 train matches is not, so real figures are lower.
 - The table above is the script's rows in the script's order. The
-  script also prints the p-value alone beside the whole rule.
+  script also prints the p-value alone beside the whole rule, and the
+  counts §6 quotes.
+- **A concept no better than the baseline** (its true matched rate at
+  the midpoint) passes the p-value at most 0.05 of the time at every
+  number of matches, by construction, and the whole rule less often
+  still. The script's test measures that and does not assume it.
 - A base rate far from 0.5 changes the table, and not symmetrically.
   The script takes the base rate as its argument, moves the forecast
   towards the end that has room, and leaves out by name a row that
@@ -244,12 +250,12 @@ Read plainly:
   the points and forecast 0.35, because the other half would have to
   succeed more often than always. Of the rows that remain at 0.75, the
   one at the smallest gain worth having (a quarter matched, moved by
-  0.4) is found 0.17 of the time at 30 points where at 0.5 it is 0.25.
+  0.4) is found 0.37 of the time at 60 points where at 0.5 it is 0.45.
   The table is printed again for the generation's own `b` with that
   generation's report, from `b` and the side sizes alone, before the
   test side is read.
 - The table is about the Tested rule alone. §4's floor of 5 of each
-  outcome on the test side is a separate condition the simulation does
+  outcome on the test side is a separate condition the table does
   not apply; far from one half many sides of 30 miss it (about one in
   ten at 0.75), and the reprint says how many.
 
@@ -269,14 +275,20 @@ concept and the baseline call the same outcome, the two counts are the
 same count.)
 
 Code admits the concept as Provisional when, over **at least 20 valid
-shadow matches**, the mean of `d_i` is above zero and its one-sided
-sign-flip p-value (§4's test) is at or under **0.05 / 3**. The log is
-read for this decision only at 20, 40 and 60 valid matches, and the
-level is divided by those three looks, so the chance that a concept no
-better than the baseline is admitted at any of them is at most 0.05.
-For a concept that forecasts 0.9 against a baseline of one half, that
-is 18 of 20 matches succeeding, or 34 of 40, or 49 of 60; for one that
-forecasts 0.35 against 0.75, 15 of 20 not succeeding.
+shadow matches**, the mean of `d_i` is above zero and its p-value
+(§4's exact test) is at or under **0.05 / 3**. The log is read for this
+decision only at 20, 40 and 60 valid matches, and the level is divided
+by those three looks, so the chance that a concept no better than the
+baseline is admitted at any of them is at most 0.05 (worked exactly for
+the cases below, it is under 0.03). For a concept that forecasts 0.9
+against a baseline of one half, that is 19 of 20 matches succeeding, or
+35 of 40, or 50 of 60; for one that forecasts 0.35 against 0.75, 15 of
+20 not succeeding.
+
+The gate is strict on purpose and it costs something. A concept that
+is exactly right at 0.9 against one half passes at one of the three
+looks 0.97 of the time; one exactly right at 0.8 passes 0.64 of the
+time, and the rest return to Candidate though they predict.
 
 Past 60 valid matches without meeting it, the concept returns to
 Candidate and is not looked up again in this version.

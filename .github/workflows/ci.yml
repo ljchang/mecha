@@ -342,10 +342,10 @@ jobs:
       # never land in `remove`.
       - run: python3 scripts/test_worktree_audit.py
       # The concept evaluation contract's power table is this script's
-      # output: that a matched point's expected difference is what the gain
-      # column is built from, that a move is the size it says and goes
-      # where there is room, and that no base rate makes two rows the same
-      # row or prints a concept that cannot exist.
+      # output, exact and with no dependency: that its test passes a
+      # concept no better than the baseline no more often than its level,
+      # that the counts and the first row the design quotes are the
+      # script's, and that no base rate prints a row that cannot exist.
       - run: python3 scripts/test_concept_eval_power.py
 
   # The history task source a driven run is set up and graded by

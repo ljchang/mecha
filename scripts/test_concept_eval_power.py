@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What the power script's table rests on, without running the simulation."""
+"""What the evaluation contract's power table rests on."""
 import importlib.util
 from pathlib import Path
 import unittest
@@ -55,6 +55,42 @@ class Table(unittest.TestCase):
         self.assertIsNotNone(power.left_out(0.75, 0.4, 0.5))
         self.assertIsNone(power.left_out(0.75, 0.4, 0.25))
         self.assertEqual(len(power.rows(0.5)), len(power.MOVES))
+
+
+class Test(unittest.TestCase):
+    def test_the_mean_difference_is_zero_exactly_at_the_midpoint(self):
+        # The null the p-value is taken at is the one the contract names.
+        for base, q in ((0.5, 0.9), (0.75, 0.35), (0.2, 0.5)):
+            mid = (base + q) / 2
+            mean = mid * power.difference(base, q, 1.0) + (1 - mid) * power.difference(base, q, 0.0)
+            self.assertAlmostEqual(mean, 0.0, places=12)
+
+    def test_a_concept_no_better_than_the_baseline_passes_no_more_than_the_level(self):
+        # A sign-flip test on these differences passed such a concept 0.107
+        # of the time at a level of 0.05: its two values differ in size, so
+        # equal signs is not a mean of zero.
+        for base, q in ((0.5, 0.9), (0.5, 0.98), (0.75, 0.35), (0.3, 0.6)):
+            mid = (base + q) / 2
+            for m in (8, 20, 40, 60):
+                size = power.found(m, 1.0, base, q, 0.05, rate=mid, rule=False)
+                self.assertLessEqual(size, 0.05 + 1e-12, (base, q, m, size))
+
+    def test_three_looks_at_a_third_of_the_level_stay_under_it(self):
+        for base, q in ((0.5, 0.9), (0.5, 0.98), (0.75, 0.35)):
+            mid = (base + q) / 2
+            looks = sum(
+                power.found(m, 1.0, base, q, 0.05 / 3, rate=mid, rule=False) for m in (20, 40, 60)
+            )
+            self.assertLessEqual(looks, 0.05)
+
+    def test_the_counts_the_design_quotes_for_the_shadow_gate(self):
+        self.assertEqual([power.needed(m, 0.5, 0.9, 0.05 / 3) for m in (20, 40, 60)], [19, 35, 50])
+        self.assertEqual(power.needed(20, 0.75, 0.35, 0.05 / 3), 15)
+
+    def test_the_first_row_of_the_design_table(self):
+        self.assertEqual(round(power.found(30, 0.5, 0.5, 0.9, 0.05), 2), 0.47)
+        self.assertEqual(round(power.found(30, 0.5, 0.5, 0.9, 0.01), 2), 0.17)
+        self.assertEqual(round(power.found(60, 0.5, 0.5, 0.9, 0.05), 2), 0.81)
 
 
 if __name__ == "__main__":
