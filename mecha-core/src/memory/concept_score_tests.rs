@@ -405,6 +405,20 @@ fn a_join_marks_the_frozen_result_and_forget_takes_the_note() -> Result<()> {
         |r| r.get(0),
     )?;
     assert_eq!(input, before[0].0);
+    // A note this build cannot read is still a note for that result.
+    db.conn.execute(
+        "UPDATE graph_record SET body=json_set(body,'$.artifact.data','{\"later\":true}') WHERE id=?1",
+        [&notes[0].0],
+    )?;
+    db.write_manifest(
+        1,
+        Change::Join {
+            left: &groups[4],
+            right: &groups[0],
+            bridge: None,
+        },
+    )?;
+    assert_eq!(stored(&db, NOTE)?.len(), 1);
     db.forget_session("support")?;
     assert!(stored(&db, NOTE)?.is_empty());
     assert!(stored(&db, SCORE)?.is_empty());

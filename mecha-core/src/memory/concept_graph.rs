@@ -575,10 +575,18 @@ pub(crate) mod write {
             data: String,
         ) -> Result<()> {
             check_input(tx, &score.0)?;
-            let digest = tx.query_row(
+            let digest: String = tx.query_row(
                 "SELECT source FROM graph_record WHERE id=?1 AND json_extract(body,'$.artifact.kind')='score'",
                 [&score.0], |r| r.get(0),
             )?;
+            // The same refusal every other record gets: nothing new is
+            // written under a source that was forgotten.
+            let suppressed: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM suppression WHERE digest=?1)",
+                [&digest],
+                |r| r.get(0),
+            )?;
+            ensure!(!suppressed, "graph session was forgotten");
             sql::validate_text(&data)?;
             Self::store_graph_record(
                 tx,

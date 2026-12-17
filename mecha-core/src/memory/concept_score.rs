@@ -485,12 +485,17 @@ pub(super) fn mark_join(tx: &Transaction<'_>, rows: &Index, lost: Row) -> Result
     let mut noted = tx.prepare(
         "SELECT json_extract(r.body,'$.artifact.data') FROM graph_input i
          JOIN graph_record r ON r.id=i.output
-         WHERE i.input=?1 AND json_extract(r.evidence,'$.locator')=?2",
+         WHERE i.input=?1 AND json_extract(r.evidence,'$.locator')=?2
+         AND json_extract(r.body,'$.artifact.kind')='score_note'",
     )?;
     for (id, points) in affected {
         let mut seen = false;
         for data in noted.query_map([id.as_str(), NOTE], |r| r.get::<_, String>(0))? {
-            seen |= serde_json::from_str::<Note>(&data?).is_ok_and(|n| n.ordinal == lost.ordinal);
+            // Read the number alone. A reading from a later build must
+            // not hide the note, and a note that cannot be read is still
+            // a note: unknown counts as already written.
+            seen |=
+                serde_json::from_str::<Noted>(&data?).map_or(true, |n| n.ordinal == lost.ordinal);
         }
         if seen {
             continue;
@@ -502,6 +507,11 @@ pub(super) fn mark_join(tx: &Transaction<'_>, rows: &Index, lost: Row) -> Result
         Memory::insert_score_note(tx, GraphRef(id), evidence(NOTE, &data), data)?;
     }
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct Noted {
+    ordinal: usize,
 }
 
 /// What a join after scoring leaves on a result: the origin that lost
