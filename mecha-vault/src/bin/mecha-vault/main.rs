@@ -863,6 +863,17 @@ fn key_file_is_held(path: &Path) -> Result<(), String> {
             meta.mode() & 0o7777
         ));
     }
+    // On a Mac an access list grants read without touching the mode
+    // (`chmod +a "user:… allow read"` leaves 0600), so the mode alone does
+    // not say who reads the key. The installer writes no entry; any entry
+    // at all is refused, as the installer's own directory walk refuses one.
+    if has_access_list(path)? {
+        return Err(format!(
+            "the key at {} carries an access list, which can let another user read it whatever \
+             its mode; remove it (`chmod -N` as root)",
+            path.display()
+        ));
+    }
     if !backup_excluded(path) {
         return Err(format!(
             "the key at {} is not excluded from Time Machine (`tmutil addexclusion` it as root)",
@@ -870,6 +881,44 @@ fn key_file_is_held(path: &Path) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Whether `path` itself carries any access-list entry.
+#[cfg(target_os = "macos")]
+fn has_access_list(path: &Path) -> Result<bool, String> {
+    use std::os::unix::ffi::OsStrExt;
+    // From <sys/acl.h>: an extended (NFSv4-style) list, and the first entry.
+    const ACL_TYPE_EXTENDED: libc::c_int = 0x0000_0100;
+    const ACL_FIRST_ENTRY: libc::c_int = 0;
+    extern "C" {
+        fn acl_get_link_np(path: *const libc::c_char, kind: libc::c_int) -> *mut libc::c_void;
+        fn acl_get_entry(
+            acl: *mut libc::c_void,
+            id: libc::c_int,
+            entry: *mut *mut libc::c_void,
+        ) -> libc::c_int;
+        fn acl_free(obj: *mut libc::c_void) -> libc::c_int;
+    }
+    let at = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| format!("the key's path {} holds a NUL", path.display()))?;
+    // SAFETY: a NUL-terminated path; the list returned is freed below.
+    let acl = unsafe { acl_get_link_np(at.as_ptr(), ACL_TYPE_EXTENDED) };
+    if acl.is_null() {
+        let e = std::io::Error::last_os_error();
+        // No list at all is ENOENT.
+        return match e.raw_os_error() {
+            Some(libc::ENOENT) => Ok(false),
+            _ => Err(format!(
+                "the key's access list at {} cannot be read: {e}",
+                path.display()
+            )),
+        };
+    }
+    let mut entry = std::ptr::null_mut();
+    // SAFETY: `acl` is a list acl_get_link_np returned, freed once.
+    let first = unsafe { acl_get_entry(acl, ACL_FIRST_ENTRY, &mut entry) };
+    unsafe { acl_free(acl) };
+    Ok(first == 0)
 }
 
 /// Says on the vault's log when FileVault is not on, or cannot be read.
@@ -1057,6 +1106,32 @@ mod key_file_tests {
             assert!(done.success());
         }
         path
+    }
+
+    /// An access list reads past the mode, so a key carrying one is
+    /// refused though its mode is 0600; removing it is taken again.
+    #[test]
+    fn a_key_with_an_access_list_is_refused_whatever_its_mode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let held = key(tmp.path(), "held", 0o600, true);
+        assert_eq!(has_access_list(&held), Ok(false));
+        assert_eq!(key_file_is_held(&held), Ok(()));
+        let added = std::process::Command::new("/bin/chmod")
+            .args(["+a", "everyone allow read"])
+            .arg(&held)
+            .status()
+            .unwrap();
+        assert!(added.success());
+        assert_eq!(has_access_list(&held), Ok(true));
+        let why = key_file_is_held(&held).unwrap_err();
+        assert!(why.contains("access list"), "{why}");
+        let removed = std::process::Command::new("/bin/chmod")
+            .arg("-N")
+            .arg(&held)
+            .status()
+            .unwrap();
+        assert!(removed.success());
+        assert_eq!(key_file_is_held(&held), Ok(()));
     }
 
     #[test]

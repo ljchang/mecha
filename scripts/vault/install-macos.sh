@@ -394,7 +394,11 @@ fi
 # service, which refuses a key that is not, can start.
 chown "$VAULT_USER:$VAULT_USER" "$KEY"
 chmod 0600 "$KEY"
-tmutil addexclusion "$KEY"
+# The mode is not the whole answer on a Mac: an access list reads past it,
+# and the vault refuses a key that carries one. None is meant; none is kept.
+chmod -N "$KEY"
+tmutil addexclusion "$KEY" \
+  || die "tmutil could not exclude $KEY from Time Machine; the key is in place and the binary is not installed"
 [ "$(tmutil isexcluded "$KEY" | awk '{print $1}')" = "[Excluded]" ] \
   || die "$KEY is not excluded from Time Machine after tmutil addexclusion"
 
