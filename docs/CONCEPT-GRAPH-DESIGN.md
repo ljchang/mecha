@@ -906,7 +906,8 @@ then discard, and the delivery keeps that, so a harness-issued delivery
 is not in the run's trace. Its record is the stemmed user message it
 leaves, which `agent::is_recall_delivery` recognises once the stems
 are registered (below) and which the delivery experiment of step 8
-counts by stem. Three lookups resolve a name today and all three must consult
+counts by stem, and the execution record's row for the call, marked
+`harness` (below). Four lookups resolve a name today and all four must consult
 the second map for such a call: `Agent::check`, where dispatch
 resolves the name (it also applies the active surface restriction,
 which a harness-issued delivery does not inherit, or a run with a
@@ -918,7 +919,10 @@ the run withholds today),
 feeds `jobs::arm` and the wrapper decision in `jobs::render`, so a
 missing entry there would arm both axes on an own-class delivery; it
 could not wrap one as outside content, because the wrapper also needs
-the result marked as from outside), and `Agent::turn_taint`, the
+the result marked as from outside), `Agent::call_effect` (the effect
+class the recall site hands the execution record when it issues the
+call; a name it cannot find is recorded `Undeclared`), and
+`Agent::turn_taint`, the
 forecast the interlock is gated against. The last fails the other way
 from the rest: a name it cannot find contributes neither axis, so the
 forecast for the other calls dispatched with it is too low. The recall
@@ -937,15 +941,17 @@ and not an observation, with a test that neither tool keeps anything
 between calls; a delivery tool that grew state would have to be wired
 into all three sweeps first.
 
-A harness-issued delivery therefore leaves no call for the miner to
-read: it is not in the run's trace and it leaves no call and result in
-the transcript. The miner still skips the two delivery tools by name
-when it reads an arrangement, as it skips a delivery's stemmed text.
-That is a second guard and not the first: delivery rule 3 (below)
-classes a tool the run's registry does not know as `Chosen`, so if a
-later change did record the call, every session that received a
-delivery would otherwise have its arrangement cut off at the
-delivery.
+A harness-issued delivery is not in the run's trace and leaves no
+call and result among the transcript's messages, but it is in the
+execution record: the recall sites issue their call through
+`convo.calls.issue` with `harness` set, and the row is written as a
+`Record::Call` like any other. So the miner does meet the call, and
+skipping the two delivery tools by name when it reads an arrangement
+is the first guard and not a spare one, beside skipping a delivery's
+stemmed text and leaving out every row marked `harness`. Without it,
+delivery rule 3 (below) classes a tool the run's registry does not
+know as `Chosen`, and every session that received a delivery would
+have its arrangement cut off at the delivery.
 
 Keeping the model out is the choice, and it is what makes the rest
 small. If the model could call the structure tool it would be an
