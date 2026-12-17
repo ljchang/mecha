@@ -37,12 +37,16 @@ pub struct Calls {
 }
 
 /// Each disposition has denominator `rows`. The guard breakdown has
-/// denominator `blocked`. Only a call that ran can meet or fail.
+/// denominator `blocked`. Only a call that ran can meet or fail, in its
+/// run or late.
+/// `settled_late` is the part of `met` and `failed` whose result arrived
+/// after the run closed.
 #[derive(Default, Serialize)]
 pub struct CallCounts {
     pub rows: usize,
     pub met: usize,
     pub failed: usize,
+    pub settled_late: usize,
     pub denied: usize,
     pub blocked: usize,
     pub blocked_by: BTreeMap<String, usize>,
@@ -82,6 +86,18 @@ impl CallCounts {
             Disposition::Unknown => self.unknown += 1,
         }
         self.no_outcome = self.discarded + self.pending + self.unsettled + self.unknown;
+    }
+
+    /// A pending row whose result came back after its run closed.
+    fn settle_late(&mut self, is_error: bool) {
+        self.pending -= 1;
+        self.no_outcome -= 1;
+        self.settled_late += 1;
+        if is_error {
+            self.failed += 1;
+        } else {
+            self.met += 1;
+        }
     }
 }
 
@@ -138,14 +154,16 @@ pub struct RunTable {
 }
 
 /// Each row counts runs, even when more than one call fired a signal.
-/// Only outcomes with the boredom sensor contribute to its denominator.
+/// Only outcomes that recorded `boredom_rungs` enter the repeat denominator.
+/// An earlier row recorded delivered notices only, and its zero cannot tell
+/// detection switched off from a run that never stalled.
 #[derive(Default, Serialize)]
 pub struct Signals {
     pub runs: usize,
     pub failed: Cell,
     pub blocked: Cell,
     pub consecutive_failures: Cell,
-    pub repeat_notices: Cell,
+    pub repeats: Cell,
 }
 
 #[derive(Default, Serialize)]
@@ -161,6 +179,12 @@ impl Cell {
         self.count += usize::from(hit);
         self.rate = Some(self.count as f64 / self.denominator as f64);
     }
+}
+
+/// A call handed to the host's queue, until its result is read.
+struct Waiting {
+    harness: bool,
+    effect: &'static str,
 }
 
 #[derive(Default)]
@@ -192,8 +216,8 @@ impl RunTable {
             row.failed.observe(failed);
             row.blocked.observe(run.blocked);
             row.consecutive_failures.observe(consecutive);
-            if let Some(n) = run.outcome.as_ref().and_then(|o| o.boredom_notices) {
-                row.repeat_notices.observe(n > 0);
+            if let Some(rungs) = run.outcome.as_ref().and_then(|o| o.boredom_rungs) {
+                row.repeats.observe(rungs.count > 0);
             }
         };
         add(&mut self.all);
@@ -249,13 +273,47 @@ impl CallReport {
         Ok(report)
     }
 
+    /// Call counts only. The run table says what came before a run's
+    /// ending, and a late result came after it.
+    fn settle_late(
+        &mut self,
+        waiting: &mut BTreeMap<String, Vec<Waiting>>,
+        id: &str,
+        is_error: bool,
+    ) -> bool {
+        let Some(call) = waiting.get_mut(id).and_then(Vec::pop) else {
+            return false;
+        };
+        let calls = if call.harness {
+            &mut self.harness
+        } else {
+            &mut self.model
+        };
+        calls.total.settle_late(is_error);
+        if let Some(counts) = calls.by_effect.get_mut(call.effect) {
+            counts.settle_late(is_error);
+        }
+        true
+    }
+
     fn session(&mut self, session: &str, text: &str) {
         let mut runs: BTreeMap<String, Run> = BTreeMap::new();
         let mut pending = None;
         let mut feedback = Vec::new();
+        // Oldest first under each id. A provider may reuse an id across runs.
+        let mut waiting: BTreeMap<String, Vec<Waiting>> = BTreeMap::new();
+        // The id an erroring late result just settled. The writer books the
+        // same failure again as a late failure, which must not settle another.
+        // Only the taint it writes between the two may sit inside the pair.
+        let mut twin: Option<String> = None;
         let before = self.unreadable_rows;
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
-            match serde_json::from_str::<Record>(line) {
+            let record = serde_json::from_str::<Record>(line);
+            if matches!(record, Ok(Record::Taint(_))) {
+                continue;
+            }
+            let paired = twin.take();
+            match record {
                 Ok(Record::Call { session_id, call }) => {
                     if session_id != session || call.run_id.is_empty() {
                         self.unreadable_rows += 1;
@@ -277,6 +335,17 @@ impl CallReport {
                     };
                     slot.insert(failed);
                     run.blocked |= matches!(call.disposition, Disposition::Blocked);
+                    if matches!(call.disposition, Disposition::Pending)
+                        && !call.tool_use_id.is_empty()
+                    {
+                        waiting
+                            .entry(call.tool_use_id.clone())
+                            .or_default()
+                            .push(Waiting {
+                                harness: call.harness,
+                                effect: call.effect.as_str(),
+                            });
+                    }
                     self.rows_read += 1;
                     let calls = if call.harness {
                         &mut self.harness
@@ -304,7 +373,6 @@ impl CallReport {
                     | Record::Grants { .. }
                     | Record::GoalAnchor { .. }
                     | Record::Program { .. }
-                    | Record::Taint(_)
                     | Record::Summary { .. },
                 ) => {}
                 Ok(Record::Message(message)) => {
@@ -318,6 +386,24 @@ impl CallReport {
                         pending = None;
                     }
                     feedback.extend(message.planning);
+                }
+                // A result that arrived after its run closed settles the
+                // newest call still waiting under its id. One whose message
+                // a compaction cut leaves no record unless it failed.
+                Ok(Record::LateResult {
+                    tool_use_id,
+                    is_error,
+                    ..
+                }) => {
+                    pending = None;
+                    let settled = self.settle_late(&mut waiting, &tool_use_id, is_error);
+                    twin = (settled && is_error).then_some(tool_use_id);
+                }
+                Ok(Record::LateFailure { tool_use_id, .. }) => {
+                    pending = None;
+                    if paired.as_ref() != Some(&tool_use_id) {
+                        self.settle_late(&mut waiting, &tool_use_id, true);
+                    }
                 }
                 Ok(Record::Rewrite { messages }) => {
                     pending = None;
@@ -424,7 +510,7 @@ mod tests {
                 call("r", 1, "denied"),
                 blocked,
                 staged,
-                json!({"record":"outcome","stop_cause":"completed","boredom_notices":0}),
+                json!({"record":"outcome","stop_cause":"completed","boredom_rungs":{"count":0}}),
             ],
         );
         let report = home.report();
@@ -452,8 +538,8 @@ mod tests {
                 run.runs,
                 run.failed.count,
                 run.blocked.count,
-                run.repeat_notices.denominator,
-                run.repeat_notices.count
+                run.repeats.denominator,
+                run.repeats.count
             ),
             (1, 0, 1, 1, 0)
         );
@@ -496,7 +582,7 @@ mod tests {
             (
                 missing.runs,
                 missing.failed.count,
-                missing.repeat_notices.denominator
+                missing.repeats.denominator
             ),
             (1, 0, 0)
         );
@@ -541,7 +627,7 @@ mod tests {
                 call("next", 1, "blocked"),
                 json!({"record":"grants","grants":[]}),
                 json!({"record":"goal_anchor","goal":null}),
-                json!({"record":"outcome","stop_cause":"max_turns","boredom_notices":2}),
+                json!({"record":"outcome","stop_cause":"max_turns","boredom_rungs":{"count":2,"highest":1}}),
             ],
         );
         let mut check = call("same", 0, "ran");
@@ -596,11 +682,109 @@ mod tests {
                 t.ceiling.runs,
                 t.ceiling.blocked.count,
                 t.ceiling.consecutive_failures.count,
-                t.ceiling.repeat_notices.count,
-                t.all.repeat_notices.denominator
+                t.ceiling.repeats.count,
+                t.all.repeats.denominator
             ),
             (1, 1, 0, 1, 1)
         );
+    }
+
+    #[test]
+    fn a_notice_count_alone_is_not_a_repeat_reading() {
+        let home = Home::new();
+        home.write(
+            "a",
+            "chat",
+            vec![
+                call("r", 0, "ran"),
+                json!({"record":"outcome","stop_cause":"completed","boredom_notices":2}),
+            ],
+        );
+        let cell = home.report().runs.all.repeats;
+        assert_eq!((cell.count, cell.denominator, cell.rate), (0, 0, None));
+    }
+
+    fn waiting(run: &str, ordinal: usize, id: &str) -> Value {
+        let mut row = call(run, ordinal, "pending");
+        row["tool_use_id"] = json!(id);
+        row["is_error"] = json!(false);
+        row
+    }
+
+    fn late(id: &str, is_error: bool) -> Value {
+        json!({"record":"late_result","index":0,"tool_use_id":id,"content":"private","is_error":is_error})
+    }
+
+    #[test]
+    fn a_late_result_settles_the_newest_call_waiting_under_its_id() {
+        let home = Home::new();
+        let mut met = call("first", 1, "ran");
+        met["is_error"] = json!(false);
+        home.write(
+            "a",
+            "chat",
+            vec![
+                waiting("first", 0, "job"),
+                met,
+                json!({"record":"outcome","stop_cause":"completed"}),
+                waiting("second", 0, "job"),
+                json!({"record":"outcome","stop_cause":"completed"}),
+                // The second run's job fails late. The writer books the
+                // failure twice, and the first run's call is still out.
+                late("job", true),
+                json!({"record":"taint","private":true,"untrusted":false}),
+                json!({"record":"late_failure","run":1,"tool_use_id":"job"}),
+                late("never-recorded", true),
+            ],
+        );
+        let report = home.report();
+        assert!(!serde_json::to_string(&report).unwrap().contains("private"));
+        let m = &report.model.total;
+        assert_eq!(
+            (
+                m.rows,
+                m.met,
+                m.failed,
+                m.settled_late,
+                m.pending,
+                m.no_outcome
+            ),
+            (3, 1, 1, 1, 1, 1)
+        );
+        let read = &report.model.by_effect["read"];
+        assert_eq!((read.failed, read.settled_late, read.pending), (1, 1, 1));
+        // It failed after its run had ended, so it preceded no ending.
+        let done = &report.runs.by_stop["completed"];
+        assert_eq!((done.runs, done.failed.count), (2, 0));
+    }
+
+    #[test]
+    fn a_late_success_meets_and_a_lone_late_failure_fails() {
+        let home = Home::new();
+        home.write(
+            "a",
+            "chat",
+            vec![
+                waiting("r", 0, "kept"),
+                waiting("r", 1, "cut"),
+                waiting("r", 2, "cut"),
+                json!({"record":"outcome","stop_cause":"completed"}),
+                late("kept", false),
+                // An erroring late result with no failure booked after it,
+                // as a repair writes. It pairs with nothing later.
+                late("cut", true),
+                json!({"record":"notes","notes":[]}),
+                // Its message was compacted away, so only the failure is left.
+                json!({"record":"late_failure","run":0,"tool_use_id":"cut"}),
+            ],
+        );
+        let report = home.report();
+        let m = &report.model.total;
+        assert_eq!(
+            (m.met, m.failed, m.settled_late, m.pending, m.no_outcome),
+            (1, 2, 3, 0, 0)
+        );
+        assert_eq!(report.runs.all.failed.count, 0);
     }
 
     #[test]

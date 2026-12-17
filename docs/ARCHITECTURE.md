@@ -10851,20 +10851,35 @@ observational. No model, prompt, ranking or scheduling decision reads it.
   outcome even if the previous one failed mid-flight. Only associate the
   outcome following that block, leaving unmatched runs visible.
 - **Use the disposition before the error flag.** A denial and an unsettled
-  call can both carry an error flag. Only `Ran` can meet or fail. A
-  positive `boredom_notices` counts a run with a notice, including a repeated
-  error shape. Missing counters stay outside that denominator.
+  call can both carry an error flag. Only `Ran` can meet or fail, and a
+  pending call once its late result is read (below). A
+  positive `Rungs::count` in `RunStats::boredom_rungs` counts a run that
+  crossed a repeat threshold, including a repeated error shape. A row
+  without `boredom_rungs` stays outside that denominator, as it does in
+  `Corpus::boredom_rate`: `boredom_notices` only ever recorded delivery,
+  and new runs write zero there whether or not detection ran.
 - **Count retained `StepFeedback` once.** A rewrite replaces the message
   list. `PlanResultAudit` indexes the same feedback, and post-run artifact
   criteria share its type. Neither is another plan step. Only measured
   spans can miss a forecast, and a refused or skipped check has no verdict.
-- **It asks no server, and a pending call never resolves in it.**
-  `Command::runs_a_model` is false for `calls` as it is for `census`, so
-  the reader starts without observing the router. `CallReport::session`
-  passes over `Record::LateResult` and `Record::LateFailure`: a call that
-  was pending when its run closed stays in the no-outcome group, and a
-  run whose only failure arrived late shows none. `sessions health` does
-  count those, through `Session::outcomes_attributed`.
+- **It asks no server.** `Command::runs_a_model` is false for `calls` as
+  it is for `census`, so the reader starts without observing the router.
+- **A late result settles the newest call waiting under its id.**
+  `CallReport::session` keeps each `Disposition::Pending` row by
+  `tool_use_id` and moves it to met or failed when a `Record::LateResult`
+  names it; `CallCounts::settled_late` says how many arrived that way.
+  The run table is left alone: it says which signals came before a run's
+  ending, and a late result came after it. That is a difference from
+  `Session::outcomes_attributed`, which adds a late failure to its run's
+  `tool_errors` for `sessions health` and the corpus, and it is meant:
+  those count a run's errors, and this table orders them. Newest, not
+  first, because a provider can reuse an id across runs and a chat holds
+  one job at a time. The host writes a `Record::LateFailure` after an
+  erroring late result for the same call, with only a `Record::Taint`
+  between them, so the pair settles one call;
+  a late failure on its own settles one too, which is what is left when a
+  compaction cut the call's message. A late success whose message was
+  cut leaves no record, and that call stays pending.
 
 The design decisions, each of which is a bug if undone:
 

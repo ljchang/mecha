@@ -167,7 +167,7 @@ fn call_report_is_read_only_and_has_no_rate_without_evidence() {
     writeln!(file, "{row}").unwrap();
     writeln!(
         file,
-        r#"{{"record":"outcome","stop_cause":"no_output","boredom_notices":0}}"#
+        r#"{{"record":"outcome","stop_cause":"no_output","boredom_rungs":{{"count":0}}}}"#
     )
     .unwrap();
     let before = std::fs::read(&f.session.path).unwrap();
@@ -178,6 +178,10 @@ fn call_report_is_read_only_and_has_no_rate_without_evidence() {
     assert_eq!(json["runs"]["by_stop"]["no_output"]["failed"]["count"], 1);
     assert_eq!(json["runs"]["no_outcome"]["runs"], 0);
     assert_eq!(json["runs"]["all"]["failed"]["rate"], 1.0);
+    assert_eq!(
+        json["runs"]["all"]["repeats"],
+        serde_json::json!({"count":0,"denominator":1,"rate":0.0})
+    );
     assert_eq!(
         json["runs"]["no_outcome"]["failed"],
         serde_json::json!({"count":0,"denominator":0,"rate":null})

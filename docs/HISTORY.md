@@ -14,6 +14,41 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Appraisal slimmed to the signed error, and the call record it will read (2026-12-15 to 12-17)
+
+The owner's ruling of 2026-12-15 was to streamline appraisal before
+adding to it. Four pull requests did the first part.
+
+- **#1100 (merged `dd0e13956`)** removed the derived `Affect` label, the
+  `Valence` sums and the text appraisal's lessons. The signed goal error
+  (`GoalError`) and its two readers stay. Voice lost its mood
+  adjustment with the label, and the follow-up at task closure fires
+  only for a run that was cut short.
+- **#1103 (merged `8e446245c`)** writes a `Record::Call` row for each
+  tool call, with a closed `Disposition` and the guard that refused it
+  (`BlockedBy`).
+- **#1108 (merged `33248ff68`)** stopped telling a run that it repeats
+  itself. Detection stays and is recorded as `boredom::Rungs` in
+  `RunStats::boredom_rungs`; the cap of three per run went with the
+  notice. The measured case for it is the 2026-11-09 on/off experiment,
+  which found no effect of the notice.
+- **#1110 (merged `eeccbe451`)** added `mecha sessions calls`
+  (`call_report::CallReport`), the read-only report over those rows. Its
+  follow-up joins late results to their pending calls and points the
+  repeat column at `boredom_rungs`.
+
+All four are installed: `mecha 0.1.25 (git 4ac27f2e1)`, services
+restarted 18:54 UTC on 2026-12-17. The follow-up is not in that build.
+
+Two traps. An integration test in `mecha-cli/tests` that makes a session
+in its own process must call `session::ignore_kind_env_for_tests`: CI
+runs the workspace once with `MECHA_SESSION_KIND=test` exported, the
+fixture's session was relabelled a test, and the report under test hid
+it (#1110, red on Linux only). And main moved four times while #1110
+was in review; the merge was made only after the suite passed on the
+exact combined tree, built with `git merge-tree --write-tree`, and
+`main`'s tree was compared with it afterwards.
+
 ### A reply that went to the owner, and a chat that could not say what became of its drafts (2026-12-13 to 12-16)
 
 An Outlook reply the owner approved from a chat was delivered to the
