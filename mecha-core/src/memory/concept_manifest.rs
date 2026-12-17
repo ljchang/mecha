@@ -75,7 +75,7 @@ struct Ranked<'a> {
 }
 
 // Both cuts take the caller's digests. Order the used groups first on
-// later cuts so only the held suffix participates in the split.
+// later cuts so only the unread groups participate in the split.
 fn cut(generation: u64, mut groups: Vec<Ranked<'_>>) -> Rows<'_> {
     groups.sort_by(|a, b| {
         let key = |g: &Ranked<'_>| (!g.used, g.latest);
@@ -86,7 +86,7 @@ fn cut(generation: u64, mut groups: Vec<Ranked<'_>>) -> Rows<'_> {
         (n * 3 / 5, n * 4 / 5)
     } else {
         let train = groups.iter().take_while(|g| g.used).count();
-        // Give validation the odd held group. Test never gets the larger half.
+        // Give validation the odd unread group. Test never gets the larger half.
         (train, n - (n - train) / 2)
     };
     let mut rows = Vec::new();
@@ -396,7 +396,12 @@ impl Snapshot<'_> {
             .collect())
     }
 
-    fn plan_cut<'a>(&self, generation: u64, groups: &'a [OriginGroup]) -> Result<Rows<'a>> {
+    fn plan_cut<'a>(
+        &self,
+        generation: u64,
+        groups: &'a [OriginGroup],
+        scored: bool,
+    ) -> Result<Rows<'a>> {
         let mut ranked = Vec::new();
         let mut seen = BTreeSet::new();
         let mut ordinals = BTreeMap::new();
@@ -418,7 +423,13 @@ impl Snapshot<'_> {
                         *ordinals.entry(row.ordinal).or_insert(i) == i,
                         "split origin"
                     );
-                    used |= row.assignment != Held;
+                    // Only scoring spends test outcomes. Train, validation
+                    // and shadow may have been read before retirement (§2).
+                    used |= match row.assignment {
+                        Held => false,
+                        Test => scored,
+                        _ => true,
+                    };
                 }
             }
             let latest = group
@@ -487,7 +498,7 @@ fn current(conn: &Connection, generation: u64) -> Result<String> {
         .optional()?;
     let (number, state) = latest.context("missing generation")?;
     ensure!(
-        number == i64::try_from(generation)?,
+        number == i64::try_from(generation)? && state != "retired",
         "not the current generation"
     );
     ensure!(
@@ -526,11 +537,20 @@ impl Memory {
                 (generation, false)
             }
             Change::Next { .. } => {
+                ensure!(generation > 1, "invalid next generation");
+                let previous = generation - 1;
+                let state = current(&tx, previous)?;
                 ensure!(
-                    generation > 1 && current(&tx, generation - 1)? == "scored",
-                    "next cut requires a frozen generation"
+                    matches!(state.as_str(), "cut" | "scored"),
+                    "test awaits scoring"
                 );
-                (generation - 1, true)
+                if state == "cut" {
+                    tx.execute(
+                        "UPDATE graph_generation SET state='retired' WHERE generation=?1",
+                        [i64::try_from(previous)?],
+                    )?;
+                }
+                (previous, state == "scored")
             }
             _ => (generation, current(&tx, generation)? == "scored"),
         };
@@ -549,9 +569,11 @@ impl Memory {
         let (rows, impact) = match change {
             Change::First(groups) => {
                 ensure!(generation == 1 && snapshot.index.is_empty(), "already cut");
-                (snapshot.plan_cut(generation, groups)?, Impact::None)
+                (snapshot.plan_cut(generation, groups, false)?, Impact::None)
             }
-            Change::Next { groups } => (snapshot.plan_cut(generation, groups)?, Impact::None),
+            Change::Next { groups } => {
+                (snapshot.plan_cut(generation, groups, scored)?, Impact::None)
+            }
             Change::Deal { group, first_seen } => (
                 snapshot.plan_deal(generation, group, first_seen, scored)?,
                 Impact::None,

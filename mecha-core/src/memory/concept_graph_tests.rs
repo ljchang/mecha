@@ -357,6 +357,31 @@ fn version_ten(request: &SessionMemoryRequest) -> Result<Memory> {
 }
 
 #[test]
+fn score_notes_validate_the_same_evidence_as_projections() -> Result<()> {
+    let dir = TestDir::new("graph-note");
+    let mut db = fixture(&dir)?;
+    let score = artifact(&mut db, "opal", Artifact::Score, &[])?;
+    let tx = db.conn.transaction()?;
+    let note = |evidence| Memory::insert_score_note(&tx, score.clone(), evidence, "note".into());
+    for i in 0..6 {
+        let mut e = projection("opal", &[]).evidence;
+        match i {
+            0 => e.channel = Channel::Unknown,
+            1 => e.corroboration = Corroboration::Unknown,
+            2 => e.completeness = Completeness::Unknown,
+            3 => e.locator.clear(),
+            4 => e.scopes = BTreeSet::from([String::new()]),
+            _ => e.occurred_at = Some("invalid".into()),
+        }
+        assert!(note(e).is_err());
+    }
+    note(projection("opal", &[]).evidence)?;
+    tx.commit()?;
+    assert_eq!(count(&db, "graph_record"), 2);
+    Ok(())
+}
+
+#[test]
 fn migration_is_explicit_and_damage_refuses_open() -> Result<()> {
     let dir = TestDir::new("graph-schema");
     let req = request(&dir)?;
