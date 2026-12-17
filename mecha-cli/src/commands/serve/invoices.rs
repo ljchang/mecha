@@ -869,15 +869,26 @@ for line in sys.stdin:
         let one = mark_at(&w.mail, &w.config, &w.marks, &first, now());
         let two = async {
             // Started once the first is on record, while its slow call
-            // to the vault is still out.
-            while w.marks.read(december).unwrap().marks.is_empty() {
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-            mark_at(&w.mail, &w.config, &w.marks, &second, now()).await
+            // to the vault is still out. Bounded: a first mark that ends
+            // or stalls before it is on record would leave this waiting
+            // for ever (a CI job hung 2 h 20 min on it), so it fails by
+            // name, and the first's own result is shown with it.
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while w.marks.read(december).unwrap().marks.is_empty() {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .map_err(|_| "the first mark was not on record within 10 s")?;
+            mark_at(&w.mail, &w.config, &w.marks, &second, now())
+                .await
+                .map_err(|e| format!("the second mark: {e:?}"))
         };
         let (one, two) = tokio::join!(one, two);
+        if let Err(why) = &two {
+            panic!("{why}; the first mark ended with {one:?}");
+        }
         one.unwrap();
-        two.unwrap();
         assert_eq!(
             needs(&w).last().unwrap()["vendors"],
             json!(w.marks.read(december).unwrap().need())

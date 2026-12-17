@@ -123,6 +123,10 @@ jobs:
     # compared against 'false': no output runs the job.
     if: ${{ !cancelled() && needs.scope.outputs.full != 'false' }}
     runs-on: ${{ matrix.os }}
+    # About twice the longest leg seen on main (macOS, 41 min), so a hung
+    # test ends the job in under two hours instead of GitHub's six; a test
+    # waited on 2 h 20 min before it was cancelled by hand.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
