@@ -1128,14 +1128,24 @@ and O13, from §12 (2026-12-16).
 
 **O13. On a Mac, where does the vault's key come from?** §12.3 lays out
 three ways and what each protects; the choice is the owner's, since it
-decides what a Mac's copied backup holds. (a) Sealed to the Secure Enclave
-by the vault's own user, the file of it useless off this Mac and to any
-other user of it; (b) a plain file only the vault's user can read, which
-Time Machine copies into every backup as it is; (c) the System keychain,
-which the vault's user cannot read without running as root. Recommended:
-(a), with its one cost said: it reaches the Secure Enclave through an
-attribute Apple does not document, so the service proves the seal at every
-start and refuses to start without it, never falling back to (b).
+decides what a Mac's copied backup holds and how often the vault may be
+down. Under every one, the agent's use of an entry needs no one: the
+service opens its key at start with nobody at the Mac, and only adding or
+approving an entry asks for the owner. (a) Sealed to the Secure Enclave by
+the vault's own user, the file of it useless off this Mac and to any other
+user of it; (b) a plain file only the vault's user can read, kept out of
+Time Machine; (c) the System keychain, which the vault's user cannot read
+without running as root. The owner's answer on 2026-12-16 put two needs
+first: the agent uses the vault without the owner's permission, and it
+works reliably. Recommended for those: (b). It has the fewest ways to
+fail: no Secure Enclave, no undocumented attribute, and nothing a restart
+or an update of macOS could change. What (a) adds over it is that root,
+or someone with the disk and the owner's password, cannot read the file;
+root can become the vault's user under either, and FileVault and the
+backup exclusion cover a copied disk or backup. (a) stays the choice if
+the owner wants that margin, and before it is built a restart that nobody
+logs in after (an automatic update's) must be shown to leave the key
+openable, which was not measured.
 
 **O12. Does a month need the owner to say "that is all of it"?** As
 built, a month's list is every vendor its marked mails showed, and each
@@ -1213,8 +1223,10 @@ LaunchDaemon and a socket, measured them, and removed all of it.
    the vault's files is useless off this Mac, and on it to anyone but the
    vault's user. Root can still become that user, as on Linux.
 6. **Time Machine backs up `/var/db`** (`tmutil isexcluded` says
-   `[Included]`). A plain key file there would be in every backup as it
-   is.
+   `[Included]`), so a plain key file there would be in every backup, unless
+   it is excluded: `tmutil addexclusion` on a file marks it with an
+   attribute it carries (`com_apple_backup_excludeItem`), and
+   `tmutil isexcluded` then says `[Excluded]`.
 7. **`sudo` on a Mac reads `/private/etc/sudoers.d`** (the `includedir`
    line is there) and remembers a password for 5 minutes by default, so
    step 1's drop-in, `timestamp_timeout=0` for the vault's binary, is as
@@ -1236,7 +1248,7 @@ The same parts as §3's first row, each in its Mac form:
 | the service | a system unit | a LaunchDaemon in `/Library/LaunchDaemons`, root's, `0644`, `UserName` the vault's user |
 | the socket | `mecha-vault.socket`, `/run/mecha-vault/vault.sock` | the daemon's `Sockets` entry, `/var/run/mecha-vault.sock`; the service takes it from `launch_activate_socket` where Linux takes `LISTEN_FDS` |
 | the binaries | `/usr/local/bin`, root's | the same, root's (`/usr/local/bin` is `root:wheel` `0755` on a Mac); `install.sh`'s check that only root can write the directory reads a Mac's access lists with `ls -le`, as Linux's reads `getfacl` |
-| the key | `LoadCredentialEncrypted=` | O13; recommended, sealed to the Secure Enclave by the service itself (§12.3) |
+| the key | `LoadCredentialEncrypted=` | O13; recommended, a file only the vault's user reads, kept out of Time Machine (§12.3) |
 | the definitions | `/etc/mecha-vault-vendors`, root's | the same path, which is `/private/etc` |
 | approval | `sudo mecha-vault approve`, `timestamp_timeout=0` | the same drop-in in `/private/etc/sudoers.d` |
 
@@ -1257,11 +1269,15 @@ worth:
 | | A copied disk or backup | The owner's processes | Root |
 |---|---|---|---|
 | (a) **Sealed to the Secure Enclave by the vault's user** | nothing: the token opens on this Mac only (§12.1 item 5) | nothing: refused even with the file in hand | can become the vault's user |
-| (b) A plain file the vault's user can read | the key: Time Machine keeps it (§12.1 item 6) | nothing, by the file's mode | reads it |
+| (b) A plain file the vault's user can read, excluded from Time Machine | a disk: nothing while FileVault is locked; a backup: not in it (§12.1 item 6) | nothing, by the file's mode | reads it |
 | (c) The System keychain | depends on the backup | nothing | reads it, and the vault's user cannot without being root |
 
-(a) is the row closest to Linux's host credential, and stronger in one
-way: the file alone opens nothing even to root. It works so: at its first
+(b) is the simplest that holds: the installer makes 32 random bytes as
+root into the vault's home, `0600`, the vault's, and excludes the file from
+Time Machine; the service reads it at start, with no one at the Mac, after
+any restart. It is recommended for the owner's two needs (O13). (a) is the
+row closest to Linux's host credential, and stronger in one way: the file
+alone opens nothing even to root. It works so: at its first
 start, with no key, the service makes 32 random bytes, a Secure Enclave
 key, and seals the first to the second, keeping the token and the sealed
 key in its home (`0600`, which the probe showed it must set itself, since
@@ -1281,10 +1297,15 @@ types in again from their password manager.
 Step 1 on a Mac is §9's step 1 with this layout, and its gate is §9's,
 plus:
 
-- the service refuses to start without the seal, by name, with the token
-  removed, with it changed by a bit, and with a token another user made;
-  and starts with its own;
-- a copy of the vault's files opens no secret as the owner or as root;
+- with (b), the service refuses to start, by name, with its key file
+  missing, of the wrong length, readable by anyone but the vault's user, or
+  not excluded from Time Machine, and starts with its own; after a restart
+  nobody logs in after, a fetch is served;
+- with (a), it refuses to start without the seal, by name, with the token
+  removed, with it changed by a bit, and with a token another user made,
+  and starts with its own; a copy of the vault's files opens no secret as
+  the owner or as root; and after a restart nobody logs in after, a fetch
+  is served;
 - the socket is the vault's, the owner's group, `0660`, and a user outside
   the group is refused;
 - `approve` asks for the password seconds after another `sudo`;
