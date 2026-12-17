@@ -10977,6 +10977,12 @@ counts, which makes them a lower bound on what the live extractor
 (`Tool::provided_by_a_server`) would see. A surface naming no tool that
 way is counted as not asked, never as "neither".
 
+`concept_eval` scores forecasts and decides the held-out verdict and the
+shadow gate from numbers alone. It has no caller yet. Keep these rules
+together so selection, testing and later admission measure the same
+paired loss. [CONCEPT-EVAL-DESIGN.md](CONCEPT-EVAL-DESIGN.md) fixes the
+unit, thresholds and order in which outcomes may be read.
+
 ### The gate
 
 `candidate.rs` decides what happens to a proposed change, and it is **pure**

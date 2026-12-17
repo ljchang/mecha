@@ -269,6 +269,8 @@ session.rs   append-only JSONL transcripts; a rewrite record when compaction edi
 runlog.rs    the run-quality corpus: every recorded outcome, read back across sessions
 census/      counts of completed sessions, independent origins, call patterns and
              retry outcomes, with no content or identifiers in the report
+concept_eval.rs the arithmetic for scoring a concept on held-out points and
+             deciding whether its later shadow matches justify admission
 homeostat.rs the conditions a run happened under, recorded beside what it did
 system.rs    the machine's state, read in one place: a per-minute series of numbers
              and closed categories, plus a model's name (R6) and never a unit's;

@@ -20,23 +20,45 @@
 //! cryptographic randomness, and `rand` would be a new dependency in a crate
 //! that reads the owner's transcripts.
 
+fn generator(seed: u64) -> impl FnMut() -> u64 {
+    let mut state = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+    move || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        state
+    }
+}
+
 /// Fisher–Yates, seeded.
 ///
 /// Backward, and over the whole vector — [`take_uniform`] then takes a prefix,
 /// which is uniform because the shuffle was complete. Truncating an *unshuffled*
 /// list is the bias this exists to escape.
 pub fn shuffled<T>(mut v: Vec<T>, seed: u64) -> Vec<T> {
-    let mut state = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-    let mut next = || {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (state >> 33) as usize
-    };
+    let mut draw = generator(seed);
+    let mut next = || (draw() >> 33) as usize;
     for i in (1..v.len()).rev() {
         v.swap(i, next() % (i + 1));
     }
     v
+}
+
+/// Draw `k` indices from `0..n` with replacement, or none from an empty pool.
+/// Stream them so a bootstrap need not allocate every resample at once.
+pub fn with_replacement(n: usize, seed: u64, k: usize) -> impl Iterator<Item = usize> {
+    let mut draw = generator(seed);
+    let width = n as u64;
+    // Multiply into equal buckets and reject the excess (2^64 mod n).
+    // Taking the low bits of an LCG cycles predictably for powers of two.
+    let excess = width.wrapping_neg().checked_rem(width).unwrap_or(0);
+    let count = if n == 0 { 0 } else { k };
+    (0..count).map(move |_| loop {
+        let product = u128::from(draw()) * u128::from(width);
+        if product as u64 >= excess {
+            break (product >> 64) as usize;
+        }
+    })
 }
 
 /// A uniform draw of at most `k`, reproducible from `seed`.
@@ -75,6 +97,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn replacement_draws_can_repeat_and_cover_the_pool() {
+        let sample = |seed| with_replacement(8, seed, 8000).collect::<Vec<_>>();
+        let indices = sample(42);
+        assert_eq!(indices, sample(42));
+        assert_ne!(indices, sample(43));
+        assert_eq!(indices.len(), 8000);
+        assert!(indices.windows(2).any(|w| w[0] == w[1]));
+        let mut counts = [0; 8];
+        for i in indices {
+            assert!(i < counts.len());
+            counts[i] += 1;
+        }
+        assert!(counts.iter().all(|&n| (850..1150).contains(&n)));
+        assert_eq!(with_replacement(0, 1, usize::MAX).next(), None);
+        assert_eq!(with_replacement(1, 1, 0).next(), None);
+        assert!(with_replacement(usize::MAX, 0, 64).all(|i| i < usize::MAX));
+    }
+
+    #[test]
     fn a_seed_stream_repeats_from_its_seed_and_never_repeats_a_draw_in_a_row() {
         let (a, b) = (SeedStream::new(7), SeedStream::new(7));
         let first: Vec<u64> = (0..5).map(|_| a.next()).collect();
@@ -86,6 +127,8 @@ mod tests {
 
     #[test]
     fn the_same_seed_draws_the_same_sample_and_a_different_one_does_not() {
+        // Sharing the generator must preserve earlier holdouts.
+        assert_eq!(shuffled((0..8).collect(), 42), [1, 7, 2, 6, 4, 5, 3, 0]);
         let items: Vec<u32> = (0..40).collect();
         assert_eq!(
             take_uniform(items.clone(), 42, 8),
