@@ -83,7 +83,7 @@ So the recommendation is the third option in the brief:
 
 | | Finding | Mark |
 |---|---|---|
-| Latest release | **1.6.1, 2026-10-23** when this was written. 1.6.0 was 2026-10-20 and 1.5.0 2026-09-29. The measurements added 2026-12-15 (M-C4 in part, M-C7, M-C8, M-C9 in part) were on 1.7.1, from Homebrew (`container --version`), whose release date is 2026-11-06 on the releases page | [V] releases API, for 1.6.1 |
+| Latest release | **1.6.1, 2026-10-23** when this was written. 1.6.0 was 2026-10-20 and 1.5.0 2026-09-29. The measurements added 2026-12-15 (M-C4 in part, M-C7, M-C8, M-C9 in part), and M-C2's on 2026-12-16, were on 1.7.1, from Homebrew (`container --version`), whose release date is 2026-11-06 on the releases page | [V] releases API, for 1.6.1 |
 | First 1.0 | **1.0.0, 2026-06-09**, a year after 0.1.0 (2025-06-09). 0.12.3 (2026-04-30) was the last 0.x | [V] |
 | Versioning | "Its release versions are product versions, not semantic versions." The CLI "generally" keeps compatibility within a major release, but "breaking changes may occur occasionally". `cluster` is experimental | [V] README at 1.6.1 |
 | Breaking changes since 1.0 | ⌨️ CLI breaks in 1.3.0 (`--scheme auto` removed) and 1.5.0 (`k8s start` removed). 👩‍💻 API breaks in 1.4.1 (`system status` shape; JSON no longer escapes `/`). 1.0.0 itself reshaped the `ls`/`inspect` JSON of containers, images, networks and volumes | [V] release notes |
@@ -611,6 +611,10 @@ cost under a near-unconfined profile, not the shipping profile's cost. The
 3a-mac slice measures that.
 
 **M-C2: concurrent boots**, which tests the serialization claim.
+*Measured 2026-12-16* (container 1.7.1, the browser's image, for
+`BROWSER-DESIGN.md` §12.4): one start-and-exit takes 0.65 s; 8 at once
+all succeed, the last at 4.8 s; 16 at once, twice, all 32 succeed, the
+last at 9.1 s. Boots serialize, at about 0.55 s each, and none hung.
 
 ```bash
 hyperfine -r 5 "seq 4 | xargs -P4 -I{} container run $F mecha-monty:1.4.0 -c 1" \
@@ -804,7 +808,8 @@ container kill ac-host ac-sleep ac-mem ac-busy ac-idle 2>/dev/null; container de
 **What decides it:**
 - M-C9 decided that option A needs a reaper (measured in part, §8: a
   killed client leaves its VM running).
-- M-C1, M-C2 and M-C13 decide whether the cost is acceptable beside
+- M-C1 and M-C13 decide whether the cost is acceptable beside (M-C2 is
+  measured: boots serialize at about 0.55 s each, §8)
   bwrap's 4 ms.
 - M-C5 decides whether the isolation table in §4 holds as written. M-C7
   and M-C8 are measured (§8). M-C7 answered against §4: vsock is open to
