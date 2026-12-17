@@ -43,10 +43,15 @@ failed tool and one of those calls did not fail, and 0 otherwise.
 Written once per **generation**, before that generation's mining reads
 any outcome.
 
-- **The cut.** Origin groups that hold a point are ordered by their
-  latest session and cut 60 / 20 / 20 by count into train, validation
-  and test, earliest to train (`CONCEPT-CENSUS-DESIGN.md` §7.6 says why
-  the order is by the latest session). A group is on one side whole. A
+- **The cut.** Every eligible origin group, with a scoreable point or
+  without one, is ordered by its latest session and cut 60 / 20 / 20 by
+  count into train, validation and test, earliest to train: the cut of
+  `CONCEPT-CENSUS-DESIGN.md` §7.6, which says why the order is by the
+  latest session. It is the same population on purpose, so the per-side
+  counts the census reports estimate the sides this manifest makes, and
+  so a group with no failure in it, which can still support an
+  arrangement, has a side. The cut counts groups and the floors of §4
+  count scoreable points, so one does not imply the other. A group is on one side whole. A
   tie in the order is broken by the digest of the group's earliest
   session id, so two builds cut alike.
 - **What a row is.** One row per session: the side (or, between cuts,
@@ -91,7 +96,12 @@ any outcome.
   is scored and frozen (its outcomes have been revealed, so it can
   never be a test again), and every shadow group, matched or not. The
   held groups are ordered as above and cut into the new validation and
-  test sides, half each. So every generation is tested on work newer
+  test sides, half each. That makes a later generation's test side
+  about a quarter of the groups first seen since the cut before it, so
+  its floor of 30 scoreable points needs well over 120 new groups: a
+  generation can be inconclusive for want of new work, which is a
+  different reading from the want of power §5 describes, and the report
+  says which. So every generation is tested on work newer
   than everything it learned from, no outcome decides twice, and
   validation is the size of test at every cut, which is the reason the
   census gives it no floor of its own.
@@ -231,7 +241,10 @@ Read plainly:
   is found 0.44 of the time at 30 points where at 0.5 it is 0.70. The
   table is printed again for the generation's own `b` with that
   generation's report, from `b` and the side sizes alone, before the
-  test side is read.
+  test side is read. The table is about the Tested rule and assumes a
+  side that met §4's floor of 5 of each outcome; far from one half many
+  sides of 30 do not (about one in ten misses it at 0.75), and the
+  reprint says how many.
 
 ## 6. The shadow rate
 

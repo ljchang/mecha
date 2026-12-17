@@ -911,9 +911,10 @@ leaves, which `agent::is_recall_delivery` recognises once the stems
 are registered (below) and which the delivery experiment of step 8
 counts by stem, and the execution record's row for the call, marked
 `harness` (below). Four lookups resolve a name today and all four must consult
-the second map for such a call (two more read a name and need nothing:
-the phase gate at the top of `Agent::check` passes a name it cannot
-find on to the resolution below it, and `RunCalls::issue` looks the
+the second map for such a call (three more read a name and need nothing:
+at the top of `Agent::check`, the lookup that asks a tool to redact
+its input for display falls back to the input as given, and the phase
+gate passes a name it cannot find on to the resolution below it; and `RunCalls::issue` looks the
 name up in the turn's sent tool list only to record a schema hash,
 which a tool the model is never sent does not have): `Agent::check`,
 where dispatch
