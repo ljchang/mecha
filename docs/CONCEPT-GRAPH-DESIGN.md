@@ -41,6 +41,20 @@ v6 aligns with the knowledge graph's "Trust without review" ruling of
 `docs/SYSTEM-FUNCTION-DESIGN.md` §5.1 on its local branch. The main
 change: no step waits for the owner's verdict.
 
+v7 (2026-12-16) follows the first census run and two rulings the owner
+made on it (rulings 9 and 10, §14). Real work is tainted by its nature:
+the runs that do the most with tools are the ones that read mail and the
+graph. A miner that reads only clean sessions therefore has almost
+nothing to read. So the gate moves: **a tainted session is mined, every
+node and edge records the least trusted place its content has been
+seen, and what a
+session's taint decides is how a thing is delivered, not whether it is
+learned** (rule 11; §11's delivery classes). Free-text learned rules are
+untouched: `learning`'s clean-only rule stays as it is. On 2026-12-17
+the owner ruled on the two classes that deliver an identifier without
+arming the untrusted axis: the Own class stands, and the vouched class
+is kept for now (rulings 11 and 12).
+
 ## 1. What it is for
 
 The owner's requirement (2026-12-15): reasoning should be able to use
@@ -130,7 +144,19 @@ episodes, entities and outcomes, with a test for admission.
    and never feed learning.
 9. **Delivery never changes the cached prefix.**
 10. **Forgetting reaches it.** Anything derived from a session is removed
-    when the session is forgotten, and not recaptured.
+    when the session is forgotten, and not recaptured. One exception,
+    which errs towards restriction: the `least_trusted` word on a value
+    that other sessions still hold stays where it stood (§5.3), because
+    recomputing it would let a forget lighten the value.
+11. **Taint travels with the node; it does not exclude the session**
+    (ruling 9). A session that held outside content is mined like any
+    other. What it contributes is tagged with the least
+    trusted place the content has been seen (§5.3), and that tag decides the delivery class (§11). A
+    missing or unreadable tag is the most restrictive class, never the
+    least. This rule is about concepts, entities and their edges only.
+    It gives no model's prose a new way into a prompt (rule 8 stands),
+    and it does not touch `learning`, where a reflection from a
+    non-clean session is still excluded with no knob.
 
 ## 4. What the record can and cannot show
 
@@ -247,6 +273,13 @@ mid-run.
 
 ### 5.3 What every node and edge carries
 
+**The corroboration column never earns a delivery class.** Its
+`confirmed` is the knowledge graph's tier, which an independent origin
+of a different kind can reach; §11's delivery class with the heavier
+bar is named **vouched** (the predicate is `vouched`) so that the two
+cannot be confused in code. A value at corroboration `confirmed` with
+no structured source and no recorded owner act is delivered unvouched.
+
 Two separate columns, never one score: the **channel** (observed,
 derived or proposed: who produced it) and the **corroboration** (how
 well supported: unverified, repeated, or confirmed by an independent
@@ -256,6 +289,134 @@ origin of a different kind). The second is the knowledge graph's tier
 Also: evidence locators and digests; completeness (full, partial,
 unknown); the four provenance facts of rule 7; times; and for concepts,
 a version and a status (§9).
+
+**The least trusted place a value has been seen** (rule 11; the field
+is `least_trusted`), one closed word on every
+node and edge that holds a value, from the taint the session *recorded*
+at that message and the block the value sits in:
+
+| Word | Meaning |
+|---|---|
+| `none` | The node holds no value from any session: a role, a concept's shape. A count over sessions is not in this row: it is a statistic about the owner's work, kept for the report and the owner's list, and never delivered to a run |
+| `owner` | The value is in the owner's text (`agent::owner_text`) in a conversation that held no outside content at that message. Owner text in a conversation already armed `untrusted` is `outside`: that is where the owner quotes what is under discussion |
+| `own_store` | A tool result returned it and the result is *recorded* as not from outside (an absent `Message::tool_provenance` entry is `unknown`, not this row) |
+| `outside` | A result marked as from outside returned it, or the conversation already held outside content when a model wrote it into an argument |
+| `unknown` | The record does not say. Delivered as `outside` is, and never vouched for: a value whose provenance cannot be read has nothing for a vouching to be independent of |
+
+A value seen more than once keeps every sighting, and the word used is
+the **most restrictive** any sighting supports, in the order `unknown`,
+then `outside`, then `own_store`, then `owner`. `unknown` is above
+`outside` because it carries one thing more: it is never vouched for. One sighting in outside
+content makes a value `outside` however often the owner's own stores
+return it afterwards, because a file read back from local disk may be an
+attachment the same sender wrote: `fs_read` marks nothing as from
+outside. The field is named for that and not "first seen", because in
+this repository "first seen wins" already means the earliest sighting
+wins (`grounding::calls`), which is the relabelling this rule forbids.
+A value's reappearance in a concept delivery is **not a sighting**.
+What a delivery leaves in a transcript is not a tool result: the loop
+keeps the rendered text as a user message under the delivery's stem
+(§11). So this reader skips any user text under a registered delivery
+stem, as `agent::is_recall_delivery` does for the owner's speech and
+for independent evidence. A peer session's delivered message is user
+text too, and is kept out of the `owner` word by a different list:
+`agent::owner_text` already drops it as harness voice
+(`mailbox::DELIVERY_STEM`), so the `owner` word is read through
+`owner_text` and never through the delivery-stem check alone.
+Otherwise a vouched delivery, whose result is
+not marked as from outside, would leave a lighter sighting behind, and
+forgetting the session that held the original `outside` one would then
+lighten the value.
+
+That covers the two harness-issued tools of §11 and not the prose
+recall, `concept_recall`, which the model calls and which leaves an
+ordinary tool result. It marks that result as from outside only when a
+supporting run's was or a record could not be read, so read as a store
+it could be a value's first or only sighting and hand it `own_store`
+from a delivery. The same holds for every tool that reads a memory
+store back: `span_recall` and `episode_recall` also mark a result as
+from outside only when something quoted in it was, and the span
+indexer does not mark an owner-labelled passage from a tainted session
+as outside, which is the value the table above calls `outside`. So
+this reader also skips, **by name**, the results of the two delivery
+tools and of every tool in `tool::episodes::MEMORY_TOOLS`, the prose
+recall among them, as §11 has the miner skip the delivery tools when
+it reads an arrangement. The names are one closed list in code that
+this reader and the miner both derive from, so a new memory tool is
+added in one place. A value whose only sighting is in such a result is
+`unknown`: a memory tool returns what an earlier session held, and the
+sighting that counts is the one in that session.
+
+**Forgetting does not lighten a value either.** A sighting belongs to
+a session, and forgetting the session removes it (rule 10). If the word
+were recomputed from the sightings that remain, forgetting the one
+session that held a value's `outside` sighting would hand the value to
+the Own class by a route no bar was paid for. So the word is kept on
+the node and only ever moves towards more restrictive: forgetting
+removes the sighting's locator, digest and evidence, and leaves the
+word where it stood. One closed word about a value that other sessions
+still hold is not content of the forgotten session. When the last
+sighting of a value is forgotten, the node goes with it.
+
+Nothing relabels a value downwards. The one way to a lighter delivery
+is the vouched class of §11, which has its own bar.
+
+**A sighting that cannot be placed is `unknown`.** The taint timeline
+is indexed on the message list a session loads to. §4 lets the miner
+read history that is no longer on that list (`Session::messages_ever`),
+and a position from one list means nothing on the other. After a
+compaction alone the error happens to be safe: `messages_ever` keeps
+first-seen order and the timeline's merged taint survives a rewrite,
+so a too-large index reads equal or more taint. It is not safe after
+`Record::GoalContextClear`, which resets the merged taint and drops
+the checkpoints: a sighting from before the clear, asked about at its
+old position, reads the lighter taint that came after. So the rule
+does not depend on which case it is. A sighting is given a word only
+where its message can be placed on the loaded list; anywhere else it
+is read as `Session::messages_ever_before` reads what it cannot place,
+as unreadable, and its word is `unknown`.
+
+**An argument a model wrote is not a sighting in a clean
+conversation.** A model writes identifiers into arguments, and where
+one came from is not in the argument (`value_match` says as much). In a
+conversation that held outside content the argument is an `outside`
+sighting, as the table says. In one that did not, it adds no sighting
+at all: the value takes its word from where else it has been seen, in
+the owner's text or in a result. A value seen nowhere but a model's
+argument is `unknown`. That is rule 8 applied to identifiers: what a
+model wrote is not the owner's and not a store's, whatever the
+conversation held.
+
+Two readers supply the word, and step 6 needs both. Whether a result
+was marked as from outside is `Message::tool_provenance`, per result; an
+entry that is absent, as on old recordings, is `unknown`. Whether the
+conversation already held outside content at a message is the taint
+timeline (`TaintTimeline::covering`), the reader the census uses for its
+check 9.
+
+**What `owner` and `own_store` cannot see, stated plainly.** Neither
+word proves a value was not written by someone else. The owner may paste
+a mail into a conversation that was clean until then, and `fs_read` may
+return an attachment; `agent::owner_text` cannot tell typed from pasted,
+and no mark is set in either case. These two words therefore mean "the
+live harness did not treat this as outside content when it arrived", no
+more. That is the same blind spot the live interlock has: the
+conversation in which the paste happened was not armed by it either. So
+a delivery at the Own class (§11) arms no less than the run the value
+came from, and no more. What it does change is **reach**. In the run
+where the owner pasted a mail, the address in it could be used by that
+one conversation, with the owner there. Delivered at the Own class, the
+same value travels to conversations that never read the mail,
+unattended ones included, with nothing on the untrusted axis. For a
+pasted mail the record's silence is not evidence that the value was the
+owner's; it is nearer `unknown` under another name. That is a cost of
+the Own class. The alternative was to deliver `owner` and `own_store`
+identifiers unvouched until the owner has acted on them, as `outside`
+ones are; the owner accepted the cost and kept the class (ruling 11).
+The design does not claim to close a gap the
+taint record itself has; it declines to widen it, which is why nothing
+relabels downwards and why §11's vouching asks for more than the
+absence of a mark.
 
 Counts are kept in five separate columns, never one "held" number:
 **offered**, **acted on**, **independently verified**, **contradicted**,
@@ -369,10 +530,10 @@ into runs through a structural channel. So:
 
 | Before it is | It must |
 |---|---|
-| Scored | Come from a local quarantined pass over authorised training inputs only. Parse in a bounded, closed, typed grammar: no unknown operator, no free string, no executable predicate, no invented reference, no recursion. Code rebuilds the bindings and checks the evidence itself |
+| Scored | Come from a local quarantined pass over authorised training inputs only. Authorised is about who may read a record (rule 7); a session's taint does not remove it from training (rule 11). Parse in a bounded, closed, typed grammar: no unknown operator, no free string, no executable predicate, no invented reference, no recursion. Code rebuilds the bindings and checks the evidence itself |
 | Stored | Be kept as model-proposed. Every revision consulted, including rivals and counterexamples, is rechecked for currency, authority and scope, and registered for forgetting |
 | Shadow-matched | Be a frozen version that passed an independent test. Matches are logged, protected and forgettable, and influence no action, question, prompt or learning |
-| Delivered | Have complete clean coverage, authorised dependencies, and admission by the computed rule of §9. What a run sees is rendered by the harness from verified bindings. No byte chosen by the proposer is ever rendered |
+| Delivered | Have complete coverage (every supporting record read, and the least-trusted word of every value resolved; `unknown` is a resolution, §5.3). This is a second place the gate moved: a value whose provenance cannot be read used to stop delivery and now sends an entity to the unvouched class. It does not hold for a concept's own support: a supporting record that cannot be read at all is still not coverage, and the concept is not delivered. It must also have authorised dependencies, and admission by the computed rule of §9. What a run sees is rendered by the harness from verified bindings, at the delivery class its support earns (§11). No byte chosen by the proposer is ever rendered |
 
 The existing concept code is the model for the checks
 (`memory::concept::{prepare_concept_mode, recheck_sources,
@@ -432,12 +593,14 @@ episode raises its priority for alignment.
 
 v1's test could pass without measuring anything. The contract:
 
-0. **Clean episodes only, for anything that can be delivered.** Rule 7
+0. **Every eligible episode trains; its taint is carried, not used to
+   exclude it** (rule 11, replacing "clean episodes only"). Rule 7 still
    passes every consulted source's restrictions on, counterexamples
-   included, and §7.1 delivers only on complete clean coverage. So the
-   episodes a deliverable concept is mined, weighed and tested on are
-   the clean ones; untrusted episodes are counted (the census reports
-   them) and train nothing that reaches a run.
+   included: what it passes on now includes each value's least-trusted
+   word (§5.3), and that decides the delivery class (§11). A concept
+   with any tainted support needs the three-group floor of §11 before
+   it is scored. Results are reported twice, over all episodes and over
+   clean ones alone, so the effect of the relaxation stays visible.
 1. **A frozen split manifest**, written before mining: train,
    validation and test; cut by time over origin groups, earliest to
    train and latest to test (`CONCEPT-CENSUS-DESIGN.md` §7.6 says why),
@@ -516,7 +679,8 @@ nothing here rests on it. So **admission is computed, with no owner gate**:
   concept is looked up and logged, never shown, until its shadow matches
   line up with what later happened at a declared rate.
 - **Then code admits it** as provisional, if every source is authorised
-  and clean (§7.1). Admission says the concept predicts. Whether
+  and its coverage complete (§7.1), and if its support meets the floor
+  for concepts with tainted support (§11). Admission says the concept predicts. Whether
   delivering it helps is a separate test, the paired on/off trial of §8
   item 9, and the first delivery is that experiment (step 8).
 - **Independence is by origin, decided by code.** Two runs of one task,
@@ -533,8 +697,8 @@ nothing here rests on it. So **admission is computed, with no owner gate**:
   once. Demotion is reversible and carries a reason; nothing is deleted.
 - **A list the owner can read and revoke**, which nothing waits on.
 
-Only clean, harness-rendered structure is delivered. A model's prose
-never is.
+Only harness-rendered structure and typed identifiers are delivered,
+each at its class (§11). A model's prose never is.
 
 ## 10. Organising structure
 
@@ -638,9 +802,10 @@ result counts as outside content varies. And "no value" is not "no
 information": which admitted concept fires is itself chosen from the
 owner's recorded sessions. The channel that leaves is bounded: one
 choice among the admitted set per delivery, at most two deliveries a
-run, drawn from clean episodes, with no byte from any earlier session.
-Clean means free of untrusted content, not of private content, so the
-bound is on size and not on origin. It is accepted for the experiment
+run, with no byte from any earlier session. Since ruling 9 the episodes
+behind that choice may have held outside content, so the bound is on
+size and on the floor below ("What a tainted source can still do"), not
+on origin. It is accepted for the experiment
 because the alternative is a delivery that removes the retry it exists
 for, and it is to be looked at again when step 8 turns this paragraph
 into code.
@@ -652,19 +817,463 @@ site arms `private` itself, so a fold is taint-neutral only where its
 site chooses not to arm.) A recall after a failed call is a dispatched
 tool. So step 8
 cannot deliver this form through `concept_recall`, whose declaration
-would arm both: it needs a tool of its own, registered with the
-narrower declaration, and a test that a delivery through it leaves the
-conversation's taint as it found it.
+would arm both: it needs a tool of its own, with the narrower declaration, and a
+test that a delivery through it leaves the conversation's taint as it
+found it. ("Delivery classes" below says where that tool is held: not
+in the registry a run's tool list is built from.)
 
-**`untrusted`.** A structural concept's delivery
-does **not** arm `untrusted`: §7.1 admits only clean, complete coverage
-and the harness renders it from verified bindings, so no outside byte
-is in it. That matters because the first moment is after a failed
-call: arming `untrusted` there would have the interlock refuse the very
-retry the delivery is for, in any conversation already holding private
-data, and would end learning for the session. The existing prose
-deliveries keep their own rule (`tool::concepts`: outside content when
-any supporting run's was, or when a record could not be read).
+**`untrusted`.** A structural concept's delivery does **not** arm
+`untrusted`, whatever sessions it was mined from: the harness renders it
+from this run's own tool names and closed-vocabulary relations, so no
+outside byte is in it. Before ruling 9 that followed from admitting only
+clean coverage; now it follows from what is rendered, and from the floor
+below. It matters because the first moment is after a failed call:
+arming `untrusted` there would have the interlock refuse the very retry
+the delivery is for, in any conversation already holding private data.
+The existing prose deliveries keep their own rule (`tool::concepts`:
+outside content when any supporting run's was, or when a record could
+not be read).
+
+### Delivery classes (rulings 9 to 12)
+
+What a delivery arms follows from the least-trusted word (§5.3) of what it
+renders, through the one place a dispatched tool's result arms the
+conversation, `jobs::arm`: `private` when the tool **declares** it, and
+`untrusted` when the tool declares it **and** this result is marked as
+from outside (`ToolOutput::external`). Both axes need the declaration;
+the mark only decides the second. A recall after a failed call is a
+dispatched tool (`ErrorRecall`'s `tool`), and a declaration is fixed
+when the tool is built, so the classes cannot be a union computed
+at render time. There are **two tools**:
+
+- a **structure tool**, declaring neither axis, that can render only the
+  structure class. It is the tool whose test is that a delivery leaves
+  the conversation's taint as it found it;
+- an **entity tool**, declaring `private` and `untrusted_input`, as
+  `concept_recall` does today, that renders identifiers. It arms
+  `private` on every call, whatever it renders, and arms `untrusted`
+  exactly when an unvouched identifier is in the result, by marking
+  that result as from outside (`ToolOutput::from_outside`). The
+  declaration is what the tool can return and the mark is what this
+  call did. A tool declaring `private` alone would arm nothing on the
+  untrusted axis however its result was marked, and ruling 10's cost
+  would silently go unpaid.
+
+**Only the harness calls them.** A tool in the run's registry is
+described to the model and callable by it, and neither existing way of
+narrowing that is safe to lean on. A surface restriction is a union.
+The run's denylist (`RunContext`'s `withheld`) is read where a call is
+checked (`Agent::check`), where a program's reach is built
+(`Agent::program_reach`) and at a few availability checks, and
+`Registry::specs_for` is not one of them: a withheld tool is still
+described to the model in every run, and every run's cached prefix
+pays for it. The list is empty by default, so
+every door that builds a run would have to remember both names; and
+`withholding` assigns, so one later call clears them. A guard every
+door must remember fails open.
+
+So the delivery tools are **never put in the registry a run's tool list
+is built from**. Today's `Registry` is one map with no hidden entry:
+`specs_for` lists from it and arming looks capabilities up in it by
+name, reading a name it does not find as both axes. One map cannot
+hold a tool that is armed by its own declaration and is not described
+to the model. So step 8 adds a second, harness-only map on the agent,
+which `specs_for` never reads, and which dispatch and the capability
+lookup consult **only for a call issued from the harness's recall
+site**. A call a model sends naming either tool does not reach that
+map and is an unknown tool, refused like any other.
+
+What marks a call as issued from the recall site is an explicit
+argument on `Agent::dispatch` that only the loop's recall slot sets.
+It is not the call id: `agent::is_harness_call` reads a prefix a model
+can imitate, and its own comment says a gate must never rest on it.
+And it is not the path through `Agent::dispatch_one`, which is public,
+has several callers in the command line and the server, and in persona
+replay is handed a name from a recorded call. A `dispatch_one` call
+naming either delivery tool is refused as an unknown tool, and step 8
+tests that, so the refusal holds for a replayed call as for a model's
+own.
+
+The harness's call still goes through `Agent::dispatch`, the one path
+every call takes, and not a second one beside it: the same order of
+interlock, hook and approver, the same cap in `jobs::render`, the same
+arming in `jobs::arm`. The declaration
+arming reads is the tool's own, read from the tool in the second map,
+never supplied by the caller. Two things differ. One is which map a
+name is resolved in, decided by where the call was issued. The other
+is the trace: both existing recall sites hand `dispatch` a trace they
+then discard, and the delivery keeps that, so a harness-issued delivery
+is not in the run's trace. Its record is the stemmed user message it
+leaves, which `agent::is_recall_delivery` recognises once the stems
+are registered (below) and which the delivery experiment of step 8
+counts by stem, and the execution record's row for the call, marked
+`harness` (below). Four lookups resolve a name today and all four must consult
+the second map for such a call: `Agent::check`, where dispatch
+resolves the name (it also applies the active surface restriction,
+which a harness-issued delivery does not inherit, or a run with a
+skill loaded would have its delivery refused; the run's denylist it
+does keep, so a door that withholds a delivery tool by name has
+switched deliveries off for that run, as a harness call honours what
+the run withholds today),
+`Agent::terms` (which
+feeds `jobs::arm` and the wrapper decision in `jobs::render`, so a
+missing entry there reads the tool as declaring both axes: that arms
+`private` on a structure delivery, which must arm nothing, and changes
+nothing for an own-class one, because `untrusted` and the wrapper both
+also need the result marked as from outside), `Agent::call_effect` (the effect
+class the recall site hands the execution record when it issues the
+call; a name it cannot find is recorded `Undeclared`), and
+`Agent::turn_taint`, the
+forecast the interlock is gated against. The last fails the other way
+from the rest: a name it cannot find contributes neither axis, so the
+forecast for the other calls dispatched with it is too low. The recall
+site dispatches a delivery alone, so nothing follows from that today,
+but it is on the list so that a change that batches a delivery with a
+turn's calls does not find it in review of the code.
+
+The registry also has three sweeps over its one map that a tool in a
+second map is invisible to: `Registry::forget_conversation_state` and
+`Registry::forget_conversation`, which are how forgetting reaches a
+tool's own state (rule 10), and `Registry::carried_state`, which
+carries tool state across a compaction. The delivery tools hold **no
+state of their own**: the per-run count is the loop's, and what they
+render is read from the store at each call. That is a rule for step 8
+and not an observation, with a test that neither tool keeps anything
+between calls; a delivery tool that grew state would have to be wired
+into all three sweeps first.
+
+A harness-issued delivery is not in the run's trace and leaves no
+call and result among the transcript's messages, but it is in the
+execution record: the recall sites issue their call through
+`convo.calls.issue` with `harness` set, and the row is written as a
+`Record::Call` like any other. So the miner does meet the call, and
+skipping the two delivery tools by name when it reads an arrangement
+is the first guard and not a spare one, beside skipping a delivery's
+stemmed text and leaving out every row marked `harness`. Without it,
+delivery rule 3 (below) classes a tool the run's registry does not
+know as `Chosen`, and every session that received a delivery would
+have its arrangement cut off at the delivery.
+
+Keeping the model out is the choice, and it is what makes the rest
+small. If the model could call the structure tool it would be an
+uncounted channel out of earlier sessions that arms nothing, and the
+design would need a run identity for a per-run limit, delivery readers
+that recognise a tool result, and a second set of resume tests. With
+the harness as the only caller, the per-run limit stays the loop's own
+count (`error_recalls`), a delivery is always a stemmed user message
+that `agent::is_recall_delivery` recognises once the new stems are
+registered, and there is one form to arm on resume. The memory
+recorder's walker (`memory_session::recording::Walk::delivery`) is not
+that reader: it sits behind the `memory-prototype` feature and
+reconciles stemmed text against a tracked memory-tool attempt, which a
+harness-issued concept delivery does not have. Step 8 counts
+deliveries with a reader of its own over the registered stems. `concept_recall` stays as it is, callable by the
+model, under its own declaration.
+
+**A delivery has one class: the most restrictive of anything it
+renders.** A delivery may render several identifiers, and they need
+not share a class. The entity tool marks the result as from outside
+when any of them is unvouched, and the stem the result is folded under
+follows the same rule, because on a resume the stem is all that arms.
+The order is structure, own, vouched, unvouched: vouched is above own
+though the two arm alike, because a vouched value's word is `outside`,
+and the experiment counts by stem.
+
+**The harness matches first, then picks the tool.** The matcher this
+section adds, which sees the run's calls so far, runs in the recall
+slot before anything is dispatched. Its result says which class the
+delivery would be, and the harness dispatches the tool for that class
+with the matched concept as its input and folds the result under the
+stem for that class. `ErrorRecall` cannot do this today: it holds one
+`tool` and one `stem`, fixed when the run is configured, and its input
+closure sees only the failed call's name and error text. Step 8 gives
+it a per-result choice of tool and stem; `ResultRecall`'s `failed_stem`
+is the precedent for a second stem.
+
+**Arming has to survive a resume.** A harness-issued recall does not
+leave its call and result in the transcript: the loop keeps the
+rendered text, folded into a user message under the cue's stem. After
+that the only record that the delivery armed anything is the session's
+taint record, and when that is torn or predates the field,
+`Taint::arm_for_content` re-derives taint from the transcript **by
+stem**. `fold_situation_brief`, the precedent for the `private` axis,
+arms in both places. So each of the four classes has its own stem and
+`arm_for_content` knows all four: the unvouched stem arms both axes,
+the vouched stem and the own stem each arm `private`, and the structure
+stem arms nothing and is registered so that it is recognised and not
+read as the owner's words. Own and vouched arm alike and are kept as
+two stems because the delivery experiment counts by class, and the
+stem is what tells the classes apart in a transcript. Without this, a rendered identifier that
+outside content supplied would sit in a resumed conversation with
+nothing arming the interlock.
+
+When `[security] mark_untrusted_output` is on, `jobs::render` wraps a
+result marked as from outside as third-party data. An unvouched
+delivery is so marked, so the harness's own rendered identifiers are
+shown to the model in that envelope. That is the correct label for the
+identifier and it is the one place a harness-rendered string is
+presented as outside content; it is said here so that step 8 does not
+find it as a surprise. It has a measured cost elsewhere:
+`MEMORY-RETENTION-DESIGN.md` §11.6 found a model setting a correct
+hand-over aside and citing the outside-content wrapper around it, and
+`ResultRecall`'s `own_voice` exists to drop that wrapper. It is not
+dropped here, because for an unvouched identifier the label is true.
+So an unvouched delivery may be discounted by the model for its
+envelope, and the delivery experiment reports the unvouched arm apart
+from the own and vouched arms, so that "the model discounted it" is not
+read as "the concept did not help".
+
+The **vouched** class is itself a relaxation, separate from ruling 10,
+which covers only the unvouched case: it delivers a value that did
+arrive in outside content without marking the result as from outside.
+The live rule is that taint keys off that mark. What is offered in
+exchange is the bar above. The conservative alternative was to have no
+vouched class and deliver every `outside` value at the unvouched one.
+The owner ruled on 2026-12-17 to keep the class for now (ruling 12),
+with the widening below stated.
+
+| Class | What is rendered | `least_trusted` | Arms |
+|---|---|---|---|
+| Structure | Roles and a concept's shape: this run's own tool names and closed-vocabulary relations, and nothing computed over earlier sessions (no count) | `none` | Neither axis |
+| Own | A typed identifier | `owner` or `own_store` | `private` |
+| Vouched | A typed identifier | `outside`, and vouched for by a structured source **the correspondent does not populate**, or by **the owner's recorded act on it** (both below). An independent origin of a different kind does not vouch for here yet | `private` |
+| Unvouched | A typed identifier | `outside` or `unknown`, not vouched for | `private` and `untrusted` (ruling 10) |
+
+The knowledge graph's confirmed tier (§18) has three conditions. Two
+are used here, each read more narrowly, because this class is the only
+way to a lighter delivery and each condition has to hold against the
+party who wrote the value.
+
+The remaining one, an independent origin of a different kind, is **left out
+until the graph side builds it**. Read from this store alone it would
+be "a sighting in a different service from a different floor group",
+and floor groups cannot join one party's two channels: a correspondent
+who mails and also writes on Slack, or mails and publishes a page,
+reports two sources and would vouch for their own value. That is ordinary
+behaviour, so the condition would fire often, and it is the condition
+that would let a model type a delivered address into a send with the
+interlock silent (delivery rule 2, below). Telling one party from two needs identity
+resolution across channels, which is the knowledge graph's work and not
+this store's. When its tier exists, this class reads it.
+
+A structured source vouches for an identifier only when the person the identifier
+belongs to did not fill it in: an address book the owner wrote, or a
+directory a third party maintains, read through its own tool. **No such
+store exists in this repository today.** `mail_triage::contacts` is not
+one: it is built from the senders of received mail, ranked by how often
+they wrote, so it is the envelope aggregated, and its display names are
+the senders' own. A contacts store collected from correspondence
+vouches for nothing, however it is presented. Until a store the owner
+authors exists, the owner's recorded act is the only vouching there
+is. The envelope of the message an identifier arrived
+in is structured and does **not** vouch: every sender would then
+be vouched for by the act of sending, and the class would swallow ruling
+10 instead of sitting beside it. The same field reads opposite ways in
+its two uses: the provider-reported sender is trusted for *merging*
+floor groups, where it limits a sender's reach, and not for
+*vouching for* a value, where it would extend it.
+
+The owner's-act condition is deliberately narrower than that tier's
+"the owner's own text". `agent::owner_text` cannot tell what the owner wrote from
+what the owner pasted, and quoting the mail under discussion into a chat
+is ordinary use, so free owner text naming an identifier would vouch
+for whatever a sender put in the mail. §5.3 accepts that signal for the
+`owner` word, where it only reproduces what the live harness already
+believed about a value never seen as outside. Vouching is a
+different act: it *lightens* a value the record knows came from outside,
+and for that the absence of a mark is not enough. What vouches is an act the harness records
+as the owner's and that names the identifier in a structured field: a
+send the owner released to that address (the outbox's record of the
+release), a recipient the owner saved (no such store exists yet; the other two acts have records today), a path the owner granted by writing it (a `[[grant]]` line or a typed `/grant`: `grant::Source::Config` or `Owner`). A grant made by a yes on a card (`Source::Approved`) does not vouch, and neither does `Unknown`: there the path string is the model's and may have been read from outside content, the yes grants the whole folder the path sits in, and `grant.rs` already names that prompt as what an injection engineers. This is
+also what stops a correspondent the owner already writes to from being
+treated as a stranger.
+
+**What vouching widens.** A release in the outbox is an act over one
+message: the owner approved sending this text to that address. The
+vouched class reads it as a standing fact about the address, which is
+then delivered to every later run, unattended ones included, in
+conversations that never read the mail it came from, with `untrusted`
+silent and a model free to type it into a send (delivery rule 2,
+below). There is also
+a circular route to it. In a conversation that holds outside content
+and no private data, the interlock does not fire, so a model can stage
+a send to an address it read in a fetched page; if the owner releases
+that draft, the address its author supplied is vouched from then on.
+The bar is then "the owner released one draft", which is a real act
+and a thinner one than the word suggests. This is a cost of having the
+class, it is the owner's to weigh, and the alternative is to deliver
+every `outside` value unvouched until a store the owner authors exists.
+
+Ruling 10 chose delivery over withholding for the unvouched class,
+and its cost is stated: such a delivery marks its result as from outside
+(`ToolOutput::from_outside`), so in a conversation that holds private
+data, which the delivery itself arms, it completes the trifecta and the
+interlock refuses every `Chosen` send from then on. A recall can
+therefore switch the interlock on in a run that was clean until it
+asked. Every entity class has a cost on the other guard too, the Own
+class included: each arms `private`, so with the opt-in leak guard
+`block_sends_after_private` on, any entity delivery in a conversation
+that held no private data ends every send for the rest of it, blind
+ones such as `web_search` included. The unvouched class has a second cost, on learning: `learning`'s clean origin
+means no outside content had entered the conversation when a correction
+was made, so after an unvouched delivery every later correction in
+that conversation is excluded from learned rules, with no knob, and
+distillation and the attempts store read the same recorded taint. For a
+run that was already tainted that costs nothing; for one that was clean
+until it asked, it ends rule learning for the rest of the conversation.
+That is the honest reading of what was delivered, and it is why
+there are two tools: a run that needs only the structure goes through
+the structure tool and is never charged for an entity it was not
+shown. The delivery experiment
+counts interlock refusals after a delivery by class, in both arms.
+
+Four rules hold for every class.
+
+1. **An entity is rendered only as a typed identifier** that parses in
+   the closed grammar for its kind (an address, a path within a
+   workspace, a store's id). A name, a subject line or any other free
+   string is never rendered, whatever its least-trusted word. This is what
+   keeps "content" from meaning "prose".
+2. **The harness never takes a destination from a delivery.** No
+   staged or direct send is given a recipient by a concept. This binds
+   the harness only. `mail_send` and `mail_reply` take `to` from the
+   model, which is why they are `Egress::Chosen`, and nothing stops a
+   model reading a delivered address and typing it there. What bounds
+   that is what bounds any model-named destination: the interlock, and
+   the owner's release where sends are staged in the outbox. After an
+   unvouched delivery the interlock refuses every such send. After a
+   vouched one it does not, in a conversation that held no outside
+   content: there the vouched class's bar and the outbox are the
+   whole bound, and that is the cost of having the class.
+3. **No concept contains a tool whose recipient the model can name**
+   (`Egress::Chosen`). The class is taken from the **widest declaration
+   the tool can make**, not from the run it was recorded in: `shell` is
+   `Chosen` unconfined and `None` confined, the surface store keeps a
+   tool's name and schema and never its capabilities, and an arrangement
+   mined from a confined run would otherwise be delivered into an
+   unconfined one. So `shell` is always out, a sandboxed server's tools
+   are classed as if unconfined, and a tool the current registry does
+   not know is `Chosen`. An arrangement that ends in such a call is
+   mined up to the call and no further.
+4. **Matching is not delivery.** The miner and the shadow reader use
+   values of every class to align episodes, inside code that renders
+   nothing. Only what a run is shown is classed.
+
+### What a tainted source can still do
+
+Mining tainted sessions gives whoever wrote the outside content two
+levers, and each has a bound.
+
+| Lever | Bound |
+|---|---|
+| **Selection.** Steer a run into a sequence of calls so that the sequence is learned | A concept whose support includes any session that held outside content needs support from at least three **floor groups** (below) before it is scored, so one message or one thread cannot mint it, and one sender cannot where the record names the sender. Delivery rule 3 above keeps a send out of it. The run-time interlock is unchanged, and three offers with none borne out still retire it |
+| **Planting.** Repeat a pairing ("this kind of work, that identifier") until an edge between them is learned | The floor applies to the edge itself (below), whatever class its identifier has. And an edge to an `outside` value is delivered at the unvouched class until it is vouched, and the unvouched delivery itself arms the interlock against a send. Once vouched, the bound is the bar for vouching and the owner's release in the outbox (delivery rule 2) |
+
+**The floor is on every node and edge with tainted support, not on
+concepts alone.** A concept is structure and an entity is content
+(§5.2), so an edge that carries an identifier (`targets` and
+`mentions`, which join a call to one, and `co_occurs`, which joins two,
+among others) is not a concept's support, and `co_occurs`'s
+own gate is a frequency within the data and no test of origins. Left
+unfloored, one correspondent on one thread could repeat a pairing until
+it was learned, and where the identifier is one the owner has already
+vouched, the pairing would be delivered with the `untrusted` axis
+silent: vouching bounds which identifier, not what it is paired
+with. So an edge whose support includes any session that held outside
+content is not delivered until three floor groups support it.
+
+**Where the floor sits.** For a concept, before it is scored (§8 item
+0), and admission checks it again (§9). The three groups are counted
+over all of the concept's support, not within the training split
+alone. For an entity edge, which is
+not scored, before it is delivered. An entity node has no gate of its
+own because it is never delivered alone: the entity tool renders an
+identifier only by way of an edge that reached it, so the edge's floor
+is the node's.
+
+**Floor groups** are the census contract's origin groups (its §5), made
+coarser in two ways, because those groups were defined to count support
+and are an upper bound on independence, and a bound that carries a
+security argument must err the other way.
+
+- **Groups that share a source of outside content are one.** The
+  source is read from a field the sender does not write, and never
+  parsed from a result's own bytes, where one sender could name a new
+  source in every message. Two sources qualify today. The first is a
+  field a transport writes, and it is not in the session file: the front door's `frontdoor::Record::reply_to`,
+  the address the box proved a stranger controls, written by the drain
+  and joined to a session by `Record::triage_session`. Two groups that
+  share one are merged for the floor. The Slack transport keeps no
+  sender durably (its attach record has channel, thread and session;
+  the one sender it holds lasts only while the connector runs), so a
+  Slack session has no recorded source and falls under the
+  once-per-tool rule below until a transport writes one.
+- **A fetched host is the second, and only when nothing outside
+  chose it.** The host a fetch requested is in the call's input, which a
+  model wrote, and §5.3 already says what that is worth: in a
+  conversation that held outside content at that message, an argument
+  is `outside`. A page that asks for a different host in each of three
+  sessions would otherwise name three sources by typing three strings.
+  So the requested host is a source only for a fetch made while the
+  conversation held no outside content (the taint timeline answers
+  that); any other fetch has no recorded source and falls under the
+  once-per-tool rule below. A host named in a page or a redirect's
+  target is never one.
+- **Mail has no such field today.** `ToolOutput` carries no structured
+  sender, and the mail tools render the envelope's `From:` into the
+  same text as the body, so reading it from a session is parsing bytes
+  a body can imitate. Step 6 therefore adds a recorded source to a
+  result, filled by the tool from the provider's envelope and kept
+  beside `Message::tool_provenance`, and the floor reads only that.
+- **Outside content with no recorded source counts once per tool.**
+  Every session whose outside content came through one tool and has no
+  recorded source is, for the floor, a single group with every other
+  such session of that tool. That covers every mail session recorded
+  before the field exists, search results, and documents. It is coarse
+  on purpose: where the record cannot say who wrote something, the
+  floor assumes one party wrote all of it.
+- **Sessions with no origin key count once between them.** A
+  harness-composed opening with no goal reference, thread or hand-over
+  stands alone as its own origin group. For the floor, all such sessions
+  of one kind are a single group.
+
+All of these merge too much on purpose: two unrelated senders at one
+large mail host become one source. What none of them can do is join
+sources the record names separately: a sender who writes from three
+addresses at three hosts still makes three groups. The same limit is
+reached more cheaply through tools: one party who reaches the mailbox,
+Slack and one fetched page clears three floor groups with no recorded
+source involved at all, since unsourced content counts once per tool.
+Version 2 of the census reads its floor-group count against that. That limit is real
+and is stated rather than closed; step 6 reports, beside each admitted
+concept, how many floor groups it had and how many sources those groups
+named.
+
+The number three is the author's proposal, not a measurement. The
+first run of the census's version 2 is the occasion to revisit it:
+that run reports floor groups beside origin groups, and the number is
+restated with the contract's floors before it, and frozen with them. A
+scheduled trigger's runs stay one origin group however many days they
+span: counting each day's run as independent would let one sender who
+writes daily stand in for several origins, which is the lever the floor
+exists to bound.
+
+What this accepts, plainly: a structural concept delivered at the
+structure class may have been mined entirely from sessions that held
+outside content, and it arms nothing. The argument that this is safe is
+not that nobody wrote what it renders: a server chooses its tools'
+names, and `Taint::arm_for_content` arms `untrusted` for the
+diagnostician's digests on exactly that ground. It is narrower. The
+names rendered are tool names **this turn's prompt already
+describes**, so rendering them adds no byte the run did not have. That
+is a test on the tool list the turn is sent (`Registry::specs_for`,
+which leaves out write tools in the planning phase and anything outside
+an active skill's surface), not on the registry, which holds more. A
+concept naming a tool this turn's prompt does not describe is not
+delivered on that turn;
+the relations are from a closed list; and which arrangement gets
+chosen is bounded by the floor. It is an argument and not a
+measurement; step 8 measures it.
 
 ## 12. How the rest of the harness uses it
 
@@ -688,9 +1297,9 @@ any supporting run's was, or when a record could not be read).
 | 3 | The walker and a **census** (`CONCEPT-CENSUS-DESIGN.md`; its arrangement counts use step 0's extractor): counts only, read-only, bounded, over completed sessions the existing readers already admit (`runlog::Scan::admits` and the narrower transcript rules), no session with an active writer, with the owner's go-ahead | A report: eligible sessions, repeated arrangements across services, usable outcomes, clean support, eligible prediction points, independent held-out matches |
 | 4 | Forgetting: suppression, dependency registration and deletion tests | See below. Covers nodes, manifest rows, indexes, queued work, weights, learned types, prediction records, shadow logs and the stable identifiers kept for graph entities (§5.1). Built before anything that names a session is written |
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
-| 6 | The miner over the pattern language | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
+| 6 | The miner over the pattern language. It is the first step that reads tainted sessions to learn from them, so `CLAUDE.md`'s "provenance gates learning" paragraph gains its named exception in the same change as the miner's code (rulings 9 and 10: concepts, entities and edges, with least-trusted words and the three-group floor; `learning` unchanged), with tests that a value's least-trusted word is never less restrictive than any sighting of it supports, that an unreadable one is `unknown`, that a later `own_store` sighting never lightens an `outside` value, that one sender on three threads is one floor group, that one sender whose messages name three different senders in their bodies is still one, that mail sessions with no recorded source are one floor group between them, that a value appearing only in owner text after outside content entered the conversation is `outside`, that a value whose only sighting is in a message a compaction dropped, or one from before a goal-context clear, is `unknown`, that a value rendered by a vouched delivery and echoed in the stemmed user message it leaves keeps its `outside` word and that message is not read as an `owner` sighting, that a value whose only sighting is in a `concept_recall`, `span_recall` or `episode_recall` result is `unknown` and not `own_store`, that the skipped names are `tool::episodes::MEMORY_TOOLS` and the two delivery tools and nothing else, that a value seen only in a model's argument in a clean conversation is `unknown` and one also seen in the owner's text there is `owner`, that three sessions fetching three hosts after reading outside content are one floor group, that a value at corroboration `confirmed` with no structured source and no recorded owner act is delivered unvouched, that `unknown` beats `outside` when a value has both, and that forgetting the session holding a value's only `outside` sighting leaves its word unchanged | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
 | 7 | A shadow reader: lookups logged, nothing shown. Only for concepts that passed step 6 | Shadow matches line up with what later happened at a stated rate |
-| 8 | The admission rule of §9 (shadow rate met, clean sources), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains the row for the delivery that arms neither axis with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire |
+| 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire. Named tests on the two delivery tools: a structure delivery leaves `Conversation::taint` as it found it; neither delivery tool appears in the tool list sent to the model from any door that builds a run (`run`, `chat`, the TUI, `serve`, batch, eval, triggers, the front door, persona chat, the Slack transport, a subagent), and a model's call naming one is refused as an unknown tool, as is a call through `Agent::dispatch_one` naming one; a run whose denylist names a delivery tool receives no delivery; a structure delivery naming a tool the turn's sent tool list leaves out (a write tool in the planning phase, a tool outside an active skill's surface) is not delivered on that turn; a structure delivery dispatched from the harness's slot arms nothing, checked to fail if its declaration is not what arming reads, and `Agent::terms` resolves a delivery name in the second map, checked to fail when it does not; a delivery rendering an own and an unvouched identifier is folded under the unvouched stem, and one rendering an own and a vouched identifier under the vouched stem; a conversation resumed with an unvouched entity delivery in it and no readable taint record comes back armed on both axes, and with a vouched or an own one on `private` alone; an entity edge with tainted support from one floor group is not delivered; an entity delivery at the unvouched class leaves `untrusted` armed, and at the vouched class leaves that axis as it found it, with the first of that pair checked to fail when the tool's `untrusted_input` declaration is removed, so the second is not passing for the wrong reason |
 | 9 | Labels, word search, the single query interface | Parity with the tools it wraps |
 | 10 | Proposed edges; reinterpretation; organising structure (§10) | Each its own measure |
 
@@ -723,7 +1332,7 @@ other. That shows the fixtures exist, not that real work repeats. Step 3
 answers it, and a thin answer changes the plan: more recording first,
 and mining later.
 
-## 14. Rulings (owner, 2026-12-15)
+## 14. Rulings (owner, 2026-12-15 to 2026-12-17)
 
 | # | Question | Ruling |
 |---|---|---|
@@ -735,6 +1344,32 @@ and mining later.
 | 6 | Does analogy span the owner's world or stay with how work goes | **Work first, and see how it goes** |
 | 7 | Organising structure (§10) | **Keep as a late experiment** |
 | 8 | Existing prose concepts stay provisional beside the structural ones | **Agreed** |
+
+Rulings of 2026-12-16, after the first census run:
+
+| # | Question | Ruling |
+|---|---|---|
+| 9 | May the miner learn from sessions that held outside content? | **Yes: "we need to relax the security for the miner."** Not tool use alone: every node kind. Read as rule 11: mine the session, tag each value with the least trusted place it has been seen, and gate at delivery |
+| 10 | An entity that outside content named and nothing has confirmed: withhold it, or deliver it and arm the `untrusted` axis? | **Deliver and arm the untrusted axis** |
+
+Rulings of 2026-12-17, on the two classes that deliver an identifier
+without arming the untrusted axis:
+
+| # | Question | Ruling |
+|---|---|---|
+| 11 | Identifiers the owner typed or the owner's stores returned (the Own class) are delivered arming `private` alone, though a pasted address then travels to every later run. Keep that? | **"That's fine."** The Own class stands as §11 has it |
+| 12 | Outside identifiers the owner has acted on once (the vouched class) are delivered arming `private` alone, though one released draft vouches for its address from then on. Keep the class? | **"Let's keep it for now."** The class stands; "for now" is read as open to revisiting, and the first occasion is a store of recipients the owner authors |
+
+Ruling of 2026-12-17, on the sessions the census excludes:
+
+| # | Question | Ruling |
+|---|---|---|
+| 13 | Most excluded sessions are old: those with no recorded kind all predate the field, and most of them recorded no outcome. Change the eligibility rules to recover them? | **No. "Let's exclude the older sessions with no outcomes. We will soon have lots of data when we start using the new features."** The eligibility checks stay as they are, no kind is inferred for an old session, and the census is run again once newer sessions have accumulated |
+
+The rest of how ruling 9 is carried out (the least-trusted words, the
+four delivery rules and the three-group floor) is the author's design.
+The number three and a trigger's runs counting as one origin are
+proposals the owner has not ruled on.
 
 ## 15. Evidence
 
