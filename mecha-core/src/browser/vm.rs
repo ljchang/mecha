@@ -448,32 +448,6 @@ mod mac {
         }
     }
 
-    /// Apple silicon, a `container` at a pinned path and a kernel file of
-    /// the pinned name: what can be read without running or hashing
-    /// anything. Not proof; `Vm::find` is.
-    pub fn on_disk() -> std::result::Result<(), String> {
-        if !cfg!(target_arch = "aarch64") {
-            return Err("the browser's VM needs Apple silicon".into());
-        }
-        if !CONTAINER_PATHS.iter().any(|p| Path::new(p).is_file()) {
-            return Err(format!(
-                "no `container` at {} (install Apple's `container` {CONTAINER_VERSION})",
-                CONTAINER_PATHS.join(" or ")
-            ));
-        }
-        let home = dirs::home_dir().ok_or("no home directory to find the VM's kernel in")?;
-        let kernel = home
-            .join("Library/Application Support/com.apple.container/kernels")
-            .join(KERNEL_NAME);
-        if !kernel.is_file() {
-            return Err(format!(
-                "the VM's pinned kernel {KERNEL_NAME} is not there; \
-                 `container system kernel set --recommended` installs it"
-            ));
-        }
-        Ok(())
-    }
-
     /// The pinned kernel, found where `container` keeps its kernels and
     /// proven by its sha256.
     fn pinned_kernel() -> std::result::Result<PathBuf, String> {
@@ -606,19 +580,8 @@ mod mac {
 
         /// [`Vm::find`], saying whether the image is all that is missing.
         pub fn find_why() -> std::result::Result<Vm, Unready> {
-            Self::found().get_or_init(Self::find_why_now).clone()
-        }
-
-        /// [`Vm::find_why`]'s answer if this process has asked already,
-        /// without asking: what a read of the features row may know for
-        /// free.
-        pub fn found_already() -> Option<std::result::Result<Vm, Unready>> {
-            Self::found().get().cloned()
-        }
-
-        fn found() -> &'static OnceLock<std::result::Result<Vm, Unready>> {
             static FOUND: OnceLock<std::result::Result<Vm, Unready>> = OnceLock::new();
-            &FOUND
+            FOUND.get_or_init(Self::find_why_now).clone()
         }
 
         /// Every start condition the Mac answers but the image: Apple

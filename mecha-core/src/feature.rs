@@ -775,8 +775,7 @@ pub struct Facts {
     pub code_worker_installed: bool,
     /// Launcher discovery, including the reason it failed. The jail itself
     /// is checked at startup. No lookup while the switch is off. On a Mac
-    /// only what is on disk (`Launcher::on_disk`): no `container` is run
-    /// and no kernel hashed on a read of this row.
+    /// the start's own answer (`Vm::find_why`), asked once per process.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub browser: Option<Result<std::path::PathBuf, String>>,
     /// What the home holds of a memory store (`memory_home::store`): none of
@@ -849,11 +848,17 @@ impl Facts {
             #[cfg(target_os = "linux")]
             browser: switched_on(global, Feature::Browser)
                 .then(|| crate::browser::chrome::Launcher::find().map(|l| l.browser)),
-            // On a Mac `find` runs `container` and hashes the kernel; a
-            // page load asks only what is on disk, and the start proves it.
+            // On a Mac the row asks what the start asks (`Vm::find_why`), so
+            // it is on only where `browse` would register: a stale image
+            // reads as not ready here too (BRM4). That runs `container` and
+            // hashes the kernel once per process, kept after; a page load in
+            // `serve` pays nothing past the first.
             #[cfg(target_os = "macos")]
-            browser: switched_on(global, Feature::Browser)
-                .then(crate::browser::chrome::Launcher::on_disk),
+            browser: switched_on(global, Feature::Browser).then(|| {
+                crate::browser::vm::Vm::find_why()
+                    .map(|_| std::path::PathBuf::from(crate::browser::vm::BROWSER))
+                    .map_err(|why| why.to_string())
+            }),
             memory_store: crate::memory_home::store(home),
             recall_index: match crate::tool::spans::standing(home) {
                 Ok(None) => RecallIndex::Absent,
