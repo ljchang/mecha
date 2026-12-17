@@ -387,7 +387,7 @@ pub async fn verdict(Json(body): Json<VerdictBody>) -> Response {
         store
             .append(&records)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
-        Ok(records.len() - 1)
+        Ok(records.len().saturating_sub(1))
     })
     .await;
     match write {

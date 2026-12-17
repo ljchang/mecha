@@ -167,6 +167,10 @@ enum Entry {
         posted: usize,
     },
     /// The absolute post count after a stretch of retired, read posts.
+    /// A build older than this line skips it, so its count of posts is
+    /// short while a `ReadThrough` stays absolute: after a downgrade past a
+    /// cut that build can show unread posts as read. Not safe to run an
+    /// older `serve` over a log this build has cut.
     Retired {
         through: usize,
     },

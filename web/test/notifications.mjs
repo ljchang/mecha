@@ -25,7 +25,9 @@ for (const word of words) {
 }
 for (const source of ['task', 'follow-up']) {
   assert.equal(kindOf(source), source);
-  assert.equal(hrefOf({ source, session: 's-2', question: 'q-2' }), '#chat/s-2');
+  // A parked question is answered in Review whatever started the run.
+  assert.equal(hrefOf({ source, session: 's-2', question: 'q-2' }), '#tasks/jobs');
+  assert.equal(hrefOf({ source, session: 's-2' }), '#chat/s-2');
 }
 
 // Conclusions: a known word, or unknown — never done for a newer build's.

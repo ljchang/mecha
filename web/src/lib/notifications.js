@@ -33,12 +33,13 @@ export function sentence(item) {
   return `${name} ${SAYS[conclusionOf(item?.conclusion)]}`;
 }
 
-// Open task and follow-up runs in their chat. A scheduled question
-// still opens Review, where the owner can answer it.
+// Where a notification opens. A parked question is answered where questions
+// are answered, whatever started the run: the run has ended, so its chat
+// has no card for it. Anything else opens the run as its chat; with
+// neither pointer, the list of runs.
 export function hrefOf(item) {
-  const question = typeof item?.question === 'string' && item.question.trim();
   const session = typeof item?.session === 'string' ? item.session.trim() : '';
-  if (question && (!session || !['task', 'follow-up'].includes(item.source))) return '#tasks/jobs';
+  if (typeof item?.question === 'string' && item.question.trim()) return '#tasks/jobs';
   return session ? chatHref(session) : '#tasks/background';
 }
 
