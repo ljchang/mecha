@@ -2462,7 +2462,7 @@
 
 <style>
   .page { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
-  .head { display: flex; align-items: center; gap: 8px; padding: 12px var(--gutter) 0; padding-right: 56px; min-height: 44px; }
+  .head { display: flex; align-items: center; gap: 8px; padding: 12px var(--gutter) 0; padding-right: var(--gutter-gear); min-height: 44px; }
   .grow { flex: 1; }
   .who { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .dtitle { font-family: var(--mono); font-size: 13px; color: var(--accent-400); overflow-wrap: anywhere; }

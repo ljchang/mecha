@@ -72,7 +72,9 @@ export function parseThread(text) {
     const body = ls.slice(j).join('\n').trim();
     const id = headerId(c);
     if (id !== undefined) lined = true;
-    messages.push({ meta, subject, id: id ?? null, body });
+    // The closing count is drawn too. An empty or duplicated id on a
+    // real message must not put its draft under that count instead.
+    messages.push({ meta, subject, id: id ?? null, body, footer: id === undefined });
   }
   // No piece with an id line is not this format (or an older one's): the
   // caller shows the text as it came, never the closing count alone.

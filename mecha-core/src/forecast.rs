@@ -27,7 +27,7 @@
 //!
 //! **Only a run's drafts.** A draft is forecast, and counts as history, only
 //! when it carries the session that staged it ([`forecasts`]). That keeps
-//! the owner's own typed text (`mecha mail send`) out. It also leaves out
+//! older `mecha mail compose` drafts marked `model` out too. It also leaves out
 //! a route that stamps no session: `mecha batch` stamps none, and neither
 //! does an incognito chat, so their drafts are neither forecast nor counted
 //! as unforecast. That is by design, not a lost write.
@@ -117,12 +117,11 @@ pub fn ledger(outbox_root: &Path) -> PathBuf {
 }
 
 /// Whether an item is a draft this forecasts: a message a run drafted,
-/// with a body. `Author::Model` alone is not enough — `mecha mail send`
-/// stages the owner's own typed text through the same `stage`, as
-/// `author: model` — so the draft must also carry the session that staged
-/// it, which a run's route stamps and the owner's CLI does not (review of
-/// #401). One predicate for what is forecast, what counts as history, and
-/// what counts as unforecast.
+/// with a body. `Author::Model` alone is not enough. Before `Author::Owner`,
+/// `mecha mail compose` staged the owner's own typed text as `author: model`.
+/// Keep requiring the session that staged it, which a run's route stamps
+/// and the owner's CLI does not (review of #401). One predicate for what
+/// is forecast, what counts as history, and what counts as unforecast.
 pub fn forecasts(item: &OutboxItem) -> bool {
     item.kind == OutboxKind::Message
         && item.author() == Author::Model

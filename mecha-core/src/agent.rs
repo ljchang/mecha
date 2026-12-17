@@ -14893,16 +14893,12 @@ justification = "echo is off on this box"
         assert!(taint.private && taint.untrusted, "taint only ever grows");
     }
 
-    /// The driver's prose crosses the same boundary as a page reading.
-    /// Script only its answer so the real Browse and Subagent return it
-    /// without needing a running browser.
     #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn a_browse_answer_arms_only_untrusted_then_a_private_read_blocks_a_send() {
+    fn scripted_browse() -> crate::tool::browse::Browse {
         use crate::browser::chrome::Launcher;
-        use crate::tool::browse::{driver_profile, Browse, BrowserTool, BROWSE};
+        use crate::tool::browse::{driver_profile, Browse, BrowserTool};
 
-        let browse = Browse::new(Arc::new(|| {
+        Browse::new(Arc::new(|| {
             let browser = BrowserTool::new(Launcher {
                 browser: "/nonexistent/chrome".into(),
                 bwrap: "/nonexistent/bwrap".into(),
@@ -14919,7 +14915,64 @@ justification = "echo is off on this box"
             );
             crate::subagent::Subagent::new(driver_profile(), Arc::new(child))
         }))
-        .unwrap();
+        .unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn assert_browse_blocked(taint: Taint) {
+        let (mut agent, _) = agent_with_tools(
+            vec![
+                assistant(
+                    vec![Block::ToolUse {
+                        id: "a".into(),
+                        name: crate::tool::browse::BROWSE.into(),
+                        input: json!({"task": "read the title"}),
+                    }],
+                    StopReason::ToolUse,
+                ),
+                assistant(vec![Block::text("stopped")], StopReason::EndTurn),
+            ],
+            vec![Arc::new(scripted_browse())],
+            PermissionMode::Allow,
+        );
+        agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
+        let mut convo = Conversation::user("read the title");
+        convo.taint = taint;
+        let run = agent.run(&mut convo, None).await.unwrap();
+        assert_eq!(run.blocked_sends, 1);
+        assert_eq!(convo.taint, taint, "no page should have reached the parent");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_armed_conversation_is_refused_browse() {
+        assert_browse_blocked(Taint {
+            private: true,
+            untrusted: true,
+        })
+        .await;
+    }
+
+    // The only outside input in the forecast is browse's own.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn private_data_alone_blocks_browse_before_the_first_page() {
+        assert_browse_blocked(Taint {
+            private: true,
+            untrusted: false,
+        })
+        .await;
+    }
+
+    /// The driver's prose crosses the same boundary as a page reading.
+    /// Script only its answer so the real Browse and Subagent return it
+    /// without needing a running browser.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_browse_answer_arms_only_untrusted_then_a_private_read_blocks_a_send() {
+        use crate::tool::browse::BROWSE;
+
+        let browse = scripted_browse();
         let call = |id: &str, name: &str, input| {
             assistant(
                 vec![Block::ToolUse {

@@ -157,7 +157,7 @@ you found, which never resends:
 mecha outbox reconcile DRAFT_ID --outcome delivered --evidence "Appears in Sent at 14:02"
 ```
 
-The web outbox offers the same reconcile action. After confirmed delivery,
+**Mail → Drafts** offers the same reconcile action. After confirmed delivery,
 an exposed error, attributable harm or missed expectation gives the run a
 negative owner verdict. The verdict alone cannot tell you whether a better
 alternative was available. It never stages a task follow-up or writes a
@@ -203,7 +203,7 @@ exposed error, a harm or a missed expectation) or went out clean.
 
 Supplying evidence (`mecha run --appraisal-evidence`), assessing a draft
 (`mecha outbox anticipate`) and recording an outcome (`mecha outbox outcome`) are
-command-line only today. The TUI, the web outbox and Slack show and release
+command-line only today. The TUI, the web app’s **Drafts** list and Slack show and release
 drafts but have no control for predictions or outcomes; an outcome you want
 counted has to be recorded from a terminal.
 

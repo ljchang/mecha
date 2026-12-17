@@ -9,7 +9,7 @@
   // with them, and home shows one line that opens it.
   //
   // Only workflows: the loose drafts and questions `workflow today` also
-  // reports have their own places (the outbox, and this board's waiting
+  // reports have their own places (Drafts, and this board's waiting
   // view). Two duties from ARCHITECTURE.md §Assistant workflows hold here:
   // overdue work shows during a snooze (the server files it `urgent`, and
   // the urgent group renders whatever the reminder state), and a finished
@@ -82,7 +82,7 @@
         {#each item.verification ?? [] as check}<p>{check.passed ? '✓' : 'Needs work:'} {check.evidence}</p>{/each}
         <div class="actions">
           {#if item.session_id}<button onclick={() => navigate(`chat/${encodeURIComponent(item.session_id)}`)}>Open chat</button>{/if}
-          {#if item.outbox?.length}<button onclick={() => navigate('review/outbox')}>Review drafts</button>{/if}
+          {#if item.outbox?.length}<button onclick={() => navigate('drafts')}>Review drafts</button>{/if}
           <button disabled={busy === item.id} onclick={() => act(item.id, 'verify')}>Check completion</button>
           {#if g.key === 'ready'}<button disabled={busy === item.id} onclick={() => act(item.id, 'close')}>Finish workflow</button>{/if}
           <button disabled={busy === item.id} onclick={() => act(item.id, 'snooze', { until: new Date(Date.now() + 86400000).toISOString() })}>Remind me tomorrow</button>

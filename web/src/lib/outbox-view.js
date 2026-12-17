@@ -22,6 +22,26 @@ export function kindOf(tool) {
   return 'other';
 }
 
+// Count what the filters show. A publish belongs to Other, but the
+// non-mail total must also include events, documents and polls.
+export function draftCounts(rows) {
+  if (!Array.isArray(rows)) return null;
+  const counts = { all: rows.length, mail: 0 };
+  for (const row of rows) {
+    const kind = kindOf(row.tool);
+    counts[kind] = (counts[kind] ?? 0) + 1;
+  }
+  counts.nonMail = counts.all - counts.mail;
+  return counts;
+}
+
+// A card another page asked for comes before the desk's first one.
+// Never use a hash as a detail URL. Only a still waiting row can open.
+export function draftSelection(rows, wanted) {
+  const row = rows.find((r) => r.id === wanted);
+  return row ? { filter: kindOf(row.tool), id: row.id } : { filter: 'mail', id: null };
+}
+
 export const KINDS = [
   { id: 'mail', label: 'Mail' },
   { id: 'event', label: 'Calendar' },

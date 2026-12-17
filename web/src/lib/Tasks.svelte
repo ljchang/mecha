@@ -3,7 +3,7 @@
   import { SvelteSet } from 'svelte/reactivity';
   import Dictate from './Dictate.svelte';
   import { features } from './features.svelte.js';
-  import { opens } from './features.js';
+  import { featureOff, opens } from './features.js';
   import Workflows from './Workflows.svelte';
   import Background from './Background.svelte';
   import { isActionable, isJob, byDue, SORTS, placeMove } from './home-view.js';
@@ -46,7 +46,12 @@
   async function load({ poll = false } = {}) {
     try {
       const res = await fetch('/api/tasks');
-      if (!res.ok) throw new Error((await res.text()).trim());
+      if (!res.ok) {
+        // Results is also the landing for #review with the board off.
+        // Its runs and questions still load even when this read refuses.
+        const text = (await res.text()).trim();
+        throw new Error(featureOff(res.status, text) ? 'The task board is off.' : text);
+      }
       const next = await res.json();
       if (poll && ordering) return;
       data = next;

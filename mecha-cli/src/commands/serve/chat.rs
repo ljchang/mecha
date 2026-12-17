@@ -120,7 +120,7 @@ pub struct ChatState {
     /// no record to land a late result in, and draws inline.
     jobs: super::late::Jobs,
     #[cfg(test)]
-    test_roots: Vec<mecha_core::testdir::TestDir>,
+    pub(super) test_roots: Vec<Arc<mecha_core::testdir::TestDir>>,
 }
 
 /// Where a web session's turns go.
@@ -8962,7 +8962,7 @@ pub(super) fn test_chat() -> Arc<ChatState> {
         None,
     )
     .unwrap();
-    let test_root = test_scratch_root();
+    let (test_guard, test_root) = test_scratch_root();
     Arc::new(ChatState {
         follower: Arc::new(crate::follow::Follower::fixed(
             agent, "test", "test", config,
@@ -8984,7 +8984,7 @@ pub(super) fn test_chat() -> Arc<ChatState> {
         stopping: Default::default(),
         runs: Default::default(),
         jobs: Default::default(),
-        test_roots: vec![test_root],
+        test_roots: vec![test_guard],
     })
 }
 
@@ -9411,7 +9411,7 @@ pub(super) fn test_chat_proposing_job(name: &'static str) -> Arc<ChatState> {
 pub(super) fn test_chat_loading_skill(
     name: &'static str,
 ) -> (Arc<ChatState>, Arc<mecha_core::tool::skill::SkillTool>) {
-    let root = test_scratch_root();
+    let (guard, root) = test_scratch_root();
     let skill = Arc::new(mecha_core::tool::skill::SkillTool::new(vec![
         mecha_core::skill::Skill {
             name: name.to_string(),
@@ -9426,7 +9426,7 @@ pub(super) fn test_chat_loading_skill(
     let mut registry = mecha_core::tool::Registry::new();
     registry.insert(Arc::clone(&skill) as Arc<dyn mecha_core::tool::Tool>);
     let mut chat = test_chat_calling("skill", serde_json::json!({ "name": name }), registry);
-    Arc::get_mut(&mut chat).unwrap().test_roots.push(root);
+    Arc::get_mut(&mut chat).unwrap().test_roots.push(guard);
     (chat, skill)
 }
 
@@ -9754,7 +9754,7 @@ fn test_chat_assembled(
     personas: super::persona_chat::PersonaChats,
     recall_embed: Option<&str>,
 ) -> Arc<ChatState> {
-    let test_root = test_scratch_root();
+    let (test_guard, test_root) = test_scratch_root();
     let recall = recall_embed.map(|url| Recall {
         index: Arc::new(mecha_core::tool::spans::Spans::shared(
             test_root.join("spans"),
@@ -9806,7 +9806,7 @@ fn test_chat_assembled(
         stopping: Default::default(),
         runs: Default::default(),
         jobs: Default::default(),
-        test_roots: vec![test_root],
+        test_roots: vec![test_guard],
     })
 }
 
@@ -10695,9 +10695,17 @@ mod workflow_recording_tests {
 /// which a door reading the process-global `MECHA_HOME` would adopt from a
 /// concurrent `HomeGuard` (review of #471). A test reads back what its door
 /// wrote through `ChatState::sessions_dir`.
+///
+/// The home is a folder *inside* the guard that nothing has created yet, as
+/// a door's home is before its first write: a test may assert that a refused
+/// request left no home behind. The guard is shared, so a test that restarts
+/// a door can hand the first door's guard to the second, and the store
+/// outlives the server as it does on a real restart.
 #[cfg(test)]
-fn test_scratch_root() -> mecha_core::testdir::TestDir {
-    mecha_core::testdir::TestDir::new("chat-test")
+fn test_scratch_root() -> (Arc<mecha_core::testdir::TestDir>, PathBuf) {
+    let guard = mecha_core::testdir::TestDir::new("chat-test");
+    let root = guard.join("home");
+    (Arc::new(guard), root)
 }
 
 /// A test door never resolves to the owner's home, and never to another
@@ -11171,7 +11179,7 @@ mod wake_tests {
         for tool in tools {
             registry.insert(tool);
         }
-        let test_root = test_scratch_root();
+        let (test_guard, test_root) = test_scratch_root();
         let mut config = answering_config(true);
         mecha_core::feature::set_switch(&mut config, mecha_core::feature::Feature::Followups, on);
         let mut agent = Agent::new(
@@ -11213,7 +11221,7 @@ mod wake_tests {
             stopping: Default::default(),
             runs: Default::default(),
             jobs: Default::default(),
-            test_roots: vec![test_root],
+            test_roots: vec![test_guard],
         })
     }
 

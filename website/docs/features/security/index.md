@@ -181,6 +181,7 @@ What the built-ins declare:
 | `fs_read`, `fs_list` | `private_data` |
 | `fs_write`, `fs_edit` | `destructive` |
 | `http_fetch` | `untrusted_input` + `chosen` egress |
+| `browse` | `untrusted_input` + `chosen` egress, no `private_data` |
 | `web_search` | `untrusted_input` + `blind` egress (`chosen` if no blind backend is configured) |
 | `web_open` | `untrusted_input` + `blind` egress |
 | `shell` | `private_data` + `destructive`, and `chosen` egress unless a sandbox has taken the network away |

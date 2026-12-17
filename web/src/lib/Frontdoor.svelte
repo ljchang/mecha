@@ -296,7 +296,7 @@
       {#if settled(reading.row)}
         <div class="barnote">Confirmed at the gate and on your calendar — the invite went from your own mailbox. Nothing here is waiting on you.</div>
       {:else}
-        <div class="barnote">Drafted replies land in the outbox for review — nothing sends from here.</div>
+        <div class="barnote">Drafted replies land in Drafts for review — nothing sends from here.</div>
       {/if}
     {/if}
 

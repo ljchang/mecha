@@ -120,7 +120,7 @@ fn show(p: &JobProposal) -> String {
         ));
         out.push_str(
             "if accepted   a read-only job, switched on, in Tasks → Jobs; anything it would \
-             send waits in the Outbox\n",
+             send waits in Drafts\n",
         );
     }
     out.push_str(&format!("from chat     {}\n", p.session_id));
@@ -200,7 +200,7 @@ pub fn accept_as(
             // Its own work directory, as the form's and `trigger add`'s jobs
             // have — never the proposing conversation's jail or its grants.
             t.workspace = Some(mecha_core::work::ensure(&t.name)?);
-            triggers.save(&t)?;
+            super::trigger::save_trigger(triggers, &t)?;
         }
         p.job = Some(t.name);
         p.accepted_by = Some(by);
@@ -603,7 +603,7 @@ mod tests {
             "the owner's own job",
         );
         own.timezone = Some("UTC".into());
-        triggers.save(&own).unwrap();
+        triggers.save(&own, false).unwrap();
         let before = std::fs::read(triggers.path_of("weekday-summary")).unwrap();
 
         let why = accept(&store, &triggers, &p.id).expect_err("the name is taken");
@@ -623,7 +623,7 @@ mod tests {
         let p = propose(&store, "weekday-summary", "chat-1", Taint::default());
         let mut t = job_proposal::trigger_for(&p, Acceptance::Owner, now());
         t.workspace = Some(mecha_core::work::ensure(&t.name).unwrap());
-        triggers.save(&t).unwrap();
+        triggers.save(&t, false).unwrap();
         let before = std::fs::read(triggers.path_of("weekday-summary")).unwrap();
 
         let done = accept(&store, &triggers, &p.id).unwrap();
@@ -640,7 +640,7 @@ mod tests {
         let p = propose(&store, "friday-review", "chat-1", Taint::default());
         let mut t = job_proposal::trigger_for(&p, Acceptance::Auto, now());
         t.workspace = Some(mecha_core::work::ensure(&t.name).unwrap());
-        triggers.save(&t).unwrap();
+        triggers.save(&t, false).unwrap();
         let done = accept(&store, &triggers, &p.id).unwrap();
         assert_eq!(done.accepted_by, Some(Acceptance::Auto));
         assert_eq!(
@@ -875,7 +875,7 @@ mod tests {
             "the owner's own job",
         );
         own.timezone = Some("UTC".into());
-        triggers.save(&own).unwrap();
+        triggers.save(&own, false).unwrap();
         let s = settle_auto(&store, &triggers, "chat-1", &base, true, true).unwrap();
         assert!(s.accepted.is_empty());
         assert!(matches!(&s.held[0].1, Held::Failed(why) if why.contains("already exists")));

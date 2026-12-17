@@ -449,7 +449,7 @@ fn publish(store: &Store, id: &str, public: bool) -> Result<()> {
         item.id
     );
     println!(
-        "  review it:  the web outbox, or `mecha outbox show {}`",
+        "  review it:  Drafts in the web app, or `mecha outbox show {}`",
         item.id
     );
     println!("  release it: mecha outbox send {}", item.id);

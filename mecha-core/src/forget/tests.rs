@@ -1,5 +1,6 @@
 use super::*;
 use crate::message::Message;
+use crate::notification::{Notification, NotificationStore};
 use crate::session::{Record, SessionKind};
 use std::cell::RefCell;
 
@@ -371,6 +372,20 @@ fn seeded(home: &Path) -> Roots {
     write(&roots.triggers.join("runs.jsonl"), &format!(
         "{{\"trigger\":\"briefing\",\"slot\":\"2026-09-28T07:00:00Z\",\"session_id\":\"{GONE}\",\"summary\":\"{CANARY}\"}}\n{{\"trigger\":\"briefing\",\"session_id\":\"{KEPT}\"}}\n"
     ));
+    let bell = NotificationStore::open(NotificationStore::root_under(home)).unwrap();
+    for (name, session, question) in [
+        ("first", Some(GONE), "q1"),
+        ("second", Some(KEPT), "q2"),
+        ("question-only", None, "q1"),
+    ] {
+        let mut row = crate::trigger::RunRecord::started(name, None, false);
+        row.status = crate::trigger::RunStatus::Waiting;
+        row.session_id = session.map(str::to_owned);
+        row.question_id = Some(question.into());
+        bell.post(&Notification::of_trigger_run(&row).unwrap())
+            .unwrap();
+    }
+    bell.mark_all_read(1).unwrap();
     write(
         &roots.workflows.join("w1.json"),
         &format!(
@@ -437,6 +452,20 @@ fn forgetting_leaves_no_trace_in_any_store_and_touches_nothing_else() {
     // The whole claim, asked of the bytes: nothing under the home names the
     // session or says what it said.
     assert_eq!(holding(&home.0, GONE), Vec::<PathBuf>::new());
+    // Removing the first post would shift the clear onto the second.
+    let bell = NotificationStore::at(NotificationStore::root_under(&home.0));
+    let listing = bell.list(10).unwrap();
+    assert_eq!((listing.posted, listing.unread), (3, 2));
+    for item in listing.items {
+        let n = item.notification;
+        assert_eq!(item.read, n.name == "first");
+        if n.name == "second" {
+            assert_eq!(n.session.as_deref(), Some(KEPT));
+            assert_eq!(n.question.as_deref(), Some("q2"));
+        } else {
+            assert_eq!((n.session, n.question), (None, None));
+        }
+    }
     assert_eq!(holding(&home.0, CANARY), Vec::<PathBuf>::new());
     assert_eq!(holding(&home.0, "refl-gone"), Vec::<PathBuf>::new());
     assert!(!home.0.join("work/web/chat-gone").exists());
@@ -500,6 +529,7 @@ fn forgetting_leaves_no_trace_in_any_store_and_touches_nothing_else() {
         ("comparisons/comparisons.jsonl", "c-c"),
         ("closures/closures.jsonl", KEPT),
         ("triggers/runs.jsonl", KEPT),
+        ("notifications/log.jsonl", KEPT),
         // The run row is the schedule marker; losing it re-fires the slot.
         ("triggers/runs.jsonl", "2026-09-28T07:00:00Z"),
         ("workflows/w1.json", "item-kept"),
@@ -1174,16 +1204,22 @@ fn a_proposed_jobs_record_goes_and_the_job_it_became_is_kept_and_said() {
     // Accepted, and still the job it became.
     let became = accept(&propose("morning-summary", GONE));
     triggers
-        .save(&job_proposal::trigger_for(&became, Acceptance::Owner, now))
+        .save(
+            &job_proposal::trigger_for(&became, Acceptance::Owner, now),
+            false,
+        )
         .unwrap();
     // Accepted, then deleted and made again by hand under the same name.
     let remade = accept(&propose("remade", GONE));
     triggers
-        .save(&crate::trigger::Trigger::new(
-            "remade",
-            "@daily".parse().unwrap(),
-            "the owner's own words",
-        ))
+        .save(
+            &crate::trigger::Trigger::new(
+                "remade",
+                "@daily".parse().unwrap(),
+                "the owner's own words",
+            ),
+            false,
+        )
         .unwrap();
     // Still waiting, and another conversation's.
     let waiting = propose("waiting", GONE);

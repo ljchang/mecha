@@ -20,7 +20,7 @@ assert.match(earlierLine({ earlier: ['a'] }), /^1 earlier run not looked at .* s
 assert.match(earlierLine({ earlier: ['a', 'b', 'c'] }), /^3 earlier runs .* sets them aside$/);
 
 // A draft line says what and where; a status the page does not know is said as itself.
-assert.equal(draftLine({ summary: 'reply to Dana', status: 'pending' }), 'reply to Dana — waiting in Outbox');
+assert.equal(draftLine({ summary: 'reply to Dana', status: 'pending' }), 'reply to Dana — waiting in Drafts');
 assert.equal(draftLine({ tool: 'mail__mail_send', summary: ' ', status: 'sent' }), 'mail__mail_send — sent');
 assert.equal(draftLine({ summary: 'x' }), 'x — unknown');
 

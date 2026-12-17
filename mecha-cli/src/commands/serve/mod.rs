@@ -63,6 +63,7 @@ mod mail_rules;
 #[cfg(feature = "memory-prototype")]
 mod memory_chat;
 mod model;
+mod notifications;
 mod persona_chat;
 mod present;
 mod preview;
@@ -454,6 +455,7 @@ pub async fn execute(args: Args, dynamic_goals: bool) -> Result<()> {
     );
 
     let stop = tokio_util::sync::CancellationToken::new();
+    notifications::end_streams_on(stop.clone());
     let server = axum::serve(listener, app)
         .with_graceful_shutdown(stop.clone().cancelled_owned())
         .into_future();
@@ -1312,6 +1314,19 @@ fn api() -> gate::Owned {
         // Tasks → Background: core, because triggers, follow-ups and the
         // machine's jobs are — the view opens with the board off.
         .at("/api/background", Owner::Core, get(background::list))
+        // The bell: core, and held by the app's shell, so it is there on
+        // every page whatever features are on.
+        .at("/api/notifications", Owner::Core, get(notifications::list))
+        .at(
+            "/api/notifications/read",
+            Owner::Core,
+            axum::routing::post(notifications::mark_read),
+        )
+        .at(
+            "/api/notifications/events",
+            Owner::Core,
+            get(notifications::events),
+        )
         // Review → Results: core, as Background is — they are
         // the same runs.
         .at("/api/results", Owner::Core, get(results::list))
@@ -2673,6 +2688,9 @@ mod tests {
             ("/api/chat/{key}/send", Owner::ChatKey),
             ("/api/questions", Owner::Core),
             ("/api/background", Owner::Core),
+            ("/api/notifications", Owner::Core),
+            ("/api/notifications/read", Owner::Core),
+            ("/api/notifications/events", Owner::Core),
             ("/api/results", Owner::Core),
             ("/api/results/verdict", Owner::Core),
             ("/api/jobs", Owner::Core),
@@ -9426,11 +9444,15 @@ mod boundary_tests {
         assert_eq!(same["key"], "memory-a");
         chat.stop().await;
         chat.drain().await;
+        // The first server's temporary home outlives it, as a real home
+        // outlives a restart: dropping the last holder would delete it.
+        let first_home = chat.test_roots.clone();
         drop(routes);
         drop(chat);
         // A restarted server uses the same native directory, not a second store.
         let mut restarted = chat::test_chat();
         let state = Arc::get_mut(&mut restarted).unwrap();
+        state.test_roots.extend(first_home);
         state.memory_profile = profile.clone();
         state.set_test_memory_roots(door.join("sessions"), door.join("work/web"));
         let read_gate = Arc::new(memory_chat::TestGate::default());

@@ -617,7 +617,7 @@ export function pendingEvents(outbox) {
       kind: 'pending', event_id: String(d.id), title: d.headline ?? '', draft: d.id, for_account: d.account ?? null, tainted: d.tainted === true,
       // `lastDay` reads a missing or same-day end as one day.
       start_time: s, end_time: f ?? null, is_all_day: allDay, status: 'tentative', attendees: [],
-      account: MECHA, calendar_id: 'pending', calendar_name: 'Waiting in the outbox', layer: PENDING_LAYER,
+      account: MECHA, calendar_id: 'pending', calendar_name: 'Waiting in Drafts', layer: PENDING_LAYER,
       key: `${PENDING_LAYER}\u0000${d.id}`,
     });
   }

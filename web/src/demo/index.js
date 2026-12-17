@@ -30,12 +30,12 @@
 import * as fx from './fixtures.js';
 
 // Who a staged reply goes to, as `mecha-mail reply-recipients` answers:
-// the sender of the message it answers, here the editor who asked.
+// the newest sender, who wrote after the draft was staged.
 const threadRecipients = {
   account: 'work',
-  to: ['editor@example.edu'],
+  to: ['ines@example.edu'],
   cc: [],
-  answers: { id: 'demo-message', from: 'editor@example.edu', own: false },
+  answers: { id: 'AAMkADFiNjVk…', from: 'ines@example.edu', own: false },
   reply_to: [],
   follows_reply_to: false,
 };
@@ -165,9 +165,9 @@ export const ROUTES = [
     // `/api/mail/read` answers with `mecha mail show`'s text, not JSON — the
     // header block, then `--- ` message blocks — so render the fixture that way.
     (url) => {
-      const t = fx.mailRead[url.searchParams.get('thread')] ?? fx.mailRead['thr-8812'];
+      const t = fx.mailRead[url.searchParams.get('thread')] ?? fx.mailRead.fallback;
       // A thread the outbox rereads is served as mecha-mail writes it.
-      if (t.raw) return new Response(t.raw, { headers: { 'content-type': 'text/plain' } });
+      if (t.raw) return new Response(`account:   work\nthread:   ${url.searchParams.get('thread')}\n\n${t.raw}`, { headers: { 'content-type': 'text/plain' } });
       return new Response(`subject:   ${t.subject}\n\n--- ${t.meta}\nSubject: ${t.subject}\nMessage id (for mail_reply): ${url.searchParams.get('thread') ?? 'thr-8812'}\n\n${t.body}\n`, {
         headers: { 'content-type': 'text/plain' },
       });
@@ -177,7 +177,10 @@ export const ROUTES = [
   ['GET', /^\/api\/outbox$/, () => fx.outbox],
   // A draft's carried file: built into a URL and fetched by the viewer, so
   // `check-demo`'s scanner does not see it. Named here by hand.
-  ['GET', /^\/api\/outbox\/[^/]+\/file$/, () => new Response('the demo keeps no files', { status: 404 })],
+  ['GET', /^\/api\/outbox\/([^/]+)\/file$/, (url, [id]) =>
+    id === 'ob-4417' && url.searchParams.get('name') === 'schedule.txt'
+      ? text(fx.reviewSchedule)
+      : new Response('no such file', { status: 404 })],
   ['GET', /^\/api\/outbox\/[^/]+\/recipients$/, () => threadRecipients],
   [
     'POST',
@@ -396,7 +399,7 @@ export const ROUTES = [
   // and End rather than the fixture conversation under an incognito key.
   ['GET', /^\/api\/chat\/([^/]+)$/, (_url, [key]) =>
     key.startsWith('incognito-')
-      ? { ...fx.transcript, entries: [], todo: [], taint: { private: false, untrusted: false }, usage: null, incognito: true }
+      ? { ...fx.transcript, entries: [], drafts: [], todo: [], taint: { private: false, untrusted: false }, usage: null, incognito: true }
       : fx.transcript],
   // The plan alone, as the transcript read above carries it — an incognito
   // chat's is empty, like the rest of it.
@@ -408,6 +411,11 @@ export const ROUTES = [
   ['GET', /^\/api\/model$/, () => fx.modelList],
   ['POST', /^\/api\/incognito$/, () => ({ key: 'incognito-demo' })],
   ['POST', /^\/api\/incognito\/[^/]+\/(end|alive)$/, () => text('')],
+  // The bell. Its stream is an `EventSource` too, and stays silent here:
+  // the demo has no unattended runs, so the bell is drawn and empty.
+  ['GET', /^\/api\/notifications$/, () => ({ items: [], unread: 0, unreadable: 0 })],
+  ['POST', /^\/api\/notifications\/read$/, () => ({ items: [], unread: 0, unreadable: 0 })],
+  ['GET', /^\/api\/notifications\/events$/, () => text('')],
   // Never reached: `EventSource` is replaced wholesale below, so the stream
   // does not go through `fetch` at all. Listed anyway, because `check-demo`
   // asks this table whether every endpoint the app reaches is accounted for,
@@ -573,7 +581,10 @@ export function installDemo() {
       this.url = url;
       this.onmessage = null;
       this.readyState = 1;
-      stream = this;
+      // `stream` is the chat's, which a scripted run pushes to. The shell's
+      // bell opens a stream of its own for the page's whole life, and must
+      // not take the chat's place.
+      if (!String(url).startsWith('/api/notifications/')) stream = this;
     }
 
     push(event) {

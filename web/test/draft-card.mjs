@@ -1,0 +1,150 @@
+// Both mounts have to reach the same review. A test of the model alone
+// would still pass if chat went back to drawing its own, shorter card.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { ROUTES } from '../src/demo/index.js';
+import { heldEntry, saveRecipientsRequest } from '../src/lib/reply-recipients.js';
+import { placeDrafts } from '../src/lib/chat-drafts.js';
+import { draftCard, discardRequest, editRequest, attachRequest, reconcileRequest } from '../src/lib/draft-card.js';
+
+const source = (file) => readFileSync(new URL('../src/lib/' + file, import.meta.url), 'utf8');
+let passed = 0;
+function check(name, test) {
+  test();
+  console.log('  ok    ' + name);
+  passed++;
+}
+
+check('chat and outbox mount one review', () => {
+  for (const page of ['Chat.svelte', 'Outbox.svelte']) {
+    assert.ok(source(page).includes('<DraftCard'), page);
+    assert.ok(!source(page).includes('<ReplyRecipients'), page);
+  }
+  assert.match(source('Outbox.svelte'), /{#key detail.id}\s*<DraftCard/);
+  assert.match(source('Chat.svelte'), /{#each entries .*draft:\$\{entry.id\}/);
+});
+
+const reply = {
+  id: 'd1', status: 'pending', tool: 'mail__mail_reply', body: 'The plans are attached.',
+  args: { thread_id: 't1', message_id: 'm1', body_markdown: 'The plans are attached.', reply_all: true, extra: 7 },
+  other: [['thread_id', 't1'], ['message_id', 'm1'], ['reply_all', 'true'], ['extra', '7']],
+};
+const read = { status: 'ok', to: ['alex@example.edu'], cc: [] };
+
+check('only waiting drafts offer Edit and Discard', () => {
+  const verbs = (d) => {
+    const { canEdit, canDiscard, send } = draftCard(d, read);
+    return [canEdit, canDiscard, !!send];
+  };
+  assert.deepEqual(verbs(reply), [true, true, true]);
+  for (const status of ['sent', 'rejected', 'unknown']) {
+    assert.deepEqual(verbs({ ...reply, status }), [false, false, false]);
+  }
+  assert.deepEqual(verbs({ ...reply, delivery_uncertain: true }), [false, false, false]);
+});
+
+check('outside text puts the warning first', () => {
+  const markup = source('DraftCard.svelte').split('<section class="pane"')[1];
+  assert.match(markup, /<div class="scroll">\s*{#if warning}/);
+  assert.ok(markup.indexOf('class="taint"') < markup.indexOf('class="dtop"'));
+  assert.ok(draftCard({ ...reply, taint: { untrusted: true, armed: false } }).warning);
+  assert.ok(draftCard({ ...reply, taint: { armed: true } }).warning);
+  assert.ok(!draftCard({ ...reply, taint: { private: true } }).warning);
+});
+
+const recipients = { to: ['lee@example.com'], cc: [], answers: { id: 'm1', from: 'alex@example.edu' } };
+const saved = {
+  ...reply, args: { ...reply.args, recipients },
+  other: [...reply.other, ['recipients', JSON.stringify(recipients)]],
+};
+check('exact arguments keep every key including recipients', () => {
+  const model = draftCard(saved);
+  assert.deepEqual(JSON.parse(model.exact), saved.args);
+  assert.deepEqual(model.unshown, [['extra', '7']]);
+  assert.equal(model.replyAll, false);
+  assert.match(source('DraftCard.svelte'), /{#if showArgs}<pre class="argdump">{exact}/);
+});
+
+check('Send waits for the displayed list and pins it', () => {
+  for (const r of [null, { status: 'loading' }, { status: 'error' }, { ...read, editing: true }]) {
+    assert.equal(draftCard(reply, r).send, null);
+  }
+  const send = draftCard(reply, read).send;
+  assert.equal(send.url, '/api/outbox/d1/approve');
+  assert.deepEqual(JSON.parse(send.request.body), { recipients: { to: read.to, cc: [] } });
+  assert.deepEqual(JSON.parse(draftCard(saved).send.request.body).recipients.to, recipients.to);
+  assert.equal(draftCard(saved, { ...read, answerId: 'm2' }).send, null);
+});
+
+check('Discard rejects with a reason', () => {
+  assert.deepEqual(discardRequest(reply, '  Already handled  '), {
+    url: '/api/outbox/d1/reject',
+    request: { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"reason":"Already handled"}' },
+  });
+  assert.equal(discardRequest(reply, ' '), null);
+});
+
+check('Edit saves only the body and leaves the reply pin for Send', () => {
+  const edit = editRequest(saved, 'New words');
+  assert.equal(edit.url, '/api/outbox/d1/edit');
+  assert.deepEqual(JSON.parse(edit.request.body), { body: 'New words' });
+});
+
+check('uncertain delivery takes evidence and no other write', () => {
+  const uncertain = { ...reply, delivery_uncertain: true, error: 'Delivery outcome unknown; inspect the destination before retrying. Timed out.' };
+  assert.equal(draftCard(uncertain, read).failWhy, 'Timed out.');
+  assert.equal(editRequest(uncertain, 'New words'), null);
+  assert.equal(discardRequest(uncertain, 'Already handled'), null);
+  assert.equal(attachRequest(uncertain, 'notes.txt'), null);
+  const act = reconcileRequest(uncertain, 'not-delivered', '  Checked Sent  ');
+  assert.equal(act.url, '/api/outbox/d1/reconcile');
+  assert.deepEqual(JSON.parse(act.request.body), { outcome: 'not-delivered', evidence: 'Checked Sent' });
+});
+
+// The routes for a file and the card's verbs are built from an id, so
+// the docs site's scan for literal fetch paths cannot see them.
+function demo(path, request = { method: 'GET' }) {
+  const url = new URL(path, 'https://example.com');
+  for (const [method, pattern, handler] of ROUTES) {
+    const match = pattern.exec(url.pathname);
+    if (match && (method === request.method || method === '*')) return handler(url, match.slice(1), request);
+  }
+  assert.fail(`missing demo route ${path}`);
+}
+
+check('the demo backlog counts the same newest-first list, including non-mail', () => {
+  const { pending } = demo('/api/outbox');
+  assert.equal(demo('/api/summary').queues.find((q) => q.queue === 'outbox drafts').depth, pending.length);
+  assert.ok(pending.some((r) => r.tool.includes('calendar_')));
+  assert.deepEqual(pending, [...pending].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)));
+});
+
+check('the demo chat and outbox review the same reply', () => {
+  const chat = demo('/api/chat/main');
+  const row = demo('/api/outbox').pending.find((r) => r.id === 'ob-4417');
+  const placed = placeDrafts(chat.entries, chat.drafts);
+  const at = placed.findIndex((e) => e.kind === 'draft' && e.id === row.id);
+  assert.equal(placed[at - 1]?.name, 'mail__mail_reply');
+  assert.deepEqual(demo('/api/chat/incognito-test').drafts, []);
+  const path = `/api/outbox/${row.id}`;
+  const detail = demo(path);
+  const read = heldEntry(demo(path + '/recipients'));
+  const model = draftCard(detail, { ...read, status: 'ok' });
+  assert.ok(model.readThread.verified && model.answered && model.canAttach && model.send);
+  const edit = saveRecipientsRequest({ to: 'lee@example.com', cc: '', answers: read.answerId });
+  assert.ok(demo(path + '/recipients', edit).ok);
+  assert.deepEqual(demo(path).args.recipients.to, ['lee@example.com']);
+  for (const action of [model.send, editRequest(detail, 'Plans'), discardRequest(detail, 'Already handled'), attachRequest(detail, 'schedule.txt')]) {
+    assert.equal(demo(action.url, action.request).status, 501);
+  }
+});
+
+const [file] = demo('/api/outbox/ob-4417').args.attachments;
+const bytes = await demo('/api/outbox/ob-4417/file?name=' + encodeURIComponent(file.name)).arrayBuffer();
+check('the viewer receives the file the demo pins', () => {
+  assert.equal(bytes.byteLength, file.size);
+  assert.equal(createHash('sha256').update(new Uint8Array(bytes)).digest('hex'), file.sha256);
+});
+
+console.log(`\n${passed} passed, 0 failed`);

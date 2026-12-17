@@ -27,38 +27,27 @@ const SETTLED = new Set(['sent', 'rejected']);
  */
 export function draftEntry(d, held) {
   const said = { id: d.id, label: d.label ?? '', headline: d.headline ?? '' };
-  // Released once with no known outcome. The store still calls it pending,
-  // and it may be in somebody's inbox: a line that says so, never a card
-  // offering to send it again. The outbox is where it is settled.
-  if (d.delivery_uncertain && d.status !== 'rejected') {
+  // A release nobody could confirm may already be in somebody's inbox.
+  // While pending, the card offers reconciliation alone. Never reuse an
+  // older, sendable detail when the store has just said this, or keep the
+  // unconfirmed one once the owner has settled it.
+  if (d.delivery_uncertain && d.status !== 'pending' && d.status !== 'rejected') {
     return { kind: 'drafted', ...said, state: 'uncertain', status: d.status, when: null };
   }
   if (d.status === 'pending') {
-    // The object the page fetched is kept, unless it says the send was
-    // unconfirmed and the store no longer does: the owner settled it, so
-    // it is read again.
-    const kept = held?.draft && !held.draft.delivery_uncertain ? held.draft : null;
+    const kept = !!held?.draft?.delivery_uncertain === !!d.delivery_uncertain ? held?.draft ?? null : null;
     return {
       kind: 'draft',
       ...said,
       draft: kept,
-      busy: held?.busy ?? false,
-      // A failed release stays on its card. A failed read does not: with
-      // no object there is nothing to show it on, and the read is tried
-      // again.
-      error: kept ? (held.error ?? null) : null,
-      // What the store recorded of a release that failed. It outlives the
-      // page, which `error` does not.
+      // A failed release stays on its keyed card. A failed read does not:
+      // with no object there is nothing to show it on, and the read is
+      // tried again.
+      error: null,
+      // What the store recorded of a release that failed. It outlives
+      // the page, which the card's own error does not.
       failed: d.error ?? null,
-      later: held?.later ?? false,
-      // Who a reply goes to, as the card read it (`ReplyRecipients`), and
-      // the card's "read it again". Kept with the object they were read
-      // for: a rebuilt card with no list would offer no Send, and nothing
-      // would read one, because the draft on screen has not changed.
-      recipients: kept ? (held.recipients ?? null) : null,
-      rereadRecipients: held?.rereadRecipients ?? 0,
-      showSource: held?.showSource ?? false,
-      showArgs: held?.showArgs ?? false,
+      later: !d.delivery_uncertain && (held?.later ?? false),
     };
   }
   return {
@@ -127,14 +116,6 @@ export function unfilled(entries, inFlight = new Set()) {
 }
 
 /**
- * May this card be sent from here? Not when the store, or the object the
- * page fetched, says its last release has no known outcome.
- */
-export function unconfirmed(entry) {
-  return entry.draft?.delivery_uncertain === true;
-}
-
-/**
  * The line a settled draft shows. `when` is an RFC 3339 stamp or null;
  * `clock` renders it (the page's own, so the test can fix the zone).
  */
@@ -144,15 +125,15 @@ export function draftedLine(entry, clock = (iso) => iso) {
   const at = stamp ? ` ${stamp}` : '';
   switch (entry.state) {
     case 'unread':
-      return "this chat's drafts could not be read from the outbox — look there before taking anything as sent";
+      return "this chat's drafts could not be read from the outbox — check Drafts before taking anything as sent";
     case 'sent':
       return `sent${at} — ${what}`;
     case 'rejected':
       return `not sent — rejected${at} — ${what}`;
     case 'uncertain':
-      return `mecha could not confirm this was sent — ${what}. Check your sent mail, then settle it in the outbox`;
+      return `mecha could not confirm this was sent — ${what}. Check your sent mail, then settle it in Drafts`;
     default:
-      return `${what} — the outbox says "${entry.status}"; open the outbox to see it`;
+      return `${what} — the outbox says "${entry.status}". Open Drafts to see it`;
   }
 }
 

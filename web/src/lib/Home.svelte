@@ -1,5 +1,6 @@
 <script>
   import { apiFetch as fetch } from './api.js';
+  import { readSummary } from './draft-count.svelte.js';
   import { needsYou, fyi, actionable, workflowGroups, healthLine, queueCount } from './home-view.js';
   import { features } from './features.svelte.js';
   import { isShown, refuses, queueCardShown, QUEUE_FEATURE } from './features.js';
@@ -30,7 +31,7 @@
 
   async function load() {
     const [s, m, t, w, r] = await Promise.allSettled([
-      getJson('/api/summary'),
+      readSummary(),
       getJson('/api/mail'),
       getJson('/api/tasks'),
       getJson('/api/today'),
@@ -85,7 +86,7 @@
   const mine = $derived(
     [
       isShown(features.rows, 'mail') && { label: 'Mail', to: 'mail', n: Array.isArray(needs) ? needs.length : needs, sub: fyi(mail) ? `need you · ${fyi(mail)} FYI` : 'need you' },
-      fromQueue('Outbox', 'review/outbox', 'drafts to review'),
+      fromQueue('Drafts', 'drafts', 'drafts to review'),
       fromQueue('Questions', 'tasks/jobs', 'a run waits on your answer'),
       isShown(features.rows, 'tasks') && { label: 'Tasks', to: 'tasks', n: Array.isArray(open) ? open.length : open, sub: overdue ? `to do · ${overdue} overdue` : 'to do next', hot: overdue > 0 },
     ].filter(Boolean),
@@ -97,7 +98,7 @@
   // too, instead of leaving the big card reading "could not be read" for a
   // queue that reads fine *and* the same queue back as a small card.
   const queueCards = {
-    'outbox drafts': 'Outbox',
+    'outbox drafts': 'Drafts',
     'blocked questions': 'Questions',
   };
   const cardQueue = Object.fromEntries(Object.entries(queueCards).map(([q, label]) => [label, q]));
@@ -127,7 +128,7 @@
   // lists, because a wrong destination is the silent half: the card keeps its
   // chevron and quietly lands on home.
   const queueLabels = {
-    'outbox drafts': 'Outbox',
+    'outbox drafts': 'Drafts',
     'blocked questions': 'Questions',
     'front-door requests': 'Front door',
     'graph candidates': 'Graph queue',
@@ -144,7 +145,7 @@
   // the command that *does* open it, because a card you can tap and a card
   // you cannot have to be told apart before the tap, not after it.
   const queueTargets = {
-    'outbox drafts': 'review/outbox',
+    'outbox drafts': 'drafts',
     'blocked questions': 'tasks/jobs',
     'front-door requests': 'review/frontdoor',
     'graph candidates': 'review/graph',

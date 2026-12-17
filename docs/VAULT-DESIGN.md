@@ -34,7 +34,7 @@ The owner's words are quoted; the reading after each is this file's.
 | V1 | **mecha signs in and fetches.** "Mecha can sign in and fetch the invoices needed." |
 | V2 | **mecha gets its own vault, and the owner puts the passwords in it.** The passwords "are in a password manager. I could put them on a vault if we have one." Read as: build a store, do not adopt a third-party manager (§10). |
 | V3 | **It must not need the owner at a browser on the host.** "I don't have easy access to a browser on the host computer." So a hand sign-in is the fallback, never the main route, and when it is needed it happens from the web app (§6). |
-| V4 | **The mechanism is the design's to choose**, for vendors that repeat: "It will be common to repeatedly use the same companies each month so whatever you think works." Read as: per-vendor recipes (§5), not a free-driving browser agent. |
+| V4 | **The mechanism is the design's to choose**, for vendors that repeat: "It will be common to repeatedly use the same companies each month so whatever you think works." Read as: per-vendor recipes (§5), not a free-driving browser agent. **Reopened on 2026-12-14**: the owner asked for general browsing, and `BROWSER-DESIGN.md` (BR0) is its design. Recipes and this file's two properties stand for `invoice_fetch`; that file is a second thing beside it. |
 
 Taken later the same day. V5 and V6 answer what §11 then asked; V7 was the owner's own:
 
@@ -211,7 +211,7 @@ same checks.
 
 **And on every hop, the first included, the vault resolves the name
 itself, refuses it when any answer is a loopback, private, link-local or
-tailnet address (`pdf::is_internal`), and connects only to the addresses
+tailnet address (`mecha_netguard::is_internal`), and connects only to the addresses
 it vetted**, so the name is never resolved a second time between the check
 and the connection. This is the route that carries the key, and the only
 one step 1 builds. Without it an entry's own host, answering with an
@@ -560,7 +560,7 @@ browser doing one thing.
   has no address to go to. `--proxy-bypass-list=<-loopback>` sends loopback
   addresses to the proxy too. **And a name is not a destination**: the
   proxy resolves a listed host itself, refuses it when any answer is a
-  loopback, private, link-local or tailnet address (`pdf::is_internal`),
+  loopback, private, link-local or tailnet address (`mecha_netguard::is_internal`),
   and connects only to the addresses it vetted. Otherwise a vendor's own
   host name, answering with an address on this machine or its tailnet, is
   on the list by name and on a local service in fact. This is the whole of
@@ -1079,8 +1079,11 @@ Stated so nobody mistakes it for closed.
 
 - **A free-driving browser agent.** A model that picks URLs inside a
   signed-in session is `Egress::Chosen` with all three legs present from
-  its first page. If it is ever built it is its own design.
-- **Any write on a vendor's site**: a purchase, a setting, a key.
+  its first page. If it is ever built it is its own design. It now has
+  one, `BROWSER-DESIGN.md`, which starts from that sentence (its §8).
+- **Any write on a vendor's site**: a purchase, a setting, a key. Out of
+  scope for a recipe, still. `BROWSER-DESIGN.md` §6 is where a write on
+  an enrolled site is held for the owner.
 - **Adopting 1Password or Bitwarden as the store** (V2). Importing from a
   manager's export is a later convenience, not a dependency.
 - **Google or single sign-on sessions on the server** (V10), and a

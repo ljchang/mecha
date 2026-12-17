@@ -18,9 +18,8 @@
 //! the driver's registry. `Subagent::new` derives `browse`'s reach from that
 //! registry, so a private tool added there would make `browse` declare
 //! private data and the interlock would refuse it from most chats.
-//! Registration in `mecha-cli` (PR #1095) will add
 //! `setup::tests::the_browse_driver_holds_the_browser_and_nothing_else`
-//! to check the driver's full registry as built for a run.
+//! checks the driver's full registry as built for a run in `mecha-cli`.
 //!
 //! **Every reading is from outside** (`ToolOutput::from_outside`), and so is
 //! a proxy refusal, which names a host a page chose.

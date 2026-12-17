@@ -9,8 +9,8 @@
 //
 // - **The rows.** The store's queue (`/api/mail`) and, on demand, the plain
 //   inbox (`/api/mail/inbox`, one row per thread).
-// - **Undo as a delay.** Every action goes through `hold`, which hides its
-//   rows at once and keeps them in `PendingActions` for HOLD_MS, where
+// - **Undo as a delay.** Every triage action goes through `hold`, which hides
+//   its rows at once and keeps them in `PendingActions` for HOLD_MS, where
 //   `undo` cancels them outright. Past that they commit in the background.
 // - **What stays hidden after a commit.** `done` remembers the store state a
 //   row had when it was acted on; a fresh load drops the key once the store
@@ -27,7 +27,8 @@
 import { onDestroy } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { apiFetch as fetch } from './api.js';
-import { laneOf, keyOf, PendingActions, DRAFTING, splitSender, verbWorksOn } from './mail-desk.js';
+import { refreshDraftCount } from './draft-count.svelte.js';
+import { LANES, laneOf, keyOf, PendingActions, DRAFTING, splitSender, verbWorksOn } from './mail-desk.js';
 
 // The shared hold, defined with the keymap that names it; re-exported for
 // the pages that already import it from here.
@@ -41,6 +42,7 @@ const MAX_DRAFTS = 5;
 const MAX_READS = 60;
 const DONE_GRACE_MS = 3 * 60 * 1000;
 export const UNSEEN = 'Only archive, trash and spam work on a thread the classifier has not seen yet';
+export const DRAFT_NOTE = `When your reply or forward is ready, review it in Drafts or on its thread under “${LANES.find((l) => l.id === 'drafted').label}”. Nothing sends until you press Send on the draft.`;
 
 export const VERB_PAST = {
   archive: 'Archived',
@@ -72,8 +74,16 @@ export class MailQueue {
   done = new SvelteMap();
   /** key -> why the server refused the last action on it. */
   failed = new SvelteMap();
-  /** key -> { status: 'loading' | 'ok' | 'error', text } */
+  /** key -> { status: 'loading' | 'ok' | 'error', text, at } */
   reads = new SvelteMap();
+  /** The review cards share their mailbox reads across thread changes. */
+  draftThreads = new SvelteMap();
+
+  // The plain inbox has no triage state. Look up the run by both ids
+  // there too, so its open reader sees a draft land on the queue.
+  draftSession(row) {
+    return this.rows?.find((r) => keyOf(r) === keyOf(row))?.draft_session;
+  }
 
   // `PendingActions` is plain JS; `#tick` is how its changes reach the
   // derivations below.
@@ -82,7 +92,7 @@ export class MailQueue {
   #reading = 0;
 
   /**
-   * `say(text, undoable)` shows a notice; `keepKey()` names the thread the
+   * `say(text, undoable, note)` shows a notice; `keepKey()` names the thread the
    * page is showing, which the read cache must never evict.
    */
   constructor({ say, keepKey = () => null }) {
@@ -241,7 +251,8 @@ export class MailQueue {
     // its new action is held.
     for (const it of items) this.failed.delete(keyOf(it.row));
     this.pending.add(items, label);
-    this.say(undoHint ? `${label} · ${undoHint}` : label, true);
+    const note = items.some(({ verb }) => verb === 'reply' || verb === 'forward') ? DRAFT_NOTE : '';
+    this.say(undoHint ? `${label} · ${undoHint}` : label, true, note);
     return true;
   }
 
@@ -279,7 +290,7 @@ export class MailQueue {
       fetch(`/api/mail/read?${q}`)
         .then(async (res) => {
           const text = await res.text();
-          this.reads.set(keyOf(row), res.ok ? { status: 'ok', text } : { status: 'error', text: text.trim() });
+          this.reads.set(keyOf(row), res.ok ? { status: 'ok', text, at: Date.now() } : { status: 'error', text: text.trim() });
           // Insertion order is age: drop the oldest finished reads past the
           // cap — never the thread on screen, which would sit on "reading…".
           const keep = this.keepKey();
@@ -319,6 +330,17 @@ export class MailQueue {
    */
   attach({ inboxOpen = () => false } = {}) {
     this.load();
+
+    // A detached reply may land while a different thread is open.
+    // The start of a run earns no count. A new staging session tells
+    // us when to ask the store, even on an already drafted thread.
+    let sessions;
+    $effect(() => {
+      if (!this.rows) return;
+      const fresh = new Set(this.rows.map((r) => r.draft_session).filter(Boolean));
+      if (sessions && [...fresh].some((id) => !sessions.has(id))) refreshDraftCount();
+      sessions = fresh;
+    });
 
     // New mail is classified through the day, and drafts land minutes after
     // they start: keep the list current without a manual refresh.

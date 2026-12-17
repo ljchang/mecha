@@ -201,7 +201,8 @@ left". Two things are open:
   is enough for two 262,144 slots is not measured.
 
 **A reply's review names who it reaches, and the owner can change it:
-merged, not installed (2026-12-16).** An Outlook reply the owner approved went to the owner
+installed, not yet used on a real reply; the shared card and the draft
+on its thread are merged, not installed (2026-12-16).** An Outlook reply the owner approved went to the owner
 (HISTORY, the 2026-12-13 to 12-16 entry). #1057 fixed that case and
 #1059 made a chat say what became of its drafts; neither showed the
 recipients before approval. `DRAFTS-HOME-DESIGN.md` is the design, with
@@ -211,22 +212,57 @@ build order, seven steps.
   release held to them (#1083, merged `548274772`, the mail server and
   core; #1085, merged `fd55578aa`, the cards, their route, and
   `mecha outbox approve --expect-recipients`). A held reply follows a
-  `Reply-To` (D9) and the card says so. **It is not installed.** The
-  install needs `mecha-mail` with or before `mecha`, a restart of every
-  unit that runs mecha, since mecha reads a server's tools once, at
-  connect, and the web app rebuilt. No test ran against a real mailbox:
-  the first reply sent from a card after the install is the measure,
-  on both providers.
+  `Reply-To` (D9) and the card says so.
 - **Step 2 is merged**: To and Cc editable on both web cards, kept in
   the reply's arguments as `recipients` (D8; #1107, merged `12089a612`,
   core, the release gate and the mail server; #1109, merged `f736ad039`,
   the cards and `review::save_recipients`). HISTORY has how it holds.
-  **It is not installed either**, and it needs the same install as step
-  1, in the same order: an older `mecha-mail` does not take `recipients`,
-  and the release then refuses the draft and sends nothing. Seen only in
-  a headless browser against the demo build; no real mailbox was read.
-- **Steps 3 to 7 are open**, all ruled. Step 3 is next: one review card,
-  and a reply's draft shown on its thread in the Mail tab.
+  A later install keeps the order above: an older `mecha-mail` does not
+  take `recipients`, and the release then refuses the draft and sends
+  nothing. The card was seen only in a headless browser against the
+  demo build.
+- **Both steps are installed** (06:20 UTC 2026-12-16, main `c5a0ac93e`):
+  `mecha-mail` first, then `mecha`; `mecha-slack`, `mecha-triggers`,
+  `mecha-drain`, `mecha-voice-worker` and `mecha-serve` restarted, since
+  mecha reads a server's tools once, at connect; the web app rebuilt and
+  served on 8443. Checked by asking the artifacts: `mecha --version`
+  names the commit, each binary holds a refusal sentence step 2 added
+  and the previous build did not, and the served bundle holds the card's
+  "Use thread recipients". **No reply has been sent through it.** No
+  test ran against a real mailbox and none was read for the install, so
+  the first reply the owner sends from a card is the measure, on both
+  providers.
+- **Step 3 is merged, not installed** (2026-12-16): one review card on
+  the outbox page and in chat (#1114, merged `47d7f55de`,
+  `DraftCard.svelte` over `draft-card.js`), and a waiting reply or
+  forward drawn on its thread in the Mail tab (#1115, merged
+  `cc64279c5`, `ThreadDrafts.svelte` over `thread-drafts.js`; the
+  outbox list's rows carry `thread_id` and `message_id`, the mail
+  queue's `draft_session`). HISTORY has how it places a draft. The
+  install is `mecha` and the web app; `mecha-mail` did not change.
+  Seen only in a headless browser against the demo build.
+- **Steps 4 to 7 are open**, all ruled. Step 4 is next: the outbox page
+  moves into Mail as its Drafts list. Until it does, the note after
+  Reply or Forward names the lane "In the outbox".
+- **Left from step 3's review, none at the bar.** The card: the outbox
+  page's `openedAt` is no longer re-armed after a save, an attach, a
+  removal or a reconcile; its "loading" shows before the thread read's
+  turn comes; the page's
+  error is not shown while a recipient edit is open; an uncertain
+  draft in chat has no Later; Escape does not close the recipient
+  editor once the thread has gone stale; and `ReplyRecipients`' save
+  does not call `onwrite`. The thread: the desk reads `/api/outbox`
+  once for each thread the cursor lands on; `draftThreads` in
+  `mail-queue.svelte.js` is never evicted; no Rust test holds that
+  `serve/mail.rs` lifts `draft_session`; the list row's `message_id`
+  has no reader yet; Send on the thread sends at once, with no hold;
+  and the card repeats the message the thread already shows above it.
+- **Triage keeps moving, and that was not ruled.** Asking for a reply
+  or a forward in the Mail tab still hides the row and opens the next
+  thread, as before; the draft is found by reopening the thread. A
+  first cut kept the tab on the thread until the draft arrived and was
+  taken out, because it broke the accept-and-advance flow. The owner
+  may want it back.
 - **Left from step 2's review, none at the bar:** a thread whose own
   list holds an address `mail_rules::engine::parsed_address` refuses can
   be re-addressed from the card and not reset from it ("Use thread

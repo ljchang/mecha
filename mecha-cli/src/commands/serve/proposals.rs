@@ -609,7 +609,7 @@ mod tests {
             assert!(
                 review.contains(&format!("'{store}'")),
                 "Review.svelte names no pane {store:?} — the hash route \
-                 `#review/{store}` falls back to the outbox"
+                 `#review/{store}` falls back to Results"
             );
             assert!(
                 home.contains(&format!("'{queue}': 'review/{store}'")),
