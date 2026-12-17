@@ -69,6 +69,7 @@ pub struct SearchResult {
     /// The pattern the search was refining when it stopped. It need not
     /// be first in `ranked`: a refinement can score higher without
     /// clearing the step margin, and it is then a rival, not the leader.
+    /// Rivals that score higher can also push it off the list entirely.
     pub leader: Option<[u8; 32]>,
     /// Distinct in-bounds patterns, including those below support or coverage.
     pub tried: usize,
@@ -77,18 +78,6 @@ pub struct SearchResult {
     /// not tried, and "proposed nothing" must not look the same.
     pub refused: usize,
     pub stop: Stop,
-}
-
-// Read only checked patterns. Pattern keeps its rules private, and its
-// canonical encoding preserves both binding order and alternative order.
-fn rules(pattern: &Pattern) -> Vec<Rule> {
-    #[derive(serde::Deserialize)]
-    struct Body {
-        alternatives: Vec<Rule>,
-    }
-    serde_json::from_slice::<Body>(&pattern.canonical_bytes())
-        .expect("Pattern encodes its checked rules")
-        .alternatives
 }
 
 struct Proposal {
@@ -198,7 +187,7 @@ fn refinements(parent: Option<&Pattern>) -> Vec<Proposal> {
             })
             .collect();
     };
-    let original = rules(parent);
+    let original = parent.alternatives().to_vec();
     let mut next = Vec::new();
     for (i, rule) in original.iter().enumerate() {
         let mut add = |changed| {
@@ -373,7 +362,7 @@ pub fn search(
     let mut seen = BTreeSet::new();
     let mut extras = Vec::new();
     for pattern in extra.unwrap_or_default() {
-        match Proposal::new(rules(pattern)) {
+        match Proposal::new(pattern.alternatives().to_vec()) {
             Some(proposal) => extras.push(proposal),
             None => result.refused += 1,
         }
@@ -414,9 +403,8 @@ pub fn search(
                 result.ranked.truncate(MAX_RIVALS);
             }
             if result.scored >= eval::MAX_CANDIDATES {
-                if let Some(n) = next {
-                    result.leader = Some(n.id);
-                }
+                // The round was cut short, so its best so far was never
+                // taken up as leader. It is on the ranked list all the same.
                 result.stop = Stop::BudgetSpent;
                 return Ok(result);
             }

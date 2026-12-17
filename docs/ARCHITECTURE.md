@@ -11033,7 +11033,7 @@ together so selection, testing and later admission measure the same
 paired loss. [CONCEPT-EVAL-DESIGN.md](CONCEPT-EVAL-DESIGN.md) fixes the
 unit, thresholds and order in which outcomes may be read.
 
-`concept_search::search` sees only training prefixes. Keep each origin
+`concept_search::search` sees only training prefixes. It has no caller yet. Keep each origin
 group in one fold and fit both rates outside it. Splitting retries across
 folds can make a pattern unique to one task look predictive. A pattern
 without fitting matches uses the baseline fitted outside that fold. Freeze both rates on

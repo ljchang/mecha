@@ -181,7 +181,7 @@ fn a_small_positive_net_score_does_not_clear_the_step_margin() {
         }
     }
     let folds = Folds::new(&train, 7).unwrap();
-    let p = Proposal::new(rules(&pattern(vec![error()]))).unwrap();
+    let p = Proposal::new(pattern(vec![error()]).alternatives().to_vec()).unwrap();
     let id = p.pattern.id();
     let candidate = folds.score(&train, p, id).unwrap().unwrap();
     assert!(candidate.fold_score > 0.0 && candidate.fold_score < STEP_MARGIN);

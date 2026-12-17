@@ -203,6 +203,12 @@ impl Pattern {
         Self::new(wire.alternatives)
     }
 
+    /// The checked rules, in precedence order, to read. A changed copy
+    /// gets an identity only by going back through `new`.
+    pub(crate) fn alternatives(&self) -> &[Rule] {
+        &self.0.alternatives
+    }
+
     pub fn canonical_bytes(&self) -> Vec<u8> {
         serde_json::to_vec(&self.0).expect("only fixed tags, small integers and booleans")
     }
