@@ -13,7 +13,8 @@ pub const MIN_TEST_POINTS: usize = 30;
 pub const MIN_EACH_OUTCOME: usize = 5;
 /// §4 Floors on the sides, train points.
 pub const MIN_TRAIN_POINTS: usize = 90;
-/// §4 Minimum train support.
+/// §4 Minimum train support. The row's second half, three floor groups
+/// where any support is tainted, is about provenance and is the caller's.
 pub const MIN_TRAIN_MATCHES: usize = 8;
 /// §4 Minimum coverage, one match per this many train points.
 pub const COVERAGE_DENOMINATOR: usize = 10;
@@ -323,6 +324,10 @@ pub enum Verdict {
     Tested,
     Rejected,
     Inconclusive(Reading),
+    /// Catches an unknown tag only when it carries nothing. A later variant
+    /// with data, here or in `Reading`, fails the whole record on load, so
+    /// the step that first stores a verdict must wrap it (an optional
+    /// field, or an untagged catch-all) and not rely on this.
     #[serde(other)]
     Unknown,
 }
@@ -458,7 +463,9 @@ pub fn verdict(facts: TestFacts) -> Result<Verdict, Error> {
             matches: test.matches,
         }));
     }
-    // Give §4's rejection rule precedence if the scores conflict.
+    // Gain and significance both passed. If the interval still ends under
+    // the threshold, §4's rejection rule wins over its Tested rule. (With
+    // the p-value above the level the reading above already returned.)
     Ok(if reaches_gain(interval_upper) {
         Tested
     } else {
