@@ -71,6 +71,11 @@ any outcome.
   ordered as above and cut into the new validation and test sides, half
   each. So every generation is tested on work newer than everything it
   learned from, and no outcome is scored on twice.
+- **Shadow matches.** A group that supplied a shadow match (§6) had
+  its outcome read to decide a concept's admission. It joins train in
+  the next generation and is never on a validation or a test side, so a
+  variant of that concept is not scored on an outcome that already
+  decided its predecessor.
 - **Descendants.** A session that received a delivery is not a point
   (§1), so a concept's own descendants are on no side.
 
@@ -115,17 +120,17 @@ removes it.
 
 | What | Value | Why this value |
 |---|---|---|
-| Floors on the sides | Test: 30 points, with at least 5 of each outcome. Train: 90 points | The census's floors (its §8). Below them the generation is not mined |
+| Floors on the sides | Test: 30 points, with at least 5 of each outcome. Train: 90 points | This contract's own floors, over the unit of §1. They keep the numerals the census declared for its version 1 unit (its §8): how many points a paired test needs (§5) does not depend on a session's taint. The census's restatement of its floors for version 2 is still the census's to make (its §10); if it sets higher ones, the higher binds. Below the floors the generation is not mined |
 | Minimum train support | 8 matching train points, and the design's three floor groups (§11) where any support is tainted | Under 8 the smoothed rate is mostly the smoothing |
-| Minimum coverage | A concept must match at least a tenth of train points | A pattern for one case in fifty cannot be tested on a fifth of the data |
+| Minimum coverage | A concept must match at least a tenth of train points | A cheap filter before anything is scored. Near a base rate of one half the gain threshold already asks for more (0.04 needs about a sixth of points matched even with a perfect forecast); it binds when the base rate is far from one half |
 | Held-out matches | 8 matching test points | The same reason as train support, on the side that decides |
 | The baseline | `b` of §3 | The design's (§7.2) |
 | Smallest gain worth having | 0.04 | What a concept earns by covering a quarter of the points and moving the forecast there by 0.4, or half of them by 0.28. Under it, delivering the concept could not change much of what a run does next |
 | Search bounds (step 6) | At most 6 roles and 6 constraints in a pattern, nesting one deep, and at most 200 candidates scored on train per generation | Bounds the number of things tried before validation sees any |
 | Selection budget | At most 5 concepts go from validation to test in a generation, chosen by gain on validation net of the cost of structure | The correction below is paid per concept tested |
-| How uncertainty is stated | The gain, a 90% percentile bootstrap interval over points (10,000 seeded resamples, `sample.rs`), and a one-sided sign-flip permutation p-value on the matched points' `d_i`: every sign assignment when 20 or fewer matched, 10,000 seeded draws otherwise | The differences are paired and far from normal: most are zero and the rest take two values per concept. The sign-flip test assumes only that, were the concept no better than the baseline, each difference would be as likely negative as positive |
+| How uncertainty is stated | The gain, a 90% percentile bootstrap interval over points (10,000 seeded resamples; a draw with replacement and a seeded sign draw are new in `sample.rs`, which has neither today, so no second seeded generator exists), and a one-sided sign-flip permutation p-value on the matched points' `d_i`: every sign assignment when 20 or fewer matched, 10,000 seeded draws otherwise | The differences are paired and far from normal: most are zero and the rest take two values per concept. The sign-flip test assumes only that, were the concept no better than the baseline, each difference would be as likely negative as positive |
 | Correction for several candidates | Holm, over the concepts tested in the generation, at 0.05 for the family | Controls the chance that any admitted concept is noise |
-| Shadow rate | §6 | |
+| Shadow rate | §6 | Stated there, because it needs its own definitions |
 
 **A concept is Tested** when, on the test side, it has the held-out
 matches, its gain is at least 0.04, and its Holm-adjusted p-value is at
@@ -139,36 +144,51 @@ admitted.
 
 ## 5. What this can and cannot detect
 
-The test was simulated before any record was read, so what follows is
-arithmetic about the contract and not a measurement of the owner's
-work. Each row is 4,000 simulated test sides: a baseline of 0.5, a
-concept that matches the stated share of points and is right about its
-own success rate there, the sign-flip test of §4 with 2,000 draws.
-"Five tested" is the worst case under Holm, 0.01 for the first.
+The Tested rule was simulated before any record was read, so what
+follows is arithmetic about the contract and not a measurement of the
+owner's work. `scripts/concept-eval-power.py` prints it; it reads no
+session and no store. Each row is 2,000 simulated test sides at a
+baseline of 0.5: a concept matches each point with the stated chance
+and is right about its own success rate there. A side counts as found
+only when it meets **every part** of the Tested rule of §4: 8 matches,
+a gain of at least 0.04, and the sign-flip p-value (10,000 draws, where
+§4 enumerates under 21 matches) at or under the level. "Five tested" is
+the worst case under Holm, 0.01 for the first.
 
-| Forecast moved by | Share of points matched | Gain | Points | Power, one tested | Power, five tested |
+| Forecast moved by | Chance a point is matched | True gain | Points | Found, one tested | Found, five tested |
 |---|---|---|---|---|---|
-| 0.4 | half | 0.080 | 30 | 0.71 | 0.49 |
-| 0.4 | half | 0.080 | 60 | 0.91 | 0.75 |
-| 0.4 | half | 0.080 | 120 | 1.00 | 0.97 |
-| 0.4 | a quarter | 0.040 | 30 | 0.49 | 0.26 |
-| 0.4 | a quarter | 0.040 | 60 | 0.71 | 0.50 |
-| 0.4 | a quarter | 0.040 | 120 | 0.91 | 0.75 |
-| 0.3 | half | 0.045 | 30 | 0.44 | 0.26 |
-| 0.3 | half | 0.045 | 60 | 0.60 | 0.37 |
-| 0.3 | half | 0.045 | 120 | 0.85 | 0.66 |
-| 0.3 | a quarter | 0.023 | 120 | 0.62 | 0.37 |
-| 0.2 | half | 0.020 | 120 | 0.50 | 0.24 |
+| 0.4 | a half | 0.080 | 30 | 0.70 | 0.50 |
+| 0.4 | a half | 0.080 | 60 | 0.91 | 0.75 |
+| 0.4 | a half | 0.080 | 120 | 0.99 | 0.97 |
+| 0.3 | a half | 0.045 | 30 | 0.44 | 0.24 |
+| 0.3 | a half | 0.045 | 60 | 0.60 | 0.37 |
+| 0.3 | a half | 0.045 | 120 | 0.61 | 0.60 |
+| 0.3 | a half | 0.045 | 240 | 0.69 | 0.69 |
+| 0.4 | a quarter | 0.040 | 30 | 0.25 | 0.19 |
+| 0.4 | a quarter | 0.040 | 60 | 0.51 | 0.46 |
+| 0.4 | a quarter | 0.040 | 120 | 0.53 | 0.53 |
+| 0.4 | a quarter | 0.040 | 240 | 0.51 | 0.51 |
+| 0.3 | a quarter | 0.023 | 120 | 0.06 | 0.06 |
+| 0.2 | a half | 0.020 | 120 | 0.05 | 0.05 |
 
 Read plainly:
 
-- **At the census's floor of 30 test points, only a strong concept is
-  likely to be found**: one that covers about half the failures and
-  moves the forecast by 0.4, and then about seven times in ten if it is
-  the only one tested. A concept at the smallest gain worth having is
-  found about half the time or less.
-- **At 120 test points** a concept at the smallest gain worth having is
-  found about nine times in ten when tested alone.
+- **A strong concept is found.** One that covers about half the
+  failures and moves the forecast by 0.4 (twice the smallest gain worth
+  having) is found seven times in ten at the floor of 30 test points
+  when it is the only one tested, nine in ten at 60, and almost always
+  at 120.
+- **A concept exactly at the smallest gain worth having is found about
+  half the time, however much data there is.** The rule asks the
+  measured gain to reach 0.04, and a concept whose true gain is 0.04
+  measures above it about as often as below. More points do not move
+  that; they only stop the p-value from being the part that fails. At
+  30 points it is a quarter of the time, because 8 matches are then
+  scarce as well.
+- **A concept under the smallest gain worth having is almost never
+  admitted, and less often with more data.** That is the rule doing
+  what it says: 0.04 is a floor on what is worth delivering, not a
+  target the test is tuned to hit.
 - **So the first generations will mostly report inconclusive**, and
   that is the contract working. The floor of 30 is where mining becomes
   worth trying, not where it becomes reliable. The selection budget is
@@ -176,10 +196,11 @@ Read plainly:
   keeps more power than carrying five.
 - The simulation is kind to the concept in one way: it assumes the
   forecast frozen on train is exactly right on test. A forecast
-  estimated from 8 train matches is not, so real power is lower.
-- A base rate far from 0.5 changes the table. It is recomputed for the
-  generation's own `b` and printed with that generation's report, from
-  `b` and the side sizes alone, before the test side is read.
+  estimated from 8 train matches is not, so real figures are lower.
+- A base rate far from 0.5 changes the table. The script takes the
+  base rate as its argument, and the table is printed again for the
+  generation's own `b` with that generation's report, from `b` and the
+  side sizes alone, before the test side is read.
 
 ## 6. The shadow rate
 
@@ -201,7 +222,11 @@ right half the time, that is 14 lined up; right six times in ten, 16.
 Past 60 shadow matches without meeting it, the concept returns to
 Candidate and is not looked up again in this version. The log is read
 for this decision only when a count is reached (20, 40, 60), not after
-every match, so the rate is tested three times and not sixty.
+every match, so the rate is tested three times and not sixty. The
+counts are of **valid** matches: a logged match counts once its session
+has finished and passes the census's eligibility checks, and once per
+origin group, which can only be settled after the fact. A log row that
+never becomes valid is kept and not counted.
 
 This number stands where the owner's verdict would (design ruling 1).
 It says the concept predicts. Whether delivering it helps is the paired
@@ -220,6 +245,10 @@ admits nothing:
 - every matched test point from one tool, where the concept was mined
   across several: the held-out evidence is one task family;
 - a gain of at least 0.04 whose adjusted p-value is above 0.05;
+- a gain under 0.04 whose interval still reaches 0.04 or above:
+  measured, and the side is too small to say. §5 expects this to be the
+  commonest reading in early generations, and it is the one that says
+  "record more" where a rejection says "not worth having";
 - a prediction record missing for a point whose outcome was read: the
   generation is void, not that concept alone, because the order of
   reading is what the test rests on.

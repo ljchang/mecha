@@ -343,7 +343,8 @@ tools and of every tool in `tool::episodes::MEMORY_TOOLS`, the prose
 recall among them, as §11 has the miner skip the delivery tools when
 it reads an arrangement. The names are one closed list in code that
 this reader and the miner both derive from: `MEMORY_TOOLS` and the two
-delivery names joined once, so no reader keeps a copy of its own. A value whose only sighting is in such a result is
+delivery names joined once, so no reader keeps a copy of its own. A
+value whose only sighting is in such a result is
 `unknown`: a memory tool returns what an earlier session held, and the
 sighting that counts is the one in that session.
 
@@ -912,7 +913,8 @@ the second map for such a call (two more read a name and need nothing:
 the phase gate at the top of `Agent::check` passes a name it cannot
 find on to the resolution below it, and `RunCalls::issue` looks the
 name up in the turn's sent tool list only to record a schema hash,
-which a tool the model is never sent does not have): `Agent::check`, where dispatch
+which a tool the model is never sent does not have): `Agent::check`,
+where dispatch
 resolves the name (it also applies the active surface restriction,
 which a harness-issued delivery does not inherit, or a run with a
 skill loaded would have its delivery refused; the run's denylist it
