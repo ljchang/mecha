@@ -1119,11 +1119,23 @@ Stated so nobody mistakes it for closed.
      served by handing the value to a child process, which is the verb §3
      says does not exist. Each needs a design of its own, and the second
      may stay outside the vault.
-- **macOS.** The Keychain is the obvious key store there; not designed here.
+- **macOS** is §12, measured on 2026-12-16; its one open question is O13.
 
 ## 11. Open
 
-One question is open, O12, raised while step 1 was built (2026-12-14).
+Two questions are open: O12, raised while step 1 was built (2026-12-14),
+and O13, from §12 (2026-12-16).
+
+**O13. On a Mac, where does the vault's key come from?** §12.3 lays out
+three ways and what each protects; the choice is the owner's, since it
+decides what a Mac's copied backup holds. (a) Sealed to the Secure Enclave
+by the vault's own user, the file of it useless off this Mac and to any
+other user of it; (b) a plain file only the vault's user can read, which
+Time Machine copies into every backup as it is; (c) the System keychain,
+which the vault's user cannot read without running as root. Recommended:
+(a), with its one cost said: it reaches the Secure Enclave through an
+attribute Apple does not document, so the service proves the seal at every
+start and refuses to start without it, never falling back to (b).
 
 **O12. Does a month need the owner to say "that is all of it"?** As
 built, a month's list is every vendor its marked mails showed, and each
@@ -1149,6 +1161,139 @@ recommended, (b). The options that were not taken, for the record: for
 O10, saving the mail into the chat folder and marking the file, or taking
 the mail by its sender with no mark; for O11, leaving a newer charge to
 the next list, or a sign-in ahead of the list, which V11 rules out.
+
+## 12. macOS
+
+The owner asked for the vault on a Mac too (2026-12-15). Step 1's vault is
+the API route and nothing of a browser, so what a Mac changes is the
+layout of §3's first row (V13) and where its key comes from; the crate
+itself already builds and passes its tests there (97, 13, 7 and 5 on
+2026-12-16, with `tests/install.rs` compiled out, being Linux's). The
+browser route (step 2) on a Mac would run in the open browser's VM
+(`BROWSER-DESIGN.md` §12) and is not designed here.
+
+### 12.1 What was measured
+
+On this Mac (macOS 27.2.1, Apple M5 Max, FileVault on), 2026-12-16, with a
+probe the owner ran once with `sudo`, which made a system user, a
+LaunchDaemon and a socket, measured them, and removed all of it.
+
+1. **A system user of its own exists on a Mac as on Linux.** `dscl` made
+   `_mechavaultprobe` (uid and gid 450, shell `/usr/bin/false`, password
+   `*`, hidden from the login window); its home, `/var/db/…` at `0700`,
+   could not be listed by the owner.
+2. **launchd makes the socket, owned as systemd's is.** A LaunchDaemon with
+   `UserName` set to that user and a `Sockets` entry (`SockPathOwner` the
+   vault's uid, `SockPathGroup` the owner's group, `SockPathMode` `0660`,
+   the same three as the Linux unit's `SocketUser`, `SocketGroup` and
+   `SocketMode`) gave a socket of exactly that owner and mode, handed to the
+   process by `launch_activate_socket`, which launchd started on the first
+   connection and again on the next.
+3. **The peer's uid is read on a Mac.** `getpeereid` in the daemon named the
+   owner (502), so §3's rule that only root approves and only the owner or
+   root asks (`Service::may`) carries over unchanged. A user outside the
+   socket's group was refused at `connect`.
+4. **The Secure Enclave seals a key for a command-line program with no
+   entitlement.** An ad-hoc signed program made a Secure Enclave key, kept
+   its wrapped form (a 271 to 284 byte token) in a file, and a new process
+   opened a value sealed to it; a different build of the program opened it
+   too, so it is not bound to the binary's hash, and a token with one bit
+   changed was refused. Rust reaches it through the C API
+   (`SecKeyCreateRandomKey` with `kSecAttrTokenIDSecureEnclave`, not kept
+   in a keychain; the token from `SecKeyCopyAttributes` under `toid`; and
+   `SecKeyCreateWithData` with it to open). `toid` is not documented, but
+   CryptoKit's documented `dataRepresentation` is the same bytes: a
+   CryptoKit key's representation, given to the C API as `toid`, opened
+   the same key (its public key equal) and read back unchanged.
+5. **It works from the daemon, with no one logged in to it, and is bound
+   to the user that made it.** The LaunchDaemon, as the vault's user, made
+   the key on its first start and opened the sealed value on its second.
+   The same token file, copied out, opened neither as the owner nor as
+   root: `CryptoTokenKit` refused both (`AKSError -536362989`). So a copy of
+   the vault's files is useless off this Mac, and on it to anyone but the
+   vault's user. Root can still become that user, as on Linux.
+6. **Time Machine backs up `/var/db`** (`tmutil isexcluded` says
+   `[Included]`). A plain key file there would be in every backup as it
+   is.
+7. **`sudo` on a Mac reads `/private/etc/sudoers.d`** (the `includedir`
+   line is there) and remembers a password for 5 minutes by default, so
+   step 1's drop-in, `timestamp_timeout=0` for the vault's binary, is as
+   needed on a Mac as on Linux.
+8. **A confined tool cannot reach the socket.** Mecha's Seatbelt profiles
+   say `(deny network*)`, and under it a connect to a unix socket was
+   refused (`EPERM`); allowing only IP traffic let it through, so the
+   rule that matters is the whole `network*`. A Mac has no `landlock`, the
+   one backend §3 refuses, and a `docker` sandbox mounts no socket.
+
+### 12.2 The layout
+
+The same parts as §3's first row, each in its Mac form:
+
+| | Linux | Mac |
+|---|---|---|
+| the vault's user | `useradd --system` | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*` |
+| its state | `StateDirectory=` `0700` | `/var/db/mecha-vault`, `0700`, the vault's |
+| the service | a system unit | a LaunchDaemon in `/Library/LaunchDaemons`, root's, `0644`, `UserName` the vault's user |
+| the socket | `mecha-vault.socket`, `/run/mecha-vault/vault.sock` | the daemon's `Sockets` entry, `/var/run/mecha-vault.sock`; the service takes it from `launch_activate_socket` where Linux takes `LISTEN_FDS` |
+| the binaries | `/usr/local/bin`, root's | the same, root's (`/usr/local/bin` is `root:wheel` `0755` on a Mac); `install.sh`'s check that only root can write the directory reads a Mac's access lists with `ls -le`, as Linux's reads `getfacl` |
+| the key | `LoadCredentialEncrypted=` | O13; recommended, sealed to the Secure Enclave by the service itself (§12.3) |
+| the definitions | `/etc/mecha-vault-vendors`, root's | the same path, which is `/private/etc` |
+| approval | `sudo mecha-vault approve`, `timestamp_timeout=0` | the same drop-in in `/private/etc/sudoers.d` |
+
+The installer is a Mac sibling of `scripts/vault/install.sh` with the same
+checks and the same refusals: the owner neither root nor nobody, a binary
+only root can replace, the drop-in parsed by `visudo -c` before it is put
+in place, the measured state said at the end. Its uninstall removes the
+daemon, the user, its group and its home, as the probe's did. §3's costs
+hold on a Mac as written: `sudo` at setup and at every update of the
+vault's binary, secrets that belong to this machine, and nothing the owner
+can open.
+
+### 12.3 The key
+
+Three places a Mac can keep it, by what a copy of the vault's files is
+worth:
+
+| | A copied disk or backup | The owner's processes | Root |
+|---|---|---|---|
+| (a) **Sealed to the Secure Enclave by the vault's user** | nothing: the token opens on this Mac only (§12.1 item 5) | nothing: refused even with the file in hand | can become the vault's user |
+| (b) A plain file the vault's user can read | the key: Time Machine keeps it (§12.1 item 6) | nothing, by the file's mode | reads it |
+| (c) The System keychain | depends on the backup | nothing | reads it, and the vault's user cannot without being root |
+
+(a) is the row closest to Linux's host credential, and stronger in one
+way: the file alone opens nothing even to root. It works so: at its first
+start, with no key, the service makes 32 random bytes, a Secure Enclave
+key, and seals the first to the second, keeping the token and the sealed
+key in its home (`0600`, which the probe showed it must set itself, since
+launchd's default left them `0644`). At every start it opens the key that
+way. **It proves the seal at every start**, by opening the sealed key and
+nothing else, and a start that cannot is refused by name, never served
+from a key kept another way; that answers `toid` being undocumented, which
+fails loudly if an update changes it. The key is made by the service, not
+the installer, because only the user that made it can open it.
+
+The cost of (a) is the cost of §3's first row, sharper: a lost token or a
+changed Secure Enclave (a logic board) loses the secrets, which the owner
+types in again from their password manager.
+
+### 12.4 Build steps on a Mac
+
+Step 1 on a Mac is §9's step 1 with this layout, and its gate is §9's,
+plus:
+
+- the service refuses to start without the seal, by name, with the token
+  removed, with it changed by a bit, and with a token another user made;
+  and starts with its own;
+- a copy of the vault's files opens no secret as the owner or as root;
+- the socket is the vault's, the owner's group, `0660`, and a user outside
+  the group is refused;
+- `approve` asks for the password seconds after another `sudo`;
+- a Seatbelt-confined child's connect to the socket fails, beside a
+  control with `network*` allowed that connects.
+
+A GitHub-hosted macOS runner is a VM with no Secure Enclave, so the gate
+runs on the owner's Mac, as the open browser's does (`BROWSER-DESIGN.md`
+§10 step 7), and the installer's own checks say what they found there.
 
 ## Sources
 
