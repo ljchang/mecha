@@ -106,14 +106,15 @@ impl Memory {
         let existing = predictions(&tx, generation, &rows)?;
         let mut matched = None;
         let mut origins = BTreeSet::new();
-        let mut selected = BTreeSet::new();
+        let mut selected = Vec::new();
         // One baseline per generation and one matched rate per version
         // across validation and test (§3). Train folds may differ.
         for (other, records) in &existing {
+            let mut test_count = 0;
             for (key, stored) in records {
                 let p = &stored.prediction;
-                if p.side == Test {
-                    selected.insert(other);
+                if side == Test && p.side == Test {
+                    test_count += 1;
                 }
                 if p.side != Train && side != Train {
                     ensure!(
@@ -128,11 +129,22 @@ impl Memory {
                     origins.insert(rows[key].row.ordinal);
                 }
             }
+            // Write each version in one batch. Scoring reads one list of
+            // outcomes, so every version must cover the same sessions (§3).
+            if test_count > 0 {
+                ensure!(other != concept, "test predictions already written");
+                ensure!(test_count == points.len(), "different test point set");
+                selected.push(records);
+            }
         }
         if side == Test {
-            selected.insert(concept);
+            // Losing the last forecast cannot reopen a frozen test set.
             ensure!(
-                selected.len() <= eval::SELECTION_BUDGET,
+                state == "cut" || !selected.is_empty(),
+                "no test points left"
+            );
+            ensure!(
+                selected.len() < eval::SELECTION_BUDGET,
                 "too many test concepts"
             );
         }
@@ -142,6 +154,10 @@ impl Memory {
             let row = rows.get(&key).context("missing manifest row")?;
             ensure!(row.row.assignment == side, "wrong prediction side");
             ensure!(origins.insert(row.row.ordinal), "origin already predicted");
+            ensure!(
+                selected.iter().all(|records| records.contains_key(&key)),
+                "different test point set"
+            );
             eval::probability(point.forecast)?;
             if !point.matched {
                 ensure!(
@@ -245,7 +261,7 @@ impl Loss {
 
 // The ordered map gives every bootstrap the same order of points even
 // when the caller lists them differently. The seed is the first eight
-// SHA-256 bytes of the big-endian generation and the graph revision id.
+// SHA-256 bytes of the generation, revision id and concept version.
 fn measure(
     generation: u64,
     concept: &Concept,
@@ -255,6 +271,7 @@ fn measure(
     let hash = Sha256::new()
         .chain_update(generation.to_be_bytes())
         .chain_update(&concept.reference.0)
+        .chain_update(concept.version.to_be_bytes())
         .finalize();
     let seed = u64::from_be_bytes(hash[..8].try_into()?);
     let mut test = Side {

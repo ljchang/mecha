@@ -180,13 +180,24 @@ has a state that only moves forward: `cut` when its rows are written,
 `predicted` when the first test-side predictions are, `scored` when the
 test outcomes are handed in. The state outlives its rows, so a
 generation whose every session was forgotten is still a generation that
-was cut. The next cut needs the one before it scored.
+was cut.
+
+The next cut may follow a `scored` generation, or one still in `cut`.
+A generation still in `cut` had no test outcome handed in, so the next
+cut marks it `retired` in the same write: it takes no more predictions,
+scores, deals or joins. Its train, validation and shadow groups count
+as used; its test groups were never read and are split again with the
+held groups (§2). A generation in `predicted` has forecasts frozen and
+outcomes owed, and must be scored, even void, before the next cut.
 
 - **A concept** is named by a revision of its support and a version; a
   point by its session on its side. A forecast is written once: one
   point per origin group for a version, one baseline for a generation's
   validation and test sides, one matched rate for a version across
-  them. An abstention's forecast is the baseline.
+  them. An abstention's forecast is the baseline. The first concept
+  version to write test predictions does so in one batch, which fixes
+  the generation's test points; every later version covers exactly the
+  same sessions, in one batch.
 - **Scoring** takes every concept carried to test and one list of test
   outcomes for all of them, once. It reads the forecast, the match and
   the baseline from the records, never from the caller. A smaller
@@ -198,7 +209,8 @@ was cut. The next cut needs the one before it scored.
   no matches has no p-value of its own and still takes a place in the
   correction (as a p-value of one).
 - **The interval's seed** is the first eight bytes of the SHA-256 of
-  the generation and the concept's revision id, and the points are
+  the generation, the id of the concept's support record and the
+  concept's version, and the points are
   resampled in the order of their source digests, so a result can be
   recomputed and does not depend on the order the caller listed them.
 - **A result** is a graph record whose inputs are every prediction the
@@ -219,11 +231,6 @@ was cut. The next cut needs the one before it scored.
   its verdict are not rewritten. The note is written once for a result
   and the group that lost its place, however often the join is asked
   for.
-
-Not settled here: how a generation that was cut and can never be
-predicted is retired. Until it is, such a generation stops the next
-cut, since the next cut needs this one scored and scoring needs it
-predicted.
 
 ## 4. Declared in advance
 

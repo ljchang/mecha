@@ -40,7 +40,7 @@ CREATE TABLE graph_native (
 CREATE INDEX graph_by_revision ON graph_native(input,output);
 CREATE TABLE graph_generation (
     generation INTEGER PRIMARY KEY CHECK(generation>0),
-    state TEXT NOT NULL CHECK(state IN ('cut','predicted','scored')),
+    state TEXT NOT NULL CHECK(state IN ('cut','predicted','scored','retired')),
     lost_train INTEGER NOT NULL DEFAULT 0 CHECK(lost_train IN (0,1)),
     lost_test INTEGER NOT NULL DEFAULT 0 CHECK(lost_test IN (0,1))
 );
@@ -125,7 +125,7 @@ pub(super) fn invalidate_forgotten(conn: &Connection) -> Result<usize> {
          UPDATE graph_generation SET
             lost_train=lost_train OR generation IN (SELECT g FROM sides WHERE side='train'),
             lost_test=lost_test OR generation IN (SELECT g FROM sides WHERE side='test')
-         WHERE state<>'scored' AND generation IN (SELECT g FROM sides)",
+         WHERE state IN ('cut','predicted') AND generation IN (SELECT g FROM sides)",
         [MANIFEST_LOCATOR],
     )?;
     let removed = conn.execute(
@@ -456,18 +456,22 @@ pub(crate) mod write {
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')),
                 "invalid graph session"
             );
+            Self::validate_evidence(&p.evidence)
+        }
+
+        fn validate_evidence(evidence: &Evidence) -> Result<()> {
             // The unknown words exist for the load path. A producer that
             // writes one has lost what it knew, and for corroboration that
             // is not the cautious end of the scale.
             ensure!(
-                !matches!(p.evidence.channel, Channel::Unknown)
-                    && !matches!(p.evidence.corroboration, Corroboration::Unknown)
-                    && !matches!(p.evidence.completeness, Completeness::Unknown),
+                !matches!(evidence.channel, Channel::Unknown)
+                    && !matches!(evidence.corroboration, Corroboration::Unknown)
+                    && !matches!(evidence.completeness, Completeness::Unknown),
                 "unknown graph evidence"
             );
-            sql::validate_text(&p.evidence.locator)?;
-            sql::validate_scopes(&p.evidence.scopes)?;
-            if let Some(at) = &p.evidence.occurred_at {
+            sql::validate_text(&evidence.locator)?;
+            sql::validate_scopes(&evidence.scopes)?;
+            if let Some(at) = &evidence.occurred_at {
                 sql::normalize_time(at)?;
             }
             Ok(())
@@ -568,12 +572,14 @@ pub(crate) mod write {
 
         // Inherit the score's source. The scored session can have left
         // the census, so the join may know only its stored digest (§2).
+        #[cfg(feature = "memory-prototype")]
         pub(in crate::memory) fn insert_score_note(
             tx: &rusqlite::Transaction<'_>,
             score: GraphRef,
             evidence: Evidence,
             data: String,
         ) -> Result<()> {
+            Self::validate_evidence(&evidence)?;
             check_input(tx, &score.0)?;
             let digest: String = tx.query_row(
                 "SELECT source FROM graph_record WHERE id=?1 AND json_extract(body,'$.artifact.kind')='score'",

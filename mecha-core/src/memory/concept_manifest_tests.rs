@@ -62,7 +62,7 @@ fn first_cut_floors_the_two_boundaries() -> Result<()> {
         (10, [6, 2, 2]),
         (11, [6, 2, 3]),
     ] {
-        assert_eq!(sides(&snapshot.plan_cut(1, &sample(n))?), expected);
+        assert_eq!(sides(&snapshot.plan_cut(1, &sample(n), false)?), expected);
     }
     Ok(())
 }
@@ -265,7 +265,6 @@ fn next_cut_spends_all_used_groups_and_gives_validation_the_odd_one() -> Result<
         }
     }
     let next = || Change::Next { groups: &groups };
-    assert!(db.write_manifest(2, next()).is_err());
     freeze(&mut db, "tile-4")?;
     db.write_manifest(2, next())?;
     for g in &groups {
@@ -462,6 +461,30 @@ fn census_sides_agree_and_only_the_first_settled_point_counts_regardless_of_tain
 fn unreadable_grouping_inputs_never_give_partial_origins() -> Result<()> {
     let dir = TestDir::new("manifest-stores");
     let paths = census_fixture(&dir)?;
+    for root in [
+        &paths.questions,
+        &paths.trigger_markers,
+        &paths.task_markers,
+    ] {
+        fs::create_dir(root)?;
+    }
+    let question = paths.questions.join("open.json");
+    fs::write(
+        &question,
+        r#"{"id":"open","question":"which","session_id":"gem-7","status":"open","asked_at":"then"}"#,
+    )?;
+    let trigger = paths.trigger_markers.join("work.running");
+    let task = paths.task_markers.join("work.running");
+    for path in [&trigger, &task] {
+        fs::write(
+            path,
+            serde_json::json!({"pid": 0, "started_at": at(0)}).to_string(),
+        )?;
+    }
+    let mut carry = crate::trigger::RunRecord::started("slate", None, false);
+    carry.session_id = Some("gem-5".into());
+    carry.carried_from = Some("gem-4".into());
+    fs::write(&paths.trigger_ledger, serde_json::to_vec(&carry)?)?;
     let groups = || -> Result<Vec<_>> {
         Ok(origin_groups(&paths, at(72))?
             .into_iter()
@@ -472,7 +495,9 @@ fn unreadable_grouping_inputs_never_give_partial_origins() -> Result<()> {
             .collect())
     };
     let expected = groups()?;
-    assert_eq!(expected.len(), 5);
+    assert_eq!(expected.len(), 3);
+    // These stores are outside the grouping walk. Each temporary file
+    // blocks a previously absent path without touching a grouping input.
     for path in [
         &paths.outbox,
         &paths.surfaces,
@@ -483,32 +508,28 @@ fn unreadable_grouping_inputs_never_give_partial_origins() -> Result<()> {
         assert_eq!(groups()?, expected);
         fs::remove_file(path)?;
     }
-    for path in [
-        &paths.questions,
-        &paths.trigger_markers,
-        &paths.task_markers,
-        &paths.trigger_ledger,
-    ] {
+    for path in [&question, &trigger, &task, &paths.trigger_ledger] {
+        let original = fs::read(path)?;
         fs::write(path, "broken")?;
         assert!(origin_groups(&paths, at(72)).is_err());
-        fs::remove_file(path)?;
+        fs::write(path, &original)?;
+        assert_eq!(groups()?, expected);
     }
     fs::write(paths.sessions.join("bad.jsonl"), "broken")?;
     assert!(origin_groups(&paths, at(72)).is_err());
     fs::remove_file(paths.sessions.join("bad.jsonl"))?;
-    assert_eq!(origin_groups(&paths, at(72))?.len(), 5);
+    assert_eq!(groups()?, expected);
     // A header that parses over a body with one unreadable line: the keys
     // that tie the session to others are in the body. The walk used to
     // drop it and return the rest, with one origin split in two.
-    let any = fs::read_dir(&paths.sessions)?
-        .next()
-        .context("fixture session")??
-        .path();
+    let any = paths.sessions.join("gem-2.jsonl");
     let whole = fs::read_to_string(&any)?;
     fs::write(&any, format!("{whole}not a record\n"))?;
     assert!(origin_groups(&paths, at(72)).is_err());
     // The census itself still counts it as an exclusion and reports.
     assert!(census::count(&paths, at(72)).measures.is_some());
+    fs::write(&any, whole)?;
+    assert_eq!(groups()?, expected);
     Ok(())
 }
 
@@ -528,7 +549,7 @@ fn tie_order_uses_the_salted_source_of_the_earliest_session() -> Result<()> {
         forgotten: BTreeSet::new(),
     };
     for _ in 0..2 {
-        let rows = snapshot.plan_cut(1, &groups)?;
+        let rows = snapshot.plan_cut(1, &groups, false)?;
         for (i, id) in expected.iter().enumerate() {
             assert_eq!(rows[2 * i].0, id);
             assert_eq!(rows[2 * i].1.ordinal, i);

@@ -215,6 +215,137 @@ fn two_frozen_forecasts_are_scored_once_over_the_whole_side() -> Result<()> {
 }
 
 #[test]
+fn an_unpredicted_cut_retires_atomically_and_reuses_only_unread_groups() -> Result<()> {
+    let dir = TestDir::new("score-retired");
+    let mut db = fixture(&dir)?;
+    let groups = sample(11);
+    db.write_manifest(1, Change::First(&groups))?;
+    let c = candidate(&mut db, "support")?;
+    db.write_predictions(1, Train, &c.concept, 0.5, &[forecast("tile-0")])?;
+    db.write_predictions(1, Validation, &c.concept, 0.5, &[forecast("tile-6")])?;
+    let undealt = sample(12);
+    assert!(db
+        .write_manifest(2, Change::Next { groups: &undealt })
+        .is_err());
+    assert_eq!(current(&db.conn, 1)?, "cut");
+    // A former test group tied to a train group goes to train with it.
+    let mut next = sample(10);
+    next[0] = group(&["tile-0", "tile-10"], 0);
+    db.write_manifest(2, Change::Next { groups: &next })?;
+    let mut db = reopen(db)?;
+    let state: String = db.conn.query_row(
+        "SELECT state FROM graph_generation WHERE generation=1",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(state, "retired");
+    assert_eq!(current(&db.conn, 2)?, "cut");
+    for (i, g) in groups.iter().enumerate() {
+        let id = &g.sessions[0].id;
+        let old = db.manifest_row(1, id)?.unwrap().assignment;
+        let new = db.manifest_row(2, id)?.unwrap().assignment;
+        assert_eq!(old == Test, i >= 8);
+        let expected = match i {
+            8 => Validation,
+            9 => Test,
+            _ => Train,
+        };
+        assert_eq!(new, expected);
+    }
+    assert!(db
+        .write_predictions(1, Test, &c.concept, 0.5, &[forecast("tile-9")])
+        .is_err());
+    assert!(read_one(&mut db, c, "tile-9").is_err());
+    for change in [
+        Change::Deal {
+            group: &groups[0],
+            first_seen: "tile-0",
+        },
+        Change::Join {
+            left: &groups[0],
+            right: &groups[9],
+            bridge: None,
+        },
+    ] {
+        assert!(db.write_manifest(1, change).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn versions_of_one_support_have_distinct_reproducible_seeds() -> Result<()> {
+    let dir = TestDir::new("score-seed");
+    let mut db = fixture(&dir)?;
+    db.write_manifest(1, Change::First(&sample(1)))?;
+    let first = candidate(&mut db, "support")?;
+    let mut second = first.concept.clone();
+    second.version = 2;
+    let family = [
+        Candidate {
+            concept: second,
+            ..first
+        },
+        first,
+    ];
+    for c in &family {
+        db.write_predictions(1, Test, &c.concept, 0.5, &[forecast("tile-0")])?;
+    }
+    let outcomes = [Outcome {
+        session: "tile-0",
+        success: true,
+    }];
+    let results = db.score_generation(1, &family, &outcomes)?;
+    let seeds = [0, 1].map(|i| score(&results[i]).interval.seed);
+    assert_ne!(seeds[0], seeds[1]);
+    for (c, seed) in family.iter().zip(seeds) {
+        let mut bytes = 1_u64.to_be_bytes().to_vec();
+        bytes.extend_from_slice(c.concept.reference.0.as_bytes());
+        bytes.extend_from_slice(&c.concept.version.to_be_bytes());
+        assert_eq!(seed.to_be_bytes(), Sha256::digest(bytes)[..8]);
+    }
+    Ok(())
+}
+
+#[test]
+fn one_batch_per_version_covers_the_same_test_sessions_in_any_order() -> Result<()> {
+    let dir = TestDir::new("score-coverage");
+    let mut db = fixture(&dir)?;
+    let mut groups = sample(15);
+    groups[14] = group(&["tile-14", "sibling"], 14);
+    db.write_manifest(1, Change::First(&groups))?;
+    let a = candidate(&mut db, "first")?;
+    let b = candidate(&mut db, "second")?;
+    let points = ["tile-12", "tile-14"].map(forecast);
+    db.write_predictions(1, Test, &a.concept, 0.5, &points)?;
+    let mut db = reopen(db)?;
+    let before = stored(&db, PREDICTION)?;
+    assert!(db
+        .write_predictions(1, Test, &a.concept, 0.5, &[forecast("tile-13")])
+        .is_err());
+    for ids in [
+        &["tile-12"][..],
+        &["tile-12", "tile-13"],
+        &["tile-12", "sibling"],
+        &["tile-12", "tile-13", "tile-14"],
+    ] {
+        let batch: Vec<_> = ids.iter().map(|id| forecast(id)).collect();
+        assert!(db
+            .write_predictions(1, Test, &b.concept, 0.5, &batch)
+            .is_err());
+        assert_eq!(stored(&db, PREDICTION)?, before);
+    }
+    db.write_predictions(
+        1,
+        Test,
+        &b.concept,
+        0.5,
+        &["tile-14", "tile-12"].map(forecast),
+    )?;
+    assert_eq!(stored(&db, PREDICTION)?.len(), 4);
+    Ok(())
+}
+
+#[test]
 fn missing_prediction_voids_every_concept_and_spends_the_generation() -> Result<()> {
     let dir = TestDir::new("score-missing");
     let mut db = fixture(&dir)?;
@@ -234,9 +365,11 @@ fn missing_prediction_voids_every_concept_and_spends_the_generation() -> Result<
     )?;
     assert!(db.score_generation(1, &family, &points).is_err());
     assert_eq!(current(&db.conn, 1)?, "cut");
-    db.write_predictions(1, Test, &family[0].concept, 0.5, &forecasts)?;
-    db.write_predictions(1, Test, &family[1].concept, 0.5, &forecasts[..1])?;
+    for c in &family {
+        db.write_predictions(1, Test, &c.concept, 0.5, &forecasts[..1])?;
+    }
     assert!(db.write_manifest(2, Change::Next { groups: &[] }).is_err());
+    assert_eq!(current(&db.conn, 1)?, "predicted");
     let before = stored(&db, PREDICTION)?;
     let results = db.score_generation(1, &family, &points)?;
     assert_eq!(results.len(), 2);
@@ -254,6 +387,12 @@ fn missing_prediction_voids_every_concept_and_spends_the_generation() -> Result<
         .is_err());
     assert!(stored(&db, SCORE)?.is_empty());
     assert_eq!(before, stored(&db, PREDICTION)?);
+    db.write_manifest(
+        2,
+        Change::Next {
+            groups: &sample(10),
+        },
+    )?;
     Ok(())
 }
 
@@ -311,6 +450,10 @@ fn predictions_are_atomic_and_tied_to_exact_inputs() -> Result<()> {
     db.forget_session("support")?;
     assert!(stored(&db, PREDICTION)?.is_empty());
     assert_eq!(current(&db.conn, 1)?, "predicted");
+    let other = candidate(&mut db, "other")?;
+    assert!(db
+        .write_predictions(1, Test, &other.concept, 0.5, &[forecast("tile-8")])
+        .is_err());
     Ok(())
 }
 
