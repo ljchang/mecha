@@ -299,7 +299,7 @@ at that message and the block the value sits in:
 |---|---|
 | `none` | The node holds no value from any session: a role, a concept's shape. A count over sessions is not in this row: it is a statistic about the owner's work, kept for the report and the owner's list, and never delivered to a run |
 | `owner` | The value is in the owner's text (`agent::owner_text`) in a conversation that held no outside content at that message. Owner text in a conversation already armed `untrusted` is `outside`: that is where the owner quotes what is under discussion |
-| `own_store` | A tool result returned it and the result was not marked as from outside |
+| `own_store` | A tool result returned it and the result is *recorded* as not from outside (an absent `Message::tool_provenance` entry is `unknown`, not this row) |
 | `outside` | A result marked as from outside returned it, or the conversation already held outside content when a model wrote it into an argument |
 | `unknown` | The record does not say. Delivered as `outside` is, and never vouched for: a value whose provenance cannot be read has nothing for a vouching to be independent of |
 
@@ -879,9 +879,9 @@ name is resolved in, decided by where the call was issued. The other
 is the trace: both existing recall sites hand `dispatch` a trace they
 then discard, and the delivery keeps that, so a harness-issued delivery
 is not in the run's trace. Its record is the stemmed user message it
-leaves, which `recording::Walk::delivery` reads once it knows the
-delivery stems (below) and which the delivery experiment of step 8
-counts. Three lookups resolve a name today and all three must consult
+leaves, which `agent::is_recall_delivery` recognises once the stems
+are registered (below) and which the delivery experiment of step 8
+counts by stem. Three lookups resolve a name today and all three must consult
 the second map for such a call: `Agent::check`, where dispatch
 resolves the name (it also applies the active surface restriction and
 the run's denylist, and a harness-issued delivery inherits neither, or
@@ -921,9 +921,13 @@ design would need a run identity for a per-run limit, delivery readers
 that recognise a tool result, and a second set of resume tests. With
 the harness as the only caller, the per-run limit stays the loop's own
 count (`error_recalls`), a delivery is always a stemmed user message
-that `agent::is_recall_delivery` and `recording::Walk::delivery`
-already recognise once the new stems are registered, and there is one
-form to arm on resume. `concept_recall` stays as it is, callable by the
+that `agent::is_recall_delivery` recognises once the new stems are
+registered, and there is one form to arm on resume. The memory
+recorder's walker (`memory_session::recording::Walk::delivery`) is not
+that reader: it sits behind the `memory-prototype` feature and
+reconciles stemmed text against a tracked memory-tool attempt, which a
+harness-issued concept delivery does not have. Step 8 counts
+deliveries with a reader of its own over the registered stems. `concept_recall` stays as it is, callable by the
 model, under its own declaration.
 
 **A delivery has one class: the most restrictive of anything it
@@ -1040,7 +1044,7 @@ different act: it *lightens* a value the record knows came from outside,
 and for that the absence of a mark is not enough. What vouches is an act the harness records
 as the owner's and that names the identifier in a structured field: a
 send the owner released to that address (the outbox's record of the
-release), a recipient the owner saved (no such store exists yet; the other two acts have records today), a path the owner granted. This is
+release), a recipient the owner saved (no such store exists yet; the other two acts have records today), a path the owner granted by writing it (a `[[grant]]` line or a typed `/grant`: `grant::Source::Config` or `Owner`). A grant made by a yes on a card (`Source::Approved`) does not vouch, and neither does `Unknown`: there the path string is the model's and may have been read from outside content, the yes grants the whole folder the path sits in, and `grant.rs` already names that prompt as what an injection engineers. This is
 also what stops a correspondent the owner already writes to from being
 treated as a stranger.
 
@@ -1194,7 +1198,11 @@ security argument must err the other way.
 All of these merge too much on purpose: two unrelated senders at one
 large mail host become one source. What none of them can do is join
 sources the record names separately: a sender who writes from three
-addresses at three hosts still makes three groups. That limit is real
+addresses at three hosts still makes three groups. The same limit is
+reached more cheaply through tools: one party who reaches the mailbox,
+Slack and one fetched page clears three floor groups with no recorded
+source involved at all, since unsourced content counts once per tool.
+Version 2 of the census reads its floor-group count against that. That limit is real
 and is stated rather than closed; step 6 reports, beside each admitted
 concept, how many floor groups it had and how many sources those groups
 named.
