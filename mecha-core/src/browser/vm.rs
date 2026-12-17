@@ -307,6 +307,28 @@ pub struct Run {
     name: String,
 }
 
+/// The VMs this process has started and not yet tried to delete. A VM of
+/// this process's that is not here has ended its call, so the sweep may
+/// reap it though its owner (this process) is alive: a delete that failed
+/// at the end of a call is not left for the life of a long `serve`.
+fn in_use() -> &'static std::sync::Mutex<std::collections::BTreeSet<String>> {
+    static IN_USE: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeSet<String>>> =
+        std::sync::OnceLock::new();
+    IN_USE.get_or_init(Default::default)
+}
+
+/// Whether a VM `fate` found live is this process's own and has ended its
+/// call: labelled with pid `me` and not among `still_in_use`.
+pub fn finished_here(listed: &Listed, me: u32, still_in_use: impl Fn(&str) -> bool) -> bool {
+    listed
+        .configuration
+        .labels
+        .get(LABEL_PID)
+        .map(String::as_str)
+        == Some(me.to_string().as_str())
+        && !still_in_use(&listed.id)
+}
+
 impl Run {
     pub fn name(&self) -> &str {
         &self.name
@@ -316,6 +338,8 @@ impl Run {
 impl Drop for Run {
     fn drop(&mut self) {
         let (container, name) = (self.container.clone(), std::mem::take(&mut self.name));
+        // Released once its delete has been tried, not before: a sweep
+        // between would race this delete for the same VM.
         // Off this thread, which may be the runtime's: a delete waits for
         // the VM to stop. A process that exits first leaves it to the next
         // start's sweep.
@@ -329,6 +353,10 @@ impl Drop for Run {
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .status();
+            in_use()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&name);
             match deleted {
                 Ok(status) if status.success() => {}
                 Ok(status) => tracing::warn!(
@@ -642,7 +670,18 @@ mod mac {
                 parse_list(&String::from_utf8_lossy(&out.stdout)).map_err(|e| format!("{e:#}"))?;
             let mut swept = Swept::default();
             for vm in &listed {
-                match fate(vm, crate::process_alive, process_started) {
+                let me = std::process::id();
+                let busy = |id: &str| {
+                    in_use()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .contains(id)
+                };
+                let fate = match fate(vm, crate::process_alive, process_started) {
+                    Fate::Live if finished_here(vm, me, busy) => Fate::Reap,
+                    other => other,
+                };
+                match fate {
                     Fate::NotOurs | Fate::Live => {}
                     Fate::Reap => {
                         let deleted = command(&self.container)
@@ -670,6 +709,11 @@ mod mac {
         pub fn run_args(&self, inside: &Inside) -> Result<(Vec<String>, Run)> {
             let name = format!("{NAME_PREFIX}{}", uuid::Uuid::new_v4().simple());
             let args = self.args(&name, &this_owner()?, inside)?;
+            // In use before the VM exists, so no sweep can list it first.
+            in_use()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(name.clone());
             Ok((
                 args,
                 Run {
@@ -817,6 +861,19 @@ mod tests {
                     .collect(),
             },
         }
+    }
+
+    /// A live owner's VM is this process's to reap only once its call has
+    /// ended; another process's, or one still in use, is left.
+    #[test]
+    fn a_vm_of_this_process_whose_call_ended_is_reaped() {
+        let mine = listed(
+            "mecha-browser-a",
+            &[(LABEL_PID, "10"), (LABEL_STARTED, "100.000001")],
+        );
+        assert!(finished_here(&mine, 10, |_| false));
+        assert!(!finished_here(&mine, 10, |id| id == "mecha-browser-a"));
+        assert!(!finished_here(&mine, 11, |_| false));
     }
 
     #[test]

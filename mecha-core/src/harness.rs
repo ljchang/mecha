@@ -206,7 +206,9 @@ pub enum Lever {
     /// `--no-browse`, or `[features] browser` not on: `browse` is not
     /// registered (`BROWSER-DESIGN.md` §4). A lever so `mecha eval` forces it
     /// off: what it reads is the live web, today, and a scorecard must not
-    /// vary with the day it was run.
+    /// vary with the day it was run. A Mac whose browser image is not built
+    /// starts without `browse` (BRM4) and leaves this lever on, as
+    /// `CompactTool` does: the absence is the run's `tools`' to say.
     Browse,
     /// `--no-grants`: the `[[grant]]` lines are not applied and
     /// `request_access` is not registered — the run is jailed to its

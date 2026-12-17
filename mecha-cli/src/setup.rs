@@ -1271,7 +1271,7 @@ pub fn levers_off(opts: &GlobalOpts, cfg: &Config) -> Vec<Lever> {
                     || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::System)
             }
             // The switch can be on even where browse_tool is compiled out.
-            Lever::Browse => browse_off(opts, cfg, browse_image_unbuilt),
+            Lever::Browse => browse_off(opts, cfg),
             Lever::Grants => opts.no_grants,
             // Off wherever `code_interpreter` registers nothing for the
             // switch's sake: thrown, switched off, or not in this build. A run
@@ -1288,23 +1288,18 @@ pub fn levers_off(opts: &GlobalOpts, cfg: &Config) -> Vec<Lever> {
         .collect()
 }
 
-/// Whether `browse` was off for this run. A Mac whose browser image is not
-/// built starts without the tool (BRM4), so the switch alone would record
-/// a lever on for a run that had no `browse`, as `code_off` folds in a
-/// build that cannot run programs.
-/// The image is asked last and only when everything else says on: on a
-/// Mac the answer starts `container` and hashes the kernel, which a run
-/// with the switch off must not pay for (`feature::Facts`'s rule).
-fn browse_off(
-    opts: &GlobalOpts,
-    cfg: &mecha_core::config::Config,
-    image_unbuilt: impl FnOnce() -> bool,
-) -> bool {
+/// Whether `browse` was switched off for this run. A Mac whose browser
+/// image is not built starts without the tool (BRM4) and leaves this lever
+/// on: the tool is absent because the machine could not supply it, which
+/// the run's `tools` say, as [`Lever::CompactTool`] leaves its lever on
+/// (owner's ruling, 2026-12-17). So a stale image and `--no-browse` are
+/// told apart in the record: switch on and no `browse`, against the lever
+/// off.
+fn browse_off(opts: &GlobalOpts, cfg: &mecha_core::config::Config) -> bool {
     opts.no_browse
         || !cfg!(any(target_os = "linux", target_os = "macos"))
         || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Browser)
         || !browse_registered(cfg)
-        || image_unbuilt()
 }
 
 /// Whether `[tools]` registers `browse`; the name exists only where the
@@ -1316,23 +1311,6 @@ fn browse_registered(cfg: &mecha_core::config::Config) -> bool {
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn browse_registered(_: &mecha_core::config::Config) -> bool {
     false
-}
-
-/// BRM4's one case, asked as `browse_launcher` asks it (the answer is
-/// kept, so this costs nothing after the first ask). Never on Linux, where
-/// a wall that cannot be built refuses the start.
-fn browse_image_unbuilt() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        matches!(
-            mecha_core::browser::vm::Vm::find_why(),
-            Err(mecha_core::browser::vm::Unready::Image(_))
-        )
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        false
-    }
 }
 
 /// Whether `code` is off for the switch's sake ([`Lever::CodeTool`]).
@@ -4510,20 +4488,13 @@ mod tests {
         let mut opts = GlobalOpts::default();
         assert!(levers_off(&opts, &cfg).contains(&Lever::Browse));
         mecha_core::feature::set_switch(&mut cfg, mecha_core::feature::Feature::Browser, true);
-        // Asked with the image's answer given, so the machine running the
-        // test does not decide it.
+        // On with the switch, whatever this machine's image: a Mac that
+        // started without `browse` because its image is not built (BRM4)
+        // leaves the lever on, and its `tools` say the tool was absent.
         assert_eq!(
-            super::browse_off(&opts, &cfg, || false),
+            super::browse_off(&opts, &cfg),
             !cfg!(any(target_os = "linux", target_os = "macos"))
         );
-        // A Mac that started without `browse` because its image is not
-        // built (BRM4) records the lever off, switch or no switch.
-        assert!(super::browse_off(&opts, &cfg, || true));
-        // With the switch off the image is never asked.
-        let off = Config::default();
-        assert!(super::browse_off(&opts, &off, || panic!(
-            "asked with the switch off"
-        )));
         super::force_driven(&mut opts).unwrap();
         assert!(opts.no_browse);
         assert!(levers_off(&opts, &cfg).contains(&Lever::Browse));
