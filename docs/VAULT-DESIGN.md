@@ -1229,7 +1229,16 @@ LaunchDaemon and a socket, measured them, and removed all of it.
    needed on a Mac as on Linux.
 8. **A confined tool cannot reach the socket.** Under `(deny network*)` a
    connect to a unix socket was refused (`EPERM`); allowing only IP traffic
-   let it through, so on a Mac it is the network rule alone that keeps a
+   let it through. That probe's profile was written for it; the same
+   refusal was then measured under the documents profile mecha builds
+   (`seatbelt::profile`: `system.sb` imported, the network clause last),
+   whose `system.sb` allows name other sockets: the connect is refused with
+   `Operation not permitted`, and with the network open it connects
+   (`seatbelt_backend.rs`,
+   `a_unix_socket_outside_the_call_is_unreachable_unless_the_network_is_open`,
+   which CI's macOS job runs). Code mode's worker profile has no `system.sb`
+   and no network allow under `(deny default)`, so it refuses by having
+   nothing to allow. So so on a Mac it is the network rule alone that keeps a
    Seatbelt-confined process from the socket, Seatbelt having no mount
    namespace. Today that is enough: `[sandbox]` refuses Seatbelt for
    `shell` and MCP servers (`SEATBELT_IS_DOCUMENTS_ONLY`), and the three
@@ -1263,9 +1272,31 @@ The installer is a Mac sibling of `scripts/vault/install.sh` with the same
 checks and the same refusals: the owner neither root nor nobody, a binary
 only root can replace, the drop-in parsed by `visudo -c` before it is put
 in place, the measured state said at the end. §3's costs
-hold on a Mac as written: `sudo` at setup and at every update of the
-vault's binary, secrets that belong to this machine, and nothing the owner
-can open.
+hold on a Mac: `sudo` at setup and at every update of the vault's binary,
+secrets that belong to this machine, and nothing the owner can open. **Two
+more are a Mac's own**, both named and not built:
+
+- **No systemd hardening.** Linux's unit gives the service
+  `ProtectSystem=strict`, `ProtectHome=yes`, private `/tmp` and devices, no
+  capabilities, `NoNewPrivileges` and a closed set of address families,
+  and the service parses vendor bytes in-process (`Service::fetch_bounded`),
+  so those bound a parser bug to the vault's own state. A LaunchDaemon has
+  none of them: on a Mac the same bug reads what the vault's user can,
+  which is everything world-readable, the owner's home included. The plist
+  sets `Umask` 0077. The Mac form of the rest would be a Seatbelt profile on
+  the daemon (no home, no write outside its own directory, the network
+  allowed for fetches), measured as §12.1 measured the others; it is open.
+- **The socket's directory is not the vault's.** On Linux
+  `/run/mecha-vault` is root's, made by the socket unit, so only root can
+  unlink the name. On a Mac the socket is flat in `/var/run`, measured on
+  2026-12-16 as `root:daemon` `0775` with no access list, the group holding
+  root and the `daemon` account only. A process of that account could
+  replace the socket with a listener of its own between starts, which the
+  uid check cannot see, since it is not the service. The owner's processes
+  cannot. A directory of the vault's own needs launchd to bind in a
+  directory that survives boot, and launchd's handling of that (an
+  existing file at the path, a missing directory) is not measured; it is
+  open.
 
 ### 12.3 The key
 
@@ -1322,8 +1353,9 @@ plus:
   account, with its default primary group `staff` as the owner's, is
   refused at `connect`;
 - `approve` asks for the password seconds after another `sudo`;
-- a Seatbelt-confined child's connect to the socket fails, beside a
-  control with `network*` allowed that connects; and with any of mecha's
+- a child confined by the profile mecha builds for documents fails to
+  connect to the socket, beside the same call with the network open that
+  connects; and with any of mecha's
   Seatbelt surfaces given the network (document extraction, layout, code
   mode's worker), the `invoices` feature refuses to start, by name.
 
