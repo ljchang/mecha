@@ -263,11 +263,13 @@ that changed any of them names an image that is not built yet. Every
 `browse is off for this start` (the owner's ruling, 2026-12-16), so a
 stale image is quiet but not silent. `mecha features enable browser`
 builds it (minutes, the browser's one step with a network) and is a no-op
-when the image is current:
+when the image is current. Without a terminal it asks nothing and refuses,
+so a session running this update passes `--yes`: the owner asking for the
+update is the yes to its build.
 
 ```bash
 mecha features --json | jq -r '.[] | select(.id == "browser") | .state'   # on?
-mecha features enable browser
+mecha features enable browser --yes
 ```
 
 ### 1b. The web app's assets

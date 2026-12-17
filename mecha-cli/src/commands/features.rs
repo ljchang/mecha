@@ -695,10 +695,20 @@ pub(super) async fn enable_unwired(
             mecha_core::browser::vm::Vm::all_but_the_image().map_err(|why| {
                 anyhow::anyhow!("the browser cannot start here ({why}); nothing was switched on")
             })?;
+            // A current image is the no-op the update skill relies on:
+            // nothing asked, nothing built.
+            let current = mecha_core::browser::vm::Vm::find_now().is_ok();
             // The question comes before the yes, not at the fetch (review
             // of #649). The build's own size is not known ahead of it: the
             // plan has no figure for it, and saying none is honest.
-            if !yes {
+            if !current && !yes {
+                if !std::io::stdin().is_terminal() {
+                    anyhow::bail!(
+                        "the browser's image needs building (minutes, with a network) and \
+                         nothing here can answer whether to; nothing was switched on. \
+                         `mecha features enable browser --yes` builds without asking"
+                    );
+                }
                 println!(
                     "The browser needs its image built here: a Linux VM's, with Chrome for \
                      Testing (pinned by sha256) and Debian's packages for it, downloaded \
@@ -716,7 +726,9 @@ pub(super) async fn enable_unwired(
                     );
                 }
             }
-            println!("Building the browser's image (a Linux VM's, with Chrome for Testing)...");
+            if !current {
+                println!("Building the browser's image (a Linux VM's, with Chrome for Testing)...");
+            }
             let tag = mecha_core::browser::vm::build_image().with_context(|| {
                 "building the browser's image — nothing was switched on; run the same command \
                  again once that is fixed"
