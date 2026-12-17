@@ -1,6 +1,10 @@
 use super::*;
 
 fn candidate(db: &mut Memory, id: &str) -> Result<Candidate> {
+    candidate_of(db, id, NodeKind::Concept)
+}
+
+fn candidate_of(db: &mut Memory, id: &str, kind: NodeKind) -> Result<Candidate> {
     let reference = db.support_node(
         Projection {
             session: id,
@@ -17,7 +21,7 @@ fn candidate(db: &mut Memory, id: &str) -> Result<Candidate> {
             revisions: &[],
         },
         Node {
-            kind: NodeKind::Concept,
+            kind,
             namespace: "sample".into(),
             id: id.into(),
         },
@@ -378,11 +382,21 @@ fn a_join_marks_the_frozen_result_and_forget_takes_the_note() -> Result<()> {
             bridge: None,
         },
     )?;
+    // The manifest is unchanged by a scored join of two test groups,
+    // so the same join can be asked for again. It is noted once.
+    db.write_manifest(
+        1,
+        Change::Join {
+            left: &groups[4],
+            right: &groups[0],
+            bridge: None,
+        },
+    )?;
     assert_eq!(stored(&db, SCORE)?, before);
     let notes = stored(&db, NOTE)?;
     assert_eq!(notes.len(), 1);
     assert_eq!(
-        serde_json::from_str::<Reading>(&notes[0].1)?,
+        serde_json::from_str::<Note>(&notes[0].1)?.reading,
         Reading::JoinedAfterScoring { points: 1 }
     );
     let input: String = db.conn.query_row(
@@ -548,5 +562,19 @@ fn frozen_rates_and_absent_directions_survive_validation_and_test() -> Result<()
             count: 1
         }))
     );
+    Ok(())
+}
+
+#[test]
+fn only_a_concept_node_can_be_forecast_for() -> Result<()> {
+    let dir = TestDir::new("score-kind");
+    let mut db = fixture(&dir)?;
+    let mut groups = sample(5);
+    groups[4].point = Some(0);
+    db.write_manifest(1, Change::First(&groups))?;
+    let other = candidate_of(&mut db, "support", NodeKind::Episode)?;
+    let refused = db.write_predictions(1, Test, &other.concept, 0.5, &[forecast("tile-4")]);
+    assert!(refused.is_err());
+    assert!(stored(&db, PREDICTION)?.is_empty());
     Ok(())
 }

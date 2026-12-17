@@ -216,10 +216,14 @@ was cut. The next cut needs the one before it scored.
   no result.
 - **A join after scoring** adds a note to each result of that
   generation that read the joined point, with the count; the result and
-  its verdict are not rewritten.
+  its verdict are not rewritten. The note is written once for a result
+  and the group that lost its place, however often the join is asked
+  for.
 
 Not settled here: how a generation that was cut and can never be
-predicted is retired.
+predicted is retired. Until it is, such a generation stops the next
+cut, since the next cut needs this one scored and scoring needs it
+predicted.
 
 ## 4. Declared in advance
 

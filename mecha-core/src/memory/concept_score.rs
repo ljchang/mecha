@@ -98,7 +98,10 @@ impl Memory {
         task::require_live(&tx)?;
         let state = current(&tx, generation)?;
         ensure!(side != Test || state != "scored", "test already scored");
-        node_kind(&tx, &concept.reference)?;
+        ensure!(
+            node_kind(&tx, &concept.reference)? == NodeKind::Concept,
+            "expected a concept node"
+        );
         let rows = load(&tx, generation, None)?;
         let existing = predictions(&tx, generation, &rows)?;
         let mut matched = None;
@@ -476,11 +479,37 @@ pub(super) fn mark_join(tx: &Transaction<'_>, rows: &Index, lost: Row) -> Result
             *affected.entry(id?).or_default() += 1;
         }
     }
+    // One note per result and losing origin. A scored join of two test
+    // groups leaves the manifest as it was, so the same join can be
+    // asked for again after a crash; the note is what says it ran.
+    let mut noted = tx.prepare(
+        "SELECT json_extract(r.body,'$.artifact.data') FROM graph_input i
+         JOIN graph_record r ON r.id=i.output
+         WHERE i.input=?1 AND json_extract(r.evidence,'$.locator')=?2",
+    )?;
     for (id, points) in affected {
-        let data = serde_json::to_string(&Reading::JoinedAfterScoring { points })?;
+        let mut seen = false;
+        for data in noted.query_map([id.as_str(), NOTE], |r| r.get::<_, String>(0))? {
+            seen |= serde_json::from_str::<Note>(&data?).is_ok_and(|n| n.ordinal == lost.ordinal);
+        }
+        if seen {
+            continue;
+        }
+        let data = serde_json::to_string(&Note {
+            ordinal: lost.ordinal,
+            reading: Reading::JoinedAfterScoring { points },
+        })?;
         Memory::insert_score_note(tx, GraphRef(id), evidence(NOTE, &data), data)?;
     }
     Ok(())
+}
+
+/// What a join after scoring leaves on a result: the origin that lost
+/// its place, by its number in the generation, and the reading (§7).
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Note {
+    pub ordinal: usize,
+    pub reading: Reading,
 }
 
 #[cfg(test)]
