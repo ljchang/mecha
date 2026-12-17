@@ -1270,7 +1270,7 @@ The same parts as §3's first row, each in its Mac form:
 
 | | Linux | Mac |
 |---|---|---|
-| the vault's user | `useradd --system`, which picks a free uid | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*`. `dscl` picks no id, so the installer does: the first id from 499 down to 400 that is neither a user's nor a group's, and none free is a refusal; a `_mechavault` already there is kept only if its id is below 500. Apple ships system accounts in that range too (`_oahd` is 441), and an update could land one on the vault's uid, the same principal to the kernel; **the service refuses at every start a uid any other account shares**, by name. It reads the accounts with `getpwent` as the vault's user; `dscl` was measured under the owner's `sudo` only (§12.1 item 1), so the read as the vault's user is not measured until §12.4's gate runs the service. A read that ends in an error, or does not list `root` and `nobody`, is not the whole directory, and is refused by name, since a check over part of it would pass by reading nothing. The check is on the uid alone: nothing the vault holds gives its group a bit (state `0700`, key `0600`, the socket's group bits `0`), so an account sharing the gid gains nothing; the installer avoids a used gid only so the group stays the vault's own |
+| the vault's user | `useradd --system`, which picks a free uid | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*`. `dscl` picks no id, so the installer does: the first id from 499 down to 400 that is neither a user's nor a group's, and none free is a refusal; a `_mechavault` already there is kept only if its id is below 500. Apple ships system accounts in that range too (`_oahd` is 441), and an update could land one on the vault's uid, the same principal to the kernel; **the service refuses at every start a uid any other account shares**, by name. It reads the accounts with `getpwent` as the vault's user; `dscl` was measured under the owner's `sudo` (§12.1 item 1), and the read as the vault's user was measured by §12.4's gate on 2026-12-17: the service started under launchd, which it does only after that read lists `root` and `nobody` and finds the uid unshared. A read that ends in an error, or does not list `root` and `nobody`, is not the whole directory, and is refused by name, since a check over part of it would pass by reading nothing. The check is on the uid alone: nothing the vault holds gives its group a bit (state `0700`, key `0600`, the socket's group bits `0`), so an account sharing the gid gains nothing; the installer avoids a used gid only so the group stays the vault's own |
 | the next step `mecha features` prints | `sudo scripts/vault/install.sh …` | `sudo scripts/vault/install-macos.sh …`: the `invoices` feature's install hint is one value per system, as the socket's path is, or a Mac is told to run Linux's installer |
 | its state | `StateDirectory=` `0700` | `/var/db/mecha-vault`, `0700`, the vault's |
 | the service | a system unit | a LaunchDaemon in `/Library/LaunchDaemons`, root's, `0644`, `UserName` the vault's user |
@@ -1297,8 +1297,9 @@ more are a Mac's own**, each named and not built:
   owner), unless `--allow-no-filevault` takes the risk; afterwards the
   vault's start warns on its log and `mecha doctor` names it, and neither
   refuses, since a start that refused would trade the vault's reliability
-  for a setting that rarely changes. Read as the vault's user at start,
-  not measured until its log shows it.
+  for a setting that rarely changes. Read as the vault's user at start:
+  measured on 2026-12-17, the service's log after a start held no warning
+  with FileVault on, so `fdesetup status` answers that user.
 
 - **No systemd hardening.** Linux's unit gives the service
   `ProtectSystem=strict`, `ProtectHome=yes`, private `/tmp` and devices, no
@@ -1326,9 +1327,10 @@ more are a Mac's own**, each named and not built:
   nothing unless it is root's or the vault's, refused by name (#1125,
   `client::peer_is_the_vault`). Root is what it reads when launchd made the
   socket: launchd calls `listen`, and a unix socket's peer credentials are
-  the listener's, not the accepting process's (inferred from XNU, not
-  measured from the client's side; §12.4's gate measures it, since the
-  installer's own check connects as the owner). Only root can be read that
+  the listener's, not the accepting process's (inferred from XNU, and
+  measured from the client's side by §12.4's gate on 2026-12-17: the
+  owner's client was answered at the vault's path, which it is only after
+  reading root or the vault's uid there). Only root can be read that
   way. The vault's uid is taken only while no other account holds it,
   from the same account read the service's start makes, since an account
   sharing it is the same principal to the kernel (the uid row above) and
