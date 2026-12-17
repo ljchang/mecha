@@ -539,12 +539,13 @@ A new feature starts at `ARCHITECTURE.md` §Features, *Adding a feature*.
 ## 12. macOS: the open browser in a Linux VM
 
 **2026-12-15.** Measured on a Mac (Apple silicon, macOS 27.2.1). The owner
-ruled the same day on the two ways that were measured:
+ruled the same day on the two ways that were measured, and on the browser build the next day (BRM3):
 
 | # | Ruling |
 |---|---|
 | BRM1 | **On a Mac, the open browser runs in a Linux VM, not under Seatbelt.** "option 1 is probably better because then we have one version that works the same on linux and mac". Asked which runtime, with Colima recommended, the owner chose **Apple's `container`**: "Apple container". |
 | BRM2 | **Linux moves onto the same pipe**, so one inside program runs behind either wall (§12.3). "yes to making linux and mac work the same way. then lets open PR", said to the Linux lane, asked whether to unify before or after step 1's stack merges. Built now, at step 1, as its own pull request on step 1's stack, which merges unchanged; its gate is step 1's Linux gate run over the pipe (§12.3). |
+| BRM3 | **The browser is Google's Chrome for Testing, the full build, pinned** (2026-12-16), not Debian's Chromium, whose on-device model manifest no setting stops (§12.2 item 8, §12.4). "we want full browser, but can use headless when possible", then "Ok let's go with the one you recommend". Headless by default; the headless-only shell is not the browser. Measured quiet with its own policy path, `--disable-features=AutofillServerCommunication` and the spellcheck dictionary seeded into the profile (§12.4). Moving Linux's step 1 onto the same build is the Linux side's change. |
 
 **The runtimes not chosen**, kept because a later change will propose them
 again (§9). **Colima** (Lima VMs, Docker's CLI): by its own documentation,
@@ -851,8 +852,7 @@ what narrow the first step; nothing here removes the second.
   a screencast, so needs none). The same build exists for Linux x86_64, so
   both walls could run it, removing "the browser build" from BRM2's three
   differences; that changes step 1's browser, so it is the Linux side's to
-  take up. The owner rules between it and the residual stated; the gate does
-  not pass on a reinterpretation.
+  take up. The owner chose it (BRM3).
 
 **The Macs this does not cover.** `container` needs macOS 26 or later,
 Apple silicon, an administrator's install (its package writes to
