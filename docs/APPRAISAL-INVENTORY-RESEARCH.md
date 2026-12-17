@@ -8,6 +8,7 @@ recorded situation brief. The inventory below is as of its research date;
 what shipped is in [`HISTORY.md`](HISTORY.md) under 2026-09-24/25.
 
 Researched 2026-09-24 against `main` at `b6cfa73c`, refreshed at `9eea04e7`.
+§11 was added on 2026-12-17 against `14f1b522d` and carries its own date.
 One question: **what appraisal-related functionality exists across mecha and
 its sibling repositories, what reads each signal, and what has been
 measured?** The answer is the evidence base for
@@ -534,7 +535,6 @@ leaving a record an appraiser reads. It is the list the next steps start
 from. None of it is a decision to keep, and a step that changes a line
 here should say so in its own document.
 
-
 - **A run that ends in an error leaves no outcome, and appraisal needs
   one.** Every `StopCause` comes back inside an `Ok` outcome. A provider
   failure that is not retried or has spent its retries, a second context
@@ -570,10 +570,14 @@ here should say so in its own document.
 - **A ceiling is signed by appraisal, and only the conclusion calls it
   incomplete.** `of_session` gives `MaxTurns`, `OutputTokenBudget` and
   `CostBudget` a counter error of -0.5 with `Agency::Owner`, and `Loop`
-  and `NoOutput` -1 with `Agency::Own`. `conclusion` reads the same stop
-  causes as `Conclusion::Incomplete` (`NoOutput` as `Failed`) for the
-  ledger and the notification. Appraisal has no such word and reads
-  neither.
+  and `NoOutput` -1 with `Agency::Own`. `conclusion` reads the three
+  ceilings and `Loop` as `Conclusion::Incomplete`, and `NoOutput` as
+  `Failed`, for the ledger and the notification. Appraisal has no such
+  word and reads neither.
+- **A run ended by a shutdown is signed nothing.** `conclusion` calls
+  `Shutdown` incomplete too. `of_session` leaves it unsigned on purpose,
+  with `Parked` and `Interrupted`: the process or a wall-clock limit
+  ended a run that may have been fine.
 - **The in-run appraiser is rarely there.** It builds only with
   `memory-prototype`, ships off, and is made by `setup::in_run_appraiser`
   for `mecha run` and a typed turn of the web chat. Chat, the TUI,
@@ -590,8 +594,11 @@ here should say so in its own document.
   sign. A job lost to a restart is settled by `repair_orphans` with no
   failure booked.
 - **A process that dies mid-run leaves the owner's message and nothing
-  after it.** `run`, `chat` and the web chat append the message when it
-  is submitted. The run's messages, call rows, taint and outcome are
-  written after the loop returns. The file then ends on a user turn,
-  which is also what a run still going looks like, and no record tells
-  the two apart.
+  after it.** A host appends the message when it is submitted. The
+  run's messages, call rows, taint and outcome are written after the
+  loop returns. The file then ends on a user turn, which is also what a
+  run still going looks like, and nothing in the session tells the two
+  apart. Task, scheduled, Slack and web-chat runs also write a run
+  marker (`runmarker`), and a marker whose process is gone is a crashed
+  run; `mecha run`, `mecha chat` and the TUI write none. No appraiser
+  reads a marker.
