@@ -775,7 +775,7 @@ pub struct Facts {
     pub code_worker_installed: bool,
     /// Launcher discovery, including the reason it failed. The jail itself
     /// is checked at startup. No lookup while the switch is off.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub browser: Option<Result<std::path::PathBuf, String>>,
     /// What the home holds of a memory store (`memory_home::store`): none of
     /// it, all of it, some of it, or unreadable. Never an open.
@@ -844,7 +844,7 @@ impl Facts {
                 std::fs::metadata(crate::interpreter::worker::installed_path(home))
                     .is_ok_and(|m| m.is_file() && m.len() == pin.binary_bytes)
             }),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser: switched_on(global, Feature::Browser)
                 .then(|| crate::browser::chrome::Launcher::find().map(|l| l.browser)),
             memory_store: crate::memory_home::store(home),
@@ -2017,24 +2017,33 @@ fn tools_off(tool: &str) -> State {
     )
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn browser_state(facts: &Facts) -> State {
     if !facts.config.tools.registers(crate::tool::browse::BROWSE) {
         return tools_off(crate::tool::browse::BROWSE);
     }
-    let fix = "install Chrome or Chromium, and bubblewrap";
+    #[cfg(target_os = "linux")]
+    let (wall, fix) = ("in a jail", "install Chrome or Chromium, and bubblewrap");
+    // `BROWSER-DESIGN.md` §12: Chrome for Testing in a Linux VM, from an
+    // image `features enable` builds.
+    #[cfg(target_os = "macos")]
+    let (wall, fix) = (
+        "in a Linux VM",
+        "install Apple's `container` 1.7.1 and start it (`container system start`), \
+         then `mecha features enable browser` builds the browser's image",
+    );
     match &facts.browser {
-        Some(Ok(path)) => on(format!("`browse`, with {} in a jail", path.display())),
+        Some(Ok(path)) => on(format!("`browse`, with {} {wall}", path.display())),
         Some(Err(why)) => off(why, fix),
         None => off("no browser found", fix),
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn browser_state(_facts: &Facts) -> State {
     off(
-        "the browser's jail is built for Linux only so far",
-        "run mecha on Linux for browsing",
+        "the browser's wall is built for Linux and macOS only",
+        "run mecha on Linux or a Mac for browsing",
     )
 }
 
@@ -3299,7 +3308,7 @@ mod tests {
         assert_eq!(state(&at(&cfg, &facts), Feature::Mail).word(), "on");
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn the_browser_row_uses_only_the_recorded_launcher_lookup() {
         let mut facts = empty_machine();
@@ -3310,9 +3319,14 @@ mod tests {
             matches!(state(&facts, Feature::Browser), State::Unready { reason, .. } if reason == "no bwrap")
         );
         facts.browser = Some(Ok("/fixture/chrome".into()));
+        let wall = if cfg!(target_os = "macos") {
+            "in a Linux VM"
+        } else {
+            "in a jail"
+        };
         assert_eq!(
             state(&facts, Feature::Browser),
-            on("`browse`, with /fixture/chrome in a jail")
+            on(format!("`browse`, with /fixture/chrome {wall}"))
         );
         facts.config.tools.disabled.push("browse".into());
         assert_eq!(state(&facts, Feature::Browser).word(), "unready");

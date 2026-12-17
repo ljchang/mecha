@@ -1,0 +1,36 @@
+# The open browser's image on a Mac (`BROWSER-DESIGN.md` §12.3, BRM3), built
+# by `mecha features enable browser`. Every base is pinned by digest and
+# every download by sha256; `browser::vm` tags the image with the hash of
+# this file and everything beside it.
+
+# The inside program: mecha-core's `relay` and `inside` sources, built on
+# their own as one static (musl) Linux binary, from the workspace's lock.
+FROM docker.io/library/rust:1.99.0-alpine@sha256:0cce0a5e0e8ba67b455257a3a02a1d99005f382748789d6464460028810f1627 AS inside
+WORKDIR /src
+COPY inside/ ./
+RUN cargo build --release --locked && cp target/release/mecha-browser-inside /mecha-browser-inside
+
+# Chrome for Testing 160.0.8195.19 for Linux arm64, from Playwright's CDN
+# (Google publishes no Linux arm64 build of its own), and the English
+# spellcheck dictionary it would otherwise download at every run (§12.4).
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS fetch
+RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf /var/lib/apt/lists/*
+ADD --checksum=sha256:ec3473850f295bdb38f8452a9e98d2e0ec270f2344791545d8e3ad9228248b30 https://cdn.playwright.dev/builds/cft/160.0.8195.19/linux-arm64/chrome-linux-arm64.zip /chrome.zip
+ADD --checksum=sha256:b0d80e6b6c5491879365e176ecbd98074602a663429bcfcfb0a5a8375c051f13 https://redirector.gvt1.com/edgedl/chrome/dict/en-us-10-2.bdic /opt/dictionaries/en-US-10-2.bdic
+RUN unzip -q /chrome.zip -d /opt && mv /opt/chrome-linux-arm64 /opt/chrome && chmod 0644 /opt/dictionaries/en-US-10-2.bdic
+
+# The image: Chrome's libraries and fonts from Debian, and nothing to run but
+# the inside program, which starts the browser.
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
+      libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 \
+      libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
+      libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
+      fonts-liberation fonts-noto-color-emoji fonts-freefont-ttf \
+      fonts-ipafont-gothic fonts-wqy-zenhei \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=fetch /opt/chrome /opt/chrome
+COPY --from=fetch /opt/dictionaries /opt/dictionaries
+COPY --from=inside /mecha-browser-inside /usr/local/bin/mecha-browser-inside
+COPY policy.json /etc/opt/chrome_for_testing/policies/managed/mecha.json

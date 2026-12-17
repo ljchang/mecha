@@ -5417,7 +5417,7 @@ anywhere else goes through it and is refused when armed.
 `browse` (`tool/browse.rs`) is a driver run with one tool, `browser`, over
 real Chrome (`browser/`). The design and its rulings are
 `docs/BROWSER-DESIGN.md`; this section is what a change must not break.
-Step 1 only: the open browser, signed in nowhere. Linux only so far.
+The open browser, signed in nowhere, on Linux and on a Mac (step 7).
 
 - **Only stdio crosses the browser wall.** Linux uses
   `bwrap --unshare-all`, with private loopback and no writable host bind.
@@ -5434,6 +5434,33 @@ Step 1 only: the open browser, signed in nowhere. Linux only so far.
   Through `Browser.getVersion`, a launch error includes up to 4 KiB of
   escaped stderr from bwrap or the inside. Drain past the cap so the child
   can reach HELLO or exit. Chrome's own stderr stays disconnected.
+- **On a Mac the wall is a Linux VM with no network device** (Apple's
+  `container`, `browser/vm.rs`; `BROWSER-DESIGN.md` §12). One VM per run,
+  `--network none`, `--read-only`, no Mac file, nobody's uid, and the same
+  inside program (`browser/inside.rs`, built into the image standalone with
+  only `relay`) on its standard input and output. Every pin is a constant
+  there: the CLI version and paths, the kernel by sha256, `vminit` and both
+  base images by digest, Chrome for Testing and its dictionary by
+  `ADD --checksum`, the inside program by the workspace's own lock (a test
+  holds them equal). The image's tag is a hash of its whole build context,
+  so a change to the inside program is a new image, never a stale one.
+  `mecha features enable browser` builds it; that is the only step with a
+  network.
+- **A VM is deleted only when its owner is provably gone.** Each carries
+  its owner's pid and kernel start time as labels; the sweep (at start and
+  before each browse) deletes one whose pid is dead or reused, leaves and
+  reports one it cannot read (`doctor` too), and a label query that fails
+  refuses the start. `run --rm` returns before the VM is gone, and a killed
+  client never deletes it, so `vm::Run` deletes by name on drop.
+- **On a Mac Chromium keeps its own sandbox.** Only bwrap's jail, which
+  shares one user namespace, passes `--no-sandbox`; the VM gives renderers
+  their own. The inside program proves start conditions 4 to 6 in the VM
+  before Chromium starts (only `lo`; vsock and io_uring refused behind the
+  filter; a user namespace opens) and refuses by name; 1 to 3 and 7 are
+  asked once per process on the Mac. A start whose VM never answers ends at
+  `vm::BOOT_TIMEOUT` by name (`apple/container#1884`). Its tests need
+  `container`, which no CI runner has: they are `tests/browser_macos_vm.rs`
+  behind `macos-vm-tests`, built in CI and run on the owner's Mac.
 - **The relay multiplexes bytes. Only the proxy may dial a host.** In
   `browser/relay.rs`, HELLO on stream 0 checks the protocol and version.
   Stream 1 carries CDP. Only the inside may open further streams, one per
@@ -5454,7 +5481,10 @@ Step 1 only: the open browser, signed in nowhere. Linux only so far.
 - **Chrome's own requests are off by managed policy**, bound read-only into
   the jail; flags did not stop them (Chrome 158 contacted its maker three
   times with no page asking). A real-browser test fails on any host the
-  page did not ask for.
+  page did not ask for. The Mac's Chrome for Testing reads policy only from
+  `/etc/opt/chrome_for_testing`, and needs two more things to be quiet:
+  `--disable-features=AutofillServerCommunication` and its spellcheck
+  dictionary seeded into the profile, or it fetches one (§12.4).
 - **Driven over a pipe, never a port** (`browser/cdp.rs`). Only the
   inside sets up fds 3 and 4 and copies the NUL-delimited messages
   between Chrome and stream 1. A new pipe is often already 3 and 4,

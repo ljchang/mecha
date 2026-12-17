@@ -693,6 +693,20 @@ pub(super) async fn enable_unwired(
     if features.contains(&Feature::Voice) {
         voices_dir()?;
     }
+    // The browser's image on a Mac (`BROWSER-DESIGN.md` §12.3): built once
+    // per mecha that changes it, the only step of the browser with a
+    // network. Said, never fatal, as the documents table above.
+    #[cfg(target_os = "macos")]
+    if features.contains(&Feature::Browser) && !no_install {
+        println!("Building the browser's image (a Linux VM's, with Chrome for Testing)...");
+        match mecha_core::browser::vm::build_image() {
+            Ok(tag) => println!("The browser's image is {tag}."),
+            Err(e) => println!(
+                "The browser's image was not built: {e:#}. `mecha features enable browser` \
+                 again builds it once that is fixed."
+            ),
+        }
+    }
     Ok(features)
 }
 

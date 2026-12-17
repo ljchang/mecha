@@ -820,7 +820,7 @@ fn build(
     // same hooks, approval rules and outbox route a configured child gets.
     // Behind its switch, and thrown by `--no-browse`, which `mecha eval`
     // forces. Never on a persona's list: `persona_agent` builds its own.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(launcher) = browse_launcher(&cfg, opts)? {
         let browse = browse_tool(&cfg, provider_cfg, launcher, &ctx, &hooks, &policy, &outbox)?;
         register_browse(&mut registry, browse, &cfg, opts);
@@ -1273,7 +1273,7 @@ pub fn levers_off(opts: &GlobalOpts, cfg: &Config) -> Vec<Lever> {
             // The switch can be on even where browse_tool is compiled out.
             Lever::Browse => {
                 opts.no_browse
-                    || !cfg!(target_os = "linux")
+                    || !cfg!(any(target_os = "linux", target_os = "macos"))
                     || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Browser)
             }
             Lever::Grants => opts.no_grants,
@@ -2821,7 +2821,7 @@ fn subagent_code_refusal(name: &str, cfg: &Config) -> String {
 
 /// Probe only when this run gets `browse`. As with code mode, a missing
 /// dependency or a broken jail must fail startup.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn browse_launcher(
     cfg: &Config,
     opts: &GlobalOpts,
@@ -2857,7 +2857,7 @@ fn browse_launcher(
         )
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn register_browse(
     registry: &mut Registry,
     browse: mecha_core::tool::browse::Browse,
@@ -2874,7 +2874,7 @@ fn register_browse(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn browse_tool(
     cfg: &Config,
     // The run's own provider: a driver answers on the model its parent does.
@@ -4459,7 +4459,7 @@ mod tests {
         mecha_core::feature::set_switch(&mut cfg, mecha_core::feature::Feature::Browser, true);
         assert_eq!(
             levers_off(&opts, &cfg).contains(&Lever::Browse),
-            !cfg!(target_os = "linux")
+            !cfg!(any(target_os = "linux", target_os = "macos"))
         );
         super::force_driven(&mut opts).unwrap();
         assert!(opts.no_browse);

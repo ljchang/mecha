@@ -24,7 +24,7 @@
 //! **Every reading is from outside** (`ToolOutput::from_outside`), and so is
 //! a proxy refusal, which names a host a page chose.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::sync::Arc;
 
@@ -123,7 +123,8 @@ impl BrowserTool {
         }
     }
 
-    #[cfg(test)]
+    // Only the real-browser tests, which are Linux's, give it a policy.
+    #[cfg(all(test, target_os = "linux"))]
     fn with_policy(launcher: Launcher, policy: Policy) -> Self {
         BrowserTool {
             policy: Some(policy),
@@ -385,7 +386,7 @@ impl Tool for Browse {
 }
 
 /// Step 1's gate: a real model through a real browser, by hand.
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 #[path = "browse_gate.rs"]
 mod gate;
 
@@ -422,6 +423,7 @@ mod tests {
     }
 
     /// A launcher that names nothing real; these tests never start it.
+    #[cfg(target_os = "linux")]
     fn nowhere() -> Launcher {
         Launcher {
             browser: "/nonexistent/chrome".into(),
@@ -431,6 +433,23 @@ mod tests {
         }
     }
 
+    /// A Mac's launcher, with the VM's own launch configuration (`--network
+    /// none`, `vm::tests` reads its flags), naming nothing real.
+    #[cfg(target_os = "macos")]
+    fn nowhere() -> Launcher {
+        Launcher {
+            browser: crate::browser::vm::BROWSER.into(),
+            vm: crate::browser::vm::Vm {
+                container: "/nonexistent/container".into(),
+                kernel: "/nonexistent/vmlinux".into(),
+                image: "mecha-browser:nowhere".into(),
+            },
+        }
+    }
+
+    /// `Chosen` on both walls (`BROWSER-DESIGN.md` §3, §10 step 7): the
+    /// VM has no network device and still reaches the whole public web
+    /// through the pipe, so a Mac's launch configuration narrows nothing.
     #[test]
     fn the_browser_is_chosen_whatever_its_jail() {
         let caps = BrowserTool::new(nowhere()).capabilities();
@@ -520,6 +539,7 @@ mod tests {
 
     /// With a real browser: the tool opens a page, acts on it, and every
     /// result is marked as from outside; a refused host is named in it.
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn the_tool_drives_a_real_page() {
         use std::net::SocketAddr;

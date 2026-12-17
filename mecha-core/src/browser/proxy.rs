@@ -92,7 +92,10 @@ pub struct Refusal {
 
 type Resolve = Arc<dyn Fn(String, u16) -> BoxFuture<'static, Vec<SocketAddr>> + Send + Sync>;
 
-#[cfg(test)]
+// The Mac's VM tests are an integration target (`tests/browser_macos_vm.rs`)
+// and build this crate without `cfg(test)`; their feature is never on in a
+// release build.
+#[cfg(any(test, feature = "macos-vm-tests"))]
 type Waived = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// Where the browser may connect.
@@ -106,7 +109,7 @@ pub struct Policy {
     internal: fn(&IpAddr) -> bool,
     /// Hosts a test serves on loopback and admits by name. Does not exist
     /// outside this crate's tests.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "macos-vm-tests"))]
     waived: Option<Waived>,
 }
 
@@ -139,7 +142,7 @@ impl Policy {
                 })
             }),
             internal: mecha_netguard::is_internal,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "macos-vm-tests"))]
             waived: None,
         }
     }
@@ -147,9 +150,10 @@ impl Policy {
     /// For this crate's tests with a real browser: names resolve as the
     /// test says, and a host `waived` names may be on loopback, where the
     /// test's fixture is. Every other host meets the real list.
-    // Only the Linux-only browser tests drive a real proxy this way.
-    #[cfg(all(test, target_os = "linux"))]
-    pub(crate) fn for_tests(
+    // The Linux browser tests drive a real proxy this way, and the Mac's
+    // VM tests, which are an integration target behind their feature.
+    #[cfg(any(all(test, target_os = "linux"), feature = "macos-vm-tests"))]
+    pub fn for_tests(
         resolve: impl Fn(String, u16) -> Vec<SocketAddr> + Send + Sync + 'static,
         waived: impl Fn(&str) -> bool + Send + Sync + 'static,
     ) -> Self {
@@ -160,8 +164,8 @@ impl Policy {
     }
 
     /// A fixture that also visits public sites must be able to await DNS.
-    #[cfg(all(test, target_os = "linux"))]
-    pub(crate) fn for_tests_async<F>(
+    #[cfg(any(all(test, target_os = "linux"), feature = "macos-vm-tests"))]
+    pub fn for_tests_async<F>(
         resolve: impl Fn(String, u16) -> F + Send + Sync + 'static,
         waived: impl Fn(&str) -> bool + Send + Sync + 'static,
     ) -> Self
@@ -199,9 +203,9 @@ impl Policy {
         }
         // Any, not all: a name with one public answer and one local one is
         // a name that can be steered to the local one.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "macos-vm-tests"))]
         let waived = self.waived.as_ref().is_some_and(|w| w(&host));
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "macos-vm-tests")))]
         let waived = false;
         if !waived && addrs.iter().any(|a| (self.internal)(&a.ip())) {
             return Err(Reason::Internal);

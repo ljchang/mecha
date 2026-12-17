@@ -48,6 +48,10 @@ pub async fn execute(args: Args) -> Result<()> {
     // stripped from a project layer, so a directory's `mecha.toml` can set a
     // wider sandbox for sessions there, and this check does not see it
     // (review of #294) — doctor has no working directory to layer from.
+    // The open browser's VMs no run holds, on a Mac (`BROWSER-DESIGN.md`
+    // §12.3). Asked whatever the switch says: a VM outlives the switch.
+    #[cfg(target_os = "macos")]
+    findings.extend(doctor::check_browser_vms());
     match mecha_core::config::Config::load_global() {
         Ok(cfg) => {
             findings.extend(doctor::check_shell_confinement(&cfg.sandbox, &home));
