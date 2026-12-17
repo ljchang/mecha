@@ -342,19 +342,41 @@ impl Snapshot<'_> {
             .standing(&live, scored)?
             .context("missing manifest row")?;
         let mut seen = BTreeSet::new();
-        let mut ordinals = BTreeSet::new();
         for id in live {
-            let own = self.lookup(id)?.context("missing manifest row")?;
+            self.lookup(id)?.context("missing manifest row")?;
             ensure!(seen.insert(id), "inconsistent origin");
-            ordinals.insert(own.ordinal);
         }
-        let count = self
-            .index
-            .values()
-            .filter(|r| ordinals.contains(&r.row.ordinal))
-            .count();
-        ensure!(count == seen.len(), "incomplete origin");
         Ok(row)
+    }
+
+    // Rows of the groups' ordinals whose session the census no longer
+    // lists and nobody forgot: a session resumed after the cut holds two
+    // runs, is no longer in the population, and keeps its row. Demanding
+    // a listed session for every row refused every later join of its
+    // group for good. When the group moves, such a row cannot be rewritten
+    // (only its digest is known), so it is erased: its session is on no
+    // side, which is what a session outside the population is. A scored
+    // test row is history and stays.
+    fn strays(&self, groups: [&OriginGroup; 2], scored: bool) -> Result<Vec<String>> {
+        let mut listed = BTreeSet::new();
+        let mut ordinals = BTreeSet::new();
+        for group in groups {
+            for id in self.live(group)? {
+                let key = digest(self.instance, id)?;
+                ordinals.extend(self.index.get(&key).map(|r| r.row.ordinal));
+                listed.insert(key);
+            }
+        }
+        Ok(self
+            .index
+            .iter()
+            .filter(|(key, r)| {
+                ordinals.contains(&r.row.ordinal)
+                    && !listed.contains(*key)
+                    && !(scored && r.row.assignment == Test)
+            })
+            .map(|(_, r)| r.id.clone())
+            .collect())
     }
 
     fn plan_cut<'a>(&self, generation: u64, groups: &'a [OriginGroup]) -> Result<Rows<'a>> {
@@ -395,9 +417,9 @@ impl Snapshot<'_> {
                 used,
             });
         }
-        if generation > 1 {
-            ensure!(seen.len() == self.index.len(), "incomplete generation");
-        }
+        // A row of the last generation whose session is not listed any
+        // more (forgotten, or out of the population since) takes no row in
+        // this one. Its old row stays as that generation's history.
         Ok(cut(generation, ranked))
     }
 
@@ -477,6 +499,7 @@ impl Memory {
             index: load(&tx, previous, None)?,
             forgotten: forgotten(&tx)?,
         };
+        let mut stale = Vec::new();
         let (rows, impact) = match change {
             Change::First(groups) => {
                 ensure!(generation == 1 && snapshot.index.is_empty(), "already cut");
@@ -508,6 +531,7 @@ impl Memory {
                 if let Some(id) = bridge {
                     ensure!(snapshot.lookup(id)?.is_none(), "bridge already assigned");
                 }
+                stale = snapshot.strays([left, right], scored)?;
                 let (rows, impact) = join((left, a), (right, b), bridge, scored)?;
                 // The plan is over the groups as the census lists them.
                 // Drop what was forgotten before anything is written.
@@ -550,6 +574,9 @@ impl Memory {
                 (kept, impact)
             }
         };
+        for id in &stale {
+            erase(&tx, id)?;
+        }
         let mut written = BTreeSet::new();
         for (id, row) in rows {
             ensure!(written.insert(id), "duplicate manifest session");

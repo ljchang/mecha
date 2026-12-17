@@ -741,3 +741,73 @@ fn an_origin_survives_a_scored_join_and_keeps_taking_sessions() -> Result<()> {
     }
     Ok(())
 }
+
+// A session resumed after the cut holds two runs: the census stops listing
+// it, nobody forgot it, and its row stays. Every later cut and join of its
+// group demanded a listed session for each row and refused for good.
+#[test]
+fn a_session_that_left_the_population_blocks_nothing() -> Result<()> {
+    let dir = TestDir::new("manifest-left-population");
+    let mut db = fixture(&dir)?;
+    let mut groups = sample(4);
+    groups.push(group(&["resumed-slate", "steady-slate"], 9));
+    db.write_manifest(1, Change::First(&groups))?;
+    let test = row(&db, 1, "steady-slate");
+    assert_eq!(test.assignment, Test);
+    // The census now hands the group over without the resumed session.
+    let shrunk = group(&["steady-slate"], 10);
+
+    // A join moves the listed member and leaves no row of the group on the
+    // side it left: the unlisted session's row cannot be rewritten, so it
+    // is erased, and the session is on no side.
+    db.write_manifest(
+        1,
+        Change::Join {
+            left: &shrunk,
+            right: &groups[0],
+            bridge: None,
+            scored: false,
+        },
+    )?;
+    assert_eq!(row(&db, 1, "steady-slate"), row(&db, 1, "tile-0"));
+    assert!(db.manifest_row(1, "resumed-slate")?.is_none());
+    crate::memory::concept_graph::validate_schema(&db.conn)?;
+
+    // The next cut runs without it too.
+    let mut next = sample(4);
+    next[0] = group(&["tile-0", "steady-slate"], 0);
+    db.write_manifest(
+        2,
+        Change::Next {
+            groups: &next,
+            scored: true,
+        },
+    )?;
+    assert_eq!(row(&db, 2, "steady-slate").assignment, Train);
+    assert!(db.manifest_row(2, "resumed-slate")?.is_none());
+    Ok(())
+}
+
+// After scoring, the unlisted session's test row is history like any other
+// scored test row: the join leaves it and still goes through.
+#[test]
+fn a_scored_join_keeps_an_unlisted_test_row() -> Result<()> {
+    let dir = TestDir::new("manifest-left-scored");
+    let mut db = fixture(&dir)?;
+    let mut groups = sample(4);
+    groups.push(group(&["resumed-flint", "steady-flint"], 9));
+    db.write_manifest(1, Change::First(&groups))?;
+    let test = row(&db, 1, "resumed-flint");
+    db.write_manifest(
+        1,
+        Change::Join {
+            left: &group(&["steady-flint"], 10),
+            right: &groups[0],
+            bridge: None,
+            scored: true,
+        },
+    )?;
+    assert_eq!(row(&db, 1, "resumed-flint"), test);
+    assert_eq!(row(&db, 1, "steady-flint"), test);
+    Ok(())
+}

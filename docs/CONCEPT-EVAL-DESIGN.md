@@ -74,7 +74,13 @@ any outcome.
   goes on listing a forgotten session, because its transcript is the
   session store's to remove; every later cut, deal and join leaves it
   out, writes no row back for it, and is not stopped by it. A group
-  with no session left is gone and takes no place in a cut.
+  with no session left is gone and takes no place in a cut. A session
+  can also leave the population without being forgotten (resumed after
+  the cut, it holds two runs and the census stops listing it). It is
+  treated the same way: it stops nothing, it takes no row in the next
+  generation, and when its group moves in a join its row is removed,
+  since a session outside the population is on no side. Scored test
+  rows stay as they are in every case.
 - **Groups seen after the cut are dealt into two pools on sight, and
   the deal is written down.** A group first seen since the last cut is
   **held** or **shadow**, by the low bit of the digest of the id of the
