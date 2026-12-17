@@ -4,7 +4,10 @@
 Reads nothing: no session, no store. It is arithmetic about the contract,
 with no sampling and so no seed.
 
-    python3 scripts/concept-eval-power.py [BASE_RATE]
+    python3 scripts/concept-eval-power.py [BASE_RATE [POINTS ...]]
+
+With no sizes it prints 30, 60, 120 and 240 points; a generation's report
+passes its own base rate and its own test side.
 
 A test side has N independent points. A concept matches each point with
 probability COVER; where it matches it forecasts Q and the outcome is 1 with
@@ -36,7 +39,11 @@ MATCHES = 8
 GAIN = 0.04
 MOVES = ((0.4, 0.5), (0.4, 0.25), (0.3, 0.5), (0.3, 0.25), (0.2, 0.5))
 SIZES = (30, 60, 120, 240)
+# A forecast nearer an end than this is not a row: the smoothed rate of §3
+# cannot reach it from the 8 train matches the rule asks for (9 / 10 at most
+# from 8, and 0.98 only from 48 that all went one way).
 ROOM = 0.02
+LOOKS = (20, 40, 60)
 
 
 def forecast(base, moved):
@@ -112,8 +119,31 @@ def needed(m, base, q, level):
     return None
 
 
+def any_look(base, q, level, rate=None):
+    """The chance the shadow gate of §6 admits at any of its looks. The looks
+    are nested (the 40 contain the 20), so this is the joint chance, not the
+    sum of three. `rate` is the true matched success rate, the forecast
+    itself unless given."""
+    rate = q if rate is None else rate
+    way = rate if q > base else 1 - rate
+    still, admitted, seen = {0: 1.0}, 0.0, 0
+    for m in LOOKS:
+        need, step, after = needed(m, base, q, level), m - seen, {}
+        for had, weight in still.items():
+            for more in range(step + 1):
+                total = had + more
+                share = weight * pmf(more, step, way)
+                if need is not None and total >= need:
+                    admitted += share
+                else:
+                    after[total] = after.get(total, 0.0) + share
+        still, seen = after, m
+    return admitted
+
+
 def main():
     base = float(sys.argv[1]) if len(sys.argv) > 1 else 0.5
+    sizes = tuple(int(a) for a in sys.argv[2:]) or SIZES
     print(f"base rate {base}; exact")
     print("moved cover true_gain points | p_only  rule@0.05  rule@0.01")
     for moved, cover in MOVES:
@@ -121,17 +151,24 @@ def main():
         if why:
             print(f"{moved:.2f}  {cover:.2f}  left out at a base rate of {base}: {why}")
     for moved, cover, q in rows(base):
-        for n in SIZES:
+        for n in sizes:
             print(
                 f"{abs(q - base):.2f}  {cover:.2f}  {cover * (base - q) ** 2:.3f}     {n:4d}  |"
                 f" {found(n, cover, base, q, 0.05, rule=False):.2f}"
                 f"    {found(n, cover, base, q, 0.05):.2f}"
                 f"       {found(n, cover, base, q, 0.01):.2f}"
             )
-    print("shadow gate (§6), level 0.05 / 3: matches that must go the concept's way")
+    level = 0.05 / len(LOOKS)
+    print("shadow gate (§6), level 0.05 / 3: matches that must go the concept's way,")
+    print("then the chance of admission at any look: for a concept that is right,")
+    print("and for one no better than the baseline")
     for b, q in ((0.5, 0.9), (0.5, 0.8), (0.75, 0.35)):
-        print(f"  baseline {b}, forecast {q}: " + ", ".join(
-            f"{needed(m, b, q, 0.05 / 3)} of {m}" for m in (20, 40, 60)))
+        counts = ", ".join(f"{needed(m, b, q, level)} of {m}" for m in LOOKS)
+        print(
+            f"  baseline {b}, forecast {q}: {counts};"
+            f" right {any_look(b, q, level):.2f},"
+            f" no better {any_look(b, q, level, rate=(b + q) / 2):.3f}"
+        )
 
 
 if __name__ == "__main__":

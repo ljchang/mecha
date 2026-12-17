@@ -76,12 +76,26 @@ class Test(unittest.TestCase):
                 self.assertLessEqual(size, 0.05 + 1e-12, (base, q, m, size))
 
     def test_three_looks_at_a_third_of_the_level_stay_under_it(self):
-        for base, q in ((0.5, 0.9), (0.5, 0.98), (0.75, 0.35)):
+        for base, q in ((0.5, 0.9), (0.5, 0.98), (0.75, 0.35), (0.3, 0.6)):
             mid = (base + q) / 2
-            looks = sum(
-                power.found(m, 1.0, base, q, 0.05 / 3, rate=mid, rule=False) for m in (20, 40, 60)
+            # The sum of the three looks bounds the joint chance from above,
+            # and the joint chance is what the design quotes.
+            bound = sum(
+                power.found(m, 1.0, base, q, 0.05 / 3, rate=mid, rule=False) for m in power.LOOKS
             )
-            self.assertLessEqual(looks, 0.05)
+            joint = power.any_look(base, q, 0.05 / 3, rate=mid)
+            self.assertLessEqual(bound, 0.05)
+            self.assertLessEqual(joint, bound + 1e-12)
+            self.assertGreaterEqual(
+                joint, power.found(20, 1.0, base, q, 0.05 / 3, rate=mid, rule=False) - 1e-12
+            )
+
+    def test_the_shadow_figures_the_design_quotes(self):
+        level = 0.05 / 3
+        self.assertEqual(round(power.any_look(0.5, 0.9, level), 2), 0.97)
+        self.assertEqual(round(power.any_look(0.5, 0.8, level), 2), 0.64)
+        for base, q in ((0.5, 0.9), (0.5, 0.8), (0.75, 0.35)):
+            self.assertLess(power.any_look(base, q, level, rate=(base + q) / 2), 0.03)
 
     def test_the_counts_the_design_quotes_for_the_shadow_gate(self):
         self.assertEqual([power.needed(m, 0.5, 0.9, 0.05 / 3) for m in (20, 40, 60)], [19, 35, 50])

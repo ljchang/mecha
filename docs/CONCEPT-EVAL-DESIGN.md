@@ -89,7 +89,15 @@ any outcome.
   that. A test group joined to anything more-read leaves the test side:
   its points are dropped from that generation's score and counted in
   its report, because a relative of what was learned from is not a
-  held-out point.
+  held-out point. That holds until the generation is scored. A join
+  seen after it is frozen does not reopen it: the score is not
+  recomputed, since a score recomputed after its outcomes were read is
+  no longer a score read once. The join is recorded, and every concept
+  of that generation that matched a point of the joined group carries
+  the reading "joined after scoring" (§7) with the count. Such a
+  concept keeps its state, because what admits a concept is the shadow
+  gate of §6, read on groups the join did not touch; and the joined
+  group goes to train at the next cut like the rest.
 - **Later generations.** At the next cut, every group the last
   generation used joins train: its train side, its validation side
   (selection read those outcomes), its test side once that generation
@@ -252,8 +260,8 @@ Read plainly:
   one at the smallest gain worth having (a quarter matched, moved by
   0.4) is found 0.37 of the time at 60 points where at 0.5 it is 0.45.
   The table is printed again for the generation's own `b` with that
-  generation's report, from `b` and the side sizes alone, before the
-  test side is read.
+  generation's report, from `b` and the test side's size alone (the
+  script takes both), before the test side is read.
 - The table is about the Tested rule alone. §4's floor of 5 of each
   outcome on the test side is a separate condition the table does
   not apply; far from one half many sides of 30 miss it (about one in
@@ -279,8 +287,9 @@ shadow matches**, the mean of `d_i` is above zero and its p-value
 (§4's exact test) is at or under **0.05 / 3**. The log is read for this
 decision only at 20, 40 and 60 valid matches, and the level is divided
 by those three looks, so the chance that a concept no better than the
-baseline is admitted at any of them is at most 0.05 (worked exactly for
-the cases below, it is under 0.03). For a concept that forecasts 0.9
+baseline is admitted at any of them is at most 0.05 (the script prints
+the joint chance over the three nested looks for the cases below, and
+it is under 0.03 in each). For a concept that forecasts 0.9
 against a baseline of one half, that is 19 of 20 matches succeeding, or
 35 of 40, or 50 of 60; for one that forecasts 0.35 against 0.75, 15 of
 20 not succeeding.
@@ -319,6 +328,10 @@ admits nothing:
   measured, and the side is too small to say. §5 expects this to be the
   commonest reading in early generations, and it is the one that says
   "record more" where a rejection says "not worth having";
+- a held-out point joined to a more-read group after the generation
+  was scored (§2): the score stands and is marked, with the count of
+  such points, and the generation's report names each concept that
+  matched one;
 - a prediction record missing for a point whose outcome was read: the
   generation is void, not that concept alone, because the order of
   reading is what the test rests on.
