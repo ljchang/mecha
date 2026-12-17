@@ -48,8 +48,6 @@ def rows(base):
 
 
 def power(rng, n, cover, base, q):
-    import numpy as np
-
     found = [0, 0, 0]
     for _ in range(SIDES):
         matched = rng.random(n) < cover

@@ -49,8 +49,9 @@ any outcome.
   the order is by the latest session). A group is on one side whole. A
   tie in the order is broken by the digest of the group's earliest
   session id, so two builds cut alike.
-- **What a row is.** One row per session: the side, the generation, and
-  the origin group's ordinal inside the generation. It is stored as a
+- **What a row is.** One row per session: the side (or, between cuts,
+  the pool below), the generation, and the origin group's ordinal
+  inside the generation. It is stored as a
   graph record of kind `Artifact::Manifest` whose source is that
   session (`memory::concept_graph`), so the row names the session only
   through the store's salted source digest and forgetting the session
@@ -61,15 +62,29 @@ any outcome.
   it (the store follows the inputs). A side that falls under a floor of
   §4 because of a forget makes that generation's remaining results
   inconclusive; it is never topped up from another side.
-- **Groups seen after the cut are dealt into two pools on sight.** A
-  group first seen since the last cut is **held** or **shadow**, by the
-  low bit of the digest of its earliest session id, so about half go to
-  each and no later reading can choose. Held groups are kept unread for
-  the next cut. Shadow groups are the only ones the shadow reader of §6
-  may match. Without the two pools, shadow and the next test side would
-  draw on the same new groups, and a few concepts in shadow could spend
-  every one of them: the next generation would then miss its floor and
-  report "record more" when the records had been spent.
+- **Groups seen after the cut are dealt into two pools on sight, and
+  the deal is written down.** A group first seen since the last cut is
+  **held** or **shadow**, by the low bit of the digest of the id of the
+  session it was first seen in, so about half go to each and no later
+  reading can choose. The pool is recorded then, as a manifest row for
+  that session with the pool where a side would be, and every later
+  session of the group gets a row copying it. Nothing re-derives the
+  bit: forgetting the session it came from leaves the group's other
+  rows saying what they said, and a group with no row left is gone.
+  Held groups are kept unread for the next cut. Shadow groups are the
+  only ones the shadow reader of §6 may match. Without the two pools,
+  shadow and the next test side would draw on the same new groups, and
+  a few concepts in shadow could spend every one of them: the next
+  generation would then miss its floor and report "record more" when
+  the records had been spent.
+- **Groups that join.** A later session can tie two origin groups into
+  one (the census's §5 groups are connected components). The joined
+  group takes the more-read of the two assignments, in the order train,
+  validation, shadow, test, held, and every row of it is rewritten to
+  that. A test group joined to anything more-read leaves the test side:
+  its points are dropped from that generation's score and counted in
+  its report, because a relative of what was learned from is not a
+  held-out point.
 - **Later generations.** At the next cut, every group the last
   generation used joins train: its train side, its validation side
   (selection read those outcomes), its test side once that generation
@@ -136,7 +151,7 @@ removes it.
 | Selection budget | At most 5 concepts go from validation to test in a generation, chosen by gain on validation net of the cost of structure | The correction below is paid per concept tested |
 | How uncertainty is stated | The gain, a 90% percentile bootstrap interval over points (10,000 seeded resamples; a draw with replacement and a seeded sign draw are new in `sample.rs`, which has neither today, so no second seeded generator exists), and a one-sided sign-flip permutation p-value on the matched points' `d_i`: every sign assignment when 20 or fewer matched, 10,000 seeded draws otherwise | The differences are paired and far from normal: most are zero and the rest take two values per concept. The sign-flip test assumes only that, were the concept no better than the baseline, each difference would be as likely negative as positive |
 | Correction for several candidates | Holm, over the concepts tested in the generation, at 0.05 for the family | Controls the chance that any admitted concept is noise |
-| Shadow rate | §6 | Stated there, because it needs its own definitions |
+| Shadow rate | §6: the paired difference again over at least 20 shadow matches, at 0.05 divided by its three looks | The same loss the concept was tested on, and the one gate that admits anything gets a stated error rate |
 
 **A concept is Tested** when, on the test side, it has the held-out
 matches, its gain is at least 0.04, and its Holm-adjusted p-value is at
@@ -174,8 +189,12 @@ the worst case under Holm, 0.01 for the first.
 | 0.4 | a quarter | 0.040 | 60 | 0.51 | 0.46 |
 | 0.4 | a quarter | 0.040 | 120 | 0.53 | 0.53 |
 | 0.4 | a quarter | 0.040 | 240 | 0.51 | 0.51 |
+| 0.3 | a quarter | 0.023 | 30 | 0.16 | 0.09 |
 | 0.3 | a quarter | 0.023 | 120 | 0.06 | 0.06 |
+| 0.3 | a quarter | 0.023 | 240 | 0.01 | 0.01 |
+| 0.2 | a half | 0.020 | 30 | 0.15 | 0.06 |
 | 0.2 | a half | 0.020 | 120 | 0.05 | 0.05 |
+| 0.2 | a half | 0.020 | 240 | 0.01 | 0.01 |
 
 Read plainly:
 
@@ -208,8 +227,7 @@ Read plainly:
   whole rule.
 - A base rate far from 0.5 changes the table, and not symmetrically.
   The script takes the base rate as its argument and moves the forecast
-  towards the end that has room, leaving out by name a move there is no
-  room for. At a base rate of 0.75 the strong concept of the first row
+  towards the end that has room. At a base rate of 0.75 the strong concept of the first row
   is found 0.44 of the time at 30 points where at 0.5 it is 0.70. The
   table is printed again for the generation's own `b` with that
   generation's report, from `b` and the side sizes alone, before the
@@ -219,27 +237,34 @@ Read plainly:
 
 A Tested concept is looked up in live runs and logged, never shown
 (design §9). A **shadow match** is one independent point (§1, one per
-origin group, from the shadow pool of §2 only) at which the
-concept matched; its record, `Artifact::ShadowLog`, is written at the
-point, before the next batch exists. The match **lined up** when the
-outcome was the one the concept called more likely: `y = 1` where its
-forecast was above one half, `y = 0` where below. A forecast of exactly
-one half never lines up.
+origin group, from the shadow pool of §2 only) at which the concept
+matched; its record, `Artifact::ShadowLog`, is written at the point,
+before the next batch exists, and holds the forecast.
 
-Code admits the concept as Provisional when, over **at least 20 shadow
-matches**, the one-sided 95% Wilson lower bound on the share that lined
-up is above the share of those same matches on which the baseline's
-more likely outcome happened. At 20 matches and a baseline that is
-right half the time, that is 14 lined up; right six times in ten, 16.
+The gate is the paired difference of §3 again, over the shadow matches:
+the loss the concept was tested on, so a concept that sharpens a
+forecast without crossing one half can pass it. (A count of matches
+that "went the way the concept called" cannot see that: where the
+concept and the baseline call the same outcome, the two counts are the
+same count.)
 
-Past 60 shadow matches without meeting it, the concept returns to
-Candidate and is not looked up again in this version. The log is read
-for this decision only when a count is reached (20, 40, 60), not after
-every match, so the rate is tested three times and not sixty. The
-counts are of **valid** matches: a logged match counts once its session
-has finished and passes the census's eligibility checks, and once per
-origin group, which can only be settled after the fact. A log row that
-never becomes valid is kept and not counted.
+Code admits the concept as Provisional when, over **at least 20 valid
+shadow matches**, the mean of `d_i` is above zero and its one-sided
+sign-flip p-value (§4's test) is at or under **0.05 / 3**. The log is
+read for this decision only at 20, 40 and 60 valid matches, and the
+level is divided by those three looks, so the chance that a concept no
+better than the baseline is admitted at any of them is at most 0.05.
+For a concept that forecasts 0.9 against a baseline of one half, that
+is 18 of 20 matches succeeding, or 34 of 40, or 49 of 60; for one that
+forecasts 0.35 against 0.75, 15 of 20 not succeeding.
+
+Past 60 valid matches without meeting it, the concept returns to
+Candidate and is not looked up again in this version.
+
+A match is **valid** once its session has finished and passes the
+census's eligibility checks, and once per origin group, which can only
+be settled after the fact. A log row that never becomes valid is kept
+and not counted.
 
 This number stands where the owner's verdict would (design ruling 1).
 It says the concept predicts. Whether delivering it helps is the paired
