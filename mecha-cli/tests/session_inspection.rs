@@ -131,6 +131,10 @@ fn pretty_inspection_refuses_malformed_memory_marked_history() {
 
 #[test]
 fn call_report_is_read_only_and_has_no_rate_without_evidence() {
+    // The report leaves out sessions marked as tests. The fixture's session
+    // is made in this process, so a mark exported in the shell running the
+    // suite would relabel it and empty the report.
+    mecha_core::session::ignore_kind_env_for_tests();
     let f = Fixture::new("ordinary-chat-memory-v3");
     let read = |extra: &[&str]| {
         let args = [&["sessions", "calls"][..], extra].concat();
