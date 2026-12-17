@@ -1522,7 +1522,7 @@ fn the_tally_reaches_the_agents_timezone_through_the_config() {
         crate::trigger::TriggerStore::open(crate::trigger::TriggerStore::root_under(&s.0)).unwrap();
     let mut t = crate::trigger::Trigger::new("brief", "0 9 * * *".parse().unwrap(), "brief me");
     t.created_at = Some(now - chrono::Duration::hours(30));
-    store.save(&t).unwrap();
+    store.save(&t, false).unwrap();
     // Written 30 hours ago, so the whole day is owed.
     let written: std::time::SystemTime = (now - chrono::Duration::hours(30)).into();
     std::fs::File::options()

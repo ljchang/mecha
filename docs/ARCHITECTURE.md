@@ -5419,13 +5419,31 @@ real Chrome (`browser/`). The design and its rulings are
 `docs/BROWSER-DESIGN.md`; this section is what a change must not break.
 Step 1 only: the open browser, signed in nowhere. Linux only so far.
 
-- **The jail is the first layer, the flags the second.** Chrome runs in
-  `bwrap --unshare-all`, loopback included, and its one route out is a
-  socket file bound into the jail, on which the vetting proxy
-  (`browser/proxy.rs`) listens. A relay inside (`mecha browser-inside`,
-  answered at the top of `main` and refusing to run unless the jail told it
-  what to do) gives Chrome the loopback port `--proxy-server` needs. A flag
-  a later Chrome ignores costs pages, never a page reaching this machine.
+- **Only stdio crosses the browser wall.** Linux uses
+  `bwrap --unshare-all`, with private loopback and no writable host bind.
+  The same `mecha browser-inside` program can run in a Linux VM. It handles
+  the command before configuration, requires the jail's instructions and
+  binds the proxy port on its own loopback. Chrome's flags direct requests
+  there. The wall prevents a page that ignores them from going elsewhere.
+  There is no shared socket path to validate. The relay uses inherited
+  pipes, and the inside cannot name a host socket in its instructions.
+- **Block AF_VSOCK before starting Chrome.** A VM without networking can
+  still reach its host over vsock. The inside sets no-new-privileges and
+  installs an inherited seccomp filter on both paths. `Launcher` rejects
+  unsupported audit architectures up front. A failed install stops startup.
+  Through `Browser.getVersion`, a launch error includes up to 4 KiB of
+  escaped stderr from bwrap or the inside. Drain past the cap so the child
+  can reach HELLO or exit. Chrome's own stderr stays disconnected.
+- **The relay multiplexes bytes. Only the proxy may dial a host.** In
+  `browser/relay.rs`, HELLO on stream 0 checks the protocol and version.
+  Stream 1 carries CDP. Only the inside may open further streams, one per
+  loopback connection. All go to the outside vetting proxy. Each direction
+  gets 256 KiB per stream, replenished as the reader drains it. Waiting
+  on one stream in the frame reader would let a slow site stop CDP.
+  At the live stream limit, refuse only the new loopback connection.
+  Propagating that local error would kill the browser and every CDP call.
+  RESET aborts one stream. A protocol error or a broken pipe ends the
+  wall and fails outstanding and future calls on that connection.
 - **The proxy resolves, refuses on *any* internal answer, and connects only
   to the addresses it vetted.** No setting loosens it; the owner's lists
   only narrow, and an allowlist that lowers to nothing admits nothing (it
@@ -5437,9 +5455,11 @@ Step 1 only: the open browser, signed in nowhere. Linux only so far.
   the jail; flags did not stop them (Chrome 158 contacted its maker three
   times with no page asking). A real-browser test fails on any host the
   page did not ask for.
-- **Driven over a pipe, never a port** (`browser/cdp.rs`): fds 3 and 4. A
-  new pipe is often already 3 and 4, and `dup2` onto itself keeps
-  close-on-exec, so the ends are lifted to 20 and above first.
+- **Driven over a pipe, never a port** (`browser/cdp.rs`). Only the
+  inside sets up fds 3 and 4 and copies the NUL-delimited messages
+  between Chrome and stream 1. A new pipe is often already 3 and 4,
+  and `dup2` onto itself keeps close-on-exec, so the ends are lifted
+  to 20 and above first.
 - **A page cannot write a line of a reading** (`browser/page.rs`): every
   name and text is a quoted JSON string, references come from the last
   reading's map and never from text, and any action ends them. Only
@@ -5453,6 +5473,14 @@ Step 1 only: the open browser, signed in nowhere. Linux only so far.
   that is held by `the_browse_driver_holds_the_browser_and_nothing_else` in
   setup, not by the interlock: a private reader added there would make
   `browse` declare private data, refused from most chats.
+- **Reserve both driver names at startup.** A configured subagent named
+  `browse` was silently overwritten. Reversing registration order would
+  let it replace the driver. `setup::build` refuses both `browse` and
+  `browse_site` before filtering profiles, even with the feature off.
+- **Private data alone is enough to refuse the first browse** under the
+  default interlock. `Agent::turn_taint` forecasts the driver's outside
+  input. The check for scheduled prompts happens earlier, before the
+  registry is built (see Triggers).
 - Off by `[features] browser` (default off), `--no-browse`, and
   `Lever::Browse`, which `mecha eval` throws and an experiment refuses to
   force on. Never on a persona's list.
@@ -9924,6 +9952,46 @@ Entries are counted, not files: a rendered bundle is a directory. The producer
 directory itself is never removed — an empty one is a directory, not an absence,
 and deleting it would just make tomorrow's run recreate it.
 
+## Notifications
+
+What an unattended run needs the owner to hear, without the owner going to
+look (`AUTOPILOT-DESIGN.md` §6). `notification.rs` is the record,
+`serve/notifications.rs` the web reader, `Notifications.svelte` the bell in
+the app's shell.
+
+- **A record, not a delivery.** Whatever ends a run appends a
+  `Notification` to one log under the mecha home; the web app's bell is a
+  reader of it. A second surface reads the same log. Nothing that ends a
+  run knows how, or whether, it is shown.
+- **Harness words only.** A notification carries the run's name, its
+  `Conclusion` and pointers (a session, a question). The sentence on the
+  bell is built in `notifications.js` from closed words. A run's answer or
+  summary never rides in one: it is read at a glance, out of the context
+  that marks prose as a model's, and a run that read outside content would
+  otherwise choose the words.
+- **Only a scheduled run whose conclusion interrupts is posted.**
+  `Conclusion::interrupts` includes needs you, blocked, failed, incomplete
+  and delivery failed. A run that would otherwise be done concludes
+  `DeliveryFailed` when `RunRecord::notify_error` is set. The slot stays
+  `ok` and the diagnostic stays in the ledger. Otherwise an answer that
+  never arrived would also leave the bell silent.
+- **Keep the log private and its post order stable.** Schedule names and
+  links to chats and questions belong to the owner. Writers use a 0700
+  directory and create the log with mode 0600. They take the same `.lock`
+  as `forget` before opening the log so a rewrite cannot lose an append.
+  Forgetting strips the links and keeps the post. Dropping it would shift
+  a `ReadThrough` count onto a later, unseen notification.
+- **The stream watches the file.** The writers are other processes (the
+  trigger daemon, a detached run), so there is no channel to subscribe to;
+  `GET /api/notifications/events` re-sends the folded listing when the
+  log's length changes. An unreadable log is an `error` on the page and
+  never an empty bell, and unreadable lines make the unread count a lower
+  bound that the badge marks.
+
+It stays inside the web app by the owner's ruling (2026-12-14): no service
+worker and no system notification, so with no tab open nothing interrupts
+and what arrived is in the bell on the next visit.
+
 ## Triggers
 
 `mecha trigger` runs a prompt on a cron schedule, unattended — the morning
@@ -10006,6 +10074,21 @@ it up here:
   records `carry_error` beside `notify_error`, and the run still runs: a
   briefing quietly back to repeating itself reads exactly like one that
   works.
+
+**A scheduled browser needs a prompt the owner wrote or accepted by
+hand.** `Trigger::proposal` survives a missing `accepted_by` line. Only
+`Acceptance::Owner` admits a proposal. Auto acceptance can carry outside
+content alone, or no mark at all after a private read, so checking
+`prompt_taint` would admit both. `Trigger::browse_refusal` also withholds
+the tool on every carrying run, including the first one. The runner sets
+`no_browse` before setup, so the session records `Lever::Browse` off and
+the job still runs.
+
+**Check carry against browser reach on save.** `TriggerStore::save` takes
+the global browser switch explicitly. With it on, a carrying schedule
+must have a nonempty tool list excluding `browse`. An empty list would
+pick up the browser the moment it was enabled. Keep that check out of
+load so an older file can still fire with the tool withheld.
 
 Two smaller ones worth not re-litigating. The cron parser is hand-rolled
 because every available crate speaks Quartz's dialect where the first field is

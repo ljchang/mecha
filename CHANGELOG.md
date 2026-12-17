@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Browse signed-out sites on Linux.** Set `browser = true` under
+  `[features]` to offer `browse`. Each task gets a fresh browser profile.
+  Browsing defaults off. Use `--no-browse` to skip it for one run.
+- **A notification bell on every page of the web app.** A scheduled run
+  that failed, did not finish, was blocked, or is waiting on you now shows
+  as a toast when it happens, a count on the bell and in the tab's title,
+  and a line in the list behind the bell that opens the run. The bell
+  also tells you when a run finished but delivery failed. Forgetting a
+  session removes links to its chat and questions without changing which
+  alerts are unread. The bell says the run's name and how it ended, never
+  what the run wrote. With no tab open, alerts wait in the bell for the
+  next visit. A run started by hand with `mecha trigger run` does not
+  ring. On a phone, view headers leave room for the bell beside the gear.
 - **Drafts moved from Tasks to Mail.** The Mail tab shows how many drafts
   are waiting. Open **Drafts** for the newest mail first, then choose a
   kind to review other work. With Mail off, **Drafts** has its own tab.
@@ -442,6 +455,15 @@ Records these wrote still load.
 
 ### Fixed
 
+- Scheduled jobs only get `browse` if you wrote them or accepted the
+  proposal yourself. Jobs carrying their last answer run without it.
+  With browsing on, saving a carrying job requires a nonempty `tools`
+  list that leaves out `browse`.
+- Startup now asks you to rename a configured subagent called `browse`
+  or `browse_site`. Both names are reserved for browser tools.
+- **Browser startup errors** now include the jail's reason for refusing
+  to start. When the relay is full, only the new connection is refused
+  and the browser keeps running.
 - **Browser rules and tool selection.** mecha rejects command patterns on
   the driver's `browser` tool at startup. A rule without a pattern covers
   every call. `--tool browse` now tells you when `[features]` or `[tools]`
