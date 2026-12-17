@@ -803,7 +803,7 @@ what narrow the first step; nothing here removes the second.
   `runmarker`, which records only triggers and delegated tasks. A VM
   whose owner is alive is not touched. That is a run in flight, or one
   whose own end failed to delete its VM (`vm::Run`'s guard deletes it as
-  the call ends; a delete that fails is logged): the second leaks for as
+  the call ends, on a thread of its own; a delete that fails is logged): the second leaks for as
   long as that mecha lives, since its pid stays alive, and a long `serve`
   keeps its `--memory` held. Step 7's "no VM outlives the run" holds for a
   killed owner and a delete that works; a sweep that also reaps a VM of
@@ -919,8 +919,10 @@ what narrow the first step; nothing here removes the second.
   sized from M-C13, and whether the guest's OOM killer holds the ceiling
   (M-C5) and a page driven past it ends the call by name within a bound
   are not in its gate. They belong to the step that sizes the VM from
-  M-C13, which is not yet in §10's order; until then a page that exhausts
-  the guest is bounded by the call's own timeout, not by a named failure.
+  M-C13, which is not yet in §10's order. Until then a page that kills
+  Chromium in the guest is bounded by CDP's per-command limit
+  (`cdp::CALL_TIMEOUT`, 30 s, refused naming the method), which is not
+  measured against a guest out of memory.
 - **The last `update.googleapis.com`.** Answered: it is the on-device model
   manifest (§12.2 item 8), and no policy or flag in Debian's Chromium stops
   it; that is why the owner chose another build (BRM3). Brave stops it by patching the source with a deny list of component
