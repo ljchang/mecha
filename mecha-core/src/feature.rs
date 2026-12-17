@@ -774,7 +774,9 @@ pub struct Facts {
     /// read of this row, which a page load makes.
     pub code_worker_installed: bool,
     /// Launcher discovery, including the reason it failed. The jail itself
-    /// is checked at startup. No lookup while the switch is off.
+    /// is checked at startup. No lookup while the switch is off. On a Mac
+    /// only what is on disk (`Launcher::on_disk`): no `container` is run
+    /// and no kernel hashed on a read of this row.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub browser: Option<Result<std::path::PathBuf, String>>,
     /// What the home holds of a memory store (`memory_home::store`): none of
@@ -844,9 +846,14 @@ impl Facts {
                 std::fs::metadata(crate::interpreter::worker::installed_path(home))
                     .is_ok_and(|m| m.is_file() && m.len() == pin.binary_bytes)
             }),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(target_os = "linux")]
             browser: switched_on(global, Feature::Browser)
                 .then(|| crate::browser::chrome::Launcher::find().map(|l| l.browser)),
+            // On a Mac `find` runs `container` and hashes the kernel; a
+            // page load asks only what is on disk, and the start proves it.
+            #[cfg(target_os = "macos")]
+            browser: switched_on(global, Feature::Browser)
+                .then(crate::browser::chrome::Launcher::on_disk),
             memory_store: crate::memory_home::store(home),
             recall_index: match crate::tool::spans::standing(home) {
                 Ok(None) => RecallIndex::Absent,

@@ -252,6 +252,15 @@ impl Launcher {
         })
     }
 
+    /// What the features row may ask on a page load: the parts on disk by
+    /// path, with no `container` run and no kernel hashed. As Linux's row
+    /// leaves the jail to the start, this leaves the pins to it
+    /// (`Launcher::find`, at the start).
+    pub fn on_disk() -> std::result::Result<PathBuf, String> {
+        super::vm::on_disk()?;
+        Ok(PathBuf::from(super::vm::BROWSER))
+    }
+
     /// The reaper's query, which is start condition 3, and its sweep: a VM
     /// left by a run whose owner is gone is deleted before this one boots.
     pub fn preflight(&self) -> std::result::Result<(), String> {
