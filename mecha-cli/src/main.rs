@@ -9,7 +9,6 @@ mod exe;
 mod follow;
 mod interrupt;
 mod logs;
-mod pointwise_pass;
 mod probe;
 mod render;
 mod review_policy;
@@ -193,6 +192,11 @@ pub struct GlobalOpts {
     #[arg(long, global = true)]
     pub no_system_read: bool,
 
+    /// Don't register `browse`, the web browser for the model. `mecha eval`
+    /// forces it: what it reads is the live web, on the day it ran.
+    #[arg(long, global = true)]
+    pub no_browse: bool,
+
     /// Don't apply `[[grant]]` or register `request_access`: jail the run
     /// to its workspace alone. `mecha eval` forces it.
     #[arg(long, global = true)]
@@ -277,16 +281,6 @@ pub struct GlobalOpts {
     /// forced off by `mecha eval` with the rest of the set.
     #[arg(long, global = true)]
     pub no_situation_brief: bool,
-
-    /// Serve no past appraisal through `goal_context`, whatever `[agent]
-    /// past_appraisals` says (`Lever::PastAppraisals`).
-    #[arg(long, global = true)]
-    pub no_past_appraisals: bool,
-
-    /// Serve no planning success example through `goal_context`, whatever
-    /// `[agent] success_examples` says (`Lever::SuccessExamples`).
-    #[arg(long, global = true)]
-    pub no_success_examples: bool,
 
     /// Make no in-run appraiser for the run, whatever `[agent]
     /// in_run_appraisal` says (`Lever::InRunAppraisal`).
@@ -700,11 +694,8 @@ impl Command {
             // for the command's life, a switch would wait behind eight minutes
             // of `gh` calls for a pass that has not started.
             Command::Github(_) => false,
-            // `appraise --probe` and `compare` replay sessions against a model.
-            Command::Sessions(a) => matches!(
-                a,
-                sessions::Args::Appraise { probe: true, .. } | sessions::Args::Compare { .. }
-            ),
+            // `appraise --probe` replays sessions against a model.
+            Command::Sessions(a) => matches!(a, sessions::Args::Appraise { probe: true, .. }),
             // `persona memory write` runs the memory writer on the local
             // model, so it holds and follows like `distill`; every other
             // `persona` verb reads or edits the store and runs no model.
@@ -975,7 +966,7 @@ async fn follow_the_loaded_model(global: &GlobalOpts, may_follow: bool) {
     let Ok(cfg) = load_config(global) else { return };
     // A process given `--model` or `--provider` has named what it runs, so it
     // does not follow — the passes that resolve `cfg.provider(global.provider)`
-    // themselves (pointwise, gossip, …) never reach `setup`'s pin. It
+    // themselves (gossip, …) never reach `setup`'s pin. It
     // is still observed: its permit pool is sized to what is loaded.
     let follows = may_follow && global.model.is_none() && global.provider.is_none();
     let line = mecha_core::provider::router::CommandLine {
@@ -989,6 +980,19 @@ async fn follow_the_loaded_model(global: &GlobalOpts, may_follow: bool) {
 
 #[tokio::main]
 async fn main() {
+    // The relay inside the browser's jail (`browser::chrome`): no home, no
+    // config and no arguments there, so it is answered before anything is
+    // read. Outside the jail it refuses, because nothing told it what to do.
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some(mecha_core::browser::chrome::INSIDE_COMMAND) {
+        match mecha_core::browser::chrome::run_inside().await {
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                eprintln!("mecha: {e:#}");
+                std::process::exit(2);
+            }
+        }
+    }
     // Quiet by default; `MECHA_LOG=debug` turns on the internals.
     tracing_subscriber::fmt()
         .with_env_filter(

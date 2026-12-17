@@ -685,7 +685,7 @@ minutes = 60
 chance = 0.7
 "#;
 
-    fn made() -> PathBuf {
+    fn made() -> crate::testdir::TestDir {
         let dir = scratch();
         crate::persona::create(&dir, &no_lib(), new("mara")).unwrap();
         fill_core(&dir, "mara");

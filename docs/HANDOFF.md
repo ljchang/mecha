@@ -22,6 +22,28 @@ maps which document holds what.
 
 ## Where the work is
 
+**The calendar page (2026-12-15).** Steps 1 to 4 of `CALENDAR-DESIGN.md`
+§7 are merged and deployed (`3d59ed38f`), step 3's three layers among
+them (due tasks, scheduled jobs, pending); the pending layer has one of
+its two sources. HISTORY has the entry. Open work:
+- **No write from the page has met a real calendar.** Create, edit,
+  delete, repeat rules, *this and all following* (the cut, the new
+  series, the put-back on failure), guests and drag are tested against
+  fixtures and the providers' documented behaviour only. Graph's
+  `Prefer: outlook.timezone` on a Windows zone name is the least certain.
+  The first real use should be a throwaway event on each account.
+- **Triage's dated threads are not on the page.** The pending layer draws
+  only staged `calendar_create_event` drafts; §3.2 lists dated threads
+  too.
+- **Not built:** step 5 (Prep); drag in the month view and on all-day
+  bars; a dashed pending block in the month view and the phone list (it
+  is an ordinary chip there); the mecha layers' ticks across a reload.
+- **The mecha layers ride on the events read.** With no calendar answer
+  at all, due tasks, jobs and pending drafts are not drawn either; the
+  owner may want them to stand alone.
+- **Google-only gap:** *delete this and all following* leaves an `RDATE`
+  after the cut on the calendar (review of #1069, minor).
+
 **Situated appraisal (2026-12-13).** All five steps of
 `SITUATED-APPRAISAL-DESIGN.md` §9 are merged, deployed and switched on on
 this machine (`[agent] in_run_appraisal = true`,
@@ -125,18 +147,17 @@ so). Open work:
   (it asks and counts only what is new), above all once there are marks
   of `not_them`, `not_asked` or `clothes`, of which there is 1. The
   readings on this machine, the 102 counts included, were made from
-  branch builds before each merge, in `~/.mecha/imagelearn/judged/`.
-- **Merged, not deployed: the judges' move and SAM's count** (#1055,
-  #1056; main `7eccd66c6`, 2026-12-14). The installed build (main
-  `83288ac39`) reads the same readings file and passes over the count it
-  does not know. At the deploy, install and restart `mecha-serve` before
-  counting on an image server that has drawn nothing: an older serve's
-  idle unload writes over the mark that keeps the next picture's memory
-  charge whole (`SEGMENTATION-DESIGN.md` §3, "A count outside a picture
-  job"). That path was not run live, since the server here read as
-  loaded; unit tests cover it. Small and owed: no test drives the count
-  pass through the command itself, and a count has no cancel, as an
-  upscale has none.
+  branch builds before each merge, in `~/.mecha/imagelearn/judged/`; the
+  installed build reads them and gives the same table (checked
+  2026-12-14).
+- **Deployed 2026-12-14: the judges' move and SAM's count** (#1055,
+  #1056; installed with main `06e9952c1`, and `mecha-serve` restarted
+  before any count, which is the order `SEGMENTATION-DESIGN.md` §3 asks
+  for). The installed build gives the table with the `people_counted` row
+  from the readings already kept. Not run live: the mark for a server
+  that has loaded SAM alone, since the server here read as loaded; unit
+  tests cover it. Small and owed: no test drives the count pass through
+  the command itself, and a count has no cancel, as an upscale has none.
 - **Measured, not ruled: the face-match threshold** (2026-12-14, the
   design's §6.2). At 0.35 (`picture_judges::threshold::IDENTITY_MATCH`) no
   picture passes as another library character (0 of 955 pairs), which is
@@ -178,6 +199,58 @@ left". Two things are open:
   The Qwen4 presets set no `cache-ram`, so they run at llama.cpp's own
   default of 8 GiB, where the production presets set 16,384. Whether that
   is enough for two 262,144 slots is not measured.
+
+**A reply's review names who it reaches, and the owner can change it:
+installed, not yet used on a real reply (2026-12-16).** An Outlook reply the owner approved went to the owner
+(HISTORY, the 2026-12-13 to 12-16 entry). #1057 fixed that case and
+#1059 made a chat say what became of its drafts; neither showed the
+recipients before approval. `DRAFTS-HOME-DESIGN.md` is the design, with
+the owner's rulings D1 to D9 (#1058, merged `9f2f9f8e2`); its §6 is the
+build order, seven steps.
+- **Step 1 is merged**: the recipients named on the web cards and the
+  release held to them (#1083, merged `548274772`, the mail server and
+  core; #1085, merged `fd55578aa`, the cards, their route, and
+  `mecha outbox approve --expect-recipients`). A held reply follows a
+  `Reply-To` (D9) and the card says so.
+- **Step 2 is merged**: To and Cc editable on both web cards, kept in
+  the reply's arguments as `recipients` (D8; #1107, merged `12089a612`,
+  core, the release gate and the mail server; #1109, merged `f736ad039`,
+  the cards and `review::save_recipients`). HISTORY has how it holds.
+  A later install keeps the order above: an older `mecha-mail` does not
+  take `recipients`, and the release then refuses the draft and sends
+  nothing. The card was seen only in a headless browser against the
+  demo build.
+- **Both steps are installed** (06:20 UTC 2026-12-16, main `c5a0ac93e`):
+  `mecha-mail` first, then `mecha`; `mecha-slack`, `mecha-triggers`,
+  `mecha-drain`, `mecha-voice-worker` and `mecha-serve` restarted, since
+  mecha reads a server's tools once, at connect; the web app rebuilt and
+  served on 8443. Checked by asking the artifacts: `mecha --version`
+  names the commit, each binary holds a refusal sentence step 2 added
+  and the previous build did not, and the served bundle holds the card's
+  "Use thread recipients". **No reply has been sent through it.** No
+  test ran against a real mailbox and none was read for the install, so
+  the first reply the owner sends from a card is the measure, on both
+  providers.
+- **Steps 3 to 7 are open**, all ruled. Step 3 is next: one review card,
+  and a reply's draft shown on its thread in the Mail tab.
+- **Left from step 2's review, none at the bar:** a thread whose own
+  list holds an address `mail_rules::engine::parsed_address` refuses can
+  be re-addressed from the card and not reset from it ("Use thread
+  recipients" answers 400); a card with a saved list offers Send before
+  its thread check lands, which §3.5 rules and is not open, but it also
+  offers Send for a list an editor other than the owner wrote, where
+  the release refuses; `review::save_recipients`' answer to
+  a draft that changed during its mailbox read has no test;
+  `recipients.answers.from` is recorded and never compared;
+  `carried::words` strips `recipients` and not `expect_recipients`; and
+  `distill.rs`'s re-addressed arm does not ask whose edit it was.
+- **Held only where a surface reads the list**: the web cards read a
+  reply's recipients and pass them. The terminal can hold too, by
+  `mecha outbox approve --expect-recipients`, but nothing reads the
+  list for it; the TUI, Slack and a call release a reply with no list.
+  And for a reply the owner did not re-address, the hold is over who
+  receives it, not which message it answers; a re-addressed one records
+  the message and is refused when the reply would answer another.
 
 **Mail forwarding (2026-12-10).** `mail_forward` is merged and deployed
 (#973, main `d56a5acaf`); HISTORY has the entry. Deployed 13:13Z 2026-12-10:
@@ -290,33 +363,42 @@ open has shipped and is in HISTORY (#902 to #914). Open work:
   measure`, 2026-12-06), so the acted-on measure has nothing to count.
 - **GitHub board:** conda and container counts
   (`GITHUB-DASHBOARD-DESIGN.md` §7, step 5).
-- **The vault: step 1's code is merged and its gate is not passed**
-  (`VAULT-DESIGN.md` §9, rulings V1 to V20; HISTORY has what shipped).
-  The gate is a real invoice landing in a chat, and nothing here has run
-  against a real vault, a real vendor or a real statement mail. **The
-  vault is not installed and the feature is off** (seen 2026-12-14: no
-  `/usr/local/bin/mecha-vault`, no `mecha-vault` user; the installed
-  `mecha` and `mecha-mail` hold the stack, and `mecha features` reads
-  `invoices` as off). What is open, in the order it has to happen:
-  - **The owner's acts, which no session can do.** Root's installer
-    (`scripts/vault/install.sh`, with `--binary` and `--relay`, then
-    `--vendor` for a definition file); `mecha-vault add` for the vendor's
-    token, typed by the owner; `sudo mecha-vault approve`; `mecha features
-    enable invoices`. A session never holds the token and never runs the
-    installer.
-  - **A vendor definition for the first vendor.** One is drafted outside
-    the repository, where V18 says such files live, with three things the
-    owner has not confirmed: the text the statement shows for the vendor,
-    whether a month's use is charged the month after, and the token's
-    scope.
-  - **The first real run**, and with it the first look at the mail
-    reader's panel: `MailStatement.svelte` has been compiled and read and
-    never opened in a browser. `statement::read` has only seen made-up
-    markup. Step 0's program did read the owner's real statement on
-    2026-12-13 (`VAULT-DESIGN.md` §9), but that was another program, and
-    the shipped reader has not been run on that mail. Cheaper than
-    waiting for the run: check the reader's month-first dates and its
-    table handling against what step 0 kept in its chat's folder.
+- **The vault: installed, a fetch has worked, and its gate is not passed**
+  (`VAULT-DESIGN.md` §9, rulings V1 to V20; HISTORY has what shipped and
+  the first run). The gate is a real invoice landing in a chat. What is
+  installed and on is the dated entry under Environment as left ("The
+  vault is on the box"); no statement has been marked there yet. What is
+  open, in the order it has to happen:
+  - **The end-to-end run, which starts with the owner.** Mark a statement
+    mail in the web reader (or run `mecha-vault need` for a month), then
+    ask a chat for that month. Nothing of that has run; the fetch that
+    worked was the owner's own command, outside any chat. The gate is
+    more than the invoice arriving; `VAULT-DESIGN.md` §9's table has all
+    of it. Among it: the invoice matches its charge to the cent, a
+    canary token appears in no transcript, log or session record, and
+    with `block_sends_after_private` on the call is refused and says
+    why. The canary became checkable only once a real token was in the
+    vault.
+  - **A paged list cannot be finished.** The first vendor's definition
+    asked for pages, and the fetch failed after the first page, "there is
+    no list where it says". The entry's use count read two, so the first
+    page parsed. The guess, unconfirmed because the vault keeps no
+    response, is that past the last page the vendor answers with no list
+    where the definition looks for one. The owner placed a one-page
+    definition and that fetch worked, so only the paged case is open. Three
+    ways to fix it were put to the owner, unanswered: leave it and name
+    the page in the error; read a missing list on page two or later as
+    the end; or let a definition say how its list ends.
+  - **The vendor definition** stays outside the repository, where V18 says
+    such files live. The text a statement shows for the vendor and
+    whether a month's use is charged the month after are still the
+    owner's to confirm; the token's scope was enough for the list and the
+    PDF.
+  - **The mail reader's panel** (`MailStatement.svelte`) has still never
+    been opened in a browser, and `statement::read` has not been run on the
+    owner's real statement mail. Cheaper than waiting for the end-to-end
+    run: check the reader's month-first dates and its table handling
+    against what step 0 kept in its chat's folder.
   - **Whether a month needs a "this is all of it"** (`VAULT-DESIGN.md`
     §11, O12, with the choices). A month's list is every vendor its marked
     mails showed (`Marked::need`), and nothing says the last mail has been
@@ -5148,17 +5230,27 @@ not link `mecha-core`.
 the `work/web/{srctest,libtest}*` uploads (under `work-web/`). A persona of the
 owner's that a lane had used as a test name was not touched.
 
-**mecha holds the vault's side and the vault is not on the box
-(2026-12-14, 02:31 UTC).** Another lane deployed main `c05c2b1f4` at
-02:30 UTC on the owner's word, and these were then read here:
-`mecha --version` says `0.1.25 (git c05c2b1f4)`; `mecha features` lists
-`invoices` as off, "not enabled in [features]"; `mecha-mail --help`
-lists `tables`, the command the statement routes run;
-`ls /usr/local/bin/mecha-vault*` finds nothing; `id mecha-vault` finds
-no such user; and there is no `~/.mecha/statements`. So no chat has the
-`invoice_fetch` tool and the mail reader shows no statement panel.
-Installing the vault is the owner's, with root, and enabling the feature
-comes after it. Not checked: the panel in a browser, in either state.
+**The vault is on the box, and `invoices` is on (2026-12-15, 04:30
+UTC).** The owner installed it at 04:10 UTC on 2026-12-14
+(`mecha-vault.socket` active since then), approved a first vendor's
+token and enabled the feature; the long-running units were restarted at
+04:28 UTC that day so a chat is offered `vault__invoice_fetch`. The box
+has been reinstalled four times since, each on the owner's word: main
+`83288ac39` at 18:30 UTC on 2026-12-14 (#1057 and #1059, with #1053
+already merged), then by other lanes main `06e9952c1` at 21:21 UTC that
+day, main `e58fe8b0b` at 02:22 UTC on 2026-12-15 and main `3d59ed38f` at
+04:12 UTC. Each lane that installed holds its own record of what its
+range carried. Read here on 2026-12-15: the installed `mecha` is `0.1.25
+(git 3d59ed38f)`, which holds #1053, #1057 and #1059; `mecha features`
+reads `invoices` as on; `mecha tools --json` lists
+`vault__invoice_fetch`; and `mecha-serve`'s start at 04:15 UTC on
+2026-12-15 logged no outbox warning, where its start of 2026-12-14 04:28
+UTC logged one (the warning #1053 removed). There is still no
+`~/.mecha/statements`. This replaces the vault reading of 2026-12-14
+02:31 UTC, which found no vault on the box; that entry's deploy stands:
+another lane deployed main `c05c2b1f4` at 02:30 UTC that day on the
+owner's word, the build that first held the vault's mecha side. Not
+checked: the statement panel in a browser.
 
 ## What the measurements say
 

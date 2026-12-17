@@ -7,7 +7,7 @@ use crate::persona::Answers;
 use crate::session::Record;
 use std::path::Path;
 
-fn world() -> PathBuf {
+fn world() -> crate::testdir::TestDir {
     let dir = scratch();
     crate::persona::create(&dir, &no_lib(), new("mara")).unwrap();
     fill_core(&dir, "mara");
@@ -476,8 +476,8 @@ fn the_tools_are_offered_as_the_memory_switches_say() {
 #[test]
 fn neither_tool_can_send_anywhere() {
     let dir = world();
-    let search = MemorySearch::new(dir.clone(), "mara".into(), None, None);
-    let read = MemoryRead::new(dir, "mara".into(), None);
+    let search = MemorySearch::new(dir.to_path_buf(), "mara".into(), None, None);
+    let read = MemoryRead::new(dir.to_path_buf(), "mara".into(), None);
     for caps in [search.capabilities(), read.capabilities()] {
         assert_eq!(caps.egress, crate::tool::Egress::None);
         assert!(caps.private_data && caps.untrusted_input);

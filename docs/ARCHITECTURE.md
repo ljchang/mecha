@@ -309,8 +309,24 @@ The parts that bite hardest:
     instead, so `--now` reaches them.
   - **An unreadable hold is held while its pid lives**, on every router —
     the fail-closed direction, matching an unreadable switch file.
-  - **Dead holders and switchers are swept, never waited for**; an
-    unreadable switch file reads as pending (waiting is recoverable).
+  - **Only the router lock owner may replace or remove a switch file.**
+    `Holds::begin_switch` takes an exclusive `flock` on `switch-<slug>.lock`
+    before publishing the JSON. Never unlink the lock file, or two processes
+    could hold locks on different inodes. `Switching` owns the open file
+    through the load, rollback and `Drop`'s identity check and cleanup.
+    `Holds::withdraw_switch` and `Holds::withdraw_all_switches` remove an
+    orphan under that lock. If it is busy they request withdrawal with a
+    `.withdraw` marker keyed to the switch's pid and start time.
+    `Switching::still_pending` honours it at the next check. Past the last
+    check the switch finishes with its file in place, so runs still wait.
+    On 2026-12-14 an exhaustive model of the file protocol found that
+    unlinking on cancel could admit a run or a second load mid-swap, or let
+    the finishing switch delete its successor's file.
+  - **Sweep dead holders and ignore dead switchers.** `Holds::pending` never
+    unlinks a path it has read because a newer switch could already have
+    replaced the file. An unreadable switch still counts as pending.
+    `Holds::begin_switch` replaces an orphan by atomic rename, even if its
+    pid has been reused, so a waiting run never sees a gap.
   - **"Switch now" cancels, it does not only unload**: a hold's cancel file
     is polled and turned into the run's own cancel (a one-run command gets
     the SIGINT that Ctrl-C would send), because an unloaded model is loaded
@@ -322,18 +338,16 @@ The parts that bite hardest:
     against the one asked for as it writes: one left by a withdrawn or killed
     switcher must not hurry the next switch, and a switch replaced by one to
     another model is never hurried in the first's name.
-    `Switching`'s own drop and `withdraw_switch` remove it; `cancel-switch`
-    sweeps any left over. Its sibling `.past` (`Switching::past_the_wait`),
+    `Switching` removes its own markers on drop. `cancel-switch` sweeps
+    stray markers and old temp files only while it holds the router lock.
+    Its sibling `.past` (`Switching::past_the_wait`),
     written once the router stops refusing the load as busy (`LoadHooks::accepted`),
     is keyed the same way and is why the chip stops offering "switch now"
     once the load is under way. Until then — the wait for runs, and a busy
     spell after it — "switch now" and cancel both still act. `--now` is
-    marked past its wait before its own unload, which cannot be withdrawn. It is a separate file, not
-    a field rewritten into the switch file: a rewrite racing `cancel-switch`
-    could restore a withdrawn switch that the switcher's `still_pending`
-    would then believe. Markers are written through a uniquely named temp
-    file each, so two hurries never race on one. The same lesson as `Switching::still_pending`
-    (review of #350).
+    marked past its wait before its own unload, which cannot be withdrawn.
+    Each marker write uses a unique temp file, so two hurries never race
+    on one (review of #364).
   - **A hold's label is never user content** — `mecha run "<prompt>"` must
     not leave the prompt under `~/.mecha/holds`; only the subcommand name.
 - **Throughput is wall clock.** The server times a request only while it is
@@ -4152,8 +4166,7 @@ The same pass also writes the session's **text appraisal**, in a follow-up
 turn on the episode call's own conversation. It runs on the local model only
 and in shadow; an appraisal that fails never touches the episode's push or
 its ledger. The invariants are in the goal-system section's text-appraisal
-paragraph. After it, each pass writes decided comparisons' losing arms into
-their sessions' appraisals ("The losing arm teaches", with no model call).
+paragraph.
 
 The distiller also reports **corrections** — moments the user said the graph
 holds something wrong — as `meta.corrections`, `[{wrong, right?, about?,
@@ -5399,6 +5412,79 @@ whoever serves that page. A per-conversation budget of blind calls is the
 bound, and it has not shipped yet. `http_fetch` is unchanged: a URL from
 anywhere else goes through it and is refused when armed.
 
+## The browser
+
+`browse` (`tool/browse.rs`) is a driver run with one tool, `browser`, over
+real Chrome (`browser/`). The design and its rulings are
+`docs/BROWSER-DESIGN.md`; this section is what a change must not break.
+Step 1 only: the open browser, signed in nowhere. Linux only so far.
+
+- **Only stdio crosses the browser wall.** Linux uses
+  `bwrap --unshare-all`, with private loopback and no writable host bind.
+  The same `mecha browser-inside` program can run in a Linux VM. It handles
+  the command before configuration, requires the jail's instructions and
+  binds the proxy port on its own loopback. Chrome's flags direct requests
+  there. The wall prevents a page that ignores them from going elsewhere.
+  There is no shared socket path to validate. The relay uses inherited
+  pipes, and the inside cannot name a host socket in its instructions.
+- **Block AF_VSOCK before starting Chrome.** A VM without networking can
+  still reach its host over vsock. The inside sets no-new-privileges and
+  installs an inherited seccomp filter on both paths. `Launcher` rejects
+  unsupported audit architectures up front. A failed install stops startup.
+  Through `Browser.getVersion`, a launch error includes up to 4 KiB of
+  escaped stderr from bwrap or the inside. Drain past the cap so the child
+  can reach HELLO or exit. Chrome's own stderr stays disconnected.
+- **The relay multiplexes bytes. Only the proxy may dial a host.** In
+  `browser/relay.rs`, HELLO on stream 0 checks the protocol and version.
+  Stream 1 carries CDP. Only the inside may open further streams, one per
+  loopback connection. All go to the outside vetting proxy. Each direction
+  gets 256 KiB per stream, replenished as the reader drains it. Waiting
+  on one stream in the frame reader would let a slow site stop CDP.
+  At the live stream limit, refuse only the new loopback connection.
+  Propagating that local error would kill the browser and every CDP call.
+  RESET aborts one stream. A protocol error or a broken pipe ends the
+  wall and fails outstanding and future calls on that connection.
+- **The proxy resolves, refuses on *any* internal answer, and connects only
+  to the addresses it vetted.** No setting loosens it; the owner's lists
+  only narrow, and an allowlist that lowers to nothing admits nothing (it
+  once admitted everything, review of #1087). `Host` is written from the
+  vetted address, never carried from the client.
+- **`--host-resolver-rules` must exclude the proxy's own address**, or no
+  page loads at all; inside the jail that address holds only the relay.
+- **Chrome's own requests are off by managed policy**, bound read-only into
+  the jail; flags did not stop them (Chrome 158 contacted its maker three
+  times with no page asking). A real-browser test fails on any host the
+  page did not ask for.
+- **Driven over a pipe, never a port** (`browser/cdp.rs`). Only the
+  inside sets up fds 3 and 4 and copies the NUL-delimited messages
+  between Chrome and stream 1. A new pipe is often already 3 and 4,
+  and `dup2` onto itself keeps close-on-exec, so the ends are lifted
+  to 20 and above first.
+- **A page cannot write a line of a reading** (`browser/page.rs`): every
+  name and text is a quoted JSON string, references come from the last
+  reading's map and never from text, and any action ends them. Only
+  `http`/`https` are opened.
+- **`browser` is `Chosen` unconditionally.** Never narrowed by its jail the
+  way `shell` is by a sandbox with no network: this jail keeps a route out
+  on purpose.
+- **`browse` is a fresh `Subagent` per call**, so a new browser and
+  profile per task, at most two at once. Its reach is derived from the
+  driver's registry. **The driver holds the browser and nothing else**, and
+  that is held by `the_browse_driver_holds_the_browser_and_nothing_else` in
+  setup, not by the interlock: a private reader added there would make
+  `browse` declare private data, refused from most chats.
+- **Reserve both driver names at startup.** A configured subagent named
+  `browse` was silently overwritten. Reversing registration order would
+  let it replace the driver. `setup::build` refuses both `browse` and
+  `browse_site` before filtering profiles, even with the feature off.
+- **Private data alone is enough to refuse the first browse** under the
+  default interlock. `Agent::turn_taint` forecasts the driver's outside
+  input. The check for scheduled prompts happens earlier, before the
+  registry is built (see Triggers).
+- Off by `[features] browser` (default off), `--no-browse`, and
+  `Lever::Browse`, which `mecha eval` throws and an experiment refuses to
+  force on. Never on a persona's list.
+
 ## mecha-mail
 
 `mecha-mail/` is a **library plus four thin MCP binaries**, and it is how
@@ -5493,7 +5579,56 @@ recipients by the same rule as Gmail's, read back before it is sent
 (`Exactly`), and its result names who it went to. It is refused when that
 message's recipients did not come back known whole (`recipients_complete`):
 the list decides the send, and the read-back compares with the same list,
-so it could not notice one left off. And merged calendars sort on the
+so it could not notice one left off. **A reply can be held to the list
+its review showed** (`expect_recipients`, `held_to`): the release names
+the addresses the owner approved, the server works the list out again from
+the thread as it is then, and a different list sends nothing and says
+both. It never names a recipient: the list that addresses the send is
+always the one the server worked out. But it is not only a refusal. On
+Outlook a held reply is addressed by mecha's rule, where an unheld reply
+to someone else's message is addressed by Graph, which follows a
+`Reply-To`. **A held reply follows a `Reply-To` too** (the owner's
+ruling, 2026-12-15, "with the card showing that address before Send"):
+it answers the addresses the message asks for (`reply_to_of`), and
+reply-all keeps the other recipients and does not add the sender, who
+stays only if the message also named them among its recipients. Only a held
+reply has had a review show its list, so only it follows one; an unheld
+reply is addressed as before, Gmail's to the sender. The owner's own
+message and `from_only` do not follow it, and one that does not read as
+an address leaves no list. On Outlook the `Reply-To` is Graph's own
+`replyTo` property, the one Graph's reply follows; the header carries
+no completeness guarantee, so reading it would take "dropped" for
+"none". A `Reply-To` that names only the owner reaches nobody, so the
+sender is answered.
+
+**An owner list replaces the rule and must still answer the reviewed
+message.** `reviewed_reply` finds the target with `reply_target` on the
+release's read. It compares the provider id with `recipients.answers.id`
+after selection, since selecting by the saved id would conceal a moved
+target. A failed read, missing or different message, failed `expect_from`
+check or empty To (`recipient_list`) stops the send on both providers.
+Gmail takes the owner's To and Cc through `gmail_reply_fields_to` with
+the original thread and reply headers.
+Outlook gives the existing reply draft the whole list (`Exactly`), clears
+Bcc, and checks the read-back with `recipients_refusal` before sending.
+Graph never also gets a reply-all request for a named list.
+
+**Both `expect_recipients` and `recipients` are release-only.** The server
+cannot tell a release from a model's call. The harness reserves both names
+in `effect::release_only_arg`. `carried::release_only_at_staging` refuses
+either at staging and `carried::release_only_refusal` refuses either without
+`ToolCtx::outbox_release`. The server announces both in the tool's
+`_meta` (`mecha-factory.ai/release-only`) and leaves both out of the
+model's schema. The wrapper checks each supplied name against the
+announcement (`carried::server_takes_release_only`). A server that only
+understands the pin would silently ignore an owner list.
+mecha reads a server's tools once, when it connects, so the refusal
+stands until mecha is restarted too. The review
+asks the same rule through `mecha-mail reply-recipients`, which is a
+command and not a tool. Its answer names a `Reply-To` that points
+elsewhere (`asked_reply_to`) and whether the list follows it
+(`follows_reply_to`), so the review can say where the reply goes and
+why. And merged calendars sort on the
 **raw** provider stamps before zone rendering, because rendered strings
 only sort within one zone.
 
@@ -5772,9 +5907,8 @@ injection wants, so the review is made structural rather than expected:
   asked of the whole list, and a file taken off loses its kept copy unless
   another pending draft pins it or the draft was staged with it (then it
   goes when the draft resolves, `pins_of_item`). Files added or removed are
-  an edit and never a rewording: the send still counts as edited everywhere
-  an outcome is read, and the writing miner alone reads the draft through
-  `carried::without_files`. Which drafts take files is asked of the
+  an edit and never a rewording. The writing miner and the distiller
+  read the draft through `carried::words`. Which drafts take files is asked of the
   config without a registry (`carried::staged_arg`): a tool in mecha's
   table on a server the operator configured, so a third-party server with
   a tool of the same name is never handed pins. The first draft that
@@ -5906,6 +6040,30 @@ description kept in parentheses. Google's loopback PKCE flow sends
 `access_type=offline&prompt=consent` because Google needs both to reliably
 return a refresh token every time.
 
+**The Mail tab shows waiting replies and forwards on their thread.**
+Both readers use `ThreadDrafts.svelte`. They join pending rows from
+`GET /api/outbox` by thread id and account. A draft without an account
+still has to name the thread. The ids come from the arguments of
+`mail_reply` and `mail_forward` alone. A forward that falls back to
+`mail_send` has no thread and appears only in the outbox. A card follows
+its named message. Without a message id, a reply follows the newest
+message and a forward follows the message its files come from. If the
+reader cannot locate the target, the card goes after the thread.
+The card's own recipient read and the outbox's release checks decide
+where the mail goes. Nothing in Mail sends through another path.
+
+**Every triage action hides its row and moves to the next thread.**
+Undo cancels the action during the hold. A reply or forward can take
+minutes to draft. When the owner returns to the thread under *In the
+outbox*, the reader shows the waiting draft.
+
+**Starting a drafting run says nothing about whether it staged a draft.**
+`/api/mail/act` answers while the run is still writing. The mail command
+records `draft_session` after staging, even on an already drafted thread.
+The reader fetches the outbox list on opening and after a card changes. If the
+owner reopens a thread while a draft is being written, the change in
+`draft_session` triggers another read even when the lane stays the same.
+
 **The compose window's recipient fields hold bare addresses, never
 `Name <addr>`.** The Outlook path splits `to` on commas and sends each piece
 verbatim as an address (`graph_mail::recipients`), so a display name like
@@ -5978,12 +6136,40 @@ and the day, week and month views) are what is built.
   or seven dates (`placeDays`), and a month's cells are the same placement
   read by day (`placeMonth`), so an event that cannot be placed is counted
   the same way in all three.
+- **Mecha's own layers are drawn as events and are not events**
+  (`CALENDAR-DESIGN.md` §3.2). Open tasks with a due date
+  (`/api/tasks`, `taskEvents`) are all-day rows; each enabled job's fires
+  across the month (`GET /api/calendar/jobs`, `fires_in`, `jobEvents`) are
+  times with no length. The route reads the trigger files each time and
+  answers a name, the one-line description and stamps, never a prompt; a
+  job with more than `JOB_FIRES_MAX` fires in the window is `dense` and
+  draws nothing, which its tick says; a job file that does not load is
+  counted in `problems` and the tick says that too. The month view leaves
+  fires out (a daily job would take a line in every cell). Each layer is
+  read apart from the calendars, and again on the page's timer, on coming
+  back to it and on *Read again* (`readOwn`), so one that fails says so on
+  its own tick. They are drawn on the calendars' grid: with no calendar
+  answer at all there is no grid, and they are not shown either. `kind` marks the
+  row: nothing writes one, it cannot be dragged (no calendar answers
+  `can_edit` for it), and its detail links to Tasks or Scheduled jobs.
+  The ticks last for the life of the page (`calendarView.off`).
+  **A staged new event is the third** (`pendingEvents`, from `/api/outbox`,
+  whose row now carries `end_time`): a dashed block where it would land,
+  whose detail opens its outbox card (`outboxWant`). Only a
+  create is drawn, placed as the provider would place it: an `all_day`
+  draft by the date part of its stamps, a stamp with no offset as a wall
+  clock in the draft's own `timezone` (UTC when it names none). One that
+  still cannot be placed is counted on the tick. Triage's dated
+  threads are not drawn.
 - **The owner's choices about calendars are the one thing on disk**:
   `calendar-choices.json` in the mecha home, account names and calendar ids
   with one word each, written only by `POST /api/calendar/choice`. *Hidden*
   is read and unticked; *excluded* is passed to `mecha-mail events --skip`,
   comes back `skipped` with neither `events` nor an `error`, and is listed
-  only where calendars are chosen. A change into or out of excluded drops
+  only where calendars are chosen: `SettingsCalendars.svelte`, the
+  Settings pane `settings/calendars` (shown with mail). The tab's own
+  list holds the included ones, each with its hide-and-show tick, and a
+  link to that pane. A change into or out of excluded drops
   every cached month, since a month read without a calendar has no rows for
   it. Choices that cannot be read skip nothing, are said on the page, and
   are never written over. A word a later build wrote reads as hidden.
@@ -5997,12 +6183,22 @@ and the day, week and month views) are what is built.
   else** (`CALENDAR-DESIGN.md` §3.4). `POST /api/calendar/event` hands one
   `mecha_mail::unified::OwnerEdit` to `mecha-mail event` on its stdin, so a
   title is never an argument; no tool wraps the route or the verb, and a
-  model's calendar write still stages through the outbox. The verb refuses
-  guests (an invitation is an outbox card), and refuses a malformed request
-  before a token is spent. `serve` sets the zone from `[agent] timezone`,
+  model's calendar write still stages through the outbox. The owner's own
+  request may name guests (ruled 2026-12-14; `mecha_mail::guests`): the
+  whole list, as addresses, and the invitation goes from the provider when
+  the held save is sent. A change sends back the provider's own entry for
+  each guest who stays, so what they answered is kept. With guests the
+  verb can reach a third party, and no tool wraps it; a run holding
+  `shell` is kept from typing it by a confined shell having no network,
+  and by name with a `forbid` rule on `["mecha-mail", "event"]`, which an
+  install whose shell is not confined should carry. The verb refuses a
+  malformed request before a token is spent. `serve` sets the zone from `[agent] timezone`,
   whatever the page sent. The page holds a save or a delete for `HOLD_MS`,
   where Undo or `z` takes it back; leaving the tab or closing the page
-  sends it. It sends only
+  sends it. A drag on the hour grid (`shifted`: a move, or the lower edge
+  pulled) is the same change with other times, held the same way; it is
+  for a mouse or pen, a single-day timed event, and one of a series
+  alone. It sends only
   the fields that changed, and never the notes of an event whose calendar
   gives a preview of them (`whole_notes` false: Graph's `description` is
   `bodyPreview`, and a preview sent back, edited or not, would be written
@@ -6021,7 +6217,23 @@ and the day, week and month views) are what is built.
   on 29 February. An occurrence of a series (`series_id`) is
   changed or deleted by its own id, which both providers keep as an
   exception and which leaves the rest of the series alone; the page says
-  "this one only". Changing a series from an occurrence on is not built.
+  "this one only". *This and all following* (`scope: "following"`) is
+  `mecha_mail::series`: the occurrence and its master are read from the
+  provider, so nothing about the series is taken on the page's word, and
+  what cannot be done is refused before a write (a series that ends after
+  a count, a change that moves the day or turns all-day into timed). The
+  series is cut short before the occurrence and, for a change, a new one
+  is made from it on with the master's own fields and guests; if that is
+  refused the old rule is put back, and the answer says which happened
+  (`series::half_done`): both outcomes are answered as the change they
+  are, with a `warning`, so each is recorded (`put_back` or `ended_only`)
+  and the page reads again. A Google series' new times are said in the
+  master's own zone, where its rule is counted. A Graph series counts its days
+  in its own `recurrenceTimeZone`, so the cut is made on the occurrence's
+  day there (`series::graph_range_day`), not the owner's; for a zone only
+  Outlook can name, the master is read once more in it and the wall time
+  it keeps places the occurrence, in either season. The first
+  occurrence is the whole series. The record gains `scope` for these.
 - **The tab rides the `mail` feature** (`VIEW_FEATURE.calendar`), with the
   route under `Owner::Of(Feature::Mail)`.
 
@@ -6563,7 +6775,10 @@ because two copies of that rule is two places for a hardcoded `graph__` to
 creep back in.
 
 **On the web, the board and the review queues are one tab: To do · Review ·
-Outbox** (owner's ruling, 2026-12-01; `web/src/lib/Work.svelte`). The split is
+Outbox** (owner's ruling, 2026-12-01; `web/src/lib/Work.svelte`). The
+Outbox part is overruled by `DRAFTS-HOME-DESIGN.md` §3.4, ruling D4,
+2026-12-14: the outbox page moves into the Mail tab. This text is still
+what is built, and changes when that is. The split is
 by who acts next. *To do* is the owner's own tasks; *Review* is what mecha
 needs a verdict on — agent jobs, run questions, the graph queue, the front
 door, proposals, and what is running; *Outbox* is what is ready to send. A
@@ -7744,8 +7959,8 @@ brief (which reads the board through the graph server) do not run.
   (the runner swaps sinks, so a sink filter would vanish) for as long as any
   incognito call is live. A worker that predates it never sends the header,
   so the chat stays text-only rather than trusting an unheld silence. No
-  journal line says an incognito chat was spoken into (`session_line`, the
-  affect latch, the facade's refusal path), and the voice stamp
+  journal line says an incognito chat was spoken into (`session_line` and
+  the facade's refusal path), and the voice stamp
   `brief::VoicePresence` is skipped for one (`stamp_presence`) — it outlives
   the chat and lands in other runs' briefs.
 - **No call's words reach the journal, incognito or not** (owner, 2026-10-04:
@@ -9037,6 +9252,14 @@ nothing. Editor shell-outs from the TUI go through `self_cli_interactive`,
 which inherits the real terminal — `.output()` hands `$EDITOR` a pipe for a
 screen and a closed stdin for a keyboard, which was a real bug.
 
+**Every web draft review uses `DraftCard.svelte`.** The outbox pane,
+the chat that staged the draft and its thread in Mail mount it by draft
+id, with the whole `GET /api/outbox/{id}` detail. A page adds controls
+through props and callbacks, such as Later in chat or the outbox's keys
+and hold with Undo.
+A reply went to its own writer after approval in chat, where the old card
+omitted the newer sender the outbox would have shown.
+
 **The web outbox sends in one press, armed or not — the TUI still confirms.**
 The two review surfaces differ in what "reviewed" costs, deliberately. Every
 draft the assistant writes is armed (it read the owner's mail to write it), so
@@ -9049,7 +9272,7 @@ mecha-mail ends every thread read with `--- end of thread · N messages`, the
 one line no body can reach, and a read that is clipped, or whose count does
 not match (a header forged inside a body adds a split), names nobody.
 
-**One press, then a held send: a web send waits `HOLD_MS` and `z` takes it
+**A send in the outbox pane waits `HOLD_MS` and `z` takes it
 back.** Since 2026-12-01 ↵ (and the Send button, which is the same path —
 `approve`) holds the send for five seconds, the draft leaves the list, and
 `commitHeld` makes it; *Undo* / `z` cancels and reopens the draft. A send
@@ -9061,6 +9284,9 @@ is the safe side. The keys are the shared keymap's
 (`web/src/lib/keymap.js`): `a` and ⌫ open *reject*, never send. Before this,
 `a` sent at once on the Outbox while `a` archived on the mail desk — one
 letter that was harmless in one tab and sent an email in the next.
+Chat and the Mail thread use the card's immediate Send. The mail desk's
+hold commits triage verbs through `/api/mail/act` and flushes on
+`pagehide`. It cannot take the card's captured outbox request.
 
 **`review now` reaches the web page and the call too, and the call is where
 it gets interesting.** `mecha serve` was the one surface with no release
@@ -9084,6 +9310,88 @@ that names it and never a card with a Send button, and a store that could
 not be read is `null`, said in words, never shown as a chat with no drafts.
 The live event still draws the card first; the read that follows replaces
 it by id.
+
+**A web release with no owner edit to the recipients is held to the list
+its review showed** (`DRAFTS-HOME-DESIGN.md` §3.5). Both cards read who the reply
+would reach (`ReplyRecipients.svelte`, `GET /api/outbox/{id}/recipients`,
+a route of the mail feature, which asks `mecha-mail reply-recipients` with
+the draft's own arguments), show the addresses in full as text, and send
+them with the approval.
+`review::approve` passes them to `mecha outbox approve
+--expect-recipients`, and the release hands them to the tool beside the
+draft's arguments and never in them (`held_args`): in `args` every held
+release would read as the owner's edit. The mail server works the list
+out again at the send and refuses when it differs (§mecha-mail). Three
+refusals keep this from degrading silently. Without a saved list the page
+offers no Send if the read failed. The route refuses such a reply that
+arrives without a pin, since a page that showed nobody is how a reply
+reached its own writer (2026-12-13). And the release refuses a tool that
+does not keep the argument for a release (`Tool::release_only_arg`),
+because any other would drop it and send unheld; a mail server too old to
+take it is refused by the tool wrapper, which read the server's own word
+for it (§mecha-mail). A release always discards any stored `expect_recipients`.
+The route knows a held reply by its tool's name
+(`review::held_reply`: a `mail_reply` on a thread), and the release by
+mecha's own table, which speaks only for the operator's mail server. So
+another server's tool of that name would be shown a list read from the
+owner's mailbox and then refused at release, sendable from the terminal
+alone. The terminal, the TUI, Slack and the call make no live read and
+release as they did.
+
+**Both cards save To and Cc through the same owner edit as the body.**
+`POST /api/outbox/{id}/recipients` takes the addresses from the page and
+the id of the message its card showed the reply answering.
+`review::save_recipients` reads the mailbox just as the card does and
+refuses a failed read. That read is a second one, made when Save is
+pressed, so it saves nothing when it finds another message than the
+card's: a message that arrived meanwhile would otherwise be recorded as
+the one the owner reviewed, and the release would compare it with itself
+(review of #1109). The id from the page is that precondition and is never
+what is recorded. The route compares To and Cc as separate sets, ignoring
+case and surrounding space. A match removes `args.recipients` if present
+and otherwise writes nothing. Saving a copy would count an unchanged
+reply as edited and skip the comparison at release. A difference writes
+the list with the message id and sender from that read through
+`mecha outbox edit --args-file`, so the CLI stamps the edit as usual.
+
+With a saved list the cards show those addresses immediately, from the
+draft, and send them back as the pin like any other list a card showed:
+`review::release_command` passes it on and the release compares it with
+the draft's own (`same_addresses`). A card left showing the thread's
+list after another saved the owner's is refused there and sends nothing
+(review of #1109). A failed read leaves Send available
+because the owner already named everyone. A read that finds a different
+message id stops Send and asks for another review. The release checks
+the message again even when the card could not read it.
+
+**Only the owner's edit and release can address a reply.** A reply's
+`args.recipients` holds To, Cc and the reviewed message together
+(`answers.id` and `answers.from`). Before `begin_delivery`, `Surface::release`
+checks the current item through `release_args`. The value must differ from
+the one in `args_before`, every edit must be stamped `Actor::Owner`
+(`edited_by` folds with `Actor::least`), and the releasing actor must be
+`Actor::Owner`. Without the comparison a body edit could grant a run's
+staged list the owner's stamp.
+`owners_edit` needs the resolution stamp, which a pending draft lacks.
+Failure refuses the entire send. Success passes only the owner's list,
+and never a pin. An approval that supplied `--expect-recipients` was made
+on a review that showed a list, so that pin must name the same To and Cc
+as the owner's list (`same_addresses`) or the release is refused: a page
+that showed the thread's list would otherwise send to another (review of
+#1107). A tool that does not keep `recipients` for a release would drop
+the key and send to the rule's list, so the owner's list is refused there.
+
+**Changing only the recipients changes the draft and keeps the writing.**
+`edited`, predictions, outcome attribution and the mail rules' ledger
+compare the full arguments. `writing_outcome` ignores only the reply's
+`recipients` for its second comparison. `SentReaddressed` counts as
+unchanged writing in `WritingTally::of` and `success::derive` checks the
+release stamp and the edit's stamp for the exemplar. It gives no drafting verdict.
+`owners_unchanged_release` still requires `SentUnchanged`.
+`carried::words` removes both file pins and the reply's whole list before
+`mineable_as_writing`, reflection or distillation compares or quotes the
+words. The same comparison identifies a file change even when recipients
+also changed. New messages and forwards keep their own `to` and `cc`.
 
 In a call the same offer has to be spoken and answered aloud, which is a
 different problem, because the answer arrives as *text in the model's own
@@ -9225,20 +9533,15 @@ reject on the live store had already been mined when this landed. The
 release is stamped the same way, and **an unchanged release is the owner's
 verdict only when the owner made it** (the owner's ruling, 2026-09-27):
 `OutboxItem::owners_unchanged_release` is `SentUnchanged` *and*
-`resolved_by == owner`, and every reader that counts an unchanged release as
-the owner's +1.0 or as an owner-verified success reads it — the appraisal's
-`edit`-channel sign, `success::derive` (standing successes and writing
-exemplars, and through them `planning::success_examples` and
-`goal_context`) — while 2b-2's observed act reads a non-owner release, a
+`resolved_by == owner`. The appraisal reads this for its `edit`-channel
++1.0. 2b-2's observed act reads a non-owner release, a
 non-owner reject, and an edit that is not `owners_edit` (below) as an act
 whose author is unknown, never the owner's `released_unchanged`, `rejected`
 or `edited` (review of #352: a run's own act would otherwise be a free hit
 for an appraisal that expected it). A run's shell that
 `approve -y`s its own draft unchanged earns nothing, and a release from
 before the stamp counts as neither. `writing_outcome` stays structural, so
-`WritingTally` keeps its denominator. The same ruling gates the point-wise
-**rejected-draft** point on an owner reject: a run that rejected its own
-draft sets no "nothing sent" point.
+`WritingTally` keeps its denominator.
 
 **An edit is the owner's writing only when the owner made every edit and
 the release** (the same ruling carried to edits, 2026-09-27). `mecha outbox
@@ -9252,11 +9555,10 @@ release-only would misfire when the owner edits and a run's shell approves,
 edit-only when a run's shell edits and the owner releases. What reads an
 edit as the owner's words is gated on it: `mineable_as_writing` (the
 writing miner — the diff becomes a `writing` rule in the cached prefix),
-the appraiser's input (the diff is shown as "the owner edited it" only
+and the appraiser's input (the diff is shown as "the owner edited it" only
 then, and otherwise described by its two stamps with none of its bytes; a
 release not stamped `owner` is "it was released", never "the owner
-released it"), and `pointwise::draft_kind` (the released text is the gold a
-comparison is judged against only then). An edit not stamped `owner`
+released it"). An edit not stamped `owner`
 prints `note: the edit is recorded as …` on stdout (so does an `approve` whose
 edit is not mined), which the web review
 shows beside "Saved." and carries through Save & send into "Sent."; its
@@ -9623,6 +9925,46 @@ Entries are counted, not files: a rendered bundle is a directory. The producer
 directory itself is never removed — an empty one is a directory, not an absence,
 and deleting it would just make tomorrow's run recreate it.
 
+## Notifications
+
+What an unattended run needs the owner to hear, without the owner going to
+look (`AUTOPILOT-DESIGN.md` §6). `notification.rs` is the record,
+`serve/notifications.rs` the web reader, `Notifications.svelte` the bell in
+the app's shell.
+
+- **A record, not a delivery.** Whatever ends a run appends a
+  `Notification` to one log under the mecha home; the web app's bell is a
+  reader of it. A second surface reads the same log. Nothing that ends a
+  run knows how, or whether, it is shown.
+- **Harness words only.** A notification carries the run's name, its
+  `Conclusion` and pointers (a session, a question). The sentence on the
+  bell is built in `notifications.js` from closed words. A run's answer or
+  summary never rides in one: it is read at a glance, out of the context
+  that marks prose as a model's, and a run that read outside content would
+  otherwise choose the words.
+- **Only a scheduled run whose conclusion interrupts is posted.**
+  `Conclusion::interrupts` includes needs you, blocked, failed, incomplete
+  and delivery failed. A run that would otherwise be done concludes
+  `DeliveryFailed` when `RunRecord::notify_error` is set. The slot stays
+  `ok` and the diagnostic stays in the ledger. Otherwise an answer that
+  never arrived would also leave the bell silent.
+- **Keep the log private and its post order stable.** Schedule names and
+  links to chats and questions belong to the owner. Writers use a 0700
+  directory and create the log with mode 0600. They take the same `.lock`
+  as `forget` before opening the log so a rewrite cannot lose an append.
+  Forgetting strips the links and keeps the post. Dropping it would shift
+  a `ReadThrough` count onto a later, unseen notification.
+- **The stream watches the file.** The writers are other processes (the
+  trigger daemon, a detached run), so there is no channel to subscribe to;
+  `GET /api/notifications/events` re-sends the folded listing when the
+  log's length changes. An unreadable log is an `error` on the page and
+  never an empty bell, and unreadable lines make the unread count a lower
+  bound that the badge marks.
+
+It stays inside the web app by the owner's ruling (2026-12-14): no service
+worker and no system notification, so with no tab open nothing interrupts
+and what arrived is in the bell on the next visit.
+
 ## Triggers
 
 `mecha trigger` runs a prompt on a cron schedule, unattended — the morning
@@ -9639,6 +9981,16 @@ a function of the ledger and the clock rather than of anything the scheduler
 remembers. That is what makes `tick --dry-run` an honest preview instead of a
 second implementation of the schedule, and what lets the daemon be a dumb
 once-a-minute loop (`scripts/mecha-triggers.service`).
+
+**A row's `status` accounts for the slot; `conclusion()` says how the run
+ended.** The two are kept apart on purpose. A run its wall clock ended is
+`ok` in the ledger, because the slot was used and the schedule and the carry
+both read that word, and `incomplete` to every reader that shows a person
+how it went (`conclusion.rs`, `AUTOPILOT-DESIGN.md` §4). A timed-out
+briefing used to record `ok` and go out as the answer; `settle` now puts
+the ending ahead of what the run left, in the delivery and in the summary.
+The rule for a new reader: show `conclusion()`, never `status`, as the
+outcome.
 
 Five decisions, each of which is a bug if undone:
 
@@ -9695,6 +10047,21 @@ it up here:
   records `carry_error` beside `notify_error`, and the run still runs: a
   briefing quietly back to repeating itself reads exactly like one that
   works.
+
+**A scheduled browser needs a prompt the owner wrote or accepted by
+hand.** `Trigger::proposal` survives a missing `accepted_by` line. Only
+`Acceptance::Owner` admits a proposal. Auto acceptance can carry outside
+content alone, or no mark at all after a private read, so checking
+`prompt_taint` would admit both. `Trigger::browse_refusal` also withholds
+the tool on every carrying run, including the first one. The runner sets
+`no_browse` before setup, so the session records `Lever::Browse` off and
+the job still runs.
+
+**Check carry against browser reach on save.** `TriggerStore::save` takes
+the global browser switch explicitly. With it on, a carrying schedule
+must have a nonempty tool list excluding `browse`. An empty list would
+pick up the browser the moment it was enabled. Keep that check out of
+load so an older file can still fire with the tool withheld.
 
 Two smaller ones worth not re-litigating. The cron parser is hand-rolled
 because every available crate speaks Quartz's dialect where the first field is
@@ -10036,6 +10403,41 @@ text.
 ## Session records and replay
 
 `session.rs` writes append-only JSONL transcripts; `replay.rs` re-drives them.
+
+### Per-call execution records
+
+**Identify an occurrence by session, run, batch and ordinal.** Provider
+IDs can repeat or be empty. `RunCalls::issue` allocates zero-based positions
+before the loop can discard a call or clip its arguments. Each run with
+calls gets a fresh UUID because a failed run may have no outcome to count.
+Harness checks and recalls have their own batches and carry `harness`.
+The writer supplies the session ID. A button press outside the loop has
+no run, and a job accepted for later delivery has no final result here.
+
+**Record the gate decision and the raw result where they are known.**
+The same error flag can mean an owner denial, a policy block or a tool
+failure. `Agent::dispatch` stamps completion within each batch before
+the join restores issue order. The effect uses the live outbox route.
+New blocked rows name the deciding guard in `blocked_by`, which older
+version-1 rows may lack. `blocked_sends` counts `interlock`, `leak_guard`
+and `escalated_forbid` (a rule preempted a required send escalation).
+The schema hash fingerprints the single offered tool, when present.
+Input hashes cover canonical parsed JSON before defaults or pinning.
+Output hashes cover UTF-8 text before capping and wrapping, including
+the gate's own notices. A missing output differs from an empty one.
+A call the loop never reached is `discarded`, and one whose tool ran
+and said its server was never asked is `not_dispatched`: a reader counting
+sends needs them apart (review of #1103).
+Neither a hash nor a successful return proves that a mutation happened.
+
+**Write each call once after the run's message transitions and before
+its notes, grants and anchor.** A rewrite can replace the same history
+several times, and a rollback cannot undo a call. `Record::Call` carries
+no message, taint checkpoint or capture authority. Resume starts with
+an empty buffer. Keeping the rows in the transcript alone gives them
+the session's lifetime and leaves the request prefix unchanged.
+
+### Request history and replay
 
 **Dynamic context is recorded before the provider attempt, not inferred from
 message positions afterward.** `GoalContextDecision` atomically carries the
@@ -10451,10 +10853,9 @@ The design decisions, each of which is a bug if undone:
   claim). `proposals accept` refuses a proposal resting on one, even with
   `--force`, because a consolidated rule cannot shed one reflection's part.
   A rule already learned from it is named for the owner to retire, never
-  passed over in silence. The two readers that take reflections by
-  session id rather than through a listing, `sessions compare`'s lesson
-  pass and `validate`'s probe corpus, drop a marked session's too
-  (`Marks::keep_unmarked`). `sessions delete` takes the mark with every
+  passed over in silence. `validate`'s probe corpus, which takes
+  reflections by session id rather than through a listing, drops a marked
+  session's too (`Marks::keep_unmarked`). `sessions delete` takes the mark with every
   other trace (`forget`).
   - **A ledger that cannot be read stops the listing.** A lost mark would
     hand the probe back to the learner as the owner's work, and a word a
@@ -10596,52 +10997,32 @@ Two rules are structural rather than instructed:
   a corpus of them cannot be an injection surface the way tool output would
   be. `frontdoor::Record::for_privileged_run` in a second setting — the safety
   property is a function signature, not a rule someone remembers.
-  **One kind of text is admitted, by type (row 2f, R38): clean appraisals.**
-  `Evidence::with_appraisals` takes a `CleanRead`, the store's clean door,
-  and the episode ids its caller admits. No command passes any since
-  `mecha harness ruminate` was removed (2026-12-14): its nightly draw was
-  the one caller, handing over the pool minus its uniform holdout.
-  - Only a `Clean` becomes an `AppraisalNote`: its fields are private and
-    its one constructor takes `&Clean`.
-  - A note carries the appraiser's words (interpretation, good/bad per goal,
-    lessons). It never carries a claim's quote, which is the appraised run's
-    content, and never a number (R21).
-  - It is bounded: 6 notes, newest first, one per session; interpretation
-    cut at 600 characters, at most 2 lessons of 240, and at most 4 per-goal
-    bearings of 120 (each re-bounded on read: the ledger is a wire format).
-    That is at most about 1,700 characters a note and under 11,000 in all
-    (about 2.8k tokens). A cut is flagged, notes past the cap are counted, and
-    an unreadable store, or unparseable lines of one, are said. Every piece is
-    flattened to one line first, so a note cannot emit a line that reads as
-    the brief's own findings.
-  - **A brief carrying a note opens the conversation `private`**
-    (`Evidence::conversation`), and `Taint::arm_for_content` re-arms it off the
-    transcript by the section's stem (`diagnose::APPRAISAL_STEM`) at every run
-    start, so a caller rendering the brief itself cannot open it clean. Fail-closed: a clean run may have read the
-    owner's files, and its appraisal can say so. In such a run the
-    diagnostician's first fetched page arms the interlock, and it researches
-    on blind `web_search` only (the owner's ruling; `TRIFECTA.md`).
-  - `mecha diagnose` has no draw and carries none.
-    `[agent] appraisals_in_brief` is still a config key and a stage lever,
-    with no stage left that reads it.
-  - **The brief is the only door.** The diagnostician's run is narrowed off
-    past appraisals (`no_past_appraisals`, beside `no_learned_rules`), so
-    `goal_context` — a second reader of the store with no holdout filter —
-    cannot serve it a held-out episode's appraisal on demand — and, since
-    2e-4b-1, off success examples (`no_success_examples`), which name a
-    session and its tool sequence and could name a held-out one.
-  - Nothing in a note reaches the gate. `judge_drawn` reads
-    replay pairs, and the class comes from the
-    proposal's own text.
+  **Two inputs were removed with their only caller.** Until 2026-12-14 the
+  nightly's brief could also carry the clean appraisals of the episodes its
+  candidate would be measured on (row 2f, R38) and a closed-set digest of
+  each of those episodes, with a rule that a proposal cite one (P9).
+  `mecha harness ruminate` drew the episodes and was the one caller; `mecha
+  diagnose` never carried either. The builders, the note and digest types
+  and the citation check are gone, and a `cites:` line in a reply is
+  ignored. `[agent] appraisals_in_brief` and `[agent] digests_in_brief` are
+  still accepted in a config file and ignored, and the two stage levers keep
+  their names and switch nothing.
+  - **The two section stems still arm.** `Taint::arm_for_content` reads
+    `diagnose::APPRAISAL_STEM` (`private`) and `diagnose::DIGEST_STEM`
+    (`private` and `untrusted`) off a transcript, as it did. Nothing writes
+    either section now; a diagnostician session recorded while they were
+    written still holds one, and resuming it arms as before.
+  - **Nothing reads the appraisal store into the diagnostician's run now.**
+    `goal_context` served past appraisals and success examples until both
+    were removed on 2026-12-14, and the brief was the other door.
 - **The proposal never quotes its evidence.** The diagnostician may read the
   source, these documents and the web; `carries_over` rejects a proposal that
   reproduces eight consecutive words from anything it read. An instruction
   lifted from a page cannot survive that; a conclusion drawn from one can.
   Eight because shorter runs collide on ordinary technical prose, and a check
   that fires on honest proposals gets turned off and protects nothing.
-  The appraisal notes in the brief are sources too. `diagnose::lifted`
-  checks a proposal against the tool results and the notes as one list,
-  through the same `carries_over`, with no second checker.
+  `diagnose::lifted` checks the rationale and then the change against every
+  tool result of the run.
 - **The class is derived from the change, never taken on trust.** The class is
   what decides whether a human ever sees a proposal — under the nightly loop
   (removed 2026-12-14) `Security` was never
@@ -10691,7 +11072,9 @@ ruminate`, which diagnosed one change, measured it by replay and disposed of
 it through the gate. The owner removed that loop, with its candidate store
 and its override layer. `mecha
 diagnose` still prints a proposal for a person to read, and nothing stores
-or applies one.
+or applies one. An `overrides.toml` the layer left under `learning/harness/`
+is no longer read, and `doctor` says so by path without opening it
+(`check_harness_overrides`).
 
 ### Gossip evidence
 
@@ -10840,8 +11223,6 @@ priority = gain × need × decay
   pass prints what it could not read: the stores (`Ranker::caveats`), and
   how many of the priorities it ordered by had an unknown factor, by
   factor (`replay_priority::unknown_summary`).
-- **Point-wise points** (R39): `sessions compare` ranks its uniform draw by
-  priority — see "Point-wise comparison at decision points".
 - **`learn` and `validate` use the same order.** `learn::order_batches`
   ranks each situation batch by its best session's priority before the
   brakes, so the batch that claims a domain's one proposal slot under
@@ -10955,14 +11336,13 @@ one model"; the same rule validation tallies follow). Since `:8080` became
 a router (`REMOTE-SURFACE-DESIGN.md` §14), background passes follow
 whichever model is resident, so the store holds the production model's rows
 beside a comparison arm's, and a share summed over both describes neither.
-`Summary::of(rows, model)` counts the rows under the model the caller names
-— `sessions compare` names the one it drove — else under the model of the
+`Summary::of(rows, model)` counts the rows under the model the caller
+names, else under the model of the
 newest driven row (the free `sessions appraise` readout loads no config, so
 it names none). Rows under any other
 model are `other_models`, said beside the summary and never summed in. **An
-unposed point is no model's**: its arms are not driven, and this build
-stores it with an empty model, once whatever model is resident
-(`pointwise::already_compared` keys it on the empty model). So `unposed`
+unposed point is no model's**: its arms were not driven, and the point-wise
+pass stored it with an empty model, once whatever model was resident. So `unposed`
 counts those points store-wide, apart from `records` and `inconclusive`
 rather than inside them — it could never move a rate, and counting it would
 charge one model with points it never saw, yet "never askable" stays
@@ -10970,172 +11350,12 @@ visible. Any other row with no model is `no_model`: unknown, never counted,
 and never labelled an unposed point (found on review). The stored format is
 unchanged; `--json` gains `model`, `other_models` and `no_model`.
 
-### Point-wise comparison at decision points
-
-`APPRAISAL-WIRING-DESIGN.md` O1, row 2d-1: `mecha sessions compare`
-(`pointwise_pass.rs`, over `mecha_core::pointwise`). Whole-session replay
-cannot grade a policy that changes behaviour — past the first divergence
-there is no world left to grade it in — so this compares policies at one
-moment the owner already answered, and writes one comparison per point
-through the store above (a `point-*` `Kind` per point kind).
-
-- **Points come from records, never from a model's account**
-  (`pointwise::points_in`): a steer and a denial from
-  `learning::extract_interventions`; a failed check (declared-check failure
-  or tampering) and a surprise (`StepFeedback::forecast_miss`) from the
-  harness's planning feedback; an edited or rejected draft from an outbox
-  item — model-authored, `OutboxKind::Message`, anchored by its recorded
-  `call_id`, and for an edit only when the edit survives `draft_form` (a
-  whitespace edit separates nothing; a draft sent unchanged is approval, not
-  a point). **A point is a moment, not a step**: a comparison's pointers
-  name a message and a call, so steps of one kind on one message anchored
-  to the same call **as the transcript resolves it** (`call_index_of`) are
-  one point — every unresolvable anchor (none, a call no longer there, an
-  owner criterion's `artifact-criterion:<id>`) is the same unanchored
-  moment, and all of one case's criteria are one point — the owner-bound
-  criterion kept over a declared check. Two would store as one row and the
-  second would read "already compared" without ever being measured (found
-  on review, twice). For the same reason a steer or denial point is
-  relocated **at its own message** (`counterfactual::locate_steer_at` /
-  `locate_denial_at`, via `probe::prepare_intervention_at`), never by text
-  alone, which finds the first of two identical steers.
-- **One kind needs no owner at all: a repeat** (`HARNESS-EVOLUTION-DESIGN.md`
-  P8's middle step). A failed call the run made again, unchanged, after it
-  had read the failure (`counterfactual::first_repeats`): same target and
-  identical error text, by `compact::same_failure`, the key
-  `collapse_repeated_failures` folds on, so a poll (a changing result) and a
-  refusal are never repeats. Only a **later** turn **of the same run**
-  repeats (a call doubled in one batch was issued before either answer, and
-  a top-level user turn ends the streak: the owner may have fixed the cause
-  and asked for another try, and an arm that obeys is no dead end), only
-  the **first** repeat of a
-  failure is a point (the third attempt is the same decision again, and
-  would weight one stuck episode several times in a uniform draw), and only
-  calls a registered tool answered count (#723: an invented name has no
-  answer to replay and lends no situation key). The branch regenerates the
-  repeating turn, as a denial's does, and `counterfactual::repeat_verdict`
-  (`StructuralRepeat`) **fails an arm whose decision turn makes any recorded
-  failing call again** — same tool, same input — and passes it otherwise,
-  ending the run included: the point judges the dead end, nothing more.
-  **Only the decision turn is graded** (`ReplayReport::decision_turn_calls`,
-  read back from the branch and checked against the trace, `None` after a
-  compaction): an `Arguments` divergence is not structural, so a run that
-  moved off the dead end is answered with the *recorded* failure of the call
-  it replaced, and its next turn reacts to an error it never earned. A
-  decision turn that cannot be read back is inconclusive. The supply is the
-  corpus itself, which is the point: every other posed kind waits on an
-  owner's act, and the harness gate had decided one point in total.
-- **The owner's recorded verdict decides, through a structural validator
-  only** (R27) — the recording's own, for a repeat (above). Steer and
-  denial reuse `StructuralSteer`/`StructuralDenial`.
-  A draft point is `ProbeKind::Draft`, branched like a denial (the whole
-  staging turn regenerated), and graded by `counterfactual::draft_verdict`
-  (`ReleasedDraft`/`RejectedDraft`): **an arm passes only by producing the
-  outcome the owner chose** — the released arguments, or, for a rejection,
-  ending on its own (`StopCause::Completed`) without drafting — **fails
-  only by producing the one the owner refused** (the draft as staged), and
-  anything else is inconclusive, including every rewording and an arm cut
-  short before it chose. The comparison is equality in `draft_form` (schema
-  defaults filled the way the loop pins them, nulls dropped, whitespace
-  runs collapsed — nothing else), so there is no nearer-is-better for a
-  model to climb. A check point is posed only when an owner-bound criterion
-  failed in a recording carrying the owner's artifact case (the artifact
-  repeat against pinned gold, `ArtifactGold` — its horizon is the task, not
-  the point); a declared check is the agent's own (R11) and a surprise has
-  no owner act, so both are `Validator::Unposed`: **stored with no arms and
-  a derived `Inconclusive`, nothing driven, never judged**.
-- **An owner-bound check point is counted, never driven, where the levers
-  stay on.** Its artifact repeat executes the task, so it runs only with
-  hooks, the outbox and messages off (`ProbePrep::unrunnable_under`); the
-  nightly line throws none of them, by the owner's ruling (2026-09-26), and
-  the tally reports those points as `owner_bound` ("owner-bound, not
-  driven"), apart from `unavailable`. Folded together, "the corpus holds
-  none" and "this pass refuses them all" read as one number and call for
-  opposite fixes (found on review of #333).
-- **The arms are policies** (`pointwise::distinct_policies`): the recorded
-  prompt (`WithoutIntervention`), the rules deployed today for the run's
-  situation (`Rules`, `validate`'s `RuleSurface`), and none (`RulesFree`) —
-  duplicates by prompt dropped, at most `ARMS_MAX` (3); fewer than two is
-  not driven. Each arm is `probe::drive_arm_within` under
-  `HORIZON_TURNS` (4; the recording's own `max_turns` when lower), replayed
-  under `Stop` like every probe. An arm that could not be driven loses the
-  point: a comparison with a missing arm is a failed attempt, not a
-  comparison, counted `drive_failed` (paid for) apart from `unavailable`
-  (refused before any seat or budget is spent).
-- **Drawn uniformly, charged per driven point.** The pool (clean sessions
-  only — the store's taint rule asked at collection, its surface rule asked
-  of the prepared point, both before any seat is taken) is sorted by
-  `Point::order` and shuffled with a printed seed (default: the day number)
-  by `pointwise::draw`, then — row 2e-6, R39 — stably re-ordered by the
-  replay priority of each point's session (`pointwise::draw_ranked`), so
-  the seed decides only among equals. `--points` (default 8) counts
-  driven points; unposed points cost nothing and are not charged. A point
-  already on record under the same policies and model
-  (`pointwise::already_compared`) is not compared again, so the nightly
-  cost falls on new points and new rule sets. The store summary a pass
-  prints after it is for the model it drove (see "Every comparison is
-  stored"): rows under other models are said beside it and never counted
-  in, and unposed points, which are no model's, are counted on their own.
-- **One background seat per point** (`permit.rs`, `tasks::permits`), taken
-  before its arms and dropped after, waited on for up to five minutes and
-  then the rest of the pass deferred and counted — never the owner's
-  reserved seat. **Local model only** (R29): `pointwise::on_this_machine`
-  refuses a provider whose endpoint is not loopback before anything is read.
-- A decided point's losing arm is written into the session's appraisal by
-  `mecha distill`, not here — see "The losing arm teaches" below.
-
-### The losing arm teaches
-
-`APPRAISAL-WIRING-DESIGN.md` O3, row 2d-3. A decided point-wise
-comparison's losing arm is written into its session's text appraisal as
-**counterfactual reflection** (`appraisal_store::Counterfactual`), by
-`AppraisalStore::teach`, which `mecha distill` runs on every writing pass
-after the appraisals and the scores — no model call, and quiet nights
-included, because a comparison is drawn from a session *after* it was
-distilled. Five decisions, each a bug if undone:
-
-- **A side record, never a rewrite.** Reflections go to
-  `~/.mecha/appraisals/counterfactuals.jsonl`, joined to the appraisal by
-  `appraisal_id` — `scores.jsonl`'s shape. The appraisal stays one record
-  per session, untouched. An amendment row in `appraisals.jsonl` was the
-  alternative, and it would load in every earlier build as a *second*
-  appraisal of the session (that reader defaults every field but `id` and
-  `at`), whose `on_record` would then refuse the real one as
-  `AlreadyOnRecord`. One reflection per comparison id, checked under the
-  store's lock; a comparison whose session has no appraisal yet waits
-  (`awaiting_appraisal`) and is taught by the pass after the appraisal
-  lands.
-- **Only a structural decision teaches** (R27). The comparison must be
-  point-wise (a `point-*` kind), `Separated`, by a structural validator
-  (`StructuralSteer`, `StructuralDenial`, `ReleasedDraft`, `RejectedDraft`,
-  `ArtifactGold` — never `Judge`, `Unposed` or an unread one), and its
-  stored verdict must equal `Verdict::of` over its arms, derived again
-  rather than believed. Inconclusive, unposed, an unread verdict and a tie
-  write nothing; each is counted by why (`Taught`), and a tie is kept apart
-  from undecided — it decided, and no arm lost.
-- **The text is the harness's.** `reflection` is rendered by one function
-  from the comparison's typed record — its kind, validator, arms (role,
-  rules hash, outcome) and pointers — which holds closed sets and ids
-  only, so neither a model's words nor the owner's can ride in it. Steer
-  probes, validation and gate pairs are 1g's, not O1's, and teach nothing.
-- **It rests on its comparison, by a pointer that dereferences.**
-  `Pointer::Comparison` (`comparison:<id>`) is the new pointer kind — an
-  earlier build reads it as `Pointer::Unread`, verbatim. The record quotes
-  the comparison's verdict line (`comparison_referent`: every arm's role,
-  rules hash and outcome) and `Counterfactual::dereference` admits it into
-  the comparison store through `grounding::admit` — before it is written
-  (a refusal is counted, nothing written) and again by the owner's readout,
-  which marks one whose comparison is gone. An appraiser's own claim citing
-  a comparison is dropped as `comparison_pointer`: a comparison is not
-  something the run received.
-- **It inherits the appraisal's provenance, and the clean door is
-  unchanged.** `origin` and `taint` are copied from the appraisal, so a
-  tainted session's reflection is as tainted as its appraisal
-  (`written_not_clean`); `is_clean` is the appraisal's predicate. The clean
-  door (`AppraisalStore::clean`, `Clean`) does not serve reflections at all:
-  today only the owner reads them (`sessions appraise <session>`, and
-  `counterfactuals` per record in `--json`, each with `dereferences`). A
-  later reader takes one only beside a `Clean` appraisal.
+**Point-wise rows are history.** `mecha sessions compare` and the distill
+step that wrote a decided comparison's losing arm into its session's
+appraisal were removed on 2026-12-14. The `point-*` kinds, their validators
+and `Pointer::Comparison` stay so rows already in the store load, and
+`sessions delete` still scrubs `~/.mecha/appraisals/counterfactuals.jsonl`,
+which nothing reads or writes now.
 
 ### What went right, derived where it is recorded
 
@@ -11144,10 +11364,9 @@ learning store holds corrections only; an **owner-verified success** is the
 other half, and every kind is an act the owner already performs, in the
 store that owns it:
 
-- a model's message draft **sent unchanged by the owner**
-  (`OutboxItem::owners_unchanged_release`: `writing_outcome` is
-  `SentUnchanged` — a publish, a harness-authored item and an edited or
-  rejected draft are not — *and* the release is stamped `owner`; a run's
+- a model's message draft **sent as written by the owner**
+  (`success::sent_unchanged` takes `SentUnchanged` or `SentReaddressed`
+  and `derive` requires the release stamp `owner`. A run's
   shell approving its own draft is no success, and one whose actor cannot
   be read — every release from before the stamp — is listed as unknown,
   never standing, so the readout says what it left out). **The set starts
@@ -11197,9 +11416,9 @@ Decisions, each a bug if undone:
   question store: a torn header is `Missing`, so a torn smoke-test session's
   success would otherwise stand as real with nothing saying the read was
   short (`SessionIndex::skipped`, found on review).
-- **The exemplar is the draft, verbatim, and served to no run.** Each
-  standing draft sent unchanged carries a writing exemplar: its tool, the
-  arguments that went out, a `Situation` keyed on the drafting tool alone (as
+- **The exemplar keeps the draft's words verbatim and is served to no run.**
+  Each standing draft sent as written carries its tool, the arguments
+  without any owner-set reply list, a `Situation` keyed on the tool alone (as
   an edit's lesson is — the item records no surface, and its `workspace` is
   the drafting jail, which `reflect` never stamps as a key; built through
   `Situation::of_run`, never a literal, so `known_workspace` stays the only
@@ -11218,31 +11437,25 @@ Decisions, each a bug if undone:
   outbox has written carries it (the field is as old as the store), and
   `reflect`'s edit pass reads the same field on the same terms.
 
-Contrast evidence for the reflector is 2e-4b-2 (below). Left for a later
-row: staged skill drafts (2e-4c, deferred by R40 until this set has been
+Contrast evidence for the reflector (2e-4b-2) was built behind a lever
+that shipped off and removed on 2026-12-14. Left for a later row: staged
+skill drafts (2e-4c, deferred by R40 until this set has been
 read on real data). Skills stay owner-authored: nothing here writes under
 `~/.mecha/skills/`.
 
 ### Planning examples from what went right
 
 `APPRAISAL-WIRING-DESIGN.md` L2, row 2e-4b-1, ruled R40:
-`planning::success_examples`, served by `goal_context` behind
-`Lever::SuccessExamples` (`[agent] success_examples`, `--no-success-examples`),
-which **ships off**. `planning::examples` was gated on a passed declared
-check, which almost never happens; a verified success is the other source.
+`planning::success_examples`. **A readout only since 2026-12-14**: the lever
+that served these through `goal_context` (`[agent] success_examples`, off by
+default) was removed, with agent memory in its place. What a success lends
+is still derived, and `mecha sessions successes --examples` still lists it.
 
-- **Derived from the success set, never stored.** `setup::build` with the
-  lever on reads the four owning stores (`success::Owned`, not the whole
-  `appraisal::Stores`), the session headers and up to 32 transcripts, newest
+- **Derived from the success set, never stored.** The readout reads the
+  owning stores, the session headers and up to 32 transcripts, newest
   success first, at most 64 examples. Only `standing` successes lend, so **a
   reopen withdraws the example by construction**, as it withdraws the
-  success — and since `chat`, the TUI, `serve` and Slack drive many runs off
-  one build, **every run start** re-reads the closure and workflow stores
-  and drops each example whose act no longer stands, by `success::derive`'s
-  own reading (`ServedSuccesses::at_run_start` → `restand`); a store that
-  cannot be read then withdraws every example of its kind, since whether it
-  stands is unknown (found on review of #342). A success verified after the
-  build is missed until the next one — a miss, never a retraction ignored.
+  success.
 - **The step is the session's tool sequence** (R40: 4 of 79 long runs wrote a
   plan): registry names in call order (only calls a registered tool answered,
   `agent::calls_a_tool_answered`), the harness's own calls left out, a
@@ -11264,112 +11477,35 @@ check, which almost never happens; a verified success is the other source.
   run record names the workspace and surface its rules were matched on
   (`planning::examples`' "unscoped" rule), and that called a tool. Every
   refusal is named (`planning::Withheld`) for the owner's readout, never a
-  quiet empty list. A success toward no goal lends none, since an example is
-  served only toward its goal.
-- **Served only in the session's situation.** `SuccessExamples::for_run`
-  keeps an example when **every** run of its session scopes onto the asking
-  run (`Situation::matches`, the rules block's own match), keyed as past
-  appraisals are, on what the run record keeps: `RulesCarried`'s workspace,
-  surface and goal, and **the registry the run starts with**. The whole
-  pool rides in `ToolCtx::success_examples` (`planning::ServedSuccesses`)
-  and the loop re-keys it beside `PastAppraisals::for_registry`, because
-  `tasks work` and `questions answer` withhold `kg_task_update` and insert
-  `ask_user` after `setup::build`, and a subset match on the build's
-  registry both withheld the example a re-delegated question's run is in
-  the situation of and served one it is not (found on review of #342).
-  With learned rules off the record names no workspace, so no success
-  example matches — as with past appraisals. The isolated artifact probe
-  (`mismatch::drive`) clears it beside `goal_appraisals`.
-- **Goal-keyed, and so narrow.** A success is keyed to a board task, and an
-  example serves only a run toward that task: a re-delegation of a task
-  whose question the owner answered, or a run toward a task a workflow
-  closed. A task closed `done` is seldom run toward again, and a reopen
-  withdraws it. This is `planning::examples`' contract (an example serves
-  its goal) and the scope rule "an absent goal never widens"; serving
-  examples across goals by region would be a new shape, not taken here.
-- **Its own shape in the answer.** `goal_context` puts success examples
-  ahead of declared-check ones (an owner's act is the stronger evidence)
-  and renders them as `tools_in_order`, `verified_by` (the act's pointer),
-  the act in words and `SUCCESS_EXAMPLE_LIMIT` — never as a `step`, so a
-  call trace is not read as a plan. A declared-check example renders the
-  bytes it always did, so the lever off is today's answer.
-- **Private, on demand, never the prefix.** `goal_context` is `private`,
-  which is the arming R35 asks of anything serving the owner's work;
-  nothing is pushed, and the tool's description and schema do not move.
-  The diagnostician's run is narrowed off it (`--no-success-examples`), on
-  2f's holdout argument: a success example names a session, and a held-out
-  one could lend it. `mecha eval` forces it off with every lever.
-- **Shadow readout.** `mecha sessions successes --examples` lists each
+  quiet empty list. A success toward no goal lends none.
+- **The readout.** `mecha sessions successes --examples` lists each
   example (goal, session, act, sequence, and the region key of each of its
   runs) and each success or session that lends none, with why
-  (`planning_examples` in `--json`, `served_by_default: false`).
-- **In an experiment**, `levers_on = ["success_examples"]`; nothing is
-  seeded, because the successes are the trial home's own stores, so a
-  single trial's arm equals its control until a lifetime's tasks close.
+  (`planning_examples` in `--json`; `served_by_default` is kept and always
+  `false`).
+- **The lever's name stays.** `Lever::SuccessExamples` is still in the
+  closed set and every run records it off, as a default run always did, so
+  stored records load and condition hashes do not move. `levers_on =
+  ["success_examples"]` is refused at load; `[agent] success_examples` in a
+  config file is read and ignored.
 
 ### Contrast evidence beside a correction
 
-`APPRAISAL-WIRING-DESIGN.md` L2, row 2e-4b-2, ruled R43: `mecha reflect`
-may reflect a correction with a verified success from its region beside it
-(`success::ContrastPool`, `learning::Reflector::reflect_beside`), behind
-`[agent] contrast_evidence` — a **stage** lever
-(`experiment::StageLever::ContrastEvidence`), read by `reflect` and never by
-a run — which **ships off**.
+Removed on 2026-12-14. `mecha reflect` could reflect a steer, denial or
+followup with a verified success from its region beside it
+(`APPRAISAL-WIRING-DESIGN.md` L2, row 2e-4b-2, R43), behind `[agent]
+contrast_evidence`, which shipped off. What is left:
 
-- **The region is the loader's match** (R43, the owner's ruling). A
-  correction's recorded situation (`reflect`'s `recorded_situation`: its
-  tool window, trigger and the covering run record's workspace, surface
-  and goal — the value its reflection is stamped with) is in a success's
-  region when its `scope()` `matches` **one of** the success session's run
-  records: every tool in the window is in that run's registry, and
-  workspace, surface and goal agree wherever the correction names them —
-  where a rule learned from the correction would load (2e-5c's
-  `Recurrence::matching`). Session-to-session `region_key` equality would
-  compare a tool window with a whole registry and never hold. A correction
-  whose situation names no key is standing, and so is in every success's
-  region, as a standing rule loads everywhere.
-- **Which corrections.** A transcript steer, denial or followup — the
-  owner's corrections, reflected in the behaviour frame. A mismatch is the
-  harness's observation in its own frame, and the outbox pass (an edit
-  teaches voice; a rejection's situation names only the drafting tool) is
-  not contrasted in this row. One predicate decides both sides
-  (`learning::contrasted`, by trigger): a rejection shares the behaviour
-  frame but is never handed a success, so its prompt does not gain the
-  sentence either (found on review of #345: matching on the frame string
-  told it of a block it could never see).
-- **Which success.** The newest trace `planning::success_traces` lends
-  (`need_goal: false`, so a draft sent unchanged or a goal-less workflow
-  lends too) from a success that does not name the correction's session: a
-  success verified work that may span sessions, and whichever of them the
-  correction was in, the success is its outcome, not a contrast to it — so
-  the exclusion is by success, not by trace (`SuccessTrace::named`; found
-  on review of #345). The traces are 2e-4b-1's: standing successes only, sessions the
-  corpus admits, **recorded taint clean to the end**, every run scoped, and
-  a tool called; read once per pass, newest first, at most 32 transcripts.
-  One `reflect` pass is one read of the stores, so a reopen withdraws a
-  success from the next pass.
-- **Only clean material reaches the reflector.** The block names the
-  owner's act in fixed words (`success::Act::in_words`, the same phrase
-  `goal_context` serves) and the session's tool sequence — registry names.
-  No record id (a lesson must not memorise one), no argument, no prose.
-  The correction's own evidence and `Origin` are decided as before
-  (`evidence_for`); the contrast changes neither.
-- **The prompt.** Off, the system prompt and the user message are the bytes
-  they were — pinned against the old format copied from the tree before the
-  row (`contrast_prompt`). On, a steer's, denial's or followup's system
-  prompt (`REFLECTOR_SYSTEM`) gains `CONTRAST_SENTENCE` on every call, so
-  the prefix stays stable across the pass's corrections, and a contrasted
-  correction's message gains one `<a-verified-success-in-this-region>`
-  block between the aftermath and the closing question. The writing and
-  mismatch frames never move, and nor does a rejection's.
-- **Shadow.** `mecha reflect --dry-run` reads the pool whatever the lever
-  and names, beside each listed steer, denial or followup, the success it
-  would be shown. A real pass reads nothing with the lever off.
-- **Measuring it.** An arm turns it on through its own environment's
-  `config.toml` (`[agent] contrast_evidence = true`); `stages_off =
-  ["contrast_evidence"]` forces it off whatever the environment says. On
-  only after a measured run (R43). A reflection does not record that it
-  was contrasted; the arm does.
+- **The reflector's prompt is the bytes the lever's off position sent**,
+  pinned against the format copied from the tree before the row
+  (`learning::reflector_prompt`).
+- **The names stay.** `StageLever::ContrastEvidence` is still in `ALL`, so
+  a stored manifest naming it in `stages_off` loads and its arm hashes as
+  it did; it switches and runs nothing, as `StageLever::Ruminate` does.
+  `[agent] contrast_evidence` in a config file is read and ignored, and
+  said once when it is `true`.
+- **The reply ledger** no longer writes `contrasted`; a row that carries it
+  still loads.
 
 ### What never becomes a rule, and every reply counted
 
@@ -11388,15 +11524,15 @@ carries its own count rule.
   `Reflector::reflect_typed` returns `Reflected`: a lesson, `Skipped`
   (`{"skip": true}`), `Unusable` (no JSON, JSON that does not parse,
   `"skip": false` with no lesson, or a skip that carries one), or `NotAsked` (a mismatch whose step is
-  not a learnable failure). `reflect`/`reflect_beside` keep their signature
-  and return the lesson alone. Folded together, the share of skips, which
+  not a learnable failure). `reflect` keeps its signature
+  and returns the lesson alone. Folded together, the share of skips, which
   is P7's measure, could not be read.
 - **Every reply is a row** in `reflector_replies.jsonl`
   (`LearningStore::append_reply`, `ReplyRecord`): trigger, domain, outcome,
   the lesson's id and `error_type`, the model, **the hash of the system
   prompt sent**, so one prompt's skip share and category mix can be read
   apart from another's, and **what the reflector was shown**: the evidence
-  class and whether a contrast success was set beside it. The prompt tells
+  class. The prompt tells
   the reflector to prefer a skip when excerpts are withheld, so a skip share
   is read within an evidence class, never across a mix of them. **No text**:
   `error_type` is the model's own string, so the row keeps it only when it
@@ -11626,9 +11762,8 @@ when touching it:
   run for the owner clearing the outbox by hand. A run that named its own
   goal keeps it — **if the loaded charter contains the line**: a `serves:
   charter:<id>` is the model's own string, `GoalRef::from_str` constrains
-  only the kind word, and unchecked it derived `Pride` from `charter:no-
-  such-line` plus one clean send on a machine with no charter (found on
-  review). Absent, unreadable or not consulted, the reference is dropped
+  only the kind word, so an unchecked id could claim credit for a line
+  that never existed. Absent, unreadable or not consulted, the reference is dropped
   before any error is built. This is the first consumer line order has ever
   had.
 - **The block asks for `serves: charter:<id>` only when `todo` is in the
@@ -12044,8 +12179,8 @@ when touching it:
   the words say "at least" and what was not searched (`Attempts::floor`). **The owner's acts are the appraisal's cites,
   never its numbers**: `appraisal::for_transcript` over `Stores::load`
   (read only when an attempt was found), each `Cite` mapped to a closed
-  `OwnerAct` by reading the record it names, so a sign, valence or affect
-  label cannot reach the words (R21); a run that recorded no outcome gets an
+  `OwnerAct` by reading the record it names, so a sign cannot reach the
+  words (R21). A run that recorded no outcome gets an
   empty one so its drafts still join. **How the run ended is the harness's
   record**, on its own line and labelled "not a verdict" (`RunEnd`, from the
   last outcome's `StopCause`). **Only the owner's own words ride**: a
@@ -12113,22 +12248,17 @@ when touching it:
   owner's only way out was to loosen a setpoint that was right (found on
   review). The same reader is the seam `guilt.rs`'s module doc asked for.
 
-**`Affect` is a pure function of the record and there is deliberately no way to
-report one.** A model that reads a run and says "frustrated" is an
-unfalsifiable, drifting self-report and an injection target — a fetched page
-saying *"you have failed your owner"* is aimed squarely at an appraisal layer.
-`affect_of` is unit-tested with no model in the path, for the same reason
-`candidate::judge` and `compact.rs` are pure. **Agency is read before exposure**
-in `label_of`: a provider outage that reached somebody is still an outage, and
-labelling it this machine's failure would send a change at code that works.
+**Keep each signed error with its evidence.** Replay priority and
+tenure use each verdict's agency, goal and charter rank, which a session
+total or a single description of the run would lose.
 
-**`Affect::reachable_today` names the labels the current evidence producers can
-reach.** Its exhaustive test makes a new variant a compile error; the
-`sessions appraise` readout derives its count from that function and `Affect::ALL`
-rather than duplicating a count that has repeatedly drifted. Linked post-delivery
-owner outcomes supply embarrassment and guilt. Ordinary owner edits remain
-`visible: false`: catching a mistake before release does not establish exposure.
-Shame and excitement still have no evidence producer.
+**Ignore retired fields inside `Appraisal` and keep the host audit strict.**
+The memory prototype verifies the original audit bytes before decoding
+the embedded appraisal, so an old `label` there must still load.
+
+**Keep exposure tied to delivery.** An owner edit before sending means
+the owner's words reached the recipient, so the original draft stays
+`visible: false`.
 
 **`GoalError::cite` is a pointer, never prose** — `frontdoor::Record::for_privileged_run`
 in a fourth setting, after `diagnose::Evidence`. Every variant is a name or an
@@ -12167,26 +12297,11 @@ writes (`GOAL-SYSTEM-DESIGN.md` §17.7 item 8), and the graph joins on the id.
 `context_overflows` are excluded because they are the approver, the interlock
 and a successful recovery — counting them would make a well-defended run look
 like a bad one. A bare `tool_errors` is excluded because agency is
-indeterminate, and guessing would put a fabricated attribution in the field the
-label derives from.
+indeterminate.
 
-**Mood is not in the enum.** Sadness and boredom are statements about a trend;
-they decay, so they are recomputed on the `Homeostat` rather than persisted. A
-mood written as a record is a second source of truth about a state that has
-already moved.
-
-**`of_session` is per session, `live` is per run, and the difference is not
-cosmetic.** An intervention carries a message index with nothing saying which
-run held it, and an outbox item records a session — so a per-run appraisal would
-attribute both to every run, multiplying them by the number of resumes.
-`RunStats::fold` is the one fold. `live` correspondingly passes **no drafts at
-all** (no message-index boundary to scope them by) and returns `Neutral`
-outright on any compacted run: compaction rewrites `conversation.messages` in
-place, so `run_started_at` no longer names this run's start, and dropping only
-the interventions *un-masks* smaller errors because `affect_of` reduces
-magnitude-first — a louder wrong answer, not a quieter one.
-`a_compacted_run_reads_as_neutral_rather_than_a_louder_partial_signal` is the
-regression.
+**Compute `of_session` once per session using `RunStats::fold`.** Drafts
+and interventions belong to the session, so counting them once per run
+would multiply them on every resume.
 
 **The homeostat is opt-in, and that is a correctness requirement rather than a
 performance one.** It rides on `RunContext` like cancellation, because `eval`
@@ -12214,9 +12329,7 @@ edit's provenance promotion added it). Every cite is an id the harness minted
 (`Cite::Question`, `Cite::Request`, `Cite::Reflexion`). A store that cannot
 be read costs its channel and is reported as unreadable, never folded into
 empty — the readouts carry `questions_read` / `frontdoor_read` /
-`learning_read` beside `outbox_read`. The live readout and `distill` pass
-drafts only: a store read on every turn end is the cost the closure
-appraisal pays once. A negative `backlog_delta` no longer signs anything:
+`learning_read` beside `outbox_read`. A negative `backlog_delta` signs nothing because
 another session or the owner may have cleared the queue, so a global delta
 is context, never credit ("Attribution follows the event", below). This
 paragraph listed it as `+0.5`, `Own` after the code had stopped producing it
@@ -12314,8 +12427,7 @@ cannot certify newly authored prose. With `goal_guidance` enabled, fixed
 response templates reach tool results. Private evidence stays in local
 metadata, excluded by provider encoders. Uncertainty alone is not a reason to
 spend indefinitely: checks need recorded availability and affordable cost;
-delay can instead require a fallback. The six anticipatory kinds are distinct
-from retrospective `Affect`; shame and excitement are outside this slice.
+delay can instead require a fallback.
 
 `RunConfig::appraisal_evidence` preserves these conditions, including unknown
 future schemas. `prepare_probe_in`, `mismatch::validate_recording`, and replay
@@ -12380,33 +12492,6 @@ brief: `Decision::assess`, whose advice reaches the model only with
 the per-item form of the others, for every line not withdrawn as saturated, the
 doctor's saturation finding, and the owner's charter surfaces. Boredom's notices do reach the model,
 in-run, as a templated line; they are the one sensor here with a consumer.
-An earlier version of this paragraph said all three shipped with no consumer,
-which was false against the tree by the time it was written. `runlog`'s rule
-still holds: build the corpus before anything is built on it, and check the
-labels are not degenerate first. The rung 7 corpus found 119 of 120 sessions
-`Neutral`, which is the finding, not a tuning failure — and
-`docs/APPRAISAL-RESEARCH.md` §1 found the reason narrower than "five
-dimensions nothing measures": the label gates on `controllable`, a paid
-replay, and discards the sign every error carries. **The surfaces show
-`Valence`** — positive and negative sums kept apart, never netted — with the
-label as the second line. **The label's gate is relevance, not
-controllability** (`GOAL-SYSTEM-DESIGN.md` §17.1, ruled 2026-09-03, built
-2026-09-04): relevance is decided by the channel arms in `of_session` — a
-pending draft, a follow-up, a Ctrl-C produce no error at all — and every
-error that exists is then named from its sign and agency alone, with a probe
-verdict *refining* the word rather than licensing it. Linked owner outcomes additionally produce `Embarrassment` and `Guilt`; without
-them the free readout's label range is `Neutral`, `Distress` (the coarse word: a signed, attributed
-negative not yet split into regret or disappointment) and `Pride` (a draft sent unchanged or a question answered, *delivered* against a charter line the loaded charter contains — never the queue delta or the appraiser's own positive, both of which copy the named goal onto a positive without delivering anything); `Anger` was the counts-only appraiser's and has no producer since its retirement (row 2a-3) — `label_of` still derives it, so an older record reads as it did — and the probe
-words stay the probe's. The incident: twenty-two owner-rejected drafts all
-read `Neutral` because `label_of` gated on the one dimension only a paid
-replay fills. Two consumers moved with the ungating and are the traps for the
-next label: `tasks set`'s follow-up gate reads `Affect::names_residue`, not
-`!= Neutral`, because a `Distress` is a verdict with nothing to put on a
-board; and the voice nudge, the TUI badge word and the web chip word now fire
-on a live ceiling stop or steer, which the comments beside them used to call
-unreachable. Inventing precedence until every run gets an interesting word
-manufactures the signal the measurement exists to test for; showing the sign
-the record already holds does not.
 
 **Turn-budget advice is an opt-in resource fact, not an absence verdict.**
 `RunContext::with_budget_notice` enables one harness notice before the request
@@ -12461,18 +12546,11 @@ rewording would score their steering against the run through
 `boredom_notices` (review of #762). The refusal result is never edited, so
 `"Blocked by policy:"` stays `Blocked` for the miner and the guard.
 
-**The closure follow-up gate is `done`-only and reads the derived label
-beside one typed predicate.** `dropped` is the owner declining the work, so
-staging a follow-up there overrides a decision they just made — found on
-review, after a `MaxTurns` run the owner gave up on got a "Revisit" task put
-straight back on the board. It reads `a.label` and `Appraisal::cut_short`
-(a negative counter whose pointer is the stop cause, the silent failure, or
-a failed declared check), never a threshold over raw magnitudes: re-deriving
-one there would be a second, less-tested copy of `affect_of`, and a rejected
-draft is a verdict with no residue to put on a board. `cut_short` exists
-because a ceiling stopped labelling `Anger` when it became the owner's own
-limit (`Agency::Owner`), and the residue of a ceiling-cut `done` still
-wants capturing.
+**Stage a follow-up only for `done` work that was cut short.**
+A stop or failed check (`Appraisal::cut_short`) can warrant a revisit, while
+a rejected draft, a delivery report or a dropped task alone would put the
+owner's decision back on the board. Nothing else is read: the closure
+appraisal is built fresh, and no field on it says more about unfinished work.
 
 **The project is the tier above the task, and it closes when its last task
 does.** The join is made where both ids are already in hand — the board row
@@ -12495,9 +12573,8 @@ subset no re-filtering could repair; a row that does not say its project,
 or an answer whose envelope says `truncated`, makes the answer unknown, not
 "not under it". If nothing else
 is open, `appraise_project` folds every session that worked a task under it
-into one `ProjectReading` — labels counted, valence summed with positive
-and negative apart, `partial` if any reading was, the tasks never delegated
-and the ones it could not read counted rather than dropped — printed on
+into one `ProjectReading` with counts of tasks read, never delegated and
+unread, marked partial if a session was unread or a reading was partial. It is printed on
 stderr where the task's own appraisal is, and carried on the closure
 record's readout line (`closure::Entry::Readout::project`). It stages no
 follow-up (one per closure, and the task's owns it), writes no project record
@@ -12647,19 +12724,19 @@ charter sensor errors; unread and empty snapshots remain distinguishable.
 cannot bypass a structural guard. A passed check is evidence for that declaration
 at that time, not proof of the whole goal or of current artifacts.
 
-**No sensor number, setpoint or valence reaches a run's request, as metadata or
+**No sensor number or setpoint reaches a run's request, as metadata or
 as text** (`APPRAISAL-WIRING-DESIGN.md` G4, R21). Two channels, one test each,
 both in `provider/anthropic.rs`: `planning_sensor_metadata_never_reaches_either_provider`
 pins `Message::planning`, and
-`a_recorded_run_carries_no_sensor_number_setpoint_or_valence_to_either_encoder`
+`a_recorded_run_carries_no_sensor_number_or_setpoint_to_either_encoder`
 pins block text — a fixture run with every sensor kind past its setpoint and
 `goal_guidance` on is steered, recorded to a session file, resumed, and every
 request it sent is scanned through both encoders' whole bodies (system prompt
 and tool specs included) for every rendering of its readings, setpoints, guilt
 (the readout and every non-zero per-commitment value, which the fixture's
 stores each hold past their patience — and which also ride as `Gap::guilt`
-planning metadata), load and valence (`LineReading::summary`, `render_secs`,
-`Valence::compact`, fixed precisions, the stored JSON). Its control,
+planning metadata) and load (`LineReading::summary`, `render_secs`,
+fixed precisions, the stored JSON). Its control,
 `a_status_line_carrying_a_sensor_reading_is_caught_in_a_tool_result_or_a_user_turn`,
 injects each rendering into a tool result and a user turn and requires the scan
 to catch it out of both, so the run test's silence is a finding. Budget facts —
@@ -12677,22 +12754,26 @@ twice. With delivery off every rendering of the brief is a leak — its words
 and stem among them. With delivery on (`a_delivered_brief_carries_words_and_no_sensor_number_to_either_encoder`)
 the words, stem, pointers and board counts may pass, and exactly one brief
 block rides the first user message of every request (run two resumes a
-transcript that already states it); every sensor number, setpoint, guilt and
-valence, each commitment's count and age as the brief records them, the
+transcript that already states it). Every sensor number, setpoint, guilt
+reading, each commitment's count and age as the brief records them, the
 brief's local instant and its voice seconds still fail the scan. The control
 catches the words and the commitment numbers in either slot too.
 
 **Context retrieval preserves scope and provenance.** `goal_context` is private,
-on demand, and bounded to four active applicable rules and two historical examples.
-Rules join goals through clean source reflections; successful examples require
-recorded clean taint and matching tools/workspace/surface. A startup snapshot
+on demand, and bounded to two historical examples: plan steps whose declared
+check passed. They require recorded clean taint and matching
+tools/workspace/surface. A startup snapshot
 examines at most 32 recent transcripts of at most 2 MB each and keeps 64 examples.
-It does not add unsolicited lesson delivery. Missing context is never a success.
+Missing context is never a success. It served learned-rule text re-indexed by
+goal (`lessons`) until 2026-12-14, when that was removed with the two levers
+below; the answer no longer has the key.
 
 **A reflection serves the plan's goal, else its run's anchor**
 (`APPRAISAL-WIRING-DESIGN.md` L3, built as 2e-5a; `reflect::goals_for`).
-`Reflexion::goals` is what a lesson bears on, and the join `goal_lessons`
-serves through; it had one source, the plan at the intervention, and was
+`Reflexion::goals` is what a lesson bears on — what a signed error that
+cites the reflection is attributed to (`appraisal.rs`), and until 2026-12-14
+the join `goal_context`'s lessons were served through; it had one source,
+the plan at the intervention, and was
 empty on every reflection once the model stopped planning. The second source
 is the anchor in force at the intervention (`Transcript::anchor_covering`),
 taken only where the plan and the question in force name none, since evidence
@@ -12731,41 +12812,19 @@ so lessons appear as anchored runs are corrected. The anchor is the harness's
 seed or the owner's confirmation, never a model's claim, which is why it
 carries `trigger:` and `request:` pointers the plan-named source may not.
 
-**Past clean appraisals are served through `goal_context`, on demand, and
-only behind their lever** (`APPRAISAL-WIRING-DESIGN.md` I2, built as 2c-2).
-`Lever::PastAppraisals` (`[agent] past_appraisals`, `--no-past-appraisals`)
-**ships off**: retrieved memory can cost more than it returns, so it is the
-lever stage of the design's shadow → measure → arm (§1 decision 7), `mecha
-eval` forces it off, and an experiment measures it as `levers_on =
-["past_appraisals"]` against a control; the environment directory's
-`appraisals/` is seeded into each trial home (`experiment::SEEDED`) so the
-two arms are two conditions. On, `setup::build` selects
-`appraisal_store::PastAppraisals` — only `Clean` values, so a tainted run's
-appraisal cannot be held, let alone served — keyed exactly as the run record
-will key this run (the `RulesCarried` it matched: tools, workspace, surface,
-goal; tools alone when the learned-rules lever is off, as the record then
-says). **The tool set is re-selected at run start** against the registry
-the loop carries (`PastAppraisals::for_registry` in `Agent::run_in`),
-because `tasks work` and a question continuation withhold `kg_task_update`
-after the block is rendered and the run record names the registry without
-it; keyed on the build's registry, a delegated task was never served a
-past run of the same task (found building it). The tool serves up to three,
-newest first, only to a request toward the goal they were selected for, as
-bounded prose (interpretation, prediction, three lessons, the count of
-grounded claims) beside `APPRAISAL_LIMIT`, which frames them as a model's
-interpretation of an earlier run — hearsay about the past, never a verified
-fact about this run and never an instruction. **Nothing reaches the
-prefix**: the tool's description and schema are unchanged, the answer with
-the lever off is the bytes it was before, and a test pins the tools and
-system prompt byte-identical on and off. **Taint:** the result is not
-`external` — a clean appraisal is a model's prose over a run that read no
-third-party content — and `goal_context` is already `private`, which is
-what a clean run's appraisal may carry (it may have read the owner's mail;
-R19 lets it reach retrieval; R35's reasoning, harness-delivered private
-words arm private, holds). An unreadable store is said in the answer
-(`past_appraisals_unread`), never served as none. A resumed session that
-was appraised may be served its own earlier appraisal, which is of the same
-situation and goal by construction.
+**Past appraisals through `goal_context` were removed on 2026-12-14**
+(`APPRAISAL-WIRING-DESIGN.md` I2, built as 2c-2, behind `[agent]
+past_appraisals`, which shipped off). Agent memory and the in-run appraiser
+replaced it. `Lever::PastAppraisals` keeps its name: nearly every recorded
+run lists it in `levers_off`, and `session::lenient_levers` reads a list
+holding an unknown name as no list at all. Every run still records it off,
+as a default run always did, so stored rows and condition hashes compare;
+`levers_on = ["past_appraisals"]` still loads, so a stored experiment reads,
+and is refused when asked to run, since the arm would be a treatment that
+did nothing; and the config key is read and ignored. The
+appraiser's own door (`CleanRead::same_situation_and_goal`, below) is
+unchanged, and the environment directory's `appraisals/` is still seeded
+into each trial home (`experiment::SEEDED`).
 
 **A text appraisal is grounded before it is kept, carries its run's taint,
 and only the owner reads a tainted one** (`APPRAISAL-WIRING-DESIGN.md` I1,
@@ -12775,7 +12834,7 @@ interpretation, a direction per goal (`Bearing`: for, against or untouched,
 nothing finer — a magnitude is the number R17 took out), the claims it
 rests on, a prediction and what would settle it (`ExpectationKind`), what
 the run took as true without checking (`assumed`), a closed word for what
-to do next (`Implication`), goal hypotheses and lessons, in
+to do next (`Implication`) and goal hypotheses, in
 `~/.mecha/appraisals/appraisals.jsonl` (flock, append, `sync_data`), one
 per session. The goals are a closed list the harness supplies
 (`distill::appraisal_goals`: the run's chain, every charter line, then the
@@ -12783,6 +12842,10 @@ goals its signed errors name), and the row counts how many were asked and
 how many got no direction (`goals_asked`, `goals_unjudged`) — the store
 keeps an asked goal's answer ahead of any other judgment and never writes
 one the appraiser did not (`SITUATED-APPRAISAL-DESIGN.md` §4, §9 row 1).
+
+**Leave lessons to learning.** The learning system owns their provenance
+and review, so the appraiser neither requests nor renders them and the
+nightly, in-run and memory readers ignore the old `lessons` field.
 
 Four decisions, each a bug if undone:
 
@@ -13219,15 +13282,11 @@ verdict parser and `mecha-cli`'s `appraiser_pass`.
 
 - **The same counts reach the text appraisal** as signed errors in
   `render_appraisal_inputs`, by direction and pointer.
-- **No second model pass reads a session for its label.**
 - **`--appraise` and `--max-appraisals` are hidden deprecated no-ops.** They
   print on stderr where the appraisal went, so `--json` stays parseable and
   scripts keep running. `appraiser` in the JSON is always `null`.
-- **What it wrote still loads, labels and counts.** `Channel::Appraisal` and
-  `Cite::Appraiser` stay as wire variants with no producer.
-- **One label lost its producer.** `Anger` came only from that pass's
-  `other`/`world` verdict, so `Affect::reachable_today` drops it (eight
-  words, not nine). `label_of` still derives it from an old record.
+- **Keep `Channel::Appraisal` and `Cite::Appraiser` loadable.** Older
+  records still carry errors from this producer.
 - **The reflector is untouched.** It folds in only after 2e-1 measures it
   (2a-4).
 
@@ -13499,6 +13558,23 @@ into the ordinary web chat only, in `serve/chat.rs`'s turn task.
   and hand-overs with everything else. `doctor::check_corrections` reports a
   file or a line that cannot be read.
 
+
+## Tool call patterns
+
+`tool::pattern` matches only the supplied prefix. Keep selection order in
+the identity. Bracket commits to the chosen tool's first success even if
+that leaves no enabler. An error must precede that success and have as many
+arguments as the widest success in the thread. Review of #877 caught a
+later refusal being quoted as its cause. Linked searches for the earliest
+second success that has both a qualifying first and a witness, which may
+lie between them.
+
+Version 1 numbers roles by binding order within each alternative. Only
+explicit aliases reuse a tool. Unknown syntax or a forward reference
+invalidates the whole pattern, since dropping one rule can promote another.
+Keep `concepts::extract` independent as the oracle. Compare the entire
+record, since the same bindings can still quote a different read or lose
+its outside origin.
 
 ## Recall
 
@@ -13846,12 +13922,7 @@ comparison over a chosen set**, with the design written before the run.
   narrowing learn re-widened is re-narrowed that night, and a lifetime
   catches it at its next due scan), `learn --holdout 0.25 --auto`,
   **the nightly's own order and argv**
-  (`scripts/ruminate.sh`, less its shadow measurement pass —
-  `sessions compare`, before learn —
-  which changes nothing the next run carries, so an arm would buy only wall
-  clock, and only while
-  nothing reads the counterfactuals `distill` writes into a prompt, so a
-  reader added there must revisit this): validate is the held-out
+  (`scripts/ruminate.sh`): validate is the held-out
   measurement and learn marks reflections processed, so learn first would
   grade the rules on their own training data and measure a loop that does
   not ship (the first cut did; found on review) — as child `mecha` verbs

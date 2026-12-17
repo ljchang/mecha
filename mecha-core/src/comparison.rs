@@ -11,12 +11,12 @@
 //!
 //! **Built for K arms, not two.** Today's comparisons have two arms each (the
 //! recording against its unsteered replay; rules-free against the rules;
-//! current rules against a candidate), and phases 2, 3 and 5 add point-wise,
-//! in-run and mid-run comparisons with more. So an arm is a role, the policy
-//! it carried and its own outcome under the deciding validator, and the
-//! comparison's [`Verdict`] is **derived** from the arms by one function
-//! ([`Verdict::of`]) — never authored by a caller, so a stored verdict cannot
-//! disagree with the arms beside it.
+//! current rules against a candidate). Point-wise rows, with more arms, are
+//! history: the pass that wrote them ran until 2026-12-14, and its rows still
+//! load. So an arm is a role, the policy it carried and its own outcome under
+//! the deciding validator, and the comparison's [`Verdict`] is **derived**
+//! from the arms by one function ([`Verdict::of`]) — never authored by a
+//! caller, so a stored verdict cannot disagree with the arms beside it.
 //!
 //! **Closed sets only.** Situation keys are registry names and matched keys
 //! ([`Situation`]); the goal is its kind word ([`GoalKind`]), not its id; the
@@ -61,7 +61,9 @@ pub enum Kind {
     /// The `mecha learn --propose/--auto` gate: does a candidate rule set do
     /// better than the deployed one?
     Gate,
-    /// `mecha sessions compare` (row 2d-1, O1): K policies driven a short
+    /// `mecha sessions compare` (row 2d-1, O1), removed on 2026-12-14: no
+    /// pass writes these kinds since, and the variants stay so old rows
+    /// load. K policies driven a short
     /// horizon from an informative decision point of a recorded session,
     /// graded by the owner's recorded verdict (a repeat's, by the
     /// recording's own results). One kind per point kind, so
@@ -78,7 +80,7 @@ pub enum Kind {
     /// A failed call the run repeated unchanged after reading it — the one
     /// point kind with no owner's act behind it (`HARNESS-EVOLUTION-DESIGN.md`
     /// P8): the recording already says what the call returns. An older build
-    /// reads it as `Unknown`.
+    /// reads it as `Unknown`. No pass writes it since 2026-12-14.
     PointRepeat,
     /// Row 2e-1, R25: at an intervention the reflector reflected on, the
     /// recorded prompt with no rules against the same with the reflector's
@@ -116,21 +118,25 @@ pub enum Validator {
     /// `counterfactual::draft_verdict` on a draft the owner rewrote and
     /// sent: an arm passes by drafting the released text and fails by
     /// drafting the text the owner rewrote, both in `draft_form`; anything
-    /// else is a draft the owner never judged (row 2d-1).
+    /// else is a draft the owner never judged (row 2d-1). Only the
+    /// point-wise pass posed it, so no pass writes it since 2026-12-14.
     ReleasedDraft,
     /// The same validator on a draft the owner rejected: an arm fails by
     /// drafting the rejected text and passes by ending without drafting.
+    /// No pass writes it since 2026-12-14.
     RejectedDraft,
     /// `counterfactual::repeat_verdict`: an arm fails by making, in the turn
     /// it regenerates, a call the recording shows failing with the same
     /// error, and passes otherwise. Structural, and nobody's verdict: the
-    /// recording is the evidence.
+    /// recording is the evidence. No pass writes it since 2026-12-14.
     StructuralRepeat,
     /// No structural validator can pose this point's question — a surprise
     /// with no owner act behind it, or a check that is the agent's own or
     /// cannot be re-run on a branch that executes nothing. **The arms are
     /// not driven and none is recorded**, so the verdict derives
     /// `Inconclusive`: stored so the point is counted, never judged (R27).
+    /// Only the point-wise pass stored one, so no pass writes it since
+    /// 2026-12-14.
     Unposed,
     #[default]
     #[serde(other)]
@@ -646,14 +652,13 @@ pub struct Summary {
     /// The points no structural validator could pose
     /// ([`Validator::Unposed`]), store-wide, and **no model's**: the arms
     /// are not driven, so the point is a fact about the store, not about any
-    /// model — this build stores it with an empty model, once whatever model
-    /// is resident (`pointwise::already_compared` keys it on the empty
-    /// model). Counted apart from `records` and `inconclusive`, never in
-    /// them: it could never move a decided rate, and counting it into one
-    /// model's counts would charge that model with points it never saw.
-    /// Kept visible because "driven and undecided" and "never askable" call
-    /// for opposite fixes — a better arm, or a validator that does not exist
-    /// yet.
+    /// model — the point-wise pass (removed on 2026-12-14) stored it with
+    /// an empty model, once whatever model was resident. Counted apart from
+    /// `records` and `inconclusive`, never in them: it could never move a
+    /// decided rate, and counting it into one model's counts would charge
+    /// that model with points it never saw. Kept visible because "driven
+    /// and undecided" and "never askable" call for opposite fixes — a better
+    /// arm, or a validator that does not exist yet.
     pub unposed: usize,
     /// Comparisons under [`Summary::model`]; every count below is of these.
     pub records: usize,
@@ -735,6 +740,40 @@ impl Summary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The spellings no pass writes any more are still on disk, and `Kind`,
+    /// `Validator` and `Role` fall back to `Unknown` on a name they do not
+    /// have. So dropping one of these variants would neither fail to
+    /// compile nor fail to parse: its rows would move to the unknown bucket
+    /// and the readout would report a different store. Each retired
+    /// spelling is pinned to its variant here, and written back the same.
+    #[test]
+    fn a_retired_spelling_still_reads_as_its_own_variant() {
+        fn pin<T>(spelling: &str, want: T)
+        where
+            T: serde::de::DeserializeOwned + Serialize + PartialEq + std::fmt::Debug,
+        {
+            let wire = format!("\"{spelling}\"");
+            let read: T = serde_json::from_str(&wire).unwrap();
+            assert_eq!(read, want, "{spelling}");
+            assert_eq!(serde_json::to_string(&read).unwrap(), wire);
+        }
+        pin("point-steer", Kind::PointSteer);
+        pin("point-denial", Kind::PointDenial);
+        pin("point-check", Kind::PointCheck);
+        pin("point-edited-draft", Kind::PointEditedDraft);
+        pin("point-rejected-draft", Kind::PointRejectedDraft);
+        pin("point-surprise", Kind::PointSurprise);
+        pin("point-repeat", Kind::PointRepeat);
+        pin("lesson-source", Kind::LessonSource);
+        pin("released-draft", Validator::ReleasedDraft);
+        pin("rejected-draft", Validator::RejectedDraft);
+        pin("structural-repeat", Validator::StructuralRepeat);
+        pin("unposed", Validator::Unposed);
+        pin("candidate", Role::Candidate);
+        pin("reflector-lesson", Role::ReflectorLesson);
+        pin("appraisal-lesson", Role::AppraisalLesson);
+    }
 
     /// The override isolates the store; unset or empty, it is the home's.
     #[test]

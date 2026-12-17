@@ -1367,7 +1367,7 @@ mod tests {
 
     /// A store with one persona, `mara`, `[life] world` as given and
     /// `routine` hers.
-    fn store(routine: Option<&str>, world: bool) -> std::path::PathBuf {
+    fn store(routine: Option<&str>, world: bool) -> crate::testdir::TestDir {
         use crate::persona::tests_support::*;
         let dir = scratch();
         crate::persona::create(&dir, &no_lib(), new("mara")).unwrap();

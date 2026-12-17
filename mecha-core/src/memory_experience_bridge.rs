@@ -395,6 +395,7 @@ fn events_mode(
             | Record::Extend { .. }
             | Record::LateResult { .. }
             | Record::LateFailure { .. } => anyhow::bail!("capture refused"),
+            Record::Call { .. } => {}
             Record::Outcome(_) => completed = true,
             Record::Taint(recorded) => {
                 recorded_untrusted = Some(recorded_untrusted.unwrap_or(false) | recorded.untrusted);

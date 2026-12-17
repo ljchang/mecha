@@ -180,6 +180,8 @@ mail_triage.rs the front door's shape one directory over: a typed verdict per
 mail_write.rs a new email from the owner's instruction: a quarantined pass into the
              compose form; it stages nothing
 tool/        Tool trait, Registry, Approver, builtin.rs
+tool/pattern.rs bounded arrangements of finished calls, their canonical bytes and
+             bindings, checked against tool::concepts and unused by runs
 tool/code.rs `code`: a model's program over read-only tool results, as text it may print and
              typed local passes; built last, its reach the run's registry ∩ read effects
 interpreter/ the monty worker a program runs in: a process per program under bwrap or
@@ -215,9 +217,7 @@ boredom.rs   an approach that has stopped teaching the run anything, named
 attempts.rs  what the assistant tried in real use and what the owner made of
              it: a verdict read off their own acts, joined by id, and named
              when a later run retraces it — clean words and tool names only
-appraisal.rs how a run went against what it was for: a signed error per
-             channel, a valence summed from them, and a label derived from
-             them and never self-reported by a model
+appraisal.rs signed goal errors with evidence pointers, agency and provenance
 appraisal_run.rs the appraiser a run's starter may give it: told each decision
              point, never waited on; a quarantined pass, the live taint, its own ledger
 expectation.rs an in-run appraisal's expectation against what the run received
@@ -255,6 +255,10 @@ learning.rs  the reflection/rule store behind reflect, learn, validate
 situation.rs where a record was made, from closed sets only: a reflection's
              situation, a rule's scope, and the run a scope is matched against
 counterfactual.rs  did the rules change the answer at the recorded moment?
+conclusion.rs how an unattended run ended, as the owner needs to know it: closed words
+             derived from the record, never stored and never a model's report
+notification.rs what the owner should hear about without looking: records any surface
+             may read, harness words only, appended by whatever ends a run
 distill.rs   session → episode, staged to the knowledge graph over MCP
 gossip.rs    two readers over independent *sources*, asking each other questions:
              the contradiction a template and two filtered retrievals cannot find
@@ -283,6 +287,9 @@ replay_run.rs  the driver behind that, shared with the validation probes
 work.rs      ~/.mecha/work/<producer>/ — a run's workspace, and its retention
 workspace_files.rs descriptor-relative upload and download I/O in a session jail
 batch.rs     bounded-concurrency fan-out over many prompts
+browser/     Chrome in a jail with no network, driven over a pipe, a page read as quoted
+             text with references, its one way out a proxy that vets every connection;
+             `tool/browse.rs` is `browse`, a fresh driver run per call
 eval.rs      case types, graders, the LLM judge
 experiment.rs a designed comparison over a chosen set of runs: the manifest
              written before the run, one trial per arm × task × seed, an
@@ -563,7 +570,7 @@ the model server, the security model), the full text with its measurements is
 there: interruption and steering · provider notes · the local model server ·
 the chat model catalog · images ·
 the security model in full · the vault · code mode's interpreter · the front door ·
-web search · mecha-mail ·
+web search · the browser · mecha-mail ·
 documents · the task board · the unified queue (`/queues`) · skills ·
 mecha-slack · the remote control · hooks · the outbox · the work directory ·
 triggers · the HUD · system state · the run-quality corpus (the gate, diagnosis) ·
@@ -600,14 +607,12 @@ trip over from *outside* the subsystem:
 - **Compaction**: the cut must land on an assistant message (an orphaned
   `tool_result` is a 400), taint and carried tool state survive it, and the
   session file records a `rewrite` when history is edited.
-- **The goal system**: the charter's rule is about the **author, not the verb**
-  — the owner edits it from anywhere (`mecha charter edit`, `/charter`, the web
-  settings page), no model ever authors a line, and there is no tool and no
-  configurable path; `Affect` is a pure function of the record with no way to
-  report one, and the surfaces show `Valence` (signed sums, positive and
-  negative kept apart) with the label beside it; the homeostat and
-  `anticipated_guilt` are sensors whose only reader is the diagnostician's
-  brief (`diagnose::Evidence`), and nothing narrows a run on either yet.
+- **The goal system** keeps each signed error with its evidence. Replay
+  priority and tenure need each verdict's agency and the rank of the charter
+  line it serves. Only the owner authors the charter, through `mecha charter
+  edit`, `/charter` or web settings. No tool can write it or configure its
+  path. The homeostat and `anticipated_guilt` inform the diagnostician's
+  brief (`diagnose::Evidence`). Neither narrows a run.
 
 ## Testing without credentials
 

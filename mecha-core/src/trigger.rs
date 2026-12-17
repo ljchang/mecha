@@ -53,6 +53,7 @@ use std::path::{Path, PathBuf};
 use crate::agent::Taint;
 use crate::config::PermissionMode;
 use crate::cron::Schedule;
+use crate::followup::Acceptance;
 
 /// How long after a missed slot it is still worth running.
 ///
@@ -302,8 +303,12 @@ pub struct Trigger {
     /// Who accepted that proposal: the owner's own hand, or the standing
     /// auto rule of the chat that proposed it. A wire enum; a word this
     /// build cannot name loads as `unknown`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub accepted_by: Option<crate::followup::Acceptance>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_acceptance"
+    )]
+    pub accepted_by: Option<Acceptance>,
     /// What the conversation that proposed this job had read when it wrote
     /// the prompt, kept only where nobody read the prompt before it became a
     /// job: a proposal that had read outside content, accepted by a chat's
@@ -378,6 +383,17 @@ pub fn render_last_answer(said_at: DateTime<Utc>, tz: Tz, untrusted: bool, answe
     )
 }
 
+/// Only a string can attest to the owner's acceptance. A different shape
+/// costs this run its browser, without making the entire schedule unreadable.
+fn de_acceptance<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Acceptance>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(Some(if value.is_string() {
+        Acceptance::deserialize(value).map_err(serde::de::Error::custom)?
+    } else {
+        Acceptance::Unknown
+    }))
+}
+
 /// A trigger's `serves`, read **strictly**: the file is owner-written, so a
 /// typo is refused where the owner will see it (`mecha trigger list`), not
 /// dropped the way a record written by a newer binary is. Only a charter line
@@ -440,6 +456,27 @@ impl Trigger {
             proposal: None,
             accepted_by: None,
             prompt_taint: None,
+        }
+    }
+
+    /// An empty allowlist includes every tool, including a newly enabled browser.
+    fn includes_browse(&self) -> bool {
+        self.tools.is_empty() || self.tools.iter().any(|name| name == "browse")
+    }
+
+    /// Decide before building the registry, even on the first fire. Auto
+    /// acceptance can leave no prompt taint at all (BROWSER-DESIGN §8).
+    pub fn browse_refusal(&self) -> Option<&'static str> {
+        if self.carry_last_answer {
+            return Some("this schedule carries its last answer (`carry_last_answer`)");
+        }
+        match self.accepted_by {
+            Some(Acceptance::Owner) => None,
+            None if self.proposal.is_none() => None,
+            Some(Acceptance::Auto) => Some("the proposed job was accepted automatically"),
+            Some(Acceptance::Unknown) | None => {
+                Some("the proposed job has no recognised owner acceptance")
+            }
         }
     }
 
@@ -686,6 +723,13 @@ pub struct RunRecord {
     pub tool_calls: u32,
     #[serde(default)]
     pub tool_errors: u32,
+    /// Calls a policy, a hook or an approver refused. Kept apart from
+    /// `tool_errors` on that field's own rule, and `Option` because a row
+    /// from before the count was kept knows nothing: read as zero, it would
+    /// say a run was refused nothing, and [`crate::conclusion`] asks
+    /// whether a run was refused *everything*.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_denied: Option<u32>,
     /// The run decided it was done with its last call failed. See
     /// [`crate::agent::RunOutcome::ended_on_failed_call`] — worth recording
     /// here above all, because nobody is reading the answer that reported
@@ -747,6 +791,7 @@ impl RunRecord {
             staged: 0,
             tool_calls: 0,
             tool_errors: 0,
+            tool_denied: None,
             ended_on_failed_call: false,
             taint: Taint::default(),
             stop_cause: None,
@@ -1097,8 +1142,16 @@ impl TriggerStore {
         self.path_of(name).exists()
     }
 
-    pub fn save(&self, trigger: &Trigger) -> Result<()> {
+    /// Check reach only on write. A file saved before the feature came on
+    /// must still load and run with `browse` withheld.
+    pub fn save(&self, trigger: &Trigger, browser_on: bool) -> Result<()> {
         trigger.validate()?;
+        anyhow::ensure!(
+            !(browser_on && trigger.carry_last_answer && trigger.includes_browse()),
+            "trigger `{}` cannot carry its last answer and use the browser. \
+             Set a nonempty `tools` list without `browse`, or turn off `carry_last_answer`.",
+            trigger.name
+        );
         self.check_serves(trigger)?;
         let path = self.path_of(&trigger.name);
         let tmp = path.with_extension("toml.tmp");
@@ -1573,6 +1626,56 @@ mod tests {
         assert!(r.carried_from.is_none() && r.carry_error.is_none());
     }
 
+    #[test]
+    fn a_carrying_schedule_must_exclude_browse_on_create_and_edit() {
+        let dir = crate::testdir::TestDir::new("trigger-browse");
+        let store = TriggerStore::open(dir.join("triggers")).unwrap();
+        let mut t = daily_7am("morning");
+        t.carry_last_answer = true;
+        for tools in [vec![], vec!["fs_read".into(), "browse".into()]] {
+            t.tools = tools;
+            let why = store.save(&t, true).unwrap_err().to_string();
+            assert!(
+                why.contains("without `browse`") && why.contains("carry_last_answer"),
+                "{why}"
+            );
+            assert!(!store.exists(&t.name));
+
+            t.carry_last_answer = false;
+            store.save(&t, true).unwrap();
+            t.carry_last_answer = true;
+            assert!(store.save(&t, true).is_err());
+            assert!(!store.get(&t.name).unwrap().carry_last_answer);
+
+            store.save(&t, false).unwrap();
+            let old = store.get(&t.name).unwrap();
+            assert!(old.browse_refusal().is_some());
+            store.remove(&t.name).unwrap();
+        }
+        t.tools = vec!["fs_read".into()];
+        store.save(&t, true).unwrap();
+    }
+
+    #[test]
+    fn a_proposal_with_missing_or_unreadable_acceptance_runs_without_browse() {
+        let mut t = daily_7am("morning");
+        t.proposal = Some("proposal-1".into());
+        let text = toml::to_string(&t).unwrap();
+        for field in [
+            "",
+            r#"accepted_by = "later""#,
+            "accepted_by = 42",
+            "accepted_by = { owner = {} }",
+        ] {
+            let loaded: Trigger = toml::from_str(&format!("{field}\n{text}")).unwrap();
+            assert_eq!(
+                loaded.accepted_by,
+                (!field.is_empty()).then_some(Acceptance::Unknown)
+            );
+            assert!(loaded.browse_refusal().is_some(), "{field}");
+        }
+    }
+
     /// Where a job came from is written only on a job a conversation
     /// proposed, so the owner's own files are byte-for-byte what they were;
     /// and who accepted it is a wire enum, so a word from a newer build
@@ -1690,11 +1793,11 @@ mod tests {
         let root = scratch("tally");
         let store = TriggerStore::open(&root).unwrap();
         store
-            .save(&hourly("queue", "2031-04-17T06:30:00Z"))
+            .save(&hourly("queue", "2031-04-17T06:30:00Z"), false)
             .unwrap();
         let mut off = hourly("paused", "2031-04-17T06:30:00Z");
         off.enabled = false;
-        store.save(&off).unwrap();
+        store.save(&off, false).unwrap();
         for r in [
             // Outside the window: not counted.
             row("queue", None, "2031-04-15T09:00:00Z", RunStatus::Error),
@@ -1790,7 +1893,7 @@ mod tests {
         let store = TriggerStore::open(&root).unwrap();
         let mut t = Trigger::new("brief", "0 9 * * *".parse().unwrap(), "brief me");
         t.created_at = Some(utc("2031-04-16T14:00:00Z"));
-        store.save(&t).unwrap();
+        store.save(&t, false).unwrap();
         store
             .append_run(&row(
                 "brief",
@@ -1817,7 +1920,7 @@ mod tests {
         let root = scratch("tally-edited");
         let store = TriggerStore::open(&root).unwrap();
         store
-            .save(&hourly("queue", "2031-04-16T00:00:00Z"))
+            .save(&hourly("queue", "2031-04-16T00:00:00Z"), false)
             .unwrap();
         let edited: std::time::SystemTime = utc("2031-04-17T10:30:00Z").into();
         std::fs::File::options()
@@ -1853,10 +1956,10 @@ mod tests {
         use crate::situation::TriggerState;
         let root = scratch("state-at");
         let store = TriggerStore::open(&root).unwrap();
-        store.save(&daily_7am("morning")).unwrap();
+        store.save(&daily_7am("morning"), false).unwrap();
         let mut evening = daily_7am("evening");
         evening.enabled = false;
-        store.save(&evening).unwrap();
+        store.save(&evening, false).unwrap();
         std::fs::write(root.join("broken.toml"), "schedule = [").unwrap();
         assert_eq!(
             TriggerStore::state_at(&root, "morning"),
@@ -1893,7 +1996,7 @@ mod tests {
         t.description = Some("inbox and calendar".into());
         t.max_turns = Some(20);
         t.catch_up = CatchUp::Within(chrono::Duration::hours(2));
-        store.save(&t).unwrap();
+        store.save(&t, false).unwrap();
 
         let loaded = store.get("morning-briefing").unwrap();
         assert_eq!(loaded.name, "morning-briefing");
@@ -1914,7 +2017,7 @@ mod tests {
     fn one_broken_trigger_does_not_hide_the_others() {
         let root = scratch("broken");
         let store = TriggerStore::open(&root).unwrap();
-        store.save(&daily_7am("good")).unwrap();
+        store.save(&daily_7am("good"), false).unwrap();
         std::fs::write(
             store.path_of("bad"),
             "schedule = \"nonsense\"\nprompt = \"x\"\n",
@@ -2009,7 +2112,7 @@ mod tests {
         let root = scratch("manual");
         let store = TriggerStore::open(&root).unwrap();
         let t = daily_7am("briefing");
-        store.save(&t).unwrap();
+        store.save(&t, false).unwrap();
 
         let mut manual = RunRecord::started("briefing", None, true);
         manual.status = RunStatus::Ok;
@@ -2039,7 +2142,7 @@ mod tests {
         let store = TriggerStore::open(&root).unwrap();
         let mut t = daily_7am("briefing");
         t.catch_up = CatchUp::Never;
-        store.save(&t).unwrap();
+        store.save(&t, false).unwrap();
 
         let now = utc("2026-08-05T23:30:00Z");
         let Due::Stale { slot, .. } = t.due(None, now, None) else {
@@ -2233,12 +2336,12 @@ mod tests {
 
         let mut t = daily_7am("briefing");
         t.serves = Some(crate::goal::GoalRef::Charter("typo".into()));
-        let err = store.save(&t).unwrap_err().to_string();
+        let err = store.save(&t, false).unwrap_err().to_string();
         assert!(err.contains("not a line of your charter"), "{err}");
         assert!(!store.exists("briefing"), "nothing was written");
 
         t.serves = Some(crate::goal::GoalRef::Charter("protect-my-attention".into()));
-        store.save(&t).unwrap();
+        store.save(&t, false).unwrap();
         assert!(store.exists("briefing"));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2262,8 +2365,8 @@ mod tests {
             .with_charter(&charter_path);
         let mut linked = daily_7am("briefing");
         linked.serves = Some(crate::goal::GoalRef::Charter("protect-my-attention".into()));
-        store.save(&linked).unwrap();
-        store.save(&daily_7am("plain")).unwrap();
+        store.save(&linked, false).unwrap();
+        store.save(&daily_7am("plain"), false).unwrap();
 
         let kept = crate::charter::Charter::parse(
             "[[line]]\nid = \"protect-my-attention\"\ntext = \"Reworded.\"\n",
@@ -2332,15 +2435,18 @@ mod tests {
 
         let mut t = daily_7am("briefing");
         t.timezone = Some("Mars/Olympus".into());
-        assert!(store.save(&t).is_err(), "an unknown zone is caught on save");
+        assert!(
+            store.save(&t, false).is_err(),
+            "an unknown zone is caught on save"
+        );
 
         let mut t = daily_7am("briefing");
         t.timeout = Some("soon".into());
-        assert!(store.save(&t).is_err());
+        assert!(store.save(&t, false).is_err());
 
         let mut t = daily_7am("briefing");
         t.prompt = "   ".into();
-        assert!(store.save(&t).is_err());
+        assert!(store.save(&t, false).is_err());
 
         let _ = std::fs::remove_dir_all(&root);
     }

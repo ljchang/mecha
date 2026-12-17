@@ -38,9 +38,6 @@ if [ "$1" = config ] && [ "$2" = show ]; then
     [ -n "$STUB_WARN" ] && echo "WARN mecha: a warning beside a good config" >&2
     cat "{root}/config.toml"
 fi
-if [ "$1" = sessions ] && [ "$2" = compare ] && [ -n "$STUB_HANG_COMPARE" ]; then
-    sleep 30
-fi
 exit 0
 """
 
@@ -139,11 +136,6 @@ class Scripts(unittest.TestCase):
     def test_ruminate_follows_unless_pinned(self):
         self.assert_follows(
             self.run_script("ruminate.sh"),
-            # `sessions compare` sits between validate and learn (its Rules arm
-            # measures yesterday's rules); it follows like every other stage
-            # (#333 on top of #346 —
-            # found when #333's lines still named the removed $PROVIDER, which
-            # `set -u` turned into the whole night stopping at compare).
             [
                 ["reflect"],
                 ["distill"],
@@ -155,17 +147,11 @@ class Scripts(unittest.TestCase):
                 # The brake right after validate, ahead of every paid pass
                 # (owner, 2026-09-27).
                 ["rules"],
-                ["sessions", "compare"],
                 ["learn"],
                 # ...and again after learn, which can re-widen a narrowing.
                 ["rules"],
             ],
         )
-        # The compare pass reads a bounded window (owner, 2026-09-27).
-        compare = [c for c in self.run_script("ruminate.sh") if c[:2] == ["sessions", "compare"]]
-        self.assertEqual(len(compare), 1, compare)
-        self.assertIn("--days", compare[0])
-        self.assertEqual(compare[0][compare[0].index("--days") + 1], "30", compare[0])
         calls = self.run_script("ruminate.sh", MECHA_RUMINATE_PROVIDER="x", MECHA_RUMINATE_JUDGE="j")
         # `rules propose-retirements` too: it counts only the rows of the
         # model validate measured on, so it must resolve the same one.
@@ -173,7 +159,7 @@ class Scripts(unittest.TestCase):
             calls,
             "-p",
             "x",
-            ["reflect", "distill", "persona", "validate", "compare", "learn", "propose-retirements"],
+            ["reflect", "distill", "persona", "validate", "learn", "propose-retirements"],
         )
         self.assert_pinned(calls, "--judge-provider", "j", ["validate"])
         # A pinned night with the judge unset judges on the pinned model, not
@@ -187,7 +173,7 @@ class Scripts(unittest.TestCase):
             calls,
             "-p",
             "local",
-            ["reflect", "distill", "persona", "validate", "compare", "learn", "propose-retirements"],
+            ["reflect", "distill", "persona", "validate", "learn", "propose-retirements"],
         )
         self.assert_pinned(calls, "--judge-provider", "local", ["validate"])
         # An unreadable config is not a router, nor is a flag mecha ignores.
@@ -208,23 +194,6 @@ class Scripts(unittest.TestCase):
         self.assertNotIn("pin.sh:", self.stderr)
         calls = self.run_script("ruminate.sh", config=OFF_BOX)
         self.assert_pinned(calls, "-p", "local", ["reflect", "learn"])
-
-    def test_a_hung_compare_is_cut_at_its_cap_and_the_night_goes_on(self):
-        # The clock half of the compare bound (review of #355): the stub's
-        # compare hangs for 30 s, the cap is 1 s, and every stage after it
-        # still runs — promptly. On a line with no `timeout` the night waits
-        # the full 30 s.
-        import time
-
-        start = time.monotonic()
-        calls = self.run_script("ruminate.sh", STUB_HANG_COMPARE="1", MECHA_COMPARE_TIMEOUT="1s")
-        elapsed = time.monotonic() - start
-        self.assertLess(elapsed, 15, f"the night waited {elapsed:.0f}s on a hung compare")
-        after = calls[[c[:2] for c in calls].index(["sessions", "compare"]) + 1 :]
-        self.assertEqual(
-            [c[:1] for c in after],
-            [["learn"], ["rules"]],
-        )
 
     def test_a_missing_pin_rule_stops_every_script(self):
         # Without pin.sh, PIN would be unset and every stage would run on the

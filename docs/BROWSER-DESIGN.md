@@ -1,9 +1,17 @@
 # General browsing — design
 
 **2026-12-14.** What is being designed: a model in mecha drives a web
-browser, on any site, signed out or signed in as the owner. Nothing here
-is built. The owner ruled on every decision the day it was written
-(§0); §10 is the order.
+browser, on any site, signed out or signed in as the owner. The owner
+ruled on every decision the day it was written (§0); §10 is the order.
+**Built so far (2026-12-16)** — Step 1 has the vetting proxy, Chrome in
+its jail, page readings, the `browser` and `browse` tools, registration and
+the task-set gate (`mecha-core/src/browser/`, `tool/browse.rs`,
+`tool/browse_gate.rs`). The schedule checks in §8 item 2 and the reserved
+driver names in §8.1 are in place. Loop tests cover the first call from
+a private conversation and from an already armed one separately.
+`[features] browser` remains off by default.
+**Not built** — the `download` action, whose cap check in §10 is held
+with it and measured before the action ships, and steps 2 onward.
 
 The owner's words (2026-12-14): "I want to allow general browsing I think.
 It will make the system more flexible and resilient to different ways to
@@ -84,9 +92,9 @@ share no profile, no cookie and no process.
 | | The open browser | A site session |
 |---|---|---|
 | Signed in | Never | To one site the owner enrolled |
-| May reach | Any public address | That site's listed hosts, nothing else |
+| May reach | Any public address the owner's `[security]` domain lists admit | That site's listed hosts, nothing else |
 | Profile | New per run, deleted at its end | One per site, kept |
-| Runs in | mecha, under the run's sandbox | The vault's service (`VAULT-DESIGN.md` §4) |
+| Runs in | mecha, in the browser tool's own `bwrap` jail, which does not depend on `[sandbox]` | The vault's service (`VAULT-DESIGN.md` §4) |
 | Reads (`GET`) | Free | Free, to the listed hosts |
 | Writes | Free: there is no account to act on | Held for the owner (§6) |
 | Legs it brings | Untrusted, `Chosen` | Untrusted, private, and a way out bounded to the site |
@@ -126,6 +134,10 @@ refuses the call; it never falls through to a browser outside it.** With
 the feature on, a machine that cannot build the jail (no `bwrap`, user
 namespaces off) refuses the start, as a sandbox that does not work does
 (`Sandbox::preflight`), and a jail that fails later refuses that call.
+A WebRTC data channel is answered the same way. No test opens one: the
+flags that turn its direct routes off are asserted in the argument list,
+and what keeps it in is the jail, which has no network for a datagram to
+leave by and is measured by `a_jailed_browser_cannot_reach_this_machine`.
 
 **The browser tool is `Chosen` whatever its jail.** `shell` narrows its
 class to `None` when its sandbox has no network
@@ -241,7 +253,8 @@ is today.
   those. The guard is the rule above: no model is handed the document.
 - **A code from a stored seed** is filled the same way (V6).
 - **An emailed link or code needs more than a site's hosts.** Rung 3 of
-  `VAULT-DESIGN.md` §6 has seven bounds and four are read off a recipe:
+  `VAULT-DESIGN.md` §6 has seven bounds, and two of them read four values
+  off a recipe:
   the sender the message must come from, the host and the path a link
   must have, and the pattern a code must match. A site enrolled here has
   no recipe. So enrolment may state those four, as part of what the
@@ -294,8 +307,8 @@ live view (§7).
 
 This is the owner's "help with debugging", and it is where this meets
 `AUTOPILOT-DESIGN.md`, the design for the page that shows unattended
-runs. It is not on main yet; it arrives with #1079, the run conclusion
-change.
+runs. Its first step, the run conclusion, is in `main` (#1079); the
+page that shows a run card is not built.
 
 - **A run card shows the browser while it runs**: the page, the address,
   the last action. The owner can pause, take the controls, and hand them
@@ -350,7 +363,15 @@ weaken the interlock:
    answer into a browsing run, the thing this rule exists to stop. So
    `carry_last_answer` and the browser are exclusive on one schedule, and
    the owner is told when the schedule is written or edited, never by a
-   refusal at the hour it fires. "What changed since last time" is asked
+   refusal at the hour it fires. The test at write time is whether the
+   schedule can reach the browser, not whether it names it: an empty
+   `Trigger::tools` holds every tool, so the default carrying schedule
+   holds `browse` once the feature is on, and is refused until its list
+   leaves the browser out. `TriggerStore::save` checks this for every
+   writer using the global feature switch. At fire time
+   `Trigger::browse_refusal` withholds the tool even on a first run
+   with nothing to carry. A schedule saved before the switch came on
+   still runs. "What changed since last time" is asked
    by a schedule that browses without carrying, or not at all.
 3. **A browse a model proposes from a private conversation is staged.**
    The owner sees the whole task text (`EGRESS-DESIGN.md` D8: an
@@ -390,7 +411,10 @@ So the driver of a site session is a **site-bound run**, and the
 exemption is made at both of those dispatches, in code:
 
 - *Inside the driver*, the interlock and the leak guard pass the site's
-  browser, which is the only tool there.
+  browser, which is the only tool there. The pass holds only where the
+  run's registry is exactly one tool and that tool is the instance the
+  harness built: a driver holding any second tool fails the exemption
+  and does not inherit it.
 - *In the parent*, a `browse_site` call is gated on what the
   conversation already holds, on what any other call in the same batch
   would add, and on what any job still pending from an earlier turn
@@ -467,7 +491,17 @@ write waits in Needs you, and the run ends `needs-you`.
   passes what is there; a private reader added to the open driver would
   be caught only in the parent, by its derived reach. So the rule is held
   by a test that names each driver's whole registry, and not by the
-  interlock.
+  interlock. **And the exemption is not keyed on a name.** A registry is
+  last-write-wins. The built-in driver used to silently overwrite a
+  `[[subagents]]` profile named `browse`. With the order reversed and
+  no check at startup, a profile named
+  `browse_site`, holding `fs_read` and `http_fetch`, would replace the
+  driver and inherit its exemption from a line of TOML, which this repo
+  refuses everywhere else (an exemption, like `Blind`, is earned in
+  code). The parent-side gate
+  checks a marker only the in-code constructor sets, by the instance the
+  harness built, never the tool's name; and the start refuses a config
+  subagent named `browse` or `browse_site`.
 - **A download comes back by a path that marks nothing outside.** The
   driver cannot read it, but the parent can, and `fs_read` does not mark
   its result as from outside. By then the parent already holds outside
@@ -513,10 +547,10 @@ change will propose again.
 
 | # | Step | Gate |
 |---|---|---|
-| 1 | The open browser: the tool, the driver, the proxy, behind a feature that is off by default. | A request to loopback, a private address and a tailnet address is refused, by name and by number; a data channel to an unlisted address gets nothing out; no file of the profile outlives the run; an armed conversation is refused the tool; a download over the cap is refused. A test names the open driver's whole registry, just `browser`. With the feature on, a machine that cannot build the jail refuses the start, and a jail or proxy socket that fails at a call refuses that call, never starting a browser outside it. The driver's profile does not set `trusted_output`. A clean conversation that calls `browse` is untrusted afterwards and not private; with private data already present, the next `Chosen` tool is then refused. Test `browse` on scheduled runs (§8 item 2). A job with no proposal or with `Trigger::accepted_by` set to `Owner` may browse. A proposed job with missing or `Unknown` acceptance is refused. One accepted by `Auto` is refused whether the proposing chat held outside content alone, private data alone or both. A schedule that carries its last answer and names the browser is refused when it is written or edited, and one that slipped through is refused its first `browse` call. A fixed set of tasks on fixture pages and a few public sites is run with the local model and the pass rate is reported, whatever it is. |
+| 1 | The open browser: the tool, the driver, the proxy, behind a feature that is off by default. | A request to loopback, a private address and a tailnet address is refused, by name and by number; no file of the profile outlives the run; an armed conversation is refused the tool. The `download` action is not in the tool as built, and its gate line (a download over the cap is refused) is held with the action: the action does not ship until that is measured. A test names the open driver's whole registry, just `browser`. With the feature on, a machine that cannot build the jail refuses the start, and a jail or proxy socket that fails at a call refuses that call, never starting a browser outside it. The driver's profile does not set `trusted_output`. A clean conversation that calls `browse` is untrusted afterwards and not private; when private data arrives after the browse, the next `Chosen` tool is then refused. A conversation holding private data and nothing from outside is refused `browse` itself, before any page is read: the forecast folds the tool's own untrusted leg (`Agent::turn_taint`), which is the case §8's rules exist for, and is measured apart from the already-armed one. Test `browse` on scheduled runs (§8 item 2). A job with no proposal or with `Trigger::accepted_by` set to `Owner` may browse. A proposed job with missing or `Unknown` acceptance is refused. One accepted by `Auto` is refused whether the proposing chat held outside content alone, private data alone or both. A schedule that carries its last answer and can reach the browser is refused when it is written or edited: that is one whose `tools` list names `browse`, and one whose list is empty while the feature is on, since an empty list holds every tool. One that slipped through is refused its first `browse` call. A fixed set of tasks on fixture pages and a few public sites is run with the local model and the pass rate is reported, whatever it is. |
 | 2 | The live view and the step record on a run card. | The view opens for a running browse and closes at its end; pause and take over work; a failed step's screenshot is on the card. |
 | 3 | A staged browse from a private conversation (BR4). | The owner sees the whole task; nothing runs before release; the run holds no private tool. |
-| 4 | Site sessions, read-only. Needs the vault's step 2 (fill) and step 3 (the emailed link and code, rung 3). | `browse` and `browse_site` are separate tools. A test names each driver's whole registry. Repeat step 1's schedule checks for `browse_site`. The vault's step 2 and step 3 gates, with a model driving: a canary password is in no transcript or page reading, on a page that echoes it plainly and on one that echoes it re-encoded; no model is handed a document that received a fill; a `browse_site` dispatched beside a pending job that declares private data, or one whose tool the registry no longer holds, is refused; from a conversation holding nothing the first `browse_site` call dispatches and the driver's first page is read, from one holding private data it is refused, and after one answer a second is refused; the site-bound exemption is refused to a run that holds any second tool; a fill on a look-alike origin is refused; a sign-in that lands in an account other than the enrolled one ends signed out; the quarantined sign-in pass runs in mecha and the vault gains no provider edge; a site enrolled without a sender, link host and path goes to the owner when a sign-in asks for an emailed value, and one enrolled with them is refused a message that fails any of rung 3's seven bounds; every non-`GET` is refused and named; a navigation off the site is refused. |
+| 4 | Site sessions, read-only. Needs the vault's step 2 (fill) and step 3 (the emailed link and code, rung 3). | `browse` and `browse_site` are separate tools. A test names each driver's whole registry. A config subagent named `browse_site` (or `browse`) refuses the start, and a tool that is not the harness's own driver gets no parent-side exemption whatever its name. Repeat step 1's schedule checks for `browse_site`. The vault's step 2 and step 3 gates, with a model driving: a canary password is in no transcript or page reading, on a page that echoes it plainly and on one that echoes it re-encoded; no model is handed a document that received a fill; a `browse_site` dispatched beside a pending job that declares private data, or one whose tool the registry no longer holds, is refused; from a conversation holding nothing the first `browse_site` call dispatches and the driver's first page is read, from one holding private data it is refused, and after one answer a second is refused; the site-bound exemption is refused to a run that holds any second tool; a fill on a look-alike origin is refused; a sign-in that lands in an account other than the enrolled one ends signed out; the quarantined sign-in pass runs in mecha and the vault gains no provider edge; a site enrolled without a sender, link host, path and code pattern goes to the owner when a sign-in asks for an emailed value and so does one that states three of the four, and one enrolled with them is refused a message that fails any of rung 3's seven bounds; every non-`GET` is refused and named; a navigation off the site is refused. |
 | 5 | Held writes and allowed kinds (§6). | A held request shows its whole body; approving sends one request; an allowed kind added without the passkey is refused; the count of holds per site per week is on the site's enrolment row. |
 | 6 | A browse-only schedule may carry its last answer (BR5, refined), when the owner wants a page watched for "what changed". A carried answer's private mark comes from what the run that wrote it held, recorded beside the answer, not unconditionally. A run that held only the browser and the owner's prompt carries an answer marked outside but not private, so the next run may browse. A change to taint, so its own change with its own tests, after step 1. | A carried answer from a run that held only the browser arms untrusted and not private, and the next run's `browse` dispatches. One from a run that held a private tool, or whose record says nothing, arms private, and its `browse` is refused. A schedule that reads private data carries exactly as it does today. |
 | 7 | The open browser on macOS (§12): Chromium in a Linux VM with no network device (Apple's `container`), one VM per run, driven and proxied over the VM's standard input and output by the inside program both systems share (BRM2). | Every test below needs `container`, which GitHub-hosted macOS runners cannot run (`APPLE-CONTAINER-RESEARCH.md` §0, §5), so **no pull request gates on them**. They run on the owner's Mac with `MECHA_TEST_REQUIRE_BACKENDS=1`, where a missing `container` fails rather than skips, and the merge records that run. This is weaker than a CI gate, and it is named so; they live in their own test target (`browser_macos_vm`), declared with `required-features = ["macos-vm-tests"]`. The CI macOS arm never runs them, so nothing there can skip and read as a pass; it builds them, with `cargo test --no-run --features macos-vm-tests`, which is the only thing that type-checks their body, in the slow jobs that run when the pull request is labelled `ready`, so a compile break there is found before merge, not on every push. The Linux clippy job builds with `--all-features`, so the target's body is under `cfg(target_os = "macos")` and compiles to nothing there. On the owner's Mac they run with that feature and `MECHA_TEST_REQUIRE_BACKENDS=1`. With `--network none`, the Mac's LAN, tailnet and VM-gateway addresses are refused by number and by name; the same test with the VM given a network reads each (the control). The Mac's loopback has no route from the VM in any network mode (`127.0.0.1` there is the VM's own), so it is checked as a service on the Mac's loopback that the VM never reaches, with no control. A canary file on the Mac is unread from the VM; the same test with its directory shared by `-v` reads it (the control). A process in the VM cannot open an `AF_VSOCK` socket, nor set up io_uring (which can make a socket without the `socket` call, Linux 5.19+); the same probes without the inside program's seccomp filter succeed (the control). Every connection the page makes arrives at step 1's proxy, which vets it as on Linux. The browser tool's egress class is `Chosen` with the Mac's own launch configuration (`--network none`, no device but `lo`), asserted by a test, as §3 requires: the VM has no network device and still reaches the whole public web through the pipe. A download is capped by the bytes the Mac side receives, not the size the VM offers: an offer over the cap is refused before a byte crosses, one that declares less and then sends more is cut off at the cap with nothing over it written, and one under it lands in the run's folder through `ToolCtx::resolve`. The offered name is untrusted too: a name with `/`, `..`, NUL or a leading `.` is refused, and a test shows `ToolCtx::resolve` keeping any accepted name inside the run's folder. Chromium's own sandbox is on: a renderer shows its own user namespace and `Seccomp: 2`, and a test fails if `--no-sandbox` is in its arguments on a Mac. Chromium asks the network for nothing the page did not ask, with step 1's policy; without the policy it asks for the hosts §12.2 item 8 lists (the control). No VM, container or profile outlives the run. A VM whose client and owner were SIGKILLed (M-C9's case) is stopped by mecha's startup sweep, a live run's VM survives another mecha's start (the control), and a label query that fails refuses the start. The pipe carries random bytes byte-exact both ways (§12.2 item 4). Each condition of §12.3's start probe, failing alone, refuses the start, each by its own test. A browse waiting on another run's VM boot ends with a named timeout, not an untimed hang (`apple/container#1884`). A Mac whose pinned `container` is missing, or cannot start a VM that reports no device but `lo`, refuses the start; a VM that fails at a call refuses that call. |

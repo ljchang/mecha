@@ -702,6 +702,13 @@ fn build(
     // *owner's* act on every path and `tasks set` is its one caller.
     crate::closure_guard::guard(&mut registry);
     for profile in &cfg.subagents {
+        // The registry replaces duplicates. Reserve both driver names even
+        // when this run would skip the profile or withhold the browser.
+        anyhow::ensure!(
+            !matches!(profile.name.as_str(), "browse" | "browse_site"),
+            "subagent `{}` uses a reserved browser tool name. Rename it in `[[subagents]]`.",
+            profile.name
+        );
         if opts.tool_profile.is_some() {
             // `code` is not in the pool yet (it is built after every other
             // tool, below), and `build_subagent` builds the child's own over
@@ -806,6 +813,17 @@ fn build(
             }
         }
         registry.insert(Arc::new(child));
+    }
+
+    // `browse` (BROWSER-DESIGN.md §4): a driver run with a new browser per
+    // call, built here beside the subagents because it is one, with the
+    // same hooks, approval rules and outbox route a configured child gets.
+    // Behind its switch, and thrown by `--no-browse`, which `mecha eval`
+    // forces. Never on a persona's list: `persona_agent` builds its own.
+    #[cfg(target_os = "linux")]
+    if let Some(launcher) = browse_launcher(&cfg, opts)? {
+        let browse = browse_tool(&cfg, provider_cfg, launcher, &ctx, &hooks, &policy, &outbox)?;
+        register_browse(&mut registry, browse, &cfg, opts);
     }
 
     // The guard's presence is a startup invariant, not a hope about line
@@ -936,7 +954,6 @@ fn build(
             // wrote — never the conversation's anchor, which does not exist
             // yet and may later name a goal this block was not matched on.
             .toward(opts.goal.clone().map(Into::into));
-            ctx.goal_lessons = mecha_core::learning::goal_lessons(&store, &situation)?;
             if let Ok(dir) = mecha_core::session::Session::default_dir() {
                 ctx.goal_examples =
                     mecha_core::planning::examples(&dir, &situation).unwrap_or_default();
@@ -966,59 +983,6 @@ fn build(
             }
         }
     }
-    // Past clean appraisals for `goal_context` to serve on demand (I2,
-    // 2c-2), behind `Lever::PastAppraisals` — never the prefix. Keyed as the
-    // run record will key this run (`RunConfig::of` reads the same
-    // `RulesCarried`): with the learned-rules lever off nothing was matched,
-    // so the key names the tools alone, as the record will. The loop
-    // re-selects against the registry the run starts with, since a
-    // front-end may withhold a tool after this point.
-    if agent_cfg.past_appraisals {
-        use mecha_core::appraisal_store::{AppraisalStore, CleanRead, PastAppraisals};
-        let run = mecha_core::situation::Situation::of_run(
-            &registry
-                .iter()
-                .map(|t| t.name().to_string())
-                .collect::<Vec<_>>(),
-            rules.workspace.as_deref(),
-        )
-        .on(rules.surface)
-        .toward(rules.goal.clone());
-        ctx.goal_appraisals = Some(match AppraisalStore::open_existing_default() {
-            None => PastAppraisals::select(CleanRead::default(), &run),
-            Some(store) => match store.clean() {
-                Ok(read) => PastAppraisals::select(read, &run),
-                Err(e) => PastAppraisals::unread(format!("{e:#}"), &run),
-            },
-        });
-    }
-    // Planning success examples for `goal_context` to serve on demand
-    // (L2, 2e-4b-1, R40), behind `Lever::SuccessExamples` — never the
-    // prefix. Keyed as past appraisals are, on what the run record will
-    // keep: the whole pool rides, and the loop re-keys it on the registry
-    // the run starts with (`ServedSuccesses::for_registry`), since a
-    // front-end may withhold or insert a tool after this point (found on
-    // review of #342). Served ahead of the declared-check examples: an
-    // owner's act is the stronger evidence. Private by the tool that serves
-    // them (`goal_context` is `private`), which is R35's arming.
-    if agent_cfg.success_examples {
-        let run = mecha_core::situation::Situation::of_run(
-            &registry
-                .iter()
-                .map(|t| t.name().to_string())
-                .collect::<Vec<_>>(),
-            rules.workspace.as_deref(),
-        )
-        .on(rules.surface)
-        .toward(rules.goal.clone());
-        if let Ok(dir) = mecha_core::session::Session::default_dir() {
-            ctx.success_examples = Some(mecha_core::planning::ServedSuccesses::select(
-                mecha_core::planning::success_examples_at(&dir),
-                &run,
-            ));
-        }
-    }
-
     let mut agent = Agent::new(
         provider,
         registry,
@@ -1296,14 +1260,21 @@ pub fn levers_off(opts: &GlobalOpts, cfg: &Config) -> Vec<Lever> {
             Lever::PredictiveCompaction => !agent.predictive_compaction,
             Lever::CarriedState => !agent.carried_state,
             Lever::SituationBrief => !agent.situation_brief,
-            Lever::PastAppraisals => !agent.past_appraisals,
-            Lever::SuccessExamples => !agent.success_examples,
+            // Removed levers: off in every record, as a default run
+            // always recorded them, so old and new rows compare.
+            Lever::PastAppraisals | Lever::SuccessExamples => true,
             // The appraiser lives in the memory build; a record must not
             // say it was on in a build that cannot make one.
             Lever::InRunAppraisal => !agent.in_run_appraisal || !cfg!(feature = "memory-prototype"),
             Lever::SystemRead => {
                 opts.no_system_read
                     || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::System)
+            }
+            // The switch can be on even where browse_tool is compiled out.
+            Lever::Browse => {
+                opts.no_browse
+                    || !cfg!(target_os = "linux")
+                    || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Browser)
             }
             Lever::Grants => opts.no_grants,
             // Off wherever `code_interpreter` registers nothing for the
@@ -1345,6 +1316,7 @@ pub fn switch_off(opts: &mut GlobalOpts, lever: Lever) {
         Lever::Charter => opts.no_charter = true,
         Lever::CompactTool => opts.no_compact_tool = true,
         Lever::SystemRead => opts.no_system_read = true,
+        Lever::Browse => opts.no_browse = true,
         Lever::Grants => opts.no_grants = true,
         Lever::CodeTool => opts.no_code_tool = true,
         Lever::CodeLibrary => opts.no_code_library = true,
@@ -1357,8 +1329,8 @@ pub fn switch_off(opts: &mut GlobalOpts, lever: Lever) {
         Lever::PredictiveCompaction => opts.no_predictive_compaction = true,
         Lever::CarriedState => opts.no_carried_state = true,
         Lever::SituationBrief => opts.no_situation_brief = true,
-        Lever::PastAppraisals => opts.no_past_appraisals = true,
-        Lever::SuccessExamples => opts.no_success_examples = true,
+        // Removed levers have no switch left to throw: always off.
+        Lever::PastAppraisals | Lever::SuccessExamples => {}
         Lever::InRunAppraisal => opts.no_in_run_appraisal = true,
     }
 }
@@ -1388,12 +1360,13 @@ fn policy_for(
 /// argument (§7): a fallback answers a turn on a model that is not the
 /// arm's, which is both an egress nobody priced and a confound for D4's
 /// split between harness and model.
-pub const DRIVEN_OFF: [Lever; 6] = [
+pub const DRIVEN_OFF: [Lever; 7] = [
     Lever::Mcp,
     Lever::Hooks,
     Lever::Grants,
     Lever::Messages,
     Lever::SystemRead,
+    Lever::Browse,
     Lever::Fallback,
 ];
 
@@ -1546,8 +1519,6 @@ pub(crate) fn fold_agent_switches(agent: &mut mecha_core::config::AgentConfig, o
     agent.predictive_compaction = agent.predictive_compaction && !opts.no_predictive_compaction;
     agent.carried_state = agent.carried_state && !opts.no_carried_state;
     agent.situation_brief = agent.situation_brief && !opts.no_situation_brief;
-    agent.past_appraisals = agent.past_appraisals && !opts.no_past_appraisals;
-    agent.success_examples = agent.success_examples && !opts.no_success_examples;
     agent.in_run_appraisal = agent.in_run_appraisal && !opts.no_in_run_appraisal;
 }
 
@@ -2846,6 +2817,95 @@ fn subagent_code_refusal(name: &str, cfg: &Config) -> String {
          a `--tool` list without it, or `[tools]`), so there is no interpreter to build its \
          `code` over"
     )
+}
+
+/// Probe only when this run gets `browse`. As with code mode, a missing
+/// dependency or a broken jail must fail startup.
+#[cfg(target_os = "linux")]
+fn browse_launcher(
+    cfg: &Config,
+    opts: &GlobalOpts,
+) -> Result<Option<mecha_core::browser::chrome::Launcher>> {
+    use mecha_core::browser::chrome::Launcher;
+    use mecha_core::feature::{self, Feature};
+    use mecha_core::tool::browse::BROWSE;
+    let named = opts.tools.iter().any(|t| t == BROWSE);
+    if !feature::switched_on(cfg, Feature::Browser) {
+        if named {
+            eprintln!(
+                "mecha: {BROWSE} not registered — `browser` is not switched on in [features] (`{}`)",
+                feature::enable_command(cfg, Feature::Browser)
+            );
+        }
+        return Ok(None);
+    }
+    if named && !cfg.tools.registers(BROWSE) {
+        eprintln!("mecha: {BROWSE} not registered — it is turned off in [tools]");
+    }
+    if opts.no_browse || !(opts.tools.is_empty() || named) || !cfg.tools.registers(BROWSE) {
+        return Ok(None);
+    }
+    Launcher::find()
+        .and_then(|launcher| {
+            launcher.preflight()?;
+            Ok(Some(launcher))
+        })
+        .map_err(anyhow::Error::msg)
+        .context(
+            "`[features] browser` is on and the browser cannot start \
+             (use `--no-browse` or `mecha features disable browser` to run without it)",
+        )
+}
+
+#[cfg(target_os = "linux")]
+fn register_browse(
+    registry: &mut Registry,
+    browse: mecha_core::tool::browse::Browse,
+    cfg: &Config,
+    opts: &GlobalOpts,
+) {
+    let kept = opts
+        .tool_profile
+        .is_none_or(|p| p.keeps(&browse, &cfg.outbox.tools));
+    if kept {
+        registry.insert(Arc::new(browse));
+    } else if !opts.tools_from_trigger {
+        eprintln!("mecha: browse not registered — `--tool-profile` excludes it");
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn browse_tool(
+    cfg: &Config,
+    // The run's own provider: a driver answers on the model its parent does.
+    provider_cfg: &mecha_core::config::ProviderConfig,
+    launcher: mecha_core::browser::chrome::Launcher,
+    ctx: &ToolCtx,
+    hooks: &Option<Arc<mecha_core::hooks::HookSet>>,
+    policy: &Arc<mecha_core::policy::ExecPolicy>,
+    outbox: &Option<Arc<mecha_core::outbox::OutboxRoute>>,
+) -> Result<mecha_core::tool::browse::Browse> {
+    use mecha_core::tool::browse::{driver_profile, Browse, BrowserTool};
+    let (cfg, provider_cfg, ctx) = (cfg.clone(), provider_cfg.clone(), ctx.clone());
+    let (hooks, policy, outbox) = (hooks.clone(), Arc::clone(policy), outbox.clone());
+    let build: mecha_core::tool::browse::BuildDriver = Arc::new(move || {
+        // A pool of one, made for this call: the driver's whole registry.
+        let mut pool = Registry::new();
+        pool.insert(Arc::new(BrowserTool::new(launcher.clone())));
+        build_subagent(
+            &driver_profile(),
+            &pool,
+            &cfg,
+            &provider_cfg,
+            &ctx,
+            hooks.as_ref(),
+            &policy,
+            outbox.as_ref(),
+            // No `code` in a driver: its reach would be the browser's.
+            None,
+        )
+    });
+    Browse::new(build)
 }
 
 /// Build one subagent: a child [`Agent`] with a restricted registry, wrapped as
@@ -4363,6 +4423,49 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn browser_driver_names_are_reserved_even_when_browsing_is_off() {
+        let _home = crate::testenv::HomeGuard::new("reserved-browser");
+        let workspace = mecha_core::testdir::TestDir::new("reserved-browser");
+        let opts = GlobalOpts {
+            global_config_only: true,
+            workspace: Some(workspace.to_path_buf()),
+            model: Some("test-model".into()),
+            no_browse: true,
+            ..GlobalOpts::default()
+        };
+        for name in ["browse", "browse_site"] {
+            let mut tools = super::prepare_tools(&opts, false).await.unwrap();
+            tools
+                .config
+                .subagents
+                .push(mecha_core::subagent::SubagentProfile {
+                    name: name.into(),
+                    ..Default::default()
+                });
+            let err = super::build(tools, None, &opts)
+                .err()
+                .expect("reserved name");
+            let why = format!("{err:#}");
+            assert!(why.contains(name) && why.contains("reserved"), "{why}");
+        }
+    }
+
+    #[test]
+    fn the_browse_lever_records_what_this_build_can_offer() {
+        let mut cfg = Config::default();
+        let mut opts = GlobalOpts::default();
+        assert!(levers_off(&opts, &cfg).contains(&Lever::Browse));
+        mecha_core::feature::set_switch(&mut cfg, mecha_core::feature::Feature::Browser, true);
+        assert_eq!(
+            levers_off(&opts, &cfg).contains(&Lever::Browse),
+            !cfg!(target_os = "linux")
+        );
+        super::force_driven(&mut opts).unwrap();
+        assert!(opts.no_browse);
+        assert!(levers_off(&opts, &cfg).contains(&Lever::Browse));
+    }
+
     /// `[messages] enabled = false` is a run with no mailbox, and nothing in
     /// `tools` or `system_prompt` can say so — the route lives on `ToolCtx`
     /// — so it is the one config switch outside `[agent]` the record folds.
@@ -5000,6 +5103,85 @@ mod tests {
         )> {
             anyhow::bail!("none")
         }
+    }
+
+    /// `BROWSER-DESIGN.md` §8.1: the driver's registry is held by this test,
+    /// not by the interlock. Built the way a run builds it, the driver holds
+    /// the browser and nothing else, and `browse` declares outside content
+    /// and a chosen destination and never private data, so a conversation
+    /// holding nothing may call it. A tool added to the driver fails here.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_browse_driver_holds_the_browser_and_nothing_else() {
+        use mecha_core::tool::Tool;
+        let mut cfg = mecha_core::config::Config::default();
+        mecha_core::feature::set_switch(&mut cfg, mecha_core::feature::Feature::Browser, true);
+        let provider_cfg = mecha_core::config::ProviderConfig {
+            kind: "local".into(),
+            base_url: Some("http://127.0.0.1:1".into()),
+            ..Default::default()
+        };
+        let launcher = mecha_core::browser::chrome::Launcher {
+            browser: "/nonexistent/chrome".into(),
+            bwrap: "/nonexistent/bwrap".into(),
+            helper: "/nonexistent/mecha".into(),
+            helper_args: vec![],
+        };
+        let browse = super::browse_tool(
+            &cfg,
+            &provider_cfg,
+            launcher,
+            &mecha_core::tool::ToolCtx::default(),
+            &None,
+            &std::sync::Arc::new(mecha_core::policy::ExecPolicy::empty()),
+            &None,
+        )
+        .unwrap();
+        assert_eq!(browse.name(), "browse");
+        assert_eq!(browse.driver_tools(), ["browser"]);
+        let caps = browse.capabilities();
+        assert!(caps.untrusted_input);
+        assert!(!caps.private_data, "a driver reads nothing of the owner's");
+        assert_eq!(caps.egress, mecha_core::tool::Egress::Chosen);
+
+        let mut registry = mecha_core::tool::Registry::new();
+        let denials = [mecha_core::tool::DenialRule {
+            tool: "browser".into(),
+            input_contains: None,
+            reason: "no browsing".into(),
+        }];
+        assert_eq!(
+            mecha_core::tool::inert_rules(&denials, &registry).count(),
+            1
+        );
+        super::register_browse(&mut registry, browse, &cfg, &GlobalOpts::default());
+        assert!(registry.get("browse").is_some());
+        assert!(registry.get("browser").is_none());
+        assert_eq!(
+            mecha_core::tool::inert_rules(&denials, &registry).count(),
+            0
+        );
+
+        // None of the ways to withhold the tool should probe the machine.
+        let named = GlobalOpts {
+            tools: vec!["browse".into()],
+            ..GlobalOpts::default()
+        };
+        assert!(super::browse_launcher(&Config::default(), &named)
+            .unwrap()
+            .is_none());
+        let thrown = GlobalOpts {
+            no_browse: true,
+            ..GlobalOpts::default()
+        };
+        assert!(super::browse_launcher(&cfg, &thrown).unwrap().is_none());
+        let narrowed = GlobalOpts {
+            tools: vec!["fs_read".into()],
+            ..GlobalOpts::default()
+        };
+        assert!(super::browse_launcher(&cfg, &narrowed).unwrap().is_none());
+        cfg.tools.disabled.push("browse".into());
+        assert!(super::browse_launcher(&cfg, &named).unwrap().is_none());
     }
 
     /// The review's note on the closure guard: the security argument rested

@@ -204,7 +204,7 @@ fn capture_impl(
                     intake.ambient();
                 }
             }
-            Record::Summary { .. } => {}
+            Record::Summary { .. } | Record::Call { .. } => {}
             Record::Taint(recorded) => {
                 ensure!(recorded.private, "ordinary private recall taint missing");
                 ensure!(
@@ -858,7 +858,10 @@ fn capture_open(
             Record::LateResult { external, .. } => {
                 walk.intake.result(Some(external));
             }
-            Record::Summary { .. } | Record::Title { .. } | Record::GoalAnchor { .. } => {}
+            Record::Call { .. }
+            | Record::Summary { .. }
+            | Record::Title { .. }
+            | Record::GoalAnchor { .. } => {}
             Record::Extend { blocks, .. } => walk.extension(line, blocks),
             Record::Rewrite { messages } => walk.rewrite(line, messages)?,
             Record::Message(m) => walk.message(line, m)?,

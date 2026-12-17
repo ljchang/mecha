@@ -222,11 +222,8 @@ mod tests {
     use crate::agent::Taint;
     use crate::persona::Status;
 
-    fn scratch() -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("mecha-persona-propose-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch() -> crate::testdir::TestDir {
+        crate::testdir::TestDir::new("persona-propose")
     }
 
     fn ctx(taint: Option<Taint>, stage_locked: bool) -> ToolCtx {

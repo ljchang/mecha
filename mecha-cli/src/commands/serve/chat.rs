@@ -119,6 +119,8 @@ pub struct ChatState {
     /// the turn that asked for it. Kept chats only — an incognito one keeps
     /// no record to land a late result in, and draws inline.
     jobs: super::late::Jobs,
+    #[cfg(test)]
+    pub(super) test_roots: Vec<Arc<mecha_core::testdir::TestDir>>,
 }
 
 /// Where a web session's turns go.
@@ -700,6 +702,8 @@ impl ChatState {
             stopping: Default::default(),
             runs: Default::default(),
             jobs: super::late::Jobs::marked("chat")?,
+            #[cfg(test)]
+            test_roots: Vec::new(),
         })
     }
 }
@@ -1995,24 +1999,6 @@ pub enum WireEvent {
     /// thing that happens after it.
     Staged {
         ids: Vec<String>,
-    },
-    /// §6.2's readout — how the just-finished run appraised. Sent only when
-    /// there is something to show: a label other than `Neutral`, or a
-    /// valence with at least one signed error (`docs/APPRAISAL-RESEARCH.md`
-    /// §3.1 — the page draws the valence as a two-sided bar, by the owner's
-    /// ruling for this surface). A run with neither sends nothing, so the
-    /// page's tint has a plain absence to fall back to rather than a
-    /// stream of events saying nothing.
-    Affect {
-        /// Absent when the label says nothing, so a page that predates the
-        /// valence — or a stale `web/dist` under a fresh binary — keeps
-        /// the plain absence its `affect = ev.label` fallback relied on,
-        /// rather than growing a permanent `neutral` chip on every signed
-        /// run (found on review; the same compatibility rule `partial`'s
-        /// omission follows).
-        #[serde(skip_serializing_if = "Option::is_none")]
-        label: Option<String>,
-        valence: mecha_core::appraisal::Valence,
     },
     /// This conversation has a name now — see `mecha_core::title`. Sent when
     /// a run's end earns one, carrying the name without its `web: ` prefix,
@@ -5760,47 +5746,6 @@ fn begin_turn(
             }
         }
 
-        // §6.2's readout: how this session's just-finished run appraises,
-        // right now. Voice rides this same path (`VoiceHost`/`SessionHost`),
-        // so one computation covers both doors — the wire event for the
-        // page's logo, and `affect_label` below for the voice worker's TTS
-        // style, threaded out through `HostedAnswer`. `Neutral` — the
-        // overwhelming common case per the rung 7 corpus — sends no wire
-        // event: the page's "show nothing" convention lives client-side
-        // (mirroring the TUI's), and there is no reason to put an event on
-        // every turn for a label that says nothing.
-        let mut affect_label = None;
-        if let Ok(o) = &outcome {
-            // No drafts here (`appraisal::live`'s own doc comment) — found
-            // on review, a draft resolved on an earlier or later turn than
-            // this one has nothing to do with how *this* run went.
-            //
-            // `before.len()`, not `conversation.messages.len()`: `live`
-            // needs where *this run's own* messages start, and `before` is
-            // exactly that boundary — captured right after the triggering
-            // user turn was appended, before this run added anything.
-            let readout =
-                mecha_core::appraisal::live_readout(session.id(), o, &conversation, before.len());
-            if readout.label != mecha_core::appraisal::Affect::Neutral {
-                // The voice nudge keys on the word alone: a `cfg_weight`
-                // has no use for a magnitude, and a number is not a mood.
-                // Reachable since §17.1 ungated the label: a ceiling stop
-                // or a steer on a live run labels `distress`
-                // (`live_readout`'s doc), so this arm, the chip's word and
-                // the TTS nudge all fire on it. This comment used to say
-                // "unreachable today", written when the free readout's
-                // whole label range was `Neutral`.
-                affect_label = Some(readout.label.wire());
-            }
-            if !readout.is_silent() {
-                let _ = bcast.send(WireEvent::Affect {
-                    label: (readout.label != mecha_core::appraisal::Affect::Neutral)
-                        .then(|| readout.label.wire()),
-                    valence: readout.valence,
-                });
-            }
-        }
-
         // `ReviewMode::Now`, which the TUI and Slack have had all along and
         // this surface never did: a draft you just asked for is a draft you
         // are about to read, so the run's own drafts are put in front of you
@@ -6059,7 +6004,6 @@ fn begin_turn(
                 text: o.text,
                 input_tokens: o.usage.input_tokens,
                 output_tokens: o.usage.output_tokens,
-                affect: affect_label,
             }),
             Err(e) => Err(format!("{e:#}")),
         });
@@ -8743,39 +8687,6 @@ mod wire_tests {
         assert_eq!(wire["mode"], "allow");
     }
 
-    /// §6.2: the wire shape a `Chat.svelte`'s logo tint keys on.
-    #[test]
-    fn an_affect_event_reaches_the_page_under_the_name_the_logo_switches_on() {
-        let wire = serde_json::to_value(WireEvent::Affect {
-            label: Some("anger".into()),
-            valence: mecha_core::appraisal::Valence {
-                positive: 1.0,
-                negative: 0.5,
-                positives: 1,
-                negatives: 1,
-                visible: false,
-                partial: false,
-            },
-        })
-        .unwrap();
-        assert_eq!(wire["type"], "affect");
-        assert_eq!(wire["label"], "anger");
-        // The page reads these five by name to draw the bar; `partial` is
-        // absent when false so an older page sees the shape it knew.
-        assert_eq!(wire["valence"]["positive"], 1.0);
-        assert_eq!(wire["valence"]["negative"], 0.5);
-        assert_eq!(wire["valence"]["negatives"], 1);
-        assert!(wire["valence"].get("partial").is_none());
-        // A neutral label is absent on the wire, not the word `neutral`: an
-        // older page falls back to nothing rather than a chip that says so.
-        let silent_label = serde_json::to_value(WireEvent::Affect {
-            label: None,
-            valence: mecha_core::appraisal::Valence::default(),
-        })
-        .unwrap();
-        assert!(silent_label.get("label").is_none(), "{silent_label}");
-    }
-
     #[test]
     fn an_approval_card_leads_with_the_essentials_and_keeps_the_whole_call() {
         // What a person needs to answer "may I?" about a meeting is its
@@ -9051,7 +8962,7 @@ pub(super) fn test_chat() -> Arc<ChatState> {
         None,
     )
     .unwrap();
-    let test_root = test_scratch_root();
+    let (test_guard, test_root) = test_scratch_root();
     Arc::new(ChatState {
         follower: Arc::new(crate::follow::Follower::fixed(
             agent, "test", "test", config,
@@ -9073,6 +8984,7 @@ pub(super) fn test_chat() -> Arc<ChatState> {
         stopping: Default::default(),
         runs: Default::default(),
         jobs: Default::default(),
+        test_roots: vec![test_guard],
     })
 }
 
@@ -9499,6 +9411,7 @@ pub(super) fn test_chat_proposing_job(name: &'static str) -> Arc<ChatState> {
 pub(super) fn test_chat_loading_skill(
     name: &'static str,
 ) -> (Arc<ChatState>, Arc<mecha_core::tool::skill::SkillTool>) {
+    let (guard, root) = test_scratch_root();
     let skill = Arc::new(mecha_core::tool::skill::SkillTool::new(vec![
         mecha_core::skill::Skill {
             name: name.to_string(),
@@ -9507,12 +9420,13 @@ pub(super) fn test_chat_loading_skill(
             tools: None,
             needs: None,
             body: format!("the {name} procedure"),
-            dir: test_scratch_root().join("skills").join(name),
+            dir: root.join("skills").join(name),
         },
     ]));
     let mut registry = mecha_core::tool::Registry::new();
     registry.insert(Arc::clone(&skill) as Arc<dyn mecha_core::tool::Tool>);
-    let chat = test_chat_calling("skill", serde_json::json!({ "name": name }), registry);
+    let mut chat = test_chat_calling("skill", serde_json::json!({ "name": name }), registry);
+    Arc::get_mut(&mut chat).unwrap().test_roots.push(guard);
     (chat, skill)
 }
 
@@ -9840,7 +9754,7 @@ fn test_chat_assembled(
     personas: super::persona_chat::PersonaChats,
     recall_embed: Option<&str>,
 ) -> Arc<ChatState> {
-    let test_root = test_scratch_root();
+    let (test_guard, test_root) = test_scratch_root();
     let recall = recall_embed.map(|url| Recall {
         index: Arc::new(mecha_core::tool::spans::Spans::shared(
             test_root.join("spans"),
@@ -9892,6 +9806,7 @@ fn test_chat_assembled(
         stopping: Default::default(),
         runs: Default::default(),
         jobs: Default::default(),
+        test_roots: vec![test_guard],
     })
 }
 
@@ -10780,9 +10695,17 @@ mod workflow_recording_tests {
 /// which a door reading the process-global `MECHA_HOME` would adopt from a
 /// concurrent `HomeGuard` (review of #471). A test reads back what its door
 /// wrote through `ChatState::sessions_dir`.
+///
+/// The home is a folder *inside* the guard that nothing has created yet, as
+/// a door's home is before its first write: a test may assert that a refused
+/// request left no home behind. The guard is shared, so a test that restarts
+/// a door can hand the first door's guard to the second, and the store
+/// outlives the server as it does on a real restart.
 #[cfg(test)]
-pub(super) fn test_scratch_root() -> PathBuf {
-    std::env::temp_dir().join(format!("mecha-chat-test-{}", uuid::Uuid::new_v4()))
+fn test_scratch_root() -> (Arc<mecha_core::testdir::TestDir>, PathBuf) {
+    let guard = mecha_core::testdir::TestDir::new("chat-test");
+    let root = guard.join("home");
+    (Arc::new(guard), root)
 }
 
 /// A test door never resolves to the owner's home, and never to another
@@ -10807,6 +10730,13 @@ fn a_test_door_writes_under_its_own_temporary_home() {
         other.sessions_dir(),
         "each door its own"
     );
+    let root = chat.sessions_dir().parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(chat.sessions_dir()).unwrap();
+    let last = Arc::clone(&chat);
+    drop(chat);
+    assert!(last.sessions_dir().is_dir());
+    drop(last);
+    assert!(!root.exists(), "the test chat left {}", root.display());
 }
 
 #[cfg(test)]
@@ -11249,7 +11179,7 @@ mod wake_tests {
         for tool in tools {
             registry.insert(tool);
         }
-        let test_root = test_scratch_root();
+        let (test_guard, test_root) = test_scratch_root();
         let mut config = answering_config(true);
         mecha_core::feature::set_switch(&mut config, mecha_core::feature::Feature::Followups, on);
         let mut agent = Agent::new(
@@ -11291,6 +11221,7 @@ mod wake_tests {
             stopping: Default::default(),
             runs: Default::default(),
             jobs: Default::default(),
+            test_roots: vec![test_guard],
         })
     }
 
@@ -13433,6 +13364,12 @@ mod task_run_release_tests {
 
     const TASK: &str = "task-1a2b3c4d";
 
+    // Every test here moves the home first. Opening a session records its
+    // tool surface under the mecha home, and a task's session opens the
+    // question store there too. Without the guard those writes landed in
+    // whichever home another test had moved to at that moment, or in the
+    // owner's own.
+
     fn state_holding(chat: &Arc<ChatState>) -> super::super::WebState {
         let mut state = super::super::tests::test_state();
         state.chat = Some(Arc::clone(chat));
@@ -13453,6 +13390,7 @@ mod task_run_release_tests {
     /// no chat agent holds nothing to release.
     #[tokio::test]
     async fn nothing_held_is_nothing_released() {
+        let _home = crate::testenv::HomeGuard::new("task-release-none");
         let chat = test_chat();
         open(&chat, "elsewhere").await;
         let state = state_holding(&chat);
@@ -13473,6 +13411,7 @@ mod task_run_release_tests {
     /// conversation to carry on when the board names none.
     #[tokio::test]
     async fn the_tasks_own_conversation_is_released_and_named() {
+        let _home = crate::testenv::HomeGuard::new("task-release-own");
         let chat = test_chat();
         let planned = open(&chat, &task_key(TASK)).await;
         open(&chat, "elsewhere").await;
@@ -13494,6 +13433,7 @@ mod task_run_release_tests {
     /// and not handed to the run.
     #[tokio::test]
     async fn a_conversation_the_board_names_that_is_not_this_tasks_stays_where_it_is() {
+        let _home = crate::testenv::HomeGuard::new("task-release-named");
         let chat = test_chat();
         let ordinary = open(&chat, "elsewhere").await;
         let another = open_about(&chat, "another", "task-9z8y7x6w").await;
@@ -13525,6 +13465,7 @@ mod task_run_release_tests {
     /// task's, and a run continuing it must not share it with this process.
     #[tokio::test]
     async fn the_recorded_session_is_released_under_any_key() {
+        let _home = crate::testenv::HomeGuard::new("task-release-any-key");
         // Reads a session's kind: latched here, never left to another test.
         mecha_core::session::ignore_kind_env_for_tests();
         let chat = test_chat();
@@ -13546,6 +13487,7 @@ mod task_run_release_tests {
     /// still held afterwards.
     #[tokio::test]
     async fn a_busy_copy_refuses_and_releases_nothing() {
+        let _home = crate::testenv::HomeGuard::new("task-release-busy");
         // Reads a session's kind: latched here, never left to another test.
         mecha_core::session::ignore_kind_env_for_tests();
         let chat = test_chat();

@@ -12,6 +12,7 @@
   import SettingsImages from './SettingsImages.svelte';
   import SettingsLoras from './SettingsLoras.svelte';
   import SettingsGithub from './SettingsGithub.svelte';
+  import SettingsCalendars from './SettingsCalendars.svelte';
   import { autolockLine } from './autolock.js';
   import { features } from './features.svelte.js';
   import { isShown, summary } from './features.js';
@@ -24,7 +25,7 @@
   // two-tap save and the voice pane's live microphone have no business
   // sharing a scope.
   let { initial = null, navigate, backTo } = $props();
-  const PANES = ['charter', 'learning', 'skills', 'chats', 'voice', 'images', 'loras', 'lock', 'github', 'features'];
+  const PANES = ['charter', 'learning', 'skills', 'chats', 'calendars', 'voice', 'images', 'loras', 'lock', 'github', 'features'];
   // Derived, never copied into state: App re-renders this with a new
   // `initial` on back/forward, and a `$state` snapshot would ignore it.
   const pane = $derived(PANES.includes(initial) ? initial : null);
@@ -34,6 +35,7 @@
     learning: 'Learning',
     skills: 'Skills',
     chats: 'Chats',
+    calendars: 'Calendars',
     voice: 'Voice',
     images: 'Images',
     loras: 'LoRAs',
@@ -196,6 +198,8 @@
     skills: 'M12 7v13M12 7C10 5.5 7 5 4 5v13c3 0 6 .5 8 2M12 7c2-1.5 5-2 8-2v13c-3 0-6 .5-8 2',
     // A speech bubble.
     chats: 'M5 5h14v10H10l-5 4z',
+    // A month's page: a frame, its binding, and a rule under the header.
+    calendars: 'M5 6h14v14H5zM5 10h14M9 4v4M15 4v4',
     // A waveform.
     voice: 'M4 10v4M8 6.5v11M12 9v6M16 4.5v15M20 10v4',
     // A framed picture: a sun over a hill.
@@ -224,6 +228,12 @@
       { pane: 'learning', name: 'Learning', line: learningLine },
       { pane: 'skills', name: 'Skills', line: skillsLine },
       { pane: 'chats', name: 'Chats', line: chatsLine },
+      // The Calendar tab's, and it comes with mail.
+      isShown(features.rows, 'mail') && {
+        pane: 'calendars',
+        name: 'Calendars',
+        line: { text: 'which calendars the Calendar tab includes' },
+      },
       isShown(features.rows, 'voice') && { pane: 'voice', name: 'Voice', line: voiceLine },
       isShown(features.rows, 'image') && { pane: 'images', name: 'Images', line: imagesLine },
       // Pictures' and clips' LoRAs: shown with either feature on, each
@@ -318,6 +328,8 @@
       <SettingsLoras />
     {:else if pane === 'github'}
       <SettingsGithub />
+    {:else if pane === 'calendars'}
+      <SettingsCalendars />
     {:else}
       <SettingsVoice />
     {/if}

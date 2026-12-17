@@ -4,6 +4,8 @@
 //! per message. Append-only, so a crashed run still leaves a readable
 //! transcript, and `mecha sessions resume` can pick it back up.
 
+pub mod call;
+
 use crate::agent::{Agent, Conversation, Taint};
 use crate::config::{Config, PermissionMode, TrifectaPolicy};
 use crate::message::{Effort, Message, Usage};
@@ -87,6 +89,7 @@ pub(crate) fn outcome_record(outcome: &crate::agent::RunOutcome) -> Record {
 /// Legacy program/blob persistence remains with Session::record_run.
 pub(crate) fn record_run_messages_and_metadata<S>(
     sink: &mut S,
+    session_id: &str,
     before: &[Message],
     convo: &Conversation,
     mut append: impl FnMut(&mut S, &Record) -> Result<()>,
@@ -98,6 +101,20 @@ pub(crate) fn record_run_messages_and_metadata<S>(
         prev = state;
     }
     record_transition(sink, prev, &convo.messages, &mut append, &mut prove_before)?;
+    // Once after the whole transition walk, never per snapshot. A rollback
+    // can remove a message, but cannot undo what already ran.
+    for call in convo.calls.iter() {
+        let record = Record::Call {
+            session_id: session_id.to_owned(),
+            call: call.clone(),
+        };
+        // A failed optional append must not suppress the host's taint
+        // checkpoint or outcome. Never retry a possibly partial write.
+        if let Err(error) = append(sink, &record) {
+            tracing::warn!(%error, run = %call.run_id, batch = call.batch,
+                ordinal = call.ordinal, "could not append call record");
+        }
+    }
     // The harness's notes the run sent — the calendar reference
     // (`Agent::now_notes`), which is no longer in the messages: what the
     // run read, kept beside what it said. After the messages, which
@@ -394,6 +411,12 @@ pub enum Record {
     GoalContextClear,
 
     Message(Message),
+    /// Execution metadata only. Never replayed as a message or a receipt.
+    Call {
+        session_id: String,
+        #[serde(flatten)]
+        call: call::Call,
+    },
     /// Written when a run finishes, so `sessions show` can report cost without
     /// replaying the whole transcript.
     Summary {
@@ -2285,6 +2308,7 @@ impl Session {
         let mut sink = self;
         record_run_messages_and_metadata(
             &mut sink,
+            &self.meta.id,
             before,
             convo,
             |session, record| session.append(record),
@@ -2945,7 +2969,7 @@ impl Session {
                 Ok(Record::Grants { grants: recorded }) => grants = recorded,
                 Ok(Record::Summary { .. }) => {}
                 // For the corpus, not the conversation: nothing to rebuild.
-                Ok(Record::SpokenDirection(_)) => {}
+                Ok(Record::SpokenDirection(_) | Record::Call { .. }) => {}
                 // A run's notes are never part of the conversation it rebuilds,
                 // but what they carried armed it, and the transcript is how a
                 // torn taint record is re-derived (`Taint::arm_for_content`'s
@@ -3095,6 +3119,7 @@ impl Session {
                         );
                     }
                 }
+                Ok(Record::Call { .. }) => {}
                 Ok(_) => {}
                 Err(e) => tracing::debug!(error = %e, "skipping malformed transcript line"),
             }
@@ -3564,8 +3589,8 @@ impl Marks {
 
     /// `items` without those from a session a mark withdraws, and how many
     /// went — for a reader that takes a store keyed by session id rather
-    /// than a session listing (the reflections `sessions compare` and
-    /// `validate` probe with; review of #382).
+    /// than a session listing (the reflections `validate` probes with;
+    /// review of #382).
     pub fn keep_unmarked<T>(
         &self,
         items: Vec<T>,
@@ -4011,10 +4036,8 @@ mod tests {
     use super::*;
     use crate::message::Block;
 
-    fn tmpdir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mecha-session-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmpdir() -> crate::testdir::TestDir {
+        crate::testdir::TestDir::new("session")
     }
 
     fn meta_with_id(id: &str) -> SessionMeta {
@@ -4834,6 +4857,26 @@ mod tests {
         })
         .unwrap();
         assert!(wire.contains(r#""features_on":["frontdoor"]"#), "{wire}");
+    }
+
+    #[test]
+    fn legacy_outcome_loads() {
+        let dir = tmpdir();
+        let session = Session::create(&dir, meta_with_id("20260101T000000-legacy")).unwrap();
+        let mut row = serde_json::to_value(Record::Outcome(RunStats {
+            duration_secs: Some(1.5),
+            ..Default::default()
+        }))
+        .unwrap();
+        row["label"] = serde_json::json!("neutral");
+        row["valence"] = serde_json::json!({"positive": 1.0});
+        row["lessons"] = serde_json::json!(["retired"]);
+        let mut text = std::fs::read_to_string(&session.path).unwrap();
+        text.push_str(&row.to_string());
+        std::fs::write(&session.path, text).unwrap();
+        let t = Session::read(&session.path).unwrap();
+        assert_eq!(t.outcomes.len(), 1);
+        assert_eq!(t.outcomes[0].duration_secs, Some(1.5));
     }
 
     /// `Transcript::outcomes` / `outcome_positions`: every run's outcome, in
@@ -5782,7 +5825,8 @@ mod tests {
     fn the_session_directory_is_owner_only() {
         use std::os::unix::fs::PermissionsExt;
         // A fresh path, so `create` makes the directory itself.
-        let dir = std::env::temp_dir().join(format!("mecha-session-{}", uuid::Uuid::new_v4()));
+        let root = tmpdir();
+        let dir = root.join("sessions");
         Session::create(&dir, meta_with_id("20260101T000000-perms")).unwrap();
 
         // Transcripts hold whatever the tools returned — mail bodies

@@ -82,7 +82,7 @@ GRAPH_FIXTURE_MARKER = {json.dumps(str(other_spawn))}
         with (root / (label + ".stdout")).open("w") as out, (root / (label + ".stderr")).open("w") as err:
             return subprocess.run([str(binary), *tail], cwd=work, env=env, stdout=out, stderr=err, timeout=TIMEOUT).returncode
 
-    restrictions = ["--no-code-tool", "--no-grants", "--no-learned-rules", "--no-past-appraisals", "--no-success-examples", "--no-messages", "--no-hooks", "--no-fallback", "--no-outbox"]
+    restrictions = ["--no-code-tool", "--no-grants", "--no-learned-rules", "--no-messages", "--no-hooks", "--no-fallback", "--no-outbox"]
     names = ["fs_read", "goal_context", "selected__kg_search", "selected__kg_entity", "selected__kg_task_list"]
     command = [str(binary), "chat", *restrictions, "--dynamic-goals", "--episodic-memory", str(manifest), "--memory-graph-server", "selected"]
     command += [flag for name in names for flag in ("--tool", name)]

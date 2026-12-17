@@ -58,6 +58,7 @@ pub mod backlog;
 pub mod batch;
 pub mod boredom;
 pub mod brief;
+pub mod browser;
 pub mod build_source;
 pub mod cache_lens;
 pub mod camera;
@@ -72,6 +73,7 @@ pub mod comfy;
 pub mod comfyui_unit;
 pub mod compact;
 pub mod comparison;
+pub mod conclusion;
 pub mod config;
 pub mod counterfactual;
 pub mod cron;
@@ -185,6 +187,7 @@ pub mod memory_support_workflow;
 #[cfg(feature = "memory-prototype")]
 pub mod memory_trial_provider;
 pub mod message;
+pub mod notification;
 pub mod office;
 pub mod on_demand;
 pub mod onboarding;
@@ -230,6 +233,8 @@ pub mod success;
 pub mod surface;
 pub mod system;
 pub mod tenure;
+#[doc(hidden)]
+pub mod testdir;
 pub(crate) mod text;
 pub mod title;
 pub mod tomlform;
@@ -315,6 +320,5 @@ mod process_alive_tests {
 pub mod workspace_files;
 
 pub mod planning;
-pub mod pointwise;
 
 pub mod mismatch;

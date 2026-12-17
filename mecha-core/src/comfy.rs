@@ -20,8 +20,7 @@ use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 /// Whether a URL's host is this machine: a loopback IP, or `localhost`.
-/// The one statement of that rule — [`loopback_url`] and the point-wise
-/// pass's R29 check (`pointwise::on_this_machine`) both ask it.
+/// The one statement of that rule — [`loopback_url`] asks it.
 pub fn is_loopback(url: &reqwest::Url) -> bool {
     // `host_str` brackets an IPv6 literal; an IP parses, anything else is a
     // name, and the only name that is this machine by definition is localhost.

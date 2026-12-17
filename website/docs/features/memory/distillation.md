@@ -68,7 +68,6 @@ What gets pushed:
   "meta": {
     "taint": { "private": true, "untrusted": false },
     "distilled_by": "<model id>",
-    "affect": "distress",
     "goal_errors": [
       { "channel": "counter", "sign": -0.5, "agency": "owner",
         "visible": false, "cite": { "kind": "counter", "id": "stop_cause" } }
@@ -125,7 +124,7 @@ reader*.
 
 ### The episode carries how the session went
 
-`affect` and the goal errors are [the appraisal](/docs/features/appraisal/reference) of
+The goal errors are [the appraisal](/docs/features/appraisal/reference) of
 the session, riding on `meta` beside the taint snapshot — never inside the
 episode body, which is the model's prose. They are meant to give the graph's
 review queue a **salience ordering**, so that a session that carried a signed
@@ -178,20 +177,13 @@ A few things hold:
   together.
 - **It stores one appraisal per session.** A re-run finds the one on record
   and makes no model call for it.
-- **It is shadow.** Nothing reads an appraisal yet except you:
-  `mecha sessions appraise <session>` prints one, with its taint label beside
-  it. An appraisal that fails costs only itself — the episode goes to the
-  graph either way.
+- **The episode stands on its own.** It goes to the graph even if the
+  appraisal fails. Read the appraisal and its taint status with
+  `mecha sessions appraise <session>`.
 
 The follow-up adds real time to each session, mostly generation. Measured on
 eight real sessions it took 20–137 s of a seat, a median of about a minute,
 with the episode's whole prompt read from the server's cache each time.
-
-Every pass that writes — even one with nothing new to distill — then adds
-what [`mecha sessions compare`](/docs/features/learning#mecha-sessions-compare--policies-at-the-moments-you-decided)
-decided to the appraisals it bears on: [the losing
-arm](/docs/features/appraisal/reference#what-a-losing-arm-taught). This makes
-no model call.
 
 ## Distillation is not learning
 

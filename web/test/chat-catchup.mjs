@@ -15,14 +15,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { autoFrom } from '../src/lib/chat-auto.js';
-import { placeDrafts, supersededBy, unfilled } from '../src/lib/chat-drafts.js';
+import { draftEntry, placeDrafts, supersededBy, unfilled } from '../src/lib/chat-drafts.js';
+import { draftCard, discardRequest, editRequest } from '../src/lib/draft-card.js';
+import { demotionLine, withNotes } from '../src/lib/outbox-view.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const src = fs.readFileSync(path.join(here, '..', 'src', 'lib', 'Chat.svelte'), 'utf8');
+const chat = fs.readFileSync(path.join(here, '..', 'src', 'lib', 'Chat.svelte'), 'utf8');
 
-function readOut(marker, end = '\n  }\n') {
+const review = fs.readFileSync(path.join(here, '..', 'src', 'lib', 'DraftCard.svelte'), 'utf8');
+
+function readOut(marker, end = '\n  }\n', src = chat) {
   const start = src.indexOf(marker);
-  if (start < 0) throw new Error(`Chat.svelte no longer defines ${marker.trim()}`);
+  if (start < 0) throw new Error(`${src === chat ? 'Chat' : 'DraftCard'}.svelte no longer defines ${marker.trim()}`);
   return src.slice(start, src.indexOf(end, start) + end.length);
 }
 
@@ -36,7 +40,36 @@ const lifted = `${readOut('  const pageOnly = ', ';\n')}
 // on the wire, and these add to it.
 const liftedDrafts = `${readOut('  const fillingDrafts = ', ';\n')}
   ${readOut('  function fillDrafts() {')}
-  ${readOut('  async function releaseDraft(entry) {')}`;
+  ${readOut('  function draftChanged(updated, note) {')}`;
+
+// The component stays mounted by id while the transcript entry changes.
+// Feed its actual verbs the same model as the buttons, holding the requests
+// on the page's wire so a read can overtake them.
+const makeCard = new Function('fetch', 'onchange', 'id', 'current', 'helpers', `
+  const { draftCard, discardRequest, editRequest, demotionLine, withNotes } = helpers;
+  let busy = false, failure = null, stale = false, notice = '', mode = 'read', heldStamp = 0;
+  let detail, heldNow, send, sendRefusal, canEdit, onhold, rejectReason;
+  // What the page was told before each write, and what was on the wire then.
+  const writes = [];
+  const onwrite = (draft) => writes.push(draft);
+  const alive = true, title = 'Plans';
+  ${['submit', 'reload', 'act', 'approve', 'reject', 'save'].map((name) =>
+    readOut('  async function ' + name + '(', undefined, review)).join('\n')}
+  return {
+    run(verb, ...args) {
+      detail = current().draft;
+      ({ send, sendRefusal, canEdit } = draftCard(detail, heldNow));
+      return { approve, reject, save }[verb](...args);
+    },
+    get busy() { return busy; },
+    get error() { return failure; },
+    get stamp() { return heldStamp; },
+    get writes() { return writes; },
+    get recipients() { return heldNow; },
+    set recipients(value) { heldNow = value; },
+    set detail(value) { detail = value; },
+    set hold(value) { onhold = value; },
+  };`);
 
 // One page: the component's state as plain variables, and the reads it
 // makes held until the test answers them.
@@ -50,6 +83,7 @@ function page({ drafts = false } = {}) {
     'placeDrafts',
     'supersededBy',
     'unfilled',
+    'draftEntry',
     `let entries = [], running = false, partialRun = false, liveFrom = 0, doneSeq = 0;
      let task, incognito, todo, taint, model, mode, auto, usage, error = null;
      let gone = false, key = 'k', viewSignal = null, loadGen = 0, todoGen = 0;
@@ -58,11 +92,11 @@ function page({ drafts = false } = {}) {
      const memorySessions = new Map();
      function closeIncognito(why) { gone = why; entries = []; }
      function scrollDown() {}
-     ${drafts ? liftedDrafts : 'function fillDrafts() {}\n async function releaseDraft() {}'}
+     ${drafts ? liftedDrafts : 'function fillDrafts() {}'}
      ${lifted}
      return {
        load, catchUp, refreshTodo,
-       release(id) { return releaseDraft(entries.find((e) => e.kind === 'draft' && e.id === id)); },
+       onchange: typeof draftChanged === 'function' ? draftChanged : null,
        get entries() { return entries; },
        get todo() { return todo; },
        push(e) { entries.push(e); },
@@ -70,7 +104,16 @@ function page({ drafts = false } = {}) {
        get gone() { return gone; },
        done() { doneSeq += 1; },
      };`
-  )(fetch, autoFrom, placeDrafts, supersededBy, unfilled);
+  )(fetch, autoFrom, placeDrafts, supersededBy, unfilled, draftEntry);
+  const cards = new Map();
+  p.card = (id) => {
+    const current = () => p.entries.find((e) => e.kind === 'draft' && e.id === id);
+    if (!cards.has(id)) cards.set(id, makeCard(fetch, p.onchange, id, current, {
+      draftCard, discardRequest, editRequest, demotionLine, withNotes,
+    }));
+    return cards.get(id);
+  };
+  p.release = (id) => p.card(id).run('approve');
   p.wire = wire;
   return p;
 }
@@ -163,7 +206,7 @@ function is(actual, expected, what) {
   p.wire.shift().resolve(reply(200, transcript(['earlier'], true)));
   await first;
   // The live offer's card, then the re-read at done, whose list has it.
-  p.push({ kind: 'draft', id: 'd1', draft: { headline: 'Re: Plans' }, showSource: true });
+  p.push({ kind: 'draft', id: 'd1', draft: { headline: 'Re: Plans' }, later: true });
   p.push({ kind: 'draft', id: 'd-elsewhere' });
   const again = p.catchUp('k');
   p.wire.shift().resolve(
@@ -185,7 +228,7 @@ function is(actual, expected, what) {
     'the card sits under the call that staged it, and is not also carried'
   );
   const card = p.entries.find((e) => e.id === 'd1');
-  is([card.draft.headline, card.showSource], ['Re: Plans', true], 'and it keeps what the page had fetched and opened');
+  is([card.draft.headline, card.later], ['Re: Plans', true], 'and it keeps the fetched draft and Later');
 
   // Released from anywhere: the next read says so in the same place.
   const later = p.catchUp('k');
@@ -226,7 +269,7 @@ function is(actual, expected, what) {
     ],
     drafts: [{ id: 'd1', call_id: 'call-1', status: 'pending', label: 'Reply', headline: 'Re: Plans' }],
   };
-  const object = { id: 'd1', label: 'Reply', headline: 'Re: Plans', headers: [], other: [] };
+  const object = { id: 'd1', status: 'pending', tool: 'mail__mail_send', body: 'Plans', label: 'Reply', headline: 'Re: Plans', headers: [], other: [] };
   const card = (p) => p.entries.find((e) => e.id === 'd1');
   const opened = async () => {
     const p = page({ drafts: true });
@@ -262,15 +305,119 @@ function is(actual, expected, what) {
     take(p, '/api/outbox/d1').resolve(reply(200, object));
     await tick();
     const sending = p.release('d1');
-    is(card(p).busy, true, 'Send now marks the card busy');
+    is(p.card('d1').busy, true, 'Send now marks the card busy');
+    // A page that keeps a copy of the draft drops it before the answer:
+    // a write that landed and a reload that failed must not leave it one
+    // from before the write (review of #1114).
+    is(p.card('d1').writes, ['d1'], 'and the page is told a write is going out');
     await reread(p);
-    is(card(p).busy, true, 'which a re-read carries onto the new card');
+    is(p.card('d1').busy, true, 'which a re-read carries onto the new card');
     take(p, '/api/outbox/d1/approve').resolve(reply(500));
     await tick();
     take(p, '/api/outbox/d1').resolve(reply(200, { ...object, error: 'the mailbox refused it' }));
     await sending;
-    is([card(p).busy, card(p).error], [false, 'nope'], 'a failed send frees the card on the page and says why');
+    is([p.card('d1').busy, p.card('d1').error], [false, 'nope'], 'a failed send frees the card on the page and says why');
+    is(p.card('d1').stamp, 1, 'the failed send asks for a new read of the recipients');
     is(card(p).draft.error, 'the mailbox refused it', 'and the card is read again, for what the store now says');
+  }
+
+  // A reply is sent with the recipients its card read, so the release is
+  // held to them. One whose recipients were not read is not sent at all:
+  // nothing goes on the wire, the card says why.
+  {
+    const held = { ...object, tool: 'mail__mail_reply', args: { thread_id: 't1', body_markdown: 'hi' } };
+    const p = await opened();
+    take(p, '/api/outbox/d1').resolve(reply(200, held));
+    await tick();
+    const unread = p.release('d1');
+    await unread;
+    is(waiting(p, '/approve'), 0, 'a reply whose recipients were not read is not sent');
+    is(
+      [p.card('d1').busy, p.card('d1').error, p.card('d1').stamp],
+      [false, 'Who this reply goes to has not been read yet, so it cannot be sent.', 0],
+      'the card says why without sending'
+    );
+
+    p.card('d1').recipients = { status: 'ok', to: ['priya@example.edu'], cc: [] };
+    const sending = p.release('d1');
+    const sent = take(p, '/api/outbox/d1/approve');
+    is(
+      [sent.opts.method, JSON.parse(sent.opts.body)],
+      ['POST', { recipients: { to: ['priya@example.edu'], cc: [] } }],
+      'with them read, the release carries the list the card showed'
+    );
+    // A re-read rebuilds the card. The list it read is kept with it: the
+    // draft on screen has not changed, so nothing would read one again.
+    await reread(p);
+    is(p.card('d1').recipients?.to, ['priya@example.edu'], 'a re-read keeps the recipients the card read');
+    is(p.card('d1').stamp, 0, 'and its count of reads asked for');
+    sent.resolve(reply(200));
+    await sending;
+    is(p.entries.at(-1).state, 'sent', 'and the card becomes the sent line');
+  }
+
+  // A page can delay a send but cannot change what the press approved.
+  {
+    const p = await opened();
+    const draft = { ...object, tool: 'mail__mail_reply', args: { thread_id: 't1' } };
+    take(p, '/api/outbox/d1').resolve(reply(200, draft));
+    await tick();
+    let held;
+    const review = p.card('d1');
+    review.recipients = { status: 'ok', to: ['lee@example.edu'], cc: [] };
+    review.hold = (action) => (held = action);
+    await p.release('d1');
+    is(waiting(p, '/approve'), 0, 'a held send waits for the page');
+    review.recipients.to[0] = 'alex@example.com';
+    const sending = held.send();
+    const sent = take(p, '/api/outbox/d1/approve');
+    is(JSON.parse(sent.opts.body).recipients.to, ['lee@example.edu'], 'the hold keeps the recipients shown at the press');
+    sent.resolve(reply(200));
+    await sending;
+  }
+
+  // Save & send and Discard must also settle the current entry.
+  {
+    const p = await opened();
+    take(p, '/api/outbox/d1').resolve(reply(200, object));
+    await tick();
+    const saving = p.card('d1').run('save', 'Updated plans', true);
+    const edit = take(p, '/api/outbox/d1/edit');
+    is(waiting(p, '/approve'), 0, 'Save & send waits for the edit');
+    await reread(p);
+    edit.resolve(reply(200));
+    await tick();
+    take(p, '/api/outbox/d1/approve').resolve(reply(200));
+    await saving;
+    is(card(p).state, 'sent', 'Save & send settles the current entry');
+  }
+  {
+    const p = await opened();
+    take(p, '/api/outbox/d1').resolve(reply(200, object));
+    await tick();
+    const discarding = p.card('d1').run('reject', 'Already handled');
+    await reread(p);
+    // The same callbacks serve the outbox pane. Its selection can
+    // change even while a Discard is on the wire.
+    const other = { ...object, id: 'd2' };
+    p.push({ kind: 'draft', id: other.id, draft: other });
+    p.card('d1').detail = other;
+    take(p, '/api/outbox/d1/reject').resolve(reply(200));
+    await discarding;
+    is(card(p).state, 'rejected', 'Discard settles the current entry');
+    is(p.entries.at(-1).kind, 'draft', 'a late Discard leaves the next draft alone');
+  }
+
+  // Anything that is not a reply goes as it did, with nothing to read first.
+  {
+    const p = await opened();
+    take(p, '/api/outbox/d1').resolve(reply(200, { ...object, tool: 'mail__mail_send', args: { to: 'priya@example.edu' } }));
+    await tick();
+    const sending = p.release('d1');
+    const sent = take(p, '/api/outbox/d1/approve');
+    is([sent.opts.method, sent.opts.body], ['POST', undefined], 'a new mail is released as before');
+    sent.resolve(reply(200));
+    await sending;
   }
 
   // The same race, and the send works: the card on the page becomes the line.

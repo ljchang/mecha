@@ -269,6 +269,7 @@ pub fn held_outside_content(transcript: &str) -> bool {
             Record::Message(_) | Record::Rewrite { .. } | Record::Extend { .. } => covered = false,
             // What carries nothing into the conversation, by name.
             Record::Meta(_)
+            | Record::Call { .. }
             | Record::ChatMemory { .. }
             | Record::Summary { .. }
             | Record::Outcome(_)

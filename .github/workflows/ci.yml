@@ -337,6 +337,10 @@ jobs:
       # The same kind of contract for the helper the bench scripts ask a
       # router through: its answer, and that asking never loads a model.
       - run: python3 scripts/test_served_props.py
+      # The worktree audit's buckets are read as "safe to remove": that
+      # uncommitted work, a merge in flight and a `gh` that could not answer
+      # never land in `remove`.
+      - run: python3 scripts/test_worktree_audit.py
 
   # The history task source a driven run is set up and graded by
   # (eval/fixtures/mecha_history.py, DRIVER-DESIGN.md §3): that the run's clone
@@ -441,6 +445,18 @@ jobs:
         env:
           MECHA_TEST_REQUIRE_BACKENDS: "1"
         run: cargo test --workspace --locked --test sandbox_backends --test mcp_server --test mcp_selected_graph --test run_lifecycle --test serve_lifecycle --test driven_run
+
+      # The browser's jail, with the runner's own Chrome: a page loads
+      # through the proxy, and nothing on the machine is reachable from it.
+      # The first is the library's test (a loopback fixture, admitted by a
+      # test-only constructor); the second is the real `mecha` as the relay
+      # and the real policy.
+      - name: The browser's jail, with skips promoted to failures
+        env:
+          MECHA_TEST_REQUIRE_BACKENDS: "1"
+        run: |
+          cargo test -p mecha-core --locked --lib -- browser:: tool::browse
+          cargo test -p mecha-cli --locked --test browser_jail
 
       # Code mode's interpreter: the pinned monty worker inside bwrap. The
       # test fetches the worker's wheel itself (`worker::ensure`, sha256-

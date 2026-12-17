@@ -5,6 +5,7 @@
 //! the same trait object, so the agent loop never learns the difference.
 
 pub mod ask;
+pub mod browse;
 pub mod builtin;
 pub mod code;
 pub mod concepts;
@@ -19,6 +20,7 @@ pub mod hud;
 pub mod image_library;
 pub mod image_view;
 pub mod library;
+pub mod pattern;
 pub mod persona_propose;
 pub mod profile;
 pub mod propose_job;
@@ -121,7 +123,8 @@ pub struct ToolOutput {
 }
 
 /// Failure evidence produced by an in-process tool adapter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ToolFailureKind {
     Transport,
 }
@@ -542,6 +545,12 @@ pub trait Tool: Send + Sync {
         None
     }
 
+    /// Arguments reserved for a reviewed release. The loop stages no
+    /// draft carrying any of them ([`crate::carried::release_only_refusal`]).
+    fn release_only_arg(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Whether a server outside the harness provides this tool (an MCP
     /// server's). Asked by a front end deciding what only use can reveal
     /// about a tool (`tool::episodes`: a server's first working call is
@@ -672,6 +681,12 @@ pub trait Tool: Send + Sync {
     /// writes. A new tool that starts a child run must therefore override
     /// this, or a live replay will treat it as a read.
     fn runs_a_fresh_conversation(&self) -> bool {
+        false
+    }
+
+    /// Can a scripted refusal fire in a child this tool runs? Only for
+    /// startup diagnostics (`inert_rules`), never for dispatch.
+    fn has_child_tool(&self, _name: &str) -> bool {
         false
     }
 
@@ -1060,23 +1075,7 @@ pub struct ToolCtx {
     pub goal_guidance: bool,
     /// Version seen by the provider that requested the current tool batch.
     pub goal_context_version: Arc<std::sync::Mutex<Option<crate::goal_context::ContextVersion>>>,
-    pub goal_lessons: Vec<crate::planning::Lesson>,
     pub goal_examples: Vec<crate::planning::Example>,
-    /// Past clean appraisals of this run's situation and goal, for
-    /// `goal_context` to serve on demand (I2, built as 2c-2). `None` is the
-    /// lever off (`Lever::PastAppraisals`), and the tool's answer is then
-    /// the bytes it was before the lever existed. Only a
-    /// [`crate::appraisal_store::Clean`] can be held here, so a tainted
-    /// appraisal cannot be served whatever the caller loaded.
-    pub goal_appraisals: Option<crate::appraisal_store::PastAppraisals>,
-    /// Planning success examples for `goal_context` to serve on demand (L2,
-    /// built as 2e-4b-1, R40), ahead of `goal_examples`. `None` is the lever
-    /// off (`Lever::SuccessExamples`), and the answer is then the bytes it
-    /// was before the lever existed. Holds the whole pool and is re-keyed
-    /// on the registry the run starts with (`ServedSuccesses::for_registry`),
-    /// as past appraisals are, since a front-end may withhold or insert a
-    /// tool after the block is rendered.
-    pub success_examples: Option<crate::planning::ServedSuccesses>,
     pub step_checks: Option<std::sync::Arc<std::sync::Mutex<Vec<crate::step::CheckRequest>>>>,
     /// Checks are enabled, but the run has no registered `shell`. Stamped
     /// by the agent each run; a missing queue alone can also mean that the
@@ -1401,10 +1400,7 @@ impl Default for ToolCtx {
             goal_commitments: None,
             goal_guidance: false,
             goal_context_version: Arc::default(),
-            goal_lessons: Vec::new(),
             goal_examples: Vec::new(),
-            goal_appraisals: None,
-            success_examples: None,
             step_checks: None,
             step_checks_unavailable: false,
             run_posture: None,
@@ -2209,8 +2205,8 @@ impl FileDenyApprover {
     }
 }
 
-/// The rules that can never fire in a run because they name a tool no
-/// registered tool answers to — a typo, or a tool an arm's lever removed.
+/// Rules that can never fire because neither the run nor a child it can
+/// start has the named tool. Children inherit scripted refusals too.
 /// Nothing narrower: a read-only tool reaches an approver under a `prompt`
 /// rule or the interlock, and calling its rule inert told an operator to
 /// delete a live one (found on review). Checked by `setup::build` against
@@ -2224,10 +2220,8 @@ pub fn inert_rules<'a>(
         if r.tool == "*" {
             return None;
         }
-        match registry.get(&r.tool) {
-            None => Some((r, "names no tool in this run")),
-            Some(_) => None,
-        }
+        (registry.get(&r.tool).is_none() && !registry.iter().any(|t| t.has_child_tool(&r.tool)))
+            .then_some((r, "names no tool in this run"))
     })
 }
 

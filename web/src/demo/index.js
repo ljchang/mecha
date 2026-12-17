@@ -29,6 +29,17 @@
 
 import * as fx from './fixtures.js';
 
+// Who a staged reply goes to, as `mecha-mail reply-recipients` answers:
+// the newest sender, who wrote after the draft was staged.
+const threadRecipients = {
+  account: 'work',
+  to: ['ines@example.edu'],
+  cc: [],
+  answers: { id: 'AAMkADFiNjVk…', from: 'ines@example.edu', own: false },
+  reply_to: [],
+  follows_reply_to: false,
+};
+
 const json = (value) =>
   new Response(JSON.stringify(value), {
     status: 200,
@@ -112,6 +123,7 @@ export const ROUTES = [
   ['GET', /^\/api\/mail\/calendars$/, () => fx.mailCalendars],
   // Any month: the demo's events are in the reader's current week.
   ['GET', /^\/api\/calendar\/events$/, (url) => fx.calendarMonth(url.searchParams.get('month') ?? '')],
+  ['GET', /^\/api\/calendar\/jobs$/, () => fx.calendarJobs()],
   // A tick is drawn by the page at once; the demo has no home to keep it in.
   ['POST', /^\/api\/calendar\/choice$/, () => ({ choices: [] })],
   // Accepted and not kept: the demo's month is the same on the next read.
@@ -153,9 +165,9 @@ export const ROUTES = [
     // `/api/mail/read` answers with `mecha mail show`'s text, not JSON — the
     // header block, then `--- ` message blocks — so render the fixture that way.
     (url) => {
-      const t = fx.mailRead[url.searchParams.get('thread')] ?? fx.mailRead['thr-8812'];
+      const t = fx.mailRead[url.searchParams.get('thread')] ?? fx.mailRead.fallback;
       // A thread the outbox rereads is served as mecha-mail writes it.
-      if (t.raw) return new Response(t.raw, { headers: { 'content-type': 'text/plain' } });
+      if (t.raw) return new Response(`account:   work\nthread:   ${url.searchParams.get('thread')}\n\n${t.raw}`, { headers: { 'content-type': 'text/plain' } });
       return new Response(`subject:   ${t.subject}\n\n--- ${t.meta}\nSubject: ${t.subject}\nMessage id (for mail_reply): ${url.searchParams.get('thread') ?? 'thr-8812'}\n\n${t.body}\n`, {
         headers: { 'content-type': 'text/plain' },
       });
@@ -165,7 +177,35 @@ export const ROUTES = [
   ['GET', /^\/api\/outbox$/, () => fx.outbox],
   // A draft's carried file: built into a URL and fetched by the viewer, so
   // `check-demo`'s scanner does not see it. Named here by hand.
-  ['GET', /^\/api\/outbox\/[^/]+\/file$/, () => new Response('the demo keeps no files', { status: 404 })],
+  ['GET', /^\/api\/outbox\/([^/]+)\/file$/, (url, [id]) =>
+    id === 'ob-4417' && url.searchParams.get('name') === 'schedule.txt'
+      ? text(fx.reviewSchedule)
+      : new Response('no such file', { status: 404 })],
+  ['GET', /^\/api\/outbox\/[^/]+\/recipients$/, () => threadRecipients],
+  [
+    'POST',
+    /^\/api\/outbox\/([^/]+)\/recipients$/,
+    (_url, [id], init) => {
+      const draft = fx.outboxDetail[id];
+      if (!draft || draft.delivery_uncertain || draft.tool !== 'mail__mail_reply') {
+        return new Response('This draft cannot be re-addressed.', { status: 400 });
+      }
+      const { to = [], cc = [], answers_id: shown } = JSON.parse(init?.body ?? '{}');
+      if (!to.length || [...to, ...cc].some((a) => !/^[^@<>,\s]+@[^@<>,\s]+$/.test(a))) {
+        return new Response('Enter one address per entry and at least one in To.', { status: 400 });
+      }
+      const { id: message, from } = threadRecipients.answers;
+      if (shown !== message) {
+        return new Response('This reply would now answer a different message from the one this card showed.', { status: 409 });
+      }
+      const changed = cc.length > 0 || to.some((a) => a.trim().toLowerCase() !== from);
+      if (changed) draft.args.recipients = { to, cc, answers: { id: message, from } };
+      else delete draft.args.recipients;
+      draft.edited = changed;
+      draft.edited_by = 'owner';
+      return { ok: true, output: 'edited' };
+    },
+  ],
   ['GET', /^\/api\/outbox\/([^/]+)$/, (_url, [id]) => fx.outboxDetail[id] ?? fx.outboxDetail['ob-4417']],
 
   ['GET', /^\/api\/queue$/, () => fx.queue],
@@ -359,7 +399,7 @@ export const ROUTES = [
   // and End rather than the fixture conversation under an incognito key.
   ['GET', /^\/api\/chat\/([^/]+)$/, (_url, [key]) =>
     key.startsWith('incognito-')
-      ? { ...fx.transcript, entries: [], todo: [], taint: { private: false, untrusted: false }, usage: null, incognito: true }
+      ? { ...fx.transcript, entries: [], drafts: [], todo: [], taint: { private: false, untrusted: false }, usage: null, incognito: true }
       : fx.transcript],
   // The plan alone, as the transcript read above carries it — an incognito
   // chat's is empty, like the rest of it.
@@ -371,6 +411,11 @@ export const ROUTES = [
   ['GET', /^\/api\/model$/, () => fx.modelList],
   ['POST', /^\/api\/incognito$/, () => ({ key: 'incognito-demo' })],
   ['POST', /^\/api\/incognito\/[^/]+\/(end|alive)$/, () => text('')],
+  // The bell. Its stream is an `EventSource` too, and stays silent here:
+  // the demo has no unattended runs, so the bell is drawn and empty.
+  ['GET', /^\/api\/notifications$/, () => ({ items: [], unread: 0, unreadable: 0 })],
+  ['POST', /^\/api\/notifications\/read$/, () => ({ items: [], unread: 0, unreadable: 0 })],
+  ['GET', /^\/api\/notifications\/events$/, () => text('')],
   // Never reached: `EventSource` is replaced wholesale below, so the stream
   // does not go through `fetch` at all. Listed anyway, because `check-demo`
   // asks this table whether every endpoint the app reaches is accounted for,
@@ -536,7 +581,10 @@ export function installDemo() {
       this.url = url;
       this.onmessage = null;
       this.readyState = 1;
-      stream = this;
+      // `stream` is the chat's, which a scripted run pushes to. The shell's
+      // bell opens a stream of its own for the page's whole life, and must
+      // not take the chat's place.
+      if (!String(url).startsWith('/api/notifications/')) stream = this;
     }
 
     push(event) {

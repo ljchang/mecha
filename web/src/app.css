@@ -48,11 +48,12 @@
    * argument as `tui::list_height` in CLAUDE.md, in CSS.
    *
    * `--gutter-gear` is the right-hand side of a view *header*, which on a
-   * phone must leave the shell's floating gear its corner. On a wide
+   * phone must leave the shell's floating gear its corner, and the
+   * notification bell beside it (36px more, since 2026-12-14). On a wide
    * window the gear has moved to the foot of the nav rail, so the reason
    * for the difference is gone and the two agree again. */
   --gutter: 20px;
-  --gutter-gear: 56px;
+  --gutter-gear: 92px;
 
   --sans: Inter, system-ui, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, monospace;

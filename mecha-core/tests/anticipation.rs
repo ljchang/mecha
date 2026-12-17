@@ -2,7 +2,7 @@
 use mecha_core::{
     agent::Taint,
     anticipation::{Commitment, Evidence, Kind, OutcomeInput, Resolution, Verdict, Verification},
-    appraisal::{self, Affect, SessionRecords},
+    appraisal::{self, Cite, SessionRecords},
     goal::GoalRef,
     outbox::{OutboxItem, OutboxKind, OutboxStore, Provenance},
     session::RunStats,
@@ -197,7 +197,7 @@ fn delivered_error_and_attributable_impact_have_real_appraisal_producers() {
         .store
         .record_outcome(&draft.id, feedback(&pid, Verdict::ErrorExposed))
         .is_err());
-    assert_eq!(appraise(&pending).label, Affect::Neutral);
+    assert!(appraise(&pending).errors.is_empty());
     f.store.begin_delivery(&draft.id).unwrap();
     f.store
         .resolve(&draft.id, "sent", None, mecha_core::closure::Actor::Owner)
@@ -206,7 +206,7 @@ fn delivered_error_and_attributable_impact_have_real_appraisal_producers() {
         .store
         .record_outcome(&draft.id, feedback(&pid, Verdict::ErrorExposed))
         .unwrap();
-    assert_eq!(appraise(&error).label, Affect::Embarrassment);
+    assert!(appraise(&error).errors[0].visible);
     assert_eq!(
         appraise(&error).errors.len(),
         1,
@@ -222,13 +222,22 @@ fn delivered_error_and_attributable_impact_have_real_appraisal_producers() {
     impact.supersedes = Some(error.outcomes[0].known().unwrap().id.clone());
     let harmed = f.store.record_outcome(&draft.id, impact).unwrap();
     let a = appraise(&harmed);
-    assert_eq!(a.label, Affect::Guilt);
+    assert!(matches!(
+        a.errors[0].cite,
+        Cite::Outcome {
+            verdict: Verdict::Harm,
+            ..
+        }
+    ));
     assert_eq!(a.errors.len(), 1);
     assert_eq!(a.errors[0].goal, Some(GoalRef::Task("meeting".into())));
     let mut withdraw = feedback(&pid, Verdict::Withdrawn);
     withdraw.supersedes = Some(harmed.outcomes[1].known().unwrap().id.clone());
     let withdrawn = f.store.record_outcome(&draft.id, withdraw).unwrap();
-    assert_eq!(appraise(&withdrawn).label, Affect::Neutral);
+    assert!(!appraise(&withdrawn)
+        .errors
+        .iter()
+        .any(|e| matches!(e.cite, Cite::Outcome { .. })));
     assert_eq!(withdrawn.outcomes.len(), 3);
     assert_eq!(
         withdrawn.prediction_resolution(withdrawn.predictions.last().unwrap().known().unwrap()),
@@ -267,7 +276,7 @@ fn harm_needs_a_commitment_and_an_owner_rewrite_cannot_be_attributed_to_mecha() 
         .store
         .resolve(&draft.id, "sent", None, mecha_core::closure::Actor::Owner)
         .unwrap();
-    assert_eq!(appraise(&sent).label, Affect::Distress);
+    assert!(appraise(&sent).errors.iter().any(|e| e.sign < 0.0));
     assert!(f
         .store
         .record_outcome(&draft.id, feedback(&pid, Verdict::ErrorExposed))

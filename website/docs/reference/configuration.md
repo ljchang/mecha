@@ -241,13 +241,13 @@ change the server's `-c` or `-np`, change `context_window` to match. See
 | `step_checks` | bool | `true` | Run the checks a plan step declares, through ordinary guarded tool dispatch. |
 | `goal_guidance` | bool | `false` | Add fixed guidance drawn from the run's goal, the charter, and planning discrepancies. |
 | `sensors_in_brief` | bool | `true` | Include homeostat and commitment sensors in the diagnostician's brief; does not change tool permissions. |
-| `digests_in_brief` | bool | `true` | Show the nightly diagnostician a one-line digest of each session its candidate may be selected from: tool names, which failed, which came from outside, how the run stopped, and where you stepped in. It never shows arguments, results or anyone's words, and never the held-out sessions. Each proposal must then cite a session and a call. A brief carrying digests counts as private and untrusted, because a tool server chooses its own tool names. So on those nights the diagnostician can't fetch a page at an address it picks, and its web search uses only backends that never see a destination, at quick depth. Turn this off to restore both. |
-| `appraisals_in_brief` | bool | `true` | Show the nightly diagnostician the clean text appraisals of the sessions its candidate may be selected from — the eligible pool minus the random holdout — and never those of the held-out sessions that confirm a change. A brief carrying one counts as private data in that conversation. |
+| `digests_in_brief` | bool | — | **Removed.** Still accepted, so a config file that names it loads, and ignored; set to `false`, mecha says so once at start. It showed the nightly diagnostician a one-line digest of each session its candidate might be selected from. That nightly pass was removed on 2026-12-14, and `mecha diagnose` never showed digests. |
+| `appraisals_in_brief` | bool | — | **Removed.** Still accepted and ignored, as above. It showed the nightly diagnostician the clean text appraisals of the sessions its candidate might be selected from. |
 | `situation_brief` | bool | `false` | Put the recorded situation brief into the run's first message, as words. The brief is recorded either way. See [the situation brief](/docs/features/appraisal/reference#the-situation-brief). |
-| `past_appraisals` | bool | `false` | Let `goal_context` return up to three past appraisals of runs in the same situation toward the same goal, from runs that read no third-party content. Only when the model asks; nothing is added to the prompt. |
-| `success_examples` | bool | `false` | Let `goal_context` return, as a planning example, the order of tools a session called when you later verified its work (closed its task `done` and did not reopen it, closed its workflow, or answered its question and it finished). Only from sessions that read no third-party content, only in the same situation toward the same goal, and only when the model asks. Nothing is added to the prompt. See [what went right](/docs/features/appraisal/reference#planning-examples-from-what-went-right). |
+| `past_appraisals` | bool | — | **Removed on 2026-12-14.** Still accepted, so a config file that names it loads, and ignored; set to `true`, mecha says so once at start. It let `goal_context` return past appraisals. |
+| `success_examples` | bool | — | **Removed on 2026-12-14.** Still accepted and ignored, as above. It let `goal_context` return the order of tools from a session whose work you verified. `mecha sessions successes --examples` still lists them; see [what went right](/docs/features/appraisal/reference#planning-examples-from-what-went-right). |
 | `in_run_appraisal` | bool | `false` | Appraise a run while it runs (builds with memory only). At a few points of a `mecha run` or a typed web-chat turn — you say something more, a call is about to write or send, a result fails or comes back empty, the run ends — a separate pass with no tools is asked what the moment means for the run's goals and your charter, and the answer is stored in `~/.mecha/appraisals/in-run.jsonl`. Nothing is read back into the run. It runs only on a local model serving two or more slots, and never during a voice call; when it is on and cannot run, the run says why. Each appraisal is a second request on your model, so replies decode more slowly while one is in flight. |
-| `contrast_evidence` | bool | `false` | When `mecha reflect` turns a correction into a lesson, also show it the order of tools from a session you verified in the same situation (a task you closed `done` and did not reopen, a workflow you closed, a draft you sent unchanged, a question you answered). Only sessions that read no third-party content count. This changes only what the reflector sees, never a run's prompt. Ships off until it has been measured. See [what went right](/docs/features/appraisal/reference#corrections-beside-what-went-right). |
+| `contrast_evidence` | bool | — | **Removed on 2026-12-14.** Still accepted and ignored, as above. It let `mecha reflect` show the reflector a verified success beside a correction. |
 
 `max_turns` bounds how many round trips a run makes, not how large they are.
 `max_output_tokens` and `max_cost_usd` are the two ceilings that bound size. All
@@ -527,6 +527,7 @@ setup` asks about it. `mecha features enable <id>` writes `true` in place; a
 # frontdoor = false  # inbound requests, polls and publishing
 # messages = false   # messages between sessions on this machine
 # system = false     # the assistant reads this machine's state (system_read)
+# browser = false    # the assistant browses the web, signed in nowhere (browse)
 # code = false       # programs over tool results (code)
 # memory = false     # the assistant's own encrypted memory of its runs
 # corrections = false  # drafts you changed or rejected, steers and next messages read as corrections, recalled on a like ask
@@ -543,6 +544,29 @@ themselves, are kept in `~/.mecha/imagelearn/`; never from an incognito chat.
 Off, the cards show no thumbs, Regenerate is as it was, and nothing is
 recorded. Its settings are
 [`[image_learning]`](#image_learning).
+
+`browser` defaults off, and works on Linux only for now. On, a
+conversation is offered `browse`: a separate run that drives a web browser
+for one task and answers in prose. The browser is signed in nowhere, gets a
+new profile for every task, and runs in a jail with no network of its own:
+its one way out is a proxy that refuses any address on this machine or its
+local networks, whatever a page asks. The default interlock refuses
+`browse` as soon as a conversation holds private data, even before the
+first page loads, because the browser would bring in outside content.
+`[security] blocked_domains` and `allowed_domains` apply to it. `mecha eval`
+turns it off (`--no-browse`).
+
+Only [scheduled jobs](/docs/features/automation/triggers#browsing-on-a-schedule)
+you wrote or accepted yourself can browse. A job that carries the last
+answer must exclude `browse` from a nonempty tool list when the feature
+is on. The names `browse` and `browse_site` are reserved even when it is
+off. Rename any `[[subagents]]` entry using either name before starting.
+
+With `[features] browser = true`, runs that offer `browse` refuse to
+start if mecha cannot find Chrome or Chromium, or if `bubblewrap`
+is missing or cannot create the jail. Use `--no-browse` for one start or
+run `mecha features disable browser` to turn browsing off until you enable
+it again.
 
 `github` defaults off. Its repository list is `~/.mecha/github/repos.toml`,
 never this file or a project's, so a cloned repository cannot add itself to
@@ -1152,7 +1176,7 @@ Manage them with `mecha trigger add` / `edit` / `rm`, or edit the files directly
 | `MECHA_MESSAGES_DIR` | The inter-agent mailbox. Default `~/.mecha/messages`. |
 | `MECHA_DOCUMENTS_DIR` | The document extraction cache. Default `~/.mecha/documents`. |
 | `MECHA_LEARNING_DIR` | The learning store. Default `~/.mecha/learning`. |
-| `MECHA_COMPARISONS_DIR` | The comparison store (point-wise and counterfactual comparisons). Default `~/.mecha/comparisons`. |
+| `MECHA_COMPARISONS_DIR` | The comparison store (counterfactual comparisons). Default `~/.mecha/comparisons`. |
 | `MECHA_TRIGGERS_DIR` | Trigger definitions and their ledger. Default `~/.mecha/triggers`. |
 | `MECHA_QUESTIONS_DIR` | Questions a delegated run is waiting on you to answer. Default `~/.mecha/questions`. |
 | `MECHA_FOLLOWUPS_DIR` | Follow-ups a conversation proposed, waiting on you to accept or reject. Default `~/.mecha/followups`. |

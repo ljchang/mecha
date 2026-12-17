@@ -7,30 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Removed
-
-The owner's rulings of 2026-12-14 on which self-learning mechanisms stay.
-Records these wrote still load.
-
-- **`mecha harness`, all of it**: `ruminate`, `list`, `show`, `accept`,
-  `reject`, `revert`, `overrides`, `null` and `floors`, with the candidate
-  store, the null runs and the override layer. In forty candidates the loop
-  accepted none. `learning/harness/overrides.toml` is no longer applied when
-  config loads. The files under `learning/harness/` are left on disk, and
-  `sessions delete` still scrubs them.
-- The web app's Harness pane under Proposals, the "harness changes" queue,
-  the doctor's stale-candidate check, and the candidate count in the backlog.
-- The `ruminate` stage of a lifetime experiment. `stages_off = ["ruminate"]`
-  and `[schedule] ruminate` are still read, and run nothing, so stored
-  manifests load and their arms hash as they did.
-- Replay priority's "hopeless" tier, which only candidate measurements fed.
-- `mecha diagnose` no longer lists past candidates.
-- `mecha learn --compare-sources` with `--interventions`, `--seed` and
-  `--json`; `mecha distill --backfill-appraisals`; the `lesson_sources` key
-  and lines of `sessions appraise`, and its `curation.harness` tally.
-
 ### Added
 
+- **Browse signed-out sites on Linux.** Set `browser = true` under
+  `[features]` to offer `browse`. Each task gets a fresh browser profile.
+  Browsing defaults off. Use `--no-browse` to skip it for one run.
+- **A notification bell on every page of the web app.** A scheduled run
+  that failed, did not finish, was blocked, or is waiting on you now shows
+  as a toast when it happens, a count on the bell and in the tab's title,
+  and a line in the list behind the bell that opens the run. The bell
+  also tells you when a run finished but delivery failed. Forgetting a
+  session removes links to its chat and questions without changing which
+  alerts are unread. The bell says the run's name and how it ended, never
+  what the run wrote. With no tab open, alerts wait in the bell for the
+  next visit. A run started by hand with `mecha trigger run` does not
+  ring. On a phone, view headers leave room for the bell beside the gear.
+- **Review drafts on the thread in Mail.** Reply and Forward move you to
+  the next thread. When the draft is ready, reopen the thread under
+  **In the outbox** to edit, discard or send it.
+- **Edit or discard a draft right in chat.** The card shows the files
+  the draft carries, and you can open them before you send.
+- **Change To and Cc on a reply card in the outbox or chat.** Save your
+  own addresses or return to the thread's list. Only you can send a reply
+  to your saved list. It stays in its thread and stops for review if it
+  would answer a different message. Changing only recipients keeps the
+  draft's wording out of writing corrections.
+- **Session files record what happened to each tool call.** You can tell
+  which calls ran, which went to the outbox, which you declined and which
+  the harness blocked. Each entry includes the order calls finished and
+  a fingerprint of the result before shortening, without copying its text.
 - **A calendar tab in the web app.** The week across every mail account's
   calendars, read without a model: a toggle per calendar, an event's time,
   place, people and description on a click, and the same week as a list on
@@ -40,14 +45,43 @@ Records these wrote still load.
   events on the page, marked as old. Read-only in this release. Behind it,
   `mecha-mail events --from … --to …` prints every calendar's events in a
   window as JSON. The tab is shown while mail is on.
+- **Due tasks and scheduled jobs on the calendar tab.** Two layers under
+  **mecha** in the calendar list: an open task with a due date shows in
+  the all-day strip on that day, and each scheduled job shows as a thin
+  marker at the times it runs (in the day and the week; the month leaves
+  them out). Clicking one says what it is and links to
+  Tasks or Scheduled jobs; neither can be edited or dragged here. A job
+  that runs more than 120 times in the month is not drawn, and its tick
+  says so. The ticks are remembered until the page is reloaded.
+- **Staged invitations on the calendar tab.** A new event waiting in the
+  outbox is drawn as a dashed block where it would land (**Waiting in the
+  outbox**, under **mecha**). Clicking it opens that card in the outbox.
+  A draft whose times cannot be placed is counted on the tick.
+- **Drag to move or resize on the calendar tab.** On the day and week
+  views, drag an event to another time or day, or pull its lower edge to
+  change when it ends. It snaps to a quarter hour and is held for the
+  same five seconds, with Undo. One of a repeating event moves alone;
+  the rest of the series stays. With a mouse or pen; on a phone, tap the
+  event and use Edit.
+- **Guests from the calendar tab.** The form for a new event, and for a
+  change, has a **Guests** field: addresses, invited by the calendar
+  itself when the save is sent, with no outbox draft. The five-second
+  undo says how many people are told, and on a Google calendar you can
+  choose not to tell them. An invitation mecha writes for you is still
+  reviewed in the outbox.
 - **Repeating events from the calendar tab.** A new event can repeat every
   day, weekday, week, month or year, until a last day or for good. An
   event that repeats now has **Edit this one** and **Delete this one**,
-  which change that occurrence and leave the rest of the series alone.
-  Changing a series from one occurrence onward is not built yet.
-- **The calendar tab remembers which calendars you want.** **Choose
-  calendars…** under the list leaves a calendar out for good: it is not
-  read from the provider and is off the page until you tick it there again.
+  which change that occurrence and leave the rest of the series alone, and
+  **This and all following**, which ends the series before that occurrence
+  and, for a change, starts a new one there. A series that ends after a
+  set number of times, and a change of day, are done on one occurrence or
+  in the provider's own calendar.
+- **The calendar tab remembers which calendars you want.** **Settings →
+  Calendars** lists every calendar with a tick to include it; one left
+  out is not read from the provider and is off the tab until you tick it
+  there again (the **Choose calendars…** link under the tab's list goes
+  to that page).
   A calendar you keep can still be ticked off and on, and that is
   remembered too, across reloads and restarts
   (`~/.mecha/calendar-choices.json`). `mecha-mail events` takes
@@ -246,6 +280,13 @@ Records these wrote still load.
   its first writing in the appraisal file are left as they were. Builds
   with `memory-prototype` only; up to 40 records a night, newest first.
 
+- **`mecha doctor` says when an accepted harness override file is still on
+  disk.** The override layer was removed on 2026-12-14, so a
+  `learning/harness/overrides.toml` left by an earlier build is no longer
+  read and the settings in it stopped applying. Doctor names the file, at
+  attention level, and says to move any setting still wanted into
+  `config.toml` and delete it. It does not open the file.
+
 ### Changed
 
 - **`http_fetch` and `web_open` refuse two more kinds of address.** With
@@ -318,8 +359,125 @@ Records these wrote still load.
   compaction. Before, a resumed conversation kept the procedure's text and
   lost the restriction. A skill since disabled or removed is not restored.
 
+### Removed
+
+The owner's rulings of 2026-12-14 and 2026-12-15 on learning and appraisal.
+Records these wrote still load.
+
+- **`mecha harness`, all of it**: `ruminate`, `list`, `show`, `accept`,
+  `reject`, `revert`, `overrides`, `null` and `floors`, with the candidate
+  store, the null runs and the override layer. In forty candidates the loop
+  accepted none. `learning/harness/overrides.toml` is no longer applied when
+  config loads. The files under `learning/harness/` are left on disk, and
+  `sessions delete` still scrubs them.
+- The web app's Harness pane under Proposals, the "harness changes" queue,
+  the doctor's stale-candidate check, and the candidate count in the backlog.
+- The `ruminate` stage of a lifetime experiment. `stages_off = ["ruminate"]`
+  and `[schedule] ruminate` are still read, and run nothing, so stored
+  manifests load and their arms hash as they did.
+- Replay priority's "hopeless" tier, which only candidate measurements fed.
+- `mecha diagnose` no longer lists past candidates.
+- `mecha learn --compare-sources` with `--interventions`, `--seed` and
+  `--json`; `mecha distill --backfill-appraisals`; the `lesson_sources` key
+  and lines of `sessions appraise`, and its `curation.harness` tally.
+- **`mecha sessions compare`**, the point-wise comparison of policies at
+  recorded decision points, and its stage in `scripts/ruminate.sh`
+  (`MECHA_COMPARE_TIMEOUT` and `MECHA_COMPARE_DAYS` are no longer read). Of
+  81 comparisons 80 tied, and nothing decided on them. The `point-*` rows in
+  `comparisons/comparisons.jsonl` still load and still count in `sessions
+  appraise`; `validate`, the learn gate and `appraise --probe` write to the
+  store as before.
+- The distill step that wrote a decided comparison's losing arm into its
+  session's appraisal as a counterfactual reflection, with the `losing
+  arms:` line of `mecha distill`, the reflections under `sessions appraise
+  <session>`, and the `counterfactuals` keys of its `--json`. Nothing reads
+  or writes `appraisals/counterfactuals.jsonl` now; the file is left on
+  disk, and `sessions delete` still scrubs it.
+- **Goal lessons in `goal_context`**: the tool no longer returns learned
+  rules re-indexed by goal. Its answer has no `lessons` key, and its
+  description and evidence note no longer mention lessons. It still returns
+  the confirmed goal and up to two plan steps whose declared check passed.
+  A reflection's `goals` stamp is still written, and the appraisal still
+  reads it.
+- **Past appraisals through `goal_context`** (`[agent] past_appraisals`,
+  `--no-past-appraisals`), which shipped off. The lever keeps its name:
+  stored session records and experiment rows that list `past_appraisals` in
+  `levers_off` load as before, and every new run still records it off, so
+  old and new rows compare. A manifest with `levers_on =
+  ["past_appraisals"]` still loads and reports, and is refused when run. A `config.toml` that sets the key
+  still loads; the key is ignored, and `true` is said once at start.
+- **Planning success examples through `goal_context`** (`[agent]
+  success_examples`, `--no-success-examples`), which shipped off. Records,
+  manifests and config files are treated as for past appraisals. `mecha
+  sessions successes --examples` still lists what the success set lends;
+  nothing serves it to a run.
+- **Contrast evidence in `mecha reflect`** (`[agent] contrast_evidence`),
+  which shipped off: the reflector is no longer shown a verified success
+  beside a correction, and `reflect --dry-run` no longer names one. The
+  reflector's prompt is the bytes the off position sent. `stages_off =
+  ["contrast_evidence"]` in a stored manifest is still read and switches
+  nothing, so its arms hash as they did. The config key still loads and is
+  ignored. The reply ledger no longer writes `contrasted`; a row that has
+  it still loads.
+- **The probe kinds only the point-wise pass posed.** `mecha-core`'s
+  `counterfactual` module no longer has the draft and repeat probe kinds
+  (`ProbeKind::Draft`, `ProbeKind::Repeat`), their locators (`locate_staging`,
+  `locate_repeat`, `locate_steer_at`, `locate_denial_at`), `first_repeats`
+  with `FirstRepeat`, `OwnerAct` or `draft_form`. Nothing called them since
+  `sessions compare` went. `mecha validate`, `sessions appraise --probe` and
+  the `learn` gate pose steers and denials as before, and a stored
+  comparison under one of the retired validators still loads.
+- `CleanRead::same_situation_and_goal_ended_by`, which only the backfill
+  pass called.
+- **Appraisals and episode digests in the diagnostician's brief** (`[agent]
+  appraisals_in_brief`, `[agent] digests_in_brief`), with the rule that a
+  proposal cite an episode. Only `mecha harness ruminate` passed either;
+  `mecha diagnose` never did, and its brief, taint and tools are unchanged.
+  A `cites:` line in its reply is ignored. A `config.toml` that sets either
+  key still loads; the key is ignored, and `false` is said once at start.
+  `stages_off = ["appraisals_in_brief"]` or `["digests_in_brief"]` in a
+  stored manifest is still read and switches nothing, so its arms hash as
+  they did. A trial home's config no longer writes either key. A recorded
+  session that holds either section still arms taint when it is resumed.
+- **Appraisal labels, valence totals and appraisal lessons.** `sessions
+  appraise` reports evidence by channel and owner act. A task closed as
+  done still stages a follow-up when its run was cut short, and for
+  nothing else. The TUI, web chat and Slack no longer show a run-end
+  appraisal, and voice no longer adjusts the next reply from it. The
+  `task_closed` hook's `readout` string is now counts only (`1 positive,
+  0 negative`), so a hook that parsed the old label or total needs the
+  same edit. Older records still load. Learning rules and reflections are
+  unchanged.
+
 ### Fixed
 
+- Scheduled jobs only get `browse` if you wrote them or accepted the
+  proposal yourself. Jobs carrying their last answer run without it.
+  With browsing on, saving a carrying job requires a nonempty `tools`
+  list that leaves out `browse`.
+- Startup now asks you to rename a configured subagent called `browse`
+  or `browse_site`. Both names are reserved for browser tools.
+- **Browser startup errors** now include the jail's reason for refusing
+  to start. When the relay is full, only the new connection is refused
+  and the browser keeps running.
+- **Browser rules and tool selection.** mecha rejects command patterns on
+  the driver's `browser` tool at startup. A rule without a pattern covers
+  every call. `--tool browse` now tells you when `[features]` or `[tools]`
+  has turned browsing off.
+- **A scheduled run that did not finish no longer goes out as if it had.**
+  A run its time limit or a turn limit ended, one that produced no answer,
+  and one whose send was refused were recorded `ok` and delivered as the
+  answer. The delivery and the run's summary now open by saying how it
+  ended, and `mecha trigger runs` shows the same word beside the status.
+- **Cancelling a model switch keeps runs waiting until the switch stops.**
+  `mecha model cancel-switch` asks a waiting switch to withdraw and clears
+  files left by exited switchers. If a load has begun, it finishes before
+  a run or another switch can start on that router.
+- **Five task-release tests in `mecha serve` now move the mecha home before
+  they open a session.** Without it their session records landed in
+  whichever home another test had moved to, and the memory-boundary test
+  that asserts its home stays empty failed when the serve tests ran
+  together.
 - **A nightly appraisal is no longer thrown away for an oddly written
   hypothesis or lesson.** When the model wrote one of its own notes as
   something other than a sentence, `mecha distill` refused the whole

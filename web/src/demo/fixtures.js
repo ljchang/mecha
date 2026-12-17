@@ -312,6 +312,20 @@ export const mailCalendars = [
   ] },
 ];
 
+/** The scheduled jobs' fires this week, for the calendar's jobs layer. */
+export function calendarJobs(now = Date.now()) {
+  const today = new Date(now);
+  const monday = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - ((today.getUTCDay() + 6) % 7));
+  const at = (i, h, m) => new Date(monday + i * 86400000 + (h * 60 + m) * 60000).toISOString().replace('.000Z', 'Z');
+  return {
+    problems: 0,
+    jobs: [
+      { name: 'morning-brief', description: 'Morning brief', dense: false, fires: [0, 1, 2, 3, 4].map((i) => at(i, 12, 30)) },
+      { name: 'inbox-sweep', description: null, dense: true, fires: [] },
+    ],
+  };
+}
+
 // `/api/calendar/events`: the month as `mecha-mail events` gives it, with the
 // zone and read time `serve` adds. The week is the reader's own — the Monday
 // of whichever week `now` falls in — so the page opens on events rather than
@@ -329,7 +343,7 @@ export function calendarMonth(month, now = Date.now()) {
   const allDay = (event_id, title, from, to, more = {}) => ev(event_id, title, day(from), day(to), { is_all_day: true, ...more });
   const events = {
     'owner@work.example.edu': [
-      ev('w1', 'Lab meeting', at(0, '15:00'), at(0, '16:00'), { location: 'Room 214', attendees: ['amara.osei@lab.example.edu', 'wen.li@lab.example.edu'], organizer: 'owner@work.example.edu' }),
+      ev('w1', 'Lab meeting', at(0, '15:00'), at(0, '16:00'), { location: 'Room 214', attendees: ['amara.osei@lab.example.edu', 'wen.li@lab.example.edu'], organizer: 'owner@work.example.edu', series_id: 'w1-series' }),
       ev('w2', 'Wen: thesis outline', at(1, '14:30'), at(1, '15:15'), { attendees: ['wen.li@lab.example.edu'] }),
       ev('w3', 'Faculty meeting', at(2, '17:00'), at(2, '18:30'), { location: 'Barnett Hall', organizer: 'hbarnett@fairhaven.example.edu', description: 'Agenda: hiring plan, then the spring teaching schedule.' }),
       ev('w4', 'Reviewer call', at(2, '18:00'), at(2, '18:45'), { attendees: ['editor@jac.example.org'], organizer: 'editor@jac.example.org' }),
@@ -354,6 +368,7 @@ export function calendarMonth(month, now = Date.now()) {
     time_min: `${month}-01T05:00:00Z`,
     time_max: `${month}-28T05:00:00Z`,
     read_at: new Date(now - 40000).toISOString(),
+    choices: [],
     accounts: mailCalendars.map((a) => ({
       account: a.account,
       calendars: a.calendars.map((c) => ({
@@ -373,15 +388,15 @@ export const mailRead = {
   // The demo reply's thread as it is *now*: the two messages the draft was
   // written from, and one that arrived while it waited in the outbox — so
   // the outbox's reread has something to find.
-  'AAQkADFiNjVjOWI1LTlkNGEtNDcxMi04ZDVmLWM3N2ViOGMyNTRmOAAQAOg_w5GAV9dLsQg45HQVhMk=': {
+  'thr-8812': {
     raw: [
-      '--- [work] From: Tomas Lindqvist <editor@jac.example.org> · 2026-08-27T13:20:00Z\nCalendar date: Thursday 2026-08-27 -04:00\nSubject: Review request — manuscript JAC-2291\nMessage id (for mail_reply): AAMkADFiNjVi…\n\nDear colleague,\n\nWould you be willing to review the attached manuscript?',
-      '--- [work] From: Tomas Lindqvist <editor@jac.example.org> · 2026-08-28T15:02:11Z\nCalendar date: Friday 2026-08-28 -04:00\nSubject: Re: Review request — manuscript JAC-2291\nMessage id (for mail_reply): AAMkADFiNjVj…\n\nA gentle nudge — I would need to know by **Friday** whether you can take it on.',
-      '--- [work] From: Ines Okafor <ines@fairhaven.example.edu> · 2026-08-29T09:12:40Z\nCalendar date: Saturday 2026-08-29 -04:00\nSubject: Re: Review request — manuscript JAC-2291\nMessage id (for mail_reply): AAMkADFiNjVk…\n\nTomas — I can take this one if it still needs a reviewer; I know the retrieval-practice literature well.',
+      '--- [work] From: Tomas Lindqvist <editor@example.edu> · 2026-08-27T13:20:00Z\nCalendar date: Thursday 2026-08-27 -04:00\nSubject: Review request — manuscript JAC-2291\nMessage id (for mail_reply): AAMkADFiNjVi…\n\nDear colleague,\n\nWould you be willing to review the attached manuscript?',
+      '--- [work] From: Tomas Lindqvist <editor@example.edu> · 2026-08-28T15:02:11Z\nCalendar date: Friday 2026-08-28 -04:00\nSubject: Re: Review request — manuscript JAC-2291\nMessage id (for mail_reply): AAMkADFiNjVj…\n\nA gentle nudge — I would need to know by **Friday** whether you can take it on.',
+      '--- [work] From: Ines Okafor <ines@example.edu> · 2026-08-29T09:12:40Z\nCalendar date: Saturday 2026-08-29 -04:00\nSubject: Re: Review request — manuscript JAC-2291\nMessage id (for mail_reply): AAMkADFiNjVk…\n\nTomas — I can take this one if it still needs a reviewer; I know the retrieval-practice literature well.',
       '--- end of thread · 3 messages',
     ].join('\n\n'),
   },
-  'thr-8812': {
+  fallback: {
     subject: 'Review request — manuscript JAC-2291',
     meta: 'Tomas Lindqvist <editor@jac.example.org> · work · 2026-08-28 14:02',
     body: `Dear Professor,
@@ -406,6 +421,9 @@ Associate Editor`,
 
 const draftReply = {
   id: 'ob-4417',
+  thread_id: 'thr-8812',
+  message_id: null,
+  account: null,
   tool: 'mail__mail_reply',
   kind: 'message',
   label: 'Reply',
@@ -445,6 +463,7 @@ const draftHold = {
   edited: false,
   account: 'personal',
   start_time: '2026-11-12T15:00:00+02:00',
+  end_time: '2026-11-12T16:30:00+02:00',
   timezone: 'Africa/Johannesburg',
   all_day: false,
 };
@@ -499,6 +518,19 @@ export const outboxResolved = [
   },
 ];
 
+export const reviewSchedule = 'Review schedule\nAccept by Friday. Return comments three weeks later.\n';
+const reviewFile = {
+  name: 'schedule.txt', path: 'reviews/schedule.txt', size: 69,
+  sha256: '1c9509084c4873389ab3e1a85d8962b0ea85552fdba2f3269487892f68e0af9c',
+};
+const replyBody = `Dear Tomas,
+
+Thank you for thinking of me. I can take this one on — three weeks from Friday puts the review just before I travel, which works. My [availability](https://example.com/availability) is up to date.
+
+I attached the review schedule. Please send the manuscript when you are ready.
+
+Best wishes`;
+
 export const outboxDetail = {
   'ob-4416': {
     id: 'ob-4416',
@@ -540,24 +572,19 @@ export const outboxDetail = {
     // Both flags set: the run read the owner's calendar and a stranger's mail
     // in one conversation. The card says so, and the send stayed staged.
     taint: { private: true, untrusted: true, armed: true },
-    // What a staged reply really carries: a thread id and the prose. The
+    // What a staged reply really carries: a thread id, prose and a file. The
     // account is looked up from the thread when it sends.
     headers: [],
-    body: `Dear Tomas,
-
-Thank you for thinking of me. I can take this one on — three weeks from Friday puts the review just before I travel, which works. My [availability](https://cal.example.org/tomas-l/hold) is up to date.
-
-Please send the manuscript when you are ready.
-
-Best wishes`,
-    other: [['reply_all', 'false'], ['thread_id', 'AAQkADFiNjVjOWI1LTlkNGEtNDcxMi04ZDVmLWM3N2ViOGMyNTRmOAAQAOg_w5GAV9dLsQg45HQVhMk=']],
+    body: replyBody,
+    other: [['attachments', JSON.stringify([reviewFile])], ['reply_all', 'false'], ['thread_id', draftReply.thread_id]],
     edited: false,
     error: null,
     delivery_uncertain: false,
     args: {
-      thread_id: 'AAQkADFiNjVjOWI1LTlkNGEtNDcxMi04ZDVmLWM3N2ViOGMyNTRmOAAQAOg_w5GAV9dLsQg45HQVhMk=',
+      thread_id: draftReply.thread_id,
       reply_all: false,
-      body_markdown: 'Dear Tomas,\n\nThank you for thinking of me…',
+      body_markdown: replyBody,
+      attachments: [reviewFile],
     },
     session_id: '20260829T074002-a91c',
     sources: [
@@ -566,7 +593,7 @@ Best wishes`,
         keys: ['thread_id'],
         heading: 'drafted from — third-party content via mail__mail_get_thread (thread_id), not part of your draft:',
         join: 'asked',
-        text: '--- [work] From: Tomas Lindqvist <editor@jac.example.org> · 2026-08-27T13:20:00Z\nCalendar date: Thursday 2026-08-27 -04:00\nSubject: Review request — manuscript JAC-2291\nMessage id (for mail_reply): AAMkADFiNjVi…\n\nDear colleague,\n\nWould you be willing to review the attached manuscript for the *Journal of Affective Computation*? The abstract is below.\n\nWith thanks,\nTomas\n\n--- [work] From: Tomas Lindqvist <editor@jac.example.org> · 2026-08-28T15:02:11Z\nCalendar date: Friday 2026-08-28 -04:00\nSubject: Re: Review request — manuscript JAC-2291\nMessage id (for mail_reply): AAMkADFiNjVj…\n\nA gentle nudge — I would need to know by **Friday** whether you can take it on, so I can line up a second reviewer.\n\nTomas\n\n--- end of thread · 2 messages',
+        text: '--- [work] From: Tomas Lindqvist <editor@example.edu> · 2026-08-27T13:20:00Z\nCalendar date: Thursday 2026-08-27 -04:00\nSubject: Review request — manuscript JAC-2291\nMessage id (for mail_reply): AAMkADFiNjVi…\n\nDear colleague,\n\nWould you be willing to review the attached manuscript for the *Journal of Affective Computation*? The abstract is below.\n\nWith thanks,\nTomas\n\n--- [work] From: Tomas Lindqvist <editor@example.edu> · 2026-08-28T15:02:11Z\nCalendar date: Friday 2026-08-28 -04:00\nSubject: Re: Review request — manuscript JAC-2291\nMessage id (for mail_reply): AAMkADFiNjVj…\n\nA gentle nudge — I would need to know by **Friday** whether you can take it on, so I can line up a second reviewer.\n\nTomas\n\n--- end of thread · 2 messages',
       },
       {
         tool: 'mail__calendar_list',
@@ -1386,6 +1413,7 @@ export const transcript = {
     { path: '/home/you/Github/notes', access: 'write', source: 'owner' },
   ],
   questions: [],
+  drafts: [{ ...draftReply, call_id: 'stage-review', resolved_at: null, delivery_uncertain: false }],
   usage: { prompt_tokens: 24118, context_window: 32768 },
   entries: [
     {
@@ -1437,6 +1465,14 @@ export const transcript = {
   Sep 15  10:00  lab meeting
   Sep 16  14:00  Ostrander committee
   Sep 18  09:30  dentist`,
+    },
+    {
+      kind: 'tool',
+      id: 'stage-review',
+      name: draftReply.tool,
+      pending: false,
+      is_error: false,
+      preview: 'staged as ob-4417 — nothing was sent',
     },
     {
       kind: 'assistant',

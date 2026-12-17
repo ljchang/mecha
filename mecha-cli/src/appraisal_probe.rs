@@ -1,12 +1,9 @@
 //! The appraisal probe: what a counterfactual replay says about an
 //! intervention, and the one thing that lifts an intervention's agency.
 //!
-//! Rung 7's observation half came back degenerate — 119 signed goal errors
-//! across 120 appraised sessions and **100% neutral labels** — and the reason
-//! was one field. `of_session` records an intervention as `Agency::Owner` with
+//! `of_session` records an intervention as `Agency::Owner` with
 //! `controllable: None`, because from the transcript alone it cannot tell a
-//! correction of a wrong trajectory from a change of the owner's mind. That
-//! lands in the one branch of `label_of` with no word for it.
+//! correction of a wrong trajectory from a change of the owner's mind.
 //!
 //! A replay can tell them apart, and that is the whole of this module:
 //! resubmit the recorded run up to the intervention verbatim, let the model
@@ -14,7 +11,7 @@
 //! anyway ([`mecha_core::replay_run::drive_branch`], via `drive_arm` — so a
 //! pre-point divergence cannot eat the probe; it used to, on nearly every
 //! mid-run point). `mecha_core::appraisal::Probe` is what the answer is
-//! called and `apply_probe` is what it means; nothing here decides a label.
+//! called and `apply_probe` updates the error.
 //!
 //! **Why this is worth its cost, when the charter is not yet.** The corpus
 //! says a counterfactual verdict labels 102 intervention errors where the
@@ -25,7 +22,7 @@
 use crate::probe::{drive_arm, prepare_probe_in};
 use crate::setup::Prepared;
 use anyhow::Result;
-use mecha_core::appraisal::{apply_probe, relabel, Appraisal, Cite, Probe};
+use mecha_core::appraisal::{apply_probe, Appraisal, Cite, Probe};
 use mecha_core::comparison::{Arm, Comparison, ComparisonStore, Kind, Outcome, Role};
 use mecha_core::config::ProviderConfig;
 use mecha_core::counterfactual::ProbeVerdict;
@@ -35,14 +32,8 @@ use std::path::Path;
 
 /// Say why a probe produced nothing, on stderr, always.
 ///
-/// **A skip with its reason discarded is the finding this whole rung is about,
-/// one layer down.** `appraise` exists because a label that says nothing is
-/// indistinguishable from a label nobody could compute; a probe that reports
-/// `skipped` without saying whether the session was unreadable, the point
-/// unlocatable or the replay refused reproduces exactly that. `validate`
-/// prints its skips for the same reason and it is the precedent. An
-/// `Inconclusive` verdict is the same case one step later — driven, and
-/// still no directional finding — so it is reported through here too.
+/// Distinguish unreadable sessions, unlocatable points, refused replays
+/// and inconclusive verdicts so the coverage counts can be interpreted.
 fn skipped(session_id: &str, at: usize, why: &str) {
     eprintln!("· {session_id} turn {at}: {why}");
 }
@@ -55,8 +46,7 @@ fn skipped(session_id: &str, at: usize, why: &str) {
 /// is the informative result here**: the replay went somewhere else, meaning
 /// the steer was load-bearing and an alternative demonstrably existed — the
 /// agent simply did not take it. Reading `Fail` as "the probe failed, so
-/// nothing was learned" is exactly backwards and would attribute regret to the
-/// runs that needed no help.
+/// nothing was learned" would reverse the finding.
 fn finding(v: &ProbeVerdict) -> Probe {
     match v {
         ProbeVerdict::Fail => Probe::Mattered,
@@ -244,7 +234,7 @@ pub async fn probe_appraisal(
         let prep = match prepare_probe_in(session_path, i.trigger.as_str(), &i.text)? {
             Ok(prep) => prep,
             // A skip is never evidence for either arm, so the error keeps the
-            // `Owner`/`None` it was assembled with and stays neutral.
+            // `Owner`/`None` it was assembled with.
             Err(why) => {
                 skipped(&appraisal.session_id, i.at, &why);
                 tally.unavailable += 1;
@@ -340,9 +330,6 @@ pub async fn probe_appraisal(
             apply_probe(e, found);
         }
     }
-    // Once, at the end: frustration is a fact about the whole record, so a
-    // label cannot be recomputed one error at a time.
-    relabel(appraisal);
     Ok(tally)
 }
 

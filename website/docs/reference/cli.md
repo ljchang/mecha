@@ -48,6 +48,7 @@ every trial runs with (see [`exp`](#exp)).
 | `--no-compact-tool` | Withhold the model's `compact` tool; automatic compaction remains available. |
 | `--no-code-library` | Don't offer `code` the functions earlier sessions' programs left in the memory store. `mecha eval` forces it. |
 | `--no-code-tool` | Withhold `code`, code mode's program tool, even with `[features] code` on. `mecha eval` forces it. |
+| `--no-browse` | Withhold `browse` for this run even when the browser is on. `mecha eval` forces it. |
 | `--no-step-escalation` | Disable quarantined checks of ambiguous completed plan steps. |
 | `--no-step-checks` | Do not execute declared plan checks. |
 | `--no-goal-guidance` | Disable goal and charter planning guidance. |
@@ -550,7 +551,7 @@ See [The charter](/docs/features/appraisal/charter).
 Inspect saved transcripts. Requires a subcommand.
 
 ```
-mecha sessions <list|show|path|stats|health|appraise|compare> [OPTIONS]
+mecha sessions <list|show|path|stats|health|appraise> [OPTIONS]
 ```
 
 | Subcommand | Flag | Description |
@@ -574,9 +575,6 @@ mecha sessions <list|show|path|stats|health|appraise|compare> [OPTIONS]
 | `appraise` | `<session>` | Print that session's text appraisal with its taint label; `--text` prints every one on record, and `--json` gives the records. |
 | `appraise` | `--appraise` | **Retired.** A no-op that says so on stderr; the text appraisal `mecha distill` writes replaced the counts-only appraiser. Kept so scripts still run. |
 | `appraise` | `--max-appraisals <N>` | **Retired** with `--appraise`; accepted and ignored. |
-| `compare` | `--points <N>` | Most decision points to drive this pass. Default `8`. A point no structural validator can pose drives nothing and is not counted. **Paid** — up to three replays per point, on the local model only. |
-| `compare` | `--seed <N>` | Seed for the draw of points, which is shuffled and then ordered by replay priority, so the seed decides among equals. Defaults to today's day number, and is printed. |
-| `compare` | `--days <N>`, `-n`/`--limit <N>`, `--kind <KIND>`, `--include-tests`, `--json` | As for `appraise`. |
 
 `stats` totals token usage — and cost, where prices are configured — grouped by
 provider and model. Transcripts live in `~/.mecha/sessions` unless
@@ -593,13 +591,10 @@ with per-run rates and explicit denominators, and each sensored
 [charter line](/docs/features/appraisal/charter)'s level beside its per-item
 reading (`charter_readings` in `--json`). See [Run quality](/docs/features/learning/run-quality).
 
-`appraise` is the third question: not what runs cost, nor how they went, but how
-they went **against what they were for** — the signed error per channel and the
-label derived from it. Nothing is stored; each appraisal is derived on the spot
-from transcripts, outcomes, drafts, questions, front-door records, clean
-correction reflections, and the charter. Read the separate positive/negative
-valence alongside the label counts, goal-confirmation coverage, and source
-readability flags. The one paid pass, `--probe`, is off by default; in
+`appraise` shows how runs went **against what they were for**. It derives
+signed errors from transcripts and recorded outcomes. Read the counts by
+channel and owner act alongside goal coverage and source readability.
+The paid pass, `--probe`, is off by default. In
 `--json` its `probe` object is `null` when it did not run, which is a
 different fact from finding nothing. `appraiser` is always `null`: that
 pass is retired, not merely skipped.
@@ -609,16 +604,6 @@ project directory or name one with `--workspace`; from a home directory it
 refuses, because the jail would cover `~/.mecha`. See
 [the paid pass](/docs/features/appraisal/reference#the-paid-pass).
 
-`compare` asks a narrower question at the moments you already answered: at a
-steer, a denial, a failed check, a draft you rewrote or rejected, or a
-surprise, would the prompt the run carried, today's learned rules, or no
-rules have done what you decided? Each point's policies are replayed a few
-turns from it and graded by your recorded act, and one comparison per point
-lands in the comparison store — clean sessions only. A point nothing
-structural can grade is stored inconclusive and never judged by a model. It
-refuses a provider that is not on this machine, and, like `--probe`, needs a
-project directory. See [Point-wise comparison](/docs/features/learning#mecha-sessions-compare--policies-at-the-moments-you-decided).
-
 ```bash
 mecha sessions list -n 50
 mecha sessions show 20260805T091500 --json | jq -r 'select(.role == "user") | .content'
@@ -627,8 +612,7 @@ mecha sessions health --days 30
 mecha sessions health --json | jq '.by_model'
 mecha sessions appraise --days 30
 mecha sessions appraise --days 7 --probe --max-probes 10
-mecha sessions appraise --json | jq '.labels'
-mecha sessions compare --points 4 --json | jq '.pass'
+mecha sessions appraise --json | jq '.channels'
 cat "$(mecha sessions path 20260805T091500)"
 mecha sessions programs --replay
 ```
@@ -1126,13 +1110,10 @@ due date every time somebody changed a status.
 
 **Closing a task appraises the run that served it.** The transition *into*
 `done` or `dropped` — and only that transition, once — builds an appraisal off
-the session the task was delegated to and prints the verdict. A `done` closure
-whose label names residue — or whose run was cut short — may stage a follow-up
-task for it; a `distress` closure does not, because a rejected draft or a steer
-is a verdict you already delivered with nothing in it to put on the board; a
-`dropped` one never does, because dropping is you declining the work rather than
-accepting mediocre work, and proposing a follow-up there would override the
-decision you just made. All of it is best-effort: the status change lands
+the linked session and prints positive and negative event counts. A `done`
+closure may stage a follow-up for work cut short. A rejected draft or a steer
+alone triggers none. A `dropped` closure never stages a follow-up.
+The status change lands whether or not the appraisal does. See
 whether or not the appraisal does. See
 [Appraisal reference](/docs/features/appraisal/reference#closing-a-task-appraises-it).
 
@@ -1498,6 +1479,7 @@ mecha trigger [list|add|show|edit|rm|enable|disable|next|run|tick|daemon|cancel|
 | `add` | `--timeout <DUR>` | Wall-clock ceiling on one run. `20m` by default. |
 | `add` | `--catch-up <SPEC>` | `always` (default), `never`, or a duration like `2h`. |
 | `add` | `--notify <CMD>` | Command run with the answer on stdin. |
+| `add` | `--carry-last-answer` | Give each run the previous answer. With browsing on, name the tools to keep with `--tool` and leave out `browse`, or omit this flag. See [Browsing on a schedule](/docs/features/automation/triggers#browsing-on-a-schedule). |
 | `add` | `--disabled` | Create it switched off. |
 | `add` | `--force` | Overwrite an existing trigger of the same name. |
 | `show` | `<NAME>` | The trigger's settings and its recent runs. |
@@ -1815,9 +1797,7 @@ because a web page was open would gut the memory — and the taint snapshot is r
 on the episode's metadata instead. Idempotent at both ends.
 
 Every pass that writes, with or without sessions to distill, also scores the
-appraisals' predictions and adds each decided comparison's [losing
-arm](/docs/features/appraisal/reference#what-a-losing-arm-taught) to its
-session's appraisal. Neither makes a model call.
+appraisals' predictions. This makes no model call.
 
 Where appraisals were made while runs were going (`[agent]
 in_run_appraisal`), the pass also checks what each one expected against
@@ -2232,6 +2212,7 @@ mecha features disable <id>...
 |---|---|
 | `mail_rules` | Requires `mail`; `mecha features enable mail mail_rules`. Install the sibling mail binary and [five-minute timer](#mail-rule). Defaults off. |
 | `invoices` | Needs the vault and its relay, which root installs: `sudo scripts/vault/install.sh --binary target/release/mecha-vault --relay target/release/mecha-vault-relay`, then `mecha features enable invoices` writes the `[[mcp]]` entry. mecha builds and fetches nothing for it. Defaults off. |
+| `browser` | Linux only. Install Chrome or Chromium and `bubblewrap`, then run `mecha features enable browser`. Defaults off. |
 | `github` | Needs the GitHub CLI on `PATH`, logged in (`gh auth login`), and `~/.mecha/github/repos.toml`; install `scripts/mecha-github-collect.{service,timer}` to [collect](#github) on a schedule. Defaults off. |
 
 Every optional feature has a switch in the global `config.toml`'s `[features]`
@@ -2536,8 +2517,8 @@ mecha model [list|use|cancel-switch] [ARGS] [--json]
 | `use` | `<NAME>` | A provider entry or a router model name. Loads it and waits until it is resident. |
 | `use` | `--now` | Don't wait for the runs using the loaded model: ask each to stop at its next safe point, give them 15 s, then switch. A reply in progress ends early. Without it, the switch waits for every run to finish, with no time limit. For a switch already waiting on the same model, `--now` hurries that switch instead of being refused as a second one. |
 | `use` | `--wait-secs <N>` | Give up on the *load* after this many seconds (default 600; a cold load measured 33–39 s). Separately bounds a loaded model that stays busy answering a request before the load: the router won't evict a busy model, so the switch asks again each second meanwhile, still cancellable and still hurried by `--now`. The wait for runs before either is not bounded. |
-| `cancel-switch` | | Withdraw every pending switch, on every router — the way out of one whose `mecha model use` is gone or whose file can't be read, which every run on that router would otherwise wait for. A live switch is better stopped with Ctrl-C where it runs. |
-| `list`, `use` | `--json` | Machine-readable output. An unreachable router is listed with `"reachable": false`. `list` also gives each router's `pending_switch` (its target, the runs it waits for, `readable: false` for a switch file nobody can read, which only `cancel-switch` clears, and `past_the_wait` once nothing is left to hurry or withdraw: the router has answered the load, or `--now` is about to unload the old model) and, per model, `would_not_follow`: why default runs would not follow it once it is loaded. The web chat's model chip reads this. |
+| `cancel-switch` | | Ask waiting switches on every router to withdraw and clear files left by exited switchers. A load already under way finishes before waiting runs start. Use `mecha model list` to check the result. |
+| `list`, `use` | `--json` | Machine-readable output. An unreachable router is listed with `"reachable": false`. `list` also gives each router's `pending_switch` (its target, the runs it waits for, `readable: false` for a switch file nobody can read, which `cancel-switch` clears if the switcher has exited, and `past_the_wait` once nothing is left to hurry or withdraw: the router has answered the load, or `--now` is about to unload the old model) and, per model, `would_not_follow`: why default runs would not follow it once it is loaded. The web chat's model chip reads this. |
 
 Behind a router, `--model` on any command selects as well as names: `mecha run
 --model qwen3.8-27b "…"` loads that model, evicting the one that was loaded,

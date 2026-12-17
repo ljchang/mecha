@@ -18,8 +18,10 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use mecha_core::agent::{CancelHandle, Conversation, RunContext};
+use mecha_core::conclusion::Conclusion;
 use mecha_core::config::PermissionMode;
 use mecha_core::message::Message;
+use mecha_core::notification::{Notification, NotificationStore};
 use mecha_core::questions::{ParkingAsker, QuestionStore, Resume};
 use mecha_core::session::{Record, RunConfig, Session, SessionMeta};
 use mecha_core::trigger::{CatchUp, Due, RunRecord, RunStatus, Trigger, TriggerStore};
@@ -170,6 +172,7 @@ pub struct AddArgs {
     pub notify: Option<String>,
     /// Hand each run what the last one told you, so it can say what changed
     /// rather than repeat itself. The last run's taint comes with it.
+    /// With the browser on, use a nonempty --tool list that omits browse.
     #[arg(long)]
     pub carry_last_answer: bool,
     /// Create it switched off.
@@ -530,6 +533,12 @@ fn print_run(r: &RunRecord) {
     if let Some(cause) = r.stop_cause {
         line.push_str(&format!(" · {}", cause.describe()));
     }
+    // Only where it says something the status column does not: a row whose
+    // status is `ok` and whose run was cut off or refused.
+    let conclusion = r.conclusion();
+    if r.status == RunStatus::Ok && conclusion.interrupts() {
+        line.push_str(&format!(" · {conclusion}"));
+    }
     if let Some(c) = r.cost_usd {
         line.push_str(&format!(" · ${c:.3}"));
     }
@@ -563,6 +572,16 @@ fn print_run(r: &RunRecord) {
 }
 
 // ----------------------------------------------------------------- authoring
+
+/// Every writer uses the same global feature switch as a fire, even
+/// when invoked from a project or a long-running server.
+pub(super) fn save_trigger(store: &TriggerStore, t: &Trigger) -> Result<()> {
+    let cfg = mecha_core::config::Config::load_global()?;
+    store.save(
+        t,
+        mecha_core::feature::switched_on(&cfg, mecha_core::feature::Feature::Browser),
+    )
+}
 
 fn add(global: &GlobalOpts, a: AddArgs) -> Result<()> {
     Trigger::valid_name(&a.name)?;
@@ -632,7 +651,7 @@ fn add(global: &GlobalOpts, a: AddArgs) -> Result<()> {
     // guarantee. Refuse at authoring time, where there is someone to tell.
     check_cost_cap(&t)?;
 
-    store.save(&t)?;
+    save_trigger(&store, &t)?;
     println!("wrote {}", store.path_of(&t.name).display());
     println!(
         "permission {} · timeout {} · catch up {}",
@@ -696,7 +715,7 @@ fn edit(name: &str) -> Result<()> {
     // does not fire, and the daemon would only say so at 03:00.
     let mut parsed: Trigger = toml::from_str(&edited).context("the edited file does not parse")?;
     parsed.name = name.to_string();
-    store.save(&parsed)?;
+    save_trigger(&store, &parsed)?;
     println!("saved {}", path.display());
     Ok(())
 }
@@ -705,7 +724,9 @@ fn set_enabled(name: &str, enabled: bool) -> Result<()> {
     let store = open()?;
     let mut t = store.get(name)?;
     t.enabled = enabled;
-    store.save(&t)?;
+    // Not a change of reach: a schedule written before the browser came on
+    // must still switch off. A fire withholds `browse` from it either way.
+    store.save(&t, false)?;
     println!("{} {}", if enabled { "enabled" } else { "disabled" }, name);
     Ok(())
 }
@@ -998,7 +1019,32 @@ async fn fire(
     record.finished_at = Some(Utc::now());
     store.clear_running(&t.name);
     store.append_run(&record)?;
+    post_notification(&record);
     Ok(())
+}
+
+/// Tell the owner about a run that concluded in a way that needs them
+/// (`AUTOPILOT-DESIGN.md` §6). After the ledger row, which is the record;
+/// this is the pointer to it, and failing to write it never fails the run.
+/// It is said on stderr, where the daemon's journal keeps it: a run that
+/// needed the owner and could not say so is the silence this exists to end.
+///
+/// The store resolves its own place under the mecha home, as the question
+/// store beside it does. It is not derived from the trigger store's root:
+/// `MECHA_TRIGGERS_DIR` moves that root alone, and the web app's reader
+/// would then be looking at another log and showing an empty bell.
+fn post_notification(record: &RunRecord) {
+    let Some(notification) = Notification::of_trigger_run(record) else {
+        return;
+    };
+    let posted = NotificationStore::open_default()
+        .and_then(|notifications| notifications.post(&notification));
+    if let Err(e) = posted {
+        eprintln!(
+            "mecha: trigger `{}` concluded {} and the notification could not be written: {e:#}",
+            record.trigger, notification.conclusion
+        );
+    }
 }
 
 /// The question a parked run asked, from the store, for its notice.
@@ -1044,8 +1090,23 @@ fn settle(
         }
         (Ok(text), None) => {
             record.status = RunStatus::Ok;
-            record.summary = first_line(&text);
-            Some(text)
+            // The status stays `ok`: it accounts for the slot, and the
+            // schedule and the carry both read it. What the owner is told is
+            // another matter. A run the wall clock or a ceiling ended left a
+            // partial answer, and one whose send was refused did not reach
+            // who it meant to; delivered bare, either reads as the answer.
+            let has_text = !text.trim().is_empty();
+            let Some((note, notice)) = ending_notice(t, record, has_text) else {
+                record.summary = first_line(&text);
+                return Some(text);
+            };
+            if has_text {
+                record.summary = first_line(&format!("{note}: {}", first_line(&text)));
+                Some(format!("{notice}\n\n{text}"))
+            } else {
+                record.summary = first_line(&note);
+                Some(notice)
+            }
         }
         (Err(e), None) => {
             record.status = RunStatus::Error;
@@ -1054,6 +1115,47 @@ fn settle(
             None
         }
     }
+}
+
+/// The ledger summary prefix and the delivery's opening line, both from
+/// the record's [`Conclusion`]. A staged draft is the outbox's to show.
+fn ending_notice(t: &Trigger, record: &RunRecord, has_text: bool) -> Option<(String, String)> {
+    let note = match record.conclusion() {
+        Conclusion::Blocked => {
+            let reason = match record.blocked_sends {
+                0 => "every call it made was refused".to_string(),
+                1 => "1 send was refused".to_string(),
+                n => format!("{n} sends were refused"),
+            };
+            return Some((
+                format!("blocked, {reason}"),
+                format!("The `{}` run finished, but {reason}.", t.name),
+            ));
+        }
+        Conclusion::Incomplete => match record.stop_cause {
+            Some(cause) => format!("incomplete, it {}", cause.describe()),
+            None => "incomplete".to_string(),
+        },
+        // A run that failed and still came back `Ok` (`StopCause::NoOutput`:
+        // the loop returns an outcome with empty text). Its ledger status is
+        // `ok` and, delivered bare, it is an empty message. A failure whose
+        // status is `error` never reaches this: that is `settle`'s other arm.
+        Conclusion::Failed => match record.stop_cause {
+            Some(cause) => format!("failed, it {}", cause.describe()),
+            None => "failed".to_string(),
+        },
+        _ => return None,
+    };
+    let tail = if has_text {
+        "What follows is what it left."
+    } else {
+        "It left nothing."
+    };
+    let notice = format!(
+        "The `{}` run did not finish cleanly ({note}). {tail}",
+        t.name
+    );
+    Some((note, notice))
 }
 
 /// What `notify` is handed when the run ended on a question: that it is
@@ -1261,6 +1363,34 @@ fn first_turn(prompt: &str, carried: Option<String>) -> Message {
     user
 }
 
+fn run_options(global: &GlobalOpts, t: &Trigger) -> GlobalOpts {
+    GlobalOpts {
+        provider: t.provider.clone().or_else(|| global.provider.clone()),
+        model: t.model.clone().or_else(|| global.model.clone()),
+        // The trigger's own policy, never the config's `ask` — see the module
+        // docs on trigger.rs. `ask` stays expressible and means "read-only plus
+        // a denial that says so", which is what ModeApprover already does.
+        yes: t.permission_mode == mecha_core::config::PermissionMode::Allow,
+        read_only: t.permission_mode == mecha_core::config::PermissionMode::ReadOnly,
+        max_turns: t.max_turns,
+        max_output_tokens: t.max_output_tokens,
+        max_cost: t.max_cost_usd,
+        tools: t.tools.clone(),
+        tool_profile: t.tool_profile,
+        tools_from_trigger: !t.tools.is_empty(),
+        // Default closed: a scheduled run carries only the skills its file
+        // names. See `Trigger::skills` for why this is the opposite of the
+        // `tools` allowlist directly above it.
+        skills: t.skills.clone(),
+        no_skills: t.skills.is_empty(),
+        no_mcp: t.no_mcp,
+        no_browse: global.no_browse || t.browse_refusal().is_some(),
+        global_config_only: true,
+        surface: Some(mecha_core::session::SessionKind::Trigger),
+        ..GlobalOpts::default()
+    }
+}
+
 async fn run_agent(
     global: &GlobalOpts,
     store: &TriggerStore,
@@ -1329,40 +1459,28 @@ async fn run_agent(
     // S1), parsed once for the match and the anchor.
     let trigger_goal = super::run::structural_pointer(format!("trigger:{}", t.name));
     let opts = GlobalOpts {
-        provider: t.provider.clone().or_else(|| global.provider.clone()),
-        model: t.model.clone().or_else(|| global.model.clone()),
         system: Some(system),
         workspace: Some(workspace),
-        // The trigger's own policy, never the config's `ask` — see the module
-        // docs on trigger.rs. `ask` stays expressible and means "read-only plus
-        // a denial that says so", which is what ModeApprover already does.
-        yes: t.permission_mode == mecha_core::config::PermissionMode::Allow,
-        read_only: t.permission_mode == mecha_core::config::PermissionMode::ReadOnly,
-        max_turns: t.max_turns,
-        max_output_tokens: t.max_output_tokens,
-        max_cost: t.max_cost_usd,
-        tools: t.tools.clone(),
-        tool_profile: t.tool_profile,
-        tools_from_trigger: !t.tools.is_empty(),
-        // Default closed: a scheduled run carries only the skills its file
-        // names. See `Trigger::skills` for why this is the opposite of the
-        // `tools` allowlist directly above it.
-        skills: t.skills.clone(),
-        no_skills: t.skills.is_empty(),
-        no_mcp: t.no_mcp,
-        global_config_only: true,
-        surface: Some(mecha_core::session::SessionKind::Trigger),
-        // The trigger is the goal the block is matched toward — the same
-        // pointer seeded as the anchor below, parsed once — so a lesson
-        // learned in this trigger's runs can load in its next run and in no
-        // other trigger's.
+        // Match lessons against the same trigger pointer seeded below.
         goal: trigger_goal.clone(),
-        ..GlobalOpts::default()
+        ..run_options(global, t)
     };
 
     // Not interactive: no terminal approver. `ask_user` is registered below,
     // over the question store rather than a person (A1).
     let mut prepared = setup::prepare(&opts, false).await?;
+
+    // Setup has applied this trigger's tool list to the global config.
+    // Say why once, only when the browser would otherwise be offered.
+    if cfg!(target_os = "linux")
+        && !global.no_browse
+        && mecha_core::feature::switched_on(&prepared.config, mecha_core::feature::Feature::Browser)
+        && prepared.config.tools.registers("browse")
+    {
+        if let Some(why) = t.browse_refusal() {
+            eprintln!("mecha: trigger `{}`: browse not registered — {why}", t.name);
+        }
+    }
 
     let session = Session::create(
         &Session::default_dir()?,
@@ -1572,19 +1690,29 @@ async fn run_agent(
     record.turns = outcome.turns;
     record.cost_usd = outcome.cost_usd;
     record.blocked_sends = outcome.blocked_sends;
-    record.staged = outcome.tool_calls.iter().filter(|c| c.staged).count() as u32;
-    record.tool_calls = outcome.tool_calls.len() as u32;
+    // A declared check the harness ran is not a call the model made
+    // (`step::CHECK_TRACE`), and `RunStats::of_run` leaves it out of the same
+    // four counts. They must agree: a conclusion compares refused calls
+    // with all calls, and a ledger row and a transcript that count
+    // differently would conclude the same run two ways.
+    let calls = || {
+        outcome
+            .tool_calls
+            .iter()
+            .filter(|c| c.name != mecha_core::step::CHECK_TRACE)
+    };
+    record.staged = calls().filter(|c| c.staged).count() as u32;
+    record.tool_calls = calls().count() as u32;
     // `unknown` counts: naming a tool that does not exist is the environment
     // refusing the call, and it costs the same turn. A denial does not — a
     // policy said no, which is the harness working — and that exclusion must
     // be written out, because a denied trace sets `is_error` as well. Without
     // it the shipped read-only `morning` trigger, which denies every call
     // outside its allowlist, raises a doctor finding for behaving correctly.
-    record.tool_errors = outcome
-        .tool_calls
-        .iter()
+    record.tool_errors = calls()
         .filter(|c| c.unknown || (c.is_error && !c.denied))
         .count() as u32;
+    record.tool_denied = Some(calls().filter(|c| c.denied).count() as u32);
     record.ended_on_failed_call = outcome.ended_on_failed_call;
     record.taint = outcome.taint;
     // Recorded only when it is news: `Completed` is the ordinary case, and a
@@ -1786,16 +1914,102 @@ mod tests {
     use super::*;
     use clap::CommandFactory;
 
+    #[test]
+    fn scheduled_browse_requires_the_owners_prompt_and_no_carry() {
+        use mecha_core::feature::{set_switch, Feature};
+        use mecha_core::followup::Acceptance;
+        use mecha_core::harness::Lever;
+        let mut cfg = mecha_core::config::Config::default();
+        set_switch(&mut cfg, Feature::Browser, true);
+        let global = GlobalOpts::default();
+        let check = |t: &Trigger, withheld: bool| {
+            let opts = run_options(&global, t);
+            assert_eq!(opts.no_browse, withheld);
+            assert_eq!(
+                setup::levers_off(&opts, &cfg).contains(&Lever::Browse),
+                withheld || !cfg!(target_os = "linux")
+            );
+        };
+
+        let mut t = Trigger::new("daily", "@daily".parse().unwrap(), "Read the title");
+        check(&t, false);
+        let off = GlobalOpts {
+            no_browse: true,
+            ..GlobalOpts::default()
+        };
+        assert!(run_options(&off, &t).no_browse);
+        t.carry_last_answer = true;
+        check(&t, true);
+        t.carry_last_answer = false;
+        t.proposal = Some("proposal-1".into());
+        check(&t, true);
+        for by in [Acceptance::Auto, Acceptance::Unknown, Acceptance::Owner] {
+            t.accepted_by = Some(by);
+            check(&t, by != Acceptance::Owner);
+        }
+        t.tools = vec!["browse".into()];
+        t.carry_last_answer = true;
+        check(&t, true);
+    }
+
+    /// The join between a run's ledger row and the bell: a run that failed
+    /// lands in the log the web app reads, under the mecha home. A done run
+    /// and a run started by hand land nothing.
+    #[test]
+    fn a_failed_scheduled_run_lands_in_the_log_the_bell_reads() {
+        let home = crate::testenv::HomeGuard::new("trigger-notifies");
+        let reader = || {
+            NotificationStore::at(NotificationStore::root_under(&home.dir))
+                .list(10)
+                .unwrap()
+        };
+
+        let mut done = RunRecord::started("morning", None, false);
+        done.status = RunStatus::Ok;
+        post_notification(&done);
+        let mut by_hand = RunRecord::started("morning", None, true);
+        by_hand.status = RunStatus::Error;
+        post_notification(&by_hand);
+        assert_eq!(reader().items.len(), 0);
+
+        let mut failed = RunRecord::started("morning", None, false);
+        failed.status = RunStatus::Error;
+        post_notification(&failed);
+        let listing = reader();
+        assert_eq!(listing.unread, 1);
+        assert_eq!(listing.items[0].notification.name, "morning");
+        assert_eq!(listing.items[0].notification.conclusion, Conclusion::Failed);
+    }
+
+    #[test]
+    fn a_failed_delivery_reaches_the_bell_without_failing_the_slot() {
+        let home = crate::testenv::HomeGuard::new("trigger-delivery");
+        let t = trigger_with_notify("exit 3");
+        let mut row = RunRecord::started(&t.name, None, false);
+        row.notify_error = notify(&t, &home.dir, "42");
+        assert!(row.notify_error.is_some());
+        assert_eq!(row.status, RunStatus::Ok);
+        post_notification(&row);
+
+        let bell = NotificationStore::at(NotificationStore::root_under(&home.dir));
+        let listing = bell.list(10).unwrap();
+        assert_eq!(listing.unread, 1);
+        assert_eq!(listing.items[0].notification.conclusion, row.conclusion());
+    }
+
     /// A trigger store and a sessions directory in one scratch place.
-    fn carry_home(name: &str) -> (TriggerStore, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!(
-            "mecha-trigger-carry-{name}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
+    /// The third value is the guard: the place is removed when it drops.
+    fn carry_home(
+        name: &str,
+    ) -> (
+        TriggerStore,
+        std::path::PathBuf,
+        mecha_core::testdir::TestDir,
+    ) {
+        let dir = mecha_core::testdir::TestDir::new(&format!("trigger-carry-{name}"));
         let store = TriggerStore::open(dir.join("triggers")).unwrap();
-        (store, dir.join("sessions"))
+        let sessions = dir.join("sessions");
+        (store, sessions, dir)
     }
 
     /// One finished run of `morning`: its transcript written as the runner
@@ -1975,7 +2189,7 @@ mod tests {
 
     #[test]
     fn a_carrying_trigger_s_first_turn_holds_the_last_answer_and_arms_for_it() {
-        let (store, sessions) = carry_home("holds");
+        let (store, sessions, _home) = carry_home("holds");
         ran(
             &store,
             &sessions,
@@ -2026,8 +2240,82 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("could not be written"));
-        assert!(notice.contains("has a question for you"), "{notice}");
+        assert!(
+            notice.starts_with("The `morning` run has a question for you"),
+            "{notice}"
+        );
         assert!(notice.contains("Which room is the review in?"), "{notice}");
+    }
+
+    #[test]
+    fn incomplete_and_failed_deliveries_say_what_the_run_left() {
+        let t = morning();
+        // A run its wall clock ended keeps `ok` for the slot, and the
+        // delivery and the summary both say it is partial.
+        let mut record = RunRecord::started("morning", None, false);
+        record.stop_cause = Some(mecha_core::agent::StopCause::Shutdown);
+        let notice = settle(&t, &mut record, Ok("Two meetings so far".into()), |_| {
+            String::new()
+        })
+        .expect("the partial answer is still delivered");
+        assert_eq!(record.status, RunStatus::Ok);
+        assert_eq!(
+            notice,
+            "The `morning` run did not finish cleanly (incomplete, it was shut down). \
+             What follows is what it left.\n\nTwo meetings so far"
+        );
+        assert!(
+            record.summary.starts_with("incomplete"),
+            "{}",
+            record.summary
+        );
+
+        // A run that produced no answer comes back `Ok` with empty text. It
+        // is said, and not delivered as an empty message.
+        let mut record = RunRecord::started("morning", None, false);
+        record.stop_cause = Some(mecha_core::agent::StopCause::NoOutput);
+        let notice = settle(&t, &mut record, Ok(String::new()), |_| String::new())
+            .expect("a run with no answer is still said");
+        assert_eq!(record.status, RunStatus::Ok);
+        assert_eq!(
+            notice,
+            "The `morning` run did not finish cleanly (failed, it produced no answer, \
+             and did not recover when asked). It left nothing."
+        );
+        assert!(record.summary.starts_with("failed"), "{}", record.summary);
+    }
+
+    #[test]
+    fn a_blocked_delivery_says_the_run_finished_and_what_was_refused() {
+        let t = morning();
+        for (sends, denied, reason) in [
+            (1, 0, "1 send was refused"),
+            (2, 0, "2 sends were refused"),
+            (0, 2, "every call it made was refused"),
+        ] {
+            let mut record = RunRecord::started("morning", None, false);
+            record.tool_calls = 2;
+            record.tool_denied = Some(denied);
+            record.blocked_sends = sends;
+            let notice = settle(&t, &mut record, Ok("Two meetings".into()), |_| {
+                String::new()
+            })
+            .unwrap();
+            assert_eq!(
+                notice,
+                format!("The `morning` run finished, but {reason}.\n\nTwo meetings")
+            );
+            assert_eq!(record.summary, format!("blocked, {reason}: Two meetings"));
+        }
+    }
+
+    #[test]
+    fn a_clean_answer_is_delivered_bare_and_an_error_sends_nothing() {
+        let t = morning();
+        let mut record = RunRecord::started("morning", None, false);
+        let notice = settle(&t, &mut record, Ok("All quiet".into()), |_| String::new()).unwrap();
+        assert_eq!(notice, "All quiet");
+        assert_eq!(record.summary, "All quiet");
 
         // Without a question, a failure is an error and nothing is sent.
         let mut record = RunRecord::started("morning", None, false);
@@ -2080,7 +2368,7 @@ mod tests {
     /// only ever parked has nothing to carry and no fault.
     #[test]
     fn unanswered_parks_spend_no_lookback_and_are_no_fault() {
-        let (store, sessions) = carry_home("parks");
+        let (store, sessions, _home) = carry_home("parks");
         let id = ran(
             &store,
             &sessions,
@@ -2110,7 +2398,7 @@ mod tests {
             "{err:#}"
         );
 
-        let (store, sessions) = carry_home("parks-only");
+        let (store, sessions, _home) = carry_home("parks-only");
         parked(&store, &sessions, "2026-03-02T12:00:00Z");
         assert!(
             last_answer(&store, &sessions, &morning(), chrono_tz::UTC)
@@ -2124,7 +2412,7 @@ mod tests {
     /// answered transcript's last words are what the next briefing needs.
     #[test]
     fn a_run_that_waited_on_a_question_is_carried() {
-        let (store, sessions) = carry_home("waited");
+        let (store, sessions, _home) = carry_home("waited");
         // Its only run parked a question: the old reader saw no `ok` run and
         // called this a first run with nothing to carry.
         let id = ran_as(
@@ -2148,7 +2436,7 @@ mod tests {
         let taint = armed_by(None);
         assert!(!taint.private && !taint.untrusted);
         // And a trigger with no earlier run is not a fault.
-        let (store, sessions) = carry_home("first");
+        let (store, sessions, _home) = carry_home("first");
         assert!(last_answer(&store, &sessions, &morning(), chrono_tz::UTC)
             .unwrap()
             .is_none());
@@ -2156,7 +2444,7 @@ mod tests {
 
     #[test]
     fn the_last_run_s_taint_comes_with_its_answer() {
-        let (store, sessions) = carry_home("taint");
+        let (store, sessions, _home) = carry_home("taint");
         let outside = mecha_core::agent::Taint {
             private: true,
             untrusted: true,
@@ -2179,7 +2467,7 @@ mod tests {
     fn a_run_that_recorded_no_taint_is_carried_as_untrusted() {
         // Recorded before taint was: the ledger row and the session's merged
         // taint both read clean, and neither is a record of anything.
-        let (store, sessions) = carry_home("unknown");
+        let (store, sessions, _home) = carry_home("unknown");
         ran(
             &store,
             &sessions,
@@ -2196,7 +2484,7 @@ mod tests {
     #[test]
     fn the_carry_reads_the_ledger_s_tail_past_a_torn_old_line() {
         use std::io::Write;
-        let (store, sessions) = carry_home("torn");
+        let (store, sessions, _home) = carry_home("torn");
         {
             let mut file = std::fs::OpenOptions::new()
                 .create(true)
@@ -2220,7 +2508,7 @@ mod tests {
 
     #[test]
     fn a_night_cut_short_is_stepped_over_to_the_last_run_that_answered() {
-        let (store, sessions) = carry_home("stepped");
+        let (store, sessions, _home) = carry_home("stepped");
         let good = ran(
             &store,
             &sessions,
@@ -2239,13 +2527,13 @@ mod tests {
     #[test]
     fn runs_with_nothing_to_carry_are_an_error_and_not_a_first_run() {
         // Every earlier run said nothing: told apart from "never ran".
-        let (store, sessions) = carry_home("silent");
+        let (store, sessions, _home) = carry_home("silent");
         let id = ran(&store, &sessions, "2026-03-02T12:00:00Z", "", CLEAN);
         let err = last_answer(&store, &sessions, &morning(), chrono_tz::UTC).unwrap_err();
         assert!(format!("{err:#}").contains(&format!("run {id} ended with no answer")));
 
         // And a transcript that is gone is said, by its id.
-        let (store, sessions) = carry_home("gone");
+        let (store, sessions, _home) = carry_home("gone");
         let id = ran(
             &store,
             &sessions,

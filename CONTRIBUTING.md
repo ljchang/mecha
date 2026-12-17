@@ -143,6 +143,11 @@ does have `~/.ssh` and can reach the network.
   two sessions in one tree, one stashed the other's changes to verify its own
   commit, and the only copy of code already running in production sat in a
   stash.
+- **Remove a worktree when its pull request merges**; a built `target/` is
+  tens of gigabytes and the disk has filled from them.
+  `scripts/worktree-audit.sh` lists every worktree with its size, its pull
+  request and whether it holds uncommitted work. It deletes nothing, and its
+  `remove` is advice: another session may still be working there.
 - Run `cargo fmt --all`, `cargo clippy --all-targets`, and `cargo test
   --workspace` before pushing. CI treats warnings as errors.
 - **Enable the hooks once per clone: `git config core.hooksPath .githooks`.**

@@ -413,6 +413,103 @@ fn config_tz() -> Tz {
         .unwrap_or(chrono_tz::UTC)
 }
 
+/// Fires one job may put on a month's page. Past it the job is `dense`
+/// and draws nothing: a job that runs every few minutes is not a thing to
+/// see on a calendar, and it would bury what is.
+const JOB_FIRES_MAX: usize = 120;
+
+/// When `schedule` fires in `[min, max)`, read in `tz`: every fire, or
+/// `None` once there are more than `cap`.
+fn fires_in(
+    schedule: &mecha_core::cron::Schedule,
+    tz: Tz,
+    min: DateTime<Utc>,
+    max: DateTime<Utc>,
+    cap: usize,
+) -> Option<Vec<DateTime<Utc>>> {
+    let mut out = Vec::new();
+    // `next_after` is strictly after, and a fire on `min` itself counts.
+    let mut at = min - Duration::seconds(1);
+    while let Some(next) = schedule.next_after(at, tz) {
+        if next >= max {
+            break;
+        }
+        if out.len() == cap {
+            return None;
+        }
+        out.push(next);
+        at = next;
+    }
+    Some(out)
+}
+
+/// The month's scheduled jobs, from the trigger store: each enabled job's
+/// name, its one line, and its fires in the month's window. Never a
+/// prompt. A job file that does not load is counted in `problems`.
+fn read_job_fires(
+    root: &std::path::Path,
+    min: DateTime<Utc>,
+    max: DateTime<Utc>,
+    fallback: Tz,
+) -> Result<Value, String> {
+    use mecha_core::trigger::TriggerStore;
+    // No store is no jobs; opening it here would create it.
+    let Some(store) = TriggerStore::existing_at(root) else {
+        return Ok(json!({ "jobs": [], "problems": 0 }));
+    };
+    let (triggers, problems) = store.list().map_err(|e| format!("{e:#}"))?;
+    let jobs: Vec<Value> = triggers
+        .iter()
+        .filter(|t| t.enabled)
+        .map(|t| {
+            let fires = fires_in(&t.schedule, t.tz(Some(fallback)), min, max, JOB_FIRES_MAX);
+            json!({
+                "name": t.name,
+                "description": t.description,
+                "dense": fires.is_none(),
+                "fires": fires.unwrap_or_default().iter()
+                    .map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true))
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Ok(json!({ "jobs": jobs, "problems": problems.len() }))
+}
+
+#[derive(Deserialize)]
+pub struct JobsQuery {
+    /// `YYYY-MM`, in the owner's zone.
+    month: String,
+}
+
+/// GET /api/calendar/jobs?month=YYYY-MM
+///
+/// The scheduled jobs' fires across the month the events route would read
+/// (`month_window`), for the page's *Scheduled jobs* layer. Read from the
+/// trigger files each time: no provider, no cache. A store that cannot be
+/// read answers 200 with an `error`, which the layer says on its toggle;
+/// it is not the calendar's failure.
+pub async fn job_fires(State(_state): St, Query(q): Query<JobsQuery>) -> Response {
+    let month = q.month.clone();
+    let read = tokio::task::spawn_blocking(move || {
+        let tz = config_tz();
+        let (min, max) = month_window(&month, tz).ok_or(None)?;
+        let root = mecha_core::trigger::TriggerStore::default_root()
+            .map_err(|e| Some(format!("{e:#}")))?;
+        read_job_fires(&root, min, max, tz).map_err(Some)
+    });
+    match read.await {
+        Ok(Ok(body)) => Json(body).into_response(),
+        Ok(Err(None)) => (
+            StatusCode::BAD_REQUEST,
+            format!("`month` must be YYYY-MM, got `{}`\n", q.month),
+        )
+            .into_response(),
+        Ok(Err(Some(e))) => Json(json!({ "jobs": [], "problems": 0, "error": e })).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}\n")).into_response(),
+    }
+}
+
 #[derive(Deserialize)]
 pub struct EventsQuery {
     /// `YYYY-MM`, in the owner's zone.
@@ -584,7 +681,7 @@ const EDIT_MAX: usize = 64 * 1024;
 
 /// One line of `EDITS_FILE` for a write the provider accepted.
 fn edit_record(at: DateTime<Utc>, request: &Value, answer: &Value) -> Value {
-    json!({
+    let mut record = json!({
         "at": stamp(at),
         "op": request["op"],
         "account": request["account"],
@@ -595,7 +692,26 @@ fn edit_record(at: DateTime<Utc>, request: &Value, answer: &Value) -> Value {
             None => answer["event"]["event_id"].clone(),
         },
         "notify": request["notify"].as_bool().unwrap_or(true),
-    })
+    });
+    // How far it reached, when it was more than the one event.
+    if request["scope"] == "following" {
+        record["scope"] = json!("following");
+    }
+    // The new series was not made (`mecha_mail::series::half_done`): the
+    // old one was put back as it was, or is ended with nothing in its
+    // place, which is the one write most worth finding.
+    if answer["warning"].is_string() {
+        let mark = match answer["put_back"].as_bool() {
+            Some(true) => "put_back",
+            _ => "ended_only",
+        };
+        record[mark] = json!(true);
+    }
+    // How many guests the list it sent named; never who.
+    if let Some(list) = request["attendees"].as_array() {
+        record["guests"] = json!(list.len());
+    }
+    record
 }
 
 fn append_edit(path: &std::path::Path, record: &Value) -> std::io::Result<()> {
@@ -626,8 +742,9 @@ fn edit_request(mut body: Value, zone: Tz) -> Result<Value, String> {
 ///
 /// **The owner's door, and no tool's**: nothing wraps this route, as
 /// nothing wraps the outbox's approve. The write goes to the provider
-/// through `mecha-mail event`, which refuses guests; an event with guests
-/// is drafted through the outbox.
+/// through `mecha-mail event`. It may name guests, who are invited at once:
+/// the owner's own page is the review (`CALENDAR-DESIGN.md` §6, C10). A
+/// model's invitation is still drafted through the outbox.
 ///
 /// Every cached month is dropped after a write the provider accepted, since
 /// an event may have moved between months, and the answer says whether the
@@ -708,6 +825,88 @@ pub(super) fn age_all(secs: i64) {
 mod tests {
     use super::*;
     use chrono_tz::America::New_York;
+
+    #[test]
+    fn the_jobs_read_keeps_enabled_jobs_and_counts_a_file_that_does_not_load() {
+        use mecha_core::trigger::{Trigger, TriggerStore};
+        let utc = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        let (min, max) = (utc("2031-05-05T04:00:00Z"), utc("2031-05-08T04:00:00Z"));
+        let dir = std::env::temp_dir().join(format!("mecha-cal-jobs-{}", uuid::Uuid::new_v4()));
+        let root = dir.join("triggers");
+        // No store is no jobs, and the read does not make one.
+        let none = read_job_fires(&root, min, max, New_York).unwrap();
+        assert_eq!(none, json!({ "jobs": [], "problems": 0 }));
+        assert!(!root.exists());
+
+        let store = TriggerStore::open(&root).unwrap();
+        let job = |name: &str, cron: &str| {
+            Trigger::new(
+                name,
+                mecha_core::cron::Schedule::parse(cron).unwrap(),
+                "a prompt nobody is shown",
+            )
+        };
+        let mut brief = job("brief", "30 7 * * *");
+        brief.description = Some("Morning brief".into());
+        store.save(&brief, false).unwrap();
+        let mut off = job("off", "0 9 * * *");
+        off.enabled = false;
+        store.save(&off, false).unwrap();
+        store.save(&job("sweep", "* * * * *"), false).unwrap();
+        std::fs::write(root.join("broken.toml"), "schedule = [").unwrap();
+
+        let read = read_job_fires(&root, min, max, New_York).unwrap();
+        assert_eq!(read["problems"], 1);
+        let jobs = read["jobs"].as_array().unwrap();
+        let names: Vec<&str> = jobs.iter().map(|j| j["name"].as_str().unwrap()).collect();
+        assert_eq!(
+            names,
+            ["brief", "sweep"],
+            "a job that is off has no fires to draw"
+        );
+        assert_eq!(jobs[0]["description"], "Morning brief");
+        assert_eq!(jobs[0]["dense"], false);
+        assert_eq!(jobs[0]["fires"].as_array().unwrap().len(), 3);
+        assert_eq!(jobs[0]["fires"][0], "2031-05-05T11:30:00Z");
+        assert_eq!(jobs[1]["dense"], true);
+        assert_eq!(jobs[1]["fires"].as_array().unwrap().len(), 0);
+        assert!(
+            !read.to_string().contains("nobody is shown"),
+            "never a prompt"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_jobs_fires_are_the_windows_own_and_a_dense_job_has_none() {
+        let utc = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        let (min, max) = (utc("2031-05-05T04:00:00Z"), utc("2031-05-08T04:00:00Z"));
+        // 07:30 on weekdays, in the owner's zone: three mornings, each at
+        // 11:30Z, and none from the days either side.
+        let mornings = mecha_core::cron::Schedule::parse("30 7 * * 1-5").unwrap();
+        let fires = fires_in(&mornings, New_York, min, max, 10).unwrap();
+        assert_eq!(
+            fires,
+            [
+                utc("2031-05-05T11:30:00Z"),
+                utc("2031-05-06T11:30:00Z"),
+                utc("2031-05-07T11:30:00Z")
+            ]
+        );
+        // A fire on the window's first second is in it; one on its last is not.
+        let midnight = mecha_core::cron::Schedule::parse("0 0 * * *").unwrap();
+        let at_edge = fires_in(&midnight, New_York, min, max, 10).unwrap();
+        assert_eq!(at_edge.first(), Some(&min));
+        assert_eq!(at_edge.len(), 3);
+        // More than the cap is none at all, never the first few.
+        let often = mecha_core::cron::Schedule::parse("*/5 * * * *").unwrap();
+        assert_eq!(fires_in(&often, New_York, min, max, 120), None);
+        assert_eq!(
+            fires_in(&mornings, New_York, min, max, 3).map(|f| f.len()),
+            Some(3)
+        );
+        assert_eq!(fires_in(&mornings, New_York, min, max, 2), None);
+    }
 
     fn entry(read_at: &str, accounts: Value) -> Entry {
         Entry {
@@ -878,12 +1077,36 @@ mod tests {
                 "calendar_id": "c", "event_id": "new1", "notify": true})
         );
         assert!(!record.to_string().contains("Lunch"));
+        // Guests are a count on the line, never who.
+        let mut invited = request.clone();
+        invited["attendees"] = json!(["wen@lab.example.edu", "ito@example.org"]);
+        let line = edit_record(at, &invited, &answer);
+        assert_eq!(line["guests"], 2);
+        assert!(!line.to_string().contains("example"));
         // A change or a delete is recorded under the id it named.
         let gone = json!({"op": "delete", "account": "work", "calendar_id": "c", "event_id": "e9"});
         assert_eq!(
             edit_record(at, &gone, &json!({"op": "delete"}))["event_id"],
             "e9"
         );
+        // How far it reached, and whether a series was ended with nothing
+        // made in its place, are on the line; a one-event edit has neither.
+        assert!(edit_record(at, &gone, &json!({})).get("scope").is_none());
+        let mut onward = gone.clone();
+        onward["scope"] = json!("following");
+        let half = edit_record(at, &onward, &json!({"op": "update", "warning": "gone"}));
+        assert_eq!(half["scope"], "following");
+        assert_eq!(half["ended_only"], true);
+        let back = edit_record(
+            at,
+            &onward,
+            &json!({"op": "update", "warning": "put back", "put_back": true}),
+        );
+        assert_eq!(back["put_back"], true);
+        assert!(back.get("ended_only").is_none());
+        assert!(edit_record(at, &onward, &json!({}))
+            .get("ended_only")
+            .is_none());
 
         let dir = std::env::temp_dir().join(format!("mecha-cal-edits-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();

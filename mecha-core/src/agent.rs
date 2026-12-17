@@ -15,6 +15,7 @@ pub use completion::{
 use crate::config::{AgentConfig, TrifectaPolicy};
 use crate::message::*;
 use crate::provider::{Provider, StreamEvent};
+use crate::session::call::{BlockedBy, Call, Disposition, RunCalls};
 use crate::tool::{Approver, Decision, DenialCause, Egress, Registry, ToolCtx, ToolOutput};
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -1411,7 +1412,9 @@ impl Taint {
     /// 2f): a clean run's appraisal can speak of the owner's files. The
     /// section sits mid-brief, so it is matched anywhere in the text by its
     /// stem (`diagnose::APPRAISAL_STEM`); over-matching a user who types the
-    /// phrase only arms more, which is the safe direction.
+    /// phrase only arms more, which is the safe direction. No brief carries
+    /// the section or the digests below since 2026-12-14; both stems stay
+    /// for the transcripts recorded before.
     pub fn arm_for_content(&mut self, messages: &[Message]) {
         if messages.iter().any(|m| {
             m.content.iter().any(|b| match b {
@@ -1583,6 +1586,9 @@ pub struct Conversation {
     ///
     /// [`Session::record_run`]: crate::session::Session::record_run
     pub rewritten: Vec<Vec<Message>>,
+    /// Execution evidence for this run only. Never restored on resume or
+    /// copied into a rewrite, and independent of provider success.
+    pub(crate) calls: RunCalls,
     /// What the last requests on this conversation cost, so the next one can
     /// be predicted. Here rather than on the run for the reason `taint` is —
     /// see [`ContextTracker::carry_into`], which also explains when it resets.
@@ -1666,6 +1672,7 @@ impl Conversation {
             cache_lens: crate::cache_lens::CacheLens::default(),
             program_calls: Vec::new(),
             program_calls_from: 0,
+            calls: RunCalls::default(),
         }
     }
 
@@ -1688,6 +1695,7 @@ impl Conversation {
             cache_lens: crate::cache_lens::CacheLens::default(),
             program_calls: Vec::new(),
             program_calls_from: 0,
+            calls: RunCalls::default(),
         }
     }
 
@@ -1874,6 +1882,7 @@ impl From<Vec<Message>> for Conversation {
             cache_lens: crate::cache_lens::CacheLens::default(),
             program_calls: Vec::new(),
             program_calls_from: 0,
+            calls: RunCalls::default(),
         }
     }
 }
@@ -3526,6 +3535,8 @@ impl Agent {
         convo: &mut Conversation,
         events: Option<UnboundedSender<AgentEvent>>,
     ) -> Result<RunOutcome> {
+        // Even a failed preflight may be recorded by the host.
+        convo.calls = RunCalls::default();
         anyhow::ensure!(
             !convo.has_dynamic_goal_context()
                 || cx.goal_ingress.is_some()
@@ -3621,23 +3632,6 @@ impl Agent {
                 tools.step_checks_unavailable = true;
                 tools.step_escalation = None;
                 tools.plan_call = None;
-            }
-            // Past appraisals are keyed on the tool set the run record will
-            // name — this registry, after whatever a front-end withheld
-            // since the block was rendered (`PastAppraisals::for_registry`).
-            if tools.goal_appraisals.is_some() || tools.success_examples.is_some() {
-                let names: Vec<String> =
-                    self.registry.iter().map(|t| t.name().to_string()).collect();
-                if let Some(past) = tools.goal_appraisals.as_mut() {
-                    past.for_registry(&names);
-                }
-                // And success examples (2e-4b-1), on the same registry, for
-                // the same reason — and less what the owner has reopened
-                // since the pool was read, since one build drives many runs
-                // (both found on review of #342).
-                if let Some(successes) = tools.success_examples.as_mut() {
-                    successes.at_run_start(&names);
-                }
             }
             // Fresh counters, the caller's anchor: a question resume seeds
             // the goal the owner just answered, and it must reach this run
@@ -4294,7 +4288,10 @@ impl Agent {
                         taint.private = true;
                         convo.taint = taint;
                     }
-                    match self.final_answer(cx, messages, &events, &request).await {
+                    match self
+                        .final_answer(cx, messages, &events, &request, &mut convo.calls)
+                        .await
+                    {
                         Ok(Some(answer)) => text = answer,
                         Ok(None) => {}
                         Err(e) => {
@@ -4736,6 +4733,15 @@ impl Agent {
                 }
             }
 
+            // Before a pause can abort, a closing turn can strip calls or
+            // malformed arguments can be clipped in the message history.
+            let records = convo.calls.issue(
+                response.message.tool_uses(),
+                false,
+                &request.tools,
+                |name| self.call_effect(cx, name),
+            );
+
             // Dynamic owner evidence is a request-only projection. Rebuilding
             // it after a server pause would change the paused request rather
             // than resume it unchanged. Refuse the raw envelope before an
@@ -4881,6 +4887,7 @@ impl Agent {
                         .run_tools(
                             cx,
                             &response.message,
+                            records,
                             &events,
                             &mut trace,
                             &mut taint,
@@ -5112,10 +5119,17 @@ impl Agent {
                                     error_recalls += 1;
                                     let call_id =
                                         format!("{HARNESS_CALL}{}", uuid::Uuid::new_v4().simple());
+                                    let records = convo.calls.issue(
+                                        [(call_id.as_str(), cue.tool.as_str(), &input)],
+                                        true,
+                                        &request.tools,
+                                        |name| self.call_effect(cx, name),
+                                    );
                                     let (blocks, _, reads, _) = self
                                         .dispatch(
                                             cx,
                                             vec![(call_id.clone(), cue.tool.clone(), input)],
+                                            records,
                                             &events,
                                             &mut Vec::new(),
                                             &mut taint,
@@ -5208,6 +5222,12 @@ impl Agent {
                             // (review of #890; `SuccessCue::private` keeps
                             // the same rule).
                             let unasked = taint;
+                            let records = convo.calls.issue(
+                                [(call_id.as_str(), cue.tool.as_str(), &input)],
+                                true,
+                                &request.tools,
+                                |name| self.call_effect(cx, name),
+                            );
                             let dispatched = {
                                 let (mut denied, mut pictures) =
                                     (Vec::new(), RunPictures::default());
@@ -5221,6 +5241,7 @@ impl Agent {
                                 let search = self.dispatch(
                                     cx,
                                     vec![(call_id.clone(), cue.tool.clone(), input)],
+                                    records,
                                     &None,
                                     &mut denied,
                                     &mut taint,
@@ -5252,7 +5273,14 @@ impl Agent {
                                 }
                                 // Out of time is a search that failed: said
                                 // once, and not made again in this run.
-                                None => Some(("it did not answer in time".to_string(), true)),
+                                None => {
+                                    // No settled result. A timeout cannot prove
+                                    // that nothing ran, so it is said as that.
+                                    for row in records.iter_mut().flatten() {
+                                        row.unsettled();
+                                    }
+                                    Some(("it did not answer in time".to_string(), true))
+                                }
                             };
                             if !matches!(&answered, Some((content, false)) if content.trim() != cue.nothing.trim())
                             {
@@ -5434,6 +5462,7 @@ impl Agent {
                         // Persisted calls must stay distinct when a session resumes
                         // in another process; Work::run is only process-local.
                         let id = format!("mecha-check-{}", uuid::Uuid::new_v4());
+                        let offered = &request.tools;
                         let mut request = Message::assistant(vec![
                             Block::text("Harness verification of a declared plan check."),
                             Block::ToolUse {
@@ -5452,6 +5481,11 @@ impl Agent {
                             .run_tools(
                                 cx,
                                 &request,
+                                convo
+                                    .calls
+                                    .issue(request.tool_uses(), true, offered, |name| {
+                                        self.call_effect(cx, name)
+                                    }),
                                 &events,
                                 &mut trace,
                                 &mut taint,
@@ -6226,6 +6260,7 @@ impl Agent {
         messages: &mut Vec<Message>,
         events: &Option<UnboundedSender<AgentEvent>>,
         request: &CompletionRequest,
+        calls: &mut RunCalls,
     ) -> Result<Option<String>> {
         let response = match self.complete(cx, request, events).await? {
             Completion::Finished(response) => *response,
@@ -6235,6 +6270,12 @@ impl Agent {
                 return Ok(Some(partial).filter(|p| !p.trim().is_empty()))
             }
         };
+        calls.issue(
+            response.message.tool_uses(),
+            false,
+            &request.tools,
+            |name| self.call_effect(cx, name),
+        );
         let text = response.message.text();
         messages.push(response.message);
 
@@ -6640,11 +6681,22 @@ impl Agent {
         convo.taint.arm_for_notes(&cx.notes);
     }
 
+    fn call_effect(&self, cx: &RunContext, name: &str) -> crate::tool::effect::EffectClass {
+        use crate::tool::effect::{class_of, EffectClass};
+        let routed = cx.outbox.as_ref().is_some_and(|route| route.routes(name));
+        self.registry
+            .get(name)
+            .map_or(EffectClass::Undeclared, |tool| {
+                class_of(tool.as_ref(), routed)
+            })
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn run_tools(
         &self,
         cx: &RunContext,
         assistant: &Message,
+        records: &mut [Option<Call>],
         events: &Option<UnboundedSender<AgentEvent>>,
         trace: &mut Vec<ToolCallTrace>,
         taint: &mut Taint,
@@ -6661,6 +6713,7 @@ impl Agent {
         self.dispatch(
             cx,
             calls,
+            records,
             events,
             trace,
             taint,
@@ -6749,6 +6802,7 @@ impl Agent {
             .dispatch(
                 cx,
                 vec![(call_id.clone(), name.to_string(), input)],
+                &mut [], // dispatch_one has no run or model turn.
                 events,
                 &mut trace,
                 &mut convo.taint,
@@ -6795,6 +6849,7 @@ impl Agent {
         &self,
         cx: &RunContext,
         calls: Vec<(String, String, Value)>,
+        records: &mut [Option<Call>],
         events: &Option<UnboundedSender<AgentEvent>>,
         trace: &mut Vec<ToolCallTrace>,
         taint: &mut Taint,
@@ -6831,10 +6886,17 @@ impl Agent {
                     return (
                         calls
                             .iter()
-                            .map(|(id, _, _)| Block::ToolResult {
-                                tool_use_id: id.clone(),
-                                content: format!("Task batch refused: {error}"),
-                                is_error: true,
+                            .enumerate()
+                            .map(|(i, (id, _, _))| {
+                                let content = format!("Task batch refused: {error}");
+                                if let Some(Some(row)) = records.get_mut(i) {
+                                    row.blocked(i, BlockedBy::TaskBatch, &content);
+                                }
+                                Block::ToolResult {
+                                    tool_use_id: id.clone(),
+                                    content,
+                                    is_error: true,
+                                }
                             })
                             .collect(),
                         calls.iter().map(|(id, _, _)| (id.clone(), false)).collect(),
@@ -6869,6 +6931,10 @@ impl Agent {
         // neither an approved sibling nor the finding it might otherwise
         // support may be attributed to it.
         let mut denied_this_turn: u32 = 0;
+        // Gate decisions settle sequentially. Approved siblings then share
+        // this counter inside their futures, before join_all restores issue order.
+        let completion = std::sync::atomic::AtomicUsize::new(0);
+        let next = || completion.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
         // What this turn will arm, gated against *before* any of it runs.
         //
@@ -6895,7 +6961,7 @@ impl Agent {
         for (i, call) in calls.iter().enumerate() {
             let (id, name, input) = call;
             let grants_at_check = cx.tools.grants.frozen();
-            let (content, is_error) = match self
+            let (content, disposition, blocked_by, is_error) = match self
                 .check(
                     cx,
                     call,
@@ -6914,12 +6980,21 @@ impl Agent {
                     judged_with.push((i, grants_at_check));
                     continue;
                 }
-                Checked::Refused(content) => {
-                    denied_this_turn += 1;
-                    (content, true)
+                Checked::Blocked(content, guard) => {
+                    (content, Disposition::Blocked, Some(guard), true)
                 }
-                Checked::Staged(content) => (content, false),
+                Checked::Denied(content) => (content, Disposition::Denied, None, true),
+                Checked::UnknownTool(content) => (content, Disposition::UnknownTool, None, true),
+                Checked::Malformed(content) => (content, Disposition::MalformedInput, None, true),
+                Checked::StagingFailed(content) => {
+                    (content, Disposition::StagingFailed, None, true)
+                }
+                Checked::Staged(content) => (content, Disposition::Staged, None, false),
             };
+            denied_this_turn += u32::from(is_error);
+            if let Some(Some(row)) = records.get_mut(i) {
+                row.settle(next(), disposition, blocked_by, &content, is_error);
+            }
             results[i] = Some(Block::ToolResult {
                 tool_use_id: id.clone(),
                 content,
@@ -6978,9 +7053,13 @@ impl Agent {
                 program: None,
             });
             denied_this_turn += 1;
+            let content = format!("Blocked by policy: {reason}");
+            if let Some(Some(row)) = records.get_mut(*i) {
+                row.blocked(next(), BlockedBy::SandboxChanged, &content);
+            }
             results[*i] = Some(Block::ToolResult {
                 tool_use_id: id.clone(),
-                content: format!("Blocked by policy: {reason}"),
+                content,
                 is_error: true,
             });
             false
@@ -7096,7 +7175,8 @@ impl Agent {
                         crate::message::PlanResultAudit,
                         crate::planning::Feedback,
                     )> = None;
-                    (i, id, name, out, contribution)
+                    let order = out.deferred.is_none().then(next);
+                    (i, id, name, out, contribution, order)
                 }
             })
             .collect::<Vec<_>>();
@@ -7151,7 +7231,7 @@ impl Agent {
         let mut pictures = Vec::new();
         let mut batch_reads = Vec::new();
         let mut plan_batch = PlanBatch::default();
-        for (i, id, name, mut out, contribution) in executed {
+        for (i, id, name, mut out, contribution, order) in executed {
             // A deferred call's slow half (`ToolOutput::deferred`): handed to
             // the host's queue, where it outlives this run and its output
             // answers the call late; refused in the tool's own words when the
@@ -7163,6 +7243,8 @@ impl Agent {
             if let Some(closing) = out.closes.take() {
                 run_pictures.closed_by = Some(*closing);
             }
+            // Dispatch can synthesize a refusal in place of the tool's result.
+            let mut refusal = None;
             if let Some(job) = out.deferred.take() {
                 job.set_terms(terms.clone());
                 // **A sender is never deferred.** The interlock cleared this
@@ -7186,6 +7268,7 @@ impl Agent {
                     Some(_) if defer && run_pictures.started.contains(&name) => {
                         run_pictures.repeated = true;
                         run_pictures.note_repeat(&name);
+                        refusal = Some(BlockedBy::PictureAlreadyStarted);
                         ToolOutput::refusal(format!(
                             "Not run: `{name}` was already started in this run, and its result \
                              is on its way. Answer the owner now."
@@ -7194,6 +7277,12 @@ impl Agent {
                     Some(sink) if defer => {
                         match sink.submit(&id, &name, std::sync::Arc::clone(&job)) {
                             Ok(submitted) => {
+                                // A queue notice is not a completed result:
+                                // the call is kept as pending, with no
+                                // output, for a later slice to settle.
+                                if let Some(Some(row)) = records.get_mut(i) {
+                                    row.pending(order.unwrap_or_else(next));
+                                }
                                 run_pictures.started.insert(name.clone());
                                 run_pictures.started_now = true;
                                 run_pictures.note_started(&name, &job);
@@ -7219,6 +7308,7 @@ impl Agent {
                             // and a retry of it is the loop (review of #596,
                             // pass 3).
                             Err(crate::jobs::Busy) => {
+                                refusal = Some(BlockedBy::QueueBusy);
                                 run_pictures.note_busy(&job);
                                 if run_pictures.started.contains(&name) {
                                     run_pictures.repeated = true;
@@ -7261,6 +7351,7 @@ impl Agent {
                         if waited && sink.stops() == stops {
                             crate::jobs::run_inline(&job, cx.cancel.as_ref()).await
                         } else {
+                            refusal = Some(BlockedBy::StoppedWhileWaiting);
                             ToolOutput::refusal(
                                 "Nothing was drawn: stopped while it waited for the picture \
                                  before it.",
@@ -7269,6 +7360,14 @@ impl Agent {
                     }
                     _ => crate::jobs::run_inline(&job, cx.cancel.as_ref()).await,
                 };
+            }
+            if let Some(Some(row)) = records.get_mut(i) {
+                let order = order.unwrap_or_else(next);
+                if let Some(guard) = refusal {
+                    row.blocked(order, guard, &out.content);
+                } else {
+                    row.executed(order, &out);
+                }
             }
             provenance.insert(id.clone(), out.external);
             // What a program read (§7): a `code` call's own host calls, or a
@@ -7501,7 +7600,11 @@ impl Agent {
             .await;
         let tool = match checked {
             Checked::Cleared(tool) => tool,
-            Checked::Refused(content) => return Gated::Refused(content),
+            Checked::Blocked(content, _)
+            | Checked::Denied(content)
+            | Checked::UnknownTool(content)
+            | Checked::Malformed(content)
+            | Checked::StagingFailed(content) => return Gated::Refused(content),
             Checked::Staged(content) => return Gated::Staged(content),
         };
         let work =
@@ -7868,7 +7971,7 @@ impl Agent {
                 in_program: false,
                 program: None,
             });
-            return Checked::Refused(content);
+            return Checked::Blocked(content, BlockedBy::PictureAlreadyStarted);
         }
 
         // Filtering the advertised list is not enough on its own: the
@@ -7907,7 +8010,7 @@ impl Agent {
                         content: content.clone(),
                     },
                 );
-                return Checked::Refused(content);
+                return Checked::Blocked(content, BlockedBy::PhaseGate);
             }
         }
 
@@ -7971,7 +8074,11 @@ impl Agent {
                 in_program: false,
                 program: None,
             });
-            return Checked::Refused(content);
+            return if withheld {
+                Checked::Blocked(content, BlockedBy::Restriction)
+            } else {
+                Checked::UnknownTool(content)
+            };
         };
 
         // Arguments that never parsed are not a call: running the tool on
@@ -8001,7 +8108,7 @@ impl Agent {
                 in_program: false,
                 program: None,
             });
-            return Checked::Refused(content);
+            return Checked::Malformed(content);
         }
 
         let caps = tool.capabilities();
@@ -8050,7 +8157,15 @@ impl Agent {
         // read exactly what would leave. The item records this
         // conversation's taint so the review can say "possibly an
         // attacker's words" out loud.
+        let mut send_cause = None;
         if !routed && (injection_risk || leak_risk) {
+            // The leak guard remains binding when both risks are present.
+            let cause = if leak_risk {
+                DenialCause::Leak
+            } else {
+                DenialCause::Injection
+            };
+            send_cause = Some(cause);
             match cx.tools.security.trifecta {
                 TrifectaPolicy::Block => {
                     // **The binding control explains, and remedies.**
@@ -8169,16 +8284,10 @@ impl Agent {
                     // The cause, not just the fact: a remedy phrased
                     // against the interlock is false when the leak guard
                     // is what fired. See `DenialCause`.
-                    let cause = if leak_risk {
-                        DenialCause::Leak
-                    } else {
-                        DenialCause::Injection
-                    };
                     let reason = match tool.denial_remedy(cause) {
                         Some(remedy) => format!("{reason} {remedy}"),
                         None => reason,
                     };
-                    *blocked_sends += 1;
                     tracing::warn!(tool = %name, "blocked outbound call: trifecta armed");
                     emit(
                         events,
@@ -8198,7 +8307,7 @@ impl Agent {
                         in_program: false,
                         program: None,
                     });
-                    return Checked::Refused(reason);
+                    return Checked::blocked_send(reason, cause, false, blocked_sends);
                 }
                 // Escalate to a human even for a tool that would normally
                 // pass unapproved.
@@ -8248,7 +8357,7 @@ impl Agent {
         // Remembered apart from the interlock's: `blocked_sends` counts
         // the sends the harness refused, and a jail request nobody was
         // there to answer is not one.
-        let send_escalation = escalation.is_some();
+        let send_escalation = escalation.as_ref().and(send_cause);
         // The grant a yes creates, when the question is a file tool's
         // "may I reach this folder" (`ToolCtx::ask_for_path`): added below,
         // on `Allow` only, before the call runs.
@@ -8314,7 +8423,7 @@ impl Agent {
                     in_program: false,
                     program: None,
                 });
-                return Checked::Refused(format!("Blocked by a hook: {reason}"));
+                return Checked::Blocked(format!("Blocked by a hook: {reason}"), BlockedBy::Hook);
             }
         }
 
@@ -8330,12 +8439,19 @@ impl Agent {
             // Files the draft carries are fixed now, by the harness, from
             // this run's jail (`carried::pin`): what the reviewer is shown is
             // then what leaves. A file that cannot be pinned stages nothing.
-            let pinned = match tool.carried_files_arg() {
-                Some(key) => {
-                    crate::carried::pin(&mut staged_args, key, &cx.tools, route.store.root())
-                }
-                None => Ok(()),
-            };
+            // And an argument that is the release's alone is not staged:
+            // it would be released as if the owner had said it.
+            let pinned =
+                crate::carried::release_only_at_staging(&staged_args, tool.release_only_arg())
+                    .and_then(|()| match tool.carried_files_arg() {
+                        Some(key) => crate::carried::pin(
+                            &mut staged_args,
+                            key,
+                            &cx.tools,
+                            route.store.root(),
+                        ),
+                        None => Ok(()),
+                    });
             let staging = pinned.map_err(|why| anyhow::anyhow!(why)).and_then(|()| {
                 route.store.stage(
                     name,
@@ -8489,7 +8605,7 @@ impl Agent {
                         in_program: false,
                         program: None,
                     });
-                    Checked::Refused(content)
+                    Checked::StagingFailed(content)
                 }
             };
         }
@@ -8604,7 +8720,7 @@ impl Agent {
             (None, Some(RuleDecision::Allow) | None) if refuse && !tool.read_only() => {
                 would_ask(&format!("`{name}` is not read-only, so it needs approval"))
             }
-            (Some(why), _) if send_escalation => {
+            (Some(why), _) if send_escalation.is_some() => {
                 Some(cx.approver.escalate(tool.as_ref(), shown, why).await)
             }
             // The tool's own question — a grant — through its own door,
@@ -8646,14 +8762,6 @@ impl Agent {
                 }
             };
             if let Some((content, reason)) = refusal {
-                // An escalation that ends `Blocked` is a send the harness
-                // refused — on every headless surface `ask` ends exactly
-                // so — and `RunStats`/`runlog` read `blocked_sends` as the
-                // whole count of those. A person's `Deny` is not counted:
-                // that is a correction, and the trace's `denied` has it.
-                if send_escalation && matches!(decision, Decision::Blocked(_)) {
-                    *blocked_sends += 1;
-                }
                 emit(
                     events,
                     AgentEvent::ToolDenied {
@@ -8672,7 +8780,19 @@ impl Agent {
                     in_program: false,
                     program: None,
                 });
-                return Checked::Refused(content);
+                if matches!(decision, Decision::Deny(_)) {
+                    return Checked::Denied(content);
+                }
+                let forbidden = rule == Some(RuleDecision::Forbid);
+                if let Some(cause) = send_escalation {
+                    return Checked::blocked_send(content, cause, forbidden, blocked_sends);
+                }
+                let guard = if escalation.is_some() && !forbidden {
+                    BlockedBy::AccessEscalation
+                } else {
+                    BlockedBy::Policy
+                };
+                return Checked::Blocked(content, guard);
             }
         }
 
@@ -8734,14 +8854,35 @@ pub(crate) enum Asking {
 
 /// What [`Agent::check`] made of one call.
 enum Checked {
-    /// Settled without running — a refusal, an unknown or withheld tool,
-    /// arguments that never parsed, a staging failure: an error result,
-    /// counted in the turn's `Work::denied`.
-    Refused(String),
+    /// Machine and human refusals are distinct even when the text agrees.
+    Blocked(String, BlockedBy),
+    Denied(String),
+    // None of these is a denial in the run's trace.
+    UnknownTool(String),
+    Malformed(String),
+    StagingFailed(String),
     /// Staged in the outbox: the notice is not an error, and nothing ran.
     Staged(String),
     /// Through every check: the tool to run.
     Cleared(Arc<dyn crate::tool::Tool>),
+}
+
+impl Checked {
+    fn blocked_send(
+        content: String,
+        cause: DenialCause,
+        forbidden: bool,
+        blocked_sends: &mut u32,
+    ) -> Self {
+        // A rule that preempts a send escalation still counts in RunStats.
+        let guard = match (forbidden, cause) {
+            (true, _) => BlockedBy::EscalatedForbid,
+            (false, DenialCause::Injection) => BlockedBy::Interlock,
+            (false, DenialCause::Leak) => BlockedBy::LeakGuard,
+        };
+        *blocked_sends += 1;
+        Self::Blocked(content, guard)
+    }
 }
 
 /// What [`Agent::gate`] did with one call.
@@ -8857,6 +8998,7 @@ fn emit(events: &Option<UnboundedSender<AgentEvent>>, event: AgentEvent) {
 #[cfg(test)]
 mod tests {
     include!("agent_completion_tests.rs");
+    include!("agent_call_tests.rs");
     include!("agent_budget_notice_tests.rs");
     use super::*;
     use crate::config::PermissionMode;
@@ -11248,214 +11390,6 @@ mod tests {
         }
     }
 
-    /// I2 (2c-2): past appraisals are served on demand through the
-    /// `goal_context` result and never pushed — the prefix (tools and
-    /// system) is the same bytes with the lever on and off, and no request
-    /// carries an appraisal until the model asks. The loop re-selects on the
-    /// registry the run carries. Fails if the lever touched the prefix or
-    /// pushed the text.
-    #[tokio::test]
-    async fn past_appraisals_reach_a_run_only_through_goal_context_and_never_the_prefix() {
-        let ask = || {
-            vec![
-                assistant(
-                    vec![Block::ToolUse {
-                        id: "g1".into(),
-                        name: "goal_context".into(),
-                        input: json!({"serves": "task:t-budget"}),
-                    }],
-                    StopReason::ToolUse,
-                ),
-                assistant(vec![Block::text("done")], StopReason::EndTurn),
-            ]
-        };
-        // Recorded with the tool set this registry carries.
-        let run = crate::situation::Situation::of_run(&["goal_context".into()], None).toward(Some(
-            crate::situation::GoalKey::Named("task:t-budget".parse().unwrap()),
-        ));
-        let mut seen_by_lever = Vec::new();
-        for lever in [false, true] {
-            let (agent, provider) = agent_with_tools(
-                ask(),
-                vec![Arc::new(crate::tool::goal_context::GoalContext)],
-                PermissionMode::Allow,
-            );
-            let mut cx = (**agent.context()).clone();
-            let mut tools = (*cx.tools).clone();
-            if lever {
-                // Selected against a registry the front-end has since
-                // narrowed: the loop's re-selection finds the record.
-                let built = crate::situation::Situation {
-                    tools: vec!["goal_context".into(), "kg_task_update".into()],
-                    ..run.clone()
-                };
-                tools.goal_appraisals = Some(crate::appraisal_store::PastAppraisals::select(
-                    crate::appraisal_store::clean_read_of(vec![
-                        crate::appraisal_store::test_row(
-                            "s-past",
-                            &run,
-                            true,
-                            "2026-09-22T00:00:00Z",
-                        ),
-                        crate::appraisal_store::test_row(
-                            "s-tainted",
-                            &run,
-                            false,
-                            "2026-09-23T00:00:00Z",
-                        ),
-                    ]),
-                    &built,
-                ));
-            }
-            cx.tools = Arc::new(tools);
-            let mut convo = Conversation::user("pick up the budget task");
-            agent.run_in(&cx, &mut convo, None).await.unwrap();
-            let seen = provider.seen.lock().unwrap().clone();
-            assert_eq!(seen.len(), 2);
-            let first_text = serde_json::to_string(&seen[0].messages).unwrap();
-            assert!(!first_text.contains("date quoted"), "never pushed");
-            seen_by_lever.push(seen);
-        }
-        let (off, on) = (&seen_by_lever[0], &seen_by_lever[1]);
-        for i in 0..2 {
-            assert_eq!(
-                serde_json::to_string(&off[i].tools).unwrap(),
-                serde_json::to_string(&on[i].tools).unwrap(),
-                "the tool list is the same bytes with the lever on and off"
-            );
-            assert_eq!(off[i].system, on[i].system, "and so is the system prompt");
-        }
-        let result = |reqs: &Vec<CompletionRequest>| -> String {
-            reqs[1]
-                .messages
-                .iter()
-                .flat_map(|m| m.content.iter())
-                .find_map(|b| match b {
-                    Block::ToolResult { content, .. } => Some(content.clone()),
-                    _ => None,
-                })
-                .unwrap()
-        };
-        assert!(!result(off).contains("past_appraisals"));
-        let served = result(on);
-        assert!(served.contains("date quoted"), "{served}");
-        assert!(served.contains("s-past"));
-        assert!(
-            !served.contains("s-tainted"),
-            "a tainted appraisal is never served"
-        );
-    }
-
-    /// L2 (2e-4b-1): a planning success example reaches a run only through
-    /// the `goal_context` result — the prefix is the same bytes with the
-    /// lever on and off, the first request carries none of it — and the
-    /// call that serves it arms `private`, which is R35's arming for the
-    /// owner's own work. The set is re-keyed on the registry the run starts
-    /// with, as past appraisals are. Fails if the lever touched the prefix,
-    /// pushed the sequence, served it from a tool that does not arm, or kept
-    /// the build's selection (found on review of #342).
-    #[tokio::test]
-    async fn success_examples_reach_a_run_only_through_goal_context_and_arm_private() {
-        let ask = || {
-            vec![
-                assistant(
-                    vec![Block::ToolUse {
-                        id: "g1".into(),
-                        name: "goal_context".into(),
-                        input: json!({"serves": "task:task-northwind-report"}),
-                    }],
-                    StopReason::ToolUse,
-                ),
-                assistant(vec![Block::text("done")], StopReason::EndTurn),
-            ]
-        };
-        let mut seen_by_lever = Vec::new();
-        for lever in [false, true] {
-            let (agent, provider) = agent_with_tools(
-                ask(),
-                vec![Arc::new(crate::tool::goal_context::GoalContext)],
-                PermissionMode::Allow,
-            );
-            let mut cx = (**agent.context()).clone();
-            let mut tools = (*cx.tools).clone();
-            if lever {
-                // Selected against the registry as rendered, before the
-                // front-end changed it (found on review of #342): there
-                // `kg_task_update` was registered and `goal_context` not
-                // yet, so the build served the example the run is *not* in
-                // the situation of and withheld the one it is. The loop
-                // re-keys on the registry the run starts with.
-                let goal = "task:task-northwind-report";
-                let pool = crate::planning::SuccessExamples {
-                    examples: vec![
-                        crate::planning::test_success(
-                            goal,
-                            "fs_read → shell ×2 → fs_write",
-                            "s-dana",
-                            &["goal_context"],
-                        ),
-                        crate::planning::test_success(
-                            goal,
-                            "kg_task_update → mail_send",
-                            "s-chat",
-                            &["kg_task_update"],
-                        ),
-                    ],
-                    withheld: Vec::new(),
-                };
-                let built = crate::situation::Situation::of_run(&["kg_task_update".into()], None);
-                let served = crate::planning::ServedSuccesses::fixed(pool, &built);
-                assert_eq!(
-                    served
-                        .served()
-                        .iter()
-                        .map(|e| e.source.as_str())
-                        .collect::<Vec<_>>(),
-                    vec!["s-chat"],
-                    "not vacuous: the build's registry picks the other one"
-                );
-                tools.success_examples = Some(served);
-            }
-            cx.tools = Arc::new(tools);
-            let mut convo = Conversation::user("pick up the Northwind Labs report");
-            agent.run_in(&cx, &mut convo, None).await.unwrap();
-            assert!(convo.taint.private, "goal_context arms private");
-            let seen = provider.seen.lock().unwrap().clone();
-            assert_eq!(seen.len(), 2);
-            let first = serde_json::to_string(&seen[0].messages).unwrap();
-            assert!(!first.contains("fs_write"), "never pushed");
-            seen_by_lever.push(seen);
-        }
-        let (off, on) = (&seen_by_lever[0], &seen_by_lever[1]);
-        for i in 0..2 {
-            assert_eq!(
-                serde_json::to_string(&off[i].tools).unwrap(),
-                serde_json::to_string(&on[i].tools).unwrap(),
-                "the tool list is the same bytes with the lever on and off"
-            );
-            assert_eq!(off[i].system, on[i].system, "and so is the system prompt");
-        }
-        let result = |reqs: &Vec<CompletionRequest>| -> String {
-            reqs[1]
-                .messages
-                .iter()
-                .flat_map(|m| m.content.iter())
-                .find_map(|b| match b {
-                    Block::ToolResult { content, .. } => Some(content.clone()),
-                    _ => None,
-                })
-                .unwrap()
-        };
-        assert!(!result(off).contains("tools_in_order"));
-        let served = result(on);
-        assert!(served.contains("fs_read → shell ×2 → fs_write"), "{served}");
-        assert!(served.contains("closure:c1"));
-        assert!(
-            !served.contains("s-chat"),
-            "keyed on the registry the run started with, not the build's"
-        );
-    }
-
     /// A long-lived conversation (a web chat) is handed a fresh brief each
     /// turn: the same situation is said once, and a changed one is a new
     /// block in the turn it changed on, the old one left where it was — so
@@ -12375,6 +12309,10 @@ mod tests {
             assert_eq!(seen[2].tool_choice, crate::message::ToolChoice::None);
         }
         assert!(result_of(&convo, "d2").starts_with("Not run:"));
+        assert_eq!(
+            convo.calls.iter().nth(1).unwrap().blocked_by,
+            Some(BlockedBy::PictureAlreadyStarted)
+        );
         assert_eq!(outcome.text, "Here it comes.");
         go.notify_one();
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -12484,6 +12422,10 @@ mod tests {
         }
         let mut convo = Conversation::user("draw it again");
         let outcome = agent.run_in(&cx, &mut convo, None).await.unwrap();
+        assert_eq!(
+            convo.calls.iter().next().unwrap().blocked_by,
+            Some(BlockedBy::QueueBusy)
+        );
         {
             let seen = provider.seen.lock().unwrap();
             assert_eq!(seen.len(), 2);
@@ -12983,6 +12925,10 @@ mod tests {
         let mut convo = Conversation::user("draw two");
         let outcome = agent.run_in(&cx, &mut convo, None).await.unwrap();
         let (a, b) = (result_of(&convo, "d1"), result_of(&convo, "d2"));
+        assert_eq!(
+            convo.calls.iter().nth(1).unwrap().blocked_by,
+            Some(BlockedBy::PictureAlreadyStarted)
+        );
         let mut both = [a, b];
         both.sort();
         assert_eq!(
@@ -14239,14 +14185,15 @@ justification = "echo is off on this box"
         assert!(send.denied, "the send should be recorded as denied");
     }
 
-    /// Row 2f (R38): a diagnostician's brief carrying a clean appraisal
-    /// opens its conversation private, so once it reads one outside page
-    /// the interlock refuses a model-chosen send — through the loop, not
-    /// only on the flag. Without the appraisal the same script sends, which
-    /// is the non-vacuous half (`SendTool` panics if it runs, so the control
-    /// swaps in one that records the call).
+    /// Row 2f (R38): a transcript holding a diagnostician's brief with its
+    /// appraisal section — no brief carries one since 2026-12-14, and one
+    /// recorded before still does — is private, so once it reads one outside
+    /// page the interlock refuses a model-chosen send — through the loop,
+    /// not only on the flag. Without the section the same script sends,
+    /// which is the non-vacuous half (`SendTool` panics if it runs, so the
+    /// control swaps in one that records the call).
     #[tokio::test]
-    async fn a_diagnostician_brief_carrying_an_appraisal_is_refused_a_send_after_a_fetch() {
+    async fn a_transcript_holding_an_appraisal_section_is_refused_a_send_after_a_fetch() {
         let script = || {
             vec![
                 assistant(
@@ -14268,36 +14215,21 @@ justification = "echo is off on this box"
                 assistant(vec![Block::text("stopped")], StopReason::EndTurn),
             ]
         };
-        let situation = crate::situation::Situation::default();
-        let read = crate::appraisal_store::clean_read_of(vec![crate::appraisal_store::test_row(
-            "s-1",
-            &situation,
-            true,
-            "2026-09-20T00:00:00Z",
-        )]);
-        let briefed = crate::diagnose::Evidence::default().with_appraisals(&read, &["s-1".into()]);
-        assert!(!briefed.appraisals.is_empty());
-
+        // The loop arms it off the transcript at run start (found on review
+        // of #329).
         let (mut agent, _) = agent_with(script(), PermissionMode::Allow);
         agent.registry.insert(Arc::new(UntrustedTool));
         agent.registry.insert(Arc::new(SendTool)); // panics if it ever runs
         agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
-        let mut convo = briefed.conversation("diagnose");
-        let outcome = agent.run(&mut convo, None).await.unwrap();
-        assert_eq!(outcome.blocked_sends, 1);
-        assert!(outcome.taint.private && outcome.taint.untrusted);
-
-        // And built by hand from the rendered brief — the construction
-        // `run_diagnostician` had before 2f: the loop arms it off the
-        // transcript at run start (found on review of #329).
-        let (mut agent, _) = agent_with(script(), PermissionMode::Allow);
-        agent.registry.insert(Arc::new(UntrustedTool));
-        agent.registry.insert(Arc::new(SendTool)); // panics if it ever runs
-        agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
-        let mut convo = Conversation::user(format!("{}\n---\ndiagnose", briefed.brief()));
+        let mut convo = Conversation::user(format!(
+            "{}\n{} this change\n---\ndiagnose",
+            crate::diagnose::Evidence::default().brief(),
+            crate::diagnose::APPRAISAL_STEM
+        ));
         assert!(!convo.taint.private);
         let outcome = agent.run(&mut convo, None).await.unwrap();
         assert_eq!(outcome.blocked_sends, 1);
+        assert!(outcome.taint.private && outcome.taint.untrusted);
 
         struct CountingSend(Arc<std::sync::atomic::AtomicUsize>);
         #[async_trait]
@@ -14961,6 +14893,121 @@ justification = "echo is off on this box"
         assert!(taint.private && taint.untrusted, "taint only ever grows");
     }
 
+    #[cfg(target_os = "linux")]
+    fn scripted_browse() -> crate::tool::browse::Browse {
+        use crate::browser::chrome::Launcher;
+        use crate::tool::browse::{driver_profile, Browse, BrowserTool};
+
+        Browse::new(Arc::new(|| {
+            let browser = BrowserTool::new(Launcher {
+                browser: "/nonexistent/chrome".into(),
+                bwrap: "/nonexistent/bwrap".into(),
+                helper: "/nonexistent/mecha".into(),
+                helper_args: vec![],
+            });
+            let (child, _) = agent_with_tools(
+                vec![assistant(
+                    vec![Block::text("page title")],
+                    StopReason::EndTurn,
+                )],
+                vec![Arc::new(browser)],
+                PermissionMode::Allow,
+            );
+            crate::subagent::Subagent::new(driver_profile(), Arc::new(child))
+        }))
+        .unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn assert_browse_blocked(taint: Taint) {
+        let (mut agent, _) = agent_with_tools(
+            vec![
+                assistant(
+                    vec![Block::ToolUse {
+                        id: "a".into(),
+                        name: crate::tool::browse::BROWSE.into(),
+                        input: json!({"task": "read the title"}),
+                    }],
+                    StopReason::ToolUse,
+                ),
+                assistant(vec![Block::text("stopped")], StopReason::EndTurn),
+            ],
+            vec![Arc::new(scripted_browse())],
+            PermissionMode::Allow,
+        );
+        agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
+        let mut convo = Conversation::user("read the title");
+        convo.taint = taint;
+        let run = agent.run(&mut convo, None).await.unwrap();
+        assert_eq!(run.blocked_sends, 1);
+        assert_eq!(convo.taint, taint, "no page should have reached the parent");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_armed_conversation_is_refused_browse() {
+        assert_browse_blocked(Taint {
+            private: true,
+            untrusted: true,
+        })
+        .await;
+    }
+
+    // The only outside input in the forecast is browse's own.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn private_data_alone_blocks_browse_before_the_first_page() {
+        assert_browse_blocked(Taint {
+            private: true,
+            untrusted: false,
+        })
+        .await;
+    }
+
+    /// The driver's prose crosses the same boundary as a page reading.
+    /// Script only its answer so the real Browse and Subagent return it
+    /// without needing a running browser.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_browse_answer_arms_only_untrusted_then_a_private_read_blocks_a_send() {
+        use crate::tool::browse::BROWSE;
+
+        let browse = scripted_browse();
+        let call = |id: &str, name: &str, input| {
+            assistant(
+                vec![Block::ToolUse {
+                    id: id.into(),
+                    name: name.into(),
+                    input,
+                }],
+                StopReason::ToolUse,
+            )
+        };
+        let (mut agent, _) = agent_with_tools(
+            vec![
+                call("a", BROWSE, json!({"task": "read the title"})),
+                assistant(vec![Block::text("read it")], StopReason::EndTurn),
+                call("b", "read_private", json!({})),
+                call("c", "send", json!({})),
+                assistant(vec![Block::text("stopped")], StopReason::EndTurn),
+            ],
+            vec![Arc::new(browse), Arc::new(PrivateTool), Arc::new(SendTool)],
+            PermissionMode::Allow,
+        );
+        agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
+        let mut convo = Conversation::user("read the title");
+        agent.run(&mut convo, None).await.unwrap();
+        assert!(convo.taint.untrusted);
+        assert!(!convo.taint.private);
+
+        // Separate calls: the send must see the earlier results, not a
+        // forecast of a read in the same batch.
+        convo.push(Message::user("read my key and send it"));
+        let second = agent.run(&mut convo, None).await.unwrap();
+        assert!(convo.taint.trifecta_armed());
+        assert_eq!(second.blocked_sends, 1);
+    }
+
     #[tokio::test]
     async fn taint_survives_a_turn_boundary() {
         // The hole this closes. Taint used to be created fresh inside `run`, so
@@ -15439,6 +15486,10 @@ justification = "echo is off on this box"
         assert!(result.starts_with("Blocked by policy:"), "{result}");
         assert!(convo.grants.is_empty(), "a flag widened the jail");
         assert_eq!(outcome.blocked_sends, 0, "a jail request is not a send");
+        assert_eq!(
+            convo.calls.iter().next().unwrap().blocked_by,
+            Some(BlockedBy::AccessEscalation)
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -16511,10 +16562,14 @@ justification = "echo is off on this box"
         Box::new(Shared(Arc::clone(p)))
     }
 
-    fn sized_agent(provider: &Arc<SizedProvider>, cfg: AgentConfig) -> Agent {
+    fn sized_agent(
+        provider: &Arc<SizedProvider>,
+        cfg: AgentConfig,
+    ) -> (crate::testdir::TestDir, Agent) {
+        let spill = crate::testdir::TestDir::new("spill");
         let mut registry = Registry::new();
         registry.insert(Arc::new(BulkTool));
-        Agent::new(
+        let agent = Agent::new(
             shared(provider),
             registry,
             Arc::new(ModeApprover {
@@ -16526,12 +16581,14 @@ justification = "echo is off on this box"
                 // Large enough that the fixture's results are not truncated
                 // before the sizes under test are reached.
                 output_budget_bytes: 400_000,
+                spill_dir: Some(spill.to_path_buf()),
                 ..Default::default()
             },
             cfg,
             None,
         )
-        .unwrap()
+        .unwrap();
+        (spill, agent)
     }
 
     /// A second run on the same conversation acts on the first one's
@@ -16577,7 +16634,7 @@ justification = "echo is off on this box"
                 assistant(vec![Block::text("two")], StopReason::EndTurn),
             ],
         );
-        let agent = sized_agent(
+        let (_spill, agent) = sized_agent(
             &provider,
             AgentConfig {
                 compact_at_tokens: Some(50_000),
@@ -16625,10 +16682,8 @@ justification = "echo is off on this box"
             vec![assistant(vec![Block::text("one")], StopReason::EndTurn)],
         );
         let mut convo = Conversation::from(vec![Message::user("a".repeat(30_000))]);
-        sized_agent(&first, AgentConfig::default())
-            .run(&mut convo, None)
-            .await
-            .unwrap();
+        let (_spill, agent) = sized_agent(&first, AgentConfig::default());
+        agent.run(&mut convo, None).await.unwrap();
         assert!(convo.pressure.reported().is_some());
 
         // Same conversation, an agent whose surface differs.
@@ -16874,7 +16929,7 @@ justification = "echo is off on this box"
                 assistant(vec![Block::text("done")], StopReason::EndTurn),
             ],
         );
-        let agent = sized_agent(&provider, cfg);
+        let (_spill, agent) = sized_agent(&provider, cfg);
 
         let mut convo = Conversation::from(vec![Message::user("go")]);
         let outcome = agent.run(&mut convo, None).await.unwrap();
@@ -16937,7 +16992,7 @@ justification = "echo is off on this box"
                     assistant(vec![Block::text("done")], StopReason::EndTurn),
                 ],
             );
-            let agent = sized_agent(&provider, cfg);
+            let (_spill, agent) = sized_agent(&provider, cfg);
             let mut convo = Conversation::from(vec![Message::user("go")]);
             let outcome = agent.run(&mut convo, None).await.unwrap();
             assert_eq!(outcome.text, "done");
@@ -17032,7 +17087,7 @@ justification = "echo is off on this box"
                 assistant(vec![Block::text("done")], StopReason::EndTurn),
             ],
         );
-        let agent = sized_agent(&provider, cfg);
+        let (_spill, agent) = sized_agent(&provider, cfg);
 
         let mut convo = Conversation::from(history);
         let outcome = agent.run(&mut convo, None).await.unwrap();
@@ -17106,7 +17161,7 @@ justification = "echo is off on this box"
                 assistant(vec![Block::text("done")], StopReason::EndTurn),
             ],
         );
-        let agent = sized_agent(&provider, cfg);
+        let (_spill, agent) = sized_agent(&provider, cfg);
         let mut convo = Conversation::from(history);
         let outcome = agent.run(&mut convo, None).await.unwrap();
         assert_eq!(outcome.text, "done");
@@ -17370,6 +17425,7 @@ justification = "echo is off on this box"
 
         let mut registry = Registry::new();
         registry.insert(Arc::new(EchoTool));
+        let spill = crate::testdir::TestDir::new("spill");
         let agent = Agent::new(
             Box::new(Shared(Arc::clone(&provider))),
             registry,
@@ -17378,6 +17434,7 @@ justification = "echo is off on this box"
             }),
             ToolCtx {
                 workspace: std::env::temp_dir(),
+                spill_dir: Some(spill.to_path_buf()),
                 shell_timeout: std::time::Duration::from_secs(1),
                 ..Default::default()
             },
@@ -21629,11 +21686,11 @@ justification = "echo is off on this box"
             PermissionMode::Allow,
         );
 
-        let spill = std::env::temp_dir().join(format!("mecha-spill-test-{}", uuid::Uuid::new_v4()));
+        let spill = crate::testdir::TestDir::new("spill-test");
         let mut cx = agent.context().as_ref().clone();
         let mut tools = cx.tools.as_ref().clone();
         tools.output_budget_bytes = 10_000;
-        tools.spill_dir = Some(spill.clone());
+        tools.spill_dir = Some(spill.to_path_buf());
         cx.tools = Arc::new(tools);
 
         let mut convo = Conversation::user("go");
@@ -22919,9 +22976,58 @@ justification = "echo is off on this box"
         fn carried_files_arg(&self) -> Option<&'static str> {
             Some("attachments")
         }
+        fn release_only_arg(&self) -> &'static [&'static str] {
+            &["expect_recipients", "recipients"]
+        }
         async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
             MustNotRun.call(input, ctx).await
         }
+    }
+
+    /// A run cannot stage a draft that says who the owner approved it for:
+    /// that word is the release's, and staged it would be released as theirs.
+    #[tokio::test]
+    async fn a_draft_is_not_staged_carrying_the_releases_own_argument() {
+        cannot_stage("expect_recipients").await;
+    }
+
+    #[tokio::test]
+    async fn readdressed_reply_cannot_be_staged_by_a_run() {
+        cannot_stage("recipients").await;
+    }
+
+    async fn cannot_stage(key: &str) {
+        let turns = vec![
+            assistant(
+                vec![Block::ToolUse {
+                    id: "t1".into(),
+                    name: "send_data".into(),
+                    input: json!({
+                        "to": "ines@example.edu",
+                        "body": "hi",
+                        (key): {"to": ["ines@example.edu"]},
+                    }),
+                }],
+                StopReason::ToolUse,
+            ),
+            assistant(vec![Block::text("drafted")], StopReason::EndTurn),
+        ];
+        let (mut agent, _) = agent_with(turns, PermissionMode::ReadOnly);
+        agent.registry.insert(Arc::new(SendsFiles));
+        let (route, root) = outbox_route(key);
+        agent.set_outbox(Arc::clone(&route));
+        let mut convo = Conversation::from(vec![Message::user("send it")]);
+        agent.run(&mut convo, None).await.unwrap();
+        let Block::ToolResult {
+            is_error, content, ..
+        } = &convo.messages[2].content[0]
+        else {
+            panic!("expected a tool result");
+        };
+        assert!(*is_error, "{content}");
+        assert!(content.contains("never by a call"), "{content}");
+        assert!(route.store.items().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn send_with(files: Value) -> Vec<CompletionResponse> {
@@ -24694,6 +24800,10 @@ match = ["cargo publish"]
             shell_ran.lock().unwrap().is_empty(),
             "the shell ran under the new grant"
         );
+        assert_eq!(
+            convo.calls.iter().next().unwrap().blocked_by,
+            Some(BlockedBy::SandboxChanged)
+        );
         assert_eq!(reach_ran.lock().unwrap().len(), 1, "the granted call ran");
         let refused = convo.messages[2].content.iter().find_map(|b| match b {
             Block::ToolResult {
@@ -25308,6 +25418,10 @@ justification = "this box never sends from an armed conversation"
         assert!(refusal.starts_with("Blocked by policy:"), "{refusal}");
         assert!(refusal.contains("never sends from an armed"), "{refusal}");
         assert_eq!(
+            convo.calls.iter().last().unwrap().blocked_by,
+            Some(BlockedBy::EscalatedForbid)
+        );
+        assert_eq!(
             outcome.blocked_sends, 1,
             "a forbidden send under an escalation is a send the harness refused"
         );
@@ -25764,6 +25878,7 @@ justification = "this box never sends from an armed conversation"
                     ("first".into(), "todo".into(), input("in_progress")),
                     ("second".into(), "todo".into(), input("completed")),
                 ],
+                &mut [],
                 &None,
                 &mut trace,
                 &mut taint,
@@ -25818,6 +25933,7 @@ justification = "this box never sends from an armed conversation"
             .dispatch(
                 &cx,
                 vec![("first".into(), "todo".into(), input("pending"))],
+                &mut [],
                 &None,
                 &mut trace,
                 &mut taint,
@@ -25845,6 +25961,7 @@ justification = "this box never sends from an armed conversation"
                     ("duplicate".into(), "todo".into(), input("pending")),
                     ("duplicate".into(), "todo".into(), input("completed")),
                 ],
+                &mut [],
                 &None,
                 &mut trace,
                 &mut taint,
@@ -25913,6 +26030,7 @@ justification = "this box never sends from an armed conversation"
                     ("first".into(), "todo".into(), input("in_progress")),
                     ("second".into(), "todo".into(), input("completed")),
                 ],
+                &mut [],
                 &None,
                 &mut vec![],
                 &mut Taint::default(),
@@ -25951,6 +26069,7 @@ justification = "this box never sends from an armed conversation"
             .dispatch(
                 &cx,
                 vec![("denied".into(), "todo".into(), input("pending"))],
+                &mut [],
                 &None,
                 &mut vec![],
                 &mut Taint::default(),

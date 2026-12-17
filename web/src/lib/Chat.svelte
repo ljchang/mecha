@@ -30,8 +30,9 @@
   import ClipPlayer from './ClipPlayer.svelte';
   import { carriesFiles, droppedFiles, withAttachments } from './attach.js';
   import { parseGrantCommand, revocable } from './grants.js';
-  import { rowSummary, ROUTING_KEYS } from './outbox-view.js';
-  import { placeDrafts, supersededBy, unfilled, unconfirmed, draftedLine, draftClock } from './chat-drafts.js';
+  import DraftCard from './DraftCard.svelte';
+  import { SvelteMap } from 'svelte/reactivity';
+  import { draftEntry, placeDrafts, supersededBy, unfilled, draftedLine, draftClock } from './chat-drafts.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { autoChip, autoCoversJobs, autoFrom, autoOffered } from './chat-auto.js';
@@ -124,23 +125,6 @@
   let todoOpen = $state(true);
   const MARK = { completed: '[x]', in_progress: '[~]', pending: '[ ]' };
   let taint = $state(null);
-  // §6.2's readout — the logo's tint. `null` means "nothing to say", which
-  // is the overwhelming common case (the server sends an event only when
-  // the label is not neutral, to avoid a wire event on every turn saying
-  // nothing); `sawAffectThisRun` is what tells `done` whether to fall back
-  // to that silence for a run that produced no event.
-  let affect = $state(null);
-  // The dimensional half of the same readout: `{positive, negative,
-  // positives, negatives, visible, partial?}`, or null when the run had
-  // nothing signed. Drawn as a two-sided bar by the owner's ruling for this
-  // surface (APPRAISAL-RESEARCH §3.1); the TUI shows the same numbers as
-  // text.
-  let valence = $state(null);
-  // Bar geometry: each side is its magnitude over this cap, clamped. The
-  // record's steps are ±0.5/±1.0 per error, so three is "several".
-  const VALENCE_CAP = 3;
-  const barWidth = (m) => `${Math.min(m / VALENCE_CAP, 1) * 100}%`;
-  let sawAffectThisRun = false;
   let usage = $state(null);
   let model = $state('');
   let draft = $state('');
@@ -680,15 +664,6 @@
         case 'notice':
           pushEntry({ kind: 'notice', text: ev.text });
           break;
-        case 'affect':
-          // `neutral` is a label saying nothing; the event is sent for its
-          // valence in that case, and the chip shows the numbers alone.
-          // The server omits `label` when it says nothing; the `neutral`
-          // guard stays for a binary that predates the omission.
-          affect = ev.label && ev.label !== 'neutral' ? ev.label : null;
-          valence = ev.valence && (ev.valence.positives || ev.valence.negatives) ? ev.valence : null;
-          sawAffectThisRun = true;
-          break;
         case 'titled':
           // The conversation has a name now. Reload the rail rather than
           // writing the name straight into the header: the rail is where
@@ -744,19 +719,6 @@
           flushStreaming();
           running = false;
           taint = { private: ev.taint_private, untrusted: ev.taint_untrusted };
-          // A run that produced no `affect` event was `Neutral` — the
-          // server never says so out loud, so silence is read as such here.
-          // Reset here rather than at run start: `WireEvent::Affect` is
-          // always sent before `Done` within one `begin_turn`, so by the
-          // time this fires the flag has already done its job for this
-          // run. Historically only spoken turns broadcast their start,
-          // so resetting at `Done` also covered observers of typed runs.
-          // It still covers an observer that joins after the start event.
-          if (!sawAffectThisRun) {
-            affect = null;
-            valence = null;
-          }
-          sawAffectThisRun = false;
           if (!ev.ok && ev.error) pushEntry({ kind: 'notice', text: ev.error });
           // The backstop for a call whose result never arrived: a
           // cancelled run, a dropped stream, a turn that ended mid-flight.
@@ -799,7 +761,7 @@
       const draft = await res.json();
       // And one that landed while this was on the wire.
       if (drawn()) return;
-      pushEntry({ kind: 'draft', id, draft, busy: false, showSource: false });
+      pushEntry(draftEntry(draft, { draft }));
     } catch (e) {
       if (drawn()) return;
       // "Could not read it back" and "nothing was staged" are opposite
@@ -815,39 +777,27 @@
     }
   }
 
-  async function releaseDraft(entry) {
-    const { id } = entry;
-    const { label, headline } = entry.draft;
-    // The card is looked up by id after every wait, as `fillDrafts` does: a
-    // re-read rebuilds each listed card, so the object this started from
-    // may no longer be the one on the page. Written to a card that had been
-    // replaced, `busy = false` never landed, and the card sat at "sending…".
-    const card = () => entries.find((e) => e.kind === 'draft' && e.id === id);
-    entry.busy = true;
-    try {
-      const res = await fetch(`/api/outbox/${id}/approve`, { method: 'POST' });
-      if (!res.ok) throw new Error((await res.text()).trim());
-      // The card is replaced rather than ticked: it was a question, and a
-      // question that has been answered is a fact about what happened.
-      const sent = { kind: 'drafted', id, state: 'sent', status: 'sent', when: new Date().toISOString(), label, headline };
-      entries = entries.map((e) => (e.kind === 'draft' && e.id === id ? sent : e));
-    } catch (e) {
-      const failed = card();
-      if (failed) {
-        failed.busy = false;
-        failed.error = String(e?.message ?? e);
-      }
-      // A release that failed may have left the store unsure whether it
-      // went. Read the draft again, so the card stops offering Send if so.
-      try {
-        const res = await fetch(`/api/outbox/${id}`);
-        const draft = res.ok ? await res.json() : null;
-        const now = card();
-        if (draft && now) now.draft = draft;
-      } catch {
-        // The error above already says the send did not go through.
-      }
+  // Each draft card's read of its thread as it is now, by draft id. Kept
+  // here and not in the card: Later and "review it" unmount a card, and a
+  // card that forgot its last read would ask the mailbox again on every
+  // toggle (each is a `mecha mail show` and a provider round trip).
+  const draftThreads = new SvelteMap();
+
+  function draftChanged(updated, note) {
+    // A chat read may have rebuilt the entry during the save. Look it
+    // up by id after every wait, as `fillDrafts` does. The card itself
+    // stays keyed by id, so its busy flag and editor stay with it too.
+    const entry = entries.find((e) => e.kind === 'draft' && e.id === updated.id);
+    if (!entry) return;
+    if (updated.status === 'pending') {
+      entry.draft = updated;
+      entry.failed = updated.error ?? null;
+      return;
     }
+    // The card is replaced rather than ticked: it was a question, and a
+    // question that has been answered is a fact about what happened.
+    const settled = draftEntry({ ...updated, resolved_at: new Date().toISOString() });
+    entries = entries.map((e) => e === entry ? { ...settled, note } : e);
   }
 
   // Later folds the card to a line. It is still waiting, so it still says
@@ -873,7 +823,7 @@
           if (!res.ok) throw new Error((await res.text()).trim());
           const draft = await res.json();
           const entry = card();
-          if (entry) entry.draft = draft;
+          if (entry) draftChanged(draft);
         })
         .catch((e) => {
           const entry = card();
@@ -945,15 +895,6 @@
     liveFrom = 0;
     // The last chat's version steps are not this one's.
     chosenVersion = new Map();
-    // Same rule as everywhere else this readout guards against staleness
-    // (the TUI's `/clear`, voice's `Hosted::Unknown` fall-through): the
-    // tint describes the *previous* conversation's last run, and nothing
-    // else here would clear it — `/api/chat/{key}` carries no affect
-    // field, and the new key's own SSE subscription emits `Affect` only
-    // once a run there finishes.
-    affect = null;
-    valence = null;
-    sawAffectThisRun = false;
     // Leaving an incognito chat by any door but End: what was typed or
     // attached there must not follow you into a chat that is recorded, where
     // pressing send would write it into a transcript (review of #326). An
@@ -1003,8 +944,6 @@
     todo = [];
     usage = null;
     taint = null;
-    affect = null;
-    valence = null;
   }
 
   function closeIncognito(why) {
@@ -2329,34 +2268,6 @@
     {/if}
     <span class="title" title={incognito ? 'incognito' : key}>{incognito ? 'Incognito' : heading}</span>
     <div class="meta">
-      <!-- §6.2's readout on the typed surface. The voice logo's tint only
-           renders inside the voice overlay, so a typed run that earned a
-           label used to broadcast an affect event nothing displayed. Same
-           contract as the TUI badge: the wire word, shown only when a run
-           earned one (null — neutral — is the overwhelming common case and
-           shows nothing), cleared by the next clean run. -->
-      {#if affect || valence}
-        <span
-          class="chip affect"
-          title={`how the last run went, by mecha's own appraisal of its record — clears on the next clean run${valence ? ` · ${valence.positives} positive, ${valence.negatives} negative signal(s)${valence.partial ? ', partial: some evidence was unavailable' : ''}` : ''}`}
-        >
-          {#if affect}{affect}{/if}
-          {#if valence}
-            <!-- A two-sided bar, negative to the left of a centre tick and
-                 positive to the right, so a run that went both ways shows
-                 both rather than netting them — the same rule `Valence`
-                 keeps in the record. Outline and hairline only: brand.md's
-                 "hazard amber never fills an area" applies to the negative
-                 side, which is drawn as a line. -->
-            <span class="valence" aria-label={`negative ${valence.negative.toFixed(1)}, positive ${valence.positive.toFixed(1)}`}>
-              <span class="neg" style:width={barWidth(valence.negative)}></span>
-              <span class="tick"></span>
-              <span class="pos" style:width={barWidth(valence.positive)}></span>
-            </span>
-            {#if valence.partial}<span class="partial">…</span>{/if}
-          {/if}
-        </span>
-      {/if}
       {#if taint?.untrusted || taint?.private}
         <span
           class="chip taint"
@@ -2667,7 +2578,9 @@
     {#if error}
       <div class="notice">{error}</div>
     {/if}
-    {#each entries as entry, i}
+    <!-- A catch-up can move the live card under its call. Key it by id
+         so a read cannot lose an edit or give it to the next draft. -->
+    {#each entries as entry, i (entry.kind === 'draft' ? `draft:${entry.id}` : i)}
       {#if entry.kind === 'user' && followUpWake(entry.text) !== null}
         <!-- The harness waking this chat for a follow-up it proposed: not the
              owner's words, so not the owner's bubble. -->
@@ -2861,19 +2774,12 @@
       {:else if entry.kind === 'notice'}
         <div class="notice">{entry.text}</div>
       {:else if entry.kind === 'drafted'}
-        <div class="notice">{draftedLine(entry, draftClock)}</div>
+        <div class="notice">{draftedLine(entry, draftClock)}{entry.note ? ` ${entry.note}` : ''}</div>
       {:else if entry.kind === 'draft' && !entry.draft}
         <div class="notice">
           {entry.error
             ? `a draft was staged — ${entry.error}`
             : `a draft is waiting — ${entry.headline || entry.label || 'reading it'}…`}
-        </div>
-      {:else if entry.kind === 'draft' && unconfirmed(entry)}
-        <!-- Sending again before anyone checks is how a mail goes out twice
-             (Outbox.svelte): no Send here, and the outbox is where the owner
-             says what the destination shows. -->
-        <div class="notice">
-          {draftedLine({ state: 'uncertain', headline: entry.draft.headline, label: entry.draft.label })}
         </div>
       {:else if entry.kind === 'draft' && entry.later}
         <div class="notice">
@@ -2881,76 +2787,17 @@
           <button class="dtoggle" onclick={() => (entry.later = false)}>review it</button>
         </div>
       {:else if entry.kind === 'draft'}
-        {@const d = entry.draft}
-        {@const sum = rowSummary(d)}
-        <div class="qcard dcard">
-          <div class="qhead">
-            <span class="qkicker">drafted — send it?</span>
-            <span class="qtool">{d.label}</span>
-          </div>
-          <!-- The taint warning sits above everything, as it does in every
-               other review surface: it is the one thing that changes how the
-               rest should be read. -->
-          {#if d.taint?.armed}
-            <div class="dwarn">
-              Written while third-party text was in this conversation — read the
-              addressing carefully.
-            </div>
-          {/if}
-          <!-- A reply's arguments are a thread id and prose: say who and what
-               from the thread it read, as the outbox does — a sender only
-               from a verified read (outbox-view.js, rowSummary). -->
-          {#if d.headline || sum?.subject}<div class="dheadline">{d.headline || sum.subject}</div>{/if}
-          {#if sum?.who && !d.headers.some(([k]) => k === 'to')}
-            <div class="dfield"><span class="dkey">replying to</span><span>{sum.who}</span></div>
-          {/if}
-          {#each d.headers as [name, value]}
-            <div class="dfield"><span class="dkey">{name}</span><span>{value}</span></div>
-          {/each}
-          {#if d.body}<div class="dbody">{d.body}</div>{/if}
-          {#each d.other.filter(([k, v]) => !ROUTING_KEYS.includes(k) || (k === 'reply_all' && v === 'true')) as [name, value]}
-            <div class="dfield"><span class="dkey">{name}</span><span>{value}</span></div>
-          {/each}
-          <!-- Every argument stays reachable (DraftView's guarantee): the
-               routing ids folded above are one click away, as in the outbox. -->
-          {#if d.other.some(([k]) => ROUTING_KEYS.includes(k))}
-            <button class="dtoggle" onclick={() => (entry.showArgs = !entry.showArgs)}>
-              {entry.showArgs ? 'hide' : 'show'} the exact arguments
-            </button>
-            {#if entry.showArgs}
-              {#each d.other.filter(([k, v]) => ROUTING_KEYS.includes(k) && !(k === 'reply_all' && v === 'true')) as [name, value]}
-                <div class="dfield"><span class="dkey">{name}</span><span>{value}</span></div>
-              {/each}
-            {/if}
-          {/if}
-          <!-- A reply's reviewable object includes what it replies to, and
-               these bytes are third-party text: every line is marked, because
-               a heading scrolls off and a per-line gutter cannot. -->
-          {#if d.sources?.length}
-            <button class="dtoggle" onclick={() => (entry.showSource = !entry.showSource)}>
-              {entry.showSource ? 'hide' : 'show'} what this answers
-            </button>
-            {#if entry.showSource}
-              {#each d.sources as src}
-                <div class="dsrchead">{src.heading}</div>
-                <div class="dsrc">{src.text}</div>
-              {/each}
-            {/if}
-          {/if}
-          {#if entry.error}
-            <div class="dwarn">{entry.error}</div>
-          {:else if entry.failed || d.error}
-            <div class="dwarn">The last attempt did not send: {entry.failed || d.error}</div>
-          {/if}
-          <div class="qrow">
-            <button class="qbtn" disabled={entry.busy} onclick={() => keepDraft(entry)}>
-              Later
-            </button>
-            <button class="qbtn primary" disabled={entry.busy} onclick={() => releaseDraft(entry)}>
-              {entry.busy ? 'sending…' : 'Send now'}
-            </button>
-          </div>
-          <div class="qfoot">Later leaves it in the outbox — nothing here throws a draft away</div>
+        <div class="draft-review">
+          <DraftCard
+            detail={entry.failed ? { ...entry.draft, error: entry.failed } : entry.draft}
+            live={draftThreads}
+            onchange={draftChanged}
+            onlater={() => keepDraft(entry)}
+          >
+            {#snippet footnote()}
+              <div class="qfoot">Later leaves it in the outbox. You can review it here again.</div>
+            {/snippet}
+          </DraftCard>
         </div>
       {:else if entry.kind === 'question' && entry.qkind === 'approval'}
         <div class="qcard">
@@ -3169,19 +3016,11 @@
         <button
           class="logo"
           class:tappable={vState.name === 'idle'}
-          class:notable={affect || (valence && valence.negatives > 0)}
           disabled={vState.name !== 'idle'}
           onclick={reconnectVoice}
           aria-label={vState.name === 'idle' ? 'reconnect the call' : `mecha ${vState.label}`}
         >
           <svg viewBox="0 0 63 54" width="112" height="96" aria-hidden="true">
-            <!-- §6.2's readout. `affect` is `null` on the overwhelming
-                 common (neutral) case, which is what leaves the mark alone
-                 — never a word, never a fill change. brand.md: "hazard
-                 amber never fills an area — lines, ticks and single
-                 characters only," so the tint is a thin outline on the
-                 button (see `.logo.notable` below), not the mark's own
-                 solid fill, which an earlier version of this got wrong. -->
             <g fill="var(--accent-700)">
               <path d="M0 0h24l7.5 8.5L39 0h24v16H0z" />
               <path d="M0 20h14v15H0zM49 20h14v15H49zM0 39h14v15H0zM49 39h14v15H49z" />
@@ -3418,45 +3257,6 @@
     margin: 0;
     color: var(--text-muted);
     line-height: 1.45;
-  }
-  /* Deliberately NOT hazard amber — found on review: this chip sits in the
-     same row as the taint chip, and two amber chips side by side make "this
-     conversation holds untrusted content" (a security posture) and "the
-     last run went badly" (a mood) read as the same class of signal.
-     brand.md scopes amber to held sends, read-only, and the called-out
-     rule; the appraisal readout is none of those, so it takes the muted
-     outline instead. Outline-only either way — no fills. */
-  .chip.affect {
-    color: var(--text-muted);
-    border: 1px solid var(--text-muted);
-    background: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .chip.affect .valence {
-    display: inline-grid;
-    grid-template-columns: 24px 1px 24px;
-    align-items: center;
-    height: 8px;
-  }
-  .chip.affect .valence .neg {
-    justify-self: end;
-    height: 2px;
-    background: var(--hazard);
-  }
-  .chip.affect .valence .pos {
-    justify-self: start;
-    height: 2px;
-    background: var(--text-muted);
-  }
-  .chip.affect .valence .tick {
-    width: 1px;
-    height: 8px;
-    background: var(--text-muted);
-  }
-  .chip.affect .partial {
-    color: var(--text-muted);
   }
   .menubtn {
     background: none;
@@ -4110,44 +3910,8 @@
     flex-direction: column;
     gap: 10px;
   }
-  .dcard {
-    gap: 8px;
-  }
-  .dwarn {
-    font-size: 12px;
-    line-height: 1.45;
-    color: var(--hazard);
-    border-left: 2px solid var(--hazard);
-    padding-left: 10px;
-  }
-  .dheadline {
-    font-size: 15px;
-    font-weight: 500;
-    line-height: 1.35;
-  }
-  .dfield {
-    display: flex;
-    gap: 8px;
-    font-size: 13px;
-    line-height: 1.45;
-  }
-  .dkey {
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    min-width: 62px;
-    flex-shrink: 0;
-    padding-top: 3px;
-  }
-  .dbody {
-    font-size: 14px;
-    line-height: 1.55;
-    white-space: pre-wrap;
-    padding: 8px 0;
-    border-top: 1px solid var(--accent-900);
-    border-bottom: 1px solid var(--accent-900);
+  .draft-review .qfoot {
+    padding: 0 var(--gutter) 12px;
   }
   .dtoggle {
     background: none;
@@ -4158,21 +3922,6 @@
     font-size: 11px;
     text-align: left;
     cursor: pointer;
-  }
-  .dsrchead {
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--text-muted);
-  }
-  /* Third-party text, marked on every line: a heading scrolls off, a gutter
-     cannot. */
-  .dsrc {
-    font-size: 13px;
-    line-height: 1.5;
-    white-space: pre-wrap;
-    color: var(--text-muted);
-    border-left: 2px solid var(--accent-900);
-    padding-left: 10px;
   }
   .qhead {
     display: flex;
@@ -4493,15 +4242,6 @@
   }
   .logo.tappable {
     cursor: pointer;
-  }
-  /* §6.2's readout. A line, never a fill — brand.md's own rule for hazard
-     amber, and the reason this is an outline around the mark rather than
-     the mark's own colour. `outline-offset` keeps it a ring around the
-     button, not touching the SVG's paths at all. */
-  .logo.notable {
-    outline: 2px solid var(--hazard);
-    outline-offset: 4px;
-    border-radius: var(--radius);
   }
   .voice-overlay {
     position: absolute;

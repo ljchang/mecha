@@ -14,14 +14,90 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
-### The vault, step 1: a token the model never holds, a month's invoices fetched by it, and a statement marked from mail (2026-12-13 to 12-14)
+### A reply that went to the owner, and a chat that could not say what became of its drafts (2026-12-13 to 12-16)
+
+An Outlook reply the owner approved from a chat was delivered to the
+owner and to nobody else, and the outbox recorded it as sent. It went
+at 01:09 UTC on 2026-12-13 and was found by reading the sent message
+back. The mechanism: `mail_reply` with no `message_id` answers the newest message
+in the thread (`reply_target`), and the newest was one the owner had
+sent. Gmail's path built the recipient list itself and already answered
+an own message's recipients; Outlook's handed the addressing to Graph,
+which answered the sender, the owner. #1057 (merged `c06e6fb0c`) has
+mecha address that case on Outlook by the same rule (`reply_recipients`,
+lifted out of `gmail_reply_fields`; `outlook_reply_recipients` says when
+mecha names the list): the draft's recipients are set, read back, and
+sent only when they are exactly that set (`Exactly` in
+`graph_mail.rs`), it is refused when the owner's message did not come
+back with its recipients whole, and the result names who it went to.
+
+The owner had not seen it because the chat could not say. Its draft card
+came from one live event and lived only in the page, so after a reload
+neither the card nor its "sent" line came back, and the transcript kept
+only the model's sentence that a draft was waiting. #1059 (merged
+`83288ac39`) has `GET /api/chat/{key}` carry the drafts the chat's
+session staged and what the store says became of each
+(`review::chat_drafts`), and the page puts each under the call that
+staged it (`chat-drafts.js`). Both were installed at 18:30 UTC on
+2026-12-14.
+
+What neither fixed is the larger gap: the review never showed who a
+reply would reach, so the owner approved a thread the run had read and
+the reply went to a different message. The design is
+`DRAFTS-HOME-DESIGN.md` (#1058, merged 2026-12-15), with the owner's
+rulings, and its first step is the recipients named on the review and
+held at release (#1083 and #1085, merged the same day; HANDOFF has
+what is open). The lesson is older than this
+incident: a "sent" with no recipient on it is a report the owner cannot
+check, and only reading the artifact back found it.
+
+Step 2 gave the owner the list itself (#1107 and #1109, merged
+2026-12-16). To and Cc are editable on both web cards and
+are kept in the reply's own arguments as `recipients`, with the message
+the card showed it answering (ruling D8). The first plan kept the list
+beside the draft, and review found ten readers that ask whether the
+owner changed a draft and would each have misread it; in the arguments
+every reader sees the change, and the ones that mine wording read
+through `carried::words`, which takes the owner's list out, so its
+addresses do not reach a lesson (it does not take out
+`expect_recipients`, the release's pin; HANDOFF has that). The
+list is honoured only as the owner's own act: a run cannot stage it
+(`carried::release_only_at_staging`), a direct call cannot carry it, and
+the release (`release_args` in the CLI's `outbox.rs`) sends to it only
+when it differs from what was staged, every edit on the draft is the
+owner's, and the owner releases. The mail server refuses when the reply
+would now answer another message than the one recorded
+(`reviewed_reply`). A sent reply whose only change is its recipients is
+`WritingOutcome::SentReaddressed`, which counts as the owner sending
+the wording unchanged.
+
+Three of its review findings were the same shape, a check that compared
+a value with itself. A card showing the thread's list could release a
+draft that carried the owner's, because the page's list was dropped
+unread once a saved one existed (`same_addresses` now compares them).
+The web route then dropped the page's list for exactly those drafts,
+which made that comparison unreachable. And the save stamped the draft
+from a mailbox read made when Save was pressed, not the read the card
+had shown, so a message arriving in between was recorded as the one
+reviewed (`review::save_recipients` now takes the id the card showed as
+a precondition and saves nothing on a mismatch). The second and third
+were each found by a later review pass than one that had read the same
+code and passed it.
+
+Both steps were installed at 06:20 UTC on 2026-12-16 (main `c5a0ac93e`).
+No reply has gone through them yet; HANDOFF says what the first one
+measures.
+
+### The vault, step 1: a token the model never holds, a month's invoices fetched by it, and a statement marked from mail (2026-12-13 to 12-15)
 
 The owner's aim was the monthly card reconciliation without signing in
 to vendor sites by hand. `VAULT-DESIGN.md` is the plan (rulings V1 to
 V20), and step 1's code is all of it that is built: the vault and one
-vendor reached by API. **None of it is installed and none of it has run
-on real data**; step 1's gate, a real invoice landing in a chat, is
-still ahead, and HANDOFF holds what that needs.
+vendor reached by API. **None of it was installed or had run on real
+data when the stack merged**; it was installed the same day, and a fetch
+worked (the last paragraphs of this entry). Step 1's gate, a real
+invoice landing in a chat, is still ahead, and HANDOFF holds what that
+needs.
 
 The vault at rest came first, on 2026-12-13. #1030 (merged `c95dd879f`)
 made one list of addresses a fetch must not reach, shared by `http_fetch`
@@ -79,6 +155,56 @@ which one step on read as a statement with no charges. And the mark at
 first pinned the message but not the list the owner had looked at, which
 also comes of the vault's approved vendors and the month's other marks.
 Both are the same shape: the thing confirmed was not the thing reviewed.
+
+The owner installed the vault at 04:10 UTC on 2026-12-14, approved a
+first vendor's token and enabled `invoices`; the long-running units were
+restarted at 04:28 UTC on the owner's word, and a chat was then offered
+`vault__invoice_fetch`. The first fetch, by the owner's own command,
+failed after the first page of a paged invoice list ("there is no list
+where it says"). A one-page definition, placed by root and re-approved,
+fetched the month's invoice at 05:36 UTC on 2026-12-14: one PDF, saved
+owner-only. So the token's scope was enough, and the paged case is open
+in HANDOFF.
+
+That first start also warned that `vault__invoice_fetch` was a sender
+not routed through the outbox, which it is not: its destination is
+fixed in a definition root placed, and nothing it fetches leaves the
+box. #1053 (merged `5a32daa73`) has `Registry::senders` leave out a tool
+whose class resolves to `Workspace`. The install at 18:30 UTC that day
+already carried it, but that start's log was not read; the first start
+read after it, at 04:15 UTC on 2026-12-15, logged no warning.
+
+### The calendar page: the owner's own events written from it, and mecha's items drawn on it (2026-12-11 to 12-15)
+
+The calendar tab was to be used, not only read (the owner's rulings): click
+an empty slot to create, click an event to change or delete it, drag to
+move or resize, repeating events in full, and guests without an outbox card
+(rulings in `CALENDAR-DESIGN.md` §8, C1 to C11). #1060, #1061, #1062,
+#1065, #1067, #1069, #1071, #1072, #1081, #1082 and #1086 are merged; the
+whole set is deployed at `3d59ed38f` (2026-12-15). The owner's own writes
+go through `mecha-mail event` from the page's door, never a tool, and a
+shell `forbid` rule in the live config keeps a model off that verb.
+`ARCHITECTURE.md` §The calendar page has the rules. No write has yet met a
+real calendar (HANDOFF).
+
+Traps worth keeping:
+- **A repeat rule is counted in the zone the series names, not the
+  owner's.** Google counts `RRULE` in `DTSTART`'s zone and Graph counts a
+  range's dates in `recurrenceTimeZone`, often a Windows name; Graph
+  answers in a named zone only when asked (`Prefer: outlook.timezone`),
+  and in UTC for a name it does not know. *This and all following* reads
+  the series in its own zone and refuses where the day there differs
+  (`series.rs`, review rounds on #1069).
+- **A cap per month is not a cap per cell.** A job three times a day was
+  under the 120-fire cap and still took every line of every month cell
+  (review of #1082); the month view leaves fires out.
+- **A draft's own flag beats the shape of its stamps.** An all-day draft
+  sent as midnight UTC stamps was drawn as an evening block the day
+  before, west of UTC; the provider takes the date part (`create_body`),
+  and the pending layer now does too (review of #1086).
+- **A `[[rule]]` pasted into the middle of a table breaks the whole
+  config.** It did, for about a minute on 2026-12-14, and every binary
+  refuses a config it cannot parse; check an edit in a scratch home first.
 
 ### Situated appraisal: a run appraised as it goes, its expectations judged, and a record read again when the charter changes (2026-12-10 to 12-13)
 
@@ -204,7 +330,8 @@ none, without asking the vision model again (`picture_judges::count`).
 On the same 102 pictures, all counted, `people_counted` caught 19 of 21
 `extra_person` pictures and flagged 6 of 68 liked ones and 2 of the 13
 faulted for something else. It is the one judge that clears the proposed
-bar, which is still not ruled, and the table still gates nothing.
+bar, which is still not ruled, and the table still gates nothing. Both
+were deployed 2026-12-14 with main `06e9952c1`.
 
 Traps worth keeping:
 - **A stop rule keyed on one kind of silence misses the other.** The run

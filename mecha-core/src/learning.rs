@@ -3921,42 +3921,6 @@ pub struct Reflector {
     provider: Box<dyn crate::provider::Provider>,
     model: String,
     max_tokens: u32,
-    /// Contrast evidence (row 2e-4b-2, R43): `[agent] contrast_evidence`,
-    /// the stage lever `StageLever::ContrastEvidence`. Off — the default —
-    /// the prompt is the bytes it was before the lever existed.
-    contrast: bool,
-}
-
-/// The one sentence contrast evidence adds to [`REFLECTOR_SYSTEM`] (R43),
-/// with the lever on only.
-pub const CONTRAST_SENTENCE: &str = "A <a-verified-success-in-this-region> block, when present, is work the owner accepted in the same situation, shown as the tools that session called: use it to see what the correction asks to be done differently, and never draw a lesson from the success alone.";
-
-/// The corrections contrast evidence applies to (R43): the owner's steer,
-/// denial or followup, found in a transcript and reflected in the
-/// behaviour frame. A mismatch is the harness's observation, in its own
-/// frame; an edit teaches voice; a rejection shares the behaviour frame
-/// but comes from the outbox pass, which sets no success beside it. One
-/// spelling, read by the prompt and by `reflect`'s matching, so the two
-/// agree by construction.
-pub fn contrasted(trigger: Trigger) -> bool {
-    matches!(
-        trigger,
-        Trigger::Steer | Trigger::Denial | Trigger::Followup
-    )
-}
-
-/// The block contrast evidence adds to the reflector's user message (R43):
-/// the owner's act in words and the success session's tool sequence —
-/// fixed text and registry names, nothing a model wrote.
-pub fn contrast_block(c: &crate::success::Contrast) -> String {
-    format!(
-        "<a-verified-success-in-this-region>\n\
-         Work the owner verified in the same situation: {}.\n\
-         The tools that session called, in order: {}\n\
-         </a-verified-success-in-this-region>",
-        c.act.in_words(),
-        crate::step::ellipsize(&c.sequence, 600),
-    )
 }
 
 impl Reflector {
@@ -3968,16 +3932,7 @@ impl Reflector {
             provider,
             model,
             max_tokens: crate::provider::LOCAL_MAX_TOKENS,
-            contrast: false,
         }
-    }
-
-    /// Turn contrast evidence on (R43): the behaviour frame gains
-    /// [`CONTRAST_SENTENCE`], and [`Self::reflect_beside`] renders a success
-    /// it is handed. Off, both are ignored.
-    pub fn with_contrast(mut self, on: bool) -> Self {
-        self.contrast = on;
-        self
     }
 
     pub fn model(&self) -> &str {
@@ -3996,48 +3951,24 @@ impl Reflector {
         &self,
         i: &Intervention,
     ) -> Result<Option<(Reflexion, crate::attribution::Answer)>> {
-        self.reflect_beside(i, None).await
+        Ok(self.reflect_typed(i).await?.outcome.into_lesson())
     }
 
-    /// [`Self::reflect`], with a verified success in the correction's
-    /// region beside it (row 2e-4b-2, R43). Rendered only with the lever on
-    /// and only in the behaviour frame ([`REFLECTOR_SYSTEM`]); the writing
-    /// and mismatch frames never see one.
-    pub async fn reflect_beside(
-        &self,
-        i: &Intervention,
-        contrast: Option<&crate::success::Contrast>,
-    ) -> Result<Option<(Reflexion, crate::attribution::Answer)>> {
-        Ok(self.reflect_typed(i, contrast).await?.outcome.into_lesson())
-    }
-
-    /// [`Self::reflect_beside`], with the reply kept apart from its absence:
+    /// [`Self::reflect`], with the reply kept apart from its absence:
     /// a lesson, the reflector's own skip, or a reply that could not be used
     /// — and the hash of the prompt it was sent, so a reply ledger can tell
     /// one prompt's skip share from another's (P7).
-    pub async fn reflect_typed(
-        &self,
-        i: &Intervention,
-        contrast: Option<&crate::success::Contrast>,
-    ) -> Result<Reflection> {
-        let (system, user) = self.prompt(i, contrast);
+    pub async fn reflect_typed(&self, i: &Intervention) -> Result<Reflection> {
+        let (system, user) = self.prompt(i);
         let prompt = rules_hash(&system);
         let outcome = self.reflect_with(i, system, user).await?;
         Ok(Reflection { outcome, prompt })
     }
 
     /// The system prompt and user message the reflector is sent for `i`.
-    /// Pure, so the lever-off bytes are pinned by a test.
-    fn prompt(
-        &self,
-        i: &Intervention,
-        contrast: Option<&crate::success::Contrast>,
-    ) -> (String, String) {
+    /// Pure, so the bytes are pinned by a test.
+    fn prompt(&self, i: &Intervention) -> (String, String) {
         let (system, _) = reflector_frames(i.trigger);
-        // By trigger, never by frame: a rejection shares the behaviour frame
-        // and is never handed a success, so it must not be told of one
-        // (found on review of #345).
-        let behaviour = self.contrast && contrasted(i.trigger);
         let body = format!(
             "<what-the-assistant-was-doing>\n{}\n</what-the-assistant-was-doing>\n\n\
              <intervention kind=\"{}\">\n{}\n</intervention>\n\n\
@@ -4056,16 +3987,8 @@ impl Reflector {
             },
         );
         let question = "What is the reusable lesson? Reply with the JSON object only.";
-        let user = match contrast.filter(|_| behaviour) {
-            Some(c) => format!("{body}\n\n{}\n\n{question}", contrast_block(c)),
-            None => format!("{body}\n\n{question}"),
-        };
-        let system = if behaviour {
-            format!("{system}\n\n{CONTRAST_SENTENCE}")
-        } else {
-            system.to_string()
-        };
-        (system, user)
+        let user = format!("{body}\n\n{question}");
+        (system.to_string(), user)
     }
 
     async fn reflect_with(
@@ -4203,7 +4126,6 @@ impl Reflection {
         session_id: Option<String>,
         item_id: Option<String>,
         evidence: Evidence,
-        contrasted: bool,
     ) -> Option<ReplyRecord> {
         let (outcome, reflexion_id, error_type) = match &self.outcome {
             Reflected::Lesson(lesson) => (
@@ -4236,7 +4158,6 @@ impl Reflection {
             evidence: serde_json::to_value(evidence)
                 .ok()
                 .and_then(|v| v.as_str().map(String::from)),
-            contrasted,
             pass: None,
         })
     }
@@ -4379,9 +4300,6 @@ pub struct ReplyRecord {
     /// never fails the row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<String>,
-    /// Whether a verified success was set beside the correction (R43).
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub contrasted: bool,
     /// The `mecha reflect` pass that wrote the row, stamped by
     /// [`LearningStore::append_reply`]. A session's or an outbox item's
     /// rows are written before it is marked mined, so a pass that stops in
@@ -9097,46 +9015,6 @@ pub fn extract_mismatches(messages: &[Message], outcomes: &[Option<usize>]) -> V
     found
 }
 
-/// Goal associations come from source reflections, never an abstraction's prose.
-/// Keep every existing rule eligibility and situation gate on this retrieval path.
-pub fn goal_lessons(
-    store: &LearningStore,
-    situation: &Situation,
-) -> anyhow::Result<Vec<crate::planning::Lesson>> {
-    let sources = store.reflexions()?;
-    let mut lessons = Vec::new();
-    // Read the way the rules block is (D1): a learned file that does not
-    // parse contributes nothing here rather than stopping the run. Run start
-    // reads these files twice, here and in `rules_carried_for`, and the
-    // policy has to be the same in both places or the stricter read wins.
-    // `rules_carried_for` records the skip; this read drops its copy.
-    let mut skipped: Vec<SkippedRules> = Vec::new();
-    for domain in RUN_DOMAINS {
-        for rule in store.learned_or_skip(domain, &mut skipped) {
-            if !rule.active() || !rule.scope.as_ref().is_none_or(|s| s.matches(situation)) {
-                continue;
-            }
-            for source in sources.iter().filter(|s| {
-                rule.sources.contains(&s.id) && s.provenance() == Origin::Clean && s.learnable()
-            }) {
-                for goal in &source.goals {
-                    if !lessons
-                        .iter()
-                        .any(|l: &crate::planning::Lesson| &l.goal == goal && l.text == rule.text)
-                    {
-                        lessons.push(crate::planning::Lesson {
-                            goal: goal.clone(),
-                            text: rule.text.clone(),
-                            source: source.id.clone(),
-                        });
-                    }
-                }
-            }
-        }
-    }
-    Ok(lessons)
-}
-
 #[cfg(test)]
 mod attribution_regressions {
     use super::*;
@@ -9159,12 +9037,11 @@ mod attribution_regressions {
     }
 }
 
-/// Contrast evidence's prompt (row 2e-4b-2, R43): with the lever off the
-/// reflector is sent the bytes it was before the lever existed, whatever it
-/// is handed; on, the behaviour frame gains one sentence and a correction
-/// with a success beside it gains one block, and no other frame moves.
+/// The reflector's prompt: the bytes it was before contrast evidence (row
+/// 2e-4b-2, removed on 2026-12-14) existed, and the bytes that lever's off
+/// position always sent.
 #[cfg(test)]
-mod contrast_prompt {
+mod reflector_prompt {
     use super::*;
 
     struct Silent;
@@ -9200,17 +9077,6 @@ mod contrast_prompt {
         }
     }
 
-    fn success() -> crate::success::Contrast {
-        crate::success::Contrast {
-            act: crate::success::Act::TaskDone {
-                task: "task-northwind-report".into(),
-                closure: "c1".into(),
-            },
-            session: "s-dana".into(),
-            sequence: "fs_read → shell ×2 → fs_write".into(),
-        }
-    }
-
     /// The user message exactly as `Reflector::reflect` built it before
     /// row 2e-4b-2 — copied from the tree at `a03362e9`, so the pin is
     /// against the old bytes and not against today's code.
@@ -9236,43 +9102,19 @@ mod contrast_prompt {
     }
 
     #[test]
-    fn with_the_lever_off_the_prompt_is_the_bytes_it_was() {
-        let off = Reflector::new(Box::new(Silent), None);
+    fn the_prompt_is_the_bytes_it_was_with_the_lever_off() {
+        let reflector = Reflector::new(Box::new(Silent), None);
         let mut empty = steer();
         empty.context.clear();
         empty.aftermath.clear();
         for i in [steer(), empty] {
-            for handed in [None, Some(success())] {
-                let (system, user) = off.prompt(&i, handed.as_ref());
-                assert_eq!(system, REFLECTOR_SYSTEM);
-                assert_eq!(user, user_before_the_lever(&i));
-            }
+            let (system, user) = reflector.prompt(&i);
+            assert_eq!(system, REFLECTOR_SYSTEM);
+            assert_eq!(user, user_before_the_lever(&i));
         }
-    }
-
-    #[test]
-    fn with_the_lever_on_only_the_behaviour_frame_gains_the_sentence_and_the_block() {
-        let on = Reflector::new(Box::new(Silent), None).with_contrast(true);
-        let (system, user) = on.prompt(&steer(), Some(&success()));
-        assert_eq!(system, format!("{REFLECTOR_SYSTEM}\n\n{CONTRAST_SENTENCE}"));
-        let block = contrast_block(&success());
-        let before = user_before_the_lever(&steer());
-        let (head, question) = before.rsplit_once("\n\n").unwrap();
-        assert_eq!(user, format!("{head}\n\n{block}\n\n{question}"));
-        assert!(block.contains("fs_read → shell ×2 → fs_write"));
-        assert!(block.contains("has not reopened it"));
-        assert!(!block.contains("closure:c1"), "no record id to memorise");
-
-        // On, with nothing beside it: the sentence, no block.
-        let (_, user) = on.prompt(&steer(), None);
-        assert_eq!(user, before);
-
-        // The writing and mismatch frames never move, and nor does a
-        // rejection, which shares the behaviour frame but is never handed a
-        // success (found on review of #345).
         for trigger in [Trigger::Edit, Trigger::Mismatch, Trigger::Reject] {
             let i = Intervention { trigger, ..steer() };
-            let (system, user) = on.prompt(&i, Some(&success()));
+            let (system, user) = reflector.prompt(&i);
             assert_eq!(system, reflector_frames(trigger).0);
             assert_eq!(user, user_before_the_lever(&i));
         }
@@ -9338,7 +9180,7 @@ mod correction_attribution {
 
     async fn reflect_typed(reply: &str) -> Reflection {
         Reflector::new(Box::new(Replies(reply.into())), None)
-            .reflect_typed(&followup(), None)
+            .reflect_typed(&followup())
             .await
             .unwrap()
     }
@@ -9356,7 +9198,6 @@ mod correction_attribution {
                 Some("s-ada".into()),
                 None,
                 Evidence::UserTurns,
-                false,
             )
             .unwrap()
         };
@@ -9372,7 +9213,6 @@ mod correction_attribution {
             ("behavior", "followup")
         );
         assert_eq!(skip.evidence.as_deref(), Some("user_turns"));
-        assert!(!skip.contrasted);
         for unusable in [
             "no JSON at all",
             r#"{"skip": false, "reflexion": " "}"#,
@@ -9463,7 +9303,6 @@ mod correction_attribution {
                 Some(session.into()),
                 None,
                 Evidence::Full,
-                false,
             )
             .unwrap()
         };
@@ -9587,7 +9426,6 @@ mod correction_attribution {
                 Some(session.into()),
                 item.map(String::from),
                 Evidence::Full,
-                false,
             )
             .unwrap()
         };
@@ -9662,7 +9500,7 @@ mod correction_attribution {
             prompt: "p".into(),
         };
         assert!(unasked
-            .record(Trigger::Mismatch, "m", None, None, Evidence::Full, false)
+            .record(Trigger::Mismatch, "m", None, None, Evidence::Full)
             .is_none());
         let root = std::env::temp_dir().join(format!(
             "mecha-replies-{}",
@@ -9679,7 +9517,6 @@ mod correction_attribution {
             None,
             Some("draft-1".into()),
             Evidence::Full,
-            false,
         )
         .unwrap();
         store.append_reply("pass-1", &skip).unwrap();

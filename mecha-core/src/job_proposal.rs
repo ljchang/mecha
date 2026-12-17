@@ -848,6 +848,11 @@ mod tests {
             p.taint = recorded;
             let t = trigger_for(&p, by, now());
             assert_eq!(
+                t.browse_refusal().is_none(),
+                by == Acceptance::Owner,
+                "recorded {recorded:?}, accepted by {by:?}"
+            );
+            assert_eq!(
                 t.prompt_taint, carried,
                 "recorded {recorded:?}, accepted by {by:?}"
             );

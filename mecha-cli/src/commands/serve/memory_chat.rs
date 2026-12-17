@@ -86,8 +86,6 @@ impl MemoryHostProfile {
             no_learned_rules: true,
             no_compact_tool: true,
             no_situation_brief: true,
-            no_past_appraisals: true,
-            no_success_examples: true,
             no_in_run_appraisal: true,
             ..GlobalOpts::default()
         };

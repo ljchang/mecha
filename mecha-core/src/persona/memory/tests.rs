@@ -2,7 +2,7 @@ use super::super::tests_support::{new, no_lib, scratch};
 use super::*;
 
 /// A store holding personas `names`, nothing remembered yet.
-fn store(names: &[&str]) -> PathBuf {
+fn store(names: &[&str]) -> crate::testdir::TestDir {
     let dir = scratch();
     for n in names {
         crate::persona::create(&dir, &no_lib(), new(n)).unwrap();
