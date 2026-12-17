@@ -39,8 +39,19 @@ fn owner(dir: &Path) -> u32 {
 }
 
 fn key(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
     let path = dir.join("vault.key");
     std::fs::write(&path, [7u8; 32]).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    // A Mac's service takes a key only as V21 holds it: this user's alone
+    // and out of Time Machine, as its installer leaves it.
+    #[cfg(target_os = "macos")]
+    assert!(Command::new("/usr/bin/tmutil")
+        .arg("addexclusion")
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success());
     path
 }
 
@@ -232,6 +243,10 @@ fn a_second_service_on_one_socket_is_refused_and_a_dead_ones_socket_is_cleared()
     assert!(run(&again.socket, &["list"]).status.success());
 }
 
+// systemd's handover. A Mac's is launchd's, which only a daemon launchd
+// started can ask for; the installer measures that one on the Mac
+// (`VAULT-DESIGN.md` §12.4).
+#[cfg(not(target_os = "macos"))]
 /// The service as its unit starts it: the socket is made by someone else
 /// and handed over as descriptor 3 with systemd's two variables.
 fn handed_over(dir: &Path, at: &Path, claimed: &Path, pid: &str) -> Child {
@@ -279,6 +294,7 @@ fn handed_over(dir: &Path, at: &Path, claimed: &Path, pid: &str) -> Child {
     child
 }
 
+#[cfg(not(target_os = "macos"))]
 /// Waits until something accepts at the service's socket, then lists.
 fn until_answers(running: &Running) -> Output {
     let started = Instant::now();
@@ -292,6 +308,7 @@ fn until_answers(running: &Running) -> Output {
     run(&running.socket, &["list"])
 }
 
+#[cfg(not(target_os = "macos"))]
 fn stderr_of(mut child: Child) -> (bool, String) {
     use std::io::Read;
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -312,6 +329,7 @@ fn stderr_of(mut child: Child) -> (bool, String) {
     (status.success(), said)
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn the_service_answers_on_the_socket_its_unit_hands_over_and_leaves_it_there() {
     let tmp = tempfile::tempdir().unwrap();
@@ -342,6 +360,7 @@ fn the_service_answers_on_the_socket_its_unit_hands_over_and_leaves_it_there() {
     );
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_handed_over_socket_at_another_path_is_refused_and_one_for_another_process_is_not_taken() {
     // The unit listens somewhere no client looks: refused at the start.

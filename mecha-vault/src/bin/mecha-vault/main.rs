@@ -733,6 +733,8 @@ fn serve_at(
     // the owner's and the owner needs no new one. Taken before anything
     // else is opened, so descriptor 3 can be nothing this process made.
     let handed = inherited(socket)?;
+    #[cfg(target_os = "macos")]
+    key_file_is_held(&key_file)?;
     let key = Key::read(&key_file).map_err(|e| e.to_string())?;
     let store = Store::open(&dir, key).map_err(|e| e.to_string())?;
     let service = Arc::new(Service::new(store, owner)?.vendors(vendors.0, vendors.1));
@@ -811,6 +813,124 @@ fn bind(socket: &Path) -> Result<tokio::net::UnixListener, String> {
     Ok(listener)
 }
 
+/// On a Mac the key is a file and nothing more (V21), so the start asks
+/// what the file is: this user's, readable by no one else, and kept out of
+/// Time Machine, which copies `/var/db` into every backup. Each failure is
+/// a refused start, by name, never a key read anyway.
+#[cfg(target_os = "macos")]
+fn key_file_is_held(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("cannot read the key at {}: {e}", path.display()))?;
+    if !meta.file_type().is_file() {
+        return Err(format!("the key at {} is not a plain file", path.display()));
+    }
+    // SAFETY: getuid cannot fail.
+    let me = unsafe { libc::getuid() };
+    if meta.uid() != me {
+        return Err(format!(
+            "the key at {} belongs to user {}, not the vault's ({me})",
+            path.display(),
+            meta.uid()
+        ));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(format!(
+            "the key at {} can be read by others (mode {:o}); it must be 0600",
+            path.display(),
+            meta.mode() & 0o7777
+        ));
+    }
+    if !backup_excluded(path) {
+        return Err(format!(
+            "the key at {} is not excluded from Time Machine (`tmutil addexclusion` it as root)",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Whether Time Machine leaves `path` out: the attribute `tmutil
+/// addexclusion` sets on the file itself, which travels with it.
+#[cfg(target_os = "macos")]
+fn backup_excluded(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(at) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let name = c"com.apple.metadata:com_apple_backup_excludeItem";
+    // SAFETY: both strings are NUL-terminated and live for the call; a null
+    // buffer with size 0 asks only for the value's length.
+    let len = unsafe {
+        libc::getxattr(at.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0, 0, libc::XATTR_NOFOLLOW)
+    };
+    len > 0
+}
+
+/// The socket launchd made for this daemon and hands over on request
+/// (`launch_activate_socket`), if this process is a launchd job with one.
+/// Held to the same rule as systemd's: it must be at the vault's path.
+#[cfg(target_os = "macos")]
+fn inherited(socket: &Path) -> Result<Option<std::os::unix::net::UnixListener>, String> {
+    use std::os::fd::FromRawFd;
+    extern "C" {
+        fn launch_activate_socket(
+            name: *const libc::c_char,
+            fds: *mut *mut libc::c_int,
+            cnt: *mut libc::size_t,
+        ) -> libc::c_int;
+    }
+    let mut fds: *mut libc::c_int = std::ptr::null_mut();
+    let mut count: libc::size_t = 0;
+    // SAFETY: the name is NUL-terminated; on success launchd allocates the
+    // array, which is freed below once read.
+    let err = unsafe { launch_activate_socket(c"Listener".as_ptr(), &mut fds, &mut count) };
+    match err {
+        0 => {}
+        // Not a launchd job, or one with no socket of that name: a machine
+        // with no daemon, which binds its own.
+        libc::ESRCH | libc::ENOENT => return Ok(None),
+        e => {
+            return Err(format!(
+                "launchd's socket could not be taken: {}",
+                std::io::Error::from_raw_os_error(e)
+            ))
+        }
+    }
+    // SAFETY: launchd's word is `count` descriptors at `fds`, ours to own.
+    let handed: Vec<libc::c_int> = (0..count).map(|i| unsafe { *fds.add(i) }).collect();
+    // SAFETY: the array launchd allocated, freed once.
+    unsafe { libc::free(fds.cast()) };
+    let mut owned: Vec<std::os::unix::net::UnixListener> = handed
+        .into_iter()
+        // SAFETY: each descriptor is launchd's handed to this process.
+        .map(|fd| unsafe { std::os::unix::net::UnixListener::from_raw_fd(fd) })
+        .collect();
+    if owned.len() != 1 {
+        return Err(format!(
+            "the daemon hands over {} sockets, and the vault listens at one",
+            owned.len()
+        ));
+    }
+    let listener = owned.remove(0);
+    let at = listener
+        .local_addr()
+        .map_err(|e| format!("what launchd handed over is not a socket: {e}"))?;
+    if at.as_pathname() != Some(socket) {
+        return Err(format!(
+            "the daemon's socket is at {}, and the vault's is at {}",
+            at.as_pathname()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "no path".into()),
+            socket.display()
+        ));
+    }
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("cannot use the socket launchd handed over: {e}"))?;
+    Ok(Some(listener))
+}
+
 /// The socket systemd made and handed to this process, if it did
 /// (`sd_listen_fds`: `LISTEN_PID` names this process, `LISTEN_FDS` counts
 /// what was handed over, and the first is descriptor 3).
@@ -818,6 +938,7 @@ fn bind(socket: &Path) -> Result<tokio::net::UnixListener, String> {
 /// **It must be the socket at the vault's one path.** Every client looks
 /// there and nowhere else, so a unit that listens somewhere else would
 /// start a vault nothing reaches, and that is refused at the start.
+#[cfg(not(target_os = "macos"))]
 fn inherited(socket: &Path) -> Result<Option<std::os::unix::net::UnixListener>, String> {
     use std::os::fd::FromRawFd;
     let Some(count) = std::env::var_os("LISTEN_FDS") else {
@@ -857,6 +978,56 @@ fn inherited(socket: &Path) -> Result<Option<std::os::unix::net::UnixListener>, 
         .set_nonblocking(true)
         .map_err(|e| format!("cannot use the socket the unit handed over: {e}"))?;
     Ok(Some(listener))
+}
+
+/// The key file's start check (V21), each refusal beside the file that
+/// passes. Time Machine's exclusion is set with `tmutil`, as the
+/// installer sets it, not by writing the attribute by hand.
+#[cfg(all(test, target_os = "macos"))]
+mod key_file_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn key(dir: &Path, name: &str, mode: u32, excluded: bool) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, [7u8; 32]).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        if excluded {
+            let done = std::process::Command::new("/usr/bin/tmutil")
+                .arg("addexclusion")
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(done.success());
+        }
+        path
+    }
+
+    #[test]
+    fn only_a_key_this_user_alone_reads_and_backups_skip_is_taken() {
+        let tmp = tempfile::tempdir().unwrap();
+        let held = key(tmp.path(), "held", 0o600, true);
+        assert_eq!(key_file_is_held(&held), Ok(()));
+        assert!(Key::read(&held).is_ok());
+
+        let backed_up = key(tmp.path(), "backed-up", 0o600, false);
+        let err = key_file_is_held(&backed_up).unwrap_err();
+        assert!(err.contains("not excluded from Time Machine"), "{err}");
+
+        for (name, mode) in [("group", 0o640), ("world", 0o604)] {
+            let open = key(tmp.path(), name, mode, true);
+            let err = key_file_is_held(&open).unwrap_err();
+            assert!(err.contains("can be read by others"), "{name}: {err}");
+        }
+
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&held, &link).unwrap();
+        let err = key_file_is_held(&link).unwrap_err();
+        assert!(err.contains("not a plain file"), "{err}");
+
+        let err = key_file_is_held(&tmp.path().join("absent")).unwrap_err();
+        assert!(err.contains("cannot read the key"), "{err}");
+    }
 }
 
 #[cfg(test)]

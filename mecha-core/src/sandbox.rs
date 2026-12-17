@@ -247,6 +247,13 @@ impl Sandbox {
         }
     }
 
+    /// Whether this sandbox's own setting lets a confined command use the
+    /// network: the setting itself, which [`Self::can_reach_network`]
+    /// then reads per backend.
+    pub fn network_setting(&self) -> bool {
+        self.cfg.network
+    }
+
     /// Does everything a confined command writes land in the workspace?
     ///
     /// `bwrap` gives a private tmpfs `/tmp`, and `docker --rm` discards the

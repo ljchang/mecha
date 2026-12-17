@@ -617,6 +617,18 @@ impl LayoutModel {
         })
     }
 
+    /// The confinement the worker starts under: no network, and only what
+    /// it was found to need readable. The one place it is built, read by
+    /// the vault's start check as well (`mcp::vault_reach_refusal`).
+    pub(crate) fn worker_sandbox(kind: Backend, readable: Vec<PathBuf>) -> SandboxConfig {
+        SandboxConfig {
+            kind,
+            network: false,
+            readable,
+            ..SandboxConfig::default()
+        }
+    }
+
     /// Start the worker under the confinement and wait for it to load the
     /// model. Any failure — the confinement cannot start, the interpreter
     /// lacks onnxruntime, the model does not load — is an error naming it,
@@ -624,12 +636,7 @@ impl LayoutModel {
     pub async fn start(&self) -> Result<LayoutChild> {
         let found = self.locate()?;
         let dir = TempDir::new()?;
-        let sandbox = Sandbox::new(SandboxConfig {
-            kind: self.confine,
-            network: false,
-            readable: found.readable.clone(),
-            ..SandboxConfig::default()
-        });
+        let sandbox = Sandbox::new(Self::worker_sandbox(self.confine, found.readable.clone()));
         let args = vec![
             "-I".to_string(),
             "-B".to_string(),
