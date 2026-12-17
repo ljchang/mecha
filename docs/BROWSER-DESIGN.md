@@ -38,8 +38,8 @@ options and a recommendation. The owner's words are quoted.
 | BR5 | **Unattended runs may browse**: the open browser for owner-written schedules, site sessions read-only, writes wait (§8). "go with recs". Refined 2026-12-15, "go with your recs": a schedule that carries its last answer may not browse, and the owner is told when it is written or edited (§8 item 2); step 6 later lets a browse-only schedule carry. |
 | BR6 | **The open browser's live view needs no passkey**; a site session's keeps it (V16). "go with recs". |
 
-The rulings from the macOS work, BRM1 and BRM2 (2026-12-15), are in §12,
-beside the measurements they rest on.
+The rulings from the macOS work, BRM1 to BRM4 (2026-12-15 and 16), are in
+§12, beside the measurements they rest on.
 
 ## 1. What changes, and what must not
 
@@ -113,23 +113,15 @@ loopback, private, link-local or tailnet address (`mecha_netguard`). A
 live third-party page that could reach this machine's own services would
 reach the model server and the web app.
 
-On a Mac the browser is Debian's Chromium in a Linux VM (§12), and BRM2
-moves the Linux jail's route out, the socket file below, onto the same
-standard-input pipe the VM uses, at step 1 in its own pull request. Until
-it merges, this section describes Linux as it is. TODO(BRM2): when it
-merges, this paragraph, the one below it (*a socket file to the proxy* and
-*a jail or a proxy socket … refuses the call*), the one below that (*the
-proxy's socket*, in the `Chosen` argument) and step 1's gate in §10 (*a
-jail or proxy socket*) say "the pipe" for the socket, and the rule stands:
-a jail or a pipe that cannot be built refuses the call. On a Mac, the no-
-extra-host check below fails today on one host (§12.2 item 8, §12.4).
+On a Mac the wall is a Linux VM and the browser is Google's Chrome for
+Testing in it (§12, BRM3). On both systems the one route out is the jail's
+standard-input pipe to the proxy (BRM2), with no socket file.
 
 **The flags are the second layer, not the first.** The browser's process
 has no network of its own: it runs in a jail with every namespace
-unshared, and its one route out is a socket file to the proxy, bound
-into the jail. A flag that a later Chrome renames or ignores then costs
+unshared, and its one route out is its standard-input pipe to the proxy. A flag that a later Chrome renames or ignores then costs
 pages that fail to load, not a page that reaches this machine. So the
-jail is load-bearing, and **a jail or a proxy socket that cannot be built
+jail is load-bearing, and **a jail or a pipe that cannot be built
 refuses the call; it never falls through to a browser outside it.** With
 the feature on, a machine that cannot build the jail (no `bwrap`, user
 namespaces off) refuses the start, as a sandbox that does not work does
@@ -142,7 +134,7 @@ leave by and is measured by `a_jailed_browser_cannot_reach_this_machine`.
 **The browser tool is `Chosen` whatever its jail.** `shell` narrows its
 class to `None` when its sandbox has no network
 (`Sandbox::can_reach_network`), because that confinement removes the
-route out. This jail keeps one on purpose, the proxy's socket, and it
+route out. This jail keeps one on purpose, the pipe to the proxy, and it
 reaches the whole public web. So the browser's class is never derived
 from a sandbox's network setting, and a test asserts `Chosen` with the
 jail's own configuration.
@@ -528,7 +520,7 @@ write waits in Needs you, and the run ends `needs-you`.
 ## 9. Decisions
 
 All six are ruled, as recommended: §0, BR1 to BR6. The macOS rulings,
-BRM1 and BRM2, keep what they were weighed against in §12. What each was weighed
+BRM1 to BRM4, keep what they were weighed against in §12. What each was weighed
 against is kept here because the refused options are the ones a later
 change will propose again.
 
@@ -547,13 +539,13 @@ change will propose again.
 
 | # | Step | Gate |
 |---|---|---|
-| 1 | The open browser: the tool, the driver, the proxy, behind a feature that is off by default. | A request to loopback, a private address and a tailnet address is refused, by name and by number; no file of the profile outlives the run; an armed conversation is refused the tool. The `download` action is not in the tool as built, and its gate line (a download over the cap is refused) is held with the action: the action does not ship until that is measured. A test names the open driver's whole registry, just `browser`. With the feature on, a machine that cannot build the jail refuses the start, and a jail or proxy socket that fails at a call refuses that call, never starting a browser outside it. The driver's profile does not set `trusted_output`. A clean conversation that calls `browse` is untrusted afterwards and not private; when private data arrives after the browse, the next `Chosen` tool is then refused. A conversation holding private data and nothing from outside is refused `browse` itself, before any page is read: the forecast folds the tool's own untrusted leg (`Agent::turn_taint`), which is the case §8's rules exist for, and is measured apart from the already-armed one. Test `browse` on scheduled runs (§8 item 2). A job with no proposal or with `Trigger::accepted_by` set to `Owner` may browse. A proposed job with missing or `Unknown` acceptance is refused. One accepted by `Auto` is refused whether the proposing chat held outside content alone, private data alone or both. A schedule that carries its last answer and can reach the browser is refused when it is written or edited: that is one whose `tools` list names `browse`, and one whose list is empty while the feature is on, since an empty list holds every tool. One that slipped through is refused its first `browse` call. A fixed set of tasks on fixture pages and a few public sites is run with the local model and the pass rate is reported, whatever it is. |
+| 1 | The open browser: the tool, the driver, the proxy, behind a feature that is off by default. | A request to loopback, a private address and a tailnet address is refused, by name and by number; no file of the profile outlives the run; an armed conversation is refused the tool. The `download` action is not in the tool as built, and its gate line (a download over the cap is refused) is held with the action: the action does not ship until that is measured. A test names the open driver's whole registry, just `browser`. With the feature on, a machine that cannot build the jail refuses the start, and a jail or pipe that fails at a call refuses that call, never starting a browser outside it. The driver's profile does not set `trusted_output`. A clean conversation that calls `browse` is untrusted afterwards and not private; when private data arrives after the browse, the next `Chosen` tool is then refused. A conversation holding private data and nothing from outside is refused `browse` itself, before any page is read: the forecast folds the tool's own untrusted leg (`Agent::turn_taint`), which is the case §8's rules exist for, and is measured apart from the already-armed one. Test `browse` on scheduled runs (§8 item 2). A job with no proposal or with `Trigger::accepted_by` set to `Owner` may browse. A proposed job with missing or `Unknown` acceptance is refused. One accepted by `Auto` is refused whether the proposing chat held outside content alone, private data alone or both. A schedule that carries its last answer and can reach the browser is refused when it is written or edited: that is one whose `tools` list names `browse`, and one whose list is empty while the feature is on, since an empty list holds every tool. One that slipped through is refused its first `browse` call. A fixed set of tasks on fixture pages and a few public sites is run with the local model and the pass rate is reported, whatever it is. |
 | 2 | The live view and the step record on a run card. | The view opens for a running browse and closes at its end; pause and take over work; a failed step's screenshot is on the card. |
 | 3 | A staged browse from a private conversation (BR4). | The owner sees the whole task; nothing runs before release; the run holds no private tool. |
 | 4 | Site sessions, read-only. Needs the vault's step 2 (fill) and step 3 (the emailed link and code, rung 3). | `browse` and `browse_site` are separate tools. A test names each driver's whole registry. A config subagent named `browse_site` (or `browse`) refuses the start, and a tool that is not the harness's own driver gets no parent-side exemption whatever its name. Repeat step 1's schedule checks for `browse_site`. The vault's step 2 and step 3 gates, with a model driving: a canary password is in no transcript or page reading, on a page that echoes it plainly and on one that echoes it re-encoded; no model is handed a document that received a fill; a `browse_site` dispatched beside a pending job that declares private data, or one whose tool the registry no longer holds, is refused; from a conversation holding nothing the first `browse_site` call dispatches and the driver's first page is read, from one holding private data it is refused, and after one answer a second is refused; the site-bound exemption is refused to a run that holds any second tool; a fill on a look-alike origin is refused; a sign-in that lands in an account other than the enrolled one ends signed out; the quarantined sign-in pass runs in mecha and the vault gains no provider edge; a site enrolled without a sender, link host, path and code pattern goes to the owner when a sign-in asks for an emailed value and so does one that states three of the four, and one enrolled with them is refused a message that fails any of rung 3's seven bounds; every non-`GET` is refused and named; a navigation off the site is refused. |
 | 5 | Held writes and allowed kinds (§6). | A held request shows its whole body; approving sends one request; an allowed kind added without the passkey is refused; the count of holds per site per week is on the site's enrolment row. |
 | 6 | A browse-only schedule may carry its last answer (BR5, refined), when the owner wants a page watched for "what changed". A carried answer's private mark comes from what the run that wrote it held, recorded beside the answer, not unconditionally. A run that held only the browser and the owner's prompt carries an answer marked outside but not private, so the next run may browse. A change to taint, so its own change with its own tests, after step 1. | A carried answer from a run that held only the browser arms untrusted and not private, and the next run's `browse` dispatches. One from a run that held a private tool, or whose record says nothing, arms private, and its `browse` is refused. A schedule that reads private data carries exactly as it does today. |
-| 7 | The open browser on macOS (§12): Chromium in a Linux VM with no network device (Apple's `container`), one VM per run, driven and proxied over the VM's standard input and output by the inside program both systems share (BRM2). | Every test below needs `container`, which GitHub-hosted macOS runners cannot run (`APPLE-CONTAINER-RESEARCH.md` §0, §5), so **no pull request gates on them**. They run on the owner's Mac with `MECHA_TEST_REQUIRE_BACKENDS=1`, where a missing `container` fails rather than skips, and the merge records that run. This is weaker than a CI gate, and it is named so; they live in their own test target (`browser_macos_vm`), declared with `required-features = ["macos-vm-tests"]`. The CI macOS arm never runs them, so nothing there can skip and read as a pass; it builds them, with `cargo test --no-run --features macos-vm-tests`, which is the only thing that type-checks their body, in the slow jobs that run when the pull request is labelled `ready`, so a compile break there is found before merge, not on every push. The Linux clippy job builds with `--all-features`, so the target's body is under `cfg(target_os = "macos")` and compiles to nothing there. On the owner's Mac they run with that feature and `MECHA_TEST_REQUIRE_BACKENDS=1`. With `--network none`, the Mac's LAN, tailnet and VM-gateway addresses are refused by number and by name; the same test with the VM given a network reads each (the control). The Mac's loopback has no route from the VM in any network mode (`127.0.0.1` there is the VM's own), so it is checked as a service on the Mac's loopback that the VM never reaches, with no control. A canary file on the Mac is unread from the VM; the same test with its directory shared by `-v` reads it (the control). A process in the VM cannot open an `AF_VSOCK` socket, nor set up io_uring (which can make a socket without the `socket` call, Linux 5.19+); the same probes without the inside program's seccomp filter succeed (the control). Every connection the page makes arrives at step 1's proxy, which vets it as on Linux. The browser tool's egress class is `Chosen` with the Mac's own launch configuration (`--network none`, no device but `lo`), asserted by a test, as §3 requires: the VM has no network device and still reaches the whole public web through the pipe. A download is capped by the bytes the Mac side receives, not the size the VM offers: an offer over the cap is refused before a byte crosses, one that declares less and then sends more is cut off at the cap with nothing over it written, and one under it lands in the run's folder through `ToolCtx::resolve`. The offered name is untrusted too: a name with `/`, `..`, NUL or a leading `.` is refused, and a test shows `ToolCtx::resolve` keeping any accepted name inside the run's folder. Chromium's own sandbox is on: a renderer shows its own user namespace and `Seccomp: 2`, and a test fails if `--no-sandbox` is in its arguments on a Mac. Chromium asks the network for nothing the page did not ask, with step 1's policy; without the policy it asks for the hosts §12.2 item 8 lists (the control). No VM, container or profile outlives the run. A VM whose client and owner were SIGKILLed (M-C9's case) is stopped by mecha's startup sweep, a live run's VM survives another mecha's start (the control), and a label query that fails refuses the start. The pipe carries random bytes byte-exact both ways (§12.2 item 4). Each condition of §12.3's start probe, failing alone, refuses the start, each by its own test. A browse waiting on another run's VM boot ends with a named timeout, not an untimed hang (`apple/container#1884`). A Mac whose pinned `container` is missing, or cannot start a VM that reports no device but `lo`, refuses the start; a VM that fails at a call refuses that call. |
+| 7 | The open browser on macOS (§12): Chromium in a Linux VM with no network device (Apple's `container`), one VM per run, driven and proxied over the VM's standard input and output by the inside program both systems share (BRM2). | Every test below needs `container`, which GitHub-hosted macOS runners cannot run (`APPLE-CONTAINER-RESEARCH.md` §0, §5), so **no pull request gates on them**. They run on the owner's Mac with `MECHA_TEST_REQUIRE_BACKENDS=1`, where a missing `container` fails rather than skips, and the merge records that run. This is weaker than a CI gate, and it is named so; they live in their own test target (`browser_macos_vm`), declared with `required-features = ["macos-vm-tests"]`. The CI macOS arm never runs them, so nothing there can skip and read as a pass; it builds them, with `cargo test --no-run --features macos-vm-tests`, which is the only thing that type-checks their body, in the slow jobs that run when the pull request is labelled `ready`, so a compile break there is found before merge, not on every push. The Linux clippy job builds with `--all-features`, so the target's body is under `cfg(target_os = "macos")` and compiles to nothing there. On the owner's Mac they run with that feature and `MECHA_TEST_REQUIRE_BACKENDS=1`. With `--network none`, the Mac's LAN, tailnet and VM-gateway addresses are refused by number and by name; the same test with the VM given a network reads each (the control). The Mac's loopback has no route from the VM in any network mode (`127.0.0.1` there is the VM's own), so it is checked as a service on the Mac's loopback that the VM never reaches, with no control. A canary file on the Mac is unread from the VM; the same test with its directory shared by `-v` reads it (the control). A process in the VM cannot open an `AF_VSOCK` socket, nor set up io_uring (which can make a socket without the `socket` call, Linux 5.19+); the same probes without the inside program's seccomp filter succeed (the control). Every connection the page makes arrives at step 1's proxy, which vets it as on Linux. The browser tool's egress class is `Chosen` with the Mac's own launch configuration (`--network none`, no device but `lo`), asserted by a test, as §3 requires: the VM has no network device and still reaches the whole public web through the pipe. A download is capped by the bytes the Mac side receives, not the size the VM offers: an offer over the cap is refused before a byte crosses, one that declares less and then sends more is cut off at the cap with nothing over it written, and one under it lands in the run's folder through `ToolCtx::resolve`. The offered name is untrusted too: a name with `/`, `..`, NUL or a leading `.` is refused, and a test shows `ToolCtx::resolve` keeping any accepted name inside the run's folder. Chromium's own sandbox is on: a renderer shows its own user namespace and `Seccomp: 2`, and a test fails if `--no-sandbox` is in its arguments on a Mac. The browser (BRM3) asks the network for nothing the page did not ask, with step 1's policy at its own path, `--disable-features=AutofillServerCommunication` and the seeded dictionary; without them it asks for `content-autofill.googleapis.com` and `redirector.gvt1.com` (§12.4, the control). No VM, container or profile outlives the run. A VM whose client and owner were SIGKILLed (M-C9's case) is stopped by mecha's startup sweep, a live run's VM survives another mecha's start (the control), and a label query that fails refuses the start. The pipe carries random bytes byte-exact both ways (§12.2 item 4). Each condition of §12.3's start probe, failing alone, refuses the start, each by its own test. A browse waiting on another run's VM boot ends with a named timeout, not an untimed hang (`apple/container#1884`). A Mac whose pinned `container` is missing, or cannot start a VM that reports no device but `lo`, refuses the start; a VM that fails at a call refuses that call. BRM4 stays one case wide: an image `container` says it does not hold starts without `browse` and says so, while an image list that fails or cannot be read refuses the start, each by a test; every other condition above refusing alone is the tests already named. |
 
 A new feature starts at `ARCHITECTURE.md` §Features, *Adding a feature*.
 
@@ -680,8 +672,9 @@ check has a control.
    too, but that its mounted file loaded was not checked). Refused, it shows
    as a `CONNECT update.googleapis.com:443` and a plain-HTTP `POST` retry of
    the same check. A real page adds a `CONNECT redirector.gvt1.com:443`, not
-   yet traced to its source. Step 7's gate fails until the owner rules
-   (§12.4).
+   yet traced to its source. That was Debian's Chromium; the build the
+   owner chose (BRM3) is quiet with its own policy path and two more
+   measures (§12.3, §12.4).
 
 ### 12.3 The design
 
@@ -726,8 +719,8 @@ what narrow the first step; nothing here removes the second.
   item 7), runs Chromium's sandbox. On a Mac a probe that finds no user
   namespaces refuses the start rather than dropping the layer, because
   there the layer was measured to work. So three things differ by wall:
-  this rule, the browser build (Google's Chrome on Linux, Debian's
-  Chromium in the VM, until §12.4 settles it), and the wall itself: `bwrap
+  this rule, the browser build (Google's Chrome on Linux; Chrome for
+  Testing in the VM, BRM3, which Linux may follow), and the wall itself: `bwrap
   --unshare-all` on Linux, a VM with `--network none` on a Mac. It is
   built in `browser::relay`, and the frame layout is that module's to
   state.
@@ -799,11 +792,22 @@ what narrow the first step; nothing here removes the second.
   Research §2: the VM is `--memory` plus 128 MiB, and pages freed in the
   guest are not returned to the host until it stops, which per-run VMs
   settle.
-- **The image is built locally, at setup, from a pinned Debian and pinned
-  `chromium`,** with the policy and the inside program (a static Linux
-  binary) built in. The build is the only step with a network. An image
-  not built yet, which an upgrade makes, is the one missing part a start
-  goes on without: `browse` is off for that start, which says so (BRM4).
+- **The image is built locally, at setup, with every download pinned by
+  sha256** (`browser/image/Containerfile`): Debian `trixie-slim` and the
+  Rust builder by digest; Chrome for Testing 160.0.8195.19 for Linux arm64
+  from `cdn.playwright.dev/builds/cft/…/chrome-linux-arm64.zip`, Google
+  publishing no arm64 Linux build of its own (BRM3); and the spellcheck
+  dictionary `en-US-10-2.bdic`. The build is the only step with a network.
+  Built in: the inside program (one static Linux binary), and step 1's
+  policy at `/etc/opt/chrome_for_testing/policies/managed`, that build's
+  only policy path. The inside program launches it with
+  `--disable-features=AutofillServerCommunication` and copies the
+  dictionary into the profile's `Dictionaries` folder first; those three
+  are what make it quiet (§12.4). An image not built yet, which an upgrade
+  makes, is the one missing part a start goes on without: `browse` is off
+  for that start, which says so (BRM4). That is an image `container` says
+  it does not hold; a list that fails, or an image that is there and will
+  not boot (condition 7), refuses the start.
 - **The start probes, never assumes,** as `Sandbox::preflight` proves a
   sandbox by running something through it. This is the one list of its
   conditions; §10 step 7 and the Linux bullet above refer to it.
@@ -843,8 +847,8 @@ what narrow the first step; nothing here removes the second.
   figures with margin. Also measured: `run --rm` returns before its VM is
   deleted, which stays listed for up to 20 s, so the reaper treats a VM
   whose owner is gone but whose delete is under way as no error.
-- **Image upkeep.** A pinned Chromium needs rebuilding for security fixes;
-  the `update` skill gains the step.
+- **Image upkeep.** The pinned Chrome for Testing needs moving forward for
+  security fixes, by a new pin; the `update` skill says to rebuild.
 - **CPU**: M-C6 (the `--cpus` ceiling holds); §12.3 sets `--cpus` from it.
 - **Memory per run**: M-C5 (whether the guest's OOM killer enforces
   `--memory`) and M-C13 (host memory per VM, idle and at peak). Measured
@@ -857,7 +861,7 @@ what narrow the first step; nothing here removes the second.
   from M-C13.
 - **The last `update.googleapis.com`.** Answered: it is the on-device model
   manifest (§12.2 item 8), and no policy or flag in Debian's Chromium stops
-  it. Brave stops it by patching the source with a deny list of component
+  it; that is why the owner chose another build (BRM3). Brave stops it by patching the source with a deny list of component
   ids. The owner wants the full browser, headless when it can be
   (2026-12-16: "we want full browser, but can use headless when possible"),
   so the headless shell, which made no request but the page's, is not the
