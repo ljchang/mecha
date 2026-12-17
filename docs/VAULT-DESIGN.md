@@ -1319,9 +1319,18 @@ more are a Mac's own**, each named and not built:
   clear, as the owner types it into `mecha-vault add`, and Linux's client
   makes no peer check because there the name is proof. So on a Mac the
   client makes one: at the vault's own path it reads the other end's uid
-  (`getpeereid`, measured working on this Mac by §12.1 item 3) and sends
-  nothing to any uid but `_mechavault`'s, refused by name (#1125,
-  `client::peer_is_the_vault`). That holds wherever the socket sits. A
+  (`getpeereid`, measured on the service's side by §12.1 item 3) and sends
+  nothing unless it is root's or the vault's, refused by name (#1125,
+  `client::peer_is_the_vault`). Root is what it reads when launchd made the
+  socket: launchd calls `listen`, and a unix socket's peer credentials are
+  the listener's, not the accepting process's (inferred from XNU, not
+  measured from the client's side; §12.4's gate measures it, since the
+  installer's own check connects as the owner). Only root can be read that
+  way. The vault's uid is taken only while no other account holds it,
+  from the same account read the service's start makes, since an account
+  sharing it is the same principal to the kernel (the uid row above) and
+  would pass a check on the uid alone. That holds wherever the socket
+  sits. A
   directory of the vault's own would close the substitution itself, not
   only its effect; it needs launchd to bind in a directory that survives
   boot, and launchd's handling of that (an existing file at the path, a
