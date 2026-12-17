@@ -22,6 +22,31 @@ maps which document holds what.
 
 ## Where the work is
 
+**Autopilot (2026-12-17).** Steps 1, 2 and 3a of `AUTOPILOT-DESIGN.md`
+§8 are merged and installed (`4ac27f2e1`): a run's conclusion, the
+notification bell, and `/api/background` as the one feed of scheduled
+runs, task runs and follow-ups. HISTORY has the entry. Open work:
+- **Step 3b is next and is not started.** `backlog.rs` still knows
+  nothing of follow-ups, proposed schedules or unseen results. Then
+  step 4, the read-only page.
+- **Nothing has been seen working by a person.** No real run has rung
+  the bell since the install, and neither the bell nor the feed has
+  been opened in a browser. Do that before building on them.
+- **Decisions D2, D3 and D5 to D9 in §9 are unruled**; D1 and D4 are
+  ruled. Steps 3b and 4 need none of them.
+- **`Conclusion` still infers a refusal from counts.** The call records
+  (`Record::Call`, `BlockedBy`) now say which guard refused a call, and
+  `Blocked` should read them. Tell the appraisal lane before starting.
+- **A task run recorded by a build before #1122 reads `unknown` in the
+  feed**, for as long as it stays in the window the feed reads.
+- **A torn line in the notification log survives every cut**, and the
+  doctor names it without a remedy. A cut also writes the lines it
+  cannot read after everything it can (`Entry::Retired`), which an
+  older build would misread; do not downgrade across #1122.
+- **Small:** the board-off check is made twice in `Background.svelte`;
+  the refusal in `serve/results.rs` runs after the verdict store is
+  opened; `TASK_ROWS` assumes the board's order.
+
 **The concept graph (2026-12-17).** Steps 0 to 5 of
 `CONCEPT-GRAPH-DESIGN.md` §13 are merged: the pattern language, the
 per-call record (in the appraisal entry), the design, the census,

@@ -14,6 +14,57 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Autopilot, steps 1 to 3a: how a run ended, a bell for the ones that need the owner, and one feed of every unattended run (2026-12-14 to 12-17)
+
+`AUTOPILOT-DESIGN.md` is the plan: one web page for unattended work,
+in place of the lists the Tasks tab grew. Its §8 orders the build, and
+steps 1, 2 and 3a are merged. The page itself is not built; what exists
+is the server half and the bell.
+
+- **#1079 (`384d2fd73`)** is the outcome (`conclusion::Conclusion`):
+  closed words derived from a run's record each time it is read, never
+  stored and never the model's report. `Facts::conclusion` reads a
+  scheduled run, `of_stats` and `of_turn` a task run. An unreadable or
+  unknown record is `Unknown`, which no reader treats as done.
+- **#1080 (`e28ab5309`)** is the notification layer
+  (`notification::NotificationStore`, one append-only log of harness
+  words only), its endpoints and event stream
+  (`serve/notifications.rs`), and the bell, toast and tab-title count
+  in the app shell (`Notifications.svelte`). Only a conclusion whose
+  `interrupts` is true rings. Scheduled runs were the first sender.
+- **#1122 (`fb548e45b`)** makes `/api/background` (`background::list`)
+  the one feed of scheduled runs, delegated task runs and woken
+  follow-ups, each section readable or unread by itself. Task runs and
+  follow-ups post to the bell (`Notification::of_task_run`,
+  `of_follow_up`). The log has a cut (`Fold::cut`) and a doctor reading
+  (`doctor::check_notifications`).
+- **#1129 (`4ac27f2e1`)** is the review's minors: a verdict that would
+  write nothing is refused with a conflict (`superseded_by` in
+  `serve/results.rs`) where it used to answer ok, and a board that is
+  switched off no longer reads as an unread store (`partialRead` in
+  `web/src/lib/background.js`).
+
+Installed: `mecha 0.1.25 (git 4ac27f2e1)` holds all four, services
+restarted 18:54 UTC on 2026-12-17, and the endpoints answer through the
+tailnet door. No real run has rung the bell since, and neither the bell
+nor the feed has been looked at in a browser.
+
+Two traps.
+
+`gh pr edit --add-label` failed with a GraphQL
+error about classic Projects and applied nothing, so the slow jobs never
+started. The REST call works:
+`gh api -X POST repos/<owner>/<repo>/issues/<n>/labels -f 'labels[]=ready'`.
+A command that errors and a label that is absent look the same from the
+checks page; read the labels back.
+
+The machine restarted mid-merge and left `MERGE_HEAD` in two worktrees,
+one of them another lane's. The conflict resolutions were already in
+the working tree, and were re-read against both parents before the
+merge was committed; the other lane's was left for its own session. A
+half-made merge found after a restart is somebody's unfinished
+judgement, not a state to complete on sight.
+
 ### The concept graph, steps 0 to 5: a design, a census, forgetting, and a test that is frozen before anything is mined (2026-12-15 to 12-17)
 
 `CONCEPT-GRAPH-DESIGN.md` is the plan: one graph of episodes, calls,
