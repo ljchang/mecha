@@ -734,7 +734,11 @@ fn serve_at(
     // else is opened, so descriptor 3 can be nothing this process made.
     let handed = inherited(socket)?;
     #[cfg(target_os = "macos")]
-    key_file_is_held(&key_file)?;
+    {
+        // SAFETY: getuid cannot fail.
+        uid_is_one_account(unsafe { libc::getuid() })?;
+        key_file_is_held(&key_file)?;
+    }
     let key = Key::read(&key_file).map_err(|e| e.to_string())?;
     let store = Store::open(&dir, key).map_err(|e| e.to_string())?;
     let service = Arc::new(Service::new(store, owner)?.vendors(vendors.0, vendors.1));
@@ -848,6 +852,53 @@ fn key_file_is_held(path: &Path) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// The vault's uid names one account and no other. The installer picks a
+/// free id once; Apple ships system accounts in the same range (`_oahd` is
+/// 441), and an update that put one on this uid would make it the same
+/// principal to the kernel, able to read the key (`VAULT-DESIGN.md` §12.2).
+/// Asked at every start, so it holds after the update as well.
+#[cfg(target_os = "macos")]
+fn uid_is_one_account(uid: u32) -> Result<(), String> {
+    let names = accounts_with_uid(uid);
+    match names.len() {
+        1 => Ok(()),
+        0 => Err(format!("no account has uid {uid}, the vault's")),
+        _ => Err(format!(
+            "uid {uid}, the vault's, is shared by {}; each could read the vault's key",
+            names.join(", ")
+        )),
+    }
+}
+
+/// Every account the directory lists with `uid`, by name.
+#[cfg(target_os = "macos")]
+fn accounts_with_uid(uid: u32) -> Vec<String> {
+    let mut names = Vec::new();
+    // SAFETY: the enumeration is this thread's alone (the start runs
+    // before any other thread), each entry is read before the next call,
+    // and the enumeration is closed after.
+    unsafe {
+        libc::setpwent();
+        loop {
+            let entry = libc::getpwent();
+            if entry.is_null() {
+                break;
+            }
+            if (*entry).pw_uid == uid {
+                names.push(
+                    std::ffi::CStr::from_ptr((*entry).pw_name)
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+        }
+        libc::endpwent();
+    }
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// Whether Time Machine leaves `path` out: the attribute `tmutil
@@ -1001,6 +1052,18 @@ mod key_file_tests {
             assert!(done.success());
         }
         path
+    }
+
+    /// This user's uid is one account's; root's, on a Mac, is also only
+    /// root's. A uid nobody has is refused, not taken as free.
+    #[test]
+    fn a_uid_is_taken_only_when_one_account_has_it() {
+        // SAFETY: getuid cannot fail.
+        let me = unsafe { libc::getuid() };
+        assert_eq!(uid_is_one_account(me), Ok(()));
+        assert_eq!(accounts_with_uid(0), ["root"]);
+        let err = uid_is_one_account(4_000_000_000).unwrap_err();
+        assert!(err.contains("no account"), "{err}");
     }
 
     #[test]

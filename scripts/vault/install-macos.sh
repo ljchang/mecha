@@ -136,10 +136,12 @@ place_relay() {
 }
 
 # A free id for the vault's user and its group, among the ids macOS keeps
-# for system accounts (below 500), or nothing.
+# for system accounts (below 500), or nothing. From the top down, away from
+# where Apple's own sit (`_oahd` is 441); the service refuses at every
+# start a uid another account shares, should an update land one there.
 free_system_id() {
   local id
-  for id in $(seq 400 499); do
+  for id in $(seq 499 -1 400); do
     if ! dscl . -search /Users UniqueID "$id" | grep -q . \
       && ! dscl . -search /Groups PrimaryGroupID "$id" | grep -q .; then
       echo "$id"
