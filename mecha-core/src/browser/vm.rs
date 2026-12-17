@@ -320,6 +320,28 @@ impl Drop for Run {
     }
 }
 
+/// Why a Mac's browser cannot start. `Image` is the one reason mecha
+/// itself can mend, and the usual one: the image's tag follows mecha's own
+/// sources, so an upgrade names an image not built yet. The owner ruled
+/// (2026-12-16) that a start then goes on without `browse` and says so,
+/// rather than refusing; every other reason is the wall's, and refuses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unready {
+    /// The wall itself: the arch, the CLI, its service, the kernel, or a
+    /// question about the image that could not be asked.
+    Wall(String),
+    /// Only the image is not built.
+    Image(String),
+}
+
+impl std::fmt::Display for Unready {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unready::Wall(why) | Unready::Image(why) => f.write_str(why),
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub use mac::*;
 
@@ -518,8 +540,13 @@ mod mac {
         /// browser's image, or the reason a browser cannot start here.
         /// Asked once per process (§12.3); the answer is kept.
         pub fn find() -> std::result::Result<Vm, String> {
-            static FOUND: OnceLock<std::result::Result<Vm, String>> = OnceLock::new();
-            FOUND.get_or_init(Self::find_now).clone()
+            Self::find_why().map_err(|why| why.to_string())
+        }
+
+        /// [`Vm::find`], saying whether the image is all that is missing.
+        pub fn find_why() -> std::result::Result<Vm, Unready> {
+            static FOUND: OnceLock<std::result::Result<Vm, Unready>> = OnceLock::new();
+            FOUND.get_or_init(Self::find_why_now).clone()
         }
 
         /// Every start condition the Mac answers but the image: Apple
@@ -538,12 +565,18 @@ mod mac {
         /// command that has just built the image, where an answer kept from
         /// before the build would be stale.
         pub fn find_now() -> std::result::Result<Vm, String> {
-            let (container, kernel) = Self::all_but_the_image()?;
-            let image = BuildContext::new().map_err(|e| format!("{e:#}"))?.tag();
-            if !image_present(&container, &image)? {
-                return Err(format!(
+            Self::find_why_now().map_err(|why| why.to_string())
+        }
+
+        fn find_why_now() -> std::result::Result<Vm, Unready> {
+            let (container, kernel) = Self::all_but_the_image().map_err(Unready::Wall)?;
+            let image = BuildContext::new()
+                .map_err(|e| Unready::Wall(format!("{e:#}")))?
+                .tag();
+            if !image_present(&container, &image).map_err(Unready::Wall)? {
+                return Err(Unready::Image(format!(
                     "the browser's image {image} is not built (`mecha features enable browser` builds it)"
-                ));
+                )));
             }
             Ok(Vm {
                 container,

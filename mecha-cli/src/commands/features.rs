@@ -675,10 +675,11 @@ pub(super) async fn enable_unwired(
     }
     // The browser's image on a Mac (`BROWSER-DESIGN.md` §12.3), the only
     // step of the browser with a network, built before the switch is
-    // written: with the switch on and no image, every start refuses, since
-    // a browser that cannot start its wall refuses the start (review of
-    // #1123). So a build that fails switches nothing on, and `--no-install`
-    // switches it on only where the browser can already start.
+    // written: with the switch on and no image, every start goes on without
+    // `browse` and warns (the owner's ruling, 2026-12-16), and with the rest
+    // of the wall missing every start refuses (review of #1123). So a build
+    // that fails switches nothing on, and `--no-install` switches it on only
+    // where the browser can already start.
     #[cfg(target_os = "macos")]
     if features.contains(&Feature::Browser) {
         if no_install {

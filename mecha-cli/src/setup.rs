@@ -2845,6 +2845,16 @@ fn browse_launcher(
     if opts.no_browse || !(opts.tools.is_empty() || named) || !cfg.tools.registers(BROWSE) {
         return Ok(None);
     }
+    // An image not built yet (an upgrade changed it) is the one reason the
+    // start goes on, without `browse`, and says so; the owner ruled it on
+    // 2026-12-16. A wall that cannot be built still refuses the start.
+    #[cfg(target_os = "macos")]
+    if let Err(mecha_core::browser::vm::Unready::Image(why)) =
+        mecha_core::browser::vm::Vm::find_why()
+    {
+        eprintln!("mecha: warning: {BROWSE} is off for this start: {why}");
+        return Ok(None);
+    }
     Launcher::find()
         .and_then(|launcher| {
             launcher.preflight()?;

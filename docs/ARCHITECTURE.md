@@ -5445,7 +5445,12 @@ The open browser, signed in nowhere, on Linux and on a Mac (step 7).
   holds them equal). The image's tag is a hash of its whole build context,
   so a change to the inside program is a new image, never a stale one.
   `mecha features enable browser` builds it; that is the only step with a
-  network.
+  network. **An image not built yet is the one thing that does not refuse
+  the start**: an upgrade that changed it is the usual cause, so the start
+  goes on without `browse` and warns (`vm::Unready::Image`, the owner's
+  ruling of 2026-12-16). Anything else missing from the wall (Apple
+  silicon, the pinned CLI, its service, the pinned kernel, the reaper's
+  query) refuses the start, as on Linux.
 - **A VM is deleted only when its owner is provably gone.** Each carries
   its owner's pid and kernel start time as labels; the sweep (at start and
   before each browse) deletes one whose pid is dead or reused, leaves and
