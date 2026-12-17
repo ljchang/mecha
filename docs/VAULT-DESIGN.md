@@ -319,7 +319,8 @@ the key to the chip, and nothing else changes.
   none of it either, so the service's status needs a probe there.
 - **More to break**: a system unit, a socket and its permissions, and Chrome
   running under a user with a home of its own.
-- **A second layout to design for macOS**, where none of this exists.
+- **A second layout to design for macOS**, where none of this exists;
+  §12 is that layout.
 
 **Secrets enter from an owner surface, never through a conversation.** A
 chat turn is written to the transcript, read by a model and indexed for
@@ -1126,7 +1127,10 @@ Stated so nobody mistakes it for closed.
      served by handing the value to a child process, which is the verb §3
      says does not exist. Each needs a design of its own, and the second
      may stay outside the vault.
-- **macOS** is §12, measured and ruled (V21) on 2026-12-16.
+- **The browser route (step 2) on a Mac.** Step 1 on macOS is §12,
+  measured and ruled (V21) on 2026-12-16; the signed-in browser there
+  would run in the open browser's VM (`BROWSER-DESIGN.md` §12) and is
+  its own design.
 
 ## 11. Open
 
@@ -1215,7 +1219,9 @@ LaunchDaemon and a socket, measured them, and removed all of it.
 6. **Time Machine backs up `/var/db`** (`tmutil isexcluded` says
    `[Included]`), so a plain key file there would be in every backup, unless
    it is excluded: `tmutil addexclusion` on a file marks it with an
-   attribute it carries (`com_apple_backup_excludeItem`), and
+   attribute it carries (`com.apple.metadata:com_apple_backup_excludeItem`,
+   whose key is `com_apple_backup_excludeItem`; the start reads the
+   attribute by its full name), and
    `tmutil isexcluded` then says `[Excluded]`.
 7. **`sudo` on a Mac reads `/private/etc/sudoers.d`** (the `includedir`
    line is there) and remembers a password for 5 minutes by default, so
@@ -1244,10 +1250,10 @@ The same parts as §3's first row, each in its Mac form:
 
 | | Linux | Mac |
 |---|---|---|
-| the vault's user | `useradd --system`, which picks a free uid | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*`. `dscl` picks no id, so the installer does: the first id from 400 to 499 that is neither a user's nor a group's, and none free is a refusal; a `_mechavault` already there is kept only if its id is below 500 |
+| the vault's user | `useradd --system`, which picks a free uid | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*`. `dscl` picks no id, so the installer does: the first id from 499 down to 400 that is neither a user's nor a group's, and none free is a refusal; a `_mechavault` already there is kept only if its id is below 500. Apple ships system accounts in that range too (`_oahd` is 441), and an update could land one on the vault's uid, the same principal to the kernel; **the service refuses at every start a uid any other account shares**, by name |
 | its state | `StateDirectory=` `0700` | `/var/db/mecha-vault`, `0700`, the vault's |
 | the service | a system unit | a LaunchDaemon in `/Library/LaunchDaemons`, root's, `0644`, `UserName` the vault's user |
-| the socket | `mecha-vault.socket`, `/run/mecha-vault/vault.sock` | the daemon's `Sockets` entry, `/var/run/mecha-vault.sock`, where the probe measured it; the service takes it from `launch_activate_socket` where Linux takes `LISTEN_FDS`. A Mac has no `/run`, so `relay::SOCKET`, documented today as the path "on every machine", becomes one value per system. On both systems the socket's own owner, group and mode are its gate (Linux's directory is `0755`); a Mac's is flat in `/var/run`, which macOS empties at boot, and launchd makes it again at each. **The owner's group is not the Linux one's**: there `useradd` gives each user a private group, and on a Mac every standard account's is `staff`, so `0660` to the owner's group would let any local account connect. A Mac's socket is the owner's, the vault's group, `0600` (`SockPathMode` 384): only the owner can connect, and root, which approves. The service's uid check (§12.1 item 3) is unchanged; this is the layer before it |
+| the socket | `mecha-vault.socket`, `/run/mecha-vault/vault.sock` | the daemon's `Sockets` entry, `/var/run/mecha-vault.sock`, where the probe measured it; the service takes it from `launch_activate_socket` where Linux takes `LISTEN_FDS`. A Mac has no `/run`, so `relay::SOCKET`, documented today as the path "on every machine", becomes one value per system. On both systems the socket's own owner, group and mode are its gate (Linux's directory is `0755`); a Mac's is flat in `/var/run`, which macOS empties at boot, and launchd makes it again at each. **The owner's group is not the Linux one's**: there `useradd` gives each user a private group, and on a Mac every standard account's is `staff`, so `0660` to the owner's group would let any local account connect. A Mac's socket is the owner's, the vault's group, `0600` (`SockPathMode` 384): only the owner can connect, and root, which approves. The service's uid check (§12.1 item 3) is unchanged; this is the layer before it. **It is not Linux's gate**: the owner's own processes can `chmod` a socket the owner owns, where on Linux it is the vault user's. What that buys them is other accounts reaching the parser, which the uid check then refuses; the owner's processes are already the ones it answers. A group of the vault's own with the owner its only member would keep Linux's shape, and is not taken: the kernel learns that membership from the directory service at each connect, one more part on the path every fetch uses, against a widening only the owner's processes could make |
 | the binaries | `/usr/local/bin`, root's | the same, root's (`/usr/local/bin` is `root:wheel` `0755` on a Mac); `install.sh`'s check that only root can write the directory reads a Mac's access lists with `ls -le`, as Linux's reads `getfacl` |
 | the key | `LoadCredentialEncrypted=` | a file only the vault's user reads, kept out of Time Machine (V21, §12.3) |
 | the definitions | `/etc/mecha-vault-vendors`, root's | the same path, which is `/private/etc` |
