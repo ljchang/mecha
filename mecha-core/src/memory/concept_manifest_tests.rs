@@ -51,6 +51,7 @@ fn first_cut_floors_the_two_boundaries() -> Result<()> {
     let snapshot = Snapshot {
         instance: "fixture",
         index: Index::new(),
+        forgotten: BTreeSet::new(),
     };
     for (n, expected) in [
         (0, [0, 0, 0]),
@@ -103,15 +104,16 @@ fn latest_session_places_the_whole_group_and_forget_never_recuts() -> Result<()>
     assert!(db.manifest_row(1, "vanishing-quartz")?.is_none());
     assert_eq!(row(&db, 1, "surviving-quartz"), test);
     assert_eq!(row(&db, 1, "tile-3").assignment, Validation);
-    assert!(db
-        .write_manifest(
-            1,
-            Change::Deal {
-                group: &groups[0],
-                first_seen: "vanishing-quartz"
-            }
-        )
-        .is_err());
+    // Dealing the group again writes nothing back for the forgotten member.
+    db.write_manifest(
+        1,
+        Change::Deal {
+            group: &groups[0],
+            first_seen: "vanishing-quartz",
+        },
+    )?;
+    assert!(db.manifest_row(1, "vanishing-quartz")?.is_none());
+    assert!(!has(&db, gone));
     assert!(db.write_manifest(1, Change::First(&sample(2))).is_err());
     Ok(())
 }
@@ -320,27 +322,28 @@ fn unknown_and_suppressed_are_never_a_side_or_a_fresh_deal() -> Result<()> {
 }
 
 #[test]
-fn suppression_rolls_back_the_entire_cut_and_join() -> Result<()> {
+fn a_join_is_written_whole_or_not_at_all() -> Result<()> {
     let dir = TestDir::new("manifest-atomic");
     let mut db = fixture(&dir)?;
     let groups = sample(5);
     db.forget_session("tile-5")?;
-    assert!(db.write_manifest(1, Change::First(&sample(6))).is_err());
-    assert!(load(&db.conn, 1, None)?.is_empty());
     db.write_manifest(1, Change::First(&groups))?;
     let old = row(&db, 1, "tile-4");
-    assert!(db
-        .write_manifest(
-            1,
-            Change::Join {
-                left: &groups[0],
-                right: &groups[4],
-                bridge: Some("tile-5"),
-                scored: false,
-            }
-        )
-        .is_err());
+    // The bridge is written last and this one cannot be a source: the
+    // rows rewritten before it must not survive the refusal.
+    let join = |bridge| Change::Join {
+        left: &groups[0],
+        right: &groups[4],
+        bridge: Some(bridge),
+        scored: false,
+    };
+    assert!(db.write_manifest(1, join("not a session id")).is_err());
     assert_eq!(row(&db, 1, "tile-4"), old);
+    // A forgotten bridge is left out like any forgotten member, and the
+    // two groups it tied are still one.
+    db.write_manifest(1, join("tile-5"))?;
+    assert_eq!(row(&db, 1, "tile-4"), row(&db, 1, "tile-0"));
+    assert!(db.manifest_row(1, "tile-5")?.is_none());
     Ok(())
 }
 
@@ -489,6 +492,7 @@ fn tie_order_uses_the_salted_source_of_the_earliest_session() -> Result<()> {
     let snapshot = Snapshot {
         instance: &db.instance,
         index: Index::new(),
+        forgotten: BTreeSet::new(),
     };
     for _ in 0..2 {
         let rows = snapshot.plan_cut(1, &groups)?;
@@ -537,10 +541,121 @@ fn rewrite_erases_dependent_revisions_and_preserves_unrelated_ones() -> Result<(
         },
     )?;
     sql::check_identity(&db.conn)?;
+    // The counter each record keeps of its inputs must still agree with
+    // the links: a closure delete that left a survivor citing an erased
+    // record would fail here.
+    crate::memory::concept_graph::validate_schema(&db.conn)?;
     let total: i64 = db
         .conn
         .query_row("SELECT count(*) FROM graph_record", [], |r| r.get(0))?;
     assert_eq!(total, 5);
     assert_eq!(row(&db, 1, "tile-4"), row(&db, 1, "tile-0"));
+    Ok(())
+}
+
+// The census keeps listing a forgotten session, since its transcript is the
+// session store's to remove. Every plan that demanded a row for each listed
+// member refused from then on: one forget ended every later cut and join
+// of that group.
+#[test]
+fn a_forgotten_member_is_left_out_and_blocks_nothing() -> Result<()> {
+    let dir = TestDir::new("manifest-forgotten-member");
+    let mut db = fixture(&dir)?;
+    db.forget_session("gone-before")?;
+    let mut groups = sample(4);
+    groups.push(group(&["pair-gone", "pair-kept"], 9));
+    groups.push(group(&["gone-before"], 10));
+    db.write_manifest(1, Change::First(&groups))?;
+    // A group with nothing left takes no ordinal: five groups were cut.
+    assert!(db.manifest_row(1, "gone-before")?.is_none());
+    assert_eq!(load(&db.conn, 1, None)?.len(), 6);
+    let side = row(&db, 1, "pair-kept");
+    assert_eq!(side.assignment, Test);
+
+    db.forget_session("pair-gone")?;
+    assert_eq!(row(&db, 1, "pair-kept"), side);
+    // A later sibling still copies the survivor's side.
+    let mut grown = group(&["pair-gone", "pair-kept", "pair-late"], 9);
+    observe(&mut db, &grown, "pair-late")?;
+    assert_eq!(row(&db, 1, "pair-late"), side);
+    grown.point = Some(0);
+    // A join over the group works, writes nothing back for the forgotten
+    // member, and does not report a forgotten session as a dropped point.
+    let impact = db.write_manifest(
+        1,
+        Change::Join {
+            left: &grown,
+            right: &groups[0],
+            bridge: None,
+            scored: false,
+        },
+    )?;
+    assert!(matches!(impact, Impact::Dropped(points) if points.is_empty()));
+    assert_eq!(row(&db, 1, "pair-kept"), row(&db, 1, "tile-0"));
+    assert!(db.manifest_row(1, "pair-gone")?.is_none());
+    // The next cut runs with the forgotten members still listed.
+    let mut next = sample(4);
+    next[0] = group(&["tile-0", "pair-gone", "pair-kept", "pair-late"], 0);
+    next.push(group(&["gone-before"], 10));
+    db.write_manifest(
+        2,
+        Change::Next {
+            groups: &next,
+            scored: true,
+        },
+    )?;
+    assert_eq!(row(&db, 2, "pair-kept").assignment, Train);
+    assert!(db.manifest_row(2, "pair-gone")?.is_none());
+    assert!(db.manifest_row(2, "gone-before")?.is_none());
+    Ok(())
+}
+
+// Two test groups of a scored generation that turn out to be one origin
+// were counted as two points. The join used to return no impact at all.
+#[test]
+fn a_scored_join_of_two_test_groups_is_reported() -> Result<()> {
+    let mut a = group(&["north"], 0);
+    let mut b = group(&["south"], 1);
+    a.point = Some(0);
+    b.point = Some(0);
+    let test = |ordinal| Row {
+        assignment: Test,
+        generation: 1,
+        ordinal,
+    };
+    let (rows, impact) = join((&a, test(3)), (&b, test(7)), Some("span"), true)?;
+    // Scored test rows stay as they were; the bridge takes the winner.
+    assert_eq!(rows, [("span", test(3))]);
+    assert!(matches!(
+        impact,
+        Impact::JoinedAfterScoring { count: 1, points } if points == ["south"]
+    ));
+    // Before scoring the two merge, and nothing was counted yet.
+    let (rows, impact) = join((&a, test(3)), (&b, test(7)), None, false)?;
+    assert_eq!(rows, [("south", test(3))]);
+    assert!(matches!(impact, Impact::None));
+    Ok(())
+}
+
+// `Artifact::Manifest` is a shared kind. A record of it from another
+// producer is not a row, and must not stop a cut with "invalid data".
+#[test]
+fn another_producers_manifest_record_is_not_a_row() -> Result<()> {
+    let dir = TestDir::new("manifest-owner");
+    let mut db = fixture(&dir)?;
+    let groups = sample(5);
+    db.write_manifest(1, Change::First(&groups))?;
+    let body = serde_json::to_string(&Body::Artifact {
+        kind: Artifact::Manifest,
+        data: "not a row".into(),
+    })?;
+    db.conn.execute(
+        "INSERT INTO graph_record
+         SELECT 'foreign',source,NULL,json_set(evidence,'$.locator','elsewhere'),?1,0
+         FROM graph_record LIMIT 1",
+        [&body],
+    )?;
+    assert_eq!(load(&db.conn, 1, None)?.len(), 5);
+    observe(&mut db, &group(&["tile-9"], 20), "tile-9")?;
     Ok(())
 }

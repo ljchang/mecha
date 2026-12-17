@@ -66,8 +66,12 @@ fn members(group: &OriginGroup) -> impl Iterator<Item = &str> {
     group.sessions.iter().map(|s| s.id.as_str())
 }
 
+// A group as the cut sees it: its members that still have a source. A
+// forgotten session stays in the census's listing (its transcript is the
+// session store's to remove), but it is on no side and takes no row.
 struct Ranked<'a> {
-    group: &'a OriginGroup,
+    members: Vec<&'a str>,
+    latest: Option<chrono::DateTime<chrono::Utc>>,
     digest: String,
     used: bool,
 }
@@ -76,7 +80,7 @@ struct Ranked<'a> {
 // later cuts so only the held suffix participates in the split.
 fn cut(generation: u64, mut groups: Vec<Ranked<'_>>) -> Rows<'_> {
     groups.sort_by(|a, b| {
-        let key = |g: &Ranked<'_>| (!g.used, g.group.sessions.last().map(|s| s.created));
+        let key = |g: &Ranked<'_>| (!g.used, g.latest);
         key(a).cmp(&key(b)).then_with(|| a.digest.cmp(&b.digest))
     });
     let n = groups.len();
@@ -101,7 +105,7 @@ fn cut(generation: u64, mut groups: Vec<Ranked<'_>>) -> Rows<'_> {
             generation,
             ordinal,
         };
-        rows.extend(members(g.group).map(|id| (id, row)));
+        rows.extend(g.members.into_iter().map(|id| (id, row)));
     }
     rows
 }
@@ -141,7 +145,12 @@ fn join<'a>(
             old.assignment != Unknown && old.generation == winner.generation,
             "incompatible manifest groups"
         );
-        if old.assignment == Test && winner.assignment != Test {
+        // A test group stops being a held-out point of its own when it
+        // leaves the test side, and also when a scored generation counted
+        // it beside the test group it now turns out to belong to: the score
+        // holds two points for one origin, and the caller must be told.
+        let merged = scored && old.assignment == Test && old != winner;
+        if old.assignment == Test && (winner.assignment != Test || merged) {
             lost_test = true;
             if let Some(i) = group.point {
                 points.push(group.sessions.get(i).context("invalid point")?.id.as_str());
@@ -180,14 +189,19 @@ fn digest(instance: &str, session: &str) -> Result<String> {
 
 type Index = BTreeMap<String, Record>;
 
+// The rows this module owns. `Artifact::Manifest` is a shared kind, and
+// another producer's record of it must not be read as a row or wedge a cut.
+const LOCATOR: &str = "concept-manifest-v1";
+
 fn load(conn: &Connection, generation: u64, only: Option<&str>) -> Result<Index> {
     let mut query = conn.prepare(
         "SELECT id,source,json_extract(body,'$.artifact.data'),inputs,
                 EXISTS(SELECT 1 FROM suppression WHERE digest=source)
          FROM graph_record WHERE (?1 IS NULL OR source=?1)
-         AND json_extract(body,'$.artifact.kind')='manifest'",
+         AND json_extract(body,'$.artifact.kind')='manifest'
+         AND json_extract(evidence,'$.locator')=?2",
     )?;
-    let mut records = query.query([only])?;
+    let mut records = query.query(rusqlite::params![only, LOCATOR])?;
     let mut index = Index::new();
     while let Some(record) = records.next()? {
         let suppressed: bool = record.get(4)?;
@@ -246,7 +260,7 @@ fn insert(tx: &Transaction<'_>, instance: &str, session: &str, row: Row) -> Resu
     let projection = Projection {
         session,
         evidence: Evidence {
-            locator: "concept-manifest-v1".into(),
+            locator: LOCATOR.into(),
             digest: Sha256::digest(data.as_bytes()).into(),
             channel: Channel::Derived,
             corroboration: Corroboration::Unverified,
@@ -263,6 +277,14 @@ fn insert(tx: &Transaction<'_>, instance: &str, session: &str, row: Row) -> Resu
 struct Snapshot<'a> {
     instance: &'a str,
     index: Index,
+    /// Source digests of forgotten sessions.
+    forgotten: BTreeSet<String>,
+}
+
+fn forgotten(conn: &Connection) -> Result<BTreeSet<String>> {
+    let mut query = conn.prepare("SELECT digest FROM suppression")?;
+    let digests = query.query_map([], |r| r.get(0))?;
+    Ok(digests.collect::<rusqlite::Result<_>>()?)
 }
 
 impl Snapshot<'_> {
@@ -276,11 +298,25 @@ impl Snapshot<'_> {
         Ok(row)
     }
 
+    // The census keeps listing a forgotten session. It is on no side
+    // (§2: its group stays where it was with what is left), so every plan
+    // leaves it out, and none may write a row back for it.
+    fn live<'a>(&self, group: &'a OriginGroup) -> Result<Vec<&'a str>> {
+        let mut live = Vec::new();
+        for id in members(group) {
+            if !self.forgotten.contains(&digest(self.instance, id)?) {
+                live.push(id);
+            }
+        }
+        Ok(live)
+    }
+
     fn complete(&self, group: &OriginGroup) -> Result<Row> {
-        let id = members(group).next().context("empty origin")?;
+        let live = self.live(group)?;
+        let id = live.first().context("missing manifest row")?;
         let row = self.lookup(id)?.context("missing manifest row")?;
         let mut seen = BTreeSet::new();
-        for id in members(group) {
+        for id in live {
             ensure!(
                 seen.insert(id) && self.lookup(id)? == Some(row),
                 "inconsistent origin"
@@ -300,9 +336,14 @@ impl Snapshot<'_> {
         let mut seen = BTreeSet::new();
         let mut ordinals = BTreeMap::new();
         for (i, group) in groups.iter().enumerate() {
-            let first = members(group).next().context("empty origin")?;
+            ensure!(!group.sessions.is_empty(), "empty origin");
+            let live = self.live(group)?;
+            // A group with nothing left is gone, and takes no ordinal.
+            let Some(&first) = live.first() else {
+                continue;
+            };
             let mut used = false;
-            for id in members(group) {
+            for &id in &live {
                 ensure!(seen.insert(id), "duplicate session in cut");
                 if generation > 1 {
                     let row = self.lookup(id)?.context("undealt origin")?;
@@ -315,8 +356,15 @@ impl Snapshot<'_> {
                     used |= row.assignment != Held;
                 }
             }
+            let latest = group
+                .sessions
+                .iter()
+                .filter(|s| live.contains(&s.id.as_str()))
+                .map(|s| s.created)
+                .max();
             ranked.push(Ranked {
-                group,
+                members: live,
+                latest,
                 digest: digest(self.instance, first)?,
                 used,
             });
@@ -335,7 +383,7 @@ impl Snapshot<'_> {
     ) -> Result<Rows<'a>> {
         let mut existing = None;
         let mut new = Vec::new();
-        for id in members(group) {
+        for id in self.live(group)? {
             if let Some(row) = self.lookup(id)? {
                 ensure!(
                     existing.replace(row).is_none_or(|old| old == row),
@@ -348,6 +396,11 @@ impl Snapshot<'_> {
         let row = match existing {
             Some(row) => row,
             None => {
+                // Every member forgotten: nothing to deal, and nothing to
+                // write back.
+                if new.is_empty() {
+                    return Ok(Vec::new());
+                }
                 ensure!(new.contains(&first_seen), "first sighting missing");
                 let ordinal = match self.index.values().map(|r| r.row.ordinal).max() {
                     None => 0,
@@ -398,6 +451,7 @@ impl Memory {
         let snapshot = Snapshot {
             instance: &self.instance,
             index: load(&tx, previous, None)?,
+            forgotten: forgotten(&tx)?,
         };
         let (rows, impact) = match change {
             Change::First(groups) => {
@@ -427,7 +481,39 @@ impl Memory {
                 if let Some(id) = bridge {
                     ensure!(snapshot.lookup(id)?.is_none(), "bridge already assigned");
                 }
-                join((left, a), (right, b), bridge, scored)?
+                let (rows, impact) = join((left, a), (right, b), bridge, scored)?;
+                // The plan is over the groups as the census lists them.
+                // Drop what was forgotten before anything is written.
+                let gone = |id: &str| -> Result<bool> {
+                    Ok(snapshot.forgotten.contains(&digest(snapshot.instance, id)?))
+                };
+                let mut kept = Vec::new();
+                for (id, row) in rows {
+                    if !gone(id)? {
+                        kept.push((id, row));
+                    }
+                }
+                let live = |points: Vec<&'a str>| -> Result<Vec<&'a str>> {
+                    let mut out = Vec::new();
+                    for id in points {
+                        if !gone(id)? {
+                            out.push(id);
+                        }
+                    }
+                    Ok(out)
+                };
+                let impact = match impact {
+                    Impact::None => Impact::None,
+                    Impact::Dropped(points) => Impact::Dropped(live(points)?),
+                    Impact::JoinedAfterScoring { points, .. } => {
+                        let points = live(points)?;
+                        Impact::JoinedAfterScoring {
+                            count: points.len(),
+                            points,
+                        }
+                    }
+                };
+                (kept, impact)
             }
         };
         let mut written = BTreeSet::new();
