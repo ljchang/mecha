@@ -158,11 +158,19 @@ pub(super) fn restore_trust(conn: &Connection, current: &Connection) -> Result<(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (id, old) in rows {
-        let now = current.query_row(
-            "SELECT least_trusted FROM graph_node WHERE id=?1",
-            [&id],
-            |r| Ok(Trust::read(r.get_ref(0)?)),
-        )?;
+        // A value the live store no longer holds was forgotten there, and
+        // the staged copy's own purge should have taken it first. Refuse by
+        // name if it did not.
+        let now = current
+            .query_row(
+                "SELECT least_trusted FROM graph_node WHERE id=?1",
+                [&id],
+                |r| Ok(Trust::read(r.get_ref(0)?)),
+            )
+            .optional()?
+            .ok_or_else(|| {
+                anyhow::anyhow!("restore holds a graph value the live store has forgotten")
+            })?;
         conn.execute(
             "UPDATE graph_node SET least_trusted=?1 WHERE id=?2",
             [old.max(now).word(), &id],
@@ -402,6 +410,15 @@ pub(crate) mod write {
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')),
                 "invalid graph session"
+            );
+            // The unknown words exist for the load path. A producer that
+            // writes one has lost what it knew, and for corroboration that
+            // is not the cautious end of the scale.
+            ensure!(
+                !matches!(p.evidence.channel, Channel::Unknown)
+                    && !matches!(p.evidence.corroboration, Corroboration::Unknown)
+                    && !matches!(p.evidence.completeness, Completeness::Unknown),
+                "unknown graph evidence"
             );
             sql::validate_text(&p.evidence.locator)?;
             sql::validate_scopes(&p.evidence.scopes)?;

@@ -72,7 +72,7 @@ pub(super) fn check_identity(conn: &Connection) -> Result<()> {
     if matches!(version, 9..=11) {
         task::validate_schema(conn)?;
     }
-    if version >= 10 {
+    if matches!(version, 10 | 11) {
         plan::validate_schema(conn)?;
     }
     if version == 11 {

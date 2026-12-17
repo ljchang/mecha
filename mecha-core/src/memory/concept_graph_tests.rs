@@ -370,10 +370,21 @@ fn migration_is_explicit_and_damage_refuses_open() -> Result<()> {
     assert!(db.enable_concept_graph().is_err());
     let key = db.storage_access();
     Memory::open_read_only_with_storage(&req.db, key.clone())?;
+    // The last two leave the definitions alone and damage the rows: a node
+    // with no record left, and a record whose input count is not its links.
+    db.support_node(projection("kept", &[]), node(NodeKind::Concept, "amber"))?;
+    sql::check_identity(&db.conn)?;
+    let mut vague = projection("kept", &[]);
+    vague.evidence.corroboration = Corroboration::Unknown;
+    assert!(db
+        .support_node(vague, node(NodeKind::Concept, "amber"))
+        .is_err());
     for statement in [
         "DROP TABLE graph_input",
         "DROP INDEX graph_dependents",
         "ALTER TABLE graph_node RENAME COLUMN least_trusted TO trust",
+        "DELETE FROM graph_record",
+        "UPDATE graph_record SET inputs=inputs+1",
     ] {
         db.conn.execute_batch("SAVEPOINT damage")?;
         db.conn.execute_batch(statement)?;
