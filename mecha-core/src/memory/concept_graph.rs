@@ -57,7 +57,9 @@ pub(super) fn validate_schema(conn: &Connection) -> Result<()> {
                      + (SELECT count(*) FROM graph_native WHERE output=r.id))
          OR EXISTS(SELECT 1 FROM graph_node n WHERE NOT EXISTS
            (SELECT 1 FROM graph_record WHERE node=n.id))
-         OR EXISTS(SELECT 1 FROM pragma_foreign_key_check WHERE \"table\" GLOB 'graph_*')",
+         OR EXISTS(SELECT 1 FROM pragma_foreign_key_check('graph_record'))
+         OR EXISTS(SELECT 1 FROM pragma_foreign_key_check('graph_input'))
+         OR EXISTS(SELECT 1 FROM pragma_foreign_key_check('graph_native'))",
         [],
         |r| r.get(0),
     )?;
@@ -102,6 +104,9 @@ pub(super) fn invalidate_forgotten(conn: &Connection) -> Result<usize> {
            SELECT id FROM graph_record WHERE source IN (SELECT digest FROM suppression)
            UNION SELECT output FROM graph_native WHERE input IN
              (SELECT id FROM revision WHERE object_id IN (SELECT id FROM doomed))
+           UNION SELECT output FROM graph_native WHERE input IN
+             (SELECT r.id FROM revision r JOIN source_item i ON i.object_id=r.object_id
+              JOIN suppression s ON s.digest=i.digest)
            UNION SELECT output FROM graph_input JOIN erased ON input=erased.id
          ) DELETE FROM graph_record WHERE id IN (SELECT id FROM erased)",
         [],
@@ -467,6 +472,10 @@ pub(crate) mod write {
             for reference in p.revisions {
                 sql::current(&tx, reference)?;
                 ensure!(sql::fresh(&tx, reference, i64::MAX)?, "stale graph source");
+                ensure!(
+                    !source_suppressed(&tx, &reference.object)?,
+                    "forgotten graph source"
+                );
                 native.insert(&reference.revision);
             }
             let node = node
@@ -499,11 +508,14 @@ pub(crate) mod write {
     }
 
     fn node_kind(conn: &Connection, reference: &GraphRef) -> Result<NodeKind> {
-        let key: String = conn.query_row(
-            "SELECT n.identity FROM graph_node n JOIN graph_record r ON n.id=r.node WHERE r.id=?1",
-            [&reference.0],
-            |r| r.get(0),
-        )?;
+        let key: String = conn
+            .query_row(
+                "SELECT n.identity FROM graph_node n JOIN graph_record r ON n.id=r.node WHERE r.id=?1",
+                [&reference.0],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| anyhow::anyhow!("graph endpoint is not a node"))?;
         let node: Node = serde_json::from_str(&key)?;
         ensure!(node.kind != NodeKind::Unknown, "unknown graph endpoint");
         Ok(node.kind)
@@ -530,9 +542,25 @@ pub(crate) mod write {
                     revision: row.get(3)?,
                 };
                 ensure!(sql::fresh(conn, &reference, i64::MAX)?, "stale graph input");
+                ensure!(
+                    !source_suppressed(conn, &reference.object)?,
+                    "forgotten graph input"
+                );
             }
         }
         Ok(())
+    }
+
+    /// A suppressed source may still be in the store: `Memory::suppress`
+    /// erases nothing. Both input paths read the one table, so an ordinary
+    /// revision is held to the bar a graph ancestor is.
+    fn source_suppressed(conn: &Connection, object: &str) -> Result<bool> {
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM source_item i JOIN suppression s ON s.digest=i.digest
+             WHERE i.object_id=?1)",
+            [object],
+            |r| r.get(0),
+        )?)
     }
 
     fn retain_node(
@@ -579,6 +607,9 @@ pub(crate) mod write {
         let id = Uuid::new_v4().to_string();
         conn.execute(
             "INSERT INTO graph_node VALUES(?1,?2,?3,?4,?5)",
+            // `none` is the design's word for a node that holds no value
+            // (§5.3). It is no `Trust` word on purpose: on an entity it
+            // reads as damage, the most restrictive.
             params![id, identity, kind, value, trust.map_or("none", Trust::word)],
         )?;
         Ok(id)

@@ -466,6 +466,49 @@ fn native_revision_changes_and_purges_reach_graph_descendants() -> Result<()> {
     for table in ["graph_node", "graph_record", "graph_input", "graph_native"] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
+
+    // A source suppressed and not purged is still in the store. Nothing may
+    // be projected over it, and the next purge takes what already was.
+    let held = SourceKey {
+        connector: "opal".into(),
+        account: "synthetic".into(),
+        id: "c:call".into(),
+    };
+    let reference = db.capture(Capture {
+        source: held.clone(),
+        text: "garnet".into(),
+        occurred_at: None,
+        scopes: Default::default(),
+        transcript: None,
+    })?;
+    let refs = [reference];
+    let over = || Projection {
+        revisions: &refs,
+        ..projection("d", &[])
+    };
+    let before = db.support_node(over(), node(NodeKind::Concept, "garnet"))?;
+    db.suppress(&[held])?;
+    assert!(db
+        .support_node(over(), node(NodeKind::Concept, "garnet"))
+        .is_err());
+    assert!(artifact(&mut db, "d", Artifact::Weight, &[before]).is_err());
+    assert_eq!(count(&db, "graph_record"), 1);
+    // A purge of something else: the suppressed source's own object is not
+    // among the doomed, and what was projected over it goes all the same.
+    db.capture(Capture {
+        source: SourceKey {
+            connector: "opal".into(),
+            account: "synthetic".into(),
+            id: "e:call".into(),
+        },
+        text: "jasper".into(),
+        occurred_at: None,
+        scopes: Default::default(),
+        transcript: None,
+    })?;
+    db.forget_session("e")?;
+    assert_eq!(count(&db, "graph_record"), 0);
+    assert_eq!(count(&db, "graph_node"), 0);
     Ok(())
 }
 
