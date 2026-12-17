@@ -459,8 +459,11 @@ pub(crate) mod origins {
         pub point: Option<usize>,
     }
 
-    /// Use the same admission and components as count. An unread carry could
-    /// put one origin on two sides, so a partial walk cannot make a cut.
+    /// Use the same admission and components as count. An unread carry, or
+    /// an admitted transcript that is torn or too large to read, could put
+    /// one origin on two sides, so a partial walk cannot make a cut. A
+    /// session the census excludes after reading it whole is a different
+    /// thing: it was read, and it is not in the population.
     pub(crate) fn origin_groups(paths: &Paths, now: DateTime<Utc>) -> Result<Vec<OriginGroup>> {
         let stores = read::Stores::for_groups(paths)?;
         let Some((listed, 0)) = read::listing(paths) else {

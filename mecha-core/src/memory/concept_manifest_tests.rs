@@ -479,6 +479,20 @@ fn unreadable_grouping_inputs_never_give_partial_origins() -> Result<()> {
     }
     fs::write(paths.sessions.join("bad.jsonl"), "broken")?;
     assert!(origin_groups(&paths, at(72)).is_err());
+    fs::remove_file(paths.sessions.join("bad.jsonl"))?;
+    assert_eq!(origin_groups(&paths, at(72))?.len(), 5);
+    // A header that parses over a body with one unreadable line: the keys
+    // that tie the session to others are in the body. The walk used to
+    // drop it and return the rest, with one origin split in two.
+    let any = fs::read_dir(&paths.sessions)?
+        .next()
+        .context("fixture session")??
+        .path();
+    let whole = fs::read_to_string(&any)?;
+    fs::write(&any, format!("{whole}not a record\n"))?;
+    assert!(origin_groups(&paths, at(72)).is_err());
+    // The census itself still counts it as an exclusion and reports.
+    assert!(census::count(&paths, at(72)).measures.is_some());
     Ok(())
 }
 

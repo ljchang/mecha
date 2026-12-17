@@ -51,7 +51,11 @@ any outcome.
   counts the census reports estimate the sides this manifest makes, and
   so a group with no failure in it, which can still support an
   arrangement, has a side. The cut counts groups and the floors of §4
-  count scoreable points, so one does not imply the other. A group is on one side whole. A
+  count scoreable points, so one does not imply the other. The cut
+  needs the whole population read: an admitted transcript that is torn
+  or too large to read stops it by name, because what ties that session
+  to others is in the part unread, and a cut around it could put one
+  origin on two sides. A group is on one side whole. A
   tie in the order is broken by the digest of the group's earliest
   session id, so two builds cut alike.
 - **What a row is.** One row per session: the side (or, between cuts,
@@ -75,7 +79,10 @@ any outcome.
   the deal is written down.** A group first seen since the last cut is
   **held** or **shadow**, by the low bit of the digest of the id of the
   session it was first seen in, so about half go to each and no later
-  reading can choose. The pool is recorded then, as a manifest row for
+  reading can choose. (Nobody chooses it; it is not a secret. The
+  digest is a hash of the store's instance id and the session, with no
+  key, so anyone holding both can work the pool out.) The pool is
+  recorded then, as a manifest row for
   that session with the pool where a side would be, and every later
   session of the group gets a row copying it. Nothing re-derives the
   bit: forgetting the session it came from leaves the group's other

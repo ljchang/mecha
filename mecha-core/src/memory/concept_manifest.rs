@@ -488,10 +488,9 @@ impl Memory {
                 first_seen,
                 scored,
             } => {
-                ensure!(
-                    generation == 1 || !snapshot.index.is_empty(),
-                    "missing generation"
-                );
+                // A deal comes after a cut. One written into an empty
+                // generation would make the first cut refuse for good.
+                ensure!(!snapshot.index.is_empty(), "missing generation");
                 (
                     snapshot.plan_deal(generation, group, first_seen, scored)?,
                     Impact::None,

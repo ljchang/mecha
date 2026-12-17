@@ -561,8 +561,11 @@ pub(super) fn session(
     let Ok(before) = path.symlink_metadata() else {
         return unreadable(&mut e.torn);
     };
+    // A transcript the walk cannot read whole is unknown, not ineligible:
+    // the keys that tie it to other sessions are in the part unread, so a
+    // strict walk that dropped it could hand back one origin as two.
     if before.len() > MAX {
-        return reject(&mut e.too_large);
+        return unreadable(&mut e.too_large);
     }
     let mut text = String::new();
     if !before.is_file()
@@ -573,10 +576,10 @@ pub(super) fn session(
         return unreadable(&mut e.torn);
     }
     if text.len() as u64 > MAX {
-        return reject(&mut e.too_large);
+        return unreadable(&mut e.too_large);
     }
     let Some(trace) = Trace::parse(&text, meta) else {
-        return reject(&mut e.torn);
+        return unreadable(&mut e.torn);
     };
     drop(text);
     if meta.kind.is_none() {
