@@ -58,6 +58,14 @@ class Table(unittest.TestCase):
 
 
 class Test(unittest.TestCase):
+    def test_large_binomial_masses_and_certain_outcomes(self):
+        # The central coefficient alone overflows a float well before 5,000.
+        self.assertAlmostEqual(sum(power.pmf(k, 5000, 0.5) for k in range(5001)), 1, places=10)
+        self.assertEqual(power.pmf(0, 5000, 0), 1)
+        self.assertEqual(power.pmf(5000, 5000, 1), 1)
+        self.assertEqual(power.pmf(1, 5000, 0), 0)
+        self.assertEqual(power.pmf(4999, 5000, 1), 0)
+
     def test_the_mean_difference_is_zero_exactly_at_the_midpoint(self):
         # The null the p-value is taken at is the one the contract names.
         for base, q in ((0.5, 0.9), (0.75, 0.35), (0.2, 0.5)):

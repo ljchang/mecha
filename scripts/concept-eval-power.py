@@ -33,7 +33,7 @@ is therefore a statement about one binomial rate, and the p-value is its
 exact tail at the midpoint.
 """
 import sys
-from math import comb
+from math import exp, lgamma, log, log1p
 
 MATCHES = 8
 GAIN = 0.04
@@ -74,7 +74,14 @@ def rows(base):
 
 
 def pmf(k, n, p):
-    return comb(n, k) * p**k * (1 - p) ** (n - k)
+    # Combine the factors in logs. The coefficient can overflow even when
+    # the mass is near the mode. Handle certain outcomes before log(0).
+    if k < 0 or k > n:
+        return 0.0
+    if p == 0 or p == 1:
+        return float(k == n * p)
+    coefficient = lgamma(n + 1) - lgamma(k + 1) - lgamma(n - k + 1)
+    return exp(coefficient + k * log(p) + (n - k) * log1p(-p))
 
 
 def p_value(k, m, base, q):
