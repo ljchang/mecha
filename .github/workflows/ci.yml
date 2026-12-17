@@ -527,6 +527,13 @@ jobs:
       - name: Build the browser's Mac VM tests (run on the owner's Mac only)
         timeout-minutes: 30
         run: cargo test -p mecha-core --locked --features macos-vm-tests --no-run --test browser_macos_vm
+      # The browser's platform-split unit tests: the Mac arms of
+      # `chrome::args_tests` (a VM's inside is told to probe) and
+      # `vm::mac_tests` (conditions 1, 2 and 7, and BRM4's split) run
+      # nowhere else; Linux's `sandbox backends` job runs the Linux arms.
+      # They stand in for `container` and never ask the real one.
+      - name: The browser's macOS unit tests
+        run: cargo test -p mecha-core --locked --lib -- browser::
 
       # Code mode's interpreter on a Mac: the pinned macOS worker under its
       # own Seatbelt profile, the same tests as `sandbox backends` runs under

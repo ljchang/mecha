@@ -461,6 +461,27 @@ mod mac {
         Ok(path)
     }
 
+    /// The VM once the wall is found, or why not. **Only an image that
+    /// `container` says it does not hold is `Image`**, the one case a start
+    /// goes on without `browse` (BRM4); a list that fails or cannot be read
+    /// is the wall's, and refuses the start.
+    pub(super) fn with_the_image(
+        container: PathBuf,
+        kernel: PathBuf,
+        image: String,
+    ) -> std::result::Result<Vm, Unready> {
+        if !image_present(&container, &image).map_err(Unready::Wall)? {
+            return Err(Unready::Image(format!(
+                "the browser's image {image} is not built (`mecha features enable browser` builds it)"
+            )));
+        }
+        Ok(Vm {
+            container,
+            kernel,
+            image,
+        })
+    }
+
     /// Whether the image is built.
     fn image_present(container: &Path, image: &str) -> std::result::Result<bool, String> {
         let out = command(container)
@@ -573,16 +594,7 @@ mod mac {
             let image = BuildContext::new()
                 .map_err(|e| Unready::Wall(format!("{e:#}")))?
                 .tag();
-            if !image_present(&container, &image).map_err(Unready::Wall)? {
-                return Err(Unready::Image(format!(
-                    "the browser's image {image} is not built (`mecha features enable browser` builds it)"
-                )));
-            }
-            Ok(Vm {
-                container,
-                kernel,
-                image,
-            })
+            with_the_image(container, kernel, image)
         }
 
         /// The labels every VM has, asked (start condition 3), and each
@@ -946,7 +958,8 @@ mod mac_tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
-    use super::mac::{kernel_is_pinned, pinned_container_among, service_running};
+    use super::mac::{kernel_is_pinned, pinned_container_among, service_running, with_the_image};
+    use super::Unready;
     use crate::testdir::TestDir;
 
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
@@ -954,6 +967,34 @@ mod mac_tests {
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
+    }
+
+    /// BRM4: an image `container` says it does not hold skips `browse` for
+    /// the start; anything else wrong with the list refuses the start.
+    #[test]
+    fn only_an_image_not_built_skips_browse_and_an_unreadable_list_refuses() {
+        let dir = TestDir::new("browser-vm");
+        let ask = |body: &str| {
+            with_the_image(
+                script(&dir, "container", body),
+                dir.join("kernel"),
+                "mecha-browser:abc".into(),
+            )
+        };
+        let held = r#"echo '[{"configuration":{"name":"docker.io/library/mecha-browser:abc"}}]'"#;
+        assert!(ask(held).is_ok());
+        let other = r#"echo '[{"configuration":{"name":"docker.io/library/mecha-browser:old"}}]'"#;
+        match ask(other) {
+            Err(Unready::Image(why)) => assert!(why.contains("features enable browser"), "{why}"),
+            got => panic!("an image not built is Image: {got:?}"),
+        }
+        assert!(matches!(ask("echo '[]'"), Err(Unready::Image(_))));
+        for broken in ["exit 1", "echo 'not json'"] {
+            match ask(broken) {
+                Err(Unready::Wall(_)) => {}
+                got => panic!("{broken}: a list that cannot be read refuses: {got:?}"),
+            }
+        }
     }
 
     #[test]
