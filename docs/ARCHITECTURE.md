@@ -4427,7 +4427,12 @@ the global config and refused when unreadable), or beside any Seatbelt
 profile mecha builds that allows the network
 (`mcp::vault_reach_refusal`): neither can keep a confined tool from the
 socket, and on a Mac only `(deny network*)` refuses a unix-socket
-connect. The profiles are read as built, not from a list.
+connect. The profiles are read as built, not from a list, and one that
+cannot be built refuses the start too. (`[sandbox] kind = "seatbelt"` is
+refused at load today; the check's arm for it is a tripwire for the day
+that is loosened, not a case a config reaches.) The vault's start also
+refuses an account read that errs or does not list `root` and `nobody`,
+since a uid check over part of the directory passes by reading nothing.
 
 **Everything stored has one spelling and refuses what it does not
 understand.** An origin is `https` to a host by name, never an address:

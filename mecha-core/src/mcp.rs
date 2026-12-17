@@ -1958,6 +1958,9 @@ pub fn vault_reach_refusal(
     if sandbox.backend() == Backend::Landlock {
         return refused("the sandbox is landlock, which has no mount namespace".into());
     }
+    // `[sandbox] kind = "seatbelt"` is refused at load today
+    // (`SEATBELT_IS_DOCUMENTS_ONLY`); this arm is the tripwire for the day
+    // that refusal is loosened, not a case a config can reach now.
     if sandbox.backend() == Backend::Seatbelt && sandbox.network_setting() {
         return refused("the configured Seatbelt sandbox allows the network".into());
     }
@@ -1971,6 +1974,16 @@ pub fn vault_reach_refusal(
     if !cfg!(target_os = "macos") {
         return None;
     }
+    // A profile that cannot be built is not one shown to deny: the start is
+    // refused, by that name.
+    let worker = match crate::sandbox::seatbelt::worker_profile(Path::new("/w")) {
+        Ok(profile) => profile,
+        Err(e) => {
+            return refused(format!(
+                "code mode's Seatbelt profile could not be built to be read ({e:#})"
+            ))
+        }
+    };
     let surfaces = [
         (
             "document rendering",
@@ -1984,9 +1997,7 @@ pub fn vault_reach_refusal(
         ),
         (
             "code mode's worker",
-            seatbelt_profile_allows_network(
-                &crate::sandbox::seatbelt::worker_profile(Path::new("/w")).unwrap_or_default(),
-            ),
+            seatbelt_profile_allows_network(&worker),
         ),
     ];
     surfaces
