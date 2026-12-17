@@ -13318,8 +13318,11 @@ list a later change starts from. None of it is a decision to keep.
   voice, the web chat and a persona chat first call
   `Conversation::roll_back_failed_turn`, and the record that follows
   drops the turn. The error is then shown on the surface and written
-  nowhere a reader of sessions finds it. The test for a host not named
-  here is which of the two it calls first; grep for both names.
+  nowhere a reader of sessions finds it. `mecha chat` is on both sides:
+  in a `memory-prototype` build with a closed profile its error arm
+  records the turn and ends the chat without rolling back. The test for
+  a host not named here is which of the two its error path reaches
+  first; grep for both names.
 - **The error is recorded outside the session for unattended work
   only.** A scheduled run writes a `RunRecord` with `RunStatus::Error`
   and, unless it was started by hand, a notification
