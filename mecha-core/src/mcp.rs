@@ -1973,13 +1973,15 @@ pub fn vault_reach_refusal(sandbox: &Sandbox) -> Option<String> {
 }
 
 /// Whether a Seatbelt profile's text allows any network operation: a rule
-/// `(allow network…` in any spelling. Unreadable is allowed: a profile this
-/// cannot read is not one shown to deny.
+/// `(allow network…`, or `(allow default`, which allows it with the rest.
+/// Unreadable is allowed: a profile this cannot read is not one shown to
+/// deny.
 fn seatbelt_profile_allows_network(profile: &str) -> bool {
     profile.is_empty()
-        || profile
-            .split('(')
-            .any(|rule| rule.trim_start().starts_with("allow network"))
+        || profile.split('(').any(|rule| {
+            let rule = rule.trim_start();
+            rule.starts_with("allow network") || rule.starts_with("allow default")
+        })
 }
 
 /// The `_meta` key a server sets when it refused a call before any request.
@@ -2055,6 +2057,9 @@ mod vault_reach_tests {
         assert!(seatbelt_profile_allows_network(""));
         assert!(seatbelt_profile_allows_network(
             "( allow network-outbound (remote unix))"
+        ));
+        assert!(seatbelt_profile_allows_network(
+            "(version 1)\n(allow default)\n"
         ));
     }
 

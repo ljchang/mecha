@@ -188,12 +188,19 @@ fn a_service_that_cannot_keep_its_promises_does_not_start() {
     assert!(said(&out).contains("user 0"), "{}", said(&out));
 
     // A key of the wrong length, named by its file and not its bytes.
-    let short = tmp.path().join("short.key");
+    // Held as a good key is (on a Mac, V21), so it is the length that is
+    // refused and not the mode or the backup.
+    let short_dir = tmp.path().join("short");
+    std::fs::create_dir(&short_dir).unwrap();
+    let short = crate::key(&short_dir);
     std::fs::write(&short, b"canary-short-key").unwrap();
     let out = serve_with(&socket, &store, &short, "4242");
     assert!(!out.status.success());
     assert!(
-        said(&out).contains("short.key") && !said(&out).contains("canary"),
+        said(&out).contains("vault.key")
+            && !said(&out).contains("canary")
+            && !said(&out).contains("Time Machine")
+            && !said(&out).contains("read by others"),
         "{}",
         said(&out)
     );
