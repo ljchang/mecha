@@ -575,7 +575,10 @@ fn a_vm_with_a_network_device_is_refused_by_the_inside_program() {
     // handshake for an outside that never speaks, and ends there: shown by
     // what it said, so an exit for any other reason does not pass.
     let (ok, said) = run(|_| {}).expect("it reaches the handshake and ends there");
-    assert!(!ok && !said.contains("start condition") && said.contains("HELLO"), "{said}");
+    assert!(
+        !ok && !said.contains("start condition") && said.contains("HELLO"),
+        "{said}"
+    );
 }
 
 /// With `--network none` no address of the Mac answers from the VM: a

@@ -725,6 +725,7 @@ pub fn check_browser_image() -> Vec<Finding> {
 
 /// [`check_browser_image`] given the answer: only `Image` is a finding
 /// here; a wall that cannot be built refuses every start and says so there.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn browser_image_findings(unready: Option<crate::browser::vm::Unready>) -> Vec<Finding> {
     match unready {
         Some(crate::browser::vm::Unready::Image(why)) => vec![Finding {
@@ -3733,7 +3734,7 @@ fn render_age(now: DateTime<Utc>, stamp: &str) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod browser_image_tests {
     use super::*;
     use crate::browser::vm::Unready;
