@@ -110,6 +110,7 @@ fn latest_session_places_the_whole_group_and_forget_never_recuts() -> Result<()>
         Change::Deal {
             group: &groups[0],
             first_seen: "vanishing-quartz",
+            scored: false,
         },
     )?;
     assert!(db.manifest_row(1, "vanishing-quartz")?.is_none());
@@ -135,6 +136,7 @@ fn observe(db: &mut Memory, group: &OriginGroup, id: &str) -> Result<()> {
         Change::Deal {
             group,
             first_seen: id,
+            scored: false,
         },
     )?;
     Ok(())
@@ -285,7 +287,8 @@ fn next_cut_spends_all_used_groups_and_gives_validation_the_odd_one() -> Result<
             1,
             Change::Deal {
                 group: &groups[0],
-                first_seen: "tile-0"
+                first_seen: "tile-0",
+                scored: false,
             }
         )
         .is_err());
@@ -657,5 +660,70 @@ fn another_producers_manifest_record_is_not_a_row() -> Result<()> {
     )?;
     assert_eq!(load(&db.conn, 1, None)?.len(), 5);
     observe(&mut db, &group(&["tile-9"], 20), "tile-9")?;
+    Ok(())
+}
+
+// A scored join leaves the frozen test rows beside the group's own, so the
+// group holds two ordinals. The deal and the next join used to demand one
+// row across the group: the origin's next session was refused, and with
+// no row for it the next cut was refused too.
+#[test]
+fn an_origin_survives_a_scored_join_and_keeps_taking_sessions() -> Result<()> {
+    let dir = TestDir::new("manifest-after-scored-join");
+    let mut db = fixture(&dir)?;
+    let groups = sample(10);
+    db.write_manifest(1, Change::First(&groups))?;
+    let (train, validation, test) = (
+        row(&db, 1, "tile-0"),
+        row(&db, 1, "tile-6"),
+        row(&db, 1, "tile-9"),
+    );
+    assert_eq!(
+        [train.assignment, validation.assignment, test.assignment],
+        [Train, Validation, Test]
+    );
+    let join = |left, right| Change::Join {
+        left,
+        right,
+        bridge: None,
+        scored: true,
+    };
+    db.write_manifest(1, join(&groups[9], &groups[6]))?;
+    assert_eq!(row(&db, 1, "tile-9"), test);
+
+    let merged = group(&["tile-6", "tile-9", "tile-late"], 6);
+    // Without the caller's word that the generation is scored, two rows
+    // in one group are still a join nobody made.
+    let deal = |scored| Change::Deal {
+        group: &merged,
+        first_seen: "tile-late",
+        scored,
+    };
+    assert!(db.write_manifest(1, deal(false)).is_err());
+    db.write_manifest(1, deal(true))?;
+    assert_eq!(row(&db, 1, "tile-late"), validation);
+
+    // A second scored join moves the group to train and leaves the frozen
+    // test row frozen again.
+    db.write_manifest(1, join(&merged, &groups[0]))?;
+    assert_eq!(row(&db, 1, "tile-late"), train);
+    assert_eq!(row(&db, 1, "tile-6"), train);
+    assert_eq!(row(&db, 1, "tile-9"), test);
+
+    let mut next: Vec<_> = (1..9)
+        .filter(|i| *i != 6)
+        .map(|i| group(&[&format!("tile-{i}")], i))
+        .collect();
+    next.push(group(&["tile-0", "tile-6", "tile-9", "tile-late"], 0));
+    db.write_manifest(
+        2,
+        Change::Next {
+            groups: &next,
+            scored: true,
+        },
+    )?;
+    for id in ["tile-0", "tile-6", "tile-9", "tile-late"] {
+        assert_eq!(row(&db, 2, id).assignment, Train);
+    }
     Ok(())
 }

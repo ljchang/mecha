@@ -36,9 +36,12 @@ pub(crate) struct Row {
 
 pub(crate) enum Change<'a> {
     First(&'a [OriginGroup]),
+    // `scored` is the caller's word that this generation's score is
+    // frozen. Only then may the group hold a frozen test row beside its own.
     Deal {
         group: &'a OriginGroup,
         first_seen: &'a str,
+        scored: bool,
     },
     // Supply both groups as they stood before the bridge. The merged
     // census has only one point and cannot say which test point was lost.
@@ -311,21 +314,44 @@ impl Snapshot<'_> {
         Ok(live)
     }
 
-    fn complete(&self, group: &OriginGroup) -> Result<Row> {
-        let live = self.live(group)?;
-        let id = live.first().context("missing manifest row")?;
-        let row = self.lookup(id)?.context("missing manifest row")?;
-        let mut seen = BTreeSet::new();
+    // The one row a group stands on. A join after scoring leaves the
+    // scored test rows as they were (§2), so such a group holds its own
+    // row and frozen test rows beside it: the group is on the more-read
+    // side, and the frozen rows are history. Without the caller's word
+    // that the generation is scored, two rows in one group mean a join
+    // that was never made, and that is refused.
+    fn standing(&self, live: &[&str], scored: bool) -> Result<Option<Row>> {
+        let mut rows = Vec::new();
         for id in live {
-            ensure!(
-                seen.insert(id) && self.lookup(id)? == Some(row),
-                "inconsistent origin"
-            );
+            rows.extend(self.lookup(id)?);
+        }
+        let Some(&row) = rows.iter().min_by_key(|r| (r.assignment, r.ordinal)) else {
+            return Ok(None);
+        };
+        ensure!(
+            rows.iter()
+                .all(|&r| r == row || (scored && r.assignment == Test)),
+            "join required"
+        );
+        Ok(Some(row))
+    }
+
+    fn complete(&self, group: &OriginGroup, scored: bool) -> Result<Row> {
+        let live = self.live(group)?;
+        let row = self
+            .standing(&live, scored)?
+            .context("missing manifest row")?;
+        let mut seen = BTreeSet::new();
+        let mut ordinals = BTreeSet::new();
+        for id in live {
+            let own = self.lookup(id)?.context("missing manifest row")?;
+            ensure!(seen.insert(id), "inconsistent origin");
+            ordinals.insert(own.ordinal);
         }
         let count = self
             .index
             .values()
-            .filter(|r| r.row.ordinal == row.ordinal)
+            .filter(|r| ordinals.contains(&r.row.ordinal))
             .count();
         ensure!(count == seen.len(), "incomplete origin");
         Ok(row)
@@ -380,16 +406,13 @@ impl Snapshot<'_> {
         generation: u64,
         group: &'a OriginGroup,
         first_seen: &str,
+        scored: bool,
     ) -> Result<Rows<'a>> {
-        let mut existing = None;
+        let live = self.live(group)?;
+        let existing = self.standing(&live, scored)?;
         let mut new = Vec::new();
-        for id in self.live(group)? {
-            if let Some(row) = self.lookup(id)? {
-                ensure!(
-                    existing.replace(row).is_none_or(|old| old == row),
-                    "join required"
-                );
-            } else {
+        for id in live {
+            if self.lookup(id)?.is_none() {
                 new.push(id);
             }
         }
@@ -416,6 +439,7 @@ impl Snapshot<'_> {
 impl Memory {
     pub(crate) fn manifest_row(&self, generation: u64, session: &str) -> Result<Option<Row>> {
         let tx = self.conn.unchecked_transaction()?;
+        ensure!(task::version(&tx)? == 11, "manifest requires schema v11");
         task::require_live(&tx)?;
         let key = digest(&self.instance, session)?;
         let rows = load(&tx, generation, Some(&key))?;
@@ -459,13 +483,17 @@ impl Memory {
                 (snapshot.plan_cut(generation, groups)?, Impact::None)
             }
             Change::Next { groups, .. } => (snapshot.plan_cut(generation, groups)?, Impact::None),
-            Change::Deal { group, first_seen } => {
+            Change::Deal {
+                group,
+                first_seen,
+                scored,
+            } => {
                 ensure!(
                     generation == 1 || !snapshot.index.is_empty(),
                     "missing generation"
                 );
                 (
-                    snapshot.plan_deal(generation, group, first_seen)?,
+                    snapshot.plan_deal(generation, group, first_seen, scored)?,
                     Impact::None,
                 )
             }
@@ -475,8 +503,8 @@ impl Memory {
                 bridge,
                 scored,
             } => {
-                let a = snapshot.complete(left)?;
-                let b = snapshot.complete(right)?;
+                let a = snapshot.complete(left, scored)?;
+                let b = snapshot.complete(right, scored)?;
                 ensure!(a.ordinal != b.ordinal, "already joined");
                 if let Some(id) = bridge {
                     ensure!(snapshot.lookup(id)?.is_none(), "bridge already assigned");
@@ -489,7 +517,14 @@ impl Memory {
                 };
                 let mut kept = Vec::new();
                 for (id, row) in rows {
-                    if !gone(id)? {
+                    // A group can already hold frozen test rows from an
+                    // earlier scored join. They stay frozen through this
+                    // one too, whatever the group as a whole now moves to.
+                    let frozen = scored
+                        && snapshot
+                            .lookup(id)?
+                            .is_some_and(|old| old.assignment == Test);
+                    if !gone(id)? && !frozen {
                         kept.push((id, row));
                     }
                 }
