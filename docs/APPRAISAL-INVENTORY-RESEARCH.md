@@ -8,6 +8,7 @@ recorded situation brief. The inventory below is as of its research date;
 what shipped is in [`HISTORY.md`](HISTORY.md) under 2026-09-24/25.
 
 Researched 2026-09-24 against `main` at `b6cfa73c`, refreshed at `9eea04e7`.
+§11 was added on 2026-12-17 against `14f1b522d` and carries its own date.
 One question: **what appraisal-related functionality exists across mecha and
 its sibling repositories, what reads each signal, and what has been
 measured?** The answer is the evidence base for
@@ -525,3 +526,80 @@ Consequence: online comparison is only worth doing where a structural validator 
 - **Rollback + reflection**: Rollback-Induced Reflection restores a prior state while keeping a structured reflection from the abandoned trajectory; "consistently improves average task performance across multiple LLM backbones" on three long-horizon benchmarks ([arXiv 2609.18304](https://arxiv.org/abs/2609.18304), abstract; no figures in the abstract — UNVERIFIED magnitude). Directly the "loser teaches" flow in §3.
 - **Speculative actions** (latency, not quality): a fast model predicts next actions executed in parallel, committed only when they match; up to 55% next-action accuracy, up to 20% latency reduction ([arXiv 2510.04371](https://arxiv.org/abs/2510.04371), abstract). Lossless only for side-effect-free steps; relevant later, for P2/performance.
 - Searched, not read: FineVerify ([2606.00660](https://arxiv.org/pdf/2606.00660)), Multi-Agent Verification ([2502.20379](https://arxiv.org/pdf/2502.20379)), budget-aware discriminative verification ([2510.14913](https://arxiv.org/pdf/2510.14913)) — UNVERIFIED.
+
+## 11. What no appraiser sees (2026-12-17)
+
+Read off the code at `14f1b522d`, as step 2 of the appraisal refactor's
+build order: the ways a run can end without being appraised, or without
+leaving a record an appraiser reads. It is the list the next steps start
+from. None of it is a decision to keep, and a step that changes a line
+here should say so in its own document.
+
+- **A run that ends in an error leaves no outcome, and appraisal needs
+  one.** Every `StopCause` comes back inside an `Ok` outcome. A provider
+  failure that is not retried or has spent its retries, a second context
+  overflow and a failed goal binding come back as `Err`, and no host
+  calls `Session::record_outcome` on that path. There is no `Record`
+  that says a run errored. `appraisal::for_transcript` returns `None`
+  when the transcript has no outcome, and `sessions appraise` counts
+  the session as read with nothing to appraise. `mecha distill` still
+  runs the text appraisal, told that no outcome was recorded.
+- **An error after an earlier good run is hidden behind it.** The
+  episode folds the recorded outcomes and `stop_cause` is the last
+  one's, so a resumed session whose newest run errored is appraised as
+  its previous run.
+- **Whether the failed turn is on disk depends on the host.** `mecha
+  run`, a scheduled run, a task run, a question's resume, the front
+  door, a mail draft run, the memory chat and Slack call
+  `Session::record_run` before they look at the result, so the partial
+  turns and their `Record::Call` rows are kept. `mecha chat`, the TUI,
+  voice, the web chat and a persona chat first call
+  `Conversation::roll_back_failed_turn`, and the record that follows
+  drops the turn. The error is then shown on the surface and written
+  nowhere a reader of sessions finds it. `mecha chat` is on both sides:
+  in a `memory-prototype` build with a closed profile its error arm
+  records the turn and ends the chat without rolling back. The test for
+  a host not named here is which of the two its error path reaches
+  first; grep for both names.
+- **The error is recorded outside the session for unattended work
+  only.** A scheduled run writes a `RunRecord` with `RunStatus::Error`
+  and, unless it was started by hand, a notification
+  (`Notification::of_trigger_run`); a task run concludes through
+  `conclusion::of_turn`. No appraiser reads the trigger ledger or the
+  notifications.
+- **A ceiling is signed by appraisal, and only the conclusion calls it
+  incomplete.** `of_session` gives `MaxTurns`, `OutputTokenBudget` and
+  `CostBudget` a counter error of -0.5 with `Agency::Owner`, and `Loop`
+  and `NoOutput` -1 with `Agency::Own`. `conclusion` reads the three
+  ceilings and `Loop` as `Conclusion::Incomplete`, and `NoOutput` as
+  `Failed`, for the ledger and the notification. Appraisal has no such
+  word and reads neither.
+- **A run ended by a shutdown is signed nothing.** `conclusion` calls
+  `Shutdown` incomplete too. `of_session` leaves it unsigned on purpose,
+  with `Parked` and `Interrupted`: the process or a wall-clock limit
+  ended a run that may have been fine.
+- **The in-run appraiser is rarely there.** It builds only with
+  `memory-prototype`, ships off, and is made by `setup::in_run_appraiser`
+  for `mecha run` and a typed turn of the web chat. Chat, the TUI,
+  persona chat, scheduled and task runs, Slack, `batch` and `eval` never
+  make one, and a subagent is given none. Its end-of-run point is told
+  after the loop returned `Ok`, so an errored run has no such point, and
+  `InRunAppraiser::at` is not passed the stop cause, so at a ceiling it
+  is told the run ended and not how.
+- **Some work has no session to appraise.** `batch`, `eval` and a
+  subagent write none; an incognito chat keeps none. A subagent's
+  failure reaches appraisal only as a tool error in its parent.
+- **A late failure is counted and not signed.** `Record::LateFailure`
+  adds a tool error to its run's outcome, which `of_session` does not
+  sign. A job lost to a restart is settled by `repair_orphans` with no
+  failure booked.
+- **A process that dies mid-run leaves the owner's message and nothing
+  after it.** A host appends the message when it is submitted. The
+  run's messages, call rows, taint and outcome are written after the
+  loop returns. The file then ends on a user turn, which is also what a
+  run still going looks like, and nothing in the session tells the two
+  apart. A task run, a scheduled run and a question's resume also write
+  a run marker (the `mark_running` family in `runmarker`), and a marker
+  whose process is gone is a crashed run. Slack keeps a process id on
+  its own thread record. `mecha run`, `mecha chat`, the TUI, voice, the
+  web chat and persona chat write no marker. No appraiser reads one.
