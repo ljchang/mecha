@@ -47,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which calls ran, which went to the outbox, which you declined and which
   the harness blocked. Each entry includes the order calls finished and
   a fingerprint of the result before shortening, without copying its text.
+- `mecha sessions census [--json]` counts repeated tool patterns and
+  retry outcomes in completed sessions. It runs locally without a model
+  and reports aggregate counts without copying session content.
 - **A calendar tab in the web app.** The week across every mail account's
   calendars, read without a model: a toggle per calendar, an event's time,
   place, people and description on a click, and the same week as a list on

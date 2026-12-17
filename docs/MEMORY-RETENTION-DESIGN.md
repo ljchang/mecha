@@ -311,6 +311,12 @@ where it did not, and what the memory cost to get there.
 
 ## 9. Concepts: a working design to iterate on
 
+**Replaced on 2026-12-15 by `CONCEPT-GRAPH-DESIGN.md`**, whose §2 lists
+what changed (extraction by code, not a model call; higher-order links
+outside a concept's identity; the model-proposed stage) and what stands.
+Kept as the record of the first design and of what `tool::concepts` was
+built to.
+
 2026-11-12. The owner's framing: there is an episodic store and situated
 appraisal; what is missing is a flexible relational learning system. A concept
 may be a relation configuration that a model call has labelled and that is
