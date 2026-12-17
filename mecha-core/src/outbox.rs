@@ -64,9 +64,12 @@ pub enum OutboxKind {
 }
 
 /// Who wrote the draft: a model in a run (the default, and what every item
-/// before the field existed was), or the harness from its own records.
+/// before the field existed was), the harness from its own records, or
+/// the owner typing their own mail. [`Author::Owner`] is neither a model's
+/// draft nor the harness's card. `/review` offers the owner's mail alongside
+/// the model's drafts and leaves the harness's cards out.
 ///
-/// Decides one thing — whether a release says anything about *drafting*.
+/// Only a model's draft says anything about *drafting*.
 /// A pick card for a meeting poll is a real `calendar_create_event` draft
 /// so that releasing it is the booking through the normal route, but no
 /// model composed it and a keypress rewrites its slot; `writing_outcome`
@@ -82,12 +85,14 @@ pub enum OutboxKind {
 /// absent or empty string is the model's — what every item before the
 /// field existed was — and anything this binary does not recognise reads
 /// as [`Author::Unknown`], which the miner treats as not a model's: unknown
-/// is never clean.
+/// is never clean. A binary from before the owner's word reads `"owner"`
+/// as [`Author::Unknown`] and leaves it out of `/review`, the safe direction.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Author {
     #[default]
     Model,
     Harness,
+    Owner,
     Unknown,
 }
 
@@ -96,6 +101,7 @@ impl Author {
         match self {
             Author::Model => "model",
             Author::Harness => "harness",
+            Author::Owner => "owner",
             Author::Unknown => "unknown",
         }
     }
@@ -104,6 +110,7 @@ impl Author {
         match raw {
             "" | "model" => Author::Model,
             "harness" => Author::Harness,
+            "owner" => Author::Owner,
             _ => Author::Unknown,
         }
     }
@@ -620,9 +627,9 @@ impl OutboxItem {
     /// `None` for anything else: a rejection with no reason (the verdict is
     /// already signed, and there are no words to learn from), a publish (the
     /// appraisal's reject arm is message-only on the same bookkeeping
-    /// argument as [`Self::mineable_as_writing`]), and an item the harness
-    /// staged from its own records ([`Author::Harness`]), which no model
-    /// drafted.
+    /// argument as [`Self::mineable_as_writing`]), an item the harness
+    /// staged from its own records ([`Author::Harness`]), or mail the owner
+    /// wrote ([`Author::Owner`]). None of these is a correction of a model.
     pub fn rejection(&self) -> Option<Rejection<'_>> {
         if self.kind != OutboxKind::Message
             || self.status != "rejected"
@@ -682,6 +689,9 @@ impl OutboxItem {
     /// re-read as unknown.
     pub fn drafting_verdict_signs(&self) -> bool {
         match self.status.as_str() {
+            // A rejection has no writing_outcome to check the author for us.
+            // Rejecting one's own mail says nothing about a model's draft.
+            "rejected" if self.author() == Author::Owner => false,
             "rejected" => matches!(self.resolved_by, None | Some(Actor::Owner)),
             "sent" if self.writing_outcome() == Some(WritingOutcome::SentEdited) => {
                 self.owners_edit()
@@ -717,7 +727,8 @@ impl OutboxItem {
     /// `None` for anything that says nothing about drafting — a pending item
     /// (undecided), a rejected one (never went out, and its reason is the
     /// record), a publish (whose diff is a path and a visibility flag, not
-    /// prose), **or an item the harness staged from its own records**
+    /// prose), the owner's own mail ([`Author::Owner`]), **or an item the
+    /// harness staged from its own records**
     /// ([`Author::Harness`]: a meeting poll's pick card, built by `mecha
     /// polls sweep` and moved by a keypress). An edit to that is not a
     /// correction of any model's voice, and an unedited release is not
@@ -1109,6 +1120,22 @@ impl OutboxStore {
             }
         }
         Ok(item)
+    }
+
+    /// The owner's own words from `mecha mail compose`, with a clean taint.
+    /// A person typed this, so there is no run, no jail and no staging call
+    /// for `outbox_source` to walk back through. Even when the form suggested
+    /// words, it cannot say which ones the owner kept.
+    pub fn stage_by_owner(&self, tool: &str, args: Value) -> Result<OutboxItem> {
+        self.stage_as(
+            Author::Owner,
+            tool,
+            OutboxKind::Message,
+            args,
+            Taint::default(),
+            Provenance::default(),
+            None,
+        )
     }
 
     /// Stage a call the harness composed from its own records — no run, no
@@ -3041,6 +3068,58 @@ mod tests {
         drop(held);
         assert!(store.try_lock().unwrap().is_some());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_owners_author_word_round_trips_and_a_new_word_stays_unknown() {
+        assert_eq!(Author::parse("owner"), Author::Owner);
+        assert_eq!(Author::Owner.as_str(), "owner");
+        assert_eq!(Author::parse("future-author"), Author::Unknown);
+    }
+
+    #[test]
+    fn sending_the_owners_mail_unchanged_signs_nothing_for_drafting() {
+        let root = crate::testdir::TestDir::new("owner-release");
+        let store = OutboxStore::open(root.as_path()).unwrap();
+        let draft = store
+            .stage_by_owner(
+                "mail__mail_send",
+                json!({"to": "desk@example.edu", "body_markdown": "Friday works."}),
+            )
+            .unwrap();
+        let sent = store
+            .resolve(&draft.id, "sent", None, Actor::Owner)
+            .unwrap();
+        assert_eq!(sent.author(), Author::Owner);
+        assert_eq!(sent.resolved_by(), Actor::Owner);
+        assert!(!sent.edited());
+        assert!(sent.predictions.is_empty());
+        assert_eq!(sent.writing_outcome(), None);
+        assert!(!sent.owners_unchanged_release());
+        assert_eq!(WritingTally::of([&sent]).sent(), 0);
+    }
+
+    #[test]
+    fn rejecting_the_owners_own_mail_is_no_correction() {
+        let root = crate::testdir::TestDir::new("owner-rejection");
+        let store = OutboxStore::open(root.as_path()).unwrap();
+        let draft = store
+            .stage_by_owner(
+                "mail__mail_send",
+                json!({"to": "desk@example.edu", "body_markdown": "Friday works."}),
+            )
+            .unwrap();
+        let rejected = store
+            .resolve(
+                &draft.id,
+                "rejected",
+                Some("Plans changed".into()),
+                Actor::Owner,
+            )
+            .unwrap();
+        assert_eq!(rejected.owners_reason(), Some("Plans changed"));
+        assert_eq!(rejected.rejection(), None);
+        assert!(!rejected.drafting_verdict_signs());
     }
 
     #[test]

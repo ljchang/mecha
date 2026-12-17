@@ -8945,6 +8945,31 @@ refactor from making it two values.
 
 ## The outbox
 
+**Who wrote a draft and who released it are separate questions.**
+`OutboxItem::author` reads the stored word as `Author`. A run stages as
+`model` (also the default for a missing or empty field), the harness
+stages its own cards as `harness`, and `mecha mail compose` stages the
+owner's mail as `owner` through `OutboxStore::stage_by_owner`. The terminal
+and the web form use that one command. Even when “write it for me” filled
+the form, it cannot say which words the owner kept. A run's shell can
+invoke the command too, so only `acting_actor() == Actor::Owner` takes
+that path. Other callers keep the model route. The store keeps the word
+verbatim across edits and resolutions. An unrecognised word reads as
+`unknown`, so an older binary leaves `owner` out of both drafting evidence
+and `/review`.
+
+An owner releasing their own mail unchanged used to count as a model
+drafting well. Only a model's message gets a prediction at staging or a
+forecast (`forecast::forecasts` also requires a session). The owner's own
+mail has no staging session or call, so it joins no run's appraisal,
+attempts or chat drafts. `writing_outcome` returns `None`, leaving it out
+of `WritingTally`, `owners_unchanged_release`, success examples and writing
+corrections. `rejection` gives the miner no reason and
+`drafting_verdict_signs` gives the appraiser no verdict. Even with later
+feedback, `record_outcome` and `appraisal::of_session` reserve attribution
+to mecha for unchanged model drafts. Poll picks and dashboard previews
+still require the harness's word.
+
 **The harness forecasts the owner's act on each drafted message, sealed
 and readout only** (`forecast.rs`, the owner's ruling (a) of 2026-09-29;
 X3 unparked).
@@ -9262,10 +9287,14 @@ Every send confirms, tainted ones in red with the full arguments on screen.
 `/review now|later|auto` decides what happens when a run stages drafts — set
 only by slash command, never inferred from the prompt, because release policy
 must not be decidable by anything sharing a context window with third-party
-text. Scope is an id-diff between submit and completion, so no mode touches
-items another session staged; tainted drafts never auto-release (the approval
-predates whatever armed the taint); an errored or early-stopped run releases
-nothing. Editor shell-outs from the TUI go through `self_cli_interactive`,
+text. `review_policy::staged_since` takes the difference in pending ids
+between submit and completion. It names `model` and `owner` together on
+purpose. Mail the owner composed during a run is theirs to release here,
+and `/review auto` still releases it with the run. A poll's pick card
+staged by a timer stays out, as does any unknown author.
+Tainted drafts never auto-release (the approval predates whatever armed
+the taint). An errored or early-stopped run releases nothing.
+Editor shell-outs from the TUI go through `self_cli_interactive`,
 which inherits the real terminal — `.output()` hands `$EDITOR` a pipe for a
 screen and a closed stdin for a keyboard, which was a real bug.
 

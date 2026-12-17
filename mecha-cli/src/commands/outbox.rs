@@ -1145,7 +1145,8 @@ fn edit(
         // Not the owner's edit end to end, so never the owner's writing.
         println!("edited; `send` will use the new text");
     } else if updated.edited() {
-        // A harness-authored card: the miner structurally never sees it.
+        // The miner never sees a harness-authored card or the owner's own
+        // mail. Neither edit corrects a model's writing.
         println!("edited; `send` will use the new text");
     } else {
         println!("no change");

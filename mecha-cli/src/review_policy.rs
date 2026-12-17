@@ -212,18 +212,21 @@ pub fn auto_accepts_job(
 /// participant mailed with no card ever drawn. Releasing that card *is* the
 /// owner's decision (MEETING-POLL-UX-DESIGN.md ruling 4), so it leaves only
 /// through a review surface. The author is the field for this, not the
-/// session id: a person's `mecha mail compose` has no session either and is
-/// still theirs to release from here.
+/// session id: a person's `mecha mail compose` has no session either. We
+/// list the owner's mail alongside the model's drafts on purpose. It is
+/// still theirs to release from here, and under `/review auto` mail they
+/// composed during the run still goes with it.
 pub fn staged_since(
     items: Vec<mecha_core::outbox::OutboxItem>,
     baseline: &std::collections::HashSet<String>,
 ) -> Vec<mecha_core::outbox::OutboxItem> {
+    use mecha_core::outbox::Author;
     items
         .into_iter()
         .filter(|i| {
             i.status == "pending"
                 && !baseline.contains(&i.id)
-                && i.author() == mecha_core::outbox::Author::Model
+                && matches!(i.author(), Author::Model | Author::Owner)
         })
         .collect()
 }
@@ -570,22 +573,23 @@ mod tests {
     /// baseline — everything pending would otherwise count as new — it is
     /// still not offered, so `/review auto` can never release it unseen.
     #[test]
-    fn a_harness_staged_card_is_never_a_runs_draft() {
+    fn review_offers_the_owners_mail_and_the_models_draft_but_no_harness_card() {
         use mecha_core::outbox::{OutboxKind, OutboxStore, Provenance};
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root =
-            std::env::temp_dir().join(format!("mecha-staged-since-{}-{nanos}", std::process::id()));
-        let store = OutboxStore::open(&root).unwrap();
+        let root = mecha_core::testdir::TestDir::new("staged-since");
+        let store = OutboxStore::open(root.as_path()).unwrap();
         let model = store
             .stage(
                 "mail__mail_send",
                 OutboxKind::Message,
-                serde_json::json!({"to": "a@b"}),
+                serde_json::json!({"to": "desk@example.edu"}),
                 mecha_core::agent::Taint::default(),
                 Provenance::default(),
+            )
+            .unwrap();
+        let owner = store
+            .stage_by_owner(
+                "mail__mail_send",
+                serde_json::json!({"to": "desk@example.edu", "body_markdown": "Friday works."}),
             )
             .unwrap();
         let harness = store
@@ -594,8 +598,14 @@ mod tests {
                 serde_json::json!({"title": "Lab meeting"}),
             )
             .unwrap();
-        let offered = staged_since(store.items().unwrap(), &std::collections::HashSet::new());
+        let mut items = store.items().unwrap();
+        let mut future = owner.clone();
+        future.id = "future".into();
+        future.author = "future-author".into();
+        items.push(future);
+        let offered = staged_since(items, &std::collections::HashSet::new());
         let ids: Vec<&str> = offered.iter().map(|i| i.id.as_str()).collect();
+        assert!(ids.contains(&owner.id.as_str()), "the owner's own mail");
         assert!(
             ids.contains(&model.id.as_str()),
             "the model's draft is the run's"
@@ -604,7 +614,7 @@ mod tests {
             !ids.contains(&harness.id.as_str()),
             "the harness's card is nobody's run's"
         );
-        let _ = std::fs::remove_dir_all(&root);
+        assert!(!ids.contains(&"future"), "unknown authors stay out");
     }
 
     const MODES: [ReviewMode; 3] = [ReviewMode::Now, ReviewMode::Later, ReviewMode::Auto];
