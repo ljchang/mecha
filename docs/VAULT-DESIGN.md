@@ -1187,7 +1187,8 @@ LaunchDaemon and a socket, measured them, and removed all of it.
    the same three as the Linux unit's `SocketUser`, `SocketGroup` and
    `SocketMode`) gave a socket of exactly that owner and mode, handed to the
    process by `launch_activate_socket`, which launchd started on the first
-   connection and again on the next.
+   connection and again on the next. The probe's values are not the
+   design's: a Mac's owner's group is `staff`, everyone's (§12.2).
 3. **The peer's uid is read on a Mac.** `getpeereid` in the daemon named the
    owner (502), so §3's rule that only root approves and only the owner or
    root asks (`Service::may`) carries over unchanged. A user outside the
@@ -1225,9 +1226,9 @@ LaunchDaemon and a socket, measured them, and removed all of it.
    let it through, so on a Mac it is the network rule alone that keeps a
    Seatbelt-confined process from the socket, Seatbelt having no mount
    namespace. Today that is enough: `[sandbox]` refuses Seatbelt for
-   `shell` and MCP servers (`SEATBELT_IS_DOCUMENTS_ONLY`), and the two
-   things it does confine, document extraction and code mode's worker,
-   deny the network in every profile. A `docker` sandbox mounts no socket,
+   `shell` and MCP servers (`SEATBELT_IS_DOCUMENTS_ONLY`), and the three
+   things it does confine, document extraction's parser, its layout stage
+   and code mode's worker, deny the network in every profile. A `docker` sandbox mounts no socket,
    and a Mac has no `landlock`. **That rests on literals in `mecha-core`**
    that nothing ties to the vault, so a Seatbelt surface given the network
    would be `landlock`'s case (§3) with nothing said: a process that cannot
@@ -1243,10 +1244,10 @@ The same parts as §3's first row, each in its Mac form:
 
 | | Linux | Mac |
 |---|---|---|
-| the vault's user | `useradd --system` | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*` |
+| the vault's user | `useradd --system`, which picks a free uid | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*`. `dscl` picks no id, so the installer does: the first id from 400 to 499 that is neither a user's nor a group's, and none free is a refusal; a `_mechavault` already there is kept only if its id is below 500 |
 | its state | `StateDirectory=` `0700` | `/var/db/mecha-vault`, `0700`, the vault's |
 | the service | a system unit | a LaunchDaemon in `/Library/LaunchDaemons`, root's, `0644`, `UserName` the vault's user |
-| the socket | `mecha-vault.socket`, `/run/mecha-vault/vault.sock` | the daemon's `Sockets` entry, `/var/run/mecha-vault.sock`, where the probe measured it; the service takes it from `launch_activate_socket` where Linux takes `LISTEN_FDS`. A Mac has no `/run`, so `relay::SOCKET`, documented today as the path "on every machine", becomes one value per system. On both systems the socket's own owner, group and mode are its gate (Linux's directory is `0755`); a Mac's is flat in `/var/run`, which macOS empties at boot, and launchd makes it again at each |
+| the socket | `mecha-vault.socket`, `/run/mecha-vault/vault.sock` | the daemon's `Sockets` entry, `/var/run/mecha-vault.sock`, where the probe measured it; the service takes it from `launch_activate_socket` where Linux takes `LISTEN_FDS`. A Mac has no `/run`, so `relay::SOCKET`, documented today as the path "on every machine", becomes one value per system. On both systems the socket's own owner, group and mode are its gate (Linux's directory is `0755`); a Mac's is flat in `/var/run`, which macOS empties at boot, and launchd makes it again at each. **The owner's group is not the Linux one's**: there `useradd` gives each user a private group, and on a Mac every standard account's is `staff`, so `0660` to the owner's group would let any local account connect. A Mac's socket is the owner's, the vault's group, `0600` (`SockPathMode` 384): only the owner can connect, and root, which approves. The service's uid check (§12.1 item 3) is unchanged; this is the layer before it |
 | the binaries | `/usr/local/bin`, root's | the same, root's (`/usr/local/bin` is `root:wheel` `0755` on a Mac); `install.sh`'s check that only root can write the directory reads a Mac's access lists with `ls -le`, as Linux's reads `getfacl` |
 | the key | `LoadCredentialEncrypted=` | a file only the vault's user reads, kept out of Time Machine (V21, §12.3) |
 | the definitions | `/etc/mecha-vault-vendors`, root's | the same path, which is `/private/etc` |
@@ -1255,8 +1256,7 @@ The same parts as §3's first row, each in its Mac form:
 The installer is a Mac sibling of `scripts/vault/install.sh` with the same
 checks and the same refusals: the owner neither root nor nobody, a binary
 only root can replace, the drop-in parsed by `visudo -c` before it is put
-in place, the measured state said at the end. Its uninstall removes the
-daemon, the user, its group and its home, as the probe's did. §3's costs
+in place, the measured state said at the end. §3's costs
 hold on a Mac as written: `sudo` at setup and at every update of the
 vault's binary, secrets that belong to this machine, and nothing the owner
 can open.
@@ -1276,18 +1276,24 @@ without being root, which V13 rules out):
 root into the vault's home, `0600`, the vault's, and excludes the file from
 Time Machine; the service reads it at start, with no one at the Mac, after
 any restart. The owner ruled it (V21) for two needs: the agent uses the
-vault with no one at the Mac, and it works reliably. (a) is the
-row closest to Linux's host credential, and stronger in one way: the file
-alone opens nothing even to root. It works so: at its first
-start, with no key, the service makes 32 random bytes, a Secure Enclave
-key, and seals the first to the second, keeping the token and the sealed
-key in its home (`0600`, which the probe showed it must set itself, since
-launchd's default left them `0644`). At every start it opens the key that
-way. **It proves the seal at every start**, by opening the sealed key and
-nothing else, and a start that cannot is refused by name, never served
-from a key kept another way; that answers `toid` being undocumented, which
-fails loudly if an update changes it. The key is made by the service, not
-the installer, because only the user that made it can open it.
+vault with no one at the Mac, and it works reliably. **Its start refuses,
+by name, a key file that is missing, the wrong length, readable by anyone
+but the vault's user, or not excluded from Time Machine**; the installer
+makes the key and the service never does, so "no key" is never "first
+start".
+
+(a) is not built. It is the row closest to Linux's host credential, and
+stronger in one way: the file alone opens nothing even to root. Built, it
+would work so: the service, not the installer, makes 32 random bytes and a
+Secure Enclave key and seals the first to the second, since only the user
+that made a Secure Enclave key can open it; it keeps the token and the
+sealed key in its home (`0600`, which the probe showed it must set itself,
+since launchd's default left them `0644`), and at every start opens the key
+that way and nothing else, refusing by name a start that cannot, which
+answers `toid` being undocumented. It would make them only into a store
+that holds no entry, and refuse to start over one that holds entries with
+the token or sealed key gone, so a lost key is a refusal at the start and
+not an entry that will not open at a fetch.
 
 The cost of (a) is the cost of §3's first row, sharper: a lost token or a
 changed Secure Enclave (a logic board) loses the secrets, which the owner
@@ -1302,16 +1308,18 @@ plus:
   the wrong length, readable by anyone but the vault's user, or not
   excluded from Time Machine, and starts with its own (V21); after a
   restart nobody logs in after, a fetch is served;
-- the socket is the vault's, the owner's group, `0660`, and a user outside
-  the group is refused;
+- the socket is the owner's, the vault's group, `0600`, and another
+  account, with its default primary group `staff` as the owner's, is
+  refused at `connect`;
 - `approve` asks for the password seconds after another `sudo`;
 - a Seatbelt-confined child's connect to the socket fails, beside a
   control with `network*` allowed that connects; and with any of mecha's
   Seatbelt surfaces given the network (document extraction, layout, code
   mode's worker), the `invoices` feature refuses to start, by name.
 
-The installer needs root and a GitHub-hosted runner is a throwaway VM
-with no Secure Enclave, so the gate runs on the owner's Mac, as the open
+The installer needs root and `launchd`'s system domain, which a
+GitHub-hosted runner does not give a test to use, so the gate runs on the
+owner's Mac, as the open
 browser's does (its step 7, which #1101 adds), and the installer's own
 checks say what they found there.
 
