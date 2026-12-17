@@ -1234,9 +1234,10 @@ LaunchDaemon and a socket, measured them, and removed all of it.
    (`seatbelt::profile`: `system.sb` imported, the network clause last),
    whose `system.sb` allows name other sockets: the connect is refused with
    `Operation not permitted`, and with the network open it connects
-   (`seatbelt_backend.rs`,
-   `a_unix_socket_outside_the_call_is_unreachable_unless_the_network_is_open`,
-   which CI's macOS job runs). Code mode's worker profile has no `system.sb`
+   (measured 2026-12-17 on the owner's Mac by the test that repeats it,
+   `a_unix_socket_outside_the_call_is_unreachable_unless_the_network_is_open`
+   in `seatbelt_backend.rs`, which lands with step 1's code, #1125, where
+   CI's macOS job runs it). Code mode's worker profile has no `system.sb`
    and no network allow under `(deny default)`, so it refuses by having
    nothing to allow. So so on a Mac it is the network rule alone that keeps a
    Seatbelt-confined process from the socket, Seatbelt having no mount
