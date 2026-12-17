@@ -1271,7 +1271,7 @@ pub fn levers_off(opts: &GlobalOpts, cfg: &Config) -> Vec<Lever> {
                     || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::System)
             }
             // The switch can be on even where browse_tool is compiled out.
-            Lever::Browse => browse_off(opts, cfg, browse_image_unbuilt()),
+            Lever::Browse => browse_off(opts, cfg, browse_image_unbuilt),
             Lever::Grants => opts.no_grants,
             // Off wherever `code_interpreter` registers nothing for the
             // switch's sake: thrown, switched off, or not in this build. A run
@@ -1288,16 +1288,22 @@ pub fn levers_off(opts: &GlobalOpts, cfg: &Config) -> Vec<Lever> {
         .collect()
 }
 
-/// Whether `code` is off for the switch's sake ([`Lever::CodeTool`]).
 /// Whether `browse` was off for this run. A Mac whose browser image is not
 /// built starts without the tool (BRM4), so the switch alone would record
 /// a lever on for a run that had no `browse`, as `code_off` folds in a
 /// build that cannot run programs.
-fn browse_off(opts: &GlobalOpts, cfg: &mecha_core::config::Config, image_unbuilt: bool) -> bool {
+/// The image is asked last and only when everything else says on: on a
+/// Mac the answer starts `container` and hashes the kernel, which a run
+/// with the switch off must not pay for (`feature::Facts`'s rule).
+fn browse_off(
+    opts: &GlobalOpts,
+    cfg: &mecha_core::config::Config,
+    image_unbuilt: impl FnOnce() -> bool,
+) -> bool {
     opts.no_browse
         || !cfg!(any(target_os = "linux", target_os = "macos"))
         || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Browser)
-        || image_unbuilt
+        || image_unbuilt()
 }
 
 /// BRM4's one case, asked as `browse_launcher` asks it (the answer is
@@ -1317,6 +1323,7 @@ fn browse_image_unbuilt() -> bool {
     }
 }
 
+/// Whether `code` is off for the switch's sake ([`Lever::CodeTool`]).
 fn code_off(opts: &GlobalOpts, cfg: &mecha_core::config::Config) -> bool {
     opts.no_code_tool
         || mecha_core::feature::unbuilt(mecha_core::feature::Feature::Code).is_some()
@@ -4494,12 +4501,17 @@ mod tests {
         // Asked with the image's answer given, so the machine running the
         // test does not decide it.
         assert_eq!(
-            super::browse_off(&opts, &cfg, false),
+            super::browse_off(&opts, &cfg, || false),
             !cfg!(any(target_os = "linux", target_os = "macos"))
         );
         // A Mac that started without `browse` because its image is not
         // built (BRM4) records the lever off, switch or no switch.
-        assert!(super::browse_off(&opts, &cfg, true));
+        assert!(super::browse_off(&opts, &cfg, || true));
+        // With the switch off the image is never asked.
+        let off = Config::default();
+        assert!(super::browse_off(&opts, &off, || panic!(
+            "asked with the switch off"
+        )));
         super::force_driven(&mut opts).unwrap();
         assert!(opts.no_browse);
         assert!(levers_off(&opts, &cfg).contains(&Lever::Browse));
