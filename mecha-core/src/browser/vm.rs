@@ -448,8 +448,6 @@ mod mac {
         }
     }
 
-    /// The pinned kernel, found where `container` keeps its kernels and
-    /// proven by its sha256.
     /// Apple silicon, a `container` at a pinned path and a kernel file of
     /// the pinned name: what can be read without running or hashing
     /// anything. Not proof; `Vm::find` is.
@@ -476,6 +474,8 @@ mod mac {
         Ok(())
     }
 
+    /// The pinned kernel, found where `container` keeps its kernels and
+    /// proven by its sha256.
     fn pinned_kernel() -> std::result::Result<PathBuf, String> {
         let home = dirs::home_dir().ok_or("no home directory to find the VM's kernel in")?;
         let path = home
@@ -606,8 +606,19 @@ mod mac {
 
         /// [`Vm::find`], saying whether the image is all that is missing.
         pub fn find_why() -> std::result::Result<Vm, Unready> {
+            Self::found().get_or_init(Self::find_why_now).clone()
+        }
+
+        /// [`Vm::find_why`]'s answer if this process has asked already,
+        /// without asking: what a read of the features row may know for
+        /// free.
+        pub fn found_already() -> Option<std::result::Result<Vm, Unready>> {
+            Self::found().get().cloned()
+        }
+
+        fn found() -> &'static OnceLock<std::result::Result<Vm, Unready>> {
             static FOUND: OnceLock<std::result::Result<Vm, Unready>> = OnceLock::new();
-            FOUND.get_or_init(Self::find_why_now).clone()
+            &FOUND
         }
 
         /// Every start condition the Mac answers but the image: Apple
