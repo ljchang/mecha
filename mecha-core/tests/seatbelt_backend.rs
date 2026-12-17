@@ -392,3 +392,46 @@ async fn poppler_renders_and_reads_a_page_under_seatbelt() {
     assert!(mecha_core::grounding::holds(text, LINE), "{text:?}");
     std::fs::remove_dir_all(ws).ok();
 }
+
+/// The vault's socket is kept from a Seatbelt-confined tool by the network
+/// rule alone (`VAULT-DESIGN.md` §12.1 item 8), so it is measured under the
+/// profile mecha builds (`system.sb` imported, the network clause last),
+/// not one written for the test: a unix-socket connect is refused, and the
+/// same call with `network = true` connects (the control).
+#[tokio::test]
+async fn a_unix_socket_outside_the_call_is_unreachable_unless_the_network_is_open() {
+    let ws = support::tmpdir("sb-ws");
+    // A socket's path is short (`SUN_LEN`); the test's directories are not.
+    let path =
+        std::path::PathBuf::from(format!("/private/tmp/mecha-sb-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let at = path.to_str().unwrap();
+    // The system's perl connects and exits: 0 when connected, 1 when the
+    // connect failed, and the error said.
+    let connect = "use Socket; socket(S, PF_UNIX, SOCK_STREAM, 0) or die $!; \
+                   connect(S, pack_sockaddr_un($ARGV[0])) or do { print STDERR \"$!\"; exit 1 }; exit 0";
+    let open = run(&seatbelt(true), "/usr/bin/perl", &["-e", connect, at], &ws).await;
+    let mut accepted = 0;
+    while listener.accept().is_ok() {
+        accepted += 1;
+    }
+    assert!(
+        open.status.success() && accepted == 1,
+        "the control did not connect: {}",
+        String::from_utf8_lossy(&open.stderr)
+    );
+    let shut = run(&seatbelt(false), "/usr/bin/perl", &["-e", connect, at], &ws).await;
+    let mut accepted = 0;
+    while listener.accept().is_ok() {
+        accepted += 1;
+    }
+    assert!(!shut.status.success(), "a confined connect succeeded");
+    eprintln!(
+        "confined connect: {}",
+        String::from_utf8_lossy(&shut.stderr)
+    );
+    assert_eq!(accepted, 0, "the listener heard a confined connect");
+    let _ = std::fs::remove_file(&path);
+}
