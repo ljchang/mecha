@@ -805,9 +805,11 @@ what narrow the first step; nothing here removes the second.
   whose own end failed to delete its VM (`vm::Run`'s guard deletes it as
   the call ends, on a thread of its own; a delete that fails is logged): the second leaks for as
   long as that mecha lives, since its pid stays alive, and a long `serve`
-  keeps its `--memory` held. Step 7's "no VM outlives the run" holds for a
-  killed owner and a delete that works; a sweep that also reaps a VM of
-  this process whose call has ended is open. Names cannot collide: each
+  would keep its `--memory` held. So the sweep also reaps a VM of its own
+  process whose call has ended (ruled by the owner, 2026-12-17): each VM is
+  marked in use from before it exists until its delete has been tried, and
+  one of this process's that is not marked is reaped
+  (`vm::finished_here`). Names cannot collide: each
   call's VM is `mecha-browser-` and a fresh UUID. The sweep finds VMs by their labels
   in `container list --all --format json` (stopped ones too, which a
   killed client leaves undeleted), which rests on M-C15 (labels
@@ -891,13 +893,10 @@ what narrow the first step; nothing here removes the second.
   deleted, which stays listed for up to 20 s, so the reaper treats a VM
   whose owner is gone but whose delete is under way as no error.
 - **A scheduled run without `browse`.** BRM4's skip is said on the start's
-  log and by `doctor`, and recorded as the `Browse` lever off. That record
-  is the same one `--no-browse` makes, so a reader of the corpus cannot
-  tell a stale image from the owner's switch; `harness::Lever`'s own
-  precedent (`CompactTool`, `CodeTool`) keeps a lever on when the tool is
-  absent because the machine could not supply it. Whether the skip should
-  instead keep the lever on and record its reason is open, the owner's to
-  rule; a trigger's
+  log and by `doctor`. The `Browse` lever stays on, and the run's `tools`
+  show `browse` absent, as `CompactTool` records a tool the machine could
+  not supply (ruled by the owner, 2026-12-17), so a stale image and
+  `--no-browse` (the lever off) are told apart in the record; a trigger's
   run should also leave a notification (`notification.rs`), so a schedule
   that answered without the page is a finding and not a quiet pass. **Not
   in step 7, and until it is built, BR5 with a stale image is a known
