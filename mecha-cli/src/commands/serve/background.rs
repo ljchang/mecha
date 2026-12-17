@@ -58,6 +58,10 @@ pub(super) const WINDOW: chrono::Duration = chrono::Duration::days(7);
 /// showed everything.
 pub(super) const TRIGGER_ROWS: usize = 200;
 
+/// The most task rows one answer joins to a workflow and a transcript. The
+/// cap keeps the first rows of the board's own listing, so which runs
+/// survive it is the board's order: if that listing were ever oldest-first,
+/// the cap would drop the newest runs. `truncated` says the cap was hit.
 const TASK_ROWS: usize = 200;
 
 /// How long either `systemctl` call may take before the section says so.
