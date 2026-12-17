@@ -839,8 +839,13 @@ what narrow the first step; nothing here removes the second.
   run's own VM before Chromium starts, so the probe adds no boot of its own
   beside §12.2's 1.6 s, and failing one refuses that call, by §3's rule.
   Nothing runs unless every one holds:
-  1. the pinned `container` is present at its pinned path;
-  2. its service is running;
+  1. the Mac is Apple silicon, the pinned `container` is present at its
+     pinned path, and the pinned kernel is where `container` keeps its
+     kernels, proven by its sha256 (macOS 26 or later is `container`'s own
+     need; on an older one its service does not start, which is 2);
+  2. its service is running, and its image list answers; an image that
+     list says it does not hold is BRM4's one case, which starts without
+     `browse` instead of refusing;
   3. the label query the reaper uses answers (M-C15);
   4. a VM started with the run's flags reports no device but `lo`;
   5. in that VM, behind the inside program's seccomp filter, a vsock
