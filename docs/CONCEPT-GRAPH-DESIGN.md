@@ -869,6 +869,17 @@ lookup consult **only for a call issued from the harness's recall
 site**. A call a model sends naming either tool does not reach that
 map and is an unknown tool, refused like any other.
 
+What marks a call as issued from the recall site is an explicit
+argument on `Agent::dispatch` that only the loop's recall slot sets.
+It is not the call id: `agent::is_harness_call` reads a prefix a model
+can imitate, and its own comment says a gate must never rest on it.
+And it is not the path through `Agent::dispatch_one`, which is public,
+has several callers in the command line and the server, and in persona
+replay is handed a name from a recorded call. A `dispatch_one` call
+naming either delivery tool is refused as an unknown tool, and step 8
+tests that, so the refusal holds for a replayed call as for a model's
+own.
+
 The harness's call still goes through `Agent::dispatch`, the one path
 every call takes, and not a second one beside it: the same order of
 interlock, hook and approver, the same cap in `jobs::render`, the same
@@ -883,11 +894,16 @@ leaves, which `agent::is_recall_delivery` recognises once the stems
 are registered (below) and which the delivery experiment of step 8
 counts by stem. Three lookups resolve a name today and all three must consult
 the second map for such a call: `Agent::check`, where dispatch
-resolves the name (it also applies the active surface restriction and
-the run's denylist, and a harness-issued delivery inherits neither, or
-a run with a skill loaded would have its delivery refused),
+resolves the name (it also applies the active surface restriction,
+which a harness-issued delivery does not inherit, or a run with a
+skill loaded would have its delivery refused; the run's denylist it
+does keep, so a door that withholds a delivery tool by name has
+switched deliveries off for that run, as a harness call honours what
+the run withholds today),
 `Agent::terms` (which
-feeds `jobs::arm` and `jobs::render`), and `Agent::turn_taint`, the
+feeds `jobs::arm` and the wrapper decision in `jobs::render`, so a
+missing entry there would arm both axes and wrap an own-class delivery
+as outside content), and `Agent::turn_taint`, the
 forecast the interlock is gated against. The last fails the other way
 from the rest: a name it cannot find contributes neither axis. Neither
 delivery tool can send, so nothing follows from that today, but it is
@@ -1143,7 +1159,9 @@ with. So an edge whose support includes any session that held outside
 content is not delivered until three floor groups support it.
 
 **Where the floor sits.** For a concept, before it is scored (§8 item
-0), and admission checks it again (§9). For an entity edge, which is
+0), and admission checks it again (§9). The three groups are counted
+over all of the concept's support, not within the training split
+alone. For an entity edge, which is
 not scored, before it is delivered. An entity node has no gate of its
 own because it is never delivered alone: the entity tool renders an
 identifier only by way of an edge that reached it, so the edge's floor
@@ -1257,7 +1275,7 @@ measurement; step 8 measures it.
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
 | 6 | The miner over the pattern language. It is the first step that reads tainted sessions to learn from them, so `CLAUDE.md`'s "provenance gates learning" paragraph gains its named exception in the same change as the miner's code (rulings 9 and 10: concepts, entities and edges, with least-trusted words and the three-group floor; `learning` unchanged), with tests that a value's least-trusted word is never less restrictive than any sighting of it supports, that an unreadable one is `unknown`, that a later `own_store` sighting never lightens an `outside` value, that one sender on three threads is one floor group, that one sender whose messages name three different senders in their bodies is still one, that mail sessions with no recorded source are one floor group between them, that a value appearing only in owner text after outside content entered the conversation is `outside`, that a value whose only sighting is in a message a compaction dropped, or one from before a goal-context clear, is `unknown`, that a value rendered by a vouched delivery and echoed in the stemmed user message it leaves keeps its `outside` word and that message is not read as an `owner` sighting, that a value whose only sighting is in a `concept_recall` result is `unknown` and not `own_store`, that a value seen only in a model's argument in a clean conversation is `unknown` and one also seen in the owner's text there is `owner`, that three sessions fetching three hosts after reading outside content are one floor group, that a value at corroboration `confirmed` with no structured source and no recorded owner act is delivered unvouched, that `unknown` beats `outside` when a value has both, and that forgetting the session holding a value's only `outside` sighting leaves its word unchanged | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
 | 7 | A shadow reader: lookups logged, nothing shown. Only for concepts that passed step 6 | Shadow matches line up with what later happened at a stated rate |
-| 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire. Named tests on the two delivery tools: a structure delivery leaves `Conversation::taint` as it found it; neither delivery tool appears in the tool list sent to the model from any door that builds a run (`run`, `chat`, the TUI, `serve`, batch, eval, triggers, the front door, persona chat, the Slack transport, a subagent), and a model's call naming one is refused as an unknown tool; a structure delivery naming a tool the turn's sent tool list leaves out (a write tool in the planning phase, a tool outside an active skill's surface) is not delivered on that turn; a structure delivery dispatched from the harness's slot arms nothing, checked to fail if its declaration is not what arming reads; a delivery rendering an own and an unvouched identifier is folded under the unvouched stem, and one rendering an own and a vouched identifier under the vouched stem; a conversation resumed with an unvouched entity delivery in it and no readable taint record comes back armed on both axes, and with a vouched or an own one on `private` alone; an entity edge with tainted support from one floor group is not delivered; an entity delivery at the unvouched class leaves `untrusted` armed, and at the vouched class leaves that axis as it found it, with the first of that pair checked to fail when the tool's `untrusted_input` declaration is removed, so the second is not passing for the wrong reason |
+| 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire. Named tests on the two delivery tools: a structure delivery leaves `Conversation::taint` as it found it; neither delivery tool appears in the tool list sent to the model from any door that builds a run (`run`, `chat`, the TUI, `serve`, batch, eval, triggers, the front door, persona chat, the Slack transport, a subagent), and a model's call naming one is refused as an unknown tool, as is a call through `Agent::dispatch_one` naming one; a run whose denylist names a delivery tool receives no delivery; a structure delivery naming a tool the turn's sent tool list leaves out (a write tool in the planning phase, a tool outside an active skill's surface) is not delivered on that turn; a structure delivery dispatched from the harness's slot arms nothing, checked to fail if its declaration is not what arming reads; a delivery rendering an own and an unvouched identifier is folded under the unvouched stem, and one rendering an own and a vouched identifier under the vouched stem; a conversation resumed with an unvouched entity delivery in it and no readable taint record comes back armed on both axes, and with a vouched or an own one on `private` alone; an entity edge with tainted support from one floor group is not delivered; an entity delivery at the unvouched class leaves `untrusted` armed, and at the vouched class leaves that axis as it found it, with the first of that pair checked to fail when the tool's `untrusted_input` declaration is removed, so the second is not passing for the wrong reason |
 | 9 | Labels, word search, the single query interface | Parity with the tools it wraps |
 | 10 | Proposed edges; reinterpretation; organising structure (§10) | Each its own measure |
 
