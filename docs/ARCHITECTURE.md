@@ -10867,11 +10867,13 @@ observational. No model, prompt, ranking or scheduling decision reads it.
 - **A late result settles the newest call waiting under its id.**
   `CallReport::session` keeps each `Disposition::Pending` row by
   `tool_use_id` and moves it to met or failed when a `Record::LateResult`
-  names it, which also puts a late failure into its run's signals;
-  `CallCounts::settled_late` says how many arrived that way. Newest, not
+  names it; `CallCounts::settled_late` says how many arrived that way.
+  The run table is left alone: it says which signals came before a run's
+  ending, and a late result came after it. Newest, not
   first, because a provider can reuse an id across runs and a chat holds
   one job at a time. The host writes a `Record::LateFailure` after an
-  erroring late result for the same call, so the pair settles one call;
+  erroring late result for the same call, with only a `Record::Taint`
+  between them, so the pair settles one call;
   a late failure on its own settles one too, which is what is left when a
   compaction cut the call's message. A late success whose message was
   cut leaves no record, and that call stays pending.

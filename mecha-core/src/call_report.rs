@@ -183,8 +183,6 @@ impl Cell {
 
 /// A call handed to the host's queue, until its result is read.
 struct Waiting {
-    run: String,
-    at: (usize, usize),
     harness: bool,
     effect: &'static str,
 }
@@ -275,9 +273,10 @@ impl CallReport {
         Ok(report)
     }
 
+    /// Call counts only. The run table says what came before a run's
+    /// ending, and a late result came after it.
     fn settle_late(
         &mut self,
-        runs: &mut BTreeMap<String, Run>,
         waiting: &mut BTreeMap<String, Vec<Waiting>>,
         id: &str,
         is_error: bool,
@@ -294,9 +293,6 @@ impl CallReport {
         if let Some(counts) = calls.by_effect.get_mut(call.effect) {
             counts.settle_late(is_error);
         }
-        if let Some(run) = runs.get_mut(&call.run) {
-            run.failures.insert(call.at, is_error);
-        }
         true
     }
 
@@ -308,14 +304,17 @@ impl CallReport {
         let mut waiting: BTreeMap<String, Vec<Waiting>> = BTreeMap::new();
         // The id an erroring late result just settled. The writer books the
         // same failure again as a late failure, which must not settle another.
+        // Only the taint it writes between the two may sit inside the pair.
         let mut twin: Option<String> = None;
         let before = self.unreadable_rows;
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
-            match serde_json::from_str::<Record>(line) {
+            let record = serde_json::from_str::<Record>(line);
+            if matches!(record, Ok(Record::Taint(_))) {
+                continue;
+            }
+            let paired = twin.take();
+            match record {
                 Ok(Record::Call { session_id, call }) => {
-                    // A late failure follows its late result at once. A new
-                    // call row means that pair is over.
-                    twin = None;
                     if session_id != session || call.run_id.is_empty() {
                         self.unreadable_rows += 1;
                         self.unreadable_call_rows += 1;
@@ -343,8 +342,6 @@ impl CallReport {
                             .entry(call.tool_use_id.clone())
                             .or_default()
                             .push(Waiting {
-                                run: call.run_id.clone(),
-                                at: (call.batch, call.ordinal),
                                 harness: call.harness,
                                 effect: call.effect.as_str(),
                             });
@@ -376,7 +373,6 @@ impl CallReport {
                     | Record::Grants { .. }
                     | Record::GoalAnchor { .. }
                     | Record::Program { .. }
-                    | Record::Taint(_)
                     | Record::Summary { .. },
                 ) => {}
                 Ok(Record::Message(message)) => {
@@ -400,13 +396,13 @@ impl CallReport {
                     ..
                 }) => {
                     pending = None;
-                    let settled = self.settle_late(&mut runs, &mut waiting, &tool_use_id, is_error);
+                    let settled = self.settle_late(&mut waiting, &tool_use_id, is_error);
                     twin = (settled && is_error).then_some(tool_use_id);
                 }
                 Ok(Record::LateFailure { tool_use_id, .. }) => {
                     pending = None;
-                    if twin.take().as_ref() != Some(&tool_use_id) {
-                        self.settle_late(&mut runs, &mut waiting, &tool_use_id, true);
+                    if paired.as_ref() != Some(&tool_use_id) {
+                        self.settle_late(&mut waiting, &tool_use_id, true);
                     }
                 }
                 Ok(Record::Rewrite { messages }) => {
@@ -736,6 +732,7 @@ mod tests {
                 // The second run's job fails late. The writer books the
                 // failure twice, and the first run's call is still out.
                 late("job", true),
+                json!({"record":"taint","private":true,"untrusted":false}),
                 json!({"record":"late_failure","run":1,"tool_use_id":"job"}),
                 late("never-recorded", true),
             ],
@@ -756,8 +753,9 @@ mod tests {
         );
         let read = &report.model.by_effect["read"];
         assert_eq!((read.failed, read.settled_late, read.pending), (1, 1, 1));
+        // It failed after its run had ended, so it preceded no ending.
         let done = &report.runs.by_stop["completed"];
-        assert_eq!((done.runs, done.failed.count), (2, 1));
+        assert_eq!((done.runs, done.failed.count), (2, 0));
     }
 
     #[test]
@@ -769,10 +767,14 @@ mod tests {
             vec![
                 waiting("r", 0, "kept"),
                 waiting("r", 1, "cut"),
+                waiting("r", 2, "cut"),
                 json!({"record":"outcome","stop_cause":"completed"}),
                 late("kept", false),
+                // An erroring late result with no failure booked after it,
+                // as a repair writes. It pairs with nothing later.
+                late("cut", true),
+                json!({"record":"notes","notes":[]}),
                 // Its message was compacted away, so only the failure is left.
-                json!({"record":"late_failure","run":0,"tool_use_id":"cut"}),
                 json!({"record":"late_failure","run":0,"tool_use_id":"cut"}),
             ],
         );
@@ -780,9 +782,9 @@ mod tests {
         let m = &report.model.total;
         assert_eq!(
             (m.met, m.failed, m.settled_late, m.pending, m.no_outcome),
-            (1, 1, 2, 0, 0)
+            (1, 2, 3, 0, 0)
         );
-        assert_eq!(report.runs.all.failed.count, 1);
+        assert_eq!(report.runs.all.failed.count, 0);
     }
 
     #[test]

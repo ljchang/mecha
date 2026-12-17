@@ -600,9 +600,10 @@ and unknown calls have no outcome on record. A pending call whose result
 arrived after the run closed is counted as met or failed, and the report
 says how many arrived that way (`settled_late` in JSON). It stays pending
 while its result is still out, and when the result succeeded after its
-message had been compacted away.
-A session with no call rows
-may have been recorded before call records existed or had no calls to save.
+message had been compacted away. A late result changes the call counts
+only: the run table below counts what happened before a run ended. A
+session with no call rows may have been recorded before call records
+existed or had no calls to save.
 
 The plan counts cover steps with feedback still in the conversation. A
 forecast miss needs both a call estimate and a measured count, and the
