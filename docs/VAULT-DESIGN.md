@@ -1129,7 +1129,8 @@ Stated so nobody mistakes it for closed.
      may stay outside the vault.
 - **The browser route (step 2) on a Mac.** Step 1 on macOS is §12,
   measured and ruled (V21) on 2026-12-16; the signed-in browser there
-  would run in the open browser's VM (`BROWSER-DESIGN.md` §12) and is
+  would run in the open browser's VM (`BROWSER-DESIGN.md` §12, which
+  #1101 adds) and is
   its own design.
 
 ## 11. Open
@@ -1277,8 +1278,17 @@ checks and the same refusals: the owner neither root nor nobody, a binary
 only root can replace, the drop-in parsed by `visudo -c` before it is put
 in place, the measured state said at the end. §3's costs
 hold on a Mac: `sudo` at setup and at every update of the vault's binary,
-secrets that belong to this machine, and nothing the owner can open. **Two
-more are a Mac's own**, both named and not built:
+secrets that belong to this machine, and nothing the owner can open. **Three
+more are a Mac's own**, each named and not built:
+
+- **A copied disk is closed by FileVault alone.** Under (b) the key is a
+  plain file, so the only thing between a copied or removed disk and the
+  key is FileVault being on and locked; Linux's host credential does not
+  lean on disk encryption for that row (§3). §12.1 measured with FileVault
+  on, and nothing in mecha reads that state today. The start could refuse
+  with FileVault off, by name, as it refuses the four file conditions
+  (`fdesetup status`; not measured as the vault's user); whether it
+  should, or only warn, is the owner's call.
 
 - **No systemd hardening.** Linux's unit gives the service
   `ProtectSystem=strict`, `ProtectHome=yes`, private `/tmp` and devices, no
