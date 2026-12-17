@@ -698,7 +698,13 @@ impl McpClient {
     ) -> Result<Arc<Self>> {
         if crate::tool::effect::FirstParty::of(cfg) == Some(crate::tool::effect::FirstParty::Vault)
         {
-            if let Some(why) = vault_reach_refusal(sandbox) {
+            // `[documents]` is the owner's alone (a project layer's is
+            // ignored), so the global config is the one that confines the
+            // parser and the layout worker.
+            let documents = crate::config::Config::load_global()
+                .map(|c| c.documents.unwrap_or_default())
+                .map_err(|e| format!("{e:#}"));
+            if let Some(why) = vault_reach_refusal(sandbox, documents.as_ref()) {
                 anyhow::bail!("{why}");
             }
         }
@@ -1933,7 +1939,15 @@ pub async fn connect_all(
 /// 8). Seatbelt confines no `shell` and no MCP server, so the surfaces it
 /// does confine are asked, each as it is built, not from a list kept here:
 /// document rendering, the layout worker and code mode's worker.
-pub fn vault_reach_refusal(sandbox: &Sandbox) -> Option<String> {
+///
+/// `[documents] confine` is a backend of its own, beside `[sandbox]`, and on
+/// Linux it accepts `landlock` too: it is asked as well, and a
+/// `[documents]` that could not be read is refused, not taken as the
+/// default.
+pub fn vault_reach_refusal(
+    sandbox: &Sandbox,
+    documents: Result<&crate::document::DocumentsConfig, &String>,
+) -> Option<String> {
     let refused = |why: String| {
         Some(format!(
             "the invoices feature does not start: {why}, and nothing would keep a confined tool from the vault's socket (docs/VAULT-DESIGN.md §3, §12.1)"
@@ -1945,19 +1959,26 @@ pub fn vault_reach_refusal(sandbox: &Sandbox) -> Option<String> {
     if sandbox.backend() == Backend::Seatbelt && sandbox.network_setting() {
         return refused("the configured Seatbelt sandbox allows the network".into());
     }
+    let documents = match documents {
+        Ok(documents) => documents,
+        Err(why) => return refused(format!("`[documents]` could not be read ({why})")),
+    };
+    if documents.confine == Backend::Landlock {
+        return refused("`[documents] confine` is landlock, which has no mount namespace".into());
+    }
     if !cfg!(target_os = "macos") {
         return None;
     }
     let surfaces = [
         (
             "document rendering",
-            crate::document::Renderer::new(&crate::document::DocumentsConfig::default())
+            crate::document::Renderer::new(documents)
                 .sandbox()
                 .network_setting(),
         ),
         (
             "the layout worker",
-            crate::layout::LayoutModel::worker_sandbox(Backend::Seatbelt, Vec::new()).network,
+            crate::layout::LayoutModel::worker_sandbox(documents.confine, Vec::new()).network,
         ),
         (
             "code mode's worker",
@@ -2020,21 +2041,35 @@ mod vault_reach_tests {
 
     #[test]
     fn landlock_and_a_networked_seatbelt_keep_the_vault_off_and_say_why() {
-        let why = vault_reach_refusal(&sandbox(Backend::Landlock, false)).unwrap();
+        let docs = crate::document::DocumentsConfig::default();
+        let ok: Result<&crate::document::DocumentsConfig, &String> = Ok(&docs);
+        let why = vault_reach_refusal(&sandbox(Backend::Landlock, false), ok).unwrap();
         assert!(why.contains("landlock"), "{why}");
-        let why = vault_reach_refusal(&sandbox(Backend::Seatbelt, true)).unwrap();
+        let why = vault_reach_refusal(&sandbox(Backend::Seatbelt, true), ok).unwrap();
         assert!(why.contains("Seatbelt"), "{why}");
         // What the vault starts beside: no sandbox (setup says so in words),
         // bwrap and docker (no socket mounted), with or without network.
         for kind in [Backend::None, Backend::Bwrap, Backend::Docker] {
             for network in [false, true] {
                 assert_eq!(
-                    vault_reach_refusal(&sandbox(kind, network)),
+                    vault_reach_refusal(&sandbox(kind, network), ok),
                     None,
                     "{kind:?}"
                 );
             }
         }
+        // `[documents] confine` is its own backend: landlock there keeps
+        // the vault off whatever `[sandbox]` says, and a `[documents]` that
+        // could not be read is not the default.
+        let landlocked = crate::document::DocumentsConfig {
+            confine: Backend::Landlock,
+            ..Default::default()
+        };
+        let why = vault_reach_refusal(&sandbox(Backend::Bwrap, false), Ok(&landlocked)).unwrap();
+        assert!(why.contains("[documents] confine"), "{why}");
+        let unread = "a parse error".to_string();
+        let why = vault_reach_refusal(&sandbox(Backend::Bwrap, false), Err(&unread)).unwrap();
+        assert!(why.contains("could not be read"), "{why}");
     }
 
     /// Read from the profiles as built: the worker's deny reads as a deny,

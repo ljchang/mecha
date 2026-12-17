@@ -4421,8 +4421,10 @@ vault's path or refused. It is the owner's, `0600`, not `0660` to the
 owner's group, because every Mac account's group is `staff`. The key is a
 file (V21), and the start refuses it by name unless it is a plain file of
 the vault's user, readable by no one else, and excluded from Time Machine,
-which copies `/var/db`. **The relay does not start** under `landlock` or
-beside any Seatbelt profile mecha builds that allows the network
+which copies `/var/db`. **The relay does not start** under `landlock`, as
+`[sandbox]` or as `[documents] confine` (a backend of its own, read from
+the global config and refused when unreadable), or beside any Seatbelt
+profile mecha builds that allows the network
 (`mcp::vault_reach_refusal`): neither can keep a confined tool from the
 socket, and on a Mac only `(deny network*)` refuses a unix-socket
 connect. The profiles are read as built, not from a list.
