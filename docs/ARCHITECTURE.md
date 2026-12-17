@@ -4413,6 +4413,20 @@ The service takes its directory and key from the unit
 left by a service that died is cleared at the next start; one that still
 answers is another vault, and the second refuses to start.
 
+**On a Mac the same parts take their Mac form** (`VAULT-DESIGN.md` §12,
+`scripts/vault/install-macos.sh`). The socket is `/var/run/mecha-vault.sock`
+(one `relay::SOCKET` per system), made by a LaunchDaemon and taken with
+`launch_activate_socket`, held to the same rule as systemd's: at the
+vault's path or refused. It is the owner's, `0600`, not `0660` to the
+owner's group, because every Mac account's group is `staff`. The key is a
+file (V21), and the start refuses it by name unless it is a plain file of
+the vault's user, readable by no one else, and excluded from Time Machine,
+which copies `/var/db`. **The relay does not start** under `landlock` or
+beside any Seatbelt profile mecha builds that allows the network
+(`mcp::vault_reach_refusal`): neither can keep a confined tool from the
+socket, and on a Mac only `(deny network*)` refuses a unix-socket
+connect. The profiles are read as built, not from a list.
+
 **Everything stored has one spelling and refuses what it does not
 understand.** An origin is `https` to a host by name, never an address:
 the vault is to resolve a name itself and vet each answer

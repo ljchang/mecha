@@ -25,7 +25,7 @@
 #                                             files only root can write
 #   /Library/LaunchDaemons/mecha.vault.plist  the service, as its own user,
 #                                             on a socket launchd makes for
-#                                             the owner's group
+#                                             the owner alone (0600)
 #   /etc/sudoers.d/mecha-vault                sudo asks for the password every
 #                                             time for this one command
 #
@@ -209,15 +209,16 @@ fi
 
 [ -n "$owner" ] || die "whose vault? run with sudo from the owner's account, or give --owner NAME"
 owner_uid=$(id -u "$owner" 2>/dev/null) || die "there is no user $owner"
-owner_gid=$(id -g "$owner")
 [ "$owner_uid" != 0 ] || die "the owner cannot be root: approving is what sudo proves, and root needs no sudo"
 
-# The daemon. The socket is launchd's: the vault's user owns it, the owner's
-# group may connect, mode 0660, written in decimal (432) because a property
-# list has no octal (launchd.plist(5)). The vault user's id is filled in by
-# the caller, which knows it.
+# The daemon. The socket is launchd's, and the owner's alone: every standard
+# account on a Mac has `staff` as its group, so the Linux unit's 0660 to
+# the owner's group would let any local account connect (VAULT-DESIGN.md
+# §12.2). Owner, the vault's group, 0600, written in decimal (384) because
+# a property list has no octal (launchd.plist(5)). The vault group's id is
+# filled in by the caller, which knows it.
 daemon_plist() {
-  local vault_uid=$1
+  local vault_gid=$1
   cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -241,9 +242,9 @@ daemon_plist() {
     <key>Listener</key>
     <dict>
       <key>SockPathName</key><string>$SOCKET</string>
-      <key>SockPathOwner</key><integer>$vault_uid</integer>
-      <key>SockPathGroup</key><integer>$owner_gid</integer>
-      <key>SockPathMode</key><integer>432</integer>
+      <key>SockPathOwner</key><integer>$owner_uid</integer>
+      <key>SockPathGroup</key><integer>$vault_gid</integer>
+      <key>SockPathMode</key><integer>384</integer>
     </dict>
   </dict>
 </dict>
@@ -260,16 +261,16 @@ RULE
 }
 
 write_files() {
-  local dir=$1 vault_uid=$2
-  daemon_plist "$vault_uid" > "$dir/$LABEL.plist"
+  local dir=$1 vault_gid=$2
+  daemon_plist "$vault_gid" > "$dir/$LABEL.plist"
   sudoers_rule > "$dir/mecha-vault.sudoers"
 }
 
 if [ -n "$render" ]; then
   mkdir -p "$render"
-  # A rendering names an id the vault's user would have; the real one is
-  # the user's own, read when it is made.
-  write_files "$render" "${VAULT_UID_FOR_RENDER:-450}"
+  # A rendering names an id the vault's group would have; the real one is
+  # the group's own, read when it is made.
+  write_files "$render" "${VAULT_GID_FOR_RENDER:-450}"
   echo "wrote $LABEL.plist and mecha-vault.sudoers to $render"
   exit 0
 fi
@@ -314,9 +315,10 @@ if ! dscl . -read "/Users/$VAULT_USER" >/dev/null 2>&1; then
   echo "made the user $VAULT_USER (id $id)"
 fi
 vault_uid=$(id -u "$VAULT_USER")
+vault_gid=$(id -g "$VAULT_USER")
 [ "$vault_uid" -lt 500 ] || die "$VAULT_USER has id $vault_uid, which is not a system account's"
 
-write_files "$staging" "$vault_uid"
+write_files "$staging" "$vault_gid"
 plutil -lint "$staging/$LABEL.plist" >/dev/null || die "the daemon's file does not parse; nothing more was changed"
 chmod 0440 "$staging/mecha-vault.sudoers"
 visudo -cf "$staging/mecha-vault.sudoers" >/dev/null \
@@ -389,6 +391,16 @@ else
   cat "$staging/list.err" >&2
   die "installed, and the vault does not answer $owner; see: launchctl print system/$LABEL, and log show --predicate 'process == \"mecha-vault\"' --last 5m"
 fi
+
+# The socket is the owner's alone: another account is refused at connect,
+# before the service hears it. `nobody` is asked, as the account nearest a
+# second user that every Mac has.
+if sudo -u nobody "$BIN" list >/dev/null 2>"$staging/nobody.err"; then
+  die "the vault answered nobody; the socket at $SOCKET is open to other accounts"
+fi
+grep -qi 'permission denied' "$staging/nobody.err" \
+  || die "nobody's connect failed, and not as a refused connect: $(cat "$staging/nobody.err")"
+echo "another account is refused at the socket (measured as nobody)"
 
 verdict=unmeasured
 said=

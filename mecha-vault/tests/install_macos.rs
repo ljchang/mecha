@@ -41,7 +41,7 @@ fn render(dir: &Path, owner: &str) -> Output {
         .arg("--owner")
         .arg(owner)
         .env_remove("SUDO_USER")
-        .env("VAULT_UID_FOR_RENDER", "451")
+        .env("VAULT_GID_FOR_RENDER", "451")
         .output()
         .unwrap()
 }
@@ -93,12 +93,13 @@ fn the_daemon_is_for_this_owner_and_its_socket_is_where_the_binary_looks() {
         plist(&file, &format!("{socket}.SockPathName")),
         mecha_vault::relay::SOCKET
     );
-    assert_eq!(plist(&file, &format!("{socket}.SockPathMode")), "432", "0660 in decimal");
-    assert_eq!(plist(&file, &format!("{socket}.SockPathOwner")), "451");
+    // The owner's alone: a Mac's group for every account is `staff`.
+    assert_eq!(plist(&file, &format!("{socket}.SockPathMode")), "384", "0600 in decimal");
     assert_eq!(
-        plist(&file, &format!("{socket}.SockPathGroup")),
-        stdout("id", &["-g", &owner])
+        plist(&file, &format!("{socket}.SockPathOwner")),
+        stdout("id", &["-u", &owner])
     );
+    assert_eq!(plist(&file, &format!("{socket}.SockPathGroup")), "451");
 
     let argv: Vec<String> = (0..8)
         .map(|i| plist(&file, &format!("ProgramArguments.{i}")))
