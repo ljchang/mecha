@@ -1127,19 +1127,20 @@ Two questions are open: O12, raised while step 1 was built (2026-12-14),
 and O13, from §12 (2026-12-16).
 
 **O13. On a Mac, where does the vault's key come from?** §12.3 lays out
-three ways and what each protects; the choice is the owner's, since it
+two ways and what each protects; the choice is the owner's, since it
 decides what a Mac's copied backup holds and how often the vault may be
-down. Under every one, the agent's use of an entry needs no one: the
+down. Under either, the agent's use of an entry needs no one: the
 service opens its key at start with nobody at the Mac, and only adding or
 approving an entry asks for the owner. (a) Sealed to the Secure Enclave by
 the vault's own user, the file of it useless off this Mac and to any other
 user of it; (b) a plain file only the vault's user can read, kept out of
-Time Machine; (c) the System keychain, which the vault's user cannot read
-without running as root. The owner's answer on 2026-12-16 put two needs
+Time Machine; the System keychain was considered and is not an option: the
+vault's user could not read it without running as root, which V13's user
+of its own rules out. The owner's answer on 2026-12-16 put two needs
 first: the agent uses the vault without the owner's permission, and it
 works reliably. Recommended for those: (b). It has the fewest ways to
 fail: no Secure Enclave, no undocumented attribute, and nothing a restart
-or an update of macOS could change. What (a) adds over it is that root,
+or an update of macOS could change. What (a) adds over (b) is that root,
 or someone with the disk and the owner's password, cannot read the file;
 root can become the vault's user under either, and FileVault and the
 backup exclusion cover a copied disk or backup. (a) stays the choice if
@@ -1180,7 +1181,8 @@ layout of §3's first row (V13) and where its key comes from; the crate
 itself already builds and passes its tests there (97, 13, 7 and 5 on
 2026-12-16, with `tests/install.rs` compiled out, being Linux's). The
 browser route (step 2) on a Mac would run in the open browser's VM
-(`BROWSER-DESIGN.md` §12) and is not designed here.
+(as the open browser does on a Mac, in `BROWSER-DESIGN.md` §12, which
+#1101 adds) and is not designed here.
 
 ### 12.1 What was measured
 
@@ -1194,7 +1196,9 @@ LaunchDaemon and a socket, measured them, and removed all of it.
    could not be listed by the owner.
 2. **launchd makes the socket, owned as systemd's is.** A LaunchDaemon with
    `UserName` set to that user and a `Sockets` entry (`SockPathOwner` the
-   vault's uid, `SockPathGroup` the owner's group, `SockPathMode` `0660`,
+   vault's uid, `SockPathGroup` the owner's group, `SockPathMode` 432,
+   which is `0660` written in decimal, since a property list has no octal
+   and `<integer>0660</integer>` is read as decimal 660 (`launchd.plist(5)`),
    the same three as the Linux unit's `SocketUser`, `SocketGroup` and
    `SocketMode`) gave a socket of exactly that owner and mode, handed to the
    process by `launch_activate_socket`, which launchd started on the first
@@ -1231,11 +1235,18 @@ LaunchDaemon and a socket, measured them, and removed all of it.
    line is there) and remembers a password for 5 minutes by default, so
    step 1's drop-in, `timestamp_timeout=0` for the vault's binary, is as
    needed on a Mac as on Linux.
-8. **A confined tool cannot reach the socket.** Mecha's Seatbelt profiles
-   say `(deny network*)`, and under it a connect to a unix socket was
-   refused (`EPERM`); allowing only IP traffic let it through, so the
-   rule that matters is the whole `network*`. A Mac has no `landlock`, the
-   one backend §3 refuses, and a `docker` sandbox mounts no socket.
+8. **A confined tool cannot reach the socket.** Under `(deny network*)` a
+   connect to a unix socket was refused (`EPERM`); allowing only IP traffic
+   let it through, so on a Mac it is the network rule alone that keeps a
+   Seatbelt-confined process from the socket, Seatbelt having no mount
+   namespace. Today that is enough: `[sandbox]` refuses Seatbelt for
+   `shell` and MCP servers (`SEATBELT_IS_DOCUMENTS_ONLY`), and the two
+   things it does confine, document extraction and code mode's worker,
+   deny the network in every profile. A `docker` sandbox mounts no socket,
+   and a Mac has no `landlock`. **If Seatbelt is ever offered for a tool
+   with the network allowed, that is `landlock`'s case** (§3): the tool
+   cannot read the mecha home but could use an entry, and the feature
+   refuses to start under it, by name, as it does under `landlock`.
 
 ### 12.2 The layout
 
@@ -1246,7 +1257,7 @@ The same parts as §3's first row, each in its Mac form:
 | the vault's user | `useradd --system` | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*` |
 | its state | `StateDirectory=` `0700` | `/var/db/mecha-vault`, `0700`, the vault's |
 | the service | a system unit | a LaunchDaemon in `/Library/LaunchDaemons`, root's, `0644`, `UserName` the vault's user |
-| the socket | `mecha-vault.socket`, `/run/mecha-vault/vault.sock` | the daemon's `Sockets` entry, `/var/run/mecha-vault.sock`; the service takes it from `launch_activate_socket` where Linux takes `LISTEN_FDS` |
+| the socket | `mecha-vault.socket`, `/run/mecha-vault/vault.sock` | the daemon's `Sockets` entry, `/var/run/mecha-vault.sock`, where the probe measured it; the service takes it from `launch_activate_socket` where Linux takes `LISTEN_FDS`. A Mac has no `/run`, so `relay::SOCKET`, documented today as the path "on every machine", becomes one value per system. Linux's socket sits in a directory of its own; a Mac's is flat in `/var/run`, which macOS empties at boot, so its own owner, group and mode are its only gate, as measured |
 | the binaries | `/usr/local/bin`, root's | the same, root's (`/usr/local/bin` is `root:wheel` `0755` on a Mac); `install.sh`'s check that only root can write the directory reads a Mac's access lists with `ls -le`, as Linux's reads `getfacl` |
 | the key | `LoadCredentialEncrypted=` | O13; recommended, a file only the vault's user reads, kept out of Time Machine (§12.3) |
 | the definitions | `/etc/mecha-vault-vendors`, root's | the same path, which is `/private/etc` |
@@ -1263,14 +1274,14 @@ can open.
 
 ### 12.3 The key
 
-Three places a Mac can keep it, by what a copy of the vault's files is
-worth:
+Two places a Mac can keep it, by what a copy of the vault's files is
+worth (the System keychain is not a third: the vault's user cannot read it
+without being root, which V13 rules out):
 
 | | A copied disk or backup | The owner's processes | Root |
 |---|---|---|---|
 | (a) **Sealed to the Secure Enclave by the vault's user** | nothing: the token opens on this Mac only (§12.1 item 5) | nothing: refused even with the file in hand | can become the vault's user |
 | (b) A plain file the vault's user can read, excluded from Time Machine | a disk: nothing while FileVault is locked; a backup: not in it (§12.1 item 6) | nothing, by the file's mode | reads it |
-| (c) The System keychain | depends on the backup | nothing | reads it, and the vault's user cannot without being root |
 
 (b) is the simplest that holds: the installer makes 32 random bytes as
 root into the vault's home, `0600`, the vault's, and excludes the file from
@@ -1312,9 +1323,10 @@ plus:
 - a Seatbelt-confined child's connect to the socket fails, beside a
   control with `network*` allowed that connects.
 
-A GitHub-hosted macOS runner is a VM with no Secure Enclave, so the gate
-runs on the owner's Mac, as the open browser's does (`BROWSER-DESIGN.md`
-§10 step 7), and the installer's own checks say what they found there.
+The installer needs root and a GitHub-hosted runner is a throwaway VM
+with no Secure Enclave, so the gate runs on the owner's Mac, as the open
+browser's does (its step 7, which #1101 adds), and the installer's own
+checks say what they found there.
 
 ## Sources
 
