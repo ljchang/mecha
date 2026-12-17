@@ -1,12 +1,15 @@
 //! The browser's wall on a Mac: a Linux VM with no network device, one per
 //! run, from Apple's `container` (`BROWSER-DESIGN.md` §12, BRM1).
 //!
-//! **Everything is pinned.** The `container` CLI by path and version, the
-//! VM's kernel by the sha256 of its file, its init image by digest, and the
-//! browser's image by the hash of what it is built from: base images by
-//! digest, Chrome for Testing (BRM3) and its spellcheck dictionary by
-//! sha256, and the inside program from the same sources mecha-core
-//! compiles (`super::inside`).
+//! **Every base and every download is pinned.** The `container` CLI by
+//! path and version, the VM's kernel by the sha256 of its file, its init
+//! image by digest, and the browser's image by the hash of what it is built
+//! from: base images by digest, Chrome for Testing (BRM3) and its
+//! spellcheck dictionary by sha256, and the inside program from the same
+//! sources mecha-core compiles (`super::inside`). **Not pinned: the Debian
+//! packages Chrome links** (`apt-get install` resolves names against the
+//! archive, signed but live), so two builds of one tag can differ in those
+//! libraries; the tag names what was asked for, not every byte that came.
 //!
 //! **One VM per run, reaped by name.** A killed `container run` client
 //! leaves its VM running (research M-C9), so each VM is named for its run

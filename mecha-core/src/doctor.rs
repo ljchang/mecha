@@ -715,6 +715,36 @@ pub fn check_browser_vms() -> Vec<Finding> {
     }
 }
 
+/// The browser's image, when the feature is on and that is all a Mac lacks:
+/// the one case a start goes on without `browse` (BRM4), named here so a
+/// skip that only a start's log said is a finding someone sees.
+#[cfg(target_os = "macos")]
+pub fn check_browser_image() -> Vec<Finding> {
+    browser_image_findings(crate::browser::vm::Vm::find_why().err())
+}
+
+/// [`check_browser_image`] given the answer: only `Image` is a finding
+/// here; a wall that cannot be built refuses every start and says so there.
+pub fn browser_image_findings(unready: Option<crate::browser::vm::Unready>) -> Vec<Finding> {
+    match unready {
+        Some(crate::browser::vm::Unready::Image(why)) => vec![Finding {
+            component: "browser".to_string(),
+            severity: Severity::Attention,
+            summary: "the browser's image is not built, so every start goes without `browse`"
+                .to_string(),
+            detail: why,
+            remedy: Some(Remedy {
+                description: "Build the browser's image (the feature stays on)".to_string(),
+                argv: ["mecha", "features", "enable", "browser"]
+                    .map(String::from)
+                    .to_vec(),
+                needs_terminal: false,
+            }),
+        }],
+        _ => Vec::new(),
+    }
+}
+
 /// Whether a confined `shell` is confined away from the mecha home. Not a
 /// store, so not in [`examine`]: the caller hands in the loaded `[sandbox]`.
 /// An unconfined `shell` is not a finding: it is the stock default, and a
@@ -3700,6 +3730,27 @@ fn render_age(now: DateTime<Utc>, stamp: &str) -> String {
         Some(age) if age >= chrono::Duration::hours(1) => format!("{}h ago", age.num_hours()),
         Some(age) => format!("{}m ago", age.num_minutes().max(0)),
         None => stamp.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod browser_image_tests {
+    use super::*;
+    use crate::browser::vm::Unready;
+
+    /// Only an image not built is doctor's to name here, with the command
+    /// that builds it; a wall refuses every start and says so there.
+    #[test]
+    fn a_stale_image_is_a_finding_with_its_command_and_a_wall_is_not() {
+        let found = browser_image_findings(Some(Unready::Image("not built".into())));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].detail, "not built");
+        assert_eq!(
+            found[0].remedy.as_ref().unwrap().argv,
+            ["mecha", "features", "enable", "browser"]
+        );
+        assert!(browser_image_findings(Some(Unready::Wall("no kernel".into()))).is_empty());
+        assert!(browser_image_findings(None).is_empty());
     }
 }
 

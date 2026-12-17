@@ -556,7 +556,8 @@ fn a_vm_with_a_network_device_is_refused_by_the_inside_program() {
             .spawn()
             .unwrap();
         let began = Instant::now();
-        while began.elapsed() < Duration::from_secs(15) {
+        // The boot, then the inside's own HELLO limit, with margin.
+        while began.elapsed() < Duration::from_secs(30) {
             if let Some(status) = child.try_wait().unwrap() {
                 let mut said = String::new();
                 std::io::Read::read_to_string(child.stderr.as_mut().unwrap(), &mut said).unwrap();
@@ -571,9 +572,10 @@ fn a_vm_with_a_network_device_is_refused_by_the_inside_program() {
     let (ok, said) = run(with_a_network).expect("the inside program refuses at once");
     assert!(!ok && said.contains("start condition 4"), "{said}");
     // With the run's flags every condition holds, and it waits at the
-    // handshake for an outside that never speaks.
-    let said = run(|_| {}).map(|(_, said)| said).unwrap_or_default();
-    assert!(!said.contains("start condition"), "{said}");
+    // handshake for an outside that never speaks, and ends there: shown by
+    // what it said, so an exit for any other reason does not pass.
+    let (ok, said) = run(|_| {}).expect("it reaches the handshake and ends there");
+    assert!(!ok && !said.contains("start condition") && said.contains("HELLO"), "{said}");
 }
 
 /// With `--network none` no address of the Mac answers from the VM: a

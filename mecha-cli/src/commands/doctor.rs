@@ -55,6 +55,10 @@ pub async fn execute(args: Args) -> Result<()> {
     match mecha_core::config::Config::load_global() {
         Ok(cfg) => {
             findings.extend(doctor::check_shell_confinement(&cfg.sandbox, &home));
+            #[cfg(target_os = "macos")]
+            if mecha_core::feature::switched_on(&cfg, mecha_core::feature::Feature::Browser) {
+                findings.extend(doctor::check_browser_image());
+            }
             findings.extend(doctor::check_mail_rule_shell(&home, &cfg));
             if mecha_core::feature::switched_on(&cfg, mecha_core::feature::Feature::MailRules) {
                 findings.extend(mail_rules_timer());

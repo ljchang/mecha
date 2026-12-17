@@ -31,8 +31,9 @@ pub struct Inside {
     pub browser: String,
     pub args: Vec<String>,
     /// Check the VM's start conditions (§12.3, 4 to 6) before the browser
-    /// starts, and refuse to start it unless each holds.
-    #[serde(default)]
+    /// starts, and refuse to start it unless each holds. No default: a
+    /// field that went missing would read as "do not check", so it is an
+    /// error before any browser starts.
     pub probe: bool,
     /// A directory of spellcheck dictionaries to copy into the profile
     /// before the browser starts. Chrome for Testing downloads its
