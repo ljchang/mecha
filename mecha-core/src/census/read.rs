@@ -635,7 +635,7 @@ pub(super) fn session(
         return unreadable(&mut e.grew_while_read);
     };
     if !after.is_file() || after.len() != before.len() {
-        return reject(&mut e.grew_while_read);
+        return unreadable(&mut e.grew_while_read);
     }
     Ok(Some(sample.record(trace, taint, measures)))
 }
