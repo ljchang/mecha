@@ -1028,6 +1028,15 @@ mod mac_tests {
     #[test]
     #[cfg(not(feature = "macos-vm-tests"))]
     fn requiring_every_backend_on_a_mac_requires_the_vm_tests() {
+        // Only a Mac that has the pinned `container` can run them: a CI
+        // runner, which cannot, sets the variable for its other backends
+        // and must not go red here.
+        if !super::CONTAINER_PATHS
+            .iter()
+            .any(|p| Path::new(p).is_file())
+        {
+            return;
+        }
         assert!(
             std::env::var_os("MECHA_TEST_REQUIRE_BACKENDS").is_none(),
             "MECHA_TEST_REQUIRE_BACKENDS is set and the browser's VM tests were left out: \
