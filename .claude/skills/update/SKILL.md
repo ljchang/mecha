@@ -256,6 +256,19 @@ until it is updated too. Update both machines before editing the charter
 from either; `mecha doctor` on the stale one reports it as the emergency it
 is.
 
+**On a Mac with the open browser on, rebuild its image after installing.**
+The image's tag is a hash of mecha's own browser sources, so a new binary
+that changed any of them names an image that is not built yet, and every
+`run`, `chat` and `tui` then refuses its start, as a browser that cannot
+start its wall must (review of #1123). `mecha features enable browser`
+builds it (minutes, the browser's one step with a network) and is a no-op
+when the image is current:
+
+```bash
+mecha features --json | jq -r '.[] | select(.id == "browser") | .state'   # on?
+mecha features enable browser
+```
+
 ### 1b. The web app's assets
 
 `mecha serve` serves the UI from `[web] assets` in the live config, which

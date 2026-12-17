@@ -186,7 +186,7 @@ fn probe_args(
     args
 }
 
-fn without_network(args: &mut Vec<String>) {
+fn with_a_network(args: &mut Vec<String>) {
     let at = args.iter().position(|a| a == "--network").unwrap();
     args[at + 1] = "default".into();
     args.retain(|a| a != "--no-dns");
@@ -546,7 +546,7 @@ fn a_vm_with_a_network_device_is_refused_by_the_inside_program() {
         let _ = child.wait();
         None
     };
-    let (ok, said) = run(without_network).expect("the inside program refuses at once");
+    let (ok, said) = run(with_a_network).expect("the inside program refuses at once");
     assert!(!ok && said.contains("start condition 4"), "{said}");
     // With the run's flags every condition holds, and it waits at the
     // handshake for an outside that never speaks.
@@ -603,7 +603,7 @@ fn the_vm_reaches_no_address_of_the_mac() {
         !walled.contains("REACHED") && !walled.contains("RESOLVED"),
         "{walled}"
     );
-    let control = reached(without_network);
+    let control = reached(with_a_network);
     let reached_lines: Vec<&str> = control.lines().collect();
     for address in mine.iter().filter(|a| !a.starts_with("127.")) {
         assert!(

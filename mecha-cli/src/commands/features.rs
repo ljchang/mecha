@@ -673,6 +673,30 @@ pub(super) async fn enable_unwired(
     if reinstall && !can_install {
         println!("Nothing to reinstall here for {}.", ids.join(" "));
     }
+    // The browser's image on a Mac (`BROWSER-DESIGN.md` §12.3), the only
+    // step of the browser with a network, built before the switch is
+    // written: with the switch on and no image, every start refuses, since
+    // a browser that cannot start its wall refuses the start (review of
+    // #1123). So a build that fails switches nothing on, and `--no-install`
+    // switches it on only where the browser can already start.
+    #[cfg(target_os = "macos")]
+    if features.contains(&Feature::Browser) {
+        if no_install {
+            mecha_core::browser::vm::Vm::find().map_err(|why| {
+                anyhow::anyhow!(
+                    "the browser cannot start here ({why}); nothing was switched on. Without \
+                     --no-install this command builds the browser's image"
+                )
+            })?;
+        } else {
+            println!("Building the browser's image (a Linux VM's, with Chrome for Testing)...");
+            let tag = mecha_core::browser::vm::build_image().with_context(|| {
+                "building the browser's image — nothing was switched on; run the same command \
+                 again once that is fixed"
+            })?;
+            println!("The browser's image is {tag}.");
+        }
+    }
     let was = set(ids, true)?;
     follow_pictures(was, !no_install).await;
     if features.contains(&Feature::Image) {
@@ -692,20 +716,6 @@ pub(super) async fn enable_unwired(
     }
     if features.contains(&Feature::Voice) {
         voices_dir()?;
-    }
-    // The browser's image on a Mac (`BROWSER-DESIGN.md` §12.3): built once
-    // per mecha that changes it, the only step of the browser with a
-    // network. Said, never fatal, as the documents table above.
-    #[cfg(target_os = "macos")]
-    if features.contains(&Feature::Browser) && !no_install {
-        println!("Building the browser's image (a Linux VM's, with Chrome for Testing)...");
-        match mecha_core::browser::vm::build_image() {
-            Ok(tag) => println!("The browser's image is {tag}."),
-            Err(e) => println!(
-                "The browser's image was not built: {e:#}. `mecha features enable browser` \
-                 again builds it once that is fixed."
-            ),
-        }
     }
     Ok(features)
 }

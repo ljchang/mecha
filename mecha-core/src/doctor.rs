@@ -6152,10 +6152,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    /// A configured path that does not exist yet, reached through a symlink
-    /// the home resolves past, still counts — macOS's `/var` → `/private/var`
-    /// hid it in CI; a symlinked home shows the same thing on Linux.
-    #[cfg(unix)]
+    /// A browser VM no run holds is a finding with its delete as the
+    /// remedy, whether its owner is gone or cannot be read; a live run's VM
+    /// and a VM that is not mecha's are not.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn a_browser_vm_no_run_holds_is_reported_and_never_deleted() {
@@ -6190,6 +6189,10 @@ mod tests {
             && f.remedy.as_ref().unwrap().argv[1..3] == ["delete", "--force"]));
     }
 
+    /// A configured path that does not exist yet, reached through a symlink
+    /// the home resolves past, still counts — macOS's `/var` → `/private/var`
+    /// hid it in CI; a symlinked home shows the same thing on Linux.
+    #[cfg(unix)]
     #[test]
     fn a_mount_through_a_symlink_to_a_missing_guard_dir_is_still_reported() {
         use crate::sandbox::{Backend, SandboxConfig};

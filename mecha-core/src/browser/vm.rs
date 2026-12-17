@@ -784,12 +784,24 @@ mod tests {
             assert!(!line.contains(":latest"), "{line}");
         }
         assert_eq!(froms, 3);
-        for path in [BROWSER, DICTIONARIES, INSIDE_PROGRAM, POLICY_DIR] {
-            assert!(
-                CONTAINERFILE.contains(path.trim_end_matches("/chrome")),
-                "{path}"
-            );
+        // The browser is unpacked as a directory, `/opt/chrome`, whose
+        // `chrome` is the program.
+        let browser_dir = BROWSER.strip_suffix("/chrome").unwrap();
+        assert_eq!(browser_dir, "/opt/chrome");
+        for path in [browser_dir, DICTIONARIES, INSIDE_PROGRAM, POLICY_DIR] {
+            assert!(CONTAINERFILE.contains(path), "{path}");
         }
+        // The inside program is built by the toolchain the workspace pins,
+        // so moving one moves the other or this fails.
+        let channel = include_str!("../../../rust-toolchain.toml")
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("channel = "))
+            .unwrap()
+            .trim_matches('"');
+        assert!(
+            CONTAINERFILE.contains(&format!("docker.io/library/rust:{channel}-alpine@sha256:")),
+            "the image's Rust is not the workspace's {channel}"
+        );
         assert!(
             CONTAINERFILE.contains("--locked"),
             "the inside program builds from its lock"

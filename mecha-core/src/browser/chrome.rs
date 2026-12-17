@@ -451,7 +451,7 @@ pub struct Chrome {
     scratch: PathBuf,
     /// A Mac's VM, deleted by name when this is dropped, after the client
     /// is killed with the wall's task (`super::vm::Run`).
-    _vm: Option<super::vm::Run>,
+    vm: Option<super::vm::Run>,
 }
 
 /// How long a start may wait for the far side's first answer. Unbounded on
@@ -590,7 +590,7 @@ impl Chrome {
             proxy,
             wall,
             scratch: scratch.to_path_buf(),
-            _vm: vm,
+            vm,
         };
         // Asked, not assumed: a browser that did not start says nothing,
         // and the first real call would then fail with a page's words.
@@ -618,7 +618,7 @@ impl Chrome {
 
     /// The name of this run's VM on a Mac; none on Linux.
     pub fn vm_name(&self) -> Option<&str> {
-        self._vm.as_ref().map(|vm| vm.name())
+        self.vm.as_ref().map(|vm| vm.name())
     }
 }
 
