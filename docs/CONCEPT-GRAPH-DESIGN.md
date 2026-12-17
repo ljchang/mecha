@@ -917,9 +917,10 @@ switched deliveries off for that run, as a harness call honours what
 the run withholds today),
 `Agent::terms` (which
 feeds `jobs::arm` and the wrapper decision in `jobs::render`, so a
-missing entry there would arm both axes on an own-class delivery; it
-could not wrap one as outside content, because the wrapper also needs
-the result marked as from outside), `Agent::call_effect` (the effect
+missing entry there reads the tool as declaring both axes: that arms
+`private` on a structure delivery, which must arm nothing, and changes
+nothing for an own-class one, because `untrusted` and the wrapper both
+also need the result marked as from outside), `Agent::call_effect` (the effect
 class the recall site hands the execution record when it issues the
 call; a name it cannot find is recorded `Undeclared`), and
 `Agent::turn_taint`, the
@@ -1198,8 +1199,8 @@ security argument must err the other way.
 - **Groups that share a source of outside content are one.** The
   source is read from a field the sender does not write, and never
   parsed from a result's own bytes, where one sender could name a new
-  source in every message. One such field exists today, and it is not
-  in the session file: the front door's `frontdoor::Record::reply_to`,
+  source in every message. Two sources qualify today. The first is a
+  field a transport writes, and it is not in the session file: the front door's `frontdoor::Record::reply_to`,
   the address the box proved a stranger controls, written by the drain
   and joined to a session by `Record::triage_session`. Two groups that
   share one are merged for the floor. The Slack transport keeps no
@@ -1207,8 +1208,8 @@ security argument must err the other way.
   the one sender it holds lasts only while the connector runs), so a
   Slack session has no recorded source and falls under the
   once-per-tool rule below until a transport writes one.
-- **A fetched host is such a field only when nothing outside chose
-  it.** The host a fetch requested is in the call's input, which a
+- **A fetched host is the second, and only when nothing outside
+  chose it.** The host a fetch requested is in the call's input, which a
   model wrote, and §5.3 already says what that is worth: in a
   conversation that held outside content at that message, an argument
   is `outside`. A page that asks for a different host in each of three

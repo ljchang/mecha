@@ -414,7 +414,7 @@ Version 2 extends what the census **holds in memory** (§1), and says
 so: beside one transcript at a time, the per-session rows of counts and
 the grouping keys of §5, it holds the deterministic source identifiers
 the floor-group merge keys on and the entity identifiers it counts
-recurrence over. In version 2 the only such source is a fetched host
+recurrence over. Of the design's two sources, the only one version 2 can read is a fetched host
 requested while the conversation held no outside content. The front
 door's sender is in the front door's store, which §1 does not let the
 census read and version 2 does not add; mail and Slack record no
