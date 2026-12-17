@@ -557,9 +557,9 @@ refinement that clears the margin is kept; ties break deterministically.
 
 Matching sees only the prefix up to the prediction point: every
 "most", "last" and "absent" in a pattern is evaluated inside that
-prefix. Still to be fixed in writing before step 6: several failures in
-one episode, episodes that end at the failure, missing results, minimum
-coverage, and the search's bounds.
+prefix. Several failures in one episode, episodes that end at the
+failure, missing results, minimum coverage and the search's bounds were
+left open here and are settled in `CONCEPT-EVAL-DESIGN.md` (§1, §4).
 
 The language needs, at least, what the two existing extractors use.
 Step 0 passes only when it reproduces both exactly:
@@ -592,7 +592,9 @@ episode raises its priority for alignment.
 
 ## 8. Testing a concept
 
-v1's test could pass without measuring anything. The contract:
+v1's test could pass without measuring anything. The contract (its
+numbers, and what item 4 says is declared in advance, are in
+`CONCEPT-EVAL-DESIGN.md`):
 
 0. **Every eligible episode trains; its taint is carried, not used to
    exclude it** (rule 11, replacing "clean episodes only"). Rule 7 still

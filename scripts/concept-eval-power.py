@@ -9,14 +9,16 @@ One simulated test side has N independent points. A concept matches each
 point with probability COVER; where it matches it forecasts Q and the
 outcome is 1 with probability Q (the forecast frozen on train is exactly
 right, which is kind to the concept); elsewhere it abstains and the paired
-difference is zero. A side counts as found when it meets every part of the
+difference is zero. Q is the base rate moved towards whichever end has
+room: up at a base rate of one half or under, down above it, where the
+concept worth having is the one that says the failure persists. A move the
+base rate has no room for is left out and named, never clamped: a clamped
+row would repeat another row and read as a result. A side counts as found when it meets every part of the
 Tested rule: at least 8 matches, a gain of at least 0.04, and a one-sided
 sign-flip p-value at or under the level. Two levels are printed: 0.05 (one
 concept tested) and 0.01 (the first of five under Holm, the worst case).
 """
 import sys
-
-import numpy as np
 
 SEED = 20261217
 SIDES = 2000
@@ -25,13 +27,35 @@ MATCHES = 8
 GAIN = 0.04
 
 
+MOVES = ((0.4, 0.5), (0.4, 0.25), (0.3, 0.5), (0.3, 0.25), (0.2, 0.5))
+ROOM = 0.02
+
+
+def forecast(base, moved):
+    """The matched forecast, or None when the base rate has no room for the move."""
+    q = base + moved if base <= 0.5 else base - moved
+    return q if ROOM <= q <= 1 - ROOM else None
+
+
+def difference(base, q, y):
+    """One matched point's paired difference: baseline error less the concept's."""
+    return (base - y) ** 2 - (q - y) ** 2
+
+
+def rows(base):
+    """(moved, cover, q) for every move the base rate has room for."""
+    return [(m, c, forecast(base, m)) for m, c in MOVES if forecast(base, m) is not None]
+
+
 def power(rng, n, cover, base, q):
+    import numpy as np
+
     found = [0, 0, 0]
     for _ in range(SIDES):
         matched = rng.random(n) < cover
         m = int(matched.sum())
         y = (rng.random(m) < q).astype(float)
-        d = (base - y) ** 2 - (q - y) ** 2
+        d = difference(base, q, y)
         gain = d.sum() / n
         if gain <= 0 or m == 0:
             continue
@@ -47,15 +71,19 @@ def power(rng, n, cover, base, q):
 
 def main():
     base = float(sys.argv[1]) if len(sys.argv) > 1 else 0.5
+    import numpy as np
+
     rng = np.random.default_rng(SEED)
     print(f"base rate {base}; {SIDES} sides a row, {DRAWS} sign-flip draws")
     print("moved cover true_gain points | p_only  rule@0.05  rule@0.01")
-    for moved, cover in ((0.4, 0.5), (0.4, 0.25), (0.3, 0.5), (0.3, 0.25), (0.2, 0.5)):
-        q = min(base + moved, 0.98)
+    for moved, cover in MOVES:
+        if forecast(base, moved) is None:
+            print(f"{moved:.2f}  {cover:.2f}  left out: a base rate of {base} has no room to move by {moved}")
+    for moved, cover, q in rows(base):
         for n in (30, 60, 120, 240):
             p_only, one, five = power(rng, n, cover, base, q)
             print(
-                f"{q - base:.2f}  {cover:.2f}  {cover * (base - q) ** 2:.3f}     {n:4d}  |"
+                f"{abs(q - base):.2f}  {cover:.2f}  {cover * (base - q) ** 2:.3f}     {n:4d}  |"
                 f" {p_only:.2f}    {one:.2f}       {five:.2f}"
             )
 

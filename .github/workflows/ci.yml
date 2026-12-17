@@ -341,6 +341,10 @@ jobs:
       # uncommitted work, a merge in flight and a `gh` that could not answer
       # never land in `remove`.
       - run: python3 scripts/test_worktree_audit.py
+      # The concept evaluation contract's power table is this script's
+      # output: that its gain column is the expected difference, and that
+      # no base rate makes two rows the same row.
+      - run: python3 scripts/test_concept_eval_power.py
 
   # The history task source a driven run is set up and graded by
   # (eval/fixtures/mecha_history.py, DRIVER-DESIGN.md §3): that the run's clone

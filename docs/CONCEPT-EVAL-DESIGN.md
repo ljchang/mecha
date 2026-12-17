@@ -61,21 +61,25 @@ any outcome.
   it (the store follows the inputs). A side that falls under a floor of
   §4 because of a forget makes that generation's remaining results
   inconclusive; it is never topped up from another side.
-- **Later generations.** A group keeps the side it was first given for
-  as long as that side has been *used*: a group mining has read stays
-  train, and a group whose outcomes selection has read stays
-  validation. A test group moves to train in the next generation, once
-  the generation that tested on it is scored and frozen: its outcomes
-  have been revealed, so it can never be a test again, and it is the
-  newest evidence there is. Groups first seen since the last cut are
-  ordered as above and cut into the new validation and test sides, half
-  each. So every generation is tested on work newer than everything it
-  learned from, and no outcome is scored on twice.
-- **Shadow matches.** A group that supplied a shadow match (§6) had
-  its outcome read to decide a concept's admission. It joins train in
-  the next generation and is never on a validation or a test side, so a
-  variant of that concept is not scored on an outcome that already
-  decided its predecessor.
+- **Groups seen after the cut are dealt into two pools on sight.** A
+  group first seen since the last cut is **held** or **shadow**, by the
+  low bit of the digest of its earliest session id, so about half go to
+  each and no later reading can choose. Held groups are kept unread for
+  the next cut. Shadow groups are the only ones the shadow reader of §6
+  may match. Without the two pools, shadow and the next test side would
+  draw on the same new groups, and a few concepts in shadow could spend
+  every one of them: the next generation would then miss its floor and
+  report "record more" when the records had been spent.
+- **Later generations.** At the next cut, every group the last
+  generation used joins train: its train side, its validation side
+  (selection read those outcomes), its test side once that generation
+  is scored and frozen (its outcomes have been revealed, so it can
+  never be a test again), and every shadow group, matched or not. The
+  held groups are ordered as above and cut into the new validation and
+  test sides, half each. So every generation is tested on work newer
+  than everything it learned from, no outcome decides twice, and
+  validation is the size of test at every cut, which is the reason the
+  census gives it no floor of its own.
 - **Descendants.** A session that received a delivery is not a point
   (§1), so a concept's own descendants are on no side.
 
@@ -105,9 +109,11 @@ validation is read, and are not re-estimated on validation or test.
 
 **The cost of structure** applies where candidates are compared, on
 train folds and on validation, and never on test: 0.002 of gain per
-role, per constraint and per nested concept. It is a tie-breaker
-towards the smaller of two patterns that predict alike, an order of
-magnitude under the smallest gain worth having (§4).
+role, per constraint and per nested concept, and never more than 0.01
+for one pattern however large. It is a tie-breaker towards the smaller
+of two patterns that predict alike: the cap keeps it a quarter of the
+smallest gain worth having (§4) at the search bound, where uncapped it
+would be 0.026 and would outrank a real difference in gain.
 
 **The prediction record** (design §8 item 3) is written for every point
 of a side before any outcome of that side is read: the concept's
@@ -197,16 +203,23 @@ Read plainly:
 - The simulation is kind to the concept in one way: it assumes the
   forecast frozen on train is exactly right on test. A forecast
   estimated from 8 train matches is not, so real figures are lower.
-- A base rate far from 0.5 changes the table. The script takes the
-  base rate as its argument, and the table is printed again for the
-  generation's own `b` with that generation's report, from `b` and the
-  side sizes alone, before the test side is read.
+- The table above is a selection of the script's rows; the script
+  prints every size for every row, and the p-value alone beside the
+  whole rule.
+- A base rate far from 0.5 changes the table, and not symmetrically.
+  The script takes the base rate as its argument and moves the forecast
+  towards the end that has room, leaving out by name a move there is no
+  room for. At a base rate of 0.75 the strong concept of the first row
+  is found 0.44 of the time at 30 points where at 0.5 it is 0.70. The
+  table is printed again for the generation's own `b` with that
+  generation's report, from `b` and the side sizes alone, before the
+  test side is read.
 
 ## 6. The shadow rate
 
 A Tested concept is looked up in live runs and logged, never shown
 (design §9). A **shadow match** is one independent point (§1, one per
-origin group, none of them in the generation's manifest) at which the
+origin group, from the shadow pool of §2 only) at which the
 concept matched; its record, `Artifact::ShadowLog`, is written at the
 point, before the next batch exists. The match **lined up** when the
 outcome was the one the concept called more likely: `y = 1` where its
