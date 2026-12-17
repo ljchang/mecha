@@ -192,6 +192,14 @@ pub fn fate(
     let Ok(pid) = pid.parse::<u32>() else {
         return Fate::Unreadable(format!("`{}` names an owner `{pid}`", listed.id));
     };
+    // Only a VM mecha named is ever deleted: the labels alone are not
+    // proof enough for the one thing here that deletes.
+    if !named {
+        return Fate::Unreadable(format!(
+            "`{}` carries the browser's labels and not its name",
+            listed.id
+        ));
+    }
     if !alive(pid) {
         return Fate::Reap;
     }
@@ -835,6 +843,16 @@ mod tests {
         ));
         assert!(matches!(
             fate(&listed("other", &[(LABEL_PID, "11")]), alive, started),
+            Fate::Unreadable(_)
+        ));
+        // Both labels and a dead owner, and not mecha's name: left, never
+        // deleted.
+        assert!(matches!(
+            fate(
+                &listed("other", &[(LABEL_PID, "999999"), (LABEL_STARTED, "1.0")]),
+                alive,
+                started
+            ),
             Fate::Unreadable(_)
         ));
     }

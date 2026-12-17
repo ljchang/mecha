@@ -1303,6 +1303,7 @@ fn browse_off(
     opts.no_browse
         || !cfg!(any(target_os = "linux", target_os = "macos"))
         || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Browser)
+        || !cfg.tools.registers(mecha_core::tool::browse::BROWSE)
         || image_unbuilt()
 }
 
