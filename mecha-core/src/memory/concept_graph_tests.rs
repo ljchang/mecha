@@ -8,7 +8,7 @@ use crate::{
 };
 use std::{fs, path::Path};
 
-fn fixture(dir: &Path) -> Result<Memory> {
+pub(in crate::memory) fn fixture(dir: &Path) -> Result<Memory> {
     // Production migration requires a key. Use the same DDL on a plaintext
     // fixture so the byte checks can see evidence and index content.
     let db =

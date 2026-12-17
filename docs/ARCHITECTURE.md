@@ -15522,6 +15522,12 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   node’s `least_trusted` word survives a lost sighting, since recomputing
   it could turn outside content into a local value. The last sighting
   takes the node and its stable identifier.
+- **Keep the split on each session** (`memory::concept_manifest`,
+  `CONCEPT-EVAL-DESIGN.md` §2). Cut whole census origins and copy a
+  deal from surviving rows. Recomputing the deal after a forget could
+  put work already read in shadow into a later test. A join replaces
+  immutable graph records and removes their dependents in one transaction.
+  Scored test rows stay frozen, with affected points returned to the caller.
 - **The code library is kept in the home store and read by no one else**
   (`tool::library`, `SessionMemory::library_kept`). Six kinds of evidence
   record under connectors that begin `memory::HIDDEN_FROM_RECALL`, which

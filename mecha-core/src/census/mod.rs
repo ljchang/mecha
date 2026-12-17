@@ -440,3 +440,68 @@ impl fmt::Display for Report {
         writeln!(f, "Independence counts are upper bounds. Reworded requests and quoted results can hide shared origins.")
     }
 }
+
+// Only the manifest needs identifiers. Keep them out of Report and its wire format.
+#[cfg(feature = "memory-prototype")]
+#[allow(dead_code)] // The first producer is the miner.
+pub(crate) mod origins {
+    use super::*;
+    use anyhow::{ensure, Result};
+
+    pub(crate) struct OriginSession {
+        pub id: String,
+        pub created: DateTime<Utc>,
+    }
+
+    pub(crate) struct OriginGroup {
+        pub sessions: Vec<OriginSession>,
+        /// Index of the first scoreable session, independent of taint.
+        pub point: Option<usize>,
+    }
+
+    /// Use the same admission and components as count. An unread carry could
+    /// put one origin on two sides, so a partial walk cannot make a cut.
+    pub(crate) fn origin_groups(paths: &Paths, now: DateTime<Utc>) -> Result<Vec<OriginGroup>> {
+        let stores = read::Stores::for_groups(paths)?;
+        let Some((listed, 0)) = read::listing(paths) else {
+            anyhow::bail!("incomplete session listing");
+        };
+        let Some((carries, 0)) = &stores.carries else {
+            anyhow::bail!("incomplete carry ledger");
+        };
+        let scan = Scan::for_experiment_home(paths.experiment_home);
+        let mut measures = stores.measures();
+        let mut rows = Vec::new();
+        let mut ids = BTreeSet::new();
+        for (meta, path) in listed {
+            if !scan.admits(&meta) {
+                continue;
+            }
+            ensure!(ids.insert(meta.id.clone()), "ambiguous session identity");
+            if let Some(row) = read::session(&meta, &path, now, &stores, &mut measures)
+                .map_err(|_| anyhow::anyhow!("incomplete session walk"))?
+            {
+                rows.push(row);
+            }
+        }
+        Ok(measure::components(&rows, carries)
+            .into_iter()
+            .map(|group| OriginGroup {
+                // Eval §1 also rules out missing earlier results. The v1
+                // census counts those separately but can still score them.
+                point: group.iter().position(|row| {
+                    row.point
+                        .as_ref()
+                        .is_some_and(|p| p.scoreable() && !p.unsettled_first)
+                }),
+                sessions: group
+                    .into_iter()
+                    .map(|row| OriginSession {
+                        id: row.id.clone(),
+                        created: row.created,
+                    })
+                    .collect(),
+            })
+            .collect())
+    }
+}

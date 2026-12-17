@@ -40,6 +40,7 @@ pub(super) struct Drafts {
 
 pub(super) struct Stores<'a> {
     paths: &'a Paths,
+    strict_io: bool,
     pub surfaces: Option<SurfaceStore>,
     open: BTreeSet<String>,
     writing_at_start: BTreeSet<String>,
@@ -262,6 +263,7 @@ impl<'a> Stores<'a> {
         );
         let stores = Self {
             paths,
+            strict_io: false,
             // Absent is empty here too: no surface loads, so every session
             // is counted as one that could not be asked.
             surfaces: check(
@@ -290,6 +292,29 @@ impl<'a> Stores<'a> {
             writing_at_start: tasks?.into_iter().chain(triggers?).collect(),
         };
         Some(stores)
+    }
+
+    // Read only stores used by eligibility, grouping and point selection.
+    // A store error can contain an identifier, so discard its details.
+    #[cfg(feature = "memory-prototype")]
+    pub fn for_groups(paths: &'a Paths) -> Result<Self> {
+        let load = || -> Result<Self> {
+            Ok(Self {
+                paths,
+                strict_io: true,
+                writing_at_start: writers(&paths.task_markers)?
+                    .into_iter()
+                    .chain(writers(&paths.trigger_markers)?)
+                    .collect(),
+                open: question_ids(&paths.questions)?,
+                carries: Some(carries(&paths.trigger_ledger)?),
+                surfaces: None,
+                drafts: None,
+                verdicts: None,
+                closures: None,
+            })
+        };
+        load().map_err(|_| anyhow::anyhow!("incomplete origin stores"))
     }
 
     pub fn measures(&self) -> Measures {
@@ -526,8 +551,15 @@ pub(super) fn session(
     measures: &mut Measures,
 ) -> Result<Option<Row>, Store> {
     let e = &mut measures.excluded;
+    let unreadable = |bucket: &mut usize| {
+        if stores.strict_io {
+            Err(Store::Sessions)
+        } else {
+            reject(bucket)
+        }
+    };
     let Ok(before) = path.symlink_metadata() else {
-        return reject(&mut e.torn);
+        return unreadable(&mut e.torn);
     };
     if before.len() > MAX {
         return reject(&mut e.too_large);
@@ -538,7 +570,7 @@ pub(super) fn session(
             .and_then(|f| f.take(MAX + 1).read_to_string(&mut text))
             .is_err()
     {
-        return reject(&mut e.torn);
+        return unreadable(&mut e.torn);
     }
     if text.len() as u64 > MAX {
         return reject(&mut e.too_large);
@@ -596,10 +628,10 @@ pub(super) fn session(
     if tasks.contains(&meta.id) || triggers.contains(&meta.id) {
         return reject(&mut e.live);
     }
-    if !path
-        .symlink_metadata()
-        .is_ok_and(|m| m.is_file() && m.len() == before.len())
-    {
+    let Ok(after) = path.symlink_metadata() else {
+        return unreadable(&mut e.grew_while_read);
+    };
+    if !after.is_file() || after.len() != before.len() {
         return reject(&mut e.grew_while_read);
     }
     Ok(Some(sample.record(trace, taint, measures)))

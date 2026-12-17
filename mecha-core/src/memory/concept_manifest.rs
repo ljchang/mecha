@@ -1,0 +1,450 @@
+//! CONCEPT-EVAL-DESIGN §2. Decide a side once per origin. Each session
+//! keeps its own copy so forgetting a relative cannot move the survivors.
+
+use super::{
+    concept_graph::{source, write::*},
+    sql, task, Memory,
+};
+use crate::census::origins::OriginGroup;
+use anyhow::{ensure, Context, Result};
+use rusqlite::{Connection, Transaction, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+
+// Earlier means more read. Unknown has no rank and cannot enter a plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Assignment {
+    Train,
+    Validation,
+    Shadow,
+    Test,
+    Held,
+    #[serde(other)]
+    Unknown,
+}
+
+use Assignment::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Row {
+    pub assignment: Assignment,
+    pub generation: u64,
+    pub ordinal: usize,
+}
+
+pub(crate) enum Change<'a> {
+    First(&'a [OriginGroup]),
+    Deal {
+        group: &'a OriginGroup,
+        first_seen: &'a str,
+    },
+    // Supply both groups as they stood before the bridge. The merged
+    // census has only one point and cannot say which test point was lost.
+    Join {
+        left: &'a OriginGroup,
+        right: &'a OriginGroup,
+        bridge: Option<&'a str>,
+        scored: bool,
+    },
+    Next {
+        groups: &'a [OriginGroup],
+        scored: bool,
+    },
+}
+
+pub(crate) enum Impact<'a> {
+    None,
+    Dropped(Vec<&'a str>),
+    JoinedAfterScoring { points: Vec<&'a str>, count: usize },
+}
+
+type Rows<'a> = Vec<(&'a str, Row)>;
+
+fn members(group: &OriginGroup) -> impl Iterator<Item = &str> {
+    group.sessions.iter().map(|s| s.id.as_str())
+}
+
+struct Ranked<'a> {
+    group: &'a OriginGroup,
+    digest: String,
+    used: bool,
+}
+
+// Both cuts take the caller's digests. Order the used groups first on
+// later cuts so only the held suffix participates in the split.
+fn cut(generation: u64, mut groups: Vec<Ranked<'_>>) -> Rows<'_> {
+    groups.sort_by(|a, b| {
+        let key = |g: &Ranked<'_>| (!g.used, g.group.sessions.last().map(|s| s.created));
+        key(a).cmp(&key(b)).then_with(|| a.digest.cmp(&b.digest))
+    });
+    let n = groups.len();
+    let (train, validation_end) = if generation == 1 {
+        (n * 3 / 5, n * 4 / 5)
+    } else {
+        let train = groups.iter().take_while(|g| g.used).count();
+        // Give validation the odd held group. Test never gets the larger half.
+        (train, n - (n - train) / 2)
+    };
+    let mut rows = Vec::new();
+    for (ordinal, g) in groups.into_iter().enumerate() {
+        let assignment = if ordinal < train {
+            Train
+        } else if ordinal < validation_end {
+            Validation
+        } else {
+            Test
+        };
+        let row = Row {
+            assignment,
+            generation,
+            ordinal,
+        };
+        rows.extend(members(g.group).map(|id| (id, row)));
+    }
+    rows
+}
+
+fn deal(generation: u64, ordinal: usize, digest: &str) -> Result<Row> {
+    // source_digest is hexadecimal. Use the low bit of the value, since
+    // the ASCII spelling has the opposite parity for a through f.
+    let bit = digest
+        .chars()
+        .next_back()
+        .and_then(|c| c.to_digit(16))
+        .context("missing source digest")?
+        & 1;
+    Ok(Row {
+        assignment: if bit == 0 { Held } else { Shadow },
+        generation,
+        ordinal,
+    })
+}
+
+fn join<'a>(
+    left: (&'a OriginGroup, Row),
+    right: (&'a OriginGroup, Row),
+    bridge: Option<&'a str>,
+    scored: bool,
+) -> Result<(Rows<'a>, Impact<'a>)> {
+    let groups = [left, right];
+    let winner = [left.1, right.1]
+        .into_iter()
+        .min_by_key(|r| (r.assignment, r.ordinal))
+        .unwrap();
+    let mut rows = Vec::new();
+    let mut points = Vec::new();
+    let mut lost_test = false;
+    for (group, old) in groups {
+        ensure!(
+            old.assignment != Unknown && old.generation == winner.generation,
+            "incompatible manifest groups"
+        );
+        if old.assignment == Test && winner.assignment != Test {
+            lost_test = true;
+            if let Some(i) = group.point {
+                points.push(group.sessions.get(i).context("invalid point")?.id.as_str());
+            }
+        }
+        if old != winner && !(scored && old.assignment == Test) {
+            rows.extend(members(group).map(|id| (id, winner)));
+        }
+    }
+    if let Some(id) = bridge {
+        rows.push((id, winner));
+    }
+    let impact = if !lost_test {
+        Impact::None
+    } else if scored {
+        Impact::JoinedAfterScoring {
+            count: points.len(),
+            points,
+        }
+    } else {
+        Impact::Dropped(points)
+    };
+    Ok((rows, impact))
+}
+
+struct Record {
+    id: String,
+    row: Row,
+}
+
+// Use the source already on the graph record. The payload and evidence
+// carry neither a raw session id nor another digest of that id.
+fn digest(instance: &str, session: &str) -> Result<String> {
+    sql::source_digest(instance, &source(session))
+}
+
+type Index = BTreeMap<String, Record>;
+
+fn load(conn: &Connection, generation: u64, only: Option<&str>) -> Result<Index> {
+    let mut query = conn.prepare(
+        "SELECT id,source,json_extract(body,'$.artifact.data'),inputs,
+                EXISTS(SELECT 1 FROM suppression WHERE digest=source)
+         FROM graph_record WHERE (?1 IS NULL OR source=?1)
+         AND json_extract(body,'$.artifact.kind')='manifest'",
+    )?;
+    let mut records = query.query([only])?;
+    let mut index = Index::new();
+    while let Some(record) = records.next()? {
+        let suppressed: bool = record.get(4)?;
+        if suppressed && only.is_some() {
+            continue;
+        }
+        let data: String = record.get(2)?;
+        let row: Row =
+            serde_json::from_str(&data).map_err(|_| anyhow::anyhow!("invalid manifest data"))?;
+        if only.is_none() {
+            ensure!(
+                row.generation <= generation,
+                "generation already superseded"
+            );
+        }
+        if row.generation != generation {
+            continue;
+        }
+        ensure!(
+            !suppressed && record.get::<_, i64>(3)? == 0,
+            "unavailable manifest source"
+        );
+        let stored = Record {
+            id: record.get(0)?,
+            row,
+        };
+        ensure!(
+            index.insert(record.get(1)?, stored).is_none(),
+            "duplicate manifest row"
+        );
+    }
+    Ok(index)
+}
+
+// A graph record is immutable. Delete the old revision and everything
+// computed over it before inserting the replacement. Deleting just the
+// revision would cascade away links while leaving their outputs readable.
+fn erase(tx: &Transaction<'_>, id: &str) -> Result<()> {
+    tx.execute(
+        "WITH RECURSIVE erased(id) AS (
+           SELECT ?1 UNION SELECT output FROM graph_input JOIN erased ON input=erased.id
+         ) DELETE FROM graph_record WHERE id IN (SELECT id FROM erased)",
+        [id],
+    )?;
+    tx.execute(
+        "DELETE FROM graph_node WHERE NOT EXISTS
+         (SELECT 1 FROM graph_record WHERE node=graph_node.id)",
+        [],
+    )?;
+    Ok(())
+}
+
+fn insert(tx: &Transaction<'_>, instance: &str, session: &str, row: Row) -> Result<()> {
+    ensure!(row.assignment != Unknown, "unknown manifest assignment");
+    let data = serde_json::to_string(&row)?;
+    let projection = Projection {
+        session,
+        evidence: Evidence {
+            locator: "concept-manifest-v1".into(),
+            digest: Sha256::digest(data.as_bytes()).into(),
+            channel: Channel::Derived,
+            corroboration: Corroboration::Unverified,
+            completeness: Completeness::Full,
+            occurred_at: None,
+            scopes: BTreeSet::new(),
+        },
+        consulted: &[],
+        revisions: &[],
+    };
+    Memory::insert_manifest(tx, instance, projection, data)
+}
+
+struct Snapshot<'a> {
+    instance: &'a str,
+    index: Index,
+}
+
+impl Snapshot<'_> {
+    fn lookup(&self, id: &str) -> Result<Option<Row>> {
+        let key = digest(self.instance, id)?;
+        let row = self.index.get(&key).map(|record| record.row);
+        ensure!(
+            row.is_none_or(|r| r.assignment != Unknown),
+            "unknown manifest assignment"
+        );
+        Ok(row)
+    }
+
+    fn complete(&self, group: &OriginGroup) -> Result<Row> {
+        let id = members(group).next().context("empty origin")?;
+        let row = self.lookup(id)?.context("missing manifest row")?;
+        let mut seen = BTreeSet::new();
+        for id in members(group) {
+            ensure!(
+                seen.insert(id) && self.lookup(id)? == Some(row),
+                "inconsistent origin"
+            );
+        }
+        let count = self
+            .index
+            .values()
+            .filter(|r| r.row.ordinal == row.ordinal)
+            .count();
+        ensure!(count == seen.len(), "incomplete origin");
+        Ok(row)
+    }
+
+    fn plan_cut<'a>(&self, generation: u64, groups: &'a [OriginGroup]) -> Result<Rows<'a>> {
+        let mut ranked = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut ordinals = BTreeMap::new();
+        for (i, group) in groups.iter().enumerate() {
+            let first = members(group).next().context("empty origin")?;
+            let mut used = false;
+            for id in members(group) {
+                ensure!(seen.insert(id), "duplicate session in cut");
+                if generation > 1 {
+                    let row = self.lookup(id)?.context("undealt origin")?;
+                    // A scored join can leave several ordinals in one
+                    // component. Never let one ordinal split across sides.
+                    ensure!(
+                        *ordinals.entry(row.ordinal).or_insert(i) == i,
+                        "split origin"
+                    );
+                    used |= row.assignment != Held;
+                }
+            }
+            ranked.push(Ranked {
+                group,
+                digest: digest(self.instance, first)?,
+                used,
+            });
+        }
+        if generation > 1 {
+            ensure!(seen.len() == self.index.len(), "incomplete generation");
+        }
+        Ok(cut(generation, ranked))
+    }
+
+    fn plan_deal<'a>(
+        &self,
+        generation: u64,
+        group: &'a OriginGroup,
+        first_seen: &str,
+    ) -> Result<Rows<'a>> {
+        let mut existing = None;
+        let mut new = Vec::new();
+        for id in members(group) {
+            if let Some(row) = self.lookup(id)? {
+                ensure!(
+                    existing.replace(row).is_none_or(|old| old == row),
+                    "join required"
+                );
+            } else {
+                new.push(id);
+            }
+        }
+        let row = match existing {
+            Some(row) => row,
+            None => {
+                ensure!(new.contains(&first_seen), "first sighting missing");
+                let ordinal = match self.index.values().map(|r| r.row.ordinal).max() {
+                    None => 0,
+                    Some(last) => last.checked_add(1).context("no free ordinal")?,
+                };
+                deal(generation, ordinal, &digest(self.instance, first_seen)?)?
+            }
+        };
+        Ok(new.into_iter().map(|id| (id, row)).collect())
+    }
+}
+
+impl Memory {
+    pub(crate) fn manifest_row(&self, generation: u64, session: &str) -> Result<Option<Row>> {
+        let tx = self.conn.unchecked_transaction()?;
+        task::require_live(&tx)?;
+        let key = digest(&self.instance, session)?;
+        let rows = load(&tx, generation, Some(&key))?;
+        Ok(rows
+            .get(&key)
+            .map(|r| r.row)
+            .filter(|r| r.assignment != Unknown))
+    }
+
+    /// Read the previous assignments under the same reservation as the
+    /// write. A racing forget or join cannot invalidate the plan mid-cut.
+    pub(crate) fn write_manifest<'a>(
+        &mut self,
+        generation: u64,
+        change: Change<'a>,
+    ) -> Result<Impact<'a>> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure!(task::version(&tx)? == 11, "manifest requires schema v11");
+        task::require_live(&tx)?;
+        ensure!(generation > 0, "invalid generation");
+        let previous = match change {
+            Change::Next { scored, .. } => {
+                ensure!(
+                    generation > 1 && scored,
+                    "next cut requires a frozen generation"
+                );
+                generation - 1
+            }
+            _ => generation,
+        };
+        let snapshot = Snapshot {
+            instance: &self.instance,
+            index: load(&tx, previous, None)?,
+        };
+        let (rows, impact) = match change {
+            Change::First(groups) => {
+                ensure!(generation == 1 && snapshot.index.is_empty(), "already cut");
+                (snapshot.plan_cut(generation, groups)?, Impact::None)
+            }
+            Change::Next { groups, .. } => (snapshot.plan_cut(generation, groups)?, Impact::None),
+            Change::Deal { group, first_seen } => {
+                ensure!(
+                    generation == 1 || !snapshot.index.is_empty(),
+                    "missing generation"
+                );
+                (
+                    snapshot.plan_deal(generation, group, first_seen)?,
+                    Impact::None,
+                )
+            }
+            Change::Join {
+                left,
+                right,
+                bridge,
+                scored,
+            } => {
+                let a = snapshot.complete(left)?;
+                let b = snapshot.complete(right)?;
+                ensure!(a.ordinal != b.ordinal, "already joined");
+                if let Some(id) = bridge {
+                    ensure!(snapshot.lookup(id)?.is_none(), "bridge already assigned");
+                }
+                join((left, a), (right, b), bridge, scored)?
+            }
+        };
+        let mut written = BTreeSet::new();
+        for (id, row) in rows {
+            ensure!(written.insert(id), "duplicate manifest session");
+            if previous == generation {
+                if let Some(old) = snapshot.index.get(&digest(&self.instance, id)?) {
+                    erase(&tx, &old.id)?;
+                }
+            }
+            insert(&tx, &self.instance, id, row)?;
+        }
+        tx.commit()?;
+        Ok(impact)
+    }
+}
+
+#[cfg(test)]
+#[path = "concept_manifest_tests.rs"]
+mod tests;

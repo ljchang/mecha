@@ -69,7 +69,7 @@ pub(super) fn validate_schema(conn: &Connection) -> Result<()> {
 
 // This key is fixed even before migration. A session can be forgotten before
 // the first projection exists, and a later account must not reopen it.
-fn source(session: &str) -> SourceKey {
+pub(super) fn source(session: &str) -> SourceKey {
     SourceKey {
         connector: "host-concept-graph-v1".into(),
         account: "session".into(),
@@ -416,12 +416,7 @@ pub(crate) mod write {
             self.project(p, None, body)
         }
 
-        fn project(
-            &mut self,
-            p: Projection<'_>,
-            node: Option<(Node, Option<Identifier>)>,
-            body: Body,
-        ) -> Result<GraphRef> {
+        fn validate_projection(p: &Projection<'_>) -> Result<()> {
             ensure!(
                 !p.session.is_empty()
                     && p.session.len() <= 128
@@ -444,12 +439,52 @@ pub(crate) mod write {
             if let Some(at) = &p.evidence.occurred_at {
                 sql::normalize_time(at)?;
             }
+            Ok(())
+        }
+
+        fn project(
+            &mut self,
+            p: Projection<'_>,
+            node: Option<(Node, Option<Identifier>)>,
+            body: Body,
+        ) -> Result<GraphRef> {
+            Self::validate_projection(&p)?;
             let tx = self
                 .conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)?;
             ensure!(task::version(&tx)? == 11, "graph writes require schema v11");
             task::require_live(&tx)?;
-            let digest = sql::source_digest(&self.instance, &source(p.session))?;
+            let reference = Self::project_in(&tx, &self.instance, p, node, body)?;
+            tx.commit()?;
+            Ok(reference)
+        }
+
+        // The manifest owns the write reservation for the whole cut. Keep
+        // the same projection and suppression checks on every contribution.
+        #[cfg(feature = "memory-prototype")]
+        pub(in crate::memory) fn insert_manifest(
+            tx: &rusqlite::Transaction<'_>,
+            instance: &str,
+            p: Projection<'_>,
+            data: String,
+        ) -> Result<()> {
+            Self::validate_projection(&p)?;
+            let body = Body::Artifact {
+                kind: Artifact::Manifest,
+                data,
+            };
+            Self::project_in(tx, instance, p, None, body)?;
+            Ok(())
+        }
+
+        fn project_in(
+            tx: &rusqlite::Transaction<'_>,
+            instance: &str,
+            p: Projection<'_>,
+            node: Option<(Node, Option<Identifier>)>,
+            body: Body,
+        ) -> Result<GraphRef> {
+            let digest = sql::source_digest(instance, &source(p.session))?;
             let suppressed: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM suppression WHERE digest=?1)",
                 [&digest],
@@ -462,13 +497,13 @@ pub(crate) mod write {
                 Body::Edge { kind, from, to } => {
                     ensure!(*kind != EdgeKind::Unknown, "unknown graph edge");
                     for endpoint in [from, to] {
-                        node_kind(&tx, endpoint)?;
+                        node_kind(tx, endpoint)?;
                         inputs.insert(&endpoint.0);
                     }
                 }
                 Body::Lifecycle { concept, stage } => {
                     ensure!(
-                        *stage != Stage::Unknown && node_kind(&tx, concept)? == NodeKind::Concept,
+                        *stage != Stage::Unknown && node_kind(tx, concept)? == NodeKind::Concept,
                         "invalid concept lifecycle"
                     );
                     inputs.insert(&concept.0);
@@ -480,14 +515,14 @@ pub(crate) mod write {
                 Body::Support | Body::Sighting(_) => {}
             }
             for input in &inputs {
-                check_input(&tx, input)?;
+                check_input(tx, input)?;
             }
             let mut native = BTreeSet::new();
             for reference in p.revisions {
-                sql::current(&tx, reference)?;
-                ensure!(sql::fresh(&tx, reference, i64::MAX)?, "stale graph source");
+                sql::current(tx, reference)?;
+                ensure!(sql::fresh(tx, reference, i64::MAX)?, "stale graph source");
                 ensure!(
-                    !source_suppressed(&tx, &reference.object)?,
+                    !source_suppressed(tx, &reference.object)?,
                     "forgotten graph source"
                 );
                 native.insert(&reference.revision);
@@ -498,7 +533,7 @@ pub(crate) mod write {
                         Body::Sighting(word) => Some(word),
                         _ => None,
                     };
-                    retain_node(&tx, key, stable, trust)
+                    retain_node(tx, key, stable, trust)
                 })
                 .transpose()?;
             let id = Uuid::new_v4().to_string();
@@ -516,7 +551,6 @@ pub(crate) mod write {
             for input in native {
                 tx.execute("INSERT INTO graph_native VALUES(?1,?2)", [&id, input])?;
             }
-            tx.commit()?;
             Ok(GraphRef(id))
         }
     }
@@ -632,4 +666,4 @@ pub(crate) mod write {
 
 #[cfg(all(test, feature = "memory-prototype"))]
 #[path = "concept_graph_tests.rs"]
-mod tests;
+pub(super) mod tests;
