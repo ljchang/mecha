@@ -573,13 +573,14 @@ A new feature starts at `ARCHITECTURE.md` §Features, *Adding a feature*.
 ## 12. macOS: the open browser in a Linux VM
 
 **2026-12-15.** Measured on a Mac (Apple silicon, macOS 27.2.1). The owner
-ruled the same day on the two ways that were measured, and on the browser build the next day (BRM3):
+ruled the same day on the two ways that were measured, and on the browser build and a stale image the next day (BRM3, BRM4):
 
 | # | Ruling |
 |---|---|
 | BRM1 | **On a Mac, the open browser runs in a Linux VM, not under Seatbelt.** "option 1 is probably better because then we have one version that works the same on linux and mac". Asked which runtime, with Colima recommended, the owner chose **Apple's `container`**: "Apple container". |
 | BRM2 | **Linux moves onto the same pipe**, so one inside program runs behind either wall (§12.3). "yes to making linux and mac work the same way. then lets open PR", said to the Linux lane, asked whether to unify before or after step 1's stack merges. Built now, at step 1, as its own pull request on step 1's stack, which merges unchanged; its gate is step 1's Linux gate run over the pipe (§12.3). |
 | BRM3 | **The browser is Google's Chrome for Testing, the full build, pinned** (2026-12-16), not Debian's Chromium, whose on-device model manifest no setting stops (§12.2 item 8, §12.4). "we want full browser, but can use headless when possible", then "Ok let's go with the one you recommend". Headless by default; the headless-only shell is not the browser. Measured quiet with its own policy path, `--disable-features=AutofillServerCommunication` and the spellcheck dictionary seeded into the profile (§12.4). Moving Linux's step 1 onto the same build is the Linux side's change. |
+| BRM4 | **An image not built yet skips `browse` with a warning, not the start** (2026-12-16). The image's tag is a hash of mecha's own sources, so an upgrade, even a dependency bump, names an image not built yet; refusing every `run`, `chat` and `tui` until a rebuild was put to the owner beside dropping only `browse`, and the owner's answer was "Skip browser with a warning when image is out of date". Only the image: anything else a start needs from the wall (Apple silicon, the pinned CLI, its service, the pinned kernel, the reaper's query, the VM's own conditions) still refuses the start, §3's rule. |
 
 **The runtimes not chosen**, kept because a later change will propose them
 again (§9). **Colima** (Lima VMs, Docker's CLI): by its own documentation,
@@ -800,7 +801,9 @@ what narrow the first step; nothing here removes the second.
   settle.
 - **The image is built locally, at setup, from a pinned Debian and pinned
   `chromium`,** with the policy and the inside program (a static Linux
-  binary) built in. The build is the only step with a network.
+  binary) built in. The build is the only step with a network. An image
+  not built yet, which an upgrade makes, is the one missing part a start
+  goes on without: `browse` is off for that start, which says so (BRM4).
 - **The start probes, never assumes,** as `Sandbox::preflight` proves a
   sandbox by running something through it. This is the one list of its
   conditions; §10 step 7 and the Linux bullet above refer to it.
