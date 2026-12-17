@@ -505,10 +505,13 @@ mod mac {
         let listed: serde_json::Value = serde_json::from_slice(&out.stdout)
             .map_err(|e| format!("`container image list` said something unreadable: {e}"))?;
         let want = format!("docker.io/library/{image}");
-        Ok(listed.as_array().is_some_and(|images| {
-            images.iter().any(|i| {
-                i.pointer("/configuration/name").and_then(|r| r.as_str()) == Some(want.as_str())
-            })
+        // Anything but a list is not an answer: read as "not held", it
+        // would skip `browse` where the wall's rule refuses the start.
+        let images = listed
+            .as_array()
+            .ok_or("`container image list` did not answer with a list")?;
+        Ok(images.iter().any(|i| {
+            i.pointer("/configuration/name").and_then(|r| r.as_str()) == Some(want.as_str())
         }))
     }
 
@@ -1024,7 +1027,7 @@ mod mac_tests {
             got => panic!("an image not built is Image: {got:?}"),
         }
         assert!(matches!(ask("echo '[]'"), Err(Unready::Image(_))));
-        for broken in ["exit 1", "echo 'not json'"] {
+        for broken in ["exit 1", "echo 'not json'", "echo '{}'"] {
             match ask(broken) {
                 Err(Unready::Wall(_)) => {}
                 got => panic!("{broken}: a list that cannot be read refuses: {got:?}"),
