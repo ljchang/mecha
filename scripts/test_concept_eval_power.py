@@ -28,20 +28,33 @@ class Table(unittest.TestCase):
             self.assertEqual(len(printed), len(set(printed)), base)
 
     def test_a_move_is_the_size_it_says_or_is_left_out(self):
+        low, high = power.ROOM, 1 - power.ROOM
         for base in BASES:
             for moved, _ in power.MOVES:
                 q = power.forecast(base, moved)
                 if q is None:
-                    self.assertFalse(0.02 <= base + moved <= 0.98 and base <= 0.5)
-                    self.assertFalse(0.02 <= base - moved <= 0.98 and base > 0.5)
+                    self.assertFalse(low <= base + moved <= high and base <= 0.5)
+                    self.assertFalse(low <= base - moved <= high and base > 0.5)
                 else:
                     self.assertAlmostEqual(abs(q - base), moved, places=12)
-                    self.assertTrue(0.02 <= q <= 0.98)
+                    self.assertTrue(low <= q <= high)
 
     def test_the_move_goes_where_there_is_room(self):
         self.assertGreater(power.forecast(0.5, 0.4), 0.5)
         self.assertLess(power.forecast(0.75, 0.4), 0.75)
         self.assertIsNone(power.forecast(0.4, 0.4 + 0.2))
+
+    def test_every_row_is_a_concept_that_can_exist(self):
+        # The base rate is over all points: what the unmatched ones must do
+        # to keep it has to be a rate too.
+        for base in BASES:
+            for _, cover, q in power.rows(base):
+                rest = (base - cover * q) / (1 - cover)
+                self.assertTrue(0.0 <= rest <= 1.0, (base, cover, q, rest))
+        # Half the points at 0.35 under a base rate of 0.75 is not one.
+        self.assertIsNotNone(power.left_out(0.75, 0.4, 0.5))
+        self.assertIsNone(power.left_out(0.75, 0.4, 0.25))
+        self.assertEqual(len(power.rows(0.5)), len(power.MOVES))
 
 
 if __name__ == "__main__":

@@ -11,9 +11,12 @@ outcome is 1 with probability Q (the forecast frozen on train is exactly
 right, which is kind to the concept); elsewhere it abstains and the paired
 difference is zero. Q is the base rate moved towards whichever end has
 room: up at a base rate of one half or under, down above it, where the
-concept worth having is the one that says the failure persists. A move the
-base rate has no room for is left out and named, never clamped: a clamped
-row would repeat another row and read as a result. A side counts as found when it meets every part of the
+concept worth having is the one that says the failure persists. A row that
+cannot exist is left out and named, never clamped or printed: a move the
+base rate has no room for, or a share of points matched that the base rate
+cannot carry (the base rate is over all points, so matching half of them at
+0.35 under a base rate of 0.75 would need the rest to succeed at 1.15).
+Each row has its own seed, so adding a row changes no other row. A side counts as found when it meets every part of the
 Tested rule: at least 8 matches, a gain of at least 0.04, and a one-sided
 sign-flip p-value at or under the level. Two levels are printed: 0.05 (one
 concept tested) and 0.01 (the first of five under Holm, the worst case).
@@ -42,9 +45,20 @@ def difference(base, q, y):
     return (base - y) ** 2 - (q - y) ** 2
 
 
+def left_out(base, moved, cover):
+    """Why a row cannot exist at this base rate, or None when it can."""
+    q = forecast(base, moved)
+    if q is None:
+        return f"no room to move by {moved}"
+    rest = (base - cover * q) / (1 - cover)
+    if not 0.0 <= rest <= 1.0:
+        return f"matching {cover} of points at {q:.2f} needs the rest at {rest:.2f}"
+    return None
+
+
 def rows(base):
-    """(moved, cover, q) for every move the base rate has room for."""
-    return [(m, c, forecast(base, m)) for m, c in MOVES if forecast(base, m) is not None]
+    """(moved, cover, q) for every row that can exist at this base rate."""
+    return [(m, c, forecast(base, m)) for m, c in MOVES if left_out(base, m, c) is None]
 
 
 def power(rng, n, cover, base, q):
@@ -71,15 +85,16 @@ def main():
     base = float(sys.argv[1]) if len(sys.argv) > 1 else 0.5
     import numpy as np
 
-    rng = np.random.default_rng(SEED)
     print(f"base rate {base}; {SIDES} sides a row, {DRAWS} sign-flip draws")
     print("moved cover true_gain points | p_only  rule@0.05  rule@0.01")
     for moved, cover in MOVES:
-        if forecast(base, moved) is None:
-            print(f"{moved:.2f}  {cover:.2f}  left out: a base rate of {base} has no room to move by {moved}")
+        why = left_out(base, moved, cover)
+        if why:
+            print(f"{moved:.2f}  {cover:.2f}  left out at a base rate of {base}: {why}")
     for moved, cover, q in rows(base):
         for n in (30, 60, 120, 240):
-            p_only, one, five = power(rng, n, cover, base, q)
+            seed = [SEED, round(moved * 100), round(cover * 100), n]
+            p_only, one, five = power(np.random.default_rng(seed), n, cover, base, q)
             print(
                 f"{abs(q - base):.2f}  {cover:.2f}  {cover * (base - q) ** 2:.3f}     {n:4d}  |"
                 f" {p_only:.2f}    {one:.2f}       {five:.2f}"

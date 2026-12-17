@@ -188,21 +188,24 @@ the worst case under Holm, 0.01 for the first.
 
 | Forecast moved by | Chance a point is matched | True gain | Points | Found, one tested | Found, five tested |
 |---|---|---|---|---|---|
-| 0.4 | a half | 0.080 | 30 | 0.70 | 0.50 |
+| 0.4 | a half | 0.080 | 30 | 0.71 | 0.51 |
 | 0.4 | a half | 0.080 | 60 | 0.91 | 0.75 |
 | 0.4 | a half | 0.080 | 120 | 0.99 | 0.97 |
-| 0.3 | a half | 0.045 | 30 | 0.44 | 0.24 |
-| 0.3 | a half | 0.045 | 60 | 0.60 | 0.37 |
-| 0.3 | a half | 0.045 | 120 | 0.61 | 0.60 |
+| 0.4 | a half | 0.080 | 240 | 1.00 | 1.00 |
+| 0.4 | a quarter | 0.040 | 30 | 0.25 | 0.18 |
+| 0.4 | a quarter | 0.040 | 60 | 0.52 | 0.46 |
+| 0.4 | a quarter | 0.040 | 120 | 0.54 | 0.54 |
+| 0.4 | a quarter | 0.040 | 240 | 0.53 | 0.53 |
+| 0.3 | a half | 0.045 | 30 | 0.44 | 0.25 |
+| 0.3 | a half | 0.045 | 60 | 0.59 | 0.37 |
+| 0.3 | a half | 0.045 | 120 | 0.62 | 0.61 |
 | 0.3 | a half | 0.045 | 240 | 0.69 | 0.69 |
-| 0.4 | a quarter | 0.040 | 30 | 0.25 | 0.19 |
-| 0.4 | a quarter | 0.040 | 60 | 0.51 | 0.46 |
-| 0.4 | a quarter | 0.040 | 120 | 0.53 | 0.53 |
-| 0.4 | a quarter | 0.040 | 240 | 0.51 | 0.51 |
 | 0.3 | a quarter | 0.023 | 30 | 0.16 | 0.09 |
+| 0.3 | a quarter | 0.023 | 60 | 0.13 | 0.12 |
 | 0.3 | a quarter | 0.023 | 120 | 0.06 | 0.06 |
 | 0.3 | a quarter | 0.023 | 240 | 0.01 | 0.01 |
-| 0.2 | a half | 0.020 | 30 | 0.15 | 0.06 |
+| 0.2 | a half | 0.020 | 30 | 0.16 | 0.07 |
+| 0.2 | a half | 0.020 | 60 | 0.13 | 0.12 |
 | 0.2 | a half | 0.020 | 120 | 0.05 | 0.05 |
 | 0.2 | a half | 0.020 | 240 | 0.01 | 0.01 |
 
@@ -232,19 +235,23 @@ Read plainly:
 - The simulation is kind to the concept in one way: it assumes the
   forecast frozen on train is exactly right on test. A forecast
   estimated from 8 train matches is not, so real figures are lower.
-- The table above is a selection of the script's rows; the script
-  prints every size for every row, and the p-value alone beside the
-  whole rule.
+- The table above is the script's rows in the script's order. The
+  script also prints the p-value alone beside the whole rule.
 - A base rate far from 0.5 changes the table, and not symmetrically.
-  The script takes the base rate as its argument and moves the forecast
-  towards the end that has room. At a base rate of 0.75 the strong concept of the first row
-  is found 0.44 of the time at 30 points where at 0.5 it is 0.70. The
-  table is printed again for the generation's own `b` with that
+  The script takes the base rate as its argument, moves the forecast
+  towards the end that has room, and leaves out by name a row that
+  cannot exist there: at a base rate of 0.75 no concept can match half
+  the points and forecast 0.35, because the other half would have to
+  succeed more often than always. Of the rows that remain at 0.75, the
+  one at the smallest gain worth having (a quarter matched, moved by
+  0.4) is found 0.17 of the time at 30 points where at 0.5 it is 0.25.
+  The table is printed again for the generation's own `b` with that
   generation's report, from `b` and the side sizes alone, before the
-  test side is read. The table is about the Tested rule and assumes a
-  side that met §4's floor of 5 of each outcome; far from one half many
-  sides of 30 do not (about one in ten misses it at 0.75), and the
-  reprint says how many.
+  test side is read.
+- The table is about the Tested rule alone. §4's floor of 5 of each
+  outcome on the test side is a separate condition the simulation does
+  not apply; far from one half many sides of 30 miss it (about one in
+  ten at 0.75), and the reprint says how many.
 
 ## 6. The shadow rate
 
