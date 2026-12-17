@@ -25,7 +25,8 @@ maps which document holds what.
 **Appraisal refactor (2026-12-17).** The label, valence and lessons are
 gone, each tool call is recorded, the repeat notice is off with
 detection kept, and `mecha sessions calls` reads the call rows; HISTORY
-has the entry. #1108 and #1110 are merged and not installed. Open work:
+has the entry. All of it is installed (`4ac27f2e1`) except the report's
+follow-up (late results, the repeat column). Open work:
 - **Nothing reads the call report yet.** It is observational by design.
   The next steps are to document the paths that skip appraisal, write
   trigger events to the session as typed diagnostic records, and add

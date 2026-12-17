@@ -26,7 +26,7 @@ adding to it. Four pull requests did the first part.
   only for a run that was cut short.
 - **#1103 (merged `8e446245c`)** writes a `Record::Call` row for each
   tool call, with a closed `Disposition` and the guard that refused it
-  (`BlockedBy`). Both are in the installed build `c5a0ac93e`.
+  (`BlockedBy`).
 - **#1108 (merged `33248ff68`)** stopped telling a run that it repeats
   itself. Detection stays and is recorded as `boredom::Rungs` in
   `RunStats::boredom_rungs`; the cap of three per run went with the
@@ -37,7 +37,8 @@ adding to it. Four pull requests did the first part.
   follow-up joins late results to their pending calls and points the
   repeat column at `boredom_rungs`.
 
-#1108 and #1110 are not installed as of 2026-12-17.
+All four are installed: `mecha 0.1.25 (git 4ac27f2e1)`, services
+restarted 18:54 UTC on 2026-12-17. The follow-up is not in that build.
 
 Two traps. An integration test in `mecha-cli/tests` that makes a session
 in its own process must call `session::ignore_kind_env_for_tests`: CI
