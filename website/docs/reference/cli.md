@@ -551,7 +551,7 @@ See [The charter](/docs/features/appraisal/charter).
 Inspect saved transcripts. Requires a subcommand.
 
 ```
-mecha sessions <list|show|path|stats|health|census|appraise> [OPTIONS]
+mecha sessions <list|show|path|stats|health|calls|census|appraise> [OPTIONS]
 ```
 
 | Subcommand | Flag | Description |
@@ -562,15 +562,15 @@ mecha sessions <list|show|path|stats|health|census|appraise> [OPTIONS]
 | `path` | `<ID>` | Print the path to a session file. |
 | `stats` | `--days <N>` | Only sessions started in the last N days. |
 | `stats` | `--json` | Emit JSON instead of a table — an object `{rows, sessions_unreadable}` (changed from a bare array in v0.1.16: the unreadable-transcript count belongs beside the rows it is missing from). |
-| `health` | `--days <N>` | Only sessions started in the last N days. |
-| `health` | `-n`, `--limit <N>` | Stop after this many sessions, newest first. |
-| `health` | `--json` | Emit JSON instead of a table. |
+| `health`, `calls` | `--days <N>` | Only sessions started in the last N days. |
+| `health`, `calls` | `-n`, `--limit <N>` | Stop after this many sessions, newest first. |
+| `health`, `calls` | `--json` | Emit JSON instead of a table. |
 | `census` | `--json` | Print the versioned counts and reading as JSON. |
 | `appraise` | `--days <N>` | Only sessions started in the last N days. |
 | `appraise` | `-n`, `--limit <N>` | Stop after this many sessions, newest first. |
 | `appraise` | `--json` | Emit JSON instead of a table. |
-| `list`, `appraise`, `health` | `--kind <KIND>` | Only sessions opened through this surface: `run`, `chat`, `tui`, `web`, `voice`, `task`, `trigger`, `frontdoor`, `mail`, `slack`, `test`, `experiment` or `driven`. A transcript from before kinds were recorded matches no filter. Driven sessions (`MECHA_SESSION_KIND=driven`, another agent's runs on real work) are hidden unless asked for this way. |
-| `list`, `appraise`, `health` | `--include-tests` | Include smoke-test sessions (`MECHA_SESSION_KIND=test`); `--kind test` implies this. |
+| `list`, `appraise`, `health`, `calls` | `--kind <KIND>` | Only sessions opened through this surface: `run`, `chat`, `tui`, `web`, `voice`, `task`, `trigger`, `frontdoor`, `mail`, `slack`, `test`, `experiment` or `driven`. A transcript from before kinds were recorded matches no filter. Driven sessions (`MECHA_SESSION_KIND=driven`, another agent's runs on real work) are hidden unless asked for this way. |
+| `list`, `appraise`, `health`, `calls` | `--include-tests` | Include smoke-test sessions (`MECHA_SESSION_KIND=test`); `--kind test` implies this. |
 | `appraise` | `--probe` | Resolve each intervention's agency by counterfactual replay. **Paid** — a model run per intervention. |
 | `appraise` | `--max-probes <N>` | Ceiling on replays across the whole walk. Default `25`. Requires `--probe`. |
 | `appraise` | `<session>` | Print that session's text appraisal with its taint label; `--text` prints every one on record, and `--json` gives the records. |
@@ -591,6 +591,29 @@ and [null/reopened steps](/docs/features/appraisal/plan-steps#null-steps-and-reo
 with per-run rates and explicit denominators, and each sensored
 [charter line](/docs/features/appraisal/charter)'s level beside its per-item
 reading (`charter_readings` in `--json`). See [Run quality](/docs/features/learning/run-quality).
+
+`calls` shows how often a tool call succeeded, failed, was refused or went
+to the outbox. It separates the model's calls from the harness's own calls
+and groups each by effect. The denominator is the row count for that group.
+The guard breakdown covers only blocked calls. Pending, unsettled, discarded
+and unknown calls have no outcome on record. A pending call stays pending
+here even when its result arrived after the run closed, so a run whose only
+failure came late shows no failure. A session with no call rows
+may have been recorded before call records existed or had no calls to save.
+
+The plan counts cover steps with feedback still in the conversation. A
+forecast miss needs both a call estimate and a measured count. Only checks
+that passed or failed enter the failed-check denominator. The record cannot
+say whether a free-text expectation came true.
+
+The run table shows how often each signal preceded each ending. It includes
+both issuers and counts consecutive failures in issue order. A repeat means
+the run recorded a boredom notice, which can also flag a repeated error
+pattern. Only runs that recorded the counter enter that column. A ceiling is
+a turn, output-token or cost limit. Each cell gives the count and eligible
+runs, with `—` for a missing rate (`null` in JSON). A run without a matching
+outcome has its own row. These observations cannot establish cause. The
+command reads local files, prints no conversation content and takes no action.
 
 `census` counts completed single-run sessions at least 24 hours old and
 estimates how often a failed tool succeeds in the next batch. It groups
@@ -618,6 +641,8 @@ mecha sessions show 20260805T091500 --json | jq -r 'select(.role == "user") | .c
 mecha sessions stats --days 30
 mecha sessions health --days 30
 mecha sessions health --json | jq '.by_model'
+mecha sessions calls --days 30
+mecha sessions calls --json | jq '.runs.by_stop'
 mecha sessions appraise --days 30
 mecha sessions appraise --days 7 --probe --max-probes 10
 mecha sessions appraise --json | jq '.channels'

@@ -10839,6 +10839,33 @@ often a run finished over a failure — deliberately separate from `sessions
 stats`, which answers what runs *cost*: different question, different units,
 different audience.
 
+`mecha sessions calls` measures how often a call missed the default
+expectation of success and which signals preceded each run ending. It is
+observational. No model, prompt, ranking or scheduling decision reads it.
+
+- **Start with calls, never zip runs to outcomes.** `CallReport::scan`
+  applies the same `Scan` admission to the marked session listing. Within
+  each session it groups on `Call::run_id` and orders by batch and ordinal.
+  `RunStats` has no run ID. The writer appends the calls together before
+  the closing metadata and optional outcome. A later run can have an
+  outcome even if the previous one failed mid-flight. Only associate the
+  outcome following that block, leaving unmatched runs visible.
+- **Use the disposition before the error flag.** A denial and an unsettled
+  call can both carry an error flag. Only `Ran` can meet or fail. A
+  positive `boredom_notices` counts a run with a notice, including a repeated
+  error shape. Missing counters stay outside that denominator.
+- **Count retained `StepFeedback` once.** A rewrite replaces the message
+  list. `PlanResultAudit` indexes the same feedback, and post-run artifact
+  criteria share its type. Neither is another plan step. Only measured
+  spans can miss a forecast, and a refused or skipped check has no verdict.
+- **It asks no server, and a pending call never resolves in it.**
+  `Command::runs_a_model` is false for `calls` as it is for `census`, so
+  the reader starts without observing the router. `CallReport::session`
+  passes over `Record::LateResult` and `Record::LateFailure`: a call that
+  was pending when its run closed stays in the no-outcome group, and a
+  run whose only failure arrived late shows none. `sessions health` does
+  count those, through `Session::outcomes_attributed`.
+
 The design decisions, each of which is a bug if undone:
 
 - **It reads the transcripts; there is no ledger file.** The transcript

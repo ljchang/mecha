@@ -61,6 +61,7 @@ pub mod brief;
 pub mod browser;
 pub mod build_source;
 pub mod cache_lens;
+pub mod call_report;
 pub mod camera;
 pub mod candidate;
 pub mod capture;
