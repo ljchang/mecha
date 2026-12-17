@@ -11036,7 +11036,7 @@ unit, thresholds and order in which outcomes may be read.
 `concept_search::search` sees only training prefixes. Keep each origin
 group in one fold and fit both rates outside it. Splitting retries across
 folds can make a pattern unique to one task look predictive. A pattern
-without fitting matches uses that fold's baseline. Freeze both rates on
+without fitting matches uses the baseline fitted outside that fold. Freeze both rates on
 all training points for later validation. Supplied patterns share the
 refinements' identity check, support filters and scoring budget.
 

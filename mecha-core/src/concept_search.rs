@@ -49,19 +49,33 @@ impl Candidate {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
-    BelowFloor { points: usize },
-    TooFewGroups { groups: usize },
+    BelowFloor {
+        points: usize,
+    },
+    TooFewGroups {
+        groups: usize,
+    },
     NoImprovement,
+    /// The leader has no refinement left inside the bounds.
+    NothingLeftToTry,
     BudgetSpent,
 }
 
 #[derive(Debug)]
 pub struct SearchResult {
-    /// Best first. Only the leader of a round gets refined.
+    /// Best first, whichever round scored them. Validation picks from
+    /// here, so a place does not depend on when a candidate was tried.
     pub ranked: Vec<Candidate>,
+    /// The pattern the search was refining when it stopped. It need not
+    /// be first in `ranked`: a refinement can score higher without
+    /// clearing the step margin, and it is then a rival, not the leader.
+    pub leader: Option<[u8; 32]>,
     /// Distinct in-bounds patterns, including those below support or coverage.
     pub tried: usize,
     pub scored: usize,
+    /// Supplied patterns outside the role or constraint bounds. They are
+    /// not tried, and "proposed nothing" must not look the same.
+    pub refused: usize,
     pub stop: Stop,
 }
 
@@ -346,8 +360,10 @@ pub fn search(
 ) -> Result<SearchResult, eval::Error> {
     let mut result = SearchResult {
         ranked: Vec::new(),
+        leader: None,
         tried: 0,
         scored: 0,
+        refused: 0,
         stop: Stop::NoImprovement,
     };
     let folds = match Folds::new(train, seed) {
@@ -355,16 +371,26 @@ pub fn search(
         Err(stop) => return Ok(SearchResult { stop, ..result }),
     };
     let mut seen = BTreeSet::new();
-    let mut extras = extra
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|p| Proposal::new(rules(p)));
+    let mut extras = Vec::new();
+    for pattern in extra.unwrap_or_default() {
+        match Proposal::new(rules(pattern)) {
+            Some(proposal) => extras.push(proposal),
+            None => result.refused += 1,
+        }
+    }
+    let mut extras = extras.into_iter();
+    // The leader is kept apart from the rivals. A refinement must beat
+    // the leader by the step margin to be refined in its turn; a rival
+    // only has to clear the margin from nothing, the bar of the first
+    // round, so the list is the best scored and not the earliest.
+    let mut leader: Option<(Pattern, f64)> = None;
     loop {
-        let best = result.ranked.first();
-        let previous = best.map_or(0.0, |c| c.fold_score);
-        let round = refinements(best.map(|c| &c.pattern));
-        let mut improved = false;
+        let previous = leader.as_ref().map_or(0.0, |(_, score)| *score);
+        let round = refinements(leader.as_ref().map(|(pattern, _)| pattern));
+        let mut next: Option<Candidate> = None;
+        let mut any = false;
         for proposal in round.into_iter().chain(&mut extras) {
+            any = true;
             let id = proposal.pattern.id();
             if !seen.insert(id) {
                 continue;
@@ -374,22 +400,35 @@ pub fn search(
                 continue;
             };
             result.scored += 1;
-            // Apply the same margin to rivals. A near miss must not displace
-            // the leader when the last round fails to make progress.
-            if candidate.fold_score > previous + STEP_MARGIN {
-                improved = true;
+            if candidate.fold_score > previous + STEP_MARGIN
+                && next.as_ref().is_none_or(|n| candidate.rank(n).is_lt())
+            {
+                next = Some(Candidate {
+                    pattern: candidate.pattern.clone(),
+                    ..candidate
+                });
+            }
+            if candidate.fold_score > STEP_MARGIN {
                 result.ranked.push(candidate);
                 result.ranked.sort_unstable_by(Candidate::rank);
                 result.ranked.truncate(MAX_RIVALS);
             }
-            if result.scored == eval::MAX_CANDIDATES {
+            if result.scored >= eval::MAX_CANDIDATES {
+                if let Some(n) = next {
+                    result.leader = Some(n.id);
+                }
                 result.stop = Stop::BudgetSpent;
                 return Ok(result);
             }
         }
-        if !improved {
+        let Some(n) = next else {
+            if !any && leader.is_some() {
+                result.stop = Stop::NothingLeftToTry;
+            }
             return Ok(result);
-        }
+        };
+        result.leader = Some(n.id);
+        leader = Some((n.pattern, n.fold_score));
     }
 }
 

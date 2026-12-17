@@ -361,6 +361,7 @@ fn every_refinement_is_checked_bounded_and_round_trips() {
         .collect();
     let result = search(&train, 7, Some(&[roles, constraints])).unwrap();
     assert_eq!(result.tried, 9);
+    assert_eq!(result.refused, 2);
     assert_eq!(result.scored, 0);
 }
 
@@ -417,4 +418,69 @@ fn optional_fallback_and_change_witness_are_reachable_one_step_at_a_time() {
         }
         assert_eq!(parent.unwrap().id(), goal.id());
     }
+}
+
+// One error predicts well, and two distinct errors predict a little
+// better: more than nothing, less than the step margin. The second is
+// then a rival and not the leader, and it must still be on the list
+// validation picks from, ahead of the weaker pattern it refines.
+fn near_miss<'a>(calls: &'a [Call<'a>], lifted: u64) -> Vec<Point<'a>> {
+    (0..NEAR_GROUPS)
+        .flat_map(|group| {
+            [
+                point(calls, true, group),
+                point(&calls[..1], group < lifted, group),
+                point(&[], false, group),
+                point(&[], false, group),
+            ]
+        })
+        .collect()
+}
+
+const NEAR_GROUPS: u64 = 300;
+
+#[test]
+fn a_later_rival_under_the_step_margin_is_still_ranked_by_its_score() {
+    let first = ToolShape::of("sift", "", &json!({}));
+    let second = ToolShape::of("heap", "", &json!({}));
+    let input = json!({});
+    let calls = [call(&first, &input, true), call(&second, &input, true)];
+    let one = pattern(vec![error()]).id();
+    let two = [Pick::First, Pick::Last, Pick::EarliestComplete]
+        .map(|pick| pattern(vec![error(), Role { pick, ..error() }]).id());
+    let mut found = 0;
+    for lifted in 0..NEAR_GROUPS {
+        let train = near_miss(&calls, lifted);
+        let result = search(&train, 7, None).unwrap();
+        let Some(at) = result.ranked.iter().position(|c| c.id == one) else {
+            continue;
+        };
+        let base = result.ranked[at].fold_score;
+        let Some(ahead) = result.ranked[..at].iter().find(|c| two.contains(&c.id)) else {
+            continue;
+        };
+        if ahead.fold_score > base + STEP_MARGIN {
+            continue;
+        }
+        // The refinement scored higher and did not clear the margin:
+        // the search stopped on the simpler pattern, and kept both.
+        assert_eq!(result.leader, Some(one));
+        assert_eq!(result.stop, Stop::NoImprovement);
+        found += 1;
+    }
+    assert!(found > 0, "no fixture landed inside the margin");
+}
+
+#[test]
+fn a_supplied_pattern_outside_the_bounds_is_counted_as_refused() {
+    let tool = ToolShape::of("sift", "", &json!({}));
+    let input = json!({"grain": "fine"});
+    let calls = [call(&tool, &input, true)];
+    let train = planted(&calls);
+    // Each alternative is legal alone; the bound is on their sum.
+    let wide = Pattern::new(vec![bracket(), linked()]).unwrap();
+    let result = search(&train, 7, Some(&[wide])).unwrap();
+    assert_eq!(result.refused, 1);
+    assert_eq!(search(&train, 7, None).unwrap().refused, 0);
+    assert_eq!(result.tried, search(&train, 7, None).unwrap().tried);
 }
