@@ -1231,15 +1231,18 @@ LaunchDaemon and a socket, measured them, and removed all of it.
    connect to a unix socket was refused (`EPERM`); allowing only IP traffic
    let it through. That probe's profile was written for it; the same
    refusal was then measured under the documents profile mecha builds
-   (`seatbelt::profile`: `system.sb` imported, the network clause last),
-   whose `system.sb` allows name other sockets: the connect is refused with
+   (`seatbelt::profile`). That profile imports `system.sb`, which allows
+   `network-outbound` to a few sockets it names, none of them the vault's,
+   and puts `(deny network*)` last; so the refusal is measured as a
+   property of the real profile and not of the probe's. The connect is
+   refused with
    `Operation not permitted`, and with the network open it connects
    (measured 2026-12-17 on the owner's Mac by the test that repeats it,
    `a_unix_socket_outside_the_call_is_unreachable_unless_the_network_is_open`
    in `seatbelt_backend.rs`, which lands with step 1's code, #1125, where
    CI's macOS job runs it). Code mode's worker profile has no `system.sb`
    and no network allow under `(deny default)`, so it refuses by having
-   nothing to allow. So so on a Mac it is the network rule alone that keeps a
+   nothing to allow. So on a Mac it is the network rule alone that keeps a
    Seatbelt-confined process from the socket, Seatbelt having no mount
    namespace. Today that is enough: `[sandbox]` refuses Seatbelt for
    `shell` and MCP servers (`SEATBELT_IS_DOCUMENTS_ONLY`), and the three
@@ -1349,7 +1352,7 @@ plus:
 - the service refuses to start, by name, with its key file missing, of
   the wrong length, readable by anyone but the vault's user, or not
   excluded from Time Machine, and starts with its own (V21); after a
-  restart nobody logs in after, a fetch is served;
+  restart that nobody logs in after, a fetch is served;
 - the socket is the owner's, the vault's group, `0600`, and another
   account, with its default primary group `staff` as the owner's, is
   refused at `connect`;
