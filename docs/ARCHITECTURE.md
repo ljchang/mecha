@@ -13311,12 +13311,15 @@ list a later change starts from. None of it is a decision to keep.
   one's, so a resumed session whose newest run errored is appraised as
   its previous run.
 - **Whether the failed turn is on disk depends on the host.** `mecha
-  run`, a scheduled run, a task run and Slack call `Session::record_run`
-  before they look at the result, so the partial turns and their
-  `Record::Call` rows are kept. `mecha chat`, the TUI, the web chat and
-  a persona chat first call `Conversation::roll_back_failed_turn`, and
-  the record that follows drops the turn. The error is then shown on
-  the surface and written nowhere a reader of sessions finds it.
+  run`, a scheduled run, a task run, a question's resume, the front
+  door, a mail draft run, the memory chat and Slack call
+  `Session::record_run` before they look at the result, so the partial
+  turns and their `Record::Call` rows are kept. `mecha chat`, the TUI,
+  voice, the web chat and a persona chat first call
+  `Conversation::roll_back_failed_turn`, and the record that follows
+  drops the turn. The error is then shown on the surface and written
+  nowhere a reader of sessions finds it. The test for a host not named
+  here is which of the two it calls first; grep for both names.
 - **The error is recorded outside the session for unattended work
   only.** A scheduled run writes a `RunRecord` with `RunStatus::Error`
   and, unless it was started by hand, a notification
