@@ -598,7 +598,8 @@ here should say so in its own document.
   run's messages, call rows, taint and outcome are written after the
   loop returns. The file then ends on a user turn, which is also what a
   run still going looks like, and nothing in the session tells the two
-  apart. Task, scheduled, Slack and web-chat runs also write a run
-  marker (`runmarker`), and a marker whose process is gone is a crashed
-  run; `mecha run`, `mecha chat` and the TUI write none. No appraiser
-  reads a marker.
+  apart. A task run, a scheduled run and a question's resume also write
+  a run marker (the `mark_running` family in `runmarker`), and a marker
+  whose process is gone is a crashed run. Slack keeps a process id on
+  its own thread record. `mecha run`, `mecha chat`, the TUI, voice, the
+  web chat and persona chat write no marker. No appraiser reads one.
