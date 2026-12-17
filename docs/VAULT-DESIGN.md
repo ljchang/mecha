@@ -1307,11 +1307,20 @@ more are a Mac's own**, each named and not built:
   2026-12-16 as `root:daemon` `0775` with no access list, the group holding
   root and the `daemon` account only. A process of that account could
   replace the socket with a listener of its own between starts, which the
-  uid check cannot see, since it is not the service. The owner's processes
-  cannot. A directory of the vault's own needs launchd to bind in a
-  directory that survives boot, and launchd's handling of that (an
-  existing file at the path, a missing directory) is not measured; it is
-  open.
+  service's uid check cannot see, since it is not the service; the owner's
+  processes cannot. What such a listener would be handed is the worst
+  thing here: `Client::add` writes the secret onto the connection, in the
+  clear, as the owner types it into `mecha-vault add`, and Linux's client
+  makes no peer check because there the name is proof. So on a Mac the
+  client makes one: at the vault's own path it reads the other end's uid
+  (`getpeereid`, measured working on this Mac by §12.1 item 3) and sends
+  nothing to any uid but `_mechavault`'s, refused by name (#1125,
+  `client::peer_is_the_vault`). That holds wherever the socket sits. A
+  directory of the vault's own would close the substitution itself, not
+  only its effect; it needs launchd to bind in a directory that survives
+  boot, and launchd's handling of that (an existing file at the path, a
+  missing directory) is not measured. With the client's check it is no
+  longer needed for the secret, and it stays open.
 
 ### 12.3 The key
 
