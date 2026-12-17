@@ -990,6 +990,20 @@ mod mac_tests {
         path
     }
 
+    /// The VM tests are a target Cargo leaves out without `macos-vm-tests`,
+    /// so a run that asked for every backend and forgot the feature would
+    /// build none of them and pass. This test is in the set that always
+    /// builds, and makes that run fail by name.
+    #[test]
+    #[cfg(not(feature = "macos-vm-tests"))]
+    fn requiring_every_backend_on_a_mac_requires_the_vm_tests() {
+        assert!(
+            std::env::var_os("MECHA_TEST_REQUIRE_BACKENDS").is_none(),
+            "MECHA_TEST_REQUIRE_BACKENDS is set and the browser's VM tests were left out: \
+             run with --features macos-vm-tests"
+        );
+    }
+
     /// BRM4: an image `container` says it does not hold skips `browse` for
     /// the start; anything else wrong with the list refuses the start.
     #[test]

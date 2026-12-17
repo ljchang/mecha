@@ -192,7 +192,6 @@ fn with_a_network(args: &mut Vec<String>) {
     args.retain(|a| a != "--no-dns");
 }
 
-/// A directory of this test's, removed when dropped, passed or panicked.
 /// VMs of this test's, deleted by name when dropped, passed or panicked.
 struct Deleted(std::path::PathBuf, Vec<String>);
 
@@ -209,6 +208,7 @@ impl Drop for Deleted {
     }
 }
 
+/// A directory of this test's, removed when dropped, passed or panicked.
 struct Scratch(std::path::PathBuf);
 
 impl Scratch {

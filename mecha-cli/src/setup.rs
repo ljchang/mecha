@@ -1303,8 +1303,19 @@ fn browse_off(
     opts.no_browse
         || !cfg!(any(target_os = "linux", target_os = "macos"))
         || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Browser)
-        || !cfg.tools.registers(mecha_core::tool::browse::BROWSE)
+        || !browse_registered(cfg)
         || image_unbuilt()
+}
+
+/// Whether `[tools]` registers `browse`; the name exists only where the
+/// tool is built.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn browse_registered(cfg: &mecha_core::config::Config) -> bool {
+    cfg.tools.registers(mecha_core::tool::browse::BROWSE)
+}
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn browse_registered(_: &mecha_core::config::Config) -> bool {
+    false
 }
 
 /// BRM4's one case, asked as `browse_launcher` asks it (the answer is
