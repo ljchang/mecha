@@ -596,7 +596,9 @@ reading (`charter_readings` in `--json`). See [Run quality](/docs/features/learn
 to the outbox. It separates the model's calls from the harness's own calls
 and groups each by effect. The denominator is the row count for that group.
 The guard breakdown covers only blocked calls. Pending, unsettled, discarded
-and unknown calls have no outcome on record. A session with no call rows
+and unknown calls have no outcome on record. A pending call stays pending
+here even when its result arrived after the run closed, so a run whose only
+failure came late shows no failure. A session with no call rows
 may have been recorded before call records existed or had no calls to save.
 
 The plan counts cover steps with feedback still in the conversation. A

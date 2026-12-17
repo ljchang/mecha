@@ -10835,6 +10835,13 @@ observational. No model, prompt, ranking or scheduling decision reads it.
   list. `PlanResultAudit` indexes the same feedback, and post-run artifact
   criteria share its type. Neither is another plan step. Only measured
   spans can miss a forecast, and a refused or skipped check has no verdict.
+- **It asks no server, and a pending call never resolves in it.**
+  `Command::runs_a_model` is false for `calls` as it is for `census`, so
+  the reader starts without observing the router. `CallReport::session`
+  passes over `Record::LateResult` and `Record::LateFailure`: a call that
+  was pending when its run closed stays in the no-outcome group, and a
+  run whose only failure arrived late shows none. `sessions health` does
+  count those, through `Session::outcomes_attributed`.
 
 The design decisions, each of which is a bug if undone:
 
