@@ -6,6 +6,8 @@
 // finished work out. Then the doors: a `tasks/<view>` target that names no
 // view lands on the default one silently, and the Rust guard over home's
 // queue map does not check Tasks' views, so this does.
+import { get } from 'svelte/store';
+import { draftCount, readDrafts, readSummary, refreshDraftCount } from '../src/lib/draft-count.svelte.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -177,6 +179,43 @@ for (const t of targets) assert.ok(views.includes(t), `home links to tasks/${t},
 const home = read('Home.svelte');
 for (const f of ['/api/outbox', '/api/questions', '/api/sessions']) {
   assert.ok(!home.includes(f), `Home.svelte reads ${f} — home shows counts, its tab shows the rows`);
+}
+
+assert.ok(home.includes("fromQueue('Drafts', 'drafts'") && home.includes("'outbox drafts': 'drafts'"));
+assert.ok(!home.includes('review/outbox'));
+
+// Run the badge against both real readers. The list and summary can
+// answer in the opposite order from the one the pages were opened in.
+const original = globalThis.fetch;
+try {
+  assert.equal(get(draftCount), null);
+  globalThis.fetch = async () => Response.json(backlog);
+  await readSummary();
+  assert.equal(get(draftCount), 11);
+  let answer;
+  globalThis.fetch = () => new Promise((resolve) => { answer = resolve; });
+  const old = readSummary();
+  globalThis.fetch = async () => Response.json({ pending: [{ tool: 'mail_send' }, { tool: 'bundle_publish' }] });
+  await readDrafts();
+  answer(Response.json(backlog));
+  await old;
+  assert.equal(get(draftCount), 2);
+  console.log('  ok    the latest draft count wins across Home and the list');
+
+  for (const unreadable of [Response.json({}), new Response('', { status: 503 })]) {
+    globalThis.fetch = async () => Response.json({ pending: [] });
+    await readDrafts();
+    assert.equal(get(draftCount), 0);
+    globalThis.fetch = async () => unreadable;
+    await refreshDraftCount();
+    assert.equal(get(draftCount), null);
+  }
+  globalThis.fetch = async () => Response.json({ queues: [{ queue: 'outbox drafts', depth: null }] });
+  await readSummary();
+  assert.equal(get(draftCount), null);
+  console.log('  ok    an unreadable store clears the count and an empty one is zero');
+} finally {
+  globalThis.fetch = original;
 }
 
 console.log('home-view: ok');

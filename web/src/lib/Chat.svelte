@@ -2,6 +2,7 @@
   import { continuingLine, continuingSeed, followUpWake } from './chat-wake.js';
   import { handoverOutcome, jobDraftFrom, offerBoardNote, offerJobDraft, scheduleOffered, scheduleRequests } from './job-handoff.js';
   import { tick, untrack } from 'svelte';
+  import { readSummary, refreshDraftCount } from './draft-count.svelte.js';
   import { apiFetch as fetch } from './api.js';
   import { chatHref } from './question-resume.js';
   import { tameName, validName } from './library.js';
@@ -72,7 +73,7 @@
     && Number.isSafeInteger(memory?.next_turn_ordinal) && memory.next_turn_ordinal > 0);
   $effect(() => {
     const controller = new AbortController();
-    fetch('/api/summary', { signal: controller.signal }).then(r => r.ok ? r.json() : null).then(data => {
+    readSummary(controller.signal).then(data => {
       if (!controller.signal.aborted) memoryAvailable = data?.chat_memory?.available === true;
     }).catch(() => {});
     return () => controller.abort();
@@ -712,6 +713,7 @@
           // The reply that produced the draft lands first, then the offer —
           // a card above the sentence explaining it reads as a non sequitur.
           flushStreaming();
+          refreshDraftCount();
           for (const id of ev.ids) offerDraft(id);
           break;
         case 'done':
@@ -772,7 +774,7 @@
         kind: 'draft',
         id,
         draft: null,
-        error: `it could not be read back (${e?.message ?? e}) — it is waiting in your outbox`,
+        error: `it could not be read back (${e?.message ?? e}) — it is waiting in Drafts`,
       });
     }
   }
@@ -827,7 +829,7 @@
         })
         .catch((e) => {
           const entry = card();
-          if (entry) entry.error = `it could not be read back (${e?.message ?? e}) — it is waiting in your outbox`;
+          if (entry) entry.error = `it could not be read back (${e?.message ?? e}) — it is waiting in Drafts`;
         })
         .finally(() => fillingDrafts.delete(id));
     }
@@ -2783,7 +2785,7 @@
         </div>
       {:else if entry.kind === 'draft' && entry.later}
         <div class="notice">
-          waiting in your outbox — {entry.draft.headline || entry.draft.label}
+          waiting in Drafts — {entry.draft.headline || entry.draft.label}
           <button class="dtoggle" onclick={() => (entry.later = false)}>review it</button>
         </div>
       {:else if entry.kind === 'draft'}
@@ -2791,11 +2793,14 @@
           <DraftCard
             detail={entry.failed ? { ...entry.draft, error: entry.failed } : entry.draft}
             live={draftThreads}
-            onchange={draftChanged}
+            onchange={(updated, note) => {
+              draftChanged(updated, note);
+              if (updated.status !== 'pending') refreshDraftCount();
+            }}
             onlater={() => keepDraft(entry)}
           >
             {#snippet footnote()}
-              <div class="qfoot">Later leaves it in the outbox. You can review it here again.</div>
+              <div class="qfoot">Later leaves it in Drafts. You can review it here again.</div>
             {/snippet}
           </DraftCard>
         </div>

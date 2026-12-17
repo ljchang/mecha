@@ -1,6 +1,7 @@
 <script>
   import { untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
+  import { readDrafts } from './draft-count.svelte.js';
   import DraftCard from './DraftCard.svelte';
   import { liveThread, threadOf, toolSuffix } from './outbox-view.js';
   import { threadDrafts, placeDrafts, AFTER_THREAD } from './thread-drafts.js';
@@ -20,8 +21,7 @@
     const { signal } = request;
     error = '';
     try {
-      const res = await fetch('/api/outbox', { signal });
-      const list = threadDrafts(res.ok ? await res.json() : null, thread);
+      const list = threadDrafts(await readDrafts(signal), thread);
       if (signal.aborted) return;
       if (list.error) {
         error = list.error;

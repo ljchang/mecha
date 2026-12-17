@@ -5,7 +5,7 @@
 // failed; an `unready` feature the owner switched on, hidden; a queue with
 // strangers' requests waiting, hidden because its switch is off; and a
 // banner that names the child when the parent is what is broken.
-import { OPENS_ANYWAY, opensAnyway, opens, bounceFor, featureOf, featureFor, refuses, index, isShown, queueCardShown, banner, hiddenLine, summary, tree, detail, VIEW_FEATURE } from '../src/lib/features.js';
+import { featureOff, draftsRoute, OPENS_ANYWAY, opensAnyway, opens, bounceFor, featureOf, featureFor, refuses, index, isShown, queueCardShown, banner, hiddenLine, summary, tree, detail, VIEW_FEATURE } from '../src/lib/features.js';
 
 let pass = 0;
 let fail = 0;
@@ -81,7 +81,27 @@ t('a hidden view offers only what opens', opens(rows, 'tasks', 'jobs') && !opens
 t('a shown view offers everything', opens(rows, 'tasks', 'done') && opens(rows, 'graph', null));
 t('an unanswered read offers everything', opens(null, 'library', 'styles'));
 t('a feature\'s pane in a core view is the pane\'s', featureOf('review', 'graph') === 'graph' && featureOf('review', 'frontdoor') === 'frontdoor');
-t('a core pane of a core view is nobody\'s', featureOf('review', 'outbox') === null);
+for (const mail of ['on', 'off']) {
+  for (const tasks of ['on', 'off']) {
+    const switches = index({ features: [row('mail', mail, { gated: true }), row('tasks', tasks, { gated: true })] });
+    for (const base of ['review/outbox', 'drafts', 'mail/drafts']) {
+      for (const suffix of ['', '/d-1']) {
+        const path = draftsRoute(switches, base + suffix);
+        const [view, sub] = path.split('/');
+        t(`#${base}${suffix} opens Drafts with mail ${mail} and tasks ${tasks}`,
+          path === (mail === 'on' ? 'mail/drafts' : 'drafts') + suffix
+          && bounceFor(switches, view, sub) === null && opens(switches, view, sub)
+          && !featureFor(switches, view, sub));
+      }
+    }
+  }
+}
+t('Drafts has no Mail banner even when Mail is unready', featureOf('mail', 'drafts') === null);
+t('an optional read can refuse before the page sees the switch', featureOff(404, '{"error":"feature_off"}')
+  && !featureOff(404, 'not found') && !featureOff(500, '{"error":"feature_off"}'));
+t('a late feature read moves the same draft', draftsRoute(rows, draftsRoute(null, 'drafts/d-1')) === 'drafts/d-1');
+t('only exact Drafts routes move', ['mail/rules', 'review/outboxes', 'mail/draftsman', 'review', 'review/xyz'].every((path) => draftsRoute(rows, path) === path));
+
 t('a feature\'s view is the view\'s', featureOf('library', 'candidates') === 'library' && featureOf('tasks', null) === 'tasks');
 t('every entry is view/sub', OPENS_ANYWAY.every((r) => /^[a-z]+\/[a-z]+$/.test(r)));
 

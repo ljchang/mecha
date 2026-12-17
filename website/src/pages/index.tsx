@@ -92,6 +92,7 @@ function Surface() {
             {hash: 'home', label: 'home'},
             {hash: 'chat', label: 'chat'},
             {hash: 'mail', label: 'mail'},
+            {hash: 'mail/drafts', label: 'drafts'},
             {hash: 'review', label: 'review'},
             {hash: 'tasks', label: 'tasks'},
             {hash: 'graph/Priya%20Raghavan', label: 'graph'},

@@ -125,15 +125,15 @@ export function draftedLine(entry, clock = (iso) => iso) {
   const at = stamp ? ` ${stamp}` : '';
   switch (entry.state) {
     case 'unread':
-      return "this chat's drafts could not be read from the outbox — look there before taking anything as sent";
+      return "this chat's drafts could not be read from the outbox — check Drafts before taking anything as sent";
     case 'sent':
       return `sent${at} — ${what}`;
     case 'rejected':
       return `not sent — rejected${at} — ${what}`;
     case 'uncertain':
-      return `mecha could not confirm this was sent — ${what}. Check your sent mail, then settle it in the outbox`;
+      return `mecha could not confirm this was sent — ${what}. Check your sent mail, then settle it in Drafts`;
     default:
-      return `${what} — the outbox says "${entry.status}"; open the outbox to see it`;
+      return `${what} — the outbox says "${entry.status}". Open Drafts to see it`;
   }
 }
 

@@ -74,6 +74,8 @@ if (!declared) {
 }
 const ROUTES = [
   ...[...declared[1].matchAll(/'([^']+)'/g)].map((m) => (m[1] === 'home' ? '' : m[1])),
+  'mail/drafts',
+  'review/outbox', // saved address before Drafts moved into Mail
   'review/graph',
   'review/frontdoor',
   // The board's views are hash suffixes as well; home links into these two
@@ -297,6 +299,37 @@ for (const route of ROUTES) {
   }
   if (errors.length) failures.push(`mail phone: ${errors[0].split('\n')[0]}`);
   checked += 1;
+  await context.close();
+}
+
+// Drafts is one page on both sides of Mail's breakpoint. The old address
+// must open the requested event even though the default filter is Mail.
+for (const width of [420, 1440]) {
+  const context = await browser.newContext({viewport: {width, height: 900}});
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.setDefaultTimeout(5000);
+  try {
+    await page.goto(`${base}#mail`, {waitUntil: 'networkidle'});
+    await page.getByRole('button', {name: 'Drafts', exact: true}).click();
+    await page.waitForURL(`${base}#mail/drafts`);
+    await page.locator('.ob .fchip.on').filter({hasText: 'Mail'}).waitFor();
+    await page.locator('.nav-item.active .badge').waitFor();
+    if (await page.locator('.ob .row').count() !== 3) failures.push(`drafts ${width}: expected three mail drafts`);
+    if (width === 1440) {
+      await page.keyboard.press('?');
+      await page.getByRole('dialog', {name: 'Drafts keyboard shortcuts'}).waitFor();
+      await page.keyboard.press('Escape');
+    }
+    await page.evaluate(() => { location.hash = 'review/outbox/ob-4419'; });
+    await page.waitForURL(`${base}#mail/drafts/ob-4419`);
+    await page.locator('.ob .pane .kpill.k-event').waitFor();
+  } catch (error) {
+    failures.push(`drafts ${width}: ${String(error.message).split('\n')[0]}`);
+  }
+  if (errors.length) failures.push(`drafts ${width}: ${errors[0].split('\n')[0]}`);
+  checked++;
   await context.close();
 }
 
