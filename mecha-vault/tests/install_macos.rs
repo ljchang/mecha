@@ -10,7 +10,10 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 const VAULT: &str = env!("CARGO_BIN_EXE_mecha-vault");
-const INSTALL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/vault/install-macos.sh");
+const INSTALL: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../scripts/vault/install-macos.sh"
+);
 
 fn said(output: &Output) -> String {
     format!(
@@ -71,7 +74,7 @@ fn function(name: &str, args: &[&str]) -> String {
 
 /// The daemon is for this owner, runs the vault as its own user with the
 /// key and store V21 places, and its socket is where the binary looks, the
-/// vault's, the owner's group, `0660` written as launchd reads it.
+/// owner's alone, `0600` written as launchd reads it.
 #[test]
 fn the_daemon_is_for_this_owner_and_its_socket_is_where_the_binary_looks() {
     let tmp = tempfile::tempdir().unwrap();
@@ -94,7 +97,11 @@ fn the_daemon_is_for_this_owner_and_its_socket_is_where_the_binary_looks() {
         mecha_vault::relay::SOCKET
     );
     // The owner's alone: a Mac's group for every account is `staff`.
-    assert_eq!(plist(&file, &format!("{socket}.SockPathMode")), "384", "0600 in decimal");
+    assert_eq!(
+        plist(&file, &format!("{socket}.SockPathMode")),
+        "384",
+        "0600 in decimal"
+    );
     assert_eq!(
         plist(&file, &format!("{socket}.SockPathOwner")),
         stdout("id", &["-u", &owner])
@@ -129,7 +136,10 @@ fn the_daemon_is_for_this_owner_and_its_socket_is_where_the_binary_looks() {
     let sudoers = std::fs::read_to_string(tmp.path().join("mecha-vault.sudoers")).unwrap();
     assert!(sudoers.contains("Defaults!/usr/local/bin/mecha-vault timestamp_timeout=0"));
     let parsed = Command::new("/usr/sbin/visudo")
-        .args(["-cf", tmp.path().join("mecha-vault.sudoers").to_str().unwrap()])
+        .args([
+            "-cf",
+            tmp.path().join("mecha-vault.sudoers").to_str().unwrap(),
+        ])
         .output()
         .unwrap();
     assert!(parsed.status.success(), "{}", said(&parsed));
@@ -154,7 +164,11 @@ fn a_sudo_that_refuses_for_another_reason_is_not_a_sudo_that_asked() {
         ("1", "", "unknown"),
         ("0", "sudo: a password is required", "no"),
     ] {
-        assert_eq!(function("sudo_verdict", &[status, text]), want, "{status} {text:?}");
+        assert_eq!(
+            function("sudo_verdict", &[status, text]),
+            want,
+            "{status} {text:?}"
+        );
     }
 }
 
@@ -196,10 +210,21 @@ fn a_directory_others_can_write_by_mode_or_by_access_list_is_not_roots_alone() {
             .success()
     };
     assert!(chmod(&["+a", "everyone allow add_file"]));
-    assert_eq!(std::fs::metadata(&dir).unwrap().mode() & 0o022, 0, "the mode does not say it");
+    assert_eq!(
+        std::fs::metadata(&dir).unwrap().mode() & 0o022,
+        0,
+        "the mode does not say it"
+    );
     assert!(why().contains("access list"), "{}", why());
     assert!(chmod(&["-N"]));
     assert_eq!(why(), "");
+    // A deny entry grants nobody anything, and a Mac ships them on its own
+    // directories: it is not what this refuses.
+    assert!(chmod(&["+a", "everyone deny delete"]));
+    assert_eq!(why(), "");
+    assert!(chmod(&["+a", "everyone allow add_file"]));
+    assert!(why().contains("access list"), "{}", why());
+    assert!(chmod(&["-N"]));
 }
 
 /// `/etc` is a link on a Mac; the walk to the top follows it to
@@ -207,5 +232,16 @@ fn a_directory_others_can_write_by_mode_or_by_access_list_is_not_roots_alone() {
 #[test]
 fn the_walk_to_the_top_follows_etc_to_what_it_names() {
     assert_eq!(function("not_roots_alone_to_the_top", &["/etc"]), "");
-    assert_eq!(function("not_roots_alone_to_the_top", &["/usr/local/bin"]), "");
+    assert_eq!(
+        function("not_roots_alone_to_the_top", &["/usr/local/bin"]),
+        ""
+    );
+    assert_eq!(
+        function("not_roots_alone_to_the_top", &["/Library/LaunchDaemons"]),
+        ""
+    );
+    assert_eq!(
+        function("not_roots_alone_to_the_top", &["/private/var/db"]),
+        ""
+    );
 }

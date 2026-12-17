@@ -79,8 +79,10 @@ sudo_verdict() {
 
 # Why a directory is not root's alone, or nothing when it is. A Mac's
 # access lists are read with `ls -led`, whose lines after the first are
-# the list's entries; any entry at all is refused, as install.sh refuses
-# any `getfacl` entry. The second argument is whose it should be.
+# the list's entries. An entry that allows anything is refused, as
+# install.sh refuses any `getfacl` entry; a deny grants nobody anything,
+# and macOS ships them (`everyone deny delete`), so it is not. The second
+# argument is whose it should be.
 not_roots_alone() {
   local dir=$1 whose=${2:-0}
   [ -d "$dir" ] || { echo "there is no $dir"; return; }
@@ -91,8 +93,8 @@ not_roots_alone() {
   local lists
   if ! lists=$(ls -led "$dir" 2>&1); then
     echo "the access lists on $dir could not be read: $lists"
-  elif [ "$(printf '%s\n' "$lists" | wc -l | tr -d ' ')" != 1 ]; then
-    echo "$dir has an access list beyond its mode; see: ls -led $dir"
+  elif printf '%s\n' "$lists" | tail -n +2 | grep -qv '^ *[0-9][0-9]*: [^ ]* deny '; then
+    echo "$dir has an access list that allows beyond its mode; see: ls -led $dir"
   fi
 }
 
@@ -295,6 +297,10 @@ for guarded in "$(dirname "$BIN")" "$(dirname "$PLIST")" "$(dirname "$VENDORS")"
   why=$(not_roots_alone_to_the_top "$guarded")
   [ -z "$why" ] || die "$why; what the vault runs from would not be root's alone"
 done
+# Where the key and the entries go: a directory above it that someone else
+# can write is one where the key could be swapped for one they also hold.
+why=$(not_roots_alone_to_the_top "$(dirname "$HOME_DIR")")
+[ -z "$why" ] || die "$why; the vault's key would not be the vault's alone"
 if [ -e "$VENDORS" ]; then
   why=$(not_roots_alone_to_the_top "$VENDORS")
   [ -z "$why" ] || die "$why; the definitions would not be root's alone"
@@ -314,6 +320,8 @@ if ! dscl . -read "/Users/$VAULT_USER" >/dev/null 2>&1; then
   dscl . -create "/Users/$VAULT_USER" RealName "mecha vault"
   dscl . -create "/Users/$VAULT_USER" Password '*'
   dscl . -create "/Users/$VAULT_USER" IsHidden 1
+  # So that `id` below reads the new account, not a cached miss.
+  dscacheutil -flushcache
   echo "made the user $VAULT_USER (id $id)"
 fi
 vault_uid=$(id -u "$VAULT_USER")
@@ -327,6 +335,10 @@ visudo -cf "$staging/mecha-vault.sudoers" >/dev/null \
   || die "sudo does not accept the rule this would write; nothing more was changed"
 
 install -d -o "$VAULT_USER" -g "$VAULT_USER" -m 0700 "$HOME_DIR"
+# Asked as `not_roots_alone` asks, of the vault's user in root's place.
+why=$(not_roots_alone "$HOME_DIR" "$vault_uid")
+[ -z "$why" ] || die "$(printf '%s' "$why" | sed "s/root's/the vault's/g"); the vault's home is not the vault's alone"
+[ "$(stat -f %Lp "$HOME_DIR")" = 700 ] || die "$HOME_DIR is not 0700"
 # The key is made once. A second would leave every stored secret sealed
 # under a key that is gone. Made before the binary goes in.
 if [ -e "$KEY" ]; then

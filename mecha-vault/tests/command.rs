@@ -128,9 +128,15 @@ fn the_service_answers_its_owners_command() {
         said(&check)
     );
 
-    // The socket is for its user and group; the store is the service's alone.
+    // The socket is for its user and group (on a Mac its user's alone,
+    // every account's group being `staff`); the store is the service's.
     let mode = |p: &Path| std::fs::metadata(p).unwrap().mode() & 0o777;
-    assert_eq!(mode(&running.socket), 0o660);
+    let want = if cfg!(target_os = "macos") {
+        0o600
+    } else {
+        0o660
+    };
+    assert_eq!(mode(&running.socket), want);
     assert_eq!(mode(&tmp.path().join("store")), 0o700);
 }
 

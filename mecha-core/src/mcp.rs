@@ -696,7 +696,8 @@ impl McpClient {
         sandbox: &Sandbox,
         workspace: &Path,
     ) -> Result<Arc<Self>> {
-        if crate::tool::effect::FirstParty::of(cfg) == Some(crate::tool::effect::FirstParty::Vault) {
+        if crate::tool::effect::FirstParty::of(cfg) == Some(crate::tool::effect::FirstParty::Vault)
+        {
             if let Some(why) = vault_reach_refusal(sandbox) {
                 anyhow::bail!("{why}");
             }
@@ -2025,7 +2026,11 @@ mod vault_reach_tests {
         // bwrap and docker (no socket mounted), with or without network.
         for kind in [Backend::None, Backend::Bwrap, Backend::Docker] {
             for network in [false, true] {
-                assert_eq!(vault_reach_refusal(&sandbox(kind, network)), None, "{kind:?}");
+                assert_eq!(
+                    vault_reach_refusal(&sandbox(kind, network)),
+                    None,
+                    "{kind:?}"
+                );
             }
         }
     }
@@ -2048,7 +2053,9 @@ mod vault_reach_tests {
         let shut = crate::sandbox::seatbelt::profile(&policy(false)).unwrap();
         assert!(!seatbelt_profile_allows_network(&shut));
         assert!(seatbelt_profile_allows_network(""));
-        assert!(seatbelt_profile_allows_network("( allow network-outbound (remote unix))"));
+        assert!(seatbelt_profile_allows_network(
+            "( allow network-outbound (remote unix))"
+        ));
     }
 
     /// The relay is refused at its connect, before any process starts.
@@ -2060,11 +2067,15 @@ mod vault_reach_tests {
             from_operator: true,
             ..Default::default()
         };
-        let err = McpClient::connect(&cfg, &sandbox(Backend::Landlock, false), &std::env::temp_dir())
-            .await
-            .err()
-            .expect("refused")
-            .to_string();
+        let err = McpClient::connect(
+            &cfg,
+            &sandbox(Backend::Landlock, false),
+            &std::env::temp_dir(),
+        )
+        .await
+        .err()
+        .expect("refused")
+        .to_string();
         assert!(err.contains("invoices feature does not start"), "{err}");
     }
 }

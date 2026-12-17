@@ -797,6 +797,19 @@ fn serve_at(
     })
 }
 
+/// The mode a socket the service makes for itself is given: as its unit
+/// would make it. On Linux the starter's group, `0660`; on a Mac every
+/// account's group is `staff`, so the starter's alone, `0600`
+/// (`VAULT-DESIGN.md` §12.2).
+#[cfg(not(target_os = "macos"))]
+const SOCKET_MODE: u32 = 0o660;
+#[cfg(not(target_os = "macos"))]
+const SOCKET_UMASK: libc::mode_t = 0o117;
+#[cfg(target_os = "macos")]
+const SOCKET_MODE: u32 = 0o600;
+#[cfg(target_os = "macos")]
+const SOCKET_UMASK: libc::mode_t = 0o177;
+
 /// Makes the socket, for a machine with no unit to make it.
 fn bind(socket: &Path) -> Result<tokio::net::UnixListener, String> {
     // The owner and the group, and nobody else. Who is answered is
@@ -807,12 +820,12 @@ fn bind(socket: &Path) -> Result<tokio::net::UnixListener, String> {
     // as well.
     // SAFETY: `umask` only swaps this process's mask and cannot fail.
     // Nothing else in the process is making files yet.
-    let mask = unsafe { libc::umask(0o117) };
+    let mask = unsafe { libc::umask(SOCKET_UMASK) };
     let bound = tokio::net::UnixListener::bind(socket);
     // SAFETY: as above.
     unsafe { libc::umask(mask) };
     let listener = bound.map_err(|e| format!("cannot listen at {}: {e}", socket.display()))?;
-    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o660))
+    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(SOCKET_MODE))
         .map_err(|e| format!("cannot set the mode of {}: {e}", socket.display()))?;
     Ok(listener)
 }
@@ -913,7 +926,14 @@ fn backup_excluded(path: &Path) -> bool {
     // SAFETY: both strings are NUL-terminated and live for the call; a null
     // buffer with size 0 asks only for the value's length.
     let len = unsafe {
-        libc::getxattr(at.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0, 0, libc::XATTR_NOFOLLOW)
+        libc::getxattr(
+            at.as_ptr(),
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            0,
+            libc::XATTR_NOFOLLOW,
+        )
     };
     len > 0
 }
