@@ -1292,10 +1292,13 @@ more are a Mac's own**, each named and not built:
   plain file, so the only thing between a copied or removed disk and the
   key is FileVault being on and locked; Linux's host credential does not
   lean on disk encryption for that row (§3). §12.1 measured with FileVault
-  on, and nothing in mecha reads that state today. The start could refuse
-  with FileVault off, by name, as it refuses the four file conditions
-  (`fdesetup status`; not measured as the vault's user); whether it
-  should, or only warn, is the owner's call.
+  on. Ruled by the owner, 2026-12-17: the installer refuses with FileVault
+  off (`fdesetup status`, which answers without root, measured as the
+  owner), unless `--allow-no-filevault` takes the risk; afterwards the
+  vault's start warns on its log and `mecha doctor` names it, and neither
+  refuses, since a start that refused would trade the vault's reliability
+  for a setting that rarely changes. Read as the vault's user at start,
+  not measured until its log shows it.
 
 - **No systemd hardening.** Linux's unit gives the service
   `ProtectSystem=strict`, `ProtectHome=yes`, private `/tmp` and devices, no
