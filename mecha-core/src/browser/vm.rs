@@ -473,7 +473,10 @@ mod mac {
         else {
             return Ok(None);
         };
-        if service_running(&container).is_err() {
+        // Silence only for a service that says it is stopped; a status that
+        // fails or that this cannot read goes on to the list, which either
+        // answers or is a finding (review of #1123).
+        if service_said(&container) == Some(false) {
             return Ok(None);
         }
         let out = command(&container)
@@ -491,6 +494,25 @@ mod mac {
         Ok(Some((container, listed)))
     }
 
+    /// What `container system status` says of the service: running, or
+    /// stopped, or `None` when it fails or says something this cannot read.
+    fn service_said(container: &Path) -> Option<bool> {
+        let out = command(container)
+            .args(["system", "status"])
+            .output()
+            .ok()?;
+        let said = String::from_utf8_lossy(&out.stdout);
+        let state = said.lines().find_map(|line| {
+            let mut words = line.split_whitespace();
+            (words.next() == Some("status")).then(|| words.next().map(str::to_owned))?
+        })?;
+        match state.as_str() {
+            "running" if out.status.success() => Some(true),
+            "stopped" | "unregistered" | "not-running" => Some(false),
+            _ => None,
+        }
+    }
+
     impl Vm {
         /// The pinned `container`, its service, the pinned kernel and the
         /// browser's image, or the reason a browser cannot start here.
@@ -500,16 +522,23 @@ mod mac {
             FOUND.get_or_init(Self::find_now).clone()
         }
 
-        /// [`Vm::find`] asked again, not the answer it kept: for the
-        /// command that has just built the image, where an answer kept from
-        /// before the build would be stale.
-        pub fn find_now() -> std::result::Result<Vm, String> {
+        /// Every start condition the Mac answers but the image: Apple
+        /// silicon, the pinned CLI, its service and the pinned kernel. What
+        /// building the image cannot fix, so asked before a build.
+        pub fn all_but_the_image() -> std::result::Result<(PathBuf, PathBuf), String> {
             if !cfg!(target_arch = "aarch64") {
                 return Err("the browser's VM needs Apple silicon".into());
             }
             let container = pinned_container()?;
             service_running(&container)?;
-            let kernel = pinned_kernel()?;
+            Ok((container, pinned_kernel()?))
+        }
+
+        /// [`Vm::find`] asked again, not the answer it kept: for the
+        /// command that has just built the image, where an answer kept from
+        /// before the build would be stale.
+        pub fn find_now() -> std::result::Result<Vm, String> {
+            let (container, kernel) = Self::all_but_the_image()?;
             let image = BuildContext::new().map_err(|e| format!("{e:#}"))?.tag();
             if !image_present(&container, &image)? {
                 return Err(format!(

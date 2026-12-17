@@ -689,6 +689,11 @@ pub(super) async fn enable_unwired(
                 )
             })?;
         } else {
+            // What the image cannot fix is asked first, so a Mac without
+            // the pinned kernel hears it in a second, not after a build.
+            mecha_core::browser::vm::Vm::all_but_the_image().map_err(|why| {
+                anyhow::anyhow!("the browser cannot start here ({why}); nothing was switched on")
+            })?;
             println!("Building the browser's image (a Linux VM's, with Chrome for Testing)...");
             let tag = mecha_core::browser::vm::build_image().with_context(|| {
                 "building the browser's image — nothing was switched on; run the same command \

@@ -520,6 +520,14 @@ jobs:
           MECHA_TEST_REQUIRE_BACKENDS: "1"
         run: cargo test --locked -p mecha-core --test seatbelt_backend
 
+      # The open browser's Mac tests need Apple's `container`, which no
+      # GitHub runner can run (`BROWSER-DESIGN.md` §10 step 7), so they run
+      # on the owner's Mac only. Built here, which is the one place their
+      # body is type-checked, so a compile break is found before merge.
+      - name: Build the browser's Mac VM tests (run on the owner's Mac only)
+        timeout-minutes: 30
+        run: cargo test -p mecha-core --locked --features macos-vm-tests --no-run --test browser_macos_vm
+
       # Code mode's interpreter on a Mac: the pinned macOS worker under its
       # own Seatbelt profile, the same tests as `sandbox backends` runs under
       # bwrap (the `code` tool over a real worker among them), plus the
@@ -534,13 +542,6 @@ jobs:
       # started every 30 s: a hung test is then cancelled by a runner that
       # is still alive, and its log shows what was running. #772's runs lost
       # the runner twice with no log at all.
-      # The open browser's Mac tests need Apple's `container`, which no
-      # GitHub runner can run (`BROWSER-DESIGN.md` §10 step 7), so they run
-      # on the owner's Mac only. Built here, which is the one place their
-      # body is type-checked, so a compile break is found before merge.
-      - name: Build the browser's Mac VM tests (run on the owner's Mac only)
-        timeout-minutes: 30
-        run: cargo test -p mecha-core --locked --features macos-vm-tests --no-run --test browser_macos_vm
       - name: Build the code-mode tests
         timeout-minutes: 30
         run: cargo test -p mecha-core --locked --features monty --no-run --lib --test code_interpreter
