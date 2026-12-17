@@ -51,7 +51,11 @@ any outcome.
   counts the census reports estimate the sides this manifest makes, and
   so a group with no failure in it, which can still support an
   arrangement, has a side. The cut counts groups and the floors of §4
-  count scoreable points, so one does not imply the other. A group is on one side whole. A
+  count scoreable points, so one does not imply the other. The cut
+  needs the whole population read: an admitted transcript that is torn
+  or too large to read stops it by name, because what ties that session
+  to others is in the part unread, and a cut around it could put one
+  origin on two sides. A group is on one side whole. A
   tie in the order is broken by the digest of the group's earliest
   session id, so two builds cut alike.
 - **What a row is.** One row per session: the side (or, between cuts,
@@ -66,12 +70,25 @@ any outcome.
   a result already computed over the forgotten session is removed with
   it (the store follows the inputs). A side that falls under a floor of
   §4 because of a forget makes that generation's remaining results
-  inconclusive; it is never topped up from another side.
+  inconclusive; it is never topped up from another side. The census
+  goes on listing a forgotten session, because its transcript is the
+  session store's to remove; every later cut, deal and join leaves it
+  out, writes no row back for it, and is not stopped by it. A group
+  with no session left is gone and takes no place in a cut. A session
+  can also leave the population without being forgotten (resumed after
+  the cut, it holds two runs and the census stops listing it). It is
+  treated the same way: it stops nothing, it takes no row in the next
+  generation, and when its group moves in a join its row is removed,
+  since a session outside the population is on no side. Scored test
+  rows stay as they are in every case.
 - **Groups seen after the cut are dealt into two pools on sight, and
   the deal is written down.** A group first seen since the last cut is
   **held** or **shadow**, by the low bit of the digest of the id of the
   session it was first seen in, so about half go to each and no later
-  reading can choose. The pool is recorded then, as a manifest row for
+  reading can choose. (Nobody chooses it; it is not a secret. The
+  digest is a hash of the store's instance id and the session, with no
+  key, so anyone holding both can work the pool out.) The pool is
+  recorded then, as a manifest row for
   that session with the pool where a side would be, and every later
   session of the group gets a row copying it. Nothing re-derives the
   bit: forgetting the session it came from leaves the group's other
@@ -92,7 +109,9 @@ any outcome.
   held-out point. That holds until the generation is scored. A join
   seen after it is frozen does not reopen it: the score is not
   recomputed, since a score recomputed after its outcomes were read is
-  no longer a score read once. The join is recorded, and every concept
+  no longer a score read once. The same holds for two test groups of a
+  scored generation that turn out to be one: the score counted two
+  points for one origin group, the rows stay, and the join is reported. The join is recorded, and every concept
   of that generation that matched a point of the joined group carries
   the reading "joined after scoring" (§7) with the count. Such a
   concept keeps its state, because what admits a concept is the shadow
@@ -104,7 +123,8 @@ any outcome.
   is scored and frozen (its outcomes have been revealed, so it can
   never be a test again), and every shadow group, matched or not. The
   held groups are ordered as above and cut into the new validation and
-  test sides, half each. That makes a later generation's test side
+  test sides, half each, the odd one to validation so the test side is
+  never the larger. That makes a later generation's test side
   about a quarter of the groups first seen since the cut before it, so
   its floor of 30 scoreable points needs well over 120 new groups: a
   generation can be inconclusive for want of new work, which is a

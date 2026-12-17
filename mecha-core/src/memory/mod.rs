@@ -3,6 +3,9 @@
 pub mod chat_observation;
 pub mod concept;
 pub(crate) mod concept_graph;
+#[cfg(feature = "memory-prototype")]
+#[allow(dead_code)] // The miner will be the first producer.
+pub(crate) mod concept_manifest;
 pub mod context;
 pub mod decision;
 pub mod durable;

@@ -395,7 +395,7 @@ enum OriginKey<'a> {
 
 // A delivery can connect two otherwise separate origins. Keep the edge
 // but remove the recipient before choosing representatives or cutting.
-fn components<'a>(
+pub(super) fn components<'a>(
     rows: &'a [Row],
     carries: &'a BTreeMap<String, Vec<String>>,
 ) -> Vec<Vec<&'a Row>> {
