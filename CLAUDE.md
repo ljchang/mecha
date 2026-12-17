@@ -271,6 +271,7 @@ census/      counts of completed sessions, independent origins, call patterns an
              retry outcomes, with no content or identifiers in the report
 concept_eval.rs the arithmetic for scoring a concept on held-out points and
              deciding whether its later shadow matches justify admission
+concept_search.rs ranks call patterns on grouped folds of supplied training prefixes
 homeostat.rs the conditions a run happened under, recorded beside what it did
 system.rs    the machine's state, read in one place: a per-minute series of numbers
              and closed categories, plus a model's name (R6) and never a unit's;
