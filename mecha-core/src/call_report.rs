@@ -37,7 +37,8 @@ pub struct Calls {
 }
 
 /// Each disposition has denominator `rows`. The guard breakdown has
-/// denominator `blocked`. Only a call that ran can meet or fail.
+/// denominator `blocked`. Only a call that ran can meet or fail, in its
+/// run or late.
 /// `settled_late` is the part of `met` and `failed` whose result arrived
 /// after the run closed.
 #[derive(Default, Serialize)]
@@ -312,6 +313,9 @@ impl CallReport {
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
             match serde_json::from_str::<Record>(line) {
                 Ok(Record::Call { session_id, call }) => {
+                    // A late failure follows its late result at once. A new
+                    // call row means that pair is over.
+                    twin = None;
                     if session_id != session || call.run_id.is_empty() {
                         self.unreadable_rows += 1;
                         self.unreadable_call_rows += 1;

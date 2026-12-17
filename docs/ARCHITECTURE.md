@@ -10851,7 +10851,8 @@ observational. No model, prompt, ranking or scheduling decision reads it.
   outcome even if the previous one failed mid-flight. Only associate the
   outcome following that block, leaving unmatched runs visible.
 - **Use the disposition before the error flag.** A denial and an unsettled
-  call can both carry an error flag. Only `Ran` can meet or fail. A
+  call can both carry an error flag. Only `Ran` can meet or fail, and a
+  pending call once its late result is read (below). A
   positive `Rungs::count` in `RunStats::boredom_rungs` counts a run that
   crossed a repeat threshold, including a repeated error shape. A row
   without `boredom_rungs` stays outside that denominator, as it does in
