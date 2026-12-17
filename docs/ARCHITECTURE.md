@@ -10869,7 +10869,10 @@ observational. No model, prompt, ranking or scheduling decision reads it.
   `tool_use_id` and moves it to met or failed when a `Record::LateResult`
   names it; `CallCounts::settled_late` says how many arrived that way.
   The run table is left alone: it says which signals came before a run's
-  ending, and a late result came after it. Newest, not
+  ending, and a late result came after it. That is a difference from
+  `Session::outcomes_attributed`, which adds a late failure to its run's
+  `tool_errors` for `sessions health` and the corpus, and it is meant:
+  those count a run's errors, and this table orders them. Newest, not
   first, because a provider can reuse an id across runs and a chat holds
   one job at a time. The host writes a `Record::LateFailure` after an
   erroring late result for the same call, with only a `Record::Taint`
