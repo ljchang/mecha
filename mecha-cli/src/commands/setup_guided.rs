@@ -272,6 +272,14 @@ pub(super) fn ask_features(
     for q in qs {
         let cost = match q.bytes {
             Some(b) if b > 0 => format!(" ({} download)", gib(b)),
+            // The browser's image on a Mac is built at the yes, with no
+            // plan to price it; said here, before the yes (#649), since
+            // the build that follows asks nothing more.
+            _ if cfg!(target_os = "macos") && q.feature == Feature::Browser => {
+                " (builds a Linux VM image here: Chrome for Testing and Debian's \
+                 packages, downloaded; a few minutes, size not known ahead)"
+                    .to_string()
+            }
             _ => String::new(),
         };
         // A yes switches on what the feature needs too, so it is said here
