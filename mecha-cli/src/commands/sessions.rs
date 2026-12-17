@@ -7,6 +7,13 @@ use mecha_core::session::Session;
 
 #[derive(clap::Subcommand, Debug)]
 pub enum Args {
+    /// Count independent support in completed sessions. Copies no content.
+    Census {
+        /// Emit the counts as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
     /// List saved sessions, newest first.
     List {
         /// How many to show.
@@ -342,6 +349,16 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
     let dir = Session::default_dir()?;
 
     match args {
+        Args::Census { json } => {
+            let paths = mecha_core::census::Paths::defaults()?;
+            let report = mecha_core::census::count(&paths, chrono::Utc::now());
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print!("{report}");
+            }
+        }
+
         Args::Health {
             days,
             limit,

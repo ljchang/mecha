@@ -378,3 +378,67 @@ purpose: a marks ledger, a marker store or a question store that cannot
 be read stops the census, because any session might be the one it
 names; and an outcome store that cannot be read makes the reading
 inconclusive.
+
+## 10. Version 2, after the first run (2026-12-16)
+
+Version 1 is built and was run once, and its contract above stays as it
+was written: nothing in §§1–9 is edited after the fact. The run did not
+reach §8's floors, and the reason was not volume alone: the sessions
+that pass §3 are mostly unattended runs that read mail or the graph, so
+they carry outside content by their nature, and version 1 counts
+independent support over clean sessions only.
+
+The owner then ruled that the miner may learn from sessions that held
+outside content, with the gate moved to delivery
+(`CONCEPT-GRAPH-DESIGN.md` rule 11, rulings 9 to 12, §11). Version 2
+of this contract measures for that design. It is a new contract version
+with its own frozen thresholds, written before its first run, and it
+changes four things:
+
+| Change | Version 1 | Version 2 |
+|---|---|---|
+| The independent unit (§7.3, §7.6) | Clean, no delivery received, once per origin group | No delivery received, once per origin group, reported for all sessions and beside it for clean ones. The two places that named clean inside the unit follow it: §7.3 picks, within a group, the earliest session whose point is scoreable, whatever its taint (the clean-only line beside it keeps the version 1 choice), and §7.6's held-out line counts keys with support on the train side and the test side over all sessions, with the clean-only count beside it. The stems of the design's delivery tools (§11) join §5's delivery row |
+| Arrangement support (§7.2) | By origin groups, over all eligible sessions and again over clean ones | The same two readings, plus how many keys reach three **floor groups**, read exactly as the design's §11 defines them and not restated here, with both the origin-group and the floor-group count shown. One consequence is stated because it decides the number: mail has no recorded sender until the design's step 6, and outside content with no recorded source counts once per tool, so every mail session recorded before then is a single floor group with every other, however many threads §5 puts them in. The session that received a delivery is left out here as in §7.3 |
+| Entities | Not measured | Counts of deterministic identifiers by least-trusted word (design §5.3) and by kind, and how many recur across origin groups. Counts only: no identifier is written |
+| The episode unit (§3 check 5) | A session holding several runs is excluded | Unchanged in version 2. Widening to one run inside a multi-run session needs the boundary rule of the design's §5.4 first, and is its own change |
+
+Check 9 (`uncovered`) stays, so no session in the population has
+unknown taint; the design's `unknown` least-trusted word is per value, for
+a result whose provenance entry is absent in a session that is otherwise
+covered, for a value a model alone wrote, and for a sighting in history
+no longer on the loaded list (which check 6 keeps out of this
+population in any case). The two are different readers at different
+grain.
+
+Version 2 extends what the census **holds in memory** (§1), and says
+so: beside one transcript at a time, the per-session rows of counts and
+the grouping keys of §5, it holds the deterministic source identifiers
+the floor-group merge keys on and the entity identifiers it counts
+recurrence over. Of the design's two sources, the only one version 2 can read is a fetched host
+requested while the conversation held no outside content. The front
+door's sender is in the front door's store, which §1 does not let the
+census read and version 2 does not add; mail and Slack record no
+sender. So front-door, mail and Slack sessions each count once per
+tool, and the floor-group count is that coarse on purpose.
+
+That makes version 2's floor-group count a **lower bound** on what the
+miner computes: the miner can read the front door's sender, and from
+the design's step 6 a mail sender, and keeps distinct senders distinct.
+Fewer keys will appear to clear three groups here than the miner would
+find. The count must not on its own be read as evidence that three is
+too strict: an under-count tests nothing about the floor, and lowering
+a bound that carries a security argument on the strength of one would
+be the wrong direction. Like the
+opening-prompt key, they are compared in memory and never written: the
+report carries counts, and no identifier.
+
+What stays: every other check of §3, §7.5's clean-support counts, the origin groups of §5 (a
+trigger's runs remain one group; the design's §11 says why), the
+definitions of §6, read-only, counts only, and no figure from any run
+in a tracked file.
+
+The floors of §8 are restated for version 2 over the new independent
+unit before it runs, and that restatement is when version 2 is frozen:
+it is not frozen by this section. Whether the floors keep the same
+numbers is the author's proposal to make then and the owner's to
+overrule.

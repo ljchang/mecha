@@ -148,6 +148,11 @@ pub struct SurfaceStore {
 }
 
 impl SurfaceStore {
+    /// A reader must leave even the permissions on an existing store alone.
+    pub(crate) fn read_only(root: &Path) -> Self {
+        Self { root: root.into() }
+    }
+
     pub fn default_root() -> Result<PathBuf> {
         Ok(crate::work::mecha_home()?.join("surfaces"))
     }
