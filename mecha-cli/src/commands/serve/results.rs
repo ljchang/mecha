@@ -362,6 +362,16 @@ pub(super) fn records_for(card: &Card, verdict: Verdict, at: DateTime<Utc>) -> V
     out
 }
 
+/// How many earlier runs a verdict's records supersede. No records means the
+/// card takes no verdict (a task run), and the route refuses: answering `ok`
+/// over an empty write would tell the owner a verdict landed that did not.
+fn superseded_by(records: &[Record]) -> Result<usize, (StatusCode, String)> {
+    records.len().checked_sub(1).ok_or((
+        StatusCode::CONFLICT,
+        "that run is not a result waiting on a verdict\n".into(),
+    ))
+}
+
 /// POST /api/results/verdict — `{id, verdict}`, where `id` is a card's run
 /// and `verdict` is `useful`, `not_useful` or `dismissed`. Accepted only for
 /// a run that is a card right now.
@@ -384,10 +394,11 @@ pub async fn verdict(Json(body): Json<VerdictBody>) -> Response {
         let store = VerdictStore::default_root()
             .and_then(VerdictStore::open)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
+        let superseded = superseded_by(&records)?;
         store
             .append(&records)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
-        Ok(records.len().saturating_sub(1))
+        Ok(superseded)
     })
     .await;
     match write {
@@ -480,6 +491,19 @@ mod tests {
             row(Kind::FollowUp, "check in", RunState::Done, "f2", 2),
         ];
         assert_eq!(cards(&[], &follow_ups, &HashMap::new()).len(), 2);
+    }
+
+    #[test]
+    fn a_verdict_that_writes_nothing_is_refused_and_never_answered_ok() {
+        let (code, _) = superseded_by(&[]).unwrap_err();
+        assert_eq!(code, StatusCode::CONFLICT);
+        let triggers = vec![
+            row(Kind::Trigger, "morning", RunState::Done, "m3", 10),
+            row(Kind::Trigger, "morning", RunState::Done, "m2", 1440),
+        ];
+        let card = &cards(&triggers, &[], &HashMap::new())[0];
+        let recs = records_for(card, Verdict::Useful, Utc::now());
+        assert_eq!(superseded_by(&recs).unwrap(), 1);
     }
 
     #[test]

@@ -10,6 +10,7 @@ import {
   jobLine,
   jobState,
   openChatHref,
+  partialRead,
   runBadge,
   runState,
   sectionOf,
@@ -104,4 +105,11 @@ assert.match(jobLine({ timer: 'mecha-x.timer', state: 'weird' }, now), /· unkno
 assert.equal(openChatHref({ session: '20261120T090000-aaaa' }), '#chat/20261120T090000-aaaa');
 assert.equal(openChatHref({ session: null }), null);
 assert.equal(openChatHref({ session: '  ' }), null);
+// A board that is off is not a store that could not be read; a section
+// that really fell short still is.
+const off = { error: 'the task board is off' };
+assert.equal(Boolean(partialRead({ rows: [] }, { rows: [] }, off, false)), false);
+assert.equal(Boolean(partialRead({ rows: [] }, { rows: [] }, off, true)), true);
+assert.equal(Boolean(partialRead({ truncated: true }, null, off, false)), true);
+assert.equal(Boolean(partialRead(null, { unreadable: 2 }, null, true)), true);
 console.log('background: ok');

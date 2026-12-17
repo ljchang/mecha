@@ -10,6 +10,7 @@
     jobLine,
     jobState,
     openChatHref,
+    partialRead,
     sectionOf,
     taintBadge,
     when,
@@ -59,8 +60,8 @@
   const followUps = $derived(body ? sectionOf(body, 'follow_ups') : null);
   const tasks = $derived(body ? sectionOf(body, 'tasks') : null);
   const jobs = $derived(body ? sectionOf(body, 'jobs') : null);
-  const partial = $derived([triggers, followUps, tasks].some((s) => s?.error || s?.truncated || s?.unreadable));
   const boardOn = $derived(isShown(features.rows, 'tasks'));
+  const partial = $derived(Boolean(partialRead(triggers, followUps, tasks, boardOn)));
 
   const stamp = (r) => {
     if (r.state === 'running') return r.started_at ? `started ${when(r.started_at, now)}` : 'in flight';

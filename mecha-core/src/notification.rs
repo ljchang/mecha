@@ -171,6 +171,11 @@ enum Entry {
     /// short while a `ReadThrough` stays absolute: after a downgrade past a
     /// cut that build can show unread posts as read. Not safe to run an
     /// older `serve` over a log this build has cut.
+    ///
+    /// The same holds one build on: a cut keeps a line it cannot read byte
+    /// for byte, but writes it after everything it can, so a newer build's
+    /// line that counts by position (as this one and `ReadThrough` do)
+    /// survives a cut by this build in the wrong place.
     Retired {
         through: usize,
     },

@@ -136,3 +136,14 @@ export function openChatHref(row) {
   const s = typeof row?.session === 'string' ? row.session.trim() : '';
   return s ? chatHref(s) : null;
 }
+
+
+/** Whether the listing is short of what the stores hold: a section that
+ *  errored, stopped at its cap or skipped lines. The task section counts
+ *  only while the board is on. Off, the server answers it with the feature's
+ *  sentence, and a part that is off is not a store that could not be read. */
+export function partialRead(triggers, followUps, tasks, boardOn) {
+  return [triggers, followUps, boardOn ? tasks : null].some(
+    (s) => s?.error || s?.truncated || s?.unreadable,
+  );
+}
