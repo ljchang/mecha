@@ -14,6 +14,69 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### The concept graph, steps 0 to 5: a design, a census, forgetting, and a test that is frozen before anything is mined (2026-12-15 to 12-17)
+
+`CONCEPT-GRAPH-DESIGN.md` is the plan: one graph of episodes, calls,
+roles, entities, outcomes and concepts over the agent's own work, with
+concepts mined from recorded sessions and admitted by a computed rule.
+Its §13 orders the build, and steps 0 to 5 are merged. Nothing here
+mines, matches or delivers anything yet, and nothing outside tests
+calls the evaluation code. Step 0, the pattern language
+(`tool::pattern`), landed earlier in `3bbcac6f0`; step 1, the per-call
+record, is #1103 and #1110 in the appraisal entry below. The rest:
+
+- **#1104 (`384ea1d3d`) and #1119 (`190b8c29d`)** are the design and
+  the owner's rulings (§14), version 7 of which mines tainted sessions
+  and gates at delivery.
+- **#1105 (`16d1dd3a5`)** is `mecha sessions census` (`census::count`):
+  counts over completed sessions, to `CONCEPT-CENSUS-DESIGN.md`, copying
+  no content and naming no session.
+- **#1126 (`61e86150d`)** gives graph records a home in the memory store
+  (`memory::concept_graph`, behind `memory-prototype`) and makes
+  `Memory::forget_session` reach every one of them through their
+  recorded inputs.
+- **#1127 (`7b669c091`)** is `CONCEPT-EVAL-DESIGN.md`, the contract a
+  mined concept is tested under, with `scripts/concept-eval-power.py`
+  printing what a test of each size can detect. Its test is an exact
+  binomial test at the midpoint of the baseline and the forecast.
+- **#1130 (`0023b9c5e`)** is that arithmetic as one module
+  (`concept_eval`: `exact_test`, `holm`, `bootstrap`, `verdict`,
+  `shadow_gate`), with `sample::with_replacement`.
+- **#1131 (`14f1b522d`)** is the split of sessions into sides
+  (`memory::concept_manifest`, `Memory::write_manifest`), over the
+  census's own origin groups (`census::origins::origin_groups`).
+- **#1134 (`c39d5f40a`) and #1135 (`3f9b09bf7`)** make "predict first,
+  then read the outcome, once" a property of the store: a generation's
+  state (`graph_generation`: cut, predicted, scored, retired),
+  `Memory::write_predictions` and `Memory::score_generation`.
+
+Installed: `mecha 0.1.25 (git 4ac27f2e1)` holds everything through
+#1131. #1134 and #1135 are not installed, and have no caller.
+
+Three traps.
+
+A test that flips the signs of paired differences does not hold its
+level when the two possible differences differ in size. The contract's
+first draft used one, and the power script showed it passing a concept
+no better than the baseline about one time in ten at a stated level of
+one in twenty. Equal signs is not a mean of zero; state the null as one
+rate and use its exact tail.
+
+Four times in review, one ordinary event turned out to stop every later
+write to the manifest: a forgotten session, a join after scoring, a
+resumed session that left the census population, and a generation that
+was cut and never predicted. A store whose writes require every earlier
+row to still be valid needs each way a row can stop being valid named
+and given an exit, before review finds them one at a time.
+
+Two worktrees sharing one `CARGO_TARGET_DIR` can reuse each other's test
+binary: a filtered run reported no tests because the binary was the
+other tree's. `touch` a source file when switching trees, and never
+build two at once.
+
+The `ready` label was raced with a push again on #1127; that trap and
+its remedy are already below (#1009: re-run the head's own run by id).
+
 ### Appraisal slimmed to the signed error, and the call record it will read (2026-12-15 to 12-17)
 
 The owner's ruling of 2026-12-15 was to streamline appraisal before

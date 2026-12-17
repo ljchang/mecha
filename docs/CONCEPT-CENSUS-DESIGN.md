@@ -1,5 +1,9 @@
 # The concept census: what it may count, frozen before it reads
 
+**Addendum, 2026-12-17.** Version 1 is built (`mecha sessions census`,
+`census::count`) and has been run; `HISTORY.md` has the entry ("The
+concept graph, steps 0 to 5"), and §10 below says what the run changed.
+
 2026-12-15. Step 2 of `CONCEPT-GRAPH-DESIGN.md` §13. Version 1 of the
 census contract.
 
