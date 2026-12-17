@@ -1223,7 +1223,10 @@ LaunchDaemon and a socket, measured them, and removed all of it.
    attribute it carries (`com.apple.metadata:com_apple_backup_excludeItem`,
    whose key is `com_apple_backup_excludeItem`; the start reads the
    attribute by its full name), and
-   `tmutil isexcluded` then says `[Excluded]`.
+   `tmutil isexcluded` then says `[Excluded]`. The start's predicate is
+   that attribute, the one the installer set, and not `tmutil isexcluded`:
+   a key excluded some other way (`tmutil addexclusion -p`, a path rule
+   with no attribute) is refused, and the start runs no subprocess.
 7. **`sudo` on a Mac reads `/private/etc/sudoers.d`** (the `includedir`
    line is there) and remembers a password for 5 minutes by default, so
    step 1's drop-in, `timestamp_timeout=0` for the vault's binary, is as
@@ -1256,7 +1259,10 @@ LaunchDaemon and a socket, measured them, and removed all of it.
    `landlock`'s shape and is not left to memory: the `invoices` feature
    refuses to start, by name, while any Seatbelt-confined surface allows
    the network, read from the profiles mecha would build, not from a list
-   kept beside them (§12.4).
+   kept beside them (§12.4). Building a profile can fail (no `HOME`, a path
+   that does not resolve), so the check has three answers, not two: one
+   that cannot be built refuses the start by that name, as one that allows
+   the network does.
 
 ### 12.2 The layout
 
@@ -1264,7 +1270,7 @@ The same parts as §3's first row, each in its Mac form:
 
 | | Linux | Mac |
 |---|---|---|
-| the vault's user | `useradd --system`, which picks a free uid | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*`. `dscl` picks no id, so the installer does: the first id from 499 down to 400 that is neither a user's nor a group's, and none free is a refusal; a `_mechavault` already there is kept only if its id is below 500. Apple ships system accounts in that range too (`_oahd` is 441), and an update could land one on the vault's uid, the same principal to the kernel; **the service refuses at every start a uid any other account shares**, by name. It reads the accounts with `getpwent` as the vault's user; `dscl` was measured under the owner's `sudo` only (§12.1 item 1), so the read as the vault's user is not measured until §12.4's gate runs the service |
+| the vault's user | `useradd --system`, which picks a free uid | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*`. `dscl` picks no id, so the installer does: the first id from 499 down to 400 that is neither a user's nor a group's, and none free is a refusal; a `_mechavault` already there is kept only if its id is below 500. Apple ships system accounts in that range too (`_oahd` is 441), and an update could land one on the vault's uid, the same principal to the kernel; **the service refuses at every start a uid any other account shares**, by name. It reads the accounts with `getpwent` as the vault's user; `dscl` was measured under the owner's `sudo` only (§12.1 item 1), so the read as the vault's user is not measured until §12.4's gate runs the service. A read that ends in an error, or does not list `root` and `nobody`, is not the whole directory, and is refused by name, since a check over part of it would pass by reading nothing. The check is on the uid alone: nothing the vault holds gives its group a bit (state `0700`, key `0600`, the socket's group bits `0`), so an account sharing the gid gains nothing; the installer avoids a used gid only so the group stays the vault's own |
 | the next step `mecha features` prints | `sudo scripts/vault/install.sh …` | `sudo scripts/vault/install-macos.sh …`: the `invoices` feature's install hint is one value per system, as the socket's path is, or a Mac is told to run Linux's installer |
 | its state | `StateDirectory=` `0700` | `/var/db/mecha-vault`, `0700`, the vault's |
 | the service | a system unit | a LaunchDaemon in `/Library/LaunchDaemons`, root's, `0644`, `UserName` the vault's user |
@@ -1335,7 +1341,7 @@ and `SecItemCopyMatching` from such a daemon settles it:
 | | A copied disk or backup | The owner's processes | Root |
 |---|---|---|---|
 | (a) Sealed to the Secure Enclave by the vault's user | nothing: the token opens on this Mac only (§12.1 item 5) | nothing: refused even with the file in hand | can become the vault's user |
-| (b) **A plain file the vault's user can read, excluded from Time Machine** (ruled, V21) | a disk: nothing while FileVault is locked; a backup: not in it (§12.1 item 6) | nothing, by the file's mode | reads it |
+| (b) **A plain file the vault's user can read, excluded from Time Machine** (ruled, V21) | a disk: nothing while FileVault is locked; a backup: the key is not in it (§12.1 item 6), while the sealed store is, as `/var/db` is backed up, and is useless without the key, as Linux's is off its machine | nothing, by the file's mode | reads it |
 
 (b) is the simplest that holds: the installer makes 32 random bytes as
 root into the vault's home, `0600`, the vault's, and excludes the file from
@@ -1379,9 +1385,10 @@ plus:
 - `approve` asks for the password seconds after another `sudo`;
 - a child confined by the profile mecha builds for documents fails to
   connect to the socket, beside the same call with the network open that
-  connects; and with any of mecha's
-  Seatbelt surfaces given the network (document extraction, layout, code
-  mode's worker), the `invoices` feature refuses to start, by name.
+  connects. No config gives a Seatbelt surface the network (each denies
+  it by a literal in `mecha-core`), so the refusal for one that does is
+  shown by unit tests that build each profile with the network open, not
+  on the Mac (#1125, `vault_reach_tests`).
 
 The installer needs root and `launchd`'s system domain, which a
 GitHub-hosted runner does not give a test to use, so the gate runs on the
