@@ -390,7 +390,7 @@ independent support over clean sessions only.
 
 The owner then ruled that the miner may learn from sessions that held
 outside content, with the gate moved to delivery
-(`CONCEPT-GRAPH-DESIGN.md` rule 11, rulings 9 and 10, §11). Version 2
+(`CONCEPT-GRAPH-DESIGN.md` rule 11, rulings 9 to 12, §11). Version 2
 of this contract measures for that design. It is a new contract version
 with its own frozen thresholds, written before its first run, and it
 changes four things:

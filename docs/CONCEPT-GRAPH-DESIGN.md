@@ -50,7 +50,10 @@ node and edge records the least trusted place its content has been
 seen, and what a
 session's taint decides is how a thing is delivered, not whether it is
 learned** (rule 11; §11's delivery classes). Free-text learned rules are
-untouched: `learning`'s clean-only rule stays as it is.
+untouched: `learning`'s clean-only rule stays as it is. On 2026-12-17
+the owner ruled on the two classes that deliver an identifier without
+arming the untrusted axis: the Own class stands, and the vouched class
+is kept for now (rulings 11 and 12).
 
 ## 1. What it is for
 
@@ -383,9 +386,10 @@ same value travels to conversations that never read the mail,
 unattended ones included, with nothing on the untrusted axis. For a
 pasted mail the record's silence is not evidence that the value was the
 owner's; it is nearer `unknown` under another name. That is a cost of
-the Own class, it is the owner's to weigh, and the alternative is to
-deliver `owner` and `own_store` identifiers unvouched until the owner
-has acted on them, as `outside` ones are. The design does not claim to close a gap the
+the Own class. The alternative was to deliver `owner` and `own_store`
+identifiers unvouched until the owner has acted on them, as `outside`
+ones are; the owner accepted the cost and kept the class (ruling 11).
+The design does not claim to close a gap the
 taint record itself has; it declines to widen it, which is why nothing
 relabels downwards and why §11's vouching asks for more than the
 absence of a mark.
@@ -806,7 +810,7 @@ The existing prose deliveries keep their own rule (`tool::concepts`:
 outside content when any supporting run's was, or when a record could
 not be read).
 
-### Delivery classes (rulings 9 and 10)
+### Delivery classes (rulings 9 to 12)
 
 What a delivery arms follows from the least-trusted word (§5.3) of what it
 renders, through the one place a dispatched tool's result arms the
@@ -834,10 +838,12 @@ at render time. There are **two tools**:
 **Only the harness calls them.** A tool in the run's registry is
 described to the model and callable by it, and neither existing way of
 narrowing that is safe to lean on. A surface restriction is a union.
-The run's denylist (`RunContext`'s `withheld`) is enforced only at
-`Agent::check`: `Registry::specs_for` does not read it, so a withheld
-tool is still described to the model in every run and sits in every
-run's cached prefix, which rule 9 forbids; it is empty by default, so
+The run's denylist (`RunContext`'s `withheld`) is read where a call is
+checked (`Agent::check`), where a program's reach is built
+(`Agent::program_reach`) and at a few availability checks, and
+`Registry::specs_for` is not one of them: a withheld tool is still
+described to the model in every run, and every run's cached prefix
+pays for it. The list is empty by default, so
 every door that builds a run would have to remember both names; and
 `withholding` assigns, so one later call clears them. A guard every
 door must remember fails open.
@@ -879,8 +885,9 @@ and not an observation, with a test that neither tool keeps anything
 between calls; a delivery tool that grew state would have to be wired
 into all three sweeps first.
 
-A harness-issued delivery is in the trace like any call, and rule 3
-classes a tool the run's registry does not know as `Chosen`. So the
+A harness-issued delivery is in the trace like any call, and delivery
+rule 3 (below) classes a tool the run's registry does not know as
+`Chosen`. So the
 miner skips the two delivery tools by name when it reads an
 arrangement, as it skips a delivery's stemmed text; otherwise every
 session that received a delivery would have its arrangement cut off at
@@ -955,10 +962,10 @@ The **vouched** class is itself a relaxation, separate from ruling 10,
 which covers only the unvouched case: it delivers a value that did
 arrive in outside content without marking the result as from outside.
 The live rule is that taint keys off that mark. What is offered in
-exchange is the bar above. It is the author's design and is listed in
-the pull request among what the owner may overrule; the conservative
-alternative is to have no vouched class and deliver every `outside`
-value at the unvouched one.
+exchange is the bar above. The conservative alternative was to have no
+vouched class and deliver every `outside` value at the unvouched one.
+The owner ruled on 2026-12-17 to keep the class for now (ruling 12),
+with the widening below stated.
 
 | Class | What is rendered | `least_trusted` | Arms |
 |---|---|---|---|
@@ -980,7 +987,7 @@ who mails and also writes on Slack, or mails and publishes a page,
 reports two sources and would vouch for their own value. That is ordinary
 behaviour, so the condition would fire often, and it is the condition
 that would let a model type a delivered address into a send with the
-interlock silent (rule 2). Telling one party from two needs identity
+interlock silent (delivery rule 2, below). Telling one party from two needs identity
 resolution across channels, which is the knowledge graph's work and not
 this store's. When its tier exists, this class reads it.
 
@@ -1021,7 +1028,8 @@ message: the owner approved sending this text to that address. The
 vouched class reads it as a standing fact about the address, which is
 then delivered to every later run, unattended ones included, in
 conversations that never read the mail it came from, with `untrusted`
-silent and a model free to type it into a send (rule 2). There is also
+silent and a model free to type it into a send (delivery rule 2,
+below). There is also
 a circular route to it. In a conversation that holds outside content
 and no private data, the interlock does not fire, so a model can stage
 a send to an address it read in a fetched page; if the owner releases
@@ -1089,13 +1097,14 @@ levers, and each has a bound.
 
 | Lever | Bound |
 |---|---|
-| **Selection.** Steer a run into a sequence of calls so that the sequence is learned | A concept whose support includes any session that held outside content needs support from at least three **floor groups** (below) before it is scored, so one message or one thread cannot mint it, and one sender cannot where the record names the sender. Rule 3 above keeps a send out of it. The run-time interlock is unchanged, and three offers with none borne out still retire it |
-| **Planting.** Repeat a pairing ("this kind of work, that identifier") until an edge between them is learned | The floor applies to the edge itself (below), whatever class its identifier has. And an edge to an `outside` value is delivered at the unvouched class until it is vouched, and the unvouched delivery itself arms the interlock against a send. Once vouched, the bound is the bar for vouching and the owner's release in the outbox (rule 2) |
+| **Selection.** Steer a run into a sequence of calls so that the sequence is learned | A concept whose support includes any session that held outside content needs support from at least three **floor groups** (below) before it is scored, so one message or one thread cannot mint it, and one sender cannot where the record names the sender. Delivery rule 3 above keeps a send out of it. The run-time interlock is unchanged, and three offers with none borne out still retire it |
+| **Planting.** Repeat a pairing ("this kind of work, that identifier") until an edge between them is learned | The floor applies to the edge itself (below), whatever class its identifier has. And an edge to an `outside` value is delivered at the unvouched class until it is vouched, and the unvouched delivery itself arms the interlock against a send. Once vouched, the bound is the bar for vouching and the owner's release in the outbox (delivery rule 2) |
 
 **The floor is on every node and edge with tainted support, not on
 concepts alone.** A concept is structure and an entity is content
-(§5.2), so an edge between an entity and a kind of work (`co_occurs`,
-`targets`, `mentions`) is not a concept's support, and `co_occurs`'s
+(§5.2), so an edge that carries an identifier (`targets` and
+`mentions`, which join a call to one, and `co_occurs`, which joins two,
+among others) is not a concept's support, and `co_occurs`'s
 own gate is a frequency within the data and no test of origins. Left
 unfloored, one correspondent on one thread could repeat a pairing until
 it was learned, and where the identifier is one the owner has already
@@ -1106,7 +1115,10 @@ content is not delivered until three floor groups support it.
 
 **Where the floor sits.** For a concept, before it is scored (§8 item
 0), and admission checks it again (§9). For an entity edge, which is
-not scored, before it is delivered.
+not scored, before it is delivered. An entity node has no gate of its
+own because it is never delivered alone: the entity tool renders an
+identifier only by way of an edge that reached it, so the edge's floor
+is the node's.
 
 **Floor groups** are the census contract's origin groups (its §5), made
 coarser in two ways, because those groups were defined to count support
@@ -1245,7 +1257,7 @@ other. That shows the fixtures exist, not that real work repeats. Step 3
 answers it, and a thin answer changes the plan: more recording first,
 and mining later.
 
-## 14. Rulings (owner, 2026-12-15 and 2026-12-16)
+## 14. Rulings (owner, 2026-12-15 to 2026-12-17)
 
 | # | Question | Ruling |
 |---|---|---|
@@ -1265,9 +1277,18 @@ Rulings of 2026-12-16, after the first census run:
 | 9 | May the miner learn from sessions that held outside content? | **Yes: "we need to relax the security for the miner."** Not tool use alone: every node kind. Read as rule 11: mine the session, tag each value with the least trusted place it has been seen, and gate at delivery |
 | 10 | An entity that outside content named and nothing has confirmed: withhold it, or deliver it and arm the `untrusted` axis? | **Deliver and arm the untrusted axis** |
 
-How ruling 9 is carried out (the least-trusted words, the classes, the four
-rules and the three-group floor) is the author's design and is what this
-revision puts up for review.
+Rulings of 2026-12-17, on the two classes that deliver an identifier
+without arming the untrusted axis:
+
+| # | Question | Ruling |
+|---|---|---|
+| 11 | Identifiers the owner typed or the owner's stores returned (the Own class) are delivered arming `private` alone, though a pasted address then travels to every later run. Keep that? | **"That's fine."** The Own class stands as §11 has it |
+| 12 | Outside identifiers the owner has acted on once (the vouched class) are delivered arming `private` alone, though one released draft vouches for its address from then on. Keep the class? | **"Let's keep it for now."** The class stands; "for now" is read as open to revisiting, and the first occasion is a store of recipients the owner authors |
+
+The rest of how ruling 9 is carried out (the least-trusted words, the
+four delivery rules and the three-group floor) is the author's design.
+The number three and a trigger's runs counting as one origin are
+proposals the owner has not ruled on.
 
 ## 15. Evidence
 
