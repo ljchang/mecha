@@ -14,7 +14,8 @@ the statement mark and its panel in the mail reader are on main;
 §The vault says what each holds. It was installed on 2026-12-14 and a
 real invoice has been fetched by the owner's own command, but not in a
 chat; nothing of step 2 is built. `HANDOFF.md` has what the gate needs.
-§9 is the order; §11 holds one question, O12. This is the design
+§9 is the order; §11 holds two questions, O12 and O13; §12 is the
+vault on a Mac. This is the design
 `GITHUB-DASHBOARD-DESIGN.md` G9 and §8 were waiting for, and that file's
 collector becomes a later client (§10).
 
@@ -1243,10 +1244,14 @@ LaunchDaemon and a socket, measured them, and removed all of it.
    `shell` and MCP servers (`SEATBELT_IS_DOCUMENTS_ONLY`), and the two
    things it does confine, document extraction and code mode's worker,
    deny the network in every profile. A `docker` sandbox mounts no socket,
-   and a Mac has no `landlock`. **If Seatbelt is ever offered for a tool
-   with the network allowed, that is `landlock`'s case** (§3): the tool
-   cannot read the mecha home but could use an entry, and the feature
-   refuses to start under it, by name, as it does under `landlock`.
+   and a Mac has no `landlock`. **That rests on literals in `mecha-core`**
+   that nothing ties to the vault, so a Seatbelt surface given the network
+   would be `landlock`'s case (§3) with nothing said: a process that cannot
+   read the mecha home could use an entry. So the Mac's start check has
+   `landlock`'s shape and is not left to memory: the `invoices` feature
+   refuses to start, by name, while any Seatbelt-confined surface allows
+   the network, read from the profiles mecha would build, not from a list
+   kept beside them (§12.4).
 
 ### 12.2 The layout
 
@@ -1257,7 +1262,7 @@ The same parts as §3's first row, each in its Mac form:
 | the vault's user | `useradd --system` | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*` |
 | its state | `StateDirectory=` `0700` | `/var/db/mecha-vault`, `0700`, the vault's |
 | the service | a system unit | a LaunchDaemon in `/Library/LaunchDaemons`, root's, `0644`, `UserName` the vault's user |
-| the socket | `mecha-vault.socket`, `/run/mecha-vault/vault.sock` | the daemon's `Sockets` entry, `/var/run/mecha-vault.sock`, where the probe measured it; the service takes it from `launch_activate_socket` where Linux takes `LISTEN_FDS`. A Mac has no `/run`, so `relay::SOCKET`, documented today as the path "on every machine", becomes one value per system. Linux's socket sits in a directory of its own; a Mac's is flat in `/var/run`, which macOS empties at boot, so its own owner, group and mode are its only gate, as measured |
+| the socket | `mecha-vault.socket`, `/run/mecha-vault/vault.sock` | the daemon's `Sockets` entry, `/var/run/mecha-vault.sock`, where the probe measured it; the service takes it from `launch_activate_socket` where Linux takes `LISTEN_FDS`. A Mac has no `/run`, so `relay::SOCKET`, documented today as the path "on every machine", becomes one value per system. On both systems the socket's own owner, group and mode are its gate (Linux's directory is `0755`); a Mac's is flat in `/var/run`, which macOS empties at boot, and launchd makes it again at each |
 | the binaries | `/usr/local/bin`, root's | the same, root's (`/usr/local/bin` is `root:wheel` `0755` on a Mac); `install.sh`'s check that only root can write the directory reads a Mac's access lists with `ls -le`, as Linux's reads `getfacl` |
 | the key | `LoadCredentialEncrypted=` | O13; recommended, a file only the vault's user reads, kept out of Time Machine (§12.3) |
 | the definitions | `/etc/mecha-vault-vendors`, root's | the same path, which is `/private/etc` |
@@ -1280,8 +1285,8 @@ without being root, which V13 rules out):
 
 | | A copied disk or backup | The owner's processes | Root |
 |---|---|---|---|
-| (a) **Sealed to the Secure Enclave by the vault's user** | nothing: the token opens on this Mac only (§12.1 item 5) | nothing: refused even with the file in hand | can become the vault's user |
-| (b) A plain file the vault's user can read, excluded from Time Machine | a disk: nothing while FileVault is locked; a backup: not in it (§12.1 item 6) | nothing, by the file's mode | reads it |
+| (a) Sealed to the Secure Enclave by the vault's user | nothing: the token opens on this Mac only (§12.1 item 5) | nothing: refused even with the file in hand | can become the vault's user |
+| (b) **A plain file the vault's user can read, excluded from Time Machine** (recommended) | a disk: nothing while FileVault is locked; a backup: not in it (§12.1 item 6) | nothing, by the file's mode | reads it |
 
 (b) is the simplest that holds: the installer makes 32 random bytes as
 root into the vault's home, `0600`, the vault's, and excludes the file from
@@ -1321,7 +1326,9 @@ plus:
   the group is refused;
 - `approve` asks for the password seconds after another `sudo`;
 - a Seatbelt-confined child's connect to the socket fails, beside a
-  control with `network*` allowed that connects.
+  control with `network*` allowed that connects; and with any of mecha's
+  Seatbelt surfaces given the network (document extraction, layout, code
+  mode's worker), the `invoices` feature refuses to start, by name.
 
 The installer needs root and a GitHub-hosted runner is a throwaway VM
 with no Secure Enclave, so the gate runs on the owner's Mac, as the open
@@ -1346,3 +1353,11 @@ Read 2026-12-12.
 - Google Cloud, getting an invoice: <https://docs.cloud.google.com/billing/docs/how-to/get-invoice>
 - OpenAI, API billing and invoices: <https://help.openai.com/en/articles/6640792-api-billing-and-invoice-timing>
 - Anthropic, Console sign-in: <https://support.claude.com/en/articles/13371040-log-in-to-your-console-account>
+
+For §12, read 2026-12-16, beside what was measured on the owner's Mac:
+
+- `launchd.plist(5)`, the `Sockets` keys (`SockPathOwner`, `SockPathGroup`, `SockPathMode` and its decimal note), on this Mac's `man`.
+- `launch_activate_socket`, as declared in this Mac's SDK (`launch.h`).
+- Apple's Security framework documentation: `SecKeyCreateRandomKey`, `kSecAttrTokenIDSecureEnclave`, `SecKeyCopyAttributes`, `SecKeyCreateWithData` (whose `toid` attribute it does not document).
+- Apple's CryptoKit documentation: `SecureEnclave.P256.KeyAgreement.PrivateKey` and its `dataRepresentation`.
+- `tmutil(8)`, `addexclusion` and `isexcluded`, on this Mac's `man`.
