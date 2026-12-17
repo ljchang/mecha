@@ -53,12 +53,105 @@ pub struct Client {
     stream: UnixStream,
 }
 
+/// The vault's own account on a Mac, as `scripts/vault/install-macos.sh`
+/// makes it.
+#[cfg(target_os = "macos")]
+pub const MAC_VAULT_USER: &str = "_mechavault";
+
+/// On a Mac the socket is flat in `/var/run`, a directory another system
+/// account can write (`VAULT-DESIGN.md` §12.2), so a listener could stand at
+/// the vault's name and be handed what `add` sends. At the vault's own path
+/// nothing is sent until the other end is shown to be the vault's user; a
+/// path a caller named (a test's) is the caller's to vouch for. Linux's
+/// socket sits in a directory only root can write, so the name is proof.
+#[cfg(target_os = "macos")]
+fn peer_is_the_vault(socket: &Path, stream: &UnixStream) -> Result<(), Refused> {
+    if socket != Path::new(crate::relay::SOCKET) {
+        return Ok(());
+    }
+    let refused = |message: String| Refused {
+        kind: RefusalKind::Protocol,
+        message,
+    };
+    let name = std::ffi::CString::new(MAC_VAULT_USER).expect("no NUL");
+    // SAFETY: getpwnam returns a pointer into static storage or null; the
+    // uid is read at once.
+    let want = unsafe {
+        let pw = libc::getpwnam(name.as_ptr());
+        (!pw.is_null()).then(|| (*pw).pw_uid)
+    }
+    .ok_or_else(|| {
+        refused(format!(
+            "there is no `{MAC_VAULT_USER}` account, so whatever answers at {} \
+             cannot be shown to be the vault; nothing was sent",
+            socket.display()
+        ))
+    })?;
+    answered_by(socket, stream, want)
+}
+
+/// Whether the other end of `stream` is uid `want`, refused by name if not.
+#[cfg(target_os = "macos")]
+fn answered_by(socket: &Path, stream: &UnixStream, want: libc::uid_t) -> Result<(), Refused> {
+    use std::os::fd::AsRawFd;
+    let refused = |message: String| Refused {
+        kind: RefusalKind::Protocol,
+        message,
+    };
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: writes two ids for a socket we hold.
+    if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } != 0 {
+        return Err(refused(format!(
+            "who answers at {} cannot be read: {}; nothing was sent",
+            socket.display(),
+            io::Error::last_os_error()
+        )));
+    }
+    if uid != want {
+        return Err(refused(format!(
+            "what answers at {} is uid {uid}, not the vault's (`{MAC_VAULT_USER}`, \
+             uid {want}); nothing was sent",
+            socket.display()
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod peer_tests {
+    use super::*;
+
+    /// A listener of the expected uid passes; one of any other is refused
+    /// before a byte is written, and says so.
+    #[test]
+    fn only_the_expected_uid_is_spoken_to() {
+        let dir = std::env::temp_dir().join(format!("mv-peer-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s");
+        let _ = std::fs::remove_file(&path);
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let stream = UnixStream::connect(&path).unwrap();
+        let (_accepted, _) = listener.accept().unwrap();
+        // SAFETY: getuid cannot fail.
+        let me = unsafe { libc::getuid() };
+        assert_eq!(answered_by(&path, &stream, me), Ok(()));
+        let why = answered_by(&path, &stream, me + 1).unwrap_err();
+        assert!(why.message.contains("nothing was sent"), "{why}");
+        assert!(why.message.contains(&format!("uid {me}")), "{why}");
+        // Any path but the vault's own is the caller's to vouch for.
+        assert_eq!(peer_is_the_vault(&path, &stream), Ok(()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 impl Client {
     pub fn connect(socket: &Path) -> Result<Client, Refused> {
         let stream = UnixStream::connect(socket).map_err(|e| Refused {
             kind: RefusalKind::Protocol,
             message: format!("cannot reach the vault at {}: {e}", socket.display()),
         })?;
+        #[cfg(target_os = "macos")]
+        peer_is_the_vault(socket, &stream)?;
         stream.set_read_timeout(Some(WAIT)).map_err(transport)?;
         stream.set_write_timeout(Some(WAIT)).map_err(transport)?;
         Ok(Client { stream })

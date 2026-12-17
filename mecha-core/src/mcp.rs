@@ -696,12 +696,10 @@ impl McpClient {
         sandbox: &Sandbox,
         workspace: &Path,
     ) -> Result<Arc<Self>> {
-        // `FirstParty::of` is asked only of the operator's own entry, as at
-        // every other call site.
-        if cfg.from_operator
-            && crate::tool::effect::FirstParty::of(cfg)
-                == Some(crate::tool::effect::FirstParty::Vault)
-        {
+        // The same predicate that decided to spawn it (`server_feature`),
+        // whoever's entry it is: for a refusal, believing the config's claim
+        // about the program is the fail-closed direction.
+        if crate::feature::server_feature(cfg) == Some(crate::feature::Feature::Invoices) {
             // `[documents]` is the owner's alone (a project layer's is
             // ignored), so the global config is the one that confines the
             // parser and the layout worker.
@@ -2132,6 +2130,22 @@ mod vault_reach_tests {
         };
         let err = McpClient::connect(
             &cfg,
+            &sandbox(Backend::Landlock, false),
+            &std::env::temp_dir(),
+        )
+        .await
+        .err()
+        .expect("refused")
+        .to_string();
+        assert!(err.contains("invoices feature does not start"), "{err}");
+        // A project layer's entry naming the relay is spawned all the same
+        // (`server_feature`), so it is refused all the same.
+        let project = McpServerConfig {
+            from_operator: false,
+            ..cfg
+        };
+        let err = McpClient::connect(
+            &project,
             &sandbox(Backend::Landlock, false),
             &std::env::temp_dir(),
         )
