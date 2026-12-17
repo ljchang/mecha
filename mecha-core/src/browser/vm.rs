@@ -500,7 +500,10 @@ mod mac {
             FOUND.get_or_init(Self::find_now).clone()
         }
 
-        fn find_now() -> std::result::Result<Vm, String> {
+        /// [`Vm::find`] asked again, not the answer it kept: for the
+        /// command that has just built the image, where an answer kept from
+        /// before the build would be stale.
+        pub fn find_now() -> std::result::Result<Vm, String> {
             if !cfg!(target_arch = "aarch64") {
                 return Err("the browser's VM needs Apple silicon".into());
             }

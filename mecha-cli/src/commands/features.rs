@@ -682,7 +682,7 @@ pub(super) async fn enable_unwired(
     #[cfg(target_os = "macos")]
     if features.contains(&Feature::Browser) {
         if no_install {
-            mecha_core::browser::vm::Vm::find().map_err(|why| {
+            mecha_core::browser::vm::Vm::find_now().map_err(|why| {
                 anyhow::anyhow!(
                     "the browser cannot start here ({why}); nothing was switched on. Without \
                      --no-install this command builds the browser's image"
@@ -695,6 +695,16 @@ pub(super) async fn enable_unwired(
                  again once that is fixed"
             })?;
             println!("The browser's image is {tag}.");
+            // The image is not the whole of a start: Apple silicon and the
+            // pinned kernel are asked too, and a switch written without
+            // them refuses every later `run`, `chat` and `tui` (review of
+            // #1123). Asked afresh: `Vm::find` keeps its first answer, which
+            // may predate this build when the switch was already on.
+            mecha_core::browser::vm::Vm::find_now().map_err(|why| {
+                anyhow::anyhow!(
+                    "the browser still cannot start here ({why}); nothing was switched on"
+                )
+            })?;
         }
     }
     let was = set(ids, true)?;
