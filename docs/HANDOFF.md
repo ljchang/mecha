@@ -40,9 +40,11 @@ runs, task runs and follow-ups. HISTORY has the entry. Open work:
 - **A task run recorded by a build before #1122 reads `unknown` in the
   feed**, for as long as it stays in the window the feed reads.
 - **A torn line in the notification log survives every cut**, and the
-  doctor names it without a remedy. A cut also writes the lines it
-  cannot read after everything it can (`Entry::Retired`), which an
-  older build would misread; do not downgrade across #1122.
+  doctor names it without a remedy. Two hazards sit beside it. A build
+  from before #1122 skips the `Entry::Retired` line a cut writes and so
+  counts too few posts; do not downgrade across #1122. And a cut writes
+  the lines it cannot name last (`Fold`'s `other`), so a later build
+  that adds a line whose place in the log matters would find it moved.
 - **Small:** the board-off check is made twice in `Background.svelte`;
   the refusal in `serve/results.rs` runs after the verdict store is
   opened; `TASK_ROWS` assumes the board's order.

@@ -23,8 +23,9 @@ is the server half and the bell.
 
 - **#1079 (`384d2fd73`)** is the outcome (`conclusion::Conclusion`):
   closed words derived from a run's record each time it is read, never
-  stored and never the model's report. `Facts::conclusion` reads a
-  scheduled run, `of_stats` and `of_turn` a task run. An unreadable or
+  kept in that record and never the model's report. `Facts::conclusion`
+  is the one rule; `RunRecord::conclusion` reads a scheduled run through
+  it, `of_stats` and `of_turn` a task run. An unreadable or
   unknown record is `Unknown`, which no reader treats as done.
 - **#1080 (`e28ab5309`)** is the notification layer
   (`notification::NotificationStore`, one append-only log of harness
@@ -46,8 +47,8 @@ is the server half and the bell.
 
 Installed: `mecha 0.1.25 (git 4ac27f2e1)` holds all four, services
 restarted 18:54 UTC on 2026-12-17, and the endpoints answer through the
-tailnet door. No real run has rung the bell since, and neither the bell
-nor the feed has been looked at in a browser.
+tailnet door. As of that install no real run had rung the bell and
+nobody had opened it in a browser; HANDOFF holds the current state.
 
 Two traps.
 
