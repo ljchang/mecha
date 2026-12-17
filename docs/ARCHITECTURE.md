@@ -13294,64 +13294,6 @@ body pushed is the reply's `episode` verbatim, with no appraisal field in
 the body or the meta. `DISTILLER_SYSTEM`'s hash is fixed, so a change to
 what the graph extracts from is a ruling, not a test update.
 
-**What no appraiser sees today.** Read off the code on 2026-12-17, as the
-list a later change starts from. None of it is a decision to keep.
-
-- **A run that ends in an error leaves no outcome, and appraisal needs
-  one.** Every `StopCause` comes back inside an `Ok` outcome. A provider
-  failure that is not retried or has spent its retries, a second context
-  overflow and a failed goal binding come back as `Err`, and no host
-  calls `Session::record_outcome` on that path. There is no `Record`
-  that says a run errored. `appraisal::for_transcript` returns `None`
-  when the transcript has no outcome, and `sessions appraise` counts
-  the session as read with nothing to appraise. `mecha distill` still
-  runs the text appraisal, told that no outcome was recorded.
-- **An error after an earlier good run is hidden behind it.** The
-  episode folds the recorded outcomes and `stop_cause` is the last
-  one's, so a resumed session whose newest run errored is appraised as
-  its previous run.
-- **Whether the failed turn is on disk depends on the host.** `mecha
-  run`, a scheduled run, a task run, a question's resume, the front
-  door, a mail draft run, the memory chat and Slack call
-  `Session::record_run` before they look at the result, so the partial
-  turns and their `Record::Call` rows are kept. `mecha chat`, the TUI,
-  voice, the web chat and a persona chat first call
-  `Conversation::roll_back_failed_turn`, and the record that follows
-  drops the turn. The error is then shown on the surface and written
-  nowhere a reader of sessions finds it. `mecha chat` is on both sides:
-  in a `memory-prototype` build with a closed profile its error arm
-  records the turn and ends the chat without rolling back. The test for
-  a host not named here is which of the two its error path reaches
-  first; grep for both names.
-- **The error is recorded outside the session for unattended work
-  only.** A scheduled run writes a `RunRecord` with `RunStatus::Error`
-  and, unless it was started by hand, a notification
-  (`Notification::of_trigger_run`); a task run concludes through
-  `conclusion::of_turn`. No appraiser reads the trigger ledger or the
-  notifications.
-- **A ceiling is signed and never judged incomplete.** `of_session`
-  gives `MaxTurns`, `OutputTokenBudget` and `CostBudget` a counter error
-  of -0.5 with `Agency::Owner`, and `Loop` and `NoOutput` -1 with
-  `Agency::Own`. `Conclusion::Incomplete` exists for the ledger and the
-  notification, and appraisal has no such word.
-- **The in-run appraiser is rarely there.** It builds only with
-  `memory-prototype`, ships off, and is made by `setup::in_run_appraiser`
-  for `mecha run` and a typed turn of the web chat. Chat, the TUI,
-  persona chat, scheduled and task runs, Slack, `batch` and `eval` never
-  make one, and a subagent is given none. Its end-of-run point is told
-  after the loop returned `Ok`, so an errored run has no such point, and
-  `InRunAppraiser::at` is not passed the stop cause, so at a ceiling it
-  is told the run ended and not how.
-- **Some work has no session to appraise.** `batch`, `eval` and a
-  subagent write none; an incognito chat keeps none. A subagent's
-  failure reaches appraisal only as a tool error in its parent.
-- **A late failure is counted and not signed.** `Record::LateFailure`
-  adds a tool error to its run's outcome, which `of_session` does not
-  sign. A job lost to a restart is settled by `repair_orphans` with no
-  failure booked.
-- **A process that dies mid-run records nothing of that run.** Messages,
-  call rows, taint and the outcome are written after the loop returns.
-
 **The producer is a follow-up turn on the episode call, in shadow** (row
 2a-2; the owner's ruling of 2026-09-25 amends decision 4 to one extra model
 call per session). Its invariants:
