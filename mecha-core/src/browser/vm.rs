@@ -982,9 +982,37 @@ mod mac_tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
-    use super::mac::{kernel_is_pinned, pinned_container_among, service_running, with_the_image};
+    use super::mac::{
+        kernel_is_pinned, pinned_container_among, process_started, service_running, with_the_image,
+    };
     use super::Unready;
     use crate::testdir::TestDir;
+
+    /// The real reader behind the sweep's reused-pid check: a process reads
+    /// the same start time twice, another process reads its own, and a pid
+    /// whose process has gone reads nothing, so the sweep never takes a
+    /// stranger for the owner and never reaps on a read that failed.
+    #[test]
+    fn the_start_time_reader_tells_one_process_from_another() {
+        let me = process_started(std::process::id()).expect("our own start time");
+        assert_eq!(
+            process_started(std::process::id()).as_deref(),
+            Some(me.as_str())
+        );
+        let (secs, micros) = me.split_once('.').expect("seconds.micros");
+        assert!(secs.parse::<u64>().unwrap() > 1_600_000_000, "{me}");
+        assert_eq!(micros.len(), 6, "{me}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let theirs = process_started(child.id()).expect("the child's start time");
+        assert_ne!(theirs, me);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(process_started(child.id()), None);
+    }
 
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
         let path = dir.join(name);
