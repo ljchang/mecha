@@ -12,13 +12,14 @@ use crate::{
     testdir::TestDir,
 };
 use chrono::{DateTime, Duration, Utc};
+use score::tests::{freeze, predict_one, read_one};
 use std::fs;
 
 fn at(hour: i64) -> DateTime<Utc> {
     "2026-01-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap() + Duration::hours(hour)
 }
 
-fn group(ids: &[&str], hour: i64) -> OriginGroup {
+pub(super) fn group(ids: &[&str], hour: i64) -> OriginGroup {
     OriginGroup {
         sessions: ids
             .iter()
@@ -32,7 +33,7 @@ fn group(ids: &[&str], hour: i64) -> OriginGroup {
     }
 }
 
-fn sample(n: usize) -> Vec<OriginGroup> {
+pub(super) fn sample(n: usize) -> Vec<OriginGroup> {
     (0..n)
         .map(|i| group(&[&format!("tile-{i}")], i as i64))
         .collect()
@@ -110,7 +111,6 @@ fn latest_session_places_the_whole_group_and_forget_never_recuts() -> Result<()>
         Change::Deal {
             group: &groups[0],
             first_seen: "vanishing-quartz",
-            scored: false,
         },
     )?;
     assert!(db.manifest_row(1, "vanishing-quartz")?.is_none());
@@ -136,7 +136,6 @@ fn observe(db: &mut Memory, group: &OriginGroup, id: &str) -> Result<()> {
         Change::Deal {
             group,
             first_seen: id,
-            scored: false,
         },
     )?;
     Ok(())
@@ -180,6 +179,9 @@ fn joins_preserve_scored_tests_and_drop_only_the_pre_join_point() -> Result<()> 
         test.point = Some(1);
         groups.push(test);
         db.write_manifest(1, Change::First(&groups))?;
+        if scored {
+            freeze(&mut db, "failed-ore")?;
+        }
         let prior = load(&db.conn, 1, None)?;
         let impact = db.write_manifest(
             1,
@@ -187,7 +189,6 @@ fn joins_preserve_scored_tests_and_drop_only_the_pre_join_point() -> Result<()> 
                 left: &groups[4],
                 right: &groups[0],
                 bridge: Some("bridge-ore"),
-                scored,
             },
         )?;
         let after = load(&db.conn, 1, None)?;
@@ -203,7 +204,7 @@ fn joins_preserve_scored_tests_and_drop_only_the_pre_join_point() -> Result<()> 
             );
         }
         match impact {
-            Impact::JoinedAfterScoring { count: 1, points } if scored => {
+            Impact::JoinedAfterScoring { points } if scored => {
                 assert_eq!(points, ["failed-ore"])
             }
             Impact::Dropped(points) if !scored => assert_eq!(points, ["failed-ore"]),
@@ -263,12 +264,10 @@ fn next_cut_spends_all_used_groups_and_gives_validation_the_odd_one() -> Result<
             held.push(id);
         }
     }
-    let next = |scored| Change::Next {
-        groups: &groups,
-        scored,
-    };
-    assert!(db.write_manifest(2, next(false)).is_err());
-    db.write_manifest(2, next(true))?;
+    let next = || Change::Next { groups: &groups };
+    assert!(db.write_manifest(2, next()).is_err());
+    freeze(&mut db, "tile-4")?;
+    db.write_manifest(2, next())?;
     for g in &groups {
         let id = &g.sessions[0].id;
         let old = row(&db, 1, id).assignment;
@@ -281,14 +280,13 @@ fn next_cut_spends_all_used_groups_and_gives_validation_the_odd_one() -> Result<
             assert_eq!(new, Validation);
         }
     }
-    assert!(db.write_manifest(2, next(true)).is_err());
+    assert!(db.write_manifest(2, next()).is_err());
     assert!(db
         .write_manifest(
             1,
             Change::Deal {
                 group: &groups[0],
                 first_seen: "tile-0",
-                scored: false,
             }
         )
         .is_err());
@@ -315,7 +313,7 @@ fn unknown_and_suppressed_are_never_a_side_or_a_fresh_deal() -> Result<()> {
             .assignment,
         Unknown
     );
-    assert!(db.manifest_row(1, "tile-0")?.is_none());
+    assert_eq!(row(&db, 1, "tile-0").assignment, Unknown);
     assert!(observe(&mut db, &groups[0], "tile-0").is_err());
     db.suppress(&[source("tile-0")])?;
     assert!(db.manifest_row(1, "tile-0")?.is_none());
@@ -338,7 +336,6 @@ fn a_join_is_written_whole_or_not_at_all() -> Result<()> {
         left: &groups[0],
         right: &groups[4],
         bridge: Some(bridge),
-        scored: false,
     };
     assert!(db.write_manifest(1, join("not a session id")).is_err());
     assert_eq!(row(&db, 1, "tile-4"), old);
@@ -465,8 +462,27 @@ fn census_sides_agree_and_only_the_first_settled_point_counts_regardless_of_tain
 fn unreadable_grouping_inputs_never_give_partial_origins() -> Result<()> {
     let dir = TestDir::new("manifest-stores");
     let paths = census_fixture(&dir)?;
-    fs::write(&paths.outbox, "unrelated")?;
-    assert_eq!(origin_groups(&paths, at(72))?.len(), 5);
+    let groups = || -> Result<Vec<_>> {
+        Ok(origin_groups(&paths, at(72))?
+            .into_iter()
+            .map(|g| {
+                let sessions: Vec<_> = g.sessions.into_iter().map(|s| (s.id, s.created)).collect();
+                (sessions, g.point)
+            })
+            .collect())
+    };
+    let expected = groups()?;
+    assert_eq!(expected.len(), 5);
+    for path in [
+        &paths.outbox,
+        &paths.surfaces,
+        &paths.appraisals,
+        &paths.closures,
+    ] {
+        fs::write(path, "broken")?;
+        assert_eq!(groups()?, expected);
+        fs::remove_file(path)?;
+    }
     for path in [
         &paths.questions,
         &paths.trigger_markers,
@@ -554,7 +570,6 @@ fn rewrite_erases_dependent_revisions_and_preserves_unrelated_ones() -> Result<(
             left: &groups[4],
             right: &groups[0],
             bridge: None,
-            scored: false,
         },
     )?;
     sql::check_identity(&db.conn)?;
@@ -598,29 +613,25 @@ fn a_forgotten_member_is_left_out_and_blocks_nothing() -> Result<()> {
     grown.point = Some(0);
     // A join over the group works, writes nothing back for the forgotten
     // member, and does not report a forgotten session as a dropped point.
+    let candidate = predict_one(&mut db, "pair-kept")?;
     let impact = db.write_manifest(
         1,
         Change::Join {
             left: &grown,
             right: &groups[0],
             bridge: None,
-            scored: false,
         },
     )?;
     assert!(matches!(impact, Impact::Dropped(points) if points.is_empty()));
     assert_eq!(row(&db, 1, "pair-kept"), row(&db, 1, "tile-0"));
     assert!(db.manifest_row(1, "pair-gone")?.is_none());
+    // The join erased the last prediction. Reading that outcome voids the test.
+    read_one(&mut db, candidate, "pair-kept")?;
     // The next cut runs with the forgotten members still listed.
     let mut next = sample(4);
     next[0] = group(&["tile-0", "pair-gone", "pair-kept", "pair-late"], 0);
     next.push(group(&["gone-before"], 10));
-    db.write_manifest(
-        2,
-        Change::Next {
-            groups: &next,
-            scored: true,
-        },
-    )?;
+    db.write_manifest(2, Change::Next { groups: &next })?;
     assert_eq!(row(&db, 2, "pair-kept").assignment, Train);
     assert!(db.manifest_row(2, "pair-gone")?.is_none());
     assert!(db.manifest_row(2, "gone-before")?.is_none());
@@ -645,7 +656,7 @@ fn a_scored_join_of_two_test_groups_is_reported() -> Result<()> {
     assert_eq!(rows, [("span", test(3))]);
     assert!(matches!(
         impact,
-        Impact::JoinedAfterScoring { count: 1, points } if points == ["south"]
+        Impact::JoinedAfterScoring { points } if points == ["south"]
     ));
     // Before scoring the two merge, and nothing was counted yet.
     let (rows, impact) = join((&a, test(3)), (&b, test(7)), None, false)?;
@@ -700,21 +711,14 @@ fn an_origin_survives_a_scored_join_and_keeps_taking_sessions() -> Result<()> {
         left,
         right,
         bridge: None,
-        scored: true,
     };
+    let merged = group(&["tile-6", "tile-9", "tile-late"], 6);
+    assert!(observe(&mut db, &merged, "tile-late").is_err());
+    freeze(&mut db, "tile-9")?;
     db.write_manifest(1, join(&groups[9], &groups[6]))?;
     assert_eq!(row(&db, 1, "tile-9"), test);
 
-    let merged = group(&["tile-6", "tile-9", "tile-late"], 6);
-    // Without the caller's word that the generation is scored, two rows
-    // in one group are still a join nobody made.
-    let deal = |scored| Change::Deal {
-        group: &merged,
-        first_seen: "tile-late",
-        scored,
-    };
-    assert!(db.write_manifest(1, deal(false)).is_err());
-    db.write_manifest(1, deal(true))?;
+    observe(&mut db, &merged, "tile-late")?;
     assert_eq!(row(&db, 1, "tile-late"), validation);
 
     // A second scored join moves the group to train and leaves the frozen
@@ -729,13 +733,7 @@ fn an_origin_survives_a_scored_join_and_keeps_taking_sessions() -> Result<()> {
         .map(|i| group(&[&format!("tile-{i}")], i))
         .collect();
     next.push(group(&["tile-0", "tile-6", "tile-9", "tile-late"], 0));
-    db.write_manifest(
-        2,
-        Change::Next {
-            groups: &next,
-            scored: true,
-        },
-    )?;
+    db.write_manifest(2, Change::Next { groups: &next })?;
     for id in ["tile-0", "tile-6", "tile-9", "tile-late"] {
         assert_eq!(row(&db, 2, id).assignment, Train);
     }
@@ -757,6 +755,7 @@ fn a_session_that_left_the_population_blocks_nothing() -> Result<()> {
     // The census now hands the group over without the resumed session.
     let shrunk = group(&["steady-slate"], 10);
 
+    let candidate = predict_one(&mut db, "steady-slate")?;
     // A join moves the listed member and leaves no row of the group on the
     // side it left: the unlisted session's row cannot be rewritten, so it
     // is erased, and the session is on no side.
@@ -766,23 +765,17 @@ fn a_session_that_left_the_population_blocks_nothing() -> Result<()> {
             left: &shrunk,
             right: &groups[0],
             bridge: None,
-            scored: false,
         },
     )?;
     assert_eq!(row(&db, 1, "steady-slate"), row(&db, 1, "tile-0"));
     assert!(db.manifest_row(1, "resumed-slate")?.is_none());
     crate::memory::concept_graph::validate_schema(&db.conn)?;
 
+    read_one(&mut db, candidate, "steady-slate")?;
     // The next cut runs without it too.
     let mut next = sample(4);
     next[0] = group(&["tile-0", "steady-slate"], 0);
-    db.write_manifest(
-        2,
-        Change::Next {
-            groups: &next,
-            scored: true,
-        },
-    )?;
+    db.write_manifest(2, Change::Next { groups: &next })?;
     assert_eq!(row(&db, 2, "steady-slate").assignment, Train);
     assert!(db.manifest_row(2, "resumed-slate")?.is_none());
     Ok(())
@@ -798,16 +791,25 @@ fn a_scored_join_keeps_an_unlisted_test_row() -> Result<()> {
     groups.push(group(&["resumed-flint", "steady-flint"], 9));
     db.write_manifest(1, Change::First(&groups))?;
     let test = row(&db, 1, "resumed-flint");
+    freeze(&mut db, "resumed-flint")?;
     db.write_manifest(
         1,
         Change::Join {
             left: &group(&["steady-flint"], 10),
             right: &groups[0],
             bridge: None,
-            scored: true,
         },
     )?;
     assert_eq!(row(&db, 1, "resumed-flint"), test);
     assert_eq!(row(&db, 1, "steady-flint"), test);
+    // The scored point is absent from the census. The surviving
+    // sibling reveals the join, but forgetting it cannot erase the note.
+    db.forget_session("steady-flint")?;
+    let notes: i64 = db.conn.query_row(
+        "SELECT count(*) FROM graph_record WHERE json_extract(body,'$.artifact.kind')='score_note'",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(notes, 1);
     Ok(())
 }

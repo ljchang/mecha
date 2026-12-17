@@ -9,6 +9,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
+pub(super) const MANIFEST_LOCATOR: &str = "concept-manifest-v1";
+
+// Keep the generation even when its last row goes. Only the number,
+// state and which sides lost rows survive. No session content or key
+// enters this table, so a forget has nothing to remove from it.
 const SCHEMA: &str = "
 CREATE TABLE graph_node (
     id TEXT PRIMARY KEY NOT NULL, identity TEXT NOT NULL UNIQUE CHECK(json_valid(identity)),
@@ -33,6 +38,12 @@ CREATE TABLE graph_native (
     input TEXT NOT NULL REFERENCES revision(id), PRIMARY KEY(output,input)
 );
 CREATE INDEX graph_by_revision ON graph_native(input,output);
+CREATE TABLE graph_generation (
+    generation INTEGER PRIMARY KEY CHECK(generation>0),
+    state TEXT NOT NULL CHECK(state IN ('cut','predicted','scored')),
+    lost_train INTEGER NOT NULL DEFAULT 0 CHECK(lost_train IN (0,1)),
+    lost_test INTEGER NOT NULL DEFAULT 0 CHECK(lost_test IN (0,1))
+);
 PRAGMA user_version=11;
 ";
 
@@ -99,6 +110,24 @@ pub(super) fn invalidate_forgotten(conn: &Connection) -> Result<usize> {
     if task::version(conn)? != 11 {
         return Ok(0);
     }
+    // Remember a loss on the affected side before erasing its rows.
+    // A join also erases rows, but must never look like a forget (§7).
+    conn.execute(
+        "WITH lost AS (
+            SELECT json_extract(body,'$.artifact.data') AS data FROM graph_record
+            WHERE source IN (SELECT digest FROM suppression)
+              AND json_extract(body,'$.artifact.kind')='manifest'
+              AND json_extract(evidence,'$.locator')=?1
+         ), sides AS (
+            SELECT json_extract(data,'$.generation') AS g,
+                   json_extract(data,'$.assignment') AS side FROM lost WHERE json_valid(data)
+         )
+         UPDATE graph_generation SET
+            lost_train=lost_train OR generation IN (SELECT g FROM sides WHERE side='train'),
+            lost_test=lost_test OR generation IN (SELECT g FROM sides WHERE side='test')
+         WHERE state<>'scored' AND generation IN (SELECT g FROM sides)",
+        [MANIFEST_LOCATOR],
+    )?;
     let removed = conn.execute(
         "WITH RECURSIVE erased(id) AS (
            SELECT id FROM graph_record WHERE source IN (SELECT digest FROM suppression)
@@ -269,12 +298,14 @@ pub(crate) mod write {
         LearnedType,
         Prediction,
         ShadowLog,
+        Score,
+        ScoreNote,
         #[serde(other)]
         Unknown,
     }
 
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    pub(crate) struct GraphRef(pub(super) String);
+    #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+    pub(crate) struct GraphRef(pub(in crate::memory) String);
 
     #[derive(Debug, Serialize, Deserialize)]
     pub(crate) struct Node {
@@ -459,22 +490,18 @@ pub(crate) mod write {
             Ok(reference)
         }
 
-        // The manifest owns the write reservation for the whole cut. Keep
-        // the same projection and suppression checks on every contribution.
+        // A cut or score holds the reservation across all its rows.
+        // Keep the projection and suppression checks on every record.
         #[cfg(feature = "memory-prototype")]
-        pub(in crate::memory) fn insert_manifest(
+        pub(in crate::memory) fn insert_artifact(
             tx: &rusqlite::Transaction<'_>,
             instance: &str,
             p: Projection<'_>,
+            kind: Artifact,
             data: String,
-        ) -> Result<()> {
+        ) -> Result<GraphRef> {
             Self::validate_projection(&p)?;
-            let body = Body::Artifact {
-                kind: Artifact::Manifest,
-                data,
-            };
-            Self::project_in(tx, instance, p, None, body)?;
-            Ok(())
+            Self::project_in(tx, instance, p, None, Body::Artifact { kind, data })
         }
 
         fn project_in(
@@ -536,9 +563,50 @@ pub(crate) mod write {
                     retain_node(tx, key, stable, trust)
                 })
                 .transpose()?;
+            Self::store_graph_record(tx, digest, node, p.evidence, &body, inputs, native)
+        }
+
+        // Inherit the score's source. The scored session can have left
+        // the census, so the join may know only its stored digest (§2).
+        pub(in crate::memory) fn insert_score_note(
+            tx: &rusqlite::Transaction<'_>,
+            score: GraphRef,
+            evidence: Evidence,
+            data: String,
+        ) -> Result<()> {
+            check_input(tx, &score.0)?;
+            let digest = tx.query_row(
+                "SELECT source FROM graph_record WHERE id=?1 AND json_extract(body,'$.artifact.kind')='score'",
+                [&score.0], |r| r.get(0),
+            )?;
+            sql::validate_text(&data)?;
+            Self::store_graph_record(
+                tx,
+                digest,
+                None,
+                evidence,
+                &Body::Artifact {
+                    kind: Artifact::ScoreNote,
+                    data,
+                },
+                BTreeSet::from([&score.0]),
+                BTreeSet::new(),
+            )?;
+            Ok(())
+        }
+
+        fn store_graph_record(
+            tx: &rusqlite::Transaction<'_>,
+            digest: String,
+            node: Option<String>,
+            evidence: Evidence,
+            body: &Body,
+            inputs: BTreeSet<&String>,
+            native: BTreeSet<&String>,
+        ) -> Result<GraphRef> {
             let id = Uuid::new_v4().to_string();
-            let evidence = serde_json::to_string(&p.evidence)?;
-            let body = serde_json::to_string(&body)?;
+            let evidence = serde_json::to_string(&evidence)?;
+            let body = serde_json::to_string(body)?;
             let count = i64::try_from(inputs.len() + native.len())?;
             tx.execute(
                 "INSERT INTO graph_record(id,source,node,evidence,body,inputs)
@@ -555,7 +623,10 @@ pub(crate) mod write {
         }
     }
 
-    fn node_kind(conn: &Connection, reference: &GraphRef) -> Result<NodeKind> {
+    pub(in crate::memory) fn node_kind(
+        conn: &Connection,
+        reference: &GraphRef,
+    ) -> Result<NodeKind> {
         let key: String = conn
             .query_row(
                 "SELECT n.identity FROM graph_node n JOIN graph_record r ON n.id=r.node WHERE r.id=?1",

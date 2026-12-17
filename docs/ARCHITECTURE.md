@@ -15583,7 +15583,12 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   deal from surviving rows. Recomputing the deal after a forget could
   put work already read in shadow into a later test. A join replaces
   immutable graph records and removes their dependents in one transaction.
-  Scored test rows stay frozen, with affected points returned to the caller.
+  Keep the cut in `graph_generation` even after the last row goes.
+  `Memory::write_predictions` freezes each forecast against its row and
+  support. `Memory::score_generation` spends the test even on a missing
+  prediction. Each score depends on the whole family because Holm uses
+  all its p-values. A later join adds a note and leaves the score and
+  test rows frozen.
 - **The code library is kept in the home store and read by no one else**
   (`tool::library`, `SessionMemory::library_kept`). Six kinds of evidence
   record under connectors that begin `memory::HIDDEN_FROM_RECALL`, which

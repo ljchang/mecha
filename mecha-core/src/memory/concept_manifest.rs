@@ -2,12 +2,12 @@
 //! keeps its own copy so forgetting a relative cannot move the survivors.
 
 use super::{
-    concept_graph::{source, write::*},
+    concept_graph::{source, write::*, MANIFEST_LOCATOR as LOCATOR},
     sql, task, Memory,
 };
 use crate::census::origins::OriginGroup;
 use anyhow::{ensure, Context, Result};
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,12 +36,9 @@ pub(crate) struct Row {
 
 pub(crate) enum Change<'a> {
     First(&'a [OriginGroup]),
-    // `scored` is the caller's word that this generation's score is
-    // frozen. Only then may the group hold a frozen test row beside its own.
     Deal {
         group: &'a OriginGroup,
         first_seen: &'a str,
-        scored: bool,
     },
     // Supply both groups as they stood before the bridge. The merged
     // census has only one point and cannot say which test point was lost.
@@ -49,18 +46,16 @@ pub(crate) enum Change<'a> {
         left: &'a OriginGroup,
         right: &'a OriginGroup,
         bridge: Option<&'a str>,
-        scored: bool,
     },
     Next {
         groups: &'a [OriginGroup],
-        scored: bool,
     },
 }
 
 pub(crate) enum Impact<'a> {
     None,
     Dropped(Vec<&'a str>),
-    JoinedAfterScoring { points: Vec<&'a str>, count: usize },
+    JoinedAfterScoring { points: Vec<&'a str> },
 }
 
 type Rows<'a> = Vec<(&'a str, Row)>;
@@ -129,6 +124,12 @@ fn deal(generation: u64, ordinal: usize, digest: &str) -> Result<Row> {
     })
 }
 
+fn precedence(left: Row, right: Row) -> [Row; 2] {
+    let mut rows = [left, right];
+    rows.sort_by_key(|r| (r.assignment, r.ordinal));
+    rows
+}
+
 fn join<'a>(
     left: (&'a OriginGroup, Row),
     right: (&'a OriginGroup, Row),
@@ -136,10 +137,7 @@ fn join<'a>(
     scored: bool,
 ) -> Result<(Rows<'a>, Impact<'a>)> {
     let groups = [left, right];
-    let winner = [left.1, right.1]
-        .into_iter()
-        .min_by_key(|r| (r.assignment, r.ordinal))
-        .unwrap();
+    let [winner, _] = precedence(left.1, right.1);
     let mut rows = Vec::new();
     let mut points = Vec::new();
     let mut lost_test = false;
@@ -169,10 +167,7 @@ fn join<'a>(
     let impact = if !lost_test {
         Impact::None
     } else if scored {
-        Impact::JoinedAfterScoring {
-            count: points.len(),
-            points,
-        }
+        Impact::JoinedAfterScoring { points }
     } else {
         Impact::Dropped(points)
     };
@@ -194,8 +189,6 @@ type Index = BTreeMap<String, Record>;
 
 // The rows this module owns. `Artifact::Manifest` is a shared kind, and
 // another producer's record of it must not be read as a row or wedge a cut.
-const LOCATOR: &str = "concept-manifest-v1";
-
 fn load(conn: &Connection, generation: u64, only: Option<&str>) -> Result<Index> {
     let mut query = conn.prepare(
         "SELECT id,source,json_extract(body,'$.artifact.data'),inputs,
@@ -259,22 +252,47 @@ fn erase(tx: &Transaction<'_>, id: &str) -> Result<()> {
 
 fn insert(tx: &Transaction<'_>, instance: &str, session: &str, row: Row) -> Result<()> {
     ensure!(row.assignment != Unknown, "unknown manifest assignment");
-    let data = serde_json::to_string(&row)?;
+    artifact(
+        tx,
+        instance,
+        session,
+        &[],
+        Artifact::Manifest,
+        LOCATOR,
+        &row,
+    )?;
+    Ok(())
+}
+
+fn evidence(locator: &str, data: &str) -> Evidence {
+    Evidence {
+        locator: locator.into(),
+        digest: Sha256::digest(data.as_bytes()).into(),
+        channel: Channel::Derived,
+        corroboration: Corroboration::Unverified,
+        completeness: Completeness::Full,
+        occurred_at: None,
+        scopes: BTreeSet::new(),
+    }
+}
+
+fn artifact(
+    tx: &Transaction<'_>,
+    instance: &str,
+    session: &str,
+    consulted: &[GraphRef],
+    kind: Artifact,
+    locator: &str,
+    payload: &impl Serialize,
+) -> Result<GraphRef> {
+    let data = serde_json::to_string(payload)?;
     let projection = Projection {
         session,
-        evidence: Evidence {
-            locator: LOCATOR.into(),
-            digest: Sha256::digest(data.as_bytes()).into(),
-            channel: Channel::Derived,
-            corroboration: Corroboration::Unverified,
-            completeness: Completeness::Full,
-            occurred_at: None,
-            scopes: BTreeSet::new(),
-        },
-        consulted: &[],
+        evidence: evidence(locator, &data),
+        consulted,
         revisions: &[],
     };
-    Memory::insert_manifest(tx, instance, projection, data)
+    Memory::insert_artifact(tx, instance, projection, kind, data)
 }
 
 struct Snapshot<'a> {
@@ -317,9 +335,8 @@ impl Snapshot<'_> {
     // The one row a group stands on. A join after scoring leaves the
     // scored test rows as they were (§2), so such a group holds its own
     // row and frozen test rows beside it: the group is on the more-read
-    // side, and the frozen rows are history. Without the caller's word
-    // that the generation is scored, two rows in one group mean a join
-    // that was never made, and that is refused.
+    // side, and the frozen rows are history. Before scoring, two rows
+    // in one group mean a join that was never made, and that is refused.
     fn standing(&self, live: &[&str], scored: bool) -> Result<Option<Row>> {
         let mut rows = Vec::new();
         for id in live {
@@ -458,6 +475,28 @@ impl Snapshot<'_> {
     }
 }
 
+// Check the latest cut even if every row in it has been forgotten.
+// An older generation must never become writable again (§2).
+fn current(conn: &Connection, generation: u64) -> Result<String> {
+    let latest = conn
+        .query_row(
+            "SELECT generation,state FROM graph_generation ORDER BY generation DESC LIMIT 1",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    let (number, state) = latest.context("missing generation")?;
+    ensure!(
+        number == i64::try_from(generation)?,
+        "not the current generation"
+    );
+    ensure!(
+        matches!(state.as_str(), "cut" | "predicted" | "scored"),
+        "unknown generation state"
+    );
+    Ok(state)
+}
+
 impl Memory {
     pub(crate) fn manifest_row(&self, generation: u64, session: &str) -> Result<Option<Row>> {
         let tx = self.conn.unchecked_transaction()?;
@@ -465,10 +504,7 @@ impl Memory {
         task::require_live(&tx)?;
         let key = digest(&self.instance, session)?;
         let rows = load(&tx, generation, Some(&key))?;
-        Ok(rows
-            .get(&key)
-            .map(|r| r.row)
-            .filter(|r| r.assignment != Unknown))
+        Ok(rows.get(&key).map(|r| r.row))
     }
 
     /// Read the previous assignments under the same reservation as the
@@ -484,16 +520,26 @@ impl Memory {
         ensure!(task::version(&tx)? == 11, "manifest requires schema v11");
         task::require_live(&tx)?;
         ensure!(generation > 0, "invalid generation");
-        let previous = match change {
-            Change::Next { scored, .. } => {
+        let (previous, scored) = match change {
+            Change::First(_) => {
+                ensure!(generation == 1, "invalid first generation");
+                (generation, false)
+            }
+            Change::Next { .. } => {
                 ensure!(
-                    generation > 1 && scored,
+                    generation > 1 && current(&tx, generation - 1)? == "scored",
                     "next cut requires a frozen generation"
                 );
-                generation - 1
+                (generation - 1, true)
             }
-            _ => generation,
+            _ => (generation, current(&tx, generation)? == "scored"),
         };
+        if matches!(change, Change::First(_) | Change::Next { .. }) {
+            tx.execute(
+                "INSERT INTO graph_generation(generation,state) VALUES(?1,'cut')",
+                [i64::try_from(generation)?],
+            )?;
+        }
         let snapshot = Snapshot {
             instance: &self.instance,
             index: load(&tx, previous, None)?,
@@ -505,25 +551,15 @@ impl Memory {
                 ensure!(generation == 1 && snapshot.index.is_empty(), "already cut");
                 (snapshot.plan_cut(generation, groups)?, Impact::None)
             }
-            Change::Next { groups, .. } => (snapshot.plan_cut(generation, groups)?, Impact::None),
-            Change::Deal {
-                group,
-                first_seen,
-                scored,
-            } => {
-                // A deal comes after a cut. One written into an empty
-                // generation would make the first cut refuse for good.
-                ensure!(!snapshot.index.is_empty(), "missing generation");
-                (
-                    snapshot.plan_deal(generation, group, first_seen, scored)?,
-                    Impact::None,
-                )
-            }
+            Change::Next { groups } => (snapshot.plan_cut(generation, groups)?, Impact::None),
+            Change::Deal { group, first_seen } => (
+                snapshot.plan_deal(generation, group, first_seen, scored)?,
+                Impact::None,
+            ),
             Change::Join {
                 left,
                 right,
                 bridge,
-                scored,
             } => {
                 let a = snapshot.complete(left, scored)?;
                 let b = snapshot.complete(right, scored)?;
@@ -563,12 +599,11 @@ impl Memory {
                 let impact = match impact {
                     Impact::None => Impact::None,
                     Impact::Dropped(points) => Impact::Dropped(live(points)?),
-                    Impact::JoinedAfterScoring { points, .. } => {
+                    Impact::JoinedAfterScoring { points } => {
                         let points = live(points)?;
-                        Impact::JoinedAfterScoring {
-                            count: points.len(),
-                            points,
-                        }
+                        let [_, lost] = precedence(a, b);
+                        score::mark_join(&tx, &snapshot.index, lost)?;
+                        Impact::JoinedAfterScoring { points }
                     }
                 };
                 (kept, impact)
@@ -591,6 +626,9 @@ impl Memory {
         Ok(impact)
     }
 }
+
+#[path = "concept_score.rs"]
+pub(crate) mod score;
 
 #[cfg(test)]
 #[path = "concept_manifest_tests.rs"]

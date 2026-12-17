@@ -63,7 +63,7 @@ pub enum Error {
     MissingPValue,
 }
 
-fn probability(p: f64) -> Result<(), Error> {
+pub(crate) fn probability(p: f64) -> Result<(), Error> {
     if (0.0..=1.0).contains(&p) {
         Ok(())
     } else {
@@ -227,7 +227,7 @@ pub fn holm(values: &[f64]) -> Result<Vec<f64>, Error> {
     Ok(adjusted)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Interval {
     pub lower: f64,
     pub upper: f64,
@@ -333,7 +333,7 @@ pub enum Verdict {
 }
 
 /// Counts for one side. Successes here are among matches alone.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct Side {
     pub points: usize,
     pub matches: usize,
