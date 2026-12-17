@@ -416,6 +416,14 @@ fn session_forget_closes_the_post_purge_gap() -> Result<()> {
         assert_eq!(count(&writer, "graph_record"), 0);
     }
     artifact(&mut writer, "other", Artifact::Manifest, &[])?;
+    // The restore's own check, asked without the purge having run: a
+    // record whose session is suppressed and still present is named.
+    assert!(!retained_suppressed(&writer.conn)?);
+    writer.conn.execute(
+        "INSERT INTO suppression SELECT source FROM graph_record",
+        [],
+    )?;
+    assert!(retained_suppressed(&writer.conn)?);
     Ok(())
 }
 

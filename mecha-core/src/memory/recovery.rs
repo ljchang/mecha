@@ -442,7 +442,7 @@ impl SuppressionState {
         );
         let forbidden: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM revision WHERE object_id IN (SELECT object_id FROM restriction)) OR EXISTS(SELECT 1 FROM source_item WHERE object_id IN (SELECT object_id FROM restriction) OR digest IN (SELECT digest FROM suppression))", [], |r|r.get(0))?;
         ensure!(
-            !forbidden,
+            !forbidden && !concept_graph::retained_suppressed(conn)?,
             "restore retained restricted or suppressed content"
         );
         let objects = conn

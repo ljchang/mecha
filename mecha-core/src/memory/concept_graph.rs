@@ -151,6 +151,20 @@ impl Trust {
     }
 }
 
+/// Whether a graph record of a suppressed session is still in the store.
+/// A restore asks this after its purge and does not take the purge's word:
+/// the record's source is a digest in the namespace `suppression` holds.
+pub(super) fn retained_suppressed(conn: &Connection) -> Result<bool> {
+    if task::version(conn)? != 11 {
+        return Ok(false);
+    }
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM graph_record WHERE source IN (SELECT digest FROM suppression))",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 /// A historical copy must carry today's restrictions, even if the sighting
 /// that tightened a value came and went entirely after the snapshot.
 pub(super) fn restore_trust(conn: &Connection, current: &Connection) -> Result<()> {
