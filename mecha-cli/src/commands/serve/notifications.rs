@@ -2,21 +2,20 @@
 //! on whatever page is open (`AUTOPILOT-DESIGN.md` §6).
 //!
 //! A reader of [`mecha_core::notification`], and the only one today. The
-//! trigger daemon and a detached task run are other processes; they append
-//! to the log, and this serves it three ways:
+//! trigger daemon, detached task runs and this server’s follow-up turns
+//! append to the log. The server offers three routes.
 //!
 //! - `GET /api/notifications` — the folded log, newest first.
 //! - `POST /api/notifications/read` — one seen, or the bell cleared.
 //! - `GET /api/notifications/events` — the same listing as server-sent
-//!   events, again whenever the log grows. One stream per open page, held by
+//!   events, again whenever the log changes. One stream per open page, held by
 //!   the app's shell and not by any pane, which is what makes a notification
 //!   independent of the page being looked at.
 //!
-//! **The stream watches the file, not a channel.** The writers are not this
-//! process, so there is nothing in memory to subscribe to; the log's length
-//! is the signal, read every [`WATCH`]. A length is enough because the log
-//! only grows.
+//! Writers include other processes. Watch the file's identity and length
+//! every [`WATCH`], since a cut or forget can replace it at the same size.
 
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -34,9 +33,9 @@ use mecha_core::notification::{Listing, NotificationStore};
 
 /// How many the bell lists. The unread count is over the whole log.
 const LIMIT: usize = 30;
-const MAX_LIMIT: usize = 200;
+const MAX_LIMIT: usize = mecha_core::notification::HISTORY;
 
-/// How often a stream looks at the log's length.
+/// How often a stream looks at the log's metadata.
 const WATCH: Duration = Duration::from_secs(2);
 
 /// What ends every open stream. Set once by `serve`, from the token its
@@ -143,25 +142,32 @@ pub async fn mark_read(Json(body): Json<ReadBody>) -> Response {
     }
 }
 
-/// The log's length, or `None` when there is no log yet. An error reads as
+type Stamp = Result<Option<(u64, u64, i64, i64)>, ()>;
+
+/// The file's identity, length and change time. An error reads as
 /// a change, so the next listing reports it instead of the stream going
 /// quiet over a store it cannot see.
-fn length(root: &std::path::Path) -> Result<Option<u64>, ()> {
+fn stamp(root: &std::path::Path) -> Stamp {
     match std::fs::metadata(NotificationStore::at(root).log_path()) {
-        Ok(meta) => Ok(Some(meta.len())),
+        Ok(meta) => Ok(Some((
+            meta.ino(),
+            meta.len(),
+            meta.ctime(),
+            meta.ctime_nsec(),
+        ))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err(()),
     }
 }
 
-/// Where a stream stands: the length it last reported at.
+/// Where a stream stands: the file it last reported.
 enum Seen {
     Nothing,
-    At(Result<Option<u64>, ()>),
+    At(Stamp),
 }
 
 /// GET /api/notifications/events — the listing now, and again each time the
-/// log grows.
+/// log changes.
 pub async fn events() -> Response {
     let root = match root() {
         Ok(root) => root,
@@ -178,7 +184,7 @@ fn stream(root: PathBuf, stop: CancellationToken, watch: Duration) -> Response {
             loop {
                 let now = {
                     let root = root.clone();
-                    tokio::task::spawn_blocking(move || length(&root))
+                    tokio::task::spawn_blocking(move || stamp(&root))
                         .await
                         .unwrap_or(Err(()))
                 };
@@ -282,10 +288,18 @@ mod tests {
         assert_eq!(second["items"][0]["conclusion"], "failed");
         assert_eq!(second["items"][0]["read"], false);
 
+        // An atomic cut can replace the log at exactly its old length.
+        let path = NotificationStore::at(&root).log_path();
+        let replacement = path.with_extension("new");
+        let line = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&replacement, line.replace("\"a\"", "\"b\"")).unwrap();
+        std::fs::rename(replacement, path).unwrap();
+        assert_eq!(next_event(&mut body).await["items"][0]["id"], "b");
+
         // Reading it is a line in the same log, so the stream says that too.
         NotificationStore::open(&root)
             .unwrap()
-            .mark_read("a", Utc::now())
+            .mark_read("b", Utc::now())
             .unwrap();
         let third = next_event(&mut body).await;
         assert_eq!(third["unread"], 0, "{third}");

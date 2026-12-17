@@ -56,8 +56,6 @@
     }
     await loadQuestions();
   }
-  load();
-
   // **What a delegated run got stuck on** (D13). A run that needed a decision
   // ended rather than waiting, and until this the only place to answer was a
   // terminal — so the phone could start a delegation and never finish one.
@@ -282,6 +280,12 @@
           ? initial
           : 'actionable',
   );
+  // Background reads its own server feed. On leaving that view, reload
+  // the board even when this same Tasks component remains mounted.
+  const needsBoard = $derived(filter !== BACKGROUND);
+  $effect(() => {
+    if (needsBoard) load();
+  });
   const tasks = $derived.by(() => {
     if (OWN_VIEWS.includes(filter)) return [];
     const items = (data?.items ?? []).filter((t) => t.id !== heldTask?.id && !closing.has(t.id));
@@ -527,8 +531,7 @@
   // `waiting_on` names the agent while a run is in flight and the owner when
   // it stops, so "is work happening?" is answered by the store the run
   // writes to rather than by anything the run says about itself (D5/D16).
-  // The words themselves come from background.js, which reads the same runs
-  // for Tasks → Background: one copy, so the two cannot drift.
+  // The board vocabulary lives in background.js.
   const closed = (t) => CLOSED_STATUSES.includes(t.status);
   const working = (t) => t.status === 'waiting' && t.waiting_on === AGENT;
 
@@ -830,6 +833,7 @@
       let quiet = 0;
       for (let i = 0; i < 240; i++) {
         await new Promise((r) => setTimeout(r, 5000));
+        if (!needsBoard) break;
         await load({ poll: true });
         // While a run is in flight its plan is the thing worth watching, so
         // an open card follows it rather than showing where it started.
@@ -855,6 +859,7 @@
   // plan has to arrive with the first paint, or the card reads `planning`
   // for a run that is well past it.
   $effect(() => {
+    if (!needsBoard) return;
     const live = (data?.items ?? []).filter(working);
     if (!live.length) return;
     for (const t of live) if (!plans[t.id]) loadPlan(t);
@@ -1179,9 +1184,7 @@
     {#if filter === WORKFLOWS}
       <Workflows {navigate} />
     {:else if filter === BACKGROUND}
-      <!-- The board's own load, handed down: delegated runs are read off the
-           items this page already holds, never a second graph read. -->
-      <Background items={data?.items ?? null} boardError={data === null ? error : null} {questions} {navigate} />
+      <Background {navigate} />
     {:else}
     {#if data !== null && !tasks.length && filter !== JOBS}
       <div class="empty">{filter === 'actionable' ? 'Nothing to do next.' : `Nothing ${LABEL[filter]?.toLowerCase() ?? filter}.`}</div>

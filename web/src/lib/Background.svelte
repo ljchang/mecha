@@ -4,7 +4,7 @@
   import { isShown } from './features.js';
   import {
     KIND_WORDS,
-    RUN_STATES,
+    runBadge,
     JOB_STATES,
     assistantRows,
     jobLine,
@@ -19,15 +19,16 @@
   //
   // A view, not a verb. It lists and links; answering is Tasks → Review's,
   // stopping a delegated run is its board card's, dismissing a follow-up is
-  // its workflow card's — one door per act. Triggers, follow-ups and the
-  // machine's jobs come from `/api/background`; delegated task runs from the
-  // board the page already holds (`items`), so this adds no graph read.
-  let { items = null, boardError = null, questions = [], navigate = () => {} } = $props();
+  // its workflow card's. All rows come from the same request.
+  let { navigate = () => {} } = $props();
   let body = $state(null);
   let error = $state('');
   let now = $state(Date.now());
 
+  let loading = false;
   async function load() {
+    if (loading) return;
+    loading = true;
     try {
       const r = await fetch('/api/background');
       if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
@@ -36,6 +37,7 @@
     } catch (e) {
       error = String(e?.message ?? e);
     }
+    loading = false;
     now = Date.now();
   }
   // Polled only while this view is mounted and the page is visible — a
@@ -52,10 +54,12 @@
     };
   });
 
-  const runs = $derived(assistantRows(body, items, questions ?? [], now));
+  const runs = $derived(assistantRows(body));
   const triggers = $derived(body ? sectionOf(body, 'triggers') : null);
   const followUps = $derived(body ? sectionOf(body, 'follow_ups') : null);
+  const tasks = $derived(body ? sectionOf(body, 'tasks') : null);
   const jobs = $derived(body ? sectionOf(body, 'jobs') : null);
+  const partial = $derived([triggers, followUps, tasks].some((s) => s?.error || s?.truncated || s?.unreadable));
   const boardOn = $derived(isShown(features.rows, 'tasks'));
 
   const stamp = (r) => {
@@ -73,25 +77,23 @@
   {#if body}
     <!-- Each store's own failure, in its own words: one unreadable store
          never blanks the others, and an unread store is never "nothing ran". -->
-    {#each [['scheduled triggers', triggers], ['woken follow-ups', followUps]] as [label, s]}
+    {#each [['scheduled triggers', triggers], ['woken follow-ups', followUps], ['delegated tasks', boardOn ? tasks : null]] as [label, s]}
       {#if s?.error}<div class="err">{label} could not be read: {s.error}</div>{/if}
       {#if s?.unreadable}<div class="note">{label}: {s.unreadable} record{s.unreadable === 1 ? '' : 's'} could not be read, and may be runs not shown here.</div>{/if}
-      {#if s?.truncated}<div class="note">{label}: only the newest are shown — `mecha trigger show &lt;name&gt;` has the rest.</div>{/if}
+      {#if s?.truncated}<div class="note">{label}: the list was cut short.</div>{/if}
     {/each}
   {/if}
   {#if !boardOn}
     <div class="note">the task board is off, so delegated task runs are not listed here.</div>
-  {:else if items === null && boardError}
-    <div class="err">delegated task runs could not be read: {boardError}</div>
   {/if}
 
   {#if body && !runs.length}
     <!-- "Nothing ran" and "I could not look" are opposite findings: with a
          section unreadable, say only what the readable ones show. -->
-    <div class="empty">{triggers?.error || followUps?.error ? 'no runs from the stores that could be read' : 'no assistant runs in the last seven days'}</div>
+    <div class="empty">{partial ? 'no runs from the stores that could be read' : 'no assistant runs in the last seven days'}</div>
   {/if}
   {#each runs as r (`${r.kind}:${r.task ?? r.workflow ?? r.name}:${r.started_at ?? r.finished_at ?? ''}`)}
-    {@const st = RUN_STATES[r.state]}
+    {@const st = runBadge(r)}
     {@const badge = taintBadge(r)}
     {@const href = openChatHref(r)}
     <article class:needs={r.state === 'waiting'}>

@@ -99,6 +99,7 @@ pub(super) struct Card {
 /// `None` for a row that names neither.
 pub(super) fn run_id(r: &RunRow) -> Option<String> {
     match r.kind {
+        Kind::Task => None, // Task verdicts still belong to the board.
         Kind::Trigger => r.session.clone().filter(|s| !s.trim().is_empty()),
         Kind::FollowUp => r.workflow.as_ref().map(|w| format!("followup:{w}")),
     }
@@ -345,6 +346,7 @@ pub struct VerdictBody {
 /// run, and `superseded` on each earlier unjudged run of the same trigger.
 pub(super) fn records_for(card: &Card, verdict: Verdict, at: DateTime<Utc>) -> Vec<Record> {
     let kind = match card.kind {
+        Kind::Task => return Vec::new(),
         Kind::Trigger => VerdictKind::Trigger,
         Kind::FollowUp => VerdictKind::FollowUp,
     };

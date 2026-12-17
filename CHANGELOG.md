@@ -12,8 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Browse signed-out sites on Linux.** Set `browser = true` under
   `[features]` to offer `browse`. Each task gets a fresh browser profile.
   Browsing defaults off. Use `--no-browse` to skip it for one run.
-- **A notification bell on every page of the web app.** A scheduled run
-  that failed, did not finish, was blocked, or is waiting on you now shows
+- **One list of runs in Tasks → Jobs → Running now.** Scheduled runs,
+  tasks you handed over and follow-ups that woke up appear together.
+  If a store cannot be read, the other runs still show.
+- **A notification bell on every page of the web app.** A scheduled run,
+  background task or woken follow-up that failed, did not finish, was
+  blocked or is waiting on you now shows
   as a toast when it happens, a count on the bell and in the tab's title,
   and a line in the list behind the bell that opens the run. The bell
   also tells you when a run finished but delivery failed. Forgetting a
@@ -21,7 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alerts are unread. The bell says the run's name and how it ended, never
   what the run wrote. With no tab open, alerts wait in the bell for the
   next visit. A run started by hand with `mecha trigger run` does not
-  ring. On a phone, view headers leave room for the bell beside the gear.
+  ring. Neither does a task run you are watching at the terminal.
+  Old read alerts retire automatically. `mecha doctor` reports a large
+  or damaged log. On a phone, view headers leave room for the bell beside
+  the gear.
 - **Review drafts on the thread in Mail.** Reply and Forward move you to
   the next thread. When the draft is ready, reopen the thread under
   **In the outbox** to edit, discard or send it.

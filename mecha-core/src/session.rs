@@ -2542,16 +2542,32 @@ impl Session {
     /// unknown, never as clean: a transcript without one is a run that never
     /// got as far as writing it, or one from before the record existed.
     pub fn last_outcome_and_taint(path: &Path) -> Result<(Option<RunStats>, Option<Taint>)> {
+        Self::outcome_and_taint(path, None)
+    }
+
+    /// A workflow's turn can be followed by more turns in the same chat.
+    /// Take the first outcome inside its claim and finish, never an undated
+    /// or neighbouring answer. Without a workflow use the board's latest.
+    /// Taint still belongs to the whole conversation.
+    pub fn outcome_and_taint(
+        path: &Path,
+        during: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    ) -> Result<(Option<RunStats>, Option<Taint>)> {
         let text =
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        let outcome = text
+        let mut outcomes = text
             .lines()
-            .rev()
-            .filter(|l| !l.trim().is_empty())
-            .find_map(|l| match serde_json::from_str(l) {
+            .filter(|line| line.contains("\"outcome\""))
+            .filter_map(|line| match serde_json::from_str(line) {
                 Ok(Record::Outcome(s)) => Some(s),
                 _ => None,
             });
+        let outcome = match during {
+            Some((start, end)) => {
+                outcomes.find(|s| s.ended_at.is_some_and(|at| start <= at && at <= end))
+            }
+            None => outcomes.next_back(),
+        };
         // A substring test before the parse: a transcript is mostly
         // messages, and parsing each one to find the few checkpoints would
         // cost a full deserialization per line on a route that is polled.

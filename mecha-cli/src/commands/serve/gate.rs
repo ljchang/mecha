@@ -141,7 +141,7 @@ impl Gate {
     /// not landed never costs a read. A configuration that does not load
     /// refuses — the guard cannot run, so the route does not either, as
     /// `features::require` refuses a verb.
-    async fn refusal(&self, f: Feature) -> Option<Refusal> {
+    pub(super) async fn refusal(&self, f: Feature) -> Option<Refusal> {
         match self {
             Gate::Fixed(refusals) => refusals.get(&f).cloned(),
             Gate::Live if !f.gated() => None,

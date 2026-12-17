@@ -16,12 +16,14 @@
 //!   answer or a model's sentence: a notification is read at a glance, out
 //!   of the context that marks prose as a model's, and a run that read
 //!   outside content would otherwise choose the words on the owner's bell.
-//! - **Append-only, folded on read.** Posting and reading are both lines in
+//! - **Append and fold.** Posting and reading are both lines in
 //!   one log; a line this build cannot name is skipped and the rest still
 //!   count. Forgetting a session removes its links in place so read markers
-//!   still count the same posts.
+//!   still count the same posts. A cut keeps unread posts and the recent
+//!   history, counting retired stretches so even a page open before the
+//!   cut can clear exactly what it saw.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -34,6 +36,10 @@ use crate::conclusion::Conclusion;
 use crate::trigger::RunRecord;
 
 const STORE_DIR: &str = "notifications";
+/// A cut keeps at least the largest page the bell serves. Unread posts
+/// are never evicted to meet a byte target. Doctor names a persistent excess.
+pub const CUT_BYTES: u64 = 256 * 1024;
+pub const HISTORY: usize = 200;
 const LOG: &str = "log.jsonl";
 
 /// What started the run. A closed set written to an append-only log, so a
@@ -56,7 +62,7 @@ pub struct Notification {
     pub id: String,
     pub at: DateTime<Utc>,
     pub source: Source,
-    /// The owner's name for what ran: a schedule's name, a task's key.
+    /// The schedule name, task key or short follow-up key.
     pub name: String,
     pub conclusion: Conclusion,
     /// The transcript, for opening the run as a chat.
@@ -68,6 +74,54 @@ pub struct Notification {
 }
 
 impl Notification {
+    /// A workflow run id changes on every delegation, even on a resume
+    /// of the same transcript. The task key is the name safe to announce.
+    pub fn of_task_run(
+        task: &str,
+        run_id: &str,
+        session: &str,
+        unattended: bool,
+        conclusion: Conclusion,
+        question: Option<String>,
+    ) -> Option<Self> {
+        (unattended && conclusion.interrupts()).then(|| Self {
+            id: format!("task:{run_id}"),
+            at: Utc::now(),
+            source: Source::Task,
+            name: task.into(),
+            conclusion,
+            session: Some(session.into()),
+            question,
+        })
+    }
+
+    /// A follow-up wakes once. Its title and expectation both repeat the
+    /// model's proposal, even on an auto-accept. Only its key belongs here.
+    pub fn of_follow_up(
+        workflow: &str,
+        session: &str,
+        conclusion: Conclusion,
+        question: Option<String>,
+    ) -> Option<Self> {
+        conclusion.interrupts().then(|| Self {
+            id: format!("follow-up:{workflow}"),
+            at: Utc::now(),
+            source: Source::FollowUp,
+            name: format!("Follow-up {}", crate::followup::short(workflow)),
+            conclusion,
+            session: Some(session.into()),
+            question,
+        })
+    }
+
+    /// The run has ended. Failure to ring must never change its result.
+    pub fn post_best_effort(&self) {
+        if let Err(e) = NotificationStore::open_default().and_then(|store| store.post(self)) {
+            tracing::warn!(source = ?self.source, conclusion = %self.conclusion,
+                "could not post a run notification: {e:#}");
+        }
+    }
+
     /// The notification a scheduled run's ledger row calls for, if any. A
     /// run that is done, stopped by a person, skipped or unknown rings
     /// nobody. Neither does one the owner started by hand
@@ -112,6 +166,10 @@ enum Entry {
     ReadThrough {
         posted: usize,
     },
+    /// The absolute post count after a stretch of retired, read posts.
+    Retired {
+        through: usize,
+    },
     /// A newer build's line.
     #[serde(other)]
     Unknown,
@@ -135,10 +193,93 @@ pub struct Listing {
     /// Lines that did not parse. Said, because an unread count over a log
     /// with unreadable lines is a lower bound.
     pub unreadable: usize,
-    /// How many notifications the log holds, read or not. What a page hands
-    /// back when it clears the bell, so the clear covers what it was shown
-    /// and nothing that arrived since.
+    /// Number of distinct posts including retired history. A page hands
+    /// this back to clear only the posts it was shown.
     pub posted: usize,
+}
+
+/// Keep the original lines for a cut. Serialising parsed notifications
+/// would replace a newer writer's words with "unknown" and lose new fields.
+#[derive(Default)]
+struct Fold<'a> {
+    total: usize,
+    posts: Vec<(usize, Notification, &'a [u8])>,
+    read: HashMap<String, &'a [u8]>,
+    cleared: usize,
+    other: Vec<&'a [u8]>,
+    unreadable: usize,
+}
+
+impl<'a> Fold<'a> {
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let mut log = Self::default();
+        let mut seen = HashSet::new();
+        for line in bytes.split(|b| *b == b'\n') {
+            if line.iter().all(u8::is_ascii_whitespace) {
+                continue;
+            }
+            match serde_json::from_slice::<Entry>(line) {
+                Ok(Entry::Posted(n)) => {
+                    if seen.insert(n.id.clone()) {
+                        log.total = log
+                            .total
+                            .checked_add(1)
+                            .context("notification count overflow")?;
+                        log.posts.push((log.total, n, line));
+                    }
+                }
+                Ok(Entry::Read { id, .. }) => {
+                    log.read.insert(id, line);
+                }
+                Ok(Entry::ReadThrough { posted }) => {
+                    log.cleared = log.cleared.max(posted.min(log.total))
+                }
+                Ok(Entry::Retired { through }) => log.total = log.total.max(through),
+                Ok(Entry::Unknown) => log.other.push(line),
+                Err(_) => {
+                    log.other.push(line);
+                    log.unreadable += 1;
+                }
+            }
+        }
+        Ok(log)
+    }
+
+    fn cut(&self) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        let mut written = 0;
+        for (place, n, line) in &self.posts {
+            let read = self.read.get(&n.id);
+            if self.total - place >= HISTORY && (*place <= self.cleared || read.is_some()) {
+                continue;
+            }
+            if *place > written + 1 {
+                serde_json::to_writer(&mut bytes, &Entry::Retired { through: place - 1 })?;
+                bytes.push(b'\n');
+            }
+            bytes.extend_from_slice(line);
+            bytes.push(b'\n');
+            written = *place;
+            if let Some(marker) = read.filter(|_| *place > self.cleared) {
+                bytes.extend_from_slice(marker);
+                bytes.push(b'\n');
+            }
+        }
+        if self.cleared > 0 {
+            serde_json::to_writer(
+                &mut bytes,
+                &Entry::ReadThrough {
+                    posted: self.cleared,
+                },
+            )?;
+            bytes.push(b'\n');
+        }
+        for line in &self.other {
+            bytes.extend_from_slice(line);
+            bytes.push(b'\n');
+        }
+        Ok(bytes)
+    }
 }
 
 pub struct NotificationStore {
@@ -175,11 +316,9 @@ impl NotificationStore {
         self.root.join(LOG)
     }
 
-    fn append(&self, entry: &Entry) -> Result<()> {
+    fn append(&self, mut entry: Entry) -> Result<()> {
         crate::create_private_dir(&self.root)
             .with_context(|| format!("creating {}", self.root.display()))?;
-        let mut line = serde_json::to_string(entry)?;
-        line.push('\n');
         // Forget rewrites the log by rename. Take its lock before opening
         // the log or this append could land in the discarded file.
         let lock = std::fs::OpenOptions::new()
@@ -189,22 +328,65 @@ impl NotificationStore {
             .mode(0o600)
             .open(self.root.join(".lock"))?;
         lock.lock().context("locking the notification store")?;
+        if let Entry::ReadThrough { posted } = &mut entry {
+            *posted = (*posted).min(self.list(0)?.posted);
+        }
         let mut file = std::fs::OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .mode(0o600)
             .open(self.log_path())
             .context("opening the notification log")?;
-        file.write_all(line.as_bytes())
-            .context("appending to the notification log")
+        // A writer killed halfway through its line must not take the
+        // next writer's post with it.
+        let mut line = Vec::new();
+        let len = file.metadata()?.len();
+        if len != 0 {
+            use std::os::unix::fs::FileExt;
+            let mut last = [0];
+            file.read_exact_at(&mut last, len - 1)?;
+            if last[0] != b'\n' {
+                line.push(b'\n');
+            }
+        }
+        serde_json::to_writer(&mut line, &entry)?;
+        line.push(b'\n');
+        file.write_all(&line)
+            .context("appending to the notification log")?;
+        if len + line.len() as u64 >= CUT_BYTES {
+            self.retire()?;
+        }
+        Ok(())
+    }
+
+    /// Under the same writer lock as append and forget. Readers always
+    /// see a whole generation, even when a cut fails.
+    fn retire(&self) -> Result<()> {
+        let path = self.log_path();
+        let bytes = std::fs::read(&path)?;
+        let shorter = Fold::parse(&bytes)?.cut()?;
+        if shorter.len() < bytes.len() {
+            let tmp = path.with_extension("cut.tmp");
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            file.write_all(&shorter)?;
+            file.sync_all()?;
+            std::fs::rename(tmp, path)?;
+        }
+        Ok(())
     }
 
     pub fn post(&self, notification: &Notification) -> Result<()> {
-        self.append(&Entry::Posted(notification.clone()))
+        self.append(Entry::Posted(notification.clone()))
     }
 
     pub fn mark_read(&self, id: &str, at: DateTime<Utc>) -> Result<()> {
-        self.append(&Entry::Read {
+        self.append(Entry::Read {
             id: id.to_string(),
             at,
         })
@@ -216,10 +398,7 @@ impl NotificationStore {
     /// Never more than the log holds. A larger count would read every
     /// notification still to come, and nothing on a page could undo it.
     pub fn mark_all_read(&self, posted: usize) -> Result<()> {
-        let held = self.list(0)?.posted;
-        self.append(&Entry::ReadThrough {
-            posted: posted.min(held),
-        })
+        self.append(Entry::ReadThrough { posted })
     }
 
     /// The log folded: newest first, each with whether it was read. A
@@ -231,49 +410,23 @@ impl NotificationStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Listing::default()),
             Err(e) => return Err(e).context("reading the notification log"),
         };
-        let mut posted: Vec<Notification> = Vec::new();
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut read: HashSet<String> = HashSet::new();
-        let mut cleared: usize = 0;
-        let mut unreadable = 0;
-        for line in bytes.split(|b| *b == b'\n') {
-            if line.iter().all(|b| b.is_ascii_whitespace()) {
-                continue;
-            }
-            match serde_json::from_slice::<Entry>(line) {
-                Ok(Entry::Posted(n)) => {
-                    if seen.insert(n.id.clone()) {
-                        posted.push(n);
-                    }
-                }
-                Ok(Entry::Read { id, .. }) => {
-                    read.insert(id);
-                }
-                Ok(Entry::ReadThrough { posted: n }) => cleared = cleared.max(n),
-                Ok(Entry::Unknown) => {}
-                Err(_) => unreadable += 1,
-            }
-        }
-        // `posted` is in log order, so a notification's place in it is the
-        // order it was written in, which is what a cleared bell counts.
-        let total = posted.len();
-        let mut folded: Vec<Item> = posted
+        let log = Fold::parse(&bytes)?;
+        let mut folded: Vec<Item> = log
+            .posts
             .into_iter()
-            .enumerate()
-            .map(|(place, n)| Item {
-                read: place < cleared || read.contains(&n.id),
+            .map(|(place, n, _)| Item {
+                read: place <= log.cleared || log.read.contains_key(&n.id),
                 notification: n,
             })
             .collect();
         let unread = folded.iter().filter(|i| !i.read).count();
         folded.sort_by_key(|i| std::cmp::Reverse(i.notification.at));
         folded.truncate(limit);
-        let items = folded;
         Ok(Listing {
-            items,
+            items: folded,
             unread,
-            unreadable,
-            posted: total,
+            unreadable: log.unreadable,
+            posted: log.total,
         })
     }
 }
@@ -304,6 +457,70 @@ mod tests {
             session: None,
             question: None,
         }
+    }
+
+    #[test]
+    fn a_cut_keeps_unread_holes_and_the_clear_from_an_older_page() {
+        let (_dir, store) = store();
+        store.post(&note("first", 1)).unwrap();
+        store.post(&note("second", 2)).unwrap();
+        store.mark_all_read(1).unwrap();
+        store.post(&note("third", 3)).unwrap();
+        store.mark_read("third", at(4)).unwrap();
+        for i in 0..200 {
+            store.post(&note(&format!("later-{i}"), 5)).unwrap();
+        }
+        store.mark_read("later-7", at(6)).unwrap();
+        let before = store.list(500).unwrap();
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(store.log_path())
+            .unwrap();
+        // History well past the cut, with a torn tail that must not
+        // swallow the next arrival.
+        for _ in 0..12000 {
+            writeln!(file, "{{\"record\":\"read-through\",\"posted\":1}}").unwrap();
+        }
+        write!(file, "{{").unwrap();
+        drop(file);
+        store.post(&note("new", 0)).unwrap();
+        assert!(store.log_path().metadata().unwrap().len() < 100_000);
+        let after = store.list(500).unwrap();
+        assert_eq!(after.unreadable, 1);
+        assert_eq!(after.unread, before.unread + 1);
+        assert_eq!(after.posted, before.posted + 1);
+        assert_eq!(after.items.len(), before.items.len() - 1);
+        assert!(after
+            .items
+            .iter()
+            .all(|i| !matches!(i.notification.id.as_str(), "first" | "third")));
+        store.mark_all_read(before.posted).unwrap();
+        let listing = store.list(500).unwrap();
+        assert_eq!(listing.unread, 1);
+        assert_eq!(
+            listing
+                .items
+                .iter()
+                .find(|i| !i.read)
+                .unwrap()
+                .notification
+                .id,
+            "new"
+        );
+    }
+
+    #[test]
+    fn a_torn_tail_does_not_consume_the_next_post() {
+        let (_dir, store) = store();
+        store.post(&note("a", 1)).unwrap();
+        let mut log = std::fs::OpenOptions::new()
+            .append(true)
+            .open(store.log_path())
+            .unwrap();
+        write!(log, "{{").unwrap();
+        store.post(&note("b", 2)).unwrap();
+        let listing = store.list(10).unwrap();
+        assert_eq!((listing.unread, listing.unreadable), (2, 1));
     }
 
     #[test]

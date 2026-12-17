@@ -984,10 +984,18 @@ export function background(now = Date.now()) {
   const ago = (mins) => new Date(now - mins * 60000).toISOString();
   const ahead = (mins) => new Date(now + mins * 60000).toISOString();
   return {
+    tasks: {
+      rows: [{
+        kind: 'task', name: tasks.items[1].name, task: tasks.items[1].id,
+        state: 'waiting', conclusion: 'needs-you', question: 'q-77',
+        session: tasks.items[1].session, started_at: null, finished_at: null,
+        taint: null, summary: null, detail: null, workflow: null,
+      }],
+    },
     triggers: {
       rows: [
         {
-          kind: 'trigger', name: 'morning', state: 'waiting',
+          kind: 'trigger', name: 'morning', state: 'waiting', conclusion: 'needs-you', task: null,
           started_at: ago(190), finished_at: ago(186),
           session: '20260829T070000-b7e1', question: 'q-81',
           taint: { private: true, untrusted: true },
@@ -995,7 +1003,7 @@ export function background(now = Date.now()) {
           detail: null, workflow: null,
         },
         {
-          kind: 'trigger', name: 'morning', state: 'done',
+          kind: 'trigger', name: 'morning', state: 'done', conclusion: 'done', task: null,
           started_at: ago(1630), finished_at: ago(1626),
           session: '20260828T070000-a3c2', question: null,
           taint: { private: true, untrusted: true },
@@ -1007,7 +1015,7 @@ export function background(now = Date.now()) {
     follow_ups: {
       rows: [
         {
-          kind: 'follow_up', name: 'check the nightly build', state: 'done',
+          kind: 'follow_up', name: 'check the nightly build', state: 'done', conclusion: 'done', task: null,
           started_at: ago(400), finished_at: ago(398),
           session: '20260827T160000-c9d4', question: null,
           taint: { private: true, untrusted: false },
