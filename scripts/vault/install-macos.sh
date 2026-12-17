@@ -29,6 +29,10 @@
 #   /etc/sudoers.d/mecha-vault                sudo asks for the password every
 #                                             time for this one command
 #
+# It refuses to install with FileVault off, since the key is a plain file
+# only FileVault keeps from a copied disk; --allow-no-filevault takes that
+# risk, and the vault then warns of it at every start.
+#
 # To see the two files it would write, as any user and changing nothing:
 #
 #   scripts/vault/install-macos.sh --render DIR --owner NAME
@@ -163,6 +167,7 @@ owner=${SUDO_USER:-}
 render=
 vendor=
 relay=
+allow_no_filevault=no
 while [ $# -gt 0 ]; do
   case "$1" in
     --binary) binary=${2:?--binary needs a path}; shift 2 ;;
@@ -170,7 +175,8 @@ while [ $# -gt 0 ]; do
     --render) render=${2:?--render needs a directory}; shift 2 ;;
     --vendor) vendor=${2:?--vendor needs a file}; shift 2 ;;
     --relay)  relay=${2:?--relay needs a path}; shift 2 ;;
-    -h|--help) sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --allow-no-filevault) allow_no_filevault=yes; shift ;;
+    -h|--help) sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -293,6 +299,21 @@ done
   || die "$binary does not look for its socket at $SOCKET; it is not the vault this script installs"
 "$binary" serve --help 2>/dev/null | grep -qF -- "$VENDORS" \
   || die "$binary does not read definitions from $VENDORS; it is not the vault this script installs"
+
+# The key is a plain file only FileVault keeps from a copied disk
+# (VAULT-DESIGN.md §12.2; the owner's ruling, 2026-12-17): no install
+# without it, unless the owner says by flag that they take that risk.
+filevault=$(/usr/bin/fdesetup status 2>&1) || filevault="unreadable: $filevault"
+case "$filevault" in
+  "FileVault is On"*) ;;
+  *)
+    if [ "$allow_no_filevault" = yes ]; then
+      echo "warning: FileVault is not on ($filevault); the vault's key can be read from a copied disk" >&2
+    else
+      die "FileVault is not on ($filevault): the vault's key would be readable from a copied disk. Turn FileVault on, or pass --allow-no-filevault to take that risk"
+    fi
+    ;;
+esac
 
 # A clean Mac may lack `/usr/local/bin`, or `/usr/local` itself: whatever
 # installs there first makes it. Made here, root's, every missing level,

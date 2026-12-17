@@ -738,6 +738,11 @@ fn serve_at(
         // SAFETY: getuid cannot fail.
         mecha_vault::accounts::uid_is_one_account(unsafe { libc::getuid() })?;
         key_file_is_held(&key_file)?;
+        // Warned of, never refused (the owner's ruling, 2026-12-17): the
+        // installer refused without FileVault, and a start that refused
+        // would trade the vault's reliability for a setting that rarely
+        // changes. `mecha doctor` names it too.
+        filevault_warning();
     }
     let key = Key::read(&key_file).map_err(|e| e.to_string())?;
     let store = Store::open(&dir, key).map_err(|e| e.to_string())?;
@@ -865,6 +870,24 @@ fn key_file_is_held(path: &Path) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Says on the vault's log when FileVault is not on, or cannot be read.
+#[cfg(target_os = "macos")]
+fn filevault_warning() {
+    match std::process::Command::new("/usr/bin/fdesetup")
+        .arg("status")
+        .output()
+    {
+        Ok(out) if String::from_utf8_lossy(&out.stdout).starts_with("FileVault is On") => {}
+        Ok(out) => eprintln!(
+            "mecha-vault: warning: FileVault is not on ({}); the key file can be read from a copied disk",
+            String::from_utf8_lossy(&out.stdout).trim()
+        ),
+        Err(e) => eprintln!(
+            "mecha-vault: warning: whether FileVault is on could not be read ({e})"
+        ),
+    }
 }
 
 /// Whether Time Machine leaves `path` out: the attribute `tmutil
