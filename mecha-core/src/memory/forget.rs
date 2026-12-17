@@ -73,8 +73,8 @@ impl Memory {
     /// depend on it and follow. The salted digest cannot be listed by
     /// session, so the payload is what is read. Each source is suppressed first, as
     /// [`Self::forget`] does, so a later capture of the same source is
-    /// refused. A session the store never held changes nothing: no epoch,
-    /// no rewrite of the file.
+    /// refused. A session the store never held still blocks later graph
+    /// projection, without moving the epoch or vacuuming the file.
     pub fn forget_session(&mut self, session: &str) -> Result<ForgetReport> {
         anyhow::ensure!(!session.is_empty(), "a session has an id");
         let prefix = format!("{session}:");
@@ -90,9 +90,13 @@ impl Memory {
              OR (o.kind='task' AND json_extract(r.payload,'$.data.session_id')=?2)",
             [&prefix, session],
         )?;
+        // Suppress even an unseen source before the purge. The same write
+        // reservation covers this marker and the graph writer's check.
+        let graph = concept_graph::suppress_session(&tx, &self.instance, session)?;
         let seeded: i64 = tx.query_row("SELECT count(*) FROM doomed", [], |r| r.get(0))?;
-        if seeded == 0 {
+        if seeded == 0 && !graph {
             let epoch: i64 = tx.query_row("SELECT security_epoch FROM meta", [], |r| r.get(0))?;
+            tx.commit()?;
             return Ok(ForgetReport {
                 objects: 0,
                 revisions: 0,
@@ -152,6 +156,7 @@ pub(super) fn purge_seeded(conn: &rusqlite::Connection) -> Result<PurgeCounts> {
     durable_action::invalidate_forgotten(conn)?;
     durable_decision::invalidate_forgotten(conn)?;
     durable::invalidate_forgotten(conn)?;
+    let graph = concept_graph::invalidate_forgotten(conn)?;
     let objects = usize::try_from(
         conn.query_row("SELECT count(*) FROM doomed", [], |r| r.get::<_, i64>(0))?,
     )?;
@@ -172,5 +177,9 @@ pub(super) fn purge_seeded(conn: &rusqlite::Connection) -> Result<PurgeCounts> {
           DELETE FROM source_item WHERE object_id IN (SELECT id FROM doomed);
           DELETE FROM doomed;
           INSERT INTO memory_fts(memory_fts) VALUES ('rebuild');")?;
-    Ok(PurgeCounts { objects, revisions })
+    // Each graph contribution is one immutable revision.
+    Ok(PurgeCounts {
+        objects: objects + graph,
+        revisions: revisions + graph,
+    })
 }

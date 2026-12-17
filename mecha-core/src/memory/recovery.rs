@@ -228,10 +228,10 @@ fn restore_with_files(
     let probe = Memory::open_read_only_with_storage(&current_path, current.storage.clone())?;
     let authority_version = task::version(&probe.conn)?;
     ensure!(
-        matches!(authority_version, 8..=10),
-        "restore current authority requires schema v8, v9 or v10"
+        matches!(authority_version, 8..=11),
+        "restore current authority requires schema v8 through v11"
     );
-    if matches!(authority_version, 9 | 10) {
+    if matches!(authority_version, 9..=11) {
         task::require_live(&probe.conn)?;
     }
     drop(probe);
@@ -246,7 +246,7 @@ fn restore_with_files(
         task::version(&held)? == authority_version,
         "restore authority schema changed"
     );
-    if matches!(authority_version, 9 | 10) {
+    if matches!(authority_version, 9..=11) {
         task::require_live(&held)?;
     }
     let state = SuppressionState::read(&held)?;
@@ -290,11 +290,14 @@ fn restore_with_files(
             "UPDATE meta SET security_epoch=?1 WHERE singleton=1",
             [state.epoch],
         )?;
-        if matches!(authority_version, 9 | 10) {
+        if matches!(authority_version, 9..=11) {
             tx.execute(
                 "UPDATE task_store_state SET disposition='historical' WHERE singleton=1",
                 [],
             )?;
+        }
+        if authority_version == 11 {
+            concept_graph::restore_trust(&tx, &held)?;
         }
         state.verify_restored(&tx, &held)?;
         tx.commit()?;
@@ -321,7 +324,7 @@ fn restore_with_files(
         SuppressionState::read(&fresh.conn)? == state,
         "current restore authority changed"
     );
-    if matches!(authority_version, 9 | 10) {
+    if matches!(authority_version, 9..=11) {
         task::require_live(&fresh.conn)?;
     }
     stage.publish(&destination, ops)?;
@@ -439,7 +442,7 @@ impl SuppressionState {
         );
         let forbidden: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM revision WHERE object_id IN (SELECT object_id FROM restriction)) OR EXISTS(SELECT 1 FROM source_item WHERE object_id IN (SELECT object_id FROM restriction) OR digest IN (SELECT digest FROM suppression))", [], |r|r.get(0))?;
         ensure!(
-            !forbidden,
+            !forbidden && !concept_graph::retained_suppressed(conn)?,
             "restore retained restricted or suppressed content"
         );
         let objects = conn

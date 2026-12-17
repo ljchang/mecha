@@ -347,7 +347,7 @@ fn projection_text(input: &HostCapture, originals: &[RevisionRef], version: i64)
         return Ok(serde_json::to_string(input)?);
     }
     ensure!(
-        matches!(version, 7..=10) && originals.len() == input.originals.len(),
+        matches!(version, 7..=11) && originals.len() == input.originals.len(),
         "invalid host projection version"
     );
     Ok(serde_json::to_string(&ProjectionV2 {
@@ -417,7 +417,7 @@ fn projection_input_for_receipt(
             ensure!(
                 matches!(
                     conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-                    7..=10
+                    7..=11
                 ),
                 "unsupported host projection version"
             );
@@ -485,7 +485,7 @@ fn projection_input_for_receipt(
             projection.source.connector == "host-capture-projection-v2"
                 && matches!(
                     conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-                    8..=10
+                    8..=11
                 ),
             "ordinary observations require version 8"
         );
@@ -508,7 +508,7 @@ pub(super) fn native_reader(
     if projection.source.connector != "host-capture-projection-v2"
         || !matches!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-            7..=10
+            7..=11
         )
     {
         return Ok(None);
@@ -818,7 +818,7 @@ impl Memory {
             .query_row("PRAGMA user_version", [], |r| r.get(0))?;
         ensure!(
             if rich {
-                matches!(version, 8..=10)
+                matches!(version, 8..=11)
             } else {
                 matches!(version, 6 | 7)
             },
@@ -967,7 +967,7 @@ fn admit(
     ensure!(
         match policy {
             Admission::Legacy => matches!(version, 6 | 7),
-            Admission::Rich | Admission::Ordinary => matches!(version, 8..=10),
+            Admission::Rich | Admission::Ordinary => matches!(version, 8..=11),
         },
         "host capture producer does not match store version"
     );
@@ -976,7 +976,7 @@ fn admit(
             !claims_ordinary_protocol(&input.identity),
             "ordinary observation requires ordinary admission"
         );
-        validate(&input, if matches!(version, 8..=10) { 64 } else { 32 }, 1)?;
+        validate(&input, if matches!(version, 8..=11) { 64 } else { 32 }, 1)?;
         if policy == Admission::Rich {
             validate_rich(&input)?;
         } else {
@@ -1029,10 +1029,10 @@ fn admit(
             )?;
             ensure!(
                 (safe && matches!(lookup(&tx, &member)?, Some(Record::Evidence(_))))
-                    || (matches!(version, 7..=10)
+                    || (matches!(version, 7..=11)
                         && interpretation::canonical(&tx, &member)?
                         && matches!(lookup(&tx, &member)?, Some(Record::Interpretation(_))))
-                    || (matches!(version, 7..=10) && concept::canonical_native(&tx, &member)?),
+                    || (matches!(version, 7..=11) && concept::canonical_native(&tx, &member)?),
                 "unsupported host dependency"
             );
             scopes.extend(required_scopes(&tx, &member.revision)?);
@@ -1126,7 +1126,7 @@ fn admit(
         originals.push(reference);
     }
     let projection_source = SourceKey {
-        connector: if matches!(version, 7..=10) {
+        connector: if matches!(version, 7..=11) {
             "host-capture-projection-v2"
         } else {
             "host-capture-projection-v1"
