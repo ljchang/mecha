@@ -88,6 +88,35 @@ Both steps were installed at 06:20 UTC on 2026-12-16 (main `c5a0ac93e`).
 No reply has gone through them yet; HANDOFF says what the first one
 measures.
 
+Step 3 put the review where the mail is (#1114 and #1115, merged
+2026-12-16, not installed that day). The outbox page and the chat each
+drew their own review, and the two had already drifted: the chat's had
+no edit, no discard and no list of the files a draft carries. Both now
+mount one component, `DraftCard.svelte`, over one model
+(`draftCard` in `draft-card.js`), each handing it the same
+`GET /api/outbox/{id}` detail; the outbox page lost about a thousand
+lines. A chat can hold several cards, so the reads of a thread take
+turns (`inTurn`) and the page keeps one map of them. In the Mail tab a waiting reply
+or forward is drawn on its thread (`ThreadDrafts.svelte`,
+`placeDrafts` in `thread-drafts.js`): under the message it names;
+under the newest message when a reply names none, which is the message
+`reply_target` would answer; under the message it forwards when a
+forward names none; and after the thread when that message is not in
+what was read, never under a guess. The outbox list's rows say which
+thread and message a draft is for, for a held reply or a forward
+only, and the mail queue's rows name the session drafting for a thread
+(`draft_session`), which is how the open thread knows to read the
+outbox again without a timer.
+
+Two things from its review are worth keeping. The first cut placed
+every unpinned draft under the newest message, which is right for a
+reply and wrong for a forward; the review found it. And the same cut
+kept the Mail tab on a thread after the owner asked for a draft, which
+failed the site's render check for accept-and-advance; it was taken
+out, so triage moves on as before and the draft is found by reopening
+the thread. That choice was the building session's and is the owner's
+to reverse (HANDOFF).
+
 ### The vault, step 1: a token the model never holds, a month's invoices fetched by it, and a statement marked from mail (2026-12-13 to 12-15)
 
 The owner's aim was the monthly card reconciliation without signing in
