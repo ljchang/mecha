@@ -141,19 +141,24 @@ pub struct Scan {
 
 impl Default for Scan {
     fn default() -> Self {
+        Self::for_experiment_home(crate::experiment::in_experiment_home())
+    }
+}
+
+impl Scan {
+    /// The same admission for a reader given its stores explicitly.
+    pub(crate) fn for_experiment_home(include_experiments: bool) -> Self {
         Scan {
             max_sessions: None,
             since: None,
             workspace: None,
             kind: None,
             include_tests: false,
-            include_experiments: crate::experiment::in_experiment_home(),
+            include_experiments,
             include_driven: false,
         }
     }
-}
 
-impl Scan {
     /// Would the default admission hide this session only for being a
     /// smoke test? Counted by every reader rather than silently skipped —
     /// see [`Corpus::hidden_tests`]. **Ask after [`admits`](Self::admits)

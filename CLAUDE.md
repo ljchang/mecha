@@ -267,6 +267,8 @@ grounding.rs what a run actually received, and whether a claim dereferences
 session.rs   append-only JSONL transcripts; a rewrite record when compaction edits history,
              and a `RunStats` outcome record per run — how it went, beside what it said
 runlog.rs    the run-quality corpus: every recorded outcome, read back across sessions
+census/      counts of completed sessions, independent origins, call patterns and
+             retry outcomes, with no content or identifiers in the report
 homeostat.rs the conditions a run happened under, recorded beside what it did
 system.rs    the machine's state, read in one place: a per-minute series of numbers
              and closed categories, plus a model's name (R6) and never a unit's;
@@ -577,7 +579,7 @@ triggers · the HUD · system state · the run-quality corpus (the gate, diagnos
 the goal system (charter, appraisal, homeostat, boredom) · corrections ·
 the doctor ·
 features ·
-the experiment store ·
+the experiment store · the concept census ·
 context accounting · timezones · compaction · the eval rig.
 
 Read the section before changing the subsystem — nearly every paragraph in it

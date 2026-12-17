@@ -2391,12 +2391,19 @@ pub(crate) fn is_harness_voice(text: &str) -> bool {
         )
 }
 
+/// How the result of a staged call begins. Nothing ran: a reader that
+/// counts calls must not take this notice for a tool's answer, and it
+/// names the stem here so a reworded notice cannot slip past it.
+pub(crate) const STAGED_STEM: &str = "Drafted, not sent:";
+
 /// Whether `text` opens with one of the lines a recall is delivered under.
-fn is_recall_delivery(text: &str) -> bool {
-    #[cfg(feature = "memory-prototype")]
+pub(crate) fn is_recall_delivery(text: &str) -> bool {
+    // The memory store's two stems, matched in every build: a build
+    // without the store still reads sessions a build with it recorded,
+    // and must not take its deliveries for the owner's words.
     if [
-        crate::memory_session::DELIVERY_STEM,
-        crate::memory_session::ERROR_STEM,
+        crate::tool::transcripts::MEMORY_DELIVERY_STEM,
+        crate::tool::transcripts::MEMORY_ERROR_STEM,
     ]
     .iter()
     .any(|stem| text.starts_with(stem.trim_end()))
@@ -8538,11 +8545,11 @@ impl Agent {
                          release or reject it.",
                     );
                     let mut content = format!(
-                        "Drafted, not sent: this call is staged in the outbox as \
+                        "{} this call is staged in the outbox as \
                          `{}`. {} Report it to the user as a draft \
                          awaiting their release — never as done — and do not \
                          retry the call.",
-                        item.id, review
+                        STAGED_STEM, item.id, review
                     );
                     if cx.tools.goal_guidance {
                         if let Some(p) = item

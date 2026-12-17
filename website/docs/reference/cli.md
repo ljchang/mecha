@@ -551,7 +551,7 @@ See [The charter](/docs/features/appraisal/charter).
 Inspect saved transcripts. Requires a subcommand.
 
 ```
-mecha sessions <list|show|path|stats|health|calls|appraise> [OPTIONS]
+mecha sessions <list|show|path|stats|health|calls|census|appraise> [OPTIONS]
 ```
 
 | Subcommand | Flag | Description |
@@ -565,6 +565,7 @@ mecha sessions <list|show|path|stats|health|calls|appraise> [OPTIONS]
 | `health`, `calls` | `--days <N>` | Only sessions started in the last N days. |
 | `health`, `calls` | `-n`, `--limit <N>` | Stop after this many sessions, newest first. |
 | `health`, `calls` | `--json` | Emit JSON instead of a table. |
+| `census` | `--json` | Print the versioned counts and reading as JSON. |
 | `appraise` | `--days <N>` | Only sessions started in the last N days. |
 | `appraise` | `-n`, `--limit <N>` | Stop after this many sessions, newest first. |
 | `appraise` | `--json` | Emit JSON instead of a table. |
@@ -611,6 +612,13 @@ a turn, output-token or cost limit. Each cell gives the count and eligible
 runs, with `—` for a missing rate (`null` in JSON). A run without a matching
 outcome has its own row. These observations cannot establish cause. The
 command reads local files, prints no conversation content and takes no action.
+
+`census` counts completed single-run sessions at least 24 hours old and
+estimates how often a failed tool succeeds in the next batch. It groups
+related sessions before estimating how much independent evidence is
+available. The count can still overstate independence when a request is
+reworded. The report lists unavailable stores and shows unknown values as
+`null` in JSON. It copies no content, writes no files and needs no provider.
 
 `appraise` shows how runs went **against what they were for**. It derives
 signed errors from transcripts and recorded outcomes. Read the counts by
