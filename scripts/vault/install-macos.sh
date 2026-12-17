@@ -93,7 +93,7 @@ not_roots_alone() {
   local lists
   if ! lists=$(ls -led "$dir" 2>&1); then
     echo "the access lists on $dir could not be read: $lists"
-  elif printf '%s\n' "$lists" | tail -n +2 | grep -qv '^ *[0-9][0-9]*: [^ ]* deny '; then
+  elif printf '%s\n' "$lists" | tail -n +2 | grep -Eqv '^ *[0-9]+: [^ ]+( [a-z_]+)* deny '; then
     echo "$dir has an access list that allows beyond its mode; see: ls -led $dir"
   fi
 }

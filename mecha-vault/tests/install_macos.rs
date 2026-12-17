@@ -222,6 +222,27 @@ fn a_directory_others_can_write_by_mode_or_by_access_list_is_not_roots_alone() {
     // directories: it is not what this refuses.
     assert!(chmod(&["+a", "everyone deny delete"]));
     assert_eq!(why(), "");
+    // Nor is one inherited, which `ls -e` prints with its flag first.
+    assert!(chmod(&[
+        "+a",
+        "everyone deny delete,file_inherit,directory_inherit"
+    ]));
+    let child = dir.join("child");
+    std::fs::create_dir(&child).unwrap();
+    let listed = stdout("/bin/ls", &["-led", child.to_str().unwrap()]);
+    assert!(listed.contains("inherited deny"), "{listed}");
+    assert_eq!(
+        function("not_roots_alone", &[child.to_str().unwrap(), &me]),
+        ""
+    );
+    // The inherited deny holds: the child goes only once its list does.
+    assert!(Command::new("/bin/chmod")
+        .args(["-N", child.to_str().unwrap()])
+        .status()
+        .unwrap()
+        .success());
+    std::fs::remove_dir(&child).unwrap();
+    assert!(chmod(&["-N"]));
     assert!(chmod(&["+a", "everyone allow add_file"]));
     assert!(why().contains("access list"), "{}", why());
     assert!(chmod(&["-N"]));
