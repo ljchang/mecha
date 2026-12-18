@@ -735,6 +735,13 @@ fn serve_at(
     let handed = inherited(socket)?;
     #[cfg(target_os = "macos")]
     {
+        // The daemon runs under its Seatbelt profile (`install-macos.sh`,
+        // `daemon_profile`). Asked of the kernel, not inferred from the
+        // plist that meant to apply it: a daemon whose plist lost the
+        // wrapper would otherwise serve with nothing around its parser.
+        if let Some(why) = confinement_refusal(handed.is_some(), sandboxed()) {
+            return Err(why);
+        }
         // SAFETY: getuid cannot fail.
         let me = unsafe { libc::getuid() };
         // At the vault's own socket the account is known by name, which
@@ -861,6 +868,51 @@ fn bind(socket: &Path) -> Result<tokio::net::UnixListener, String> {
     std::fs::set_permissions(socket, std::fs::Permissions::from_mode(SOCKET_MODE))
         .map_err(|e| format!("cannot set the mode of {}: {e}", socket.display()))?;
     Ok(listener)
+}
+
+/// Whether this process runs under a Seatbelt profile, asked of the kernel
+/// (`sandbox_check` with no operation, libSystem's). `None` when it would
+/// not answer.
+#[cfg(target_os = "macos")]
+fn sandboxed() -> Option<bool> {
+    extern "C" {
+        fn sandbox_check(
+            pid: libc::pid_t,
+            operation: *const libc::c_char,
+            filter: libc::c_int,
+            ...
+        ) -> libc::c_int;
+    }
+    // SAFETY: a null operation with `SANDBOX_FILTER_NONE` (0) and no filter
+    // argument is the documented "is this process sandboxed" form.
+    match unsafe { sandbox_check(libc::getpid(), std::ptr::null(), 0) } {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+/// Why a start is refused for its confinement, or nothing. A socket launchd
+/// handed over is the daemon's start, and the daemon serves only confined:
+/// unconfined, or a kernel that would not say, is refused by name, since
+/// unknown is never confined. A socket the vault binds itself is a start by
+/// hand or a test's, which no plist wraps, and is not asked.
+#[cfg(target_os = "macos")]
+fn confinement_refusal(handed: bool, sandboxed: Option<bool>) -> Option<String> {
+    match (handed, sandboxed) {
+        (false, _) | (true, Some(true)) => None,
+        (true, Some(false)) => Some(
+            "launchd started the vault with no Seatbelt profile around it; its daemon runs it \
+             under one (`sandbox-exec` in /Library/LaunchDaemons/mecha.vault.plist): run \
+             scripts/vault/install-macos.sh again"
+                .into(),
+        ),
+        (true, None) => Some(
+            "launchd started the vault, and the kernel would not say whether it is confined; \
+             it serves only under its Seatbelt profile"
+                .into(),
+        ),
+    }
 }
 
 /// On a Mac the key is a file and nothing more (V21), so the start asks
@@ -1160,6 +1212,22 @@ mod key_file_tests {
         assert!(filevault_warning_for(Ok(String::new())).is_some());
         let unread = filevault_warning_for(Err("not found".into())).unwrap();
         assert!(unread.contains("could not be read"), "{unread}");
+    }
+
+    /// launchd's socket is served only confined; a kernel that will not say
+    /// is not confined. A socket the vault binds itself is not asked.
+    #[test]
+    fn launchds_socket_is_served_only_under_a_profile() {
+        assert_eq!(confinement_refusal(true, Some(true)), None);
+        let open = confinement_refusal(true, Some(false)).unwrap();
+        assert!(open.contains("no Seatbelt profile"), "{open}");
+        let unknown = confinement_refusal(true, None).unwrap();
+        assert!(unknown.contains("would not say"), "{unknown}");
+        for answer in [Some(true), Some(false), None] {
+            assert_eq!(confinement_refusal(false, answer), None);
+        }
+        // The reading itself: a test process runs under no profile.
+        assert_eq!(sandboxed(), Some(false));
     }
 
     /// An access list reads past the mode, so a key carrying one is
