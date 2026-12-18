@@ -1314,7 +1314,11 @@ more are a Mac's own**, each named and not built:
   which is everything world-readable, the owner's home included. The plist
   sets `Umask` 0077. The Mac form of the rest would be a Seatbelt profile on
   the daemon (no home, no write outside its own directory, the network
-  allowed for fetches), measured as §12.1 measured the others; it is open.
+  allowed for fetches, and the `mach-lookup` of opendirectoryd that the
+  start's account read needs: `seatbelt::worker_profile`'s note records
+  that a `(deny default)` profile denies it, and without it every
+  confined start would refuse on an account read that returned nothing),
+  measured as §12.1 measured the others; it is open.
 - **The socket's directory is not the vault's.** On Linux
   `/run/mecha-vault` is root's, made by the socket unit, so only root can
   unlink the name. On a Mac the socket is flat in `/var/run`, measured on
