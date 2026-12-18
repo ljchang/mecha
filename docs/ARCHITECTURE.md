@@ -11189,6 +11189,14 @@ session would put evidence from the same work on both sides. Even grouped
 counts are upper bounds because paraphrases and quoted results can hide
 a shared source. Missing outcome stores make the reading inconclusive.
 
+Keep version 3 batch pairs inside one run and draw by position alone
+(`census::version3`, `CONCEPT-POINT-DESIGN.md` §§2 to 4). Crossing an
+opening would score the next request as a continuation of the last.
+Use the same connected components for both readings, dropping only the
+trigger goal and prompt links for scheduled firings in version 3.
+Carry edges and delivery exclusions still apply. A count of independent
+units cannot establish how many distinct sources supplied the evidence.
+
 A store that is there and is not readable is unknown, and an unknown
 outcome store makes the reading inconclusive. A torn row inside a
 readable audit trail is different: the outbox and the verdict, closure
