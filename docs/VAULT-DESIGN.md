@@ -1388,6 +1388,16 @@ Machine**; the installer
 makes the key and the service never does, so "no key" is never "first
 start".
 
+**The installer refuses a symlink, or anything but a plain file, at the
+key's path** (`install-macos.sh`, `not_a_plain_key`), and asks for it to be
+removed. The vault's home is the vault user's, not root's, so that user can
+put a link there, and the installer runs as root: `chown`, `chmod` and a
+redirect all follow a link, so root would change, or write through to,
+whatever it names. Nothing at the path is not a refusal; the key is then
+made there. By a test (#1125,
+`a_link_where_the_key_goes_is_refused_before_root_touches_it`), not on
+the Mac.
+
 (a) is not built. It is the row closest to Linux's host credential, and
 stronger in one way: the file alone opens nothing even to root. Built, it
 would work so: the service, not the installer, makes 32 random bytes and a
