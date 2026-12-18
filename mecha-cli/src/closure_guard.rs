@@ -146,7 +146,7 @@ impl ClosedStatusGuard {
     /// is the tool's own, byte for byte, because nothing a model can see
     /// or do through the schema changes.
     pub fn wrap_create(inner: Arc<dyn Tool>) -> Arc<dyn Tool> {
-        if inner.guards_closures() {
+        if inner.stamps_task_log() {
             return inner;
         }
         let description = inner.description().to_string();
@@ -225,7 +225,7 @@ pub fn verify(registry: &mecha_core::tool::Registry) -> anyhow::Result<()> {
         // The trait answer, never the description: a wire-supplied string
         // ending with the guard's own sentence must not pass this check —
         // that was the fail-open review round 8 caught.
-        if is_tool(name, "kg_task_create") && !tool.guards_closures() {
+        if is_tool(name, "kg_task_create") && !tool.stamps_task_log() {
             anyhow::bail!(
                 "`{name}` is on the model-facing surface without its wrapper, so a model \
                  could put any name on the task log — `closure_guard::guard` must run \
@@ -298,6 +298,11 @@ impl Tool for ClosedStatusGuard {
     /// `verify` key on, and delegating it would make the wrapper invisible
     /// to its own presence check.
     fn guards_closures(&self) -> bool {
+        self.refuses_status
+    }
+    /// Both wraps label; only the update tool's refuses a status write, so
+    /// `verify` asks each tool for the property it needs.
+    fn stamps_task_log(&self) -> bool {
         true
     }
     /// The harness's hand through the guard (`tasks::move_task`); a model
@@ -573,7 +578,17 @@ mod tests {
             "update a task",
             "the create tool keeps its own description"
         );
-        assert!(create.guards_closures(), "and is wrapped for the log");
+        assert!(create.stamps_task_log(), "and is wrapped for the log");
+        assert!(
+            !create.guards_closures(),
+            "a wrapper that only labels does not claim to refuse a status write"
+        );
+        // So a create-style wrap in front of the update tool fails the start.
+        let mut wrong = mecha_core::tool::Registry::new();
+        wrong.insert(ClosedStatusGuard::wrap_create(Arc::new(Named(
+            "graphA__kg_task_update",
+        ))));
+        assert!(verify(&wrong).is_err());
     }
 
     /// A task call the owner releases from the outbox was written by a

@@ -8287,8 +8287,9 @@ door (`closure::LogWords`, put on by `tasks::stamp`).
 - **The words are closed and are never a name.** The graph stores what
   it is given as a caller's claim, so mecha gives fixed labels: the actor
   is `owner`, `owner-approved`, `run`, `harness`, `model` or `unknown`,
-  and the surface is a `closure::Surface` word or one the caller names
-  for itself (`task-run`, `closure`, `mail`, `mail-rules`, `tool-call`).
+  and the surface is a `closure::Surface` word, `run` for a run with
+  nobody present, or one the caller names for itself (`task-run`,
+  `closure`, `mail`, `mail-rules`, `tool-call`, `outbox`).
 - **They follow the closure record's rules** (`closure::log_words` reads
   the same signals as `closure::decide`), so a close cannot be logged
   under a different actor than its closure record names. Where `decide`
