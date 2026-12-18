@@ -679,7 +679,10 @@ fn every_task_change_tells_the_board_who_and_where() {
 }
 
 /// A capture from a run with nobody present is logged as a run's, and the
-/// surface the command text chose is not believed.
+/// surface the command text chose is not believed. Linux only, like the
+/// other shell tests: placing a command under its registered shell reads
+/// the process tree.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_capture_from_an_unattended_shell_is_logged_as_a_run_s() {
     let Some(f) = Fixture::new("") else { return };

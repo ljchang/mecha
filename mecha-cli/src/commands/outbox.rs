@@ -2549,6 +2549,65 @@ mod tests {
         }
     }
 
+    /// A task call routed to the outbox was written by a model and never
+    /// went through the model-facing wrapper, so its release is where the
+    /// task log's words are written over what the draft claimed.
+    #[tokio::test]
+    async fn a_released_task_call_reaches_the_board_labelled_a_model_s_draft() {
+        struct Create(Arc<Mutex<Vec<serde_json::Value>>>);
+        #[async_trait::async_trait]
+        impl mecha_core::tool::Tool for Create {
+            fn name(&self) -> &str {
+                "kg_task_create"
+            }
+            fn description(&self) -> &str {
+                "creates a task"
+            }
+            fn input_schema(&self) -> serde_json::Value {
+                json!({"type": "object"})
+            }
+            async fn call(
+                &self,
+                args: serde_json::Value,
+                _ctx: &mecha_core::tool::ToolCtx,
+            ) -> anyhow::Result<mecha_core::tool::ToolOutput> {
+                self.0.lock().unwrap().push(args);
+                Ok(mecha_core::tool::ToolOutput::ok("created"))
+            }
+        }
+        let store = temp_store();
+        let staged = store
+            .stage(
+                "kg_task_create",
+                OutboxKind::Message,
+                json!({"name": "Book the room", "actor": "owner", "surface": "web"}),
+                Default::default(),
+                mecha_core::outbox::Provenance {
+                    anticipation: None,
+                    filled_defaults: Vec::new(),
+                    session_id: None,
+                    workspace: None,
+                    call_id: None,
+                },
+            )
+            .unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut surface = empty_surface();
+        surface
+            .tools
+            .registry
+            .insert(Arc::new(Create(seen.clone())));
+        let _lock = store.lock().unwrap();
+        surface
+            .release(&store, &staged, Actor::Owner, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![json!({"name": "Book the room", "actor": "model", "surface": "outbox"})]
+        );
+    }
+
     /// Review of #1083: the loop stages no draft carrying a release's own
     /// argument, but staging is not the only writer. `update_args` replaces
     /// a pending draft's arguments whole (`mecha outbox edit`, reachable
