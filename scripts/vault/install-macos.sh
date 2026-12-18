@@ -162,6 +162,20 @@ free_system_id() {
   done
 }
 
+# Why what is at the key's path ($1) is not a key root may touch, or
+# nothing: a symlink, or anything else that is not a plain file. The
+# vault's home is the vault user's, not root's, so that user can put a
+# link there, and `chown`, `chmod` and a redirect all follow one: root
+# would change, or write through to, whatever it names. Nothing there at
+# all is fine; the key is then made.
+not_a_plain_key() {
+  if [ -L "$1" ]; then
+    echo "$1 is a symlink, not the key; remove it and run again"
+  elif [ -e "$1" ] && [ ! -f "$1" ]; then
+    echo "$1 is not a plain file, so it is not the key; remove it and run again"
+  fi
+}
+
 # Why an install is refused for what `fdesetup status` said ($1), or
 # nothing. Only an answer that begins "FileVault is On" passes by itself:
 # off, and an answer that could not be read, refuse unless
@@ -398,24 +412,33 @@ why=$(not_roots_alone "$HOME_DIR" "$vault_uid")
 [ "$(stat -f %Lp "$HOME_DIR")" = 700 ] || die "$HOME_DIR is not 0700"
 # The key is made once. A second would leave every stored secret sealed
 # under a key that is gone. Made before the binary goes in.
+why=$(not_a_plain_key "$KEY")
+[ -z "$why" ] || die "$why"
 if [ -e "$KEY" ]; then
   echo "kept the vault's key at $KEY"
 else
+  # Made in root's own staging directory, never by a redirect into the
+  # vault user's home, where a link planted at the new name would be
+  # written through; `mv -h` then replaces the name and follows nothing.
   (
     umask 077
-    head -c 32 /dev/urandom > "$KEY.new"
+    head -c 32 /dev/urandom > "$staging/vault.key"
   )
-  chown "$VAULT_USER:$VAULT_USER" "$KEY.new"
-  mv "$KEY.new" "$KEY"
+  chown "$VAULT_USER:$VAULT_USER" "$staging/vault.key"
+  mv -fh "$staging/vault.key" "$KEY"
   echo "made the vault's key at $KEY"
 fi
 # Every run, so a key restored or moved is held as V21 says, and the
-# service, which refuses a key that is not, can start.
-chown "$VAULT_USER:$VAULT_USER" "$KEY"
-chmod 0600 "$KEY"
+# service, which refuses a key that is not, can start. `-h` throughout,
+# and the check again: a link put there since the one above is changed
+# itself, not what it names, and is then refused here and by the start.
+chown -h "$VAULT_USER:$VAULT_USER" "$KEY"
+chmod -h 0600 "$KEY"
 # The mode is not the whole answer on a Mac: an access list reads past it,
 # and the vault refuses a key that carries one. None is meant; none is kept.
-chmod -N "$KEY"
+chmod -h -N "$KEY"
+why=$(not_a_plain_key "$KEY")
+[ -z "$why" ] || die "$why"
 tmutil addexclusion "$KEY" \
   || die "tmutil could not exclude $KEY from Time Machine; the key is in place and the binary is not installed"
 [ "$(tmutil isexcluded "$KEY" | awk '{print $1}')" = "[Excluded]" ] \

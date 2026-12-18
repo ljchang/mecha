@@ -186,6 +186,29 @@ fn a_sudo_that_refuses_for_another_reason_is_not_a_sudo_that_asked() {
     }
 }
 
+/// The key's path is in the vault user's home, not root's: a symlink
+/// there, or anything but a plain file, is refused before root changes or
+/// writes anything at it. A plain file and nothing at all both pass.
+#[test]
+fn a_link_where_the_key_goes_is_refused_before_root_touches_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = |name: &str| tmp.path().join(name).to_str().unwrap().to_string();
+    let why = |name: &str| function("not_a_plain_key", &[&at(name)]);
+    assert_eq!(why("absent"), "");
+    std::fs::write(at("key"), [7u8; 32]).unwrap();
+    assert_eq!(why("key"), "");
+    std::os::unix::fs::symlink(at("key"), at("link")).unwrap();
+    assert!(why("link").contains("is a symlink"), "{}", why("link"));
+    std::os::unix::fs::symlink(at("nowhere"), at("dangling")).unwrap();
+    assert!(
+        why("dangling").contains("is a symlink"),
+        "{}",
+        why("dangling")
+    );
+    std::fs::create_dir(at("dir")).unwrap();
+    assert!(why("dir").contains("not a plain file"), "{}", why("dir"));
+}
+
 /// V22: with FileVault off, or its state unreadable, the install is
 /// refused and the refusal names the flag; only the flag lets it go on,
 /// and "On" needs none.
