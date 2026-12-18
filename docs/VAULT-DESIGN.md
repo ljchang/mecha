@@ -1577,10 +1577,16 @@ the installer leaves it:
   file: the grant names the directory, and a create is checked against
   the new entry's path, so nothing can be made there.
 
-A test repeats the hand-over on every macOS CI run, as a launchd job of
-the runner's with no socket file at the path, and its control, the same
-job without the directory's grant, fails with 159
-(`launchd_hands_its_socket_to_the_vault_under_the_daemons_profile`).
+**It is macOS 27's ask.** CI's runner, on macOS 26.7.3, handed the
+socket over without the grant, so macOS 26 does not check it; the grant
+changes nothing there and is given on every version. A test repeats the
+hand-over on every macOS CI run, as a launchd job of the runner's with no
+socket file at the path; its control, the same job without the
+directory's grant, must fail with 159 on macOS 27 and later and is not
+asked before
+(`launchd_hands_its_socket_to_the_vault_under_the_daemons_profile`). CI's
+runner is on 26, so CI shows the grant is enough, and only a Mac on 27
+shows it is needed.
 
 **Not run with the profile:** the daemon itself with the grant, as
 `_mechavault` under launchd's system domain from the installer, which

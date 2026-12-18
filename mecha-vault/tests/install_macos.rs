@@ -479,7 +479,8 @@ fn xml(text: &str) -> String {
 /// `file-write-create` on the socket's directory. Run as a job of this
 /// user's (the daemon's is root's to load), at a path of the test's own.
 /// With the directory's grant taken out of the profile the job fails with
-/// that 159, so the hand-over shown here is the grant's doing.
+/// that 159 on macOS 27, so the hand-over shown here is the grant's doing;
+/// macOS 26 does not ask for it, and the control is not asked there.
 #[test]
 fn launchd_hands_its_socket_to_the_vault_under_the_daemons_profile() {
     let me = stdout("id", &["-u"]);
@@ -600,9 +601,20 @@ fn launchd_hands_its_socket_to_the_vault_under_the_daemons_profile() {
     assert!(said.contains("holds no entries"), "{said}");
 
     // The control: the same job, with the directory's grant taken out.
+    // macOS 27 asks for the grant (measured on 27.2.1, where its absence
+    // is the 159); macOS 26 does not (CI's runner, 26.7.3, handed the
+    // socket over without it). So on 27 and later the control must fail,
+    // and earlier it is not asked: the grant changes nothing there.
+    let major: u32 = stdout("/usr/bin/sw_vers", &["-productVersion"])
+        .split('.')
+        .next()
+        .and_then(|m| m.parse().ok())
+        .expect("sw_vers names a major version");
     let (answered, said) = started("drop-dir-grant", "control");
-    assert!(!answered, "the hand-over passed without the grant: {said}");
-    assert!(said.contains("159"), "{said}");
+    if major >= 27 {
+        assert!(!answered, "the hand-over passed without the grant: {said}");
+        assert!(said.contains("159"), "{said}");
+    }
 }
 
 /// The daemon's profile exactly as the installer writes it (no `bind`),

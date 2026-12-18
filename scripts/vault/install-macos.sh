@@ -230,7 +230,8 @@ filevault_refusal() {
 #     never answered). It lets nothing be made there: a create is checked
 #     against the new entry's own path, and a file or a directory made in
 #     the socket's directory under this profile was refused, where the
-#     same `touch` unconfined made it.
+#     same `touch` unconfined made it. macOS 26 does not ask for it (CI's
+#     runner handed the socket over without it); 27 does.
 #
 # Paths are as the kernel resolves them: `/var` and `/etc` are links to
 # `/private/…`, and a profile naming the link matches nothing. $1 is the
