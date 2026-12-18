@@ -61,7 +61,7 @@ the first message: opening, outcome, opening, outcome. Then:
 | The last opening has no outcome (a killed process, a failed provider) | That last stretch is left out; the earlier runs stay. Counted |
 | An opening is followed by a `Record::RunError` and no outcome before the next opening | That run ended in an error and the record says where: it is left out alone and the session's other runs stay. Counted. Sessions written before the record existed have none, and fall in the next row |
 | Anything else before the end: two openings with no outcome between, or an outcome with no opening of its own before it (a follow-up's wake is the harness's message and carries none of the owner's words, so the run it starts has no opening) | The session is left out, under a reason code of its own. This is caution and not an unreadable record: the runs before the break are well formed, and a later version may keep them. Counted, so the cost is known |
-| A `Record::Rewrite` or `Record::GoalContextClear` anywhere | The session is left out, as in version 1. Which runs a rewrite touched is not rebuilt |
+| A `Record::Rewrite` or `Record::GoalContextClear` anywhere | The session is left out, as in version 1. Which runs a rewrite touched is not rebuilt. This row is check 6 (`rewritten`) and has its one reason code; it is asked after the break, so a session with both is counted under the break |
 
 The split takes check 5's place in version 1's order, where a session
 is counted under the first check it fails. So a session with both a
@@ -83,7 +83,7 @@ Where each of version 1's thirteen checks now sits:
 | 5 `several_runs` | Replaced by the table above |
 | 6 `rewritten` | The session, unchanged, asked after the split |
 | 7 `parked` | Both. The session is left out when its **last** outcome's stop cause is `StopCause::Parked` or a question naming it is open. An earlier run that parked is left out alone: it did not finish, and the run that resumed it is its own run |
-| 9 `uncovered` | The run: a taint checkpoint covers the run's last message |
+| 9 `uncovered` | The run: a taint checkpoint covers the run's last message. Census §6's *clean* is read there too, at the run's own last message and not the session's |
 | 10 `untimed`, 12 `quiet_period` | The session's **last** outcome. The quiet period asks whether the file is still being written, which is one question per file (§5 changes check 10) |
 
 A run's stop cause is its own outcome's.
@@ -121,6 +121,15 @@ unchanged. A next batch with no finished call left after those filters
 is no point. The prefix is the run's finished calls up to and including
 the current batch.
 
+**The prefix is whole or there is no point.** Version 1 called a point
+with an earlier batch missing a result not scoreable (census §7.3,
+"unsettled first"; contract §1), and that rule lived outside §6, so it
+is restated here: once a batch of a run is unsettled, that batch and
+every later batch of the run is no point. A call with no result would
+otherwise leave a hole in the prefix a pattern is matched against, and
+unknown is not a failure. Results that arrive late are applied before
+this is asked, as census §6 already does.
+
 **A gate refusing is read as a call failing, and here that reaches
 every point.** Census §6 says what it cannot tell apart: the interlock,
 the leak guard, the planning gate, a withheld tool, malformed arguments
@@ -145,7 +154,12 @@ independent of each other. The rule that keeps the test exact:
   draw (`sample.rs`) among the unit's points, fixed when the generation
   is cut and, for validation and test, before any outcome of that side
   is read. The draw is over positions, which the record's structure
-  gives; it never reads how a batch went.
+  gives; it never reads how a batch went. The drawn position is
+  written into the unit's manifest row at the cut: the session, and
+  the run and batch counted from the start of its file. A session file
+  is append-only and a rewritten one is left out, so the position
+  names one batch for good, and a session that gains a run after the
+  cut does not move it. The draw is never recomputed.
 - **The contract's numbers are over drawn points.** Validation and
   test are their units' drawn points and nothing else. So are the
   frozen baseline, a concept's frozen matched rate and the train
@@ -184,10 +198,15 @@ computed in memory by the search, and several points of one unit cannot
 be written under one origin. A unit's drawn train point could be written
 and is not: a record made after mining has read the outcome proves
 nothing. So this version writes no train prediction records. That is a
-change to contract §3's wording and none to the store. Contract §7's
-void reading (a prediction missing for a point whose outcome was read)
-is about the test side, as the store enforces it, and is unchanged
-there.
+change to contract §3's wording; the store never derived anything from
+a train record. Contract §7's void reading (a prediction missing for a
+point whose outcome was read) is about the test side, as the store
+enforces it, and is unchanged there.
+
+On validation and test the session no longer names the point, so the
+drawn position is part of a prediction's key, and scoring refuses an
+outcome whose position is not the one the manifest row holds. That is
+a change to the store (§7).
 
 **The shadow reader takes a unit's earliest valid match.** The shadow rate
 (contract §6) is the one gate that admits a concept, and its unit is
@@ -338,6 +357,15 @@ the choice is made from the matches before any outcome is read:
   eight held-out matches are then eight units no two of which are
   firings of one trigger, as under version 1.
 
+**The shadow gate counts the same way.** It is the gate that admits,
+and its level rests on independent matches as the test's does. For a
+concept Tested without a scope, a trigger is one shadow unit: its
+point is the earliest valid match among all of that trigger's firings,
+by §3's rule, and its other firings add none. For a concept Tested for
+one trigger, each firing of that trigger is a shadow unit, and the
+twenty matches of the first look are twenty days of that work, which
+is the claim the scope already records.
+
 A concept whose test matches all come from firings of one trigger is
 Tested **for that trigger** and its result records the trigger's
 identifier. Step 8 may deliver it only to a run that trigger started,
@@ -391,8 +419,12 @@ adds, beside every version 2 line:
   units the largest holds;
 - how many sessions §5 admits that check 10 refused.
 
-Its readings are version 1's (§8 there): enough, thin with the monthly
-rate, or inconclusive.
+Its readings are version 1's three (§8 there): enough, thin with the
+monthly rate, or inconclusive. Census §10 asks that the floors be
+restated over the new unit before a version runs, and §3's table is
+that restatement: *enough* is 90 train units with a point and 30 test
+units with a point, at least five of each outcome among the test
+side's drawn points. The monthly rate is of new units with a point.
 
 ## 7. What it costs to build
 
@@ -403,7 +435,7 @@ rate, or inconclusive.
 | `census::origins` | Yield units with their points; the trigger rule of §4 |
 | `concept_search` | Its train floor and its two filters count distinct groups, not points (§3). `Folds::score` keeps one count today that feeds both the filters and the fitted rate, so it tracks two: matched groups for the filters, matched points for the rate it ranks by. How folds are dealt and how a candidate is scored are unchanged. What it returns is a ranking; the frozen rates are fitted by the driver on the drawn points |
 | `concept_eval` | None. `TestFacts` takes the train side as one `Side` over the drawn points, which is version 1's shape |
-| `memory::concept_manifest`, `concept_score` | None to the split, the order of writes or the one-record-per-origin rule; train records are simply not written (§3). A point on validation or test is named by its session and its batch position, so `Forecast` and `Outcome` gain the position. A result gains the trigger scope of §4 as a field, beside the one-tool reading it keeps |
+| `memory::concept_manifest`, `concept_score` | None to how units are dealt to sides, the order of writes or the one-record-per-origin rule; train records are simply not written (§3). A manifest row gains the drawn position, written at the cut. A prediction's key gains it too, and `score_generation` refuses an outcome at another position, where today the session digest alone joins the two. A result gains the trigger scope of §4 as a field, beside the one-tool reading it keeps |
 | The shadow reader (design step 7) | Not built; it is built to §3's earliest-valid-match rule |
 | The driver (design step 6, second half) | Built to this text; it does not exist yet |
 
@@ -417,8 +449,8 @@ rate, or inconclusive.
 - §4 also changes what the three-group floor bounds: one trigger
   whose firings read three separately recorded sources can clear it
   alone. And a test scoped to one trigger treats its firings as
-  independent days of that work; an unscoped test counts a trigger
-  once.
+  independent days of that work, on the test side and in the shadow
+  gate; an unscoped concept counts a trigger once in both.
 - The frozen rates and the train floors are over one drawn point per
   unit (§3). The other choice is a rate over every point with each
   unit weighted once, which is as unbiased and less noisy, and changes
