@@ -355,7 +355,11 @@ fn browse_told() -> &'static StdMutex<std::collections::HashSet<String>> {
 /// the tool, and says so where the owner reads. Asked off the runtime's
 /// threads and before the sessions lock, since on that Mac it runs
 /// `container`.
-async fn browse_missing_for(key: &str, bound: &Arc<crate::follow::Bound>) -> Option<String> {
+async fn browse_missing_for(
+    key: &str,
+    opts: &crate::GlobalOpts,
+    bound: &Arc<crate::follow::Bound>,
+) -> Option<String> {
     if browse_told()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -363,9 +367,9 @@ async fn browse_missing_for(key: &str, bound: &Arc<crate::follow::Bound>) -> Opt
     {
         return None;
     }
-    let bound = Arc::clone(bound);
+    let (bound, opts) = (Arc::clone(bound), opts.clone());
     tokio::task::spawn_blocking(move || {
-        crate::setup::browse_missing_notice(&bound.config, &bound.agent)
+        crate::setup::browse_missing_notice(&bound.config, &opts, &bound.agent)
     })
     .await
     .ok()
@@ -4107,7 +4111,7 @@ async fn send_text(
         Ok(entered) => entered,
         Err(e) => return Err((StatusCode::SERVICE_UNAVAILABLE, format!("{e:#}\n"))),
     };
-    let browse_note = browse_missing_for(key, &bound).await;
+    let browse_note = browse_missing_for(key, chat.follower.opts(), &bound).await;
     // Read before the sessions lock, which every conversation waits on, and
     // only for a model that can see: to a blind one the pixels would render
     // as a placeholder every turn, and the path is already in the text.

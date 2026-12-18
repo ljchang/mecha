@@ -253,7 +253,16 @@ fn mac_addresses() -> Vec<String> {
     found
 }
 
+/// A name for a VM a test starts itself, marked in use: these carry this
+/// process's labels, and a launch beside them sweeps, which would reap an
+/// unmarked one as a VM of this process's whose call had ended.
 fn name() -> String {
+    let name = unmarked_name();
+    vm::mark_in_use(&name);
+    name
+}
+
+fn unmarked_name() -> String {
     format!("{}test-{}", vm::NAME_PREFIX, uuid::Uuid::new_v4().simple())
 }
 
@@ -385,7 +394,9 @@ async fn no_vm_outlives_its_run() {
 }
 
 /// M-C9's case: a VM whose owner was killed is deleted by the sweep, and a
-/// VM whose owner is alive is left (the control).
+/// VM whose owner is alive is left (the control). A VM of this process's
+/// that is not in use, its call ended and its delete failed, is deleted
+/// too, though its owner is alive.
 #[tokio::test]
 async fn the_sweep_reaps_a_vm_whose_owner_is_gone_and_leaves_a_live_ones() {
     let Some(launcher) = launcher() else { return };
@@ -414,12 +425,16 @@ async fn the_sweep_reaps_a_vm_whose_owner_is_gone_and_leaves_a_live_ones() {
             .unwrap();
         assert!(status.success());
     };
-    let (orphan, live) = (name(), name());
-    // Both deleted whatever happens below, a failed assertion included.
-    let _cleanup = Deleted(vm.container.clone(), vec![orphan.clone(), live.clone()]);
+    let (orphan, live, ended) = (name(), name(), unmarked_name());
+    // All deleted whatever happens below, a failed assertion included.
+    let _cleanup = Deleted(
+        vm.container.clone(),
+        vec![orphan.clone(), live.clone(), ended.clone()],
+    );
     boot(&orphan, owner.id(), &owner_started);
     let me = std::process::id();
     boot(&live, me, &vm::process_started(me).unwrap());
+    boot(&ended, me, &vm::process_started(me).unwrap());
     owner.kill().unwrap();
     owner.wait().unwrap();
 
@@ -433,6 +448,10 @@ async fn the_sweep_reaps_a_vm_whose_owner_is_gone_and_leaves_a_live_ones() {
         "{orphan} outlived its owner's sweep: {swept:?}"
     );
     assert!(listed(vm, &live), "a live run's VM was touched");
+    assert!(
+        !listed(vm, &ended),
+        "{ended}, this process's and not in use, outlived the sweep: {swept:?}"
+    );
 }
 
 /// A reaper that cannot ask refuses the start: never a VM it could not

@@ -1308,8 +1308,15 @@ fn browse_off(opts: &GlobalOpts, cfg: &mecha_core::config::Config) -> bool {
 /// without the tool rather than dashboard-only (owner's ruling, 2026-12-17).
 /// The surface's log is not where the owner looks, so the chat says it.
 /// `None` where the agent has the tool, the owner did not ask for it, or
-/// the start would have refused instead.
-pub(crate) fn browse_missing_notice(cfg: &Config, agent: &Agent) -> Option<String> {
+/// the start would have refused instead. `opts` are the ones the agent was
+/// built with: a surface started with `--no-browse`, a `--tool` list
+/// without `browse` or a `--tool-profile` left the tool out on purpose,
+/// and is told nothing.
+pub(crate) fn browse_missing_notice(
+    cfg: &Config,
+    opts: &GlobalOpts,
+    agent: &Agent,
+) -> Option<String> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let has_browse = agent
         .registry()
@@ -1320,13 +1327,24 @@ pub(crate) fn browse_missing_notice(cfg: &Config, agent: &Agent) -> Option<Strin
         let _ = agent;
         false
     };
-    if has_browse
-        || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Browser)
-        || !browse_registered(cfg)
-    {
+    if has_browse || browse_off(opts, cfg) || browse_left_out(opts) {
         return None;
     }
     browse_image_notice()
+}
+
+/// Whether the command line left `browse` out of an agent whose switch is
+/// on: a `--tool` list that does not name it, or a profile, which may
+/// exclude it (only the tool itself can say, and it was not built).
+fn browse_left_out(opts: &GlobalOpts) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let named = opts
+        .tools
+        .iter()
+        .any(|t| t == mecha_core::tool::browse::BROWSE);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let named = false;
+    !(opts.tools.is_empty() || named) || opts.tool_profile.is_some()
 }
 
 #[cfg(target_os = "macos")]
@@ -5192,6 +5210,34 @@ mod tests {
         )> {
             anyhow::bail!("none")
         }
+    }
+
+    /// A surface whose command line left `browse` out is told nothing
+    /// about the image: `--no-browse` is the lever's, a `--tool` list
+    /// without it and a profile are these.
+    #[test]
+    fn a_command_line_that_left_browse_out_is_not_an_image_notice() {
+        assert!(!super::browse_left_out(&GlobalOpts::default()));
+        let listed = GlobalOpts {
+            tools: vec!["read_file".into()],
+            ..GlobalOpts::default()
+        };
+        assert!(super::browse_left_out(&listed));
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            let named = GlobalOpts {
+                tools: vec![mecha_core::tool::browse::BROWSE.into()],
+                ..GlobalOpts::default()
+            };
+            assert!(!super::browse_left_out(&named));
+        }
+        let mut cfg = Config::default();
+        mecha_core::feature::set_switch(&mut cfg, mecha_core::feature::Feature::Browser, true);
+        let thrown = GlobalOpts {
+            no_browse: true,
+            ..GlobalOpts::default()
+        };
+        assert!(super::browse_off(&thrown, &cfg));
     }
 
     /// BRM4 on `mecha serve`: a chat is told why `browse` is missing, in

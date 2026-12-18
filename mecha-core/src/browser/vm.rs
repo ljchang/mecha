@@ -317,6 +317,17 @@ fn in_use() -> &'static std::sync::Mutex<std::collections::BTreeSet<String>> {
     IN_USE.get_or_init(Default::default)
 }
 
+/// Mark a VM this process starts by another door than [`Vm::run_args`] as
+/// in use, for the life of the process: the Mac tests, which start VMs
+/// under this process's labels themselves. Unmarked, the sweep of any
+/// launch beside them would take such a VM for one whose call has ended.
+pub fn mark_in_use(name: &str) {
+    in_use()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(name.to_string());
+}
+
 /// Whether a VM `fate` found live is this process's own and has ended its
 /// call: labelled with pid `me` and not among `still_in_use`.
 pub fn finished_here(listed: &Listed, me: u32, still_in_use: impl Fn(&str) -> bool) -> bool {
@@ -616,7 +627,9 @@ mod mac {
         /// browser's image, or the reason a browser cannot start here.
         /// Asked once per process (§12.3); the answer is kept, except an
         /// image not built yet, which is asked again: a long `mecha serve`
-        /// must see the image `mecha features enable browser` builds.
+        /// must see the image `mecha features enable browser` builds. What
+        /// is asked again is the image alone, one `container image list`:
+        /// the rest, the kernel's hash with it, is kept from the first ask.
         pub fn find() -> std::result::Result<Vm, String> {
             Self::find_why().map_err(|why| why.to_string())
         }
@@ -624,13 +637,30 @@ mod mac {
         /// [`Vm::find`], saying whether the image is all that is missing.
         pub fn find_why() -> std::result::Result<Vm, Unready> {
             static FOUND: OnceLock<std::result::Result<Vm, Unready>> = OnceLock::new();
+            static WALL: OnceLock<std::result::Result<(PathBuf, PathBuf), String>> =
+                OnceLock::new();
             if let Some(kept) = FOUND.get() {
                 return kept.clone();
             }
-            match Self::find_why_now() {
+            let answer = match WALL.get_or_init(Self::all_but_the_image).clone() {
+                Ok((container, kernel)) => Self::with_this_build(container, kernel),
+                Err(why) => Err(Unready::Wall(why)),
+            };
+            match answer {
                 Err(Unready::Image(why)) => Err(Unready::Image(why)),
                 answer => FOUND.get_or_init(|| answer).clone(),
             }
+        }
+
+        /// Whether `container` holds the image this build of mecha names.
+        fn with_this_build(
+            container: PathBuf,
+            kernel: PathBuf,
+        ) -> std::result::Result<Vm, Unready> {
+            let image = BuildContext::new()
+                .map_err(|e| Unready::Wall(format!("{e:#}")))?
+                .tag();
+            with_the_image(container, kernel, image)
         }
 
         /// Every start condition the Mac answers but the image: Apple
@@ -654,10 +684,7 @@ mod mac {
 
         fn find_why_now() -> std::result::Result<Vm, Unready> {
             let (container, kernel) = Self::all_but_the_image().map_err(Unready::Wall)?;
-            let image = BuildContext::new()
-                .map_err(|e| Unready::Wall(format!("{e:#}")))?
-                .tag();
-            with_the_image(container, kernel, image)
+            Self::with_this_build(container, kernel)
         }
 
         /// The labels every VM has, asked (start condition 3), and each

@@ -852,7 +852,8 @@ impl Facts {
             // it is on only where `browse` would register: a stale image
             // reads as not ready here too (BRM4). That runs `container` and
             // hashes the kernel once per process, kept after; a page load in
-            // `serve` pays nothing past the first.
+            // `serve` pays nothing past the first, except while the image is
+            // not built, when each asks `container` for its image list.
             #[cfg(target_os = "macos")]
             browser: switched_on(global, Feature::Browser).then(|| {
                 crate::browser::vm::Vm::find_why()
