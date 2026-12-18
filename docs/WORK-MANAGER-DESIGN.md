@@ -170,7 +170,8 @@ no design changes what an unattended run may do. This one does not.
   closes on the owner's word, or on a harness-observed fact the task's
   shape names, and the card says which (W4, ruled). That amends D6 of
   `TASK-AGENT-DESIGN.md`, where only the owner closes, which
-  `Tool::narrows_surface_to` enforces today; and it adds a second way
+  the withheld tool list enforces today (`RunContext::withheld`,
+  `setup::withhold_tool`, `closure_guard`); and it adds a second way
   for a task to close under `GOAL-SYSTEM-DESIGN.md` §5.4, which reads a
   close as the owner's act. A shape's observed close is built with the
   shape (§13: step 8 for a reply sent, step 9 for a list item), and
@@ -227,13 +228,23 @@ tab, and Needs you holds what unattended work produces.
 
 ## 6. The card
 
-One card for a task wherever it shows. Opened, it has three parts.
+One card for a task wherever it shows. Opened, it has four parts.
 
 - **Notes.** The owner's own, kept with the task. New.
 - **Activity.** For work mecha holds: whether a run is live, its turn and
-  current tool, its conclusion, the steps and their states, and a link to
-  the chat. Harness words only, as the bell's are, so text a run has read
-  from outside is not on the card.
+  current tool, its conclusion, how many steps there are and the state
+  of each, and a link to the chat. Harness words only, as the bell's
+  are.
+- **What mecha wrote**, drawn apart from Activity and labelled as
+  mecha's: the words of the steps and the plan, an assumption it
+  proceeded on, the one line a failed attempt leaves (§4). A model wrote
+  these, and on a task seeded from a mail thread they derive from what a
+  third party sent. So they carry the run's taint badge, and when
+  outside content was in the run's conversation they sit behind the
+  same warning a parked question does today. They are never copied into
+  Activity, the bell or the log. This keeps both promises: §4 puts the
+  plan in front of the owner, who must be able to read it to approve
+  it, and Activity stays words the harness chose.
 - **One comment box.** What a comment does depends on the run:
 
   | Run | A comment |
@@ -547,13 +558,17 @@ that design, it says so, and it is built once.
    §10 and §11 read is logged by the step that introduces it, in that
    step's own pull request and never later, because the log cannot be
    rebuilt: the "now" flag and a notes edit in step 2, a lane move in
-   step 5, a plan edit in step 6, an ask raised and answered in step 7,
-   a project label applied and corrected in step 9.
+   and a capture's shape corrected in step 5, a step's own changes of
+   state and a plan edit in step 6, an ask raised and answered in step
+   7, a project label applied and corrected in step 9. A reading added
+   to §10 or §11 later names its step here in the same change.
    Each of those is a new event in mecha-graph's task log
    (`gtd::TaskEvent`), so each such step has a pull request in that
    repository as well as here.
 2. **Task fields**: notes, working-on (W3), and the "now" flag, which
-   is the task half of W2. The project's rank is step 9.
+   is the task half of W2. The project's rank is step 9. The status is
+   a mecha-graph change and its mirror here (`closure::TASK_STATUSES`,
+   and `brief.rs`, which counts a status it does not know as other).
 3. **The card**: notes, activity, the comment box over the three routes
    that exist. With step 7 this is step 5 of the Autopilot design
    (actions on the card).
