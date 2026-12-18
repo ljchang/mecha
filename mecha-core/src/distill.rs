@@ -1661,8 +1661,7 @@ pub async fn read_board(client: &Arc<McpClient>) -> Result<Value> {
     if output.is_error {
         bail!("kg_task_list refused: {}", output.content);
     }
-    serde_json::from_str(&output.content)
-        .with_context(|| format!("kg_task_list returned non-JSON: {}", output.content))
+    serde_json::from_str(&output.content).context("kg_task_list returned non-JSON")
 }
 
 /// What the graph said happened to the pushed episode.

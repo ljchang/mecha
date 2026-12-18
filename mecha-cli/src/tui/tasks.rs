@@ -93,10 +93,10 @@ impl Captured {
     }
 }
 
-/// The four statuses a task can be in while it is still work. `done` and
+/// The five statuses a task can be in while it is still work. `done` and
 /// `dropped` are the other two, and they are an ending rather than a step,
 /// which is why `space` walks these and not those.
-pub const ACTIVE_STATUSES: [&str; 4] = ["next", "inbox", "scheduled", "waiting"];
+pub const ACTIVE_STATUSES: [&str; 5] = ["working", "next", "inbox", "scheduled", "waiting"];
 
 /// A form being filled in: a capture when `editing` is `None`, otherwise the
 /// schedule and project of that task id.
@@ -277,7 +277,7 @@ pub struct Key {
 /// table, so a legend cannot advertise a key the map does not answer to.
 ///
 /// **The letters are the graph TUI's letters.** `mecha-graph tui` screen 6 is
-/// the same board with the same six status keys, and a person who has learned
+/// the same board with the same seven status keys, and a person who has learned
 /// `d` there must not find it means something else here. Where the two differ
 /// it is because this modal has a sibling convention to keep instead —
 /// `enter` opens a detail and `q`/`esc` close, as they do in every mecha
@@ -295,7 +295,7 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         key: '\n',
-        short: "↵ open",
+        short: "↵",
         note: "the whole task: full name, id, dates, project",
     },
     Key {
@@ -307,6 +307,11 @@ pub const KEYS: &[Key] = &[
         key: 'e',
         short: "e edit",
         note: "due, defer, project and context of the selected task",
+    },
+    Key {
+        key: 'W',
+        short: "W work",
+        note: "status → working: you are working on it",
     },
     Key {
         key: 'n',
@@ -341,7 +346,7 @@ pub const KEYS: &[Key] = &[
     Key {
         key: ' ',
         short: "spc cycle",
-        note: "walk next → inbox → scheduled → waiting",
+        note: "walk working → next → inbox → scheduled → waiting",
     },
     Key {
         key: 'o',
@@ -359,7 +364,7 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         key: 'z',
-        short: "z closed",
+        short: "z all",
         note: "show or hide done and dropped",
     },
     Key {
@@ -398,6 +403,7 @@ pub fn key_strip() -> String {
 /// The key map.
 pub fn action_for(key: char) -> Option<Action> {
     Some(match key {
+        'W' => Action::Status("working"),
         'n' => Action::Status("next"),
         'i' => Action::Status("inbox"),
         's' => Action::Status("scheduled"),
@@ -657,7 +663,7 @@ impl TasksModal {
         let max_scroll = drawn.saturating_sub(visible);
         let scroll = self.detail_scroll.min(max_scroll);
         let title = if max_scroll == 0 {
-            " task · e edit · n/i/s/w/d/x status · esc back ".to_string()
+            " task · e edit · W/n/i/s/w/d/x status · esc back ".to_string()
         } else {
             format!(
                 " task · {}/{} · ↑↓ scrolls · e edit · esc back ",
@@ -1027,13 +1033,14 @@ mod tests {
         }
     }
 
-    /// The six status letters are the graph TUI's six. Somebody who learned
+    /// The status letters match the graph TUI. Somebody who learned
     /// this board in `mecha-graph tui` must not find that `d` means something
     /// else here — two boards over one store with divergent keys is a trap,
     /// and `x` on a task you meant to finish is not one this modal should set.
     #[test]
     fn the_status_letters_match_the_graph_tui() {
         for (key, status) in [
+            ('W', "working"),
             ('n', "next"),
             ('i', "inbox"),
             ('w', "waiting"),
@@ -1056,7 +1063,14 @@ mod tests {
     #[test]
     fn the_key_strip_names_the_actions_and_fits_a_line() {
         let strip = key_strip();
-        for expected in ["a add", "e edit", "d done", "spc cycle", "r reload"] {
+        for expected in [
+            "a add",
+            "e edit",
+            "W work",
+            "d done",
+            "spc cycle",
+            "r reload",
+        ] {
             assert!(strip.contains(expected), "{expected} missing from {strip}");
         }
         assert!(!strip.contains(" j "), "{strip}");
@@ -1287,6 +1301,8 @@ mod tests {
         // The closed one re-enters the cycle at the front rather than being
         // stuck: `space` on a finished task means "put this back to work".
         modal.selected = 2;
+        assert_eq!(modal.next_in_cycle(), Some("working"));
+        modal.rows[2].status = "working".into();
         assert_eq!(modal.next_in_cycle(), Some("next"));
     }
 

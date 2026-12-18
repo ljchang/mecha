@@ -21,6 +21,7 @@ use anyhow::{bail, Context, Result};
 use mecha_core::feature::Feature;
 use serde_json::{json, Value};
 
+use crate::closure_guard::owner_edit;
 use crate::setup::{find_tool, staged_ids, tool_ctx, withhold_tool};
 use crate::{setup, GlobalOpts};
 
@@ -62,7 +63,7 @@ pub enum Cmd {
         #[arg(long, hide = true)]
         surface: Option<String>,
     },
-    /// Move a task through its lifecycle, or edit its scheduling.
+    /// Change a task's status, notes, now flag or schedule.
     ///
     /// Omitting a field leaves it untouched; passing an empty string clears
     /// it. That distinction is the tool's, and it is passed through rather
@@ -71,9 +72,18 @@ pub enum Cmd {
     Set {
         /// The task's node id, e.g. `task-1a2b3c4d`, from `tasks list`.
         task: String,
-        /// next | inbox | scheduled | waiting | done | dropped.
+        /// working | next | inbox | scheduled | waiting | done | dropped.
         #[arg(long)]
         status: Option<String>,
+        /// Your own notes on the task. An empty string clears them.
+        #[arg(long, allow_hyphen_values = true)]
+        notes: Option<String>,
+        /// Web edits keep private text out of the process list.
+        #[arg(long, hide = true, conflicts_with = "notes")]
+        notes_stdin: bool,
+        /// Mark or unmark this task for now.
+        #[arg(long)]
+        now: Option<bool>,
         /// New due date; `""` clears it.
         #[arg(long)]
         due: Option<String>,
@@ -226,6 +236,9 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
         Cmd::Set {
             task,
             status,
+            notes,
+            notes_stdin,
+            now,
             due,
             defer,
             context,
@@ -236,9 +249,14 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             reason,
             only_open,
         } => {
+            let notes = if notes_stdin {
+                Some(std::io::read_to_string(std::io::stdin()).context("reading task notes")?)
+            } else {
+                notes
+            };
             set(
-                global, &task, status, due, defer, context, waiting_on, project, session, surface,
-                reason, only_open,
+                global, &task, status, notes, now, due, defer, context, waiting_on, project,
+                session, surface, reason, only_open,
             )
             .await
         }
@@ -347,8 +365,7 @@ async fn call_in(
     if out.is_error {
         bail!("{}{}", tool_rejected_prefix(tool), out.content.trim());
     }
-    serde_json::from_str(&out.content)
-        .with_context(|| format!("{tool} did not answer with JSON: {}", out.content))
+    serde_json::from_str(&out.content).with_context(|| format!("{tool} did not answer with JSON"))
 }
 
 /// How a board write failed, for a caller that must know whether the board
@@ -384,7 +401,32 @@ async fn write_with_outcome(
             super::features::graph_tool_absent(Feature::Tasks, tool)
         )));
     };
-    outcome_of(tool, found.call(args, &tool_ctx(prepared)).await)
+    let has_notes = args.get("notes").is_some();
+    let result = found.call(args, &tool_ctx(prepared)).await;
+    task_outcome(tool, result, has_notes)
+}
+
+// A closure keeps failures in its ledger. A server may echo its input
+// even in a refusal or a transport error.
+fn task_outcome(
+    tool: &str,
+    result: Result<mecha_core::tool::ToolOutput>,
+    has_notes: bool,
+) -> std::result::Result<Value, WriteFailure> {
+    let mut answer = outcome_of(tool, result).map_err(|failure| match failure {
+        WriteFailure::Refused(_) if has_notes => {
+            WriteFailure::Refused(anyhow::anyhow!("The graph refused the task edit."))
+        }
+        WriteFailure::Unknown(_) if has_notes => {
+            WriteFailure::Unknown(anyhow::anyhow!("The graph did not confirm the task edit."))
+        }
+        other => other,
+    })?;
+    // The update echo also reaches other surfaces, including Slack.
+    if let Some(row) = answer.get_mut("task").and_then(Value::as_object_mut) {
+        row.remove("notes");
+    }
+    Ok(answer)
 }
 
 /// The classification behind [`write_with_outcome`], pure over what the
@@ -405,14 +447,41 @@ fn outcome_of(
     }
     serde_json::from_str(&out.content).map_err(|e| {
         WriteFailure::Unknown(
-            anyhow::Error::from(e)
-                .context(format!("{tool} did not answer with JSON: {}", out.content)),
+            anyhow::Error::from(e).context(format!("{tool} did not answer with JSON")),
         )
     })
 }
 
+// Older servers silently ignore extra arguments. Check before a mixed edit
+// can move the row or write a closure record.
+fn check_fields(args: &Value, schema: &Value) -> Result<()> {
+    let props = &schema["properties"];
+    let supported = ["notes", "now"]
+        .into_iter()
+        .all(|key| args.get(key).is_none() || props.get(key).is_some())
+        && (args["status"] != "working"
+            || props["status"]["enum"]
+                .as_array()
+                .is_some_and(|words| words.iter().any(|word| word == "working")));
+    anyhow::ensure!(
+        supported,
+        "To use working, notes or now, update mecha-graph."
+    );
+    Ok(())
+}
+
+fn board_defaults(board: &mut Value) {
+    if let Some(rows) = board.get_mut("items").and_then(Value::as_array_mut) {
+        for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+            row.entry("notes").or_insert(Value::Null);
+            row.entry("now").or_insert(Value::Bool(false));
+        }
+    }
+}
+
 async fn list(global: &GlobalOpts, closed: bool, as_json: bool) -> Result<()> {
-    let board = call(global, "kg_task_list", json!({ "include_closed": closed })).await?;
+    let mut board = call(global, "kg_task_list", json!({ "include_closed": closed })).await?;
+    board_defaults(&mut board);
     if as_json {
         println!("{board}");
         return Ok(());
@@ -440,7 +509,7 @@ async fn list(global: &GlobalOpts, closed: bool, as_json: bool) -> Result<()> {
         );
         // The tail exists only when it says something. A row of empty columns
         // reads as data about a task that has none.
-        let tail: Vec<String> = [
+        let mut tail: Vec<String> = [
             ("project", "project"),
             ("context", "context"),
             ("waiting_on", "waiting on"),
@@ -479,8 +548,15 @@ async fn list(global: &GlobalOpts, closed: bool, as_json: bool) -> Result<()> {
                 .map(|v| format!("{label} {v}"))
         })
         .collect();
+        if t["now"] == true {
+            tail.push("now".into());
+        }
         if !tail.is_empty() {
             println!("{:<10}  {}", "", tail.join(" · "));
+        }
+        if let Some(notes) = t["notes"].as_str() {
+            // Quote control characters in the terminal. JSON keeps the original.
+            println!("{:<10}  notes {notes:?}", "");
         }
         // Where it came from, and how to read it. Its own line rather than a
         // tail entry because the value is an object, and because this is the
@@ -573,6 +649,8 @@ async fn set(
     global: &GlobalOpts,
     task: &str,
     status: Option<String>,
+    notes: Option<String>,
+    now: Option<bool>,
     due: Option<String>,
     defer: Option<String>,
     context: Option<String>,
@@ -589,6 +667,7 @@ async fn set(
     // a verb the terminal cannot reach is one the UI must not offer either.
     for (key, value) in [
         ("status", status.clone()),
+        ("notes", notes),
         ("due", due),
         ("defer", defer),
         ("context", context),
@@ -600,20 +679,18 @@ async fn set(
             args[key] = json!(v);
         }
     }
+    if let Some(flag) = now {
+        args["now"] = json!(flag);
+    }
     if args.as_object().is_some_and(|o| o.len() == 1) {
         bail!(
             "nothing to change — pass at least one of --status, --due, --defer, --context, \
-             --waiting-on, --project"
+             --waiting-on, --project, --session, --notes or --now"
         );
     }
     // Checked before anything is read: a surface this build cannot name is a
     // caller's typo, and `chat` is not nameable at all (`Surface::from_flag`).
     let flagged = surface_flag(surface.as_deref())?;
-    // The log's words ride only on a status change, the one field of this
-    // call the graph logs.
-    if status.is_some() {
-        stamp(&mut args, mecha_core::closure::acting_log_words(flagged));
-    }
 
     // One `prepare_tools` for everything below — the update, the
     // pre-mutation read, and a closure's appraisal-and-maybe-follow-up all
@@ -624,8 +701,7 @@ async fn set(
     // used to cost one.
     let prepared = setup::prepare_tools(global, false).await?;
 
-    // Read before the mutation whenever the status moves. `kg_task_update`
-    // answers with the fields it moved, never the row as a whole, so telling
+    // Read before the mutation whenever the status moves. Telling
     // a closure from a status that was already closed, a reopen from an
     // ordinary status change, and finding the session/project a closure
     // appraises all need the record as it stood going in.
@@ -644,6 +720,21 @@ async fn set(
         })?),
         None => None,
     };
+    let prior = before.as_ref().and_then(|row| row["status"].as_str());
+    if status.is_some() || owner_edit(&args) {
+        let words = mecha_core::closure::acting_log_words(flagged);
+        if owner_edit(&args) || prior == Some("working") {
+            anyhow::ensure!(
+                words.actor == mecha_core::closure::Actor::Owner.as_str(),
+                "Blocked by policy: only the owner can change notes, now or working status."
+            );
+            let update = find_tool(&prepared.registry, "kg_task_update").with_context(|| {
+                super::features::graph_tool_absent(Feature::Tasks, "kg_task_update")
+            })?;
+            check_fields(&args, &update.input_schema())?;
+        }
+        stamp(&mut args, words);
+    }
     // `before` was read *before* the mutation below, so a `--session` passed
     // in this same call (`tasks set T --session S --status done`) is not in
     // it yet — patched in here rather than read back, since we already know
@@ -1184,13 +1275,7 @@ struct Appraised {
 /// out-of-band write — another process talking to the graph store directly
 /// — which no guard in this binary can see and which skips the appraisal;
 /// the complete fix for that one is still a closure claim the board owns,
-/// same shape as the atomicity note below. One configured cousin of the
-/// out-of-band case, noted on review: a `kg_task_update` routed through
-/// `[outbox] tools` is staged *before* the guard sees it, and the outbox
-/// release surface executes against an unguarded `prepare_tools` registry —
-/// so that path closes without appraising too. It takes deliberate config
-/// and the owner's own release, which is why it sits with the out-of-band
-/// writer rather than with anything the guard should catch.
+/// same shape as the atomicity note below.
 ///
 /// **Not atomic, and known rather than fixed.** Two closures of the same
 /// task landing together — a Slack tap and a TUI keypress within the same
@@ -2933,8 +3018,8 @@ async fn work(
     if out.is_error {
         bail!("kg_task_list: {}", out.content.trim());
     }
-    let board: Value = serde_json::from_str(&out.content)
-        .with_context(|| format!("kg_task_list did not answer with JSON: {}", out.content))?;
+    let board: Value =
+        serde_json::from_str(&out.content).context("kg_task_list did not answer with JSON")?;
 
     let task = board["items"]
         .as_array()
@@ -5116,6 +5201,34 @@ mod tests {
             Ok(ToolOutput::ok("{\"status\":\"updated\"}"))
         )
         .is_ok());
+    }
+
+    #[test]
+    fn task_notes_stay_on_the_board_and_out_of_closure_diagnostics() {
+        use mecha_core::tool::ToolOutput;
+        let row = json!({"status":"working","notes":"private marker","now":true});
+        let mut board = json!({"items":[row]});
+        board_defaults(&mut board);
+        assert_eq!(board["items"][0], row);
+        let echo = json!({"task":row});
+        let reply = task_outcome(
+            "kg_task_update",
+            Ok(ToolOutput::ok(echo.to_string())),
+            false,
+        )
+        .unwrap();
+        assert!(reply["task"].get("notes").is_none());
+        assert_eq!(reply["task"]["status"], "working");
+        for result in [
+            Ok(ToolOutput::err("private marker")),
+            Ok(ToolOutput::ok("private marker {")),
+            Err(anyhow::anyhow!("private marker")),
+        ] {
+            let error = task_outcome("kg_task_update", result, true)
+                .unwrap_err()
+                .into_error();
+            assert!(!format!("{error:#}").contains("private marker"));
+        }
     }
 
     #[test]

@@ -6908,6 +6908,17 @@ turn the board into "no tasks". The one shared helper is `setup::find_tool`,
 because two copies of that rule is two places for a hardcoded `graph__` to
 creep back in.
 
+**Working is open, alongside next.** The graph orders it first.
+`closure::TASK_STATUSES` mirrors that order for the brief and the TUI
+cycles the open statuses in it (`W` for working, `w` for waiting).
+`now` is a separate flag. A task's `notes` are the owner's text and
+start nothing. They are distinct from the instruction on `tasks work
+--note` and stay out of the seed, notifications and closure record,
+including errors. A run can read the board. The CLI listing supplies
+`notes: null` and `now: false` for older graphs, so the web board sees
+the same shape. `tasks::check_fields` checks the update schema before
+a mixed edit can land in part on a server that ignores unknown fields.
+
 **On the web, the board and the review queues share one tab with
 To do, Review and Jobs** (`web/src/lib/Work.svelte`). The split is by who
 acts next. *To do* is the owner's own tasks. *Review* is what mecha needs
@@ -6963,10 +6974,12 @@ missing from a script. Three decisions on top of that:
   model's** — closing a task consumes §5.4's one-shot closure appraisal, so
   on every model-facing registry `kg_task_update` is wrapped
   (`closure_guard::ClosedStatusGuard`, `setup::build`, inherited by
-  subagents) to refuse a `status` of `done`/`dropped` and point at
-  `mecha tasks set`, which closes *and* appraises. Every other field of the
-  tool passes through; D6's outright withholding on delegated runs is
-  unchanged and sits on top.
+  subagents) to refuse every status update. Only the prior row tells a
+  reopen or a move out of `working`. Both create and update refuse
+  `notes` and `now`, including clears, and creation also refuses `working`.
+  `tasks set` checks the caller and prior status so even a run's approved
+  shell cannot make these owner-only edits. D6 still withholds the update
+  tool entirely on delegated runs.
 - **A reload re-finds the cursor by id.** Changing a status is also the thing
   that *reorders* the board — actionable first, then by due date — so an index
   carried across a reload names a different task to the next keypress, and the
@@ -8397,12 +8410,12 @@ name fails on every start rather than only on the runs that needed it.
 
 ### Every task change carries who and where
 
-The graph keeps a log of each task's creation and status moves
-(`task_event`, mecha-graph's `gtd::TaskEvent`), so the time a task spends
-in each status can be read. The log is the graph's. What mecha adds is
-two words on each call it makes to `kg_task_create` and to
-`kg_task_update` with a status: who made the change and through which
-door (`closure::LogWords`, put on by `tasks::stamp`).
+The graph logs creation, status moves, changes to `now` and the fact
+that notes changed. Its `task_event` rows (mecha-graph's `gtd::TaskEvent`)
+keep the time spent in each status and never contain the note text.
+On each `kg_task_create` and each `kg_task_update` that sets status,
+notes or now, `tasks::stamp` adds two words for who made the change
+and through which door (`closure::LogWords`).
 
 - **The words are closed and are never a name.** The graph stores what
   it is given as a caller's claim, so mecha gives fixed labels: the actor
@@ -8421,8 +8434,9 @@ door (`closure::LogWords`, put on by `tasks::stamp`).
   `kg_task_update` on every model-facing registry and writes `model` /
   `tool-call` over whatever the call carried; `closure_guard::verify`
   fails the start if either tool is there unwrapped. A task tool routed
-  to the outbox is staged in place of the call, so the wrapper never
-  sees it; its release writes `model` / `outbox` instead
+  to the outbox skips `Tool::call`, so `Agent::check` asks the wrapper's
+  `argument_refusal` before staging. Release checks the draft again and
+  writes `model` / `outbox`
   (`closure_guard::relabel_released`). The harness's own
   calls go through a registry that was never wrapped, or through
   `Tool::unguarded`, and keep their words.

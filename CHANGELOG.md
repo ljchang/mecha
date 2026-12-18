@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Tasks can show what you're working on.** Use `mecha tasks set` with
+  `--status working`, `--now true` or `--notes "Check the gauge"`. Notes
+  stay on the task and start no work. These changes need an updated
+  mecha-graph. In `/tasks`, press `W` for working and `w` for waiting.
+
 - **A log of mail events.** Each thread mecha classifies, and each
   reply released from the outbox, is appended to
   `~/.mecha/mail-events/events.jsonl` with its time: the first data for

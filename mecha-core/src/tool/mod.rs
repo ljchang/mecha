@@ -458,6 +458,12 @@ pub trait Tool: Send + Sync {
         None
     }
 
+    /// A wrapper's argument guard also runs before hooks, approval and
+    /// staging, since a routed call never reaches [`Tool::call`].
+    fn argument_refusal(&self, _input: &Value) -> Option<String> {
+        None
+    }
+
     /// What a person reviewing this call should see: the input, plus
     /// anything the call dereferences that the input alone does not show.
     ///
@@ -780,7 +786,7 @@ pub trait Tool: Send + Sync {
     /// Whether this handle writes the task log's two words over whatever
     /// its caller sent (`closure::LogWords::model`). A trait answer for the
     /// reason [`Self::guards_closures`] is one, and a separate one: a
-    /// wrapper that only labels does not refuse a status write, and the
+    /// create guard cannot protect against reopening a task, and the
     /// start check must not take one for the other.
     fn stamps_task_log(&self) -> bool {
         false

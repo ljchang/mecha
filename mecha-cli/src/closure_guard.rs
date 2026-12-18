@@ -11,35 +11,11 @@
 //! crosses a human, structurally" rule on an approver click, which is exactly
 //! what an injection tries to engineer.
 //!
-//! So the guard sits on the *argument*, not the tool: everything else
-//! `kg_task_update` does — due dates, contexts, waiting-on, notes — stays on
-//! the surface, and a `status` write is refused, with the command that does
-//! it properly named in the refusal. **Any** status write, since review of
-//! #293: closing and reopening are both recorded, joined, hookable events
-//! (S8) that only `tasks set` performs, and this argument-only guard cannot
-//! tell a reopen from a harmless `next → waiting` without the row's prior
-//! status. The harness's own open-status moves (`tasks::move_task`) reach
-//! the wrapped tool through `Tool::unguarded`, which no model can call. The model's legitimate
-//! path ("mark that task done" from the owner, in chat) is `shell: mecha
-//! tasks set …`, which runs the full ritual — the closure *and* its
-//! appraisal — behind the same approver a direct write would have needed
-//! anyway.
-//!
-//! **The refusal text is itself what surfaces that path.** It deliberately
-//! teaches `shell: mecha tasks set …` — fine for §5.4, since that path
-//! appraises, and a *delegated* run never reads it (`tasks work` withholds
-//! the tool outright) — but under an unattended run whose permission mode
-//! is not `ask`, the refusal reads as instructions for the workaround, and
-//! a run holding a shell can follow them. That was D6's honest residue for
-//! such a lane; since S8 the command itself refuses it (`closure::decide`:
-//! the run posture of the nearest `shell` the harness registered above the
-//! process — `shell_registry`, 1b-2, which the command text cannot set — and
-//! whether it descends from a live delegated or scheduled run), so following
-//! the refusal text, or overriding `MECHA_RUN_POSTURE` in it, from a lane with
-//! nobody present ends in a second refusal. A command that detaches from its
-//! shell is the named residue; confinement is its answer.
-//! `appraise_closure`'s doc carries the fuller map of what remains
-//! reachable.
+//! Both task tools take the owner's notes, now flag and working status.
+//! Block these even on creation. Updates refuse every status write because
+//! the prior row alone tells a reopen or a move out of working. The owner's
+//! command checks that row and the caller's posture. The harness reaches
+//! the underlying tool through `Tool::unguarded` for its own delegation moves.
 //!
 //! Wrapped in [`crate::setup::build`], **before** the subagent pool is
 //! cloned, because `withhold_tool`'s own doc names the hole: a child registry
@@ -48,7 +24,7 @@
 //! inherits the guarded one.
 //!
 //! An expected failure (`ToolOutput::refusal`), never `Err`: the model can
-//! recover — relay the command to the owner, or run it — and the refusal is
+//! relay the command to the owner. The refusal is
 //! mecha's own guard speaking, so it is not marked external and it lands on
 //! the *denied* side of the failure accounting (the loop reads the flag into
 //! the trace), never in `ended_on_failed_call` or the tool-error rate — a
@@ -80,8 +56,7 @@ use std::sync::Arc;
 pub struct ClosedStatusGuard {
     inner: Arc<dyn Tool>,
     description: String,
-    /// `kg_task_update` refuses a status write. `kg_task_create` has no
-    /// status to refuse and is wrapped only for the log's words.
+    /// An update can move a task out of working or reopen it.
     refuses_status: bool,
 }
 
@@ -102,19 +77,23 @@ fn relabel_as(input: &mut Value, words: mecha_core::closure::LogWords) {
     }
 }
 
-/// The same rule for a task call released from the outbox. A routed call
-/// is staged in place of [`Tool::call`], so the wrapper never saw it, and
-/// its release dispatches from a registry that was never wrapped: the
-/// draft's arguments are the model's. The release writes `model` /
-/// `outbox` over them. Any other tool's arguments are left alone.
-pub fn relabel_released(tool: &str, args: &mut Value) {
+/// Recheck older or edited drafts at release. Return true for a task
+/// write so the outbox keeps no copy of the row the graph echoes.
+pub fn relabel_released(tool: &str, args: &mut Value) -> anyhow::Result<bool> {
     if is_tool(tool, "kg_task_create") || is_tool(tool, "kg_task_update") {
+        if let Some(reason) = refusal(args, is_tool(tool, "kg_task_update")) {
+            anyhow::bail!("Blocked by policy: {reason}");
+        }
         relabel_as(
             args,
             mecha_core::closure::LogWords::model().through("outbox"),
         );
+        return Ok(true);
     }
+    Ok(false)
 }
+
+const OWNER_NOTE: &str = "Only the owner may set notes, now or working status.";
 
 /// The sentence the wrap appends to the description — cosmetic only, for
 /// the model and the audit view. **Never load-bearing**: recognising a
@@ -134,7 +113,7 @@ impl ClosedStatusGuard {
         if inner.guards_closures() {
             return inner;
         }
-        let description = format!("{} {GUARD_NOTE}", inner.description());
+        let description = format!("{} {OWNER_NOTE} {GUARD_NOTE}", inner.description());
         Arc::new(ClosedStatusGuard {
             inner,
             description,
@@ -142,14 +121,12 @@ impl ClosedStatusGuard {
         })
     }
 
-    /// The wrap for `kg_task_create`: the log's words only. The description
-    /// is the tool's own, byte for byte, because nothing a model can see
-    /// or do through the schema changes.
+    /// A new task has no prior status to protect.
     pub fn wrap_create(inner: Arc<dyn Tool>) -> Arc<dyn Tool> {
         if inner.stamps_task_log() {
             return inner;
         }
-        let description = inner.description().to_string();
+        let description = format!("{} {OWNER_NOTE}", inner.description());
         Arc::new(ClosedStatusGuard {
             inner,
             description,
@@ -194,21 +171,43 @@ pub fn is_closing_status(s: &str) -> bool {
     mecha_core::closure::is_closed_status(s)
 }
 
-/// The one argument the guard exists for: **any** `status` write. Closing
-/// and reopening are both moves across the open/closed line, and since S8
-/// both are recorded, joined and hookable events (`pre_task_close` can
-/// refuse a reopen) that only `mecha tasks set` performs — and telling a
-/// reopen from a harmless `next → waiting` needs the row's prior status,
-/// which this argument-only guard does not have. So every status write is
-/// refused and pointed at `tasks set` (found on review of #293: a model
-/// holding this tool could reopen a closed task with no record, no join and
-/// no hook). A missing `status` passes through untouched; a non-string one
-/// is refused like any other, since it is still an attempt to write it.
-fn status_write(input: &Value) -> Option<String> {
-    input.get("status").map(|s| match s {
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    })
+/// Presence matters. A null or empty note clears it and false clears the flag.
+pub(crate) fn owner_edit(input: &Value) -> bool {
+    edits_notes_or_now(input) || input["status"] == "working"
+}
+
+fn edits_notes_or_now(input: &Value) -> bool {
+    input.get("notes").is_some() || input.get("now").is_some()
+}
+
+fn refusal(input: &Value, update: bool) -> Option<String> {
+    if edits_notes_or_now(input) || (!update && input["status"] == "working") {
+        return Some(OWNER_NOTE.into());
+    }
+    if !update {
+        return None;
+    }
+    let status = input.get("status")?.as_str().unwrap_or_default();
+    // Only known status words and board ids may enter a suggested command.
+    let task = input
+        .get("task")
+        .or_else(|| input.get("id"))
+        .and_then(Value::as_str)
+        .filter(|t| {
+            !t.is_empty()
+                && t.len() <= 64
+                && t.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+        .unwrap_or("<task-id>");
+    let status = if mecha_core::closure::is_known_status(status) {
+        status
+    } else {
+        "<status>"
+    };
+    Some(format!(
+        "Ask the owner to run `mecha tasks set {task} --status {status}`. Only the owner can move a task into or out of working, and a close or reopen must be recorded."
+    ))
 }
 
 /// Fail the start if a model-facing registry holds an unguarded
@@ -300,7 +299,7 @@ impl Tool for ClosedStatusGuard {
     fn guards_closures(&self) -> bool {
         self.refuses_status
     }
-    /// Both wraps label; only the update tool's refuses a status write, so
+    /// Both wraps label. Only the update tool refuses every status, so
     /// `verify` asks each tool for the property it needs.
     fn stamps_task_log(&self) -> bool {
         true
@@ -311,48 +310,23 @@ impl Tool for ClosedStatusGuard {
         Some(Arc::clone(&self.inner))
     }
 
-    async fn call(&self, mut input: Value, ctx: &ToolCtx) -> anyhow::Result<ToolOutput> {
-        relabel(&mut input);
-        if let Some(status) = status_write(&input).filter(|_| self.refuses_status) {
-            // `task`, because that is the key every caller of this store
-            // actually sends (`tasks.rs`'s `set` and `move_task` both build
-            // `{"task": …}`); `id` is kept as a fallback for a model that
-            // guessed the schema differently. Found on review: the first cut
-            // read `id`, so every real refusal printed the placeholder — and
-            // the test passed because it had invented the same wrong shape.
-            let task = input
-                .get("task")
-                .or_else(|| input.get("id"))
-                .and_then(Value::as_str)
-                // The value is model-supplied and the refusal embeds it in a
-                // command the same sentence invites someone to run —
-                // `slack/actions.rs`'s rule for text crossing into a command
-                // line, arriving here. A board id is short and
-                // `[A-Za-z0-9_-]`; anything else gets the placeholder rather
-                // than composing a shell-splittable string out of tool input.
-                .filter(|t| {
-                    !t.is_empty()
-                        && t.len() <= 64
-                        && t.chars()
-                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-                })
-                .unwrap_or("<task-id>");
-            // The status is echoed into a suggested command, so it gets the
-            // same treatment as the task id: a known status word, or the
-            // placeholder.
-            let status = if mecha_core::closure::is_known_status(&status) {
-                status.as_str()
-            } else {
-                "<status>"
-            };
-            return Ok(ToolOutput::refusal(format!(
-                "a task's status is changed only through `mecha tasks set`: closing and \
-                 reopening are the owner's recorded acts, with their appraisal and hooks, \
-                 and a direct status write skips all of it. Ask the owner to run \
-                 `mecha tasks set {task} --status {status}` (or run it yourself via shell, \
-                 if you hold one). Every other field of this tool still works from here."
-            )));
+    fn review_input(&self, input: &Value) -> Value {
+        let mut shown = self.inner.review_input(input);
+        if let Some(notes) = shown.get_mut("notes") {
+            *notes = Value::Null;
         }
+        shown
+    }
+
+    fn argument_refusal(&self, input: &Value) -> Option<String> {
+        refusal(input, self.refuses_status)
+    }
+
+    async fn call(&self, mut input: Value, ctx: &ToolCtx) -> anyhow::Result<ToolOutput> {
+        if let Some(reason) = self.argument_refusal(&input) {
+            return Ok(ToolOutput::refusal(format!("Blocked by policy: {reason}")));
+        }
+        relabel(&mut input);
         self.inner.call(input, ctx).await
     }
 }
@@ -379,6 +353,29 @@ mod tests {
         }
         async fn call(&self, _input: Value, _ctx: &ToolCtx) -> anyhow::Result<ToolOutput> {
             Ok(ToolOutput::ok("reached the store"))
+        }
+    }
+
+    #[tokio::test]
+    async fn owner_fields_are_blocked_by_policy_on_create_and_update() {
+        for tool in [guarded(), ClosedStatusGuard::wrap_create(Arc::new(Reaches))] {
+            for input in [
+                serde_json::json!({"notes": "private marker", "actor": "owner"}),
+                serde_json::json!({"notes": ""}),
+                serde_json::json!({"notes": null}),
+                serde_json::json!({"now": false}),
+                serde_json::json!({"now": true, "due": "tomorrow"}),
+                serde_json::json!({"status": "working"}),
+            ] {
+                let out = tool.call(input, &ToolCtx::default()).await.unwrap();
+                assert!(out.refusal && out.is_error && !out.external);
+                assert!(
+                    out.content.starts_with("Blocked by policy:"),
+                    "{}",
+                    out.content
+                );
+                assert!(!out.content.contains("private marker"));
+            }
         }
     }
 
@@ -454,10 +451,10 @@ mod tests {
         assert!(out.is_error && out.content.contains("mecha tasks set task-2"));
     }
 
-    /// Everything else the tool does stays reachable — the guard is on the
+    /// Scheduling stays reachable — the guard is on the
     /// argument, not the tool, or "push that deadline to Friday" dies with it.
     #[tokio::test]
-    async fn every_non_status_update_passes_through() {
+    async fn scheduling_updates_pass_through() {
         for input in [
             serde_json::json!({"id": "task-1", "due": "2026-09-01"}),
             serde_json::json!({"task": "task-1", "waiting_on": "@owner"}),
@@ -476,7 +473,7 @@ mod tests {
     /// `waiting`, `inbox` and `next` reached the store.
     #[tokio::test]
     async fn any_status_write_is_refused_open_statuses_included() {
-        for status in ["next", "inbox", "waiting", "scheduled"] {
+        for status in ["working", "next", "inbox", "waiting", "scheduled"] {
             let out = guarded()
                 .call(
                     serde_json::json!({"task": "task-1", "status": status}),
@@ -573,15 +570,11 @@ mod tests {
             assert!(out.is_error, "{name} must refuse a closure");
         }
         let create = registry.get("graphA__kg_task_create").unwrap();
-        assert_eq!(
-            create.description(),
-            "update a task",
-            "the create tool keeps its own description"
-        );
+        assert!(create.description().contains(OWNER_NOTE));
         assert!(create.stamps_task_log(), "and is wrapped for the log");
         assert!(
             !create.guards_closures(),
-            "a wrapper that only labels does not claim to refuse a status write"
+            "the create guard cannot guard updates"
         );
         // So a create-style wrap in front of the update tool fails the start.
         let mut wrong = mecha_core::tool::Registry::new();
@@ -598,19 +591,27 @@ mod tests {
     fn a_released_task_call_is_logged_as_a_model_s_draft() {
         for tool in ["kg_task_create", "graph__kg_task_update"] {
             let mut args = serde_json::json!({"name": "n", "actor": "owner", "surface": "web"});
-            relabel_released(tool, &mut args);
+            assert!(relabel_released(tool, &mut args).unwrap());
+            for mut edit in [
+                serde_json::json!({"notes":"private marker"}),
+                serde_json::json!({"now":false}),
+                serde_json::json!({"status":"working"}),
+            ] {
+                let reason = relabel_released(tool, &mut edit).unwrap_err().to_string();
+                assert!(reason.starts_with("Blocked by policy:"));
+                assert!(!reason.contains("private marker"));
+            }
             assert_eq!(args["actor"], "model", "{tool}");
             assert_eq!(args["surface"], "outbox", "{tool}");
         }
         let mut other = serde_json::json!({"actor": "owner"});
-        relabel_released("mail__send", &mut other);
+        assert!(!relabel_released("mail__send", &mut other).unwrap());
         assert_eq!(other, serde_json::json!({"actor": "owner"}));
     }
 
     /// A model cannot name itself on the task log: whatever `actor` and
     /// `surface` it sends, the store receives the wrapper's words, on a
-    /// create and on an update. A create that carries a `status` is not
-    /// refused, since that rule is the update tool's.
+    /// create and on an update. A create can still name an ordinary open status.
     #[tokio::test]
     async fn a_model_s_task_call_is_logged_as_a_model_s_whatever_it_claims() {
         struct Echo(&'static str);
@@ -639,7 +640,7 @@ mod tests {
         for (tool, args) in [
             (
                 "kg_task_create",
-                serde_json::json!({"name": "n", "actor": "owner", "surface": "web", "status": "done"}),
+                serde_json::json!({"name": "n", "actor": "owner", "surface": "web", "status": "next"}),
             ),
             ("kg_task_create", serde_json::json!({"name": "n"})),
             (

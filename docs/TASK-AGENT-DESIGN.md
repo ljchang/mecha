@@ -31,7 +31,7 @@ board does not yet have a way to express.
 ### 1.1 What is there now, and why it did not read
 
 `mecha tasks` and the phone's Tasks page are a GTD board over the knowledge
-graph — capture, five statuses, due/defer/context, a project link — with
+graph — capture, seven statuses, notes, a now flag, due/defer/context, a project link — with
 every verb going through the graph's MCP surface (`kg_task_list`,
 `kg_task_create`, `kg_task_update`), which is what keeps mecha from growing
 a second reader of somebody else's schema.

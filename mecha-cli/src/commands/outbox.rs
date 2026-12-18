@@ -1388,7 +1388,13 @@ impl Surface {
         };
         // A routed task call never went through the model-facing wrapper,
         // so the task log's words on it are the model's own until here.
-        crate::closure_guard::relabel_released(&item.tool, &mut args);
+        let task_call = match crate::closure_guard::relabel_released(&item.tool, &mut args) {
+            Ok(task) => task,
+            Err(e) => {
+                store.record_error(&item.id, &e.to_string())?;
+                return Err(e);
+            }
+        };
         // Durable before dispatch. A crash, timeout or lost acknowledgement
         // must leave uncertainty, never a pending draft that retries blindly.
         store.begin_delivery(&item.id)?;
@@ -1425,8 +1431,9 @@ impl Surface {
         // Kept for whatever staged the draft to read back (a poll sweep wants
         // the event id), and bounded: the store is parsed whole on every
         // lookup, so a page-sized answer must not ride every sent item.
-        let kept: String = output.content.chars().take(16_384).collect();
-        store.resolve_with_output(&item.id, "sent", None, Some(kept), by)?;
+        // Even a schedule-only edit echoes the owner's notes in the task row.
+        let kept = (!task_call).then(|| output.content.chars().take(16_384).collect());
+        store.resolve_with_output(&item.id, "sent", None, kept, by)?;
         log_reply(store, item, self.tools.config.outbox.dir.as_deref());
         Ok(output.content.trim().to_string())
     }

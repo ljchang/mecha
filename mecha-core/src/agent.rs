@@ -8352,6 +8352,29 @@ impl Agent {
         // later reader resolves wrongly.
         let judged_input = staged.as_ref().map_or(input, |(args, _)| args);
 
+        if let Some(reason) = tool.argument_refusal(judged_input) {
+            let content = format!("Blocked by policy: {reason}");
+            emit(
+                events,
+                AgentEvent::ToolDenied {
+                    name: name.clone(),
+                    reason,
+                },
+            );
+            trace.push(ToolCallTrace {
+                name: name.clone(),
+                input: tool.review_input(input),
+                is_error: true,
+                denied: true,
+                blocked: true,
+                unknown: false,
+                staged: false,
+                in_program: false,
+                program: None,
+            });
+            return Checked::Blocked(content, BlockedBy::Policy);
+        }
+
         // Hooks decide before the human is asked: a mechanical denial is
         // cheaper than an interruption, and a hook cannot be talked into
         // clicking yes. The interlock above still ran first — a hook can
@@ -22542,6 +22565,9 @@ justification = "echo is off on this box"
         fn capabilities(&self) -> crate::tool::Capabilities {
             crate::tool::Capabilities::default().sends()
         }
+        fn argument_refusal(&self, input: &Value) -> Option<String> {
+            input.get("reserved").map(|_| "reserved field".to_string())
+        }
         async fn call(&self, _input: Value, _ctx: &ToolCtx) -> Result<ToolOutput> {
             panic!("an outbox-routed tool was executed instead of staged");
         }
@@ -22769,6 +22795,28 @@ justification = "echo is off on this box"
             .content
             .iter()
             .any(|b| matches!(b, Block::Text { text } if text.contains("has now worked")))));
+    }
+
+    #[tokio::test]
+    async fn an_argument_guard_blocks_before_staging() {
+        let (mut agent, _) = agent_with(Vec::new(), PermissionMode::Allow);
+        agent.registry.insert(Arc::new(MustNotRun));
+        let (route, root) = outbox_route("guarded");
+        agent.set_outbox(Arc::clone(&route));
+        let mut convo = Conversation::user("go");
+        let call = agent
+            .dispatch_one(
+                agent.context(),
+                &mut convo,
+                "send_data",
+                json!({"reserved":false}),
+                &None,
+            )
+            .await;
+        assert_eq!(call.content, "Blocked by policy: reserved field");
+        assert!(call.is_error && !call.staged);
+        assert!(route.store.items().unwrap().is_empty());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
