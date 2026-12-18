@@ -122,12 +122,15 @@ beside it, not inside it. Only the calendar's own events with a length
 count, and only they can be holds: a job's fire, a due task and a staged
 draft are neither. Shorter spans are classified first so only ordinary
 events count towards a hold. Overlapping holds share their own columns
-behind the other buttons. Each is a faint band, clickable where exposed
+behind the other buttons. Each is a faint band, opened by its label
 and in time order for the keyboard. To avoid moving a band by mistake,
 it has no drag or resize gesture. Its detail still offers the usual edits.
 In the agenda a hold is an outlined row. Ordinary rows starting at or
 after its start and before its end indent 14px, even if they finish later.
-Where holds overlap, `agendaRows` uses the latest one still running.
+Where holds overlap, `agendaRows` uses the latest one still running. A joined
+clash group keeps its first member's indent throughout. In the grid only
+a band's label takes the pointer, so a click elsewhere on it still makes
+an event.
 
 **Clashes.** The grid packs ordinary events separately. Within each run
 of overlaps a block takes every adjacent column to its right up to the

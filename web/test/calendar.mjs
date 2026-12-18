@@ -703,7 +703,8 @@ assert.equal(layerHues(null).size, 0);
     ], [], 15);
     assert.equal(rows[0].event.key, 'band');
     assert.ok(rows[0].hold && !rows[0].clash && rows[0].current);
-    assert.deepEqual(rows.map((r) => r.inside), [null, 'band', 'band', 'band', null]);
+    // `next` starts as the band ends, but is joined to `out`, which began inside it.
+    assert.deepEqual(rows.map((r) => r.inside), [null, 'band', 'band', 'band', 'band']);
     assert.equal(rows[1].clash.atOnce, 2);
     assert.equal(nowAt, 2);
     // The later hold ends first. The earlier one still covers the next start.
@@ -747,6 +748,19 @@ assert.equal(layerHues(null).size, 0);
   const after = agendaRows([seg('standup', 540, 600), seg('review', 570, 630), seg('digest', 620, 620, { kind: 'job' }), seg('later', 700, 730)], [], null).rows;
   assert.deepEqual(after.map((r) => r.clash?.atOnce ?? null), [2, 2, null, null]);
   assert.deepEqual(agendaRows([seg('one', 540, 600), seg('digest', 610, 610, { kind: 'job' }), seg('two', 620, 680)], [], null).rows.map((r) => r.clash ?? null), [null, null, null]);
+}
+
+// A clash group that runs past a hold's end is drawn at one indent.
+{
+  const { agendaRows } = await import('../src/lib/calendar.js');
+  const seg = (key, start, end) => ({ event: { key, title: key, layer: 'work' }, start, end, continued: false, continues: false });
+  const { rows } = agendaRows([seg('H', 540, 720), seg('A', 570, 600), seg('B', 630, 660), seg('C', 700, 760), seg('D', 740, 800), seg('E', 900, 930)], [], null);
+  const by = Object.fromEntries(rows.map((r) => [r.event.key, r]));
+  assert.equal(by.H.hold, true);
+  assert.equal(by.C.inside, 'H');
+  assert.equal(by.D.inside, 'H');
+  assert.equal(by.D.clash.last, true);
+  assert.equal(by.E.inside, null);
 }
 
 console.log('ok   calendar');

@@ -1065,7 +1065,11 @@
   .ev.pend, .bar.pend, .lrow.pend { background: hsl(var(--h) 30% 20% / 0.55); outline: 1px dashed hsl(var(--h) 50% 62%); outline-offset: -1px; }
   .ev.short { flex-direction: row; gap: 6px; align-items: baseline; padding-top: 1px; padding-bottom: 1px; }
   .ev:hover, .ev.on, .bar:hover { background: hsl(var(--h) 38% 34%); }
-  .ev.hold { z-index: 0; background: hsl(var(--h) 45% 48% / 0.2); }
+  /* Only a band's label takes the pointer: the rest of it lets a click
+     through to the column, so a day under a long hold can still be clicked
+     to make an event. */
+  .ev.hold { z-index: 0; background: hsl(var(--h) 45% 48% / 0.2); pointer-events: none; }
+  .ev.hold .et, .ev.hold .ew { pointer-events: auto; }
   .ev.hold:hover, .ev.hold.on { background: hsl(var(--h) 45% 48% / 0.32); }
   .ev.hold:focus-visible { outline: 2px solid hsl(var(--h) 60% 75%); }
   .ev.hold .et { font-size: 10px; color: hsl(var(--h) 40% 80%); }

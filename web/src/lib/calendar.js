@@ -368,6 +368,15 @@ export function agendaRows(timed, bars, nowMinutes = null, writable = () => fals
     });
   }
   markClashes(rows);
+  // A joined group is drawn at one indent: its first member's, since that
+  // is where the group began, even when a later member starts after the
+  // hold has ended.
+  let lead = null;
+  for (const r of rows) {
+    if (r.clash?.first) lead = r;
+    else if (r.clash && lead) r.inside = lead.inside;
+    if (!r.clash || r.clash.last) lead = null;
+  }
   let nowAt = null;
   if (nowMinutes !== null) {
     nowAt = rows.findIndex((r) => !r.allDay && r.start > nowMinutes);
