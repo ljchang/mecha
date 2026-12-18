@@ -2306,7 +2306,7 @@ pub(crate) const TASK_MAX_TURNS: u32 = 200;
 /// run. Take the facts from this turn, never the previous one on disk.
 pub(super) fn notify_task_run(
     task: &str,
-    run_id: &str,
+    run: &mecha_core::workflow::WorkflowRun,
     session: &str,
     unattended: bool,
     outcome: &Result<mecha_core::agent::RunOutcome>,
@@ -2319,7 +2319,7 @@ pub(super) fn notify_task_run(
     let conclusion =
         mecha_core::conclusion::of_turn(stats.as_ref(), outcome.is_err(), question.is_some());
     if let Some(note) = mecha_core::notification::Notification::of_task_run(
-        task, run_id, session, unattended, conclusion, question,
+        task, run, session, unattended, conclusion, question,
     ) {
         note.post_best_effort();
     }
@@ -3123,6 +3123,7 @@ async fn work(
         &name,
         &session.meta.id,
         &prepared.workspace,
+        mecha_core::notification::StartedBy::Owner,
         chrono::Utc::now(),
     )?;
     workflows.update(task_id, |w| {
@@ -3283,7 +3284,7 @@ async fn work(
     asker.stamp_taint(convo.taint);
     notify_task_run(
         task_id,
-        _workflow_run.run_id(),
+        &_workflow_run,
         &session.meta.id,
         unattended,
         &outcome,
@@ -4162,16 +4163,46 @@ mod tests {
 
     #[test]
     fn only_unattended_task_turns_ring_and_each_resume_has_its_own_id() {
-        use mecha_core::notification::{NotificationStore, Source};
+        use mecha_core::notification::{NotificationStore, Source, StartedBy};
         let home = crate::testenv::HomeGuard::new("task-bell");
         let store = NotificationStore::at(NotificationStore::root_under(&home.dir));
         let failed = Err(anyhow::anyhow!("private diagnostic"));
-        notify_task_run("task-a", "foreground", "chat", false, &failed, None);
+        let workflows = mecha_core::workflow::WorkflowStore::default_store().unwrap();
+        let start = |by| {
+            workflows
+                .start_task("task-a", "build", "chat", &home.dir, by, chrono::Utc::now())
+                .unwrap()
+        };
+        notify_task_run(
+            "task-a",
+            &start(StartedBy::Owner),
+            "chat",
+            false,
+            &failed,
+            None,
+        );
+        notify_task_run(
+            "task-a",
+            &start(StartedBy::Manager),
+            "chat",
+            true,
+            &failed,
+            None,
+        );
         assert_eq!(store.list(10).unwrap().posted, 0);
+        let run = start(StartedBy::Owner);
         for _ in 0..2 {
-            notify_task_run("task-a", "one", "chat", true, &failed, None);
+            notify_task_run("task-a", &run, "chat", true, &failed, None);
         }
-        notify_task_run("task-a", "two", "chat", true, &failed, Some("q1".into()));
+        drop(run);
+        notify_task_run(
+            "task-a",
+            &start(StartedBy::Manager),
+            "chat",
+            true,
+            &failed,
+            Some("q1".into()),
+        );
         let listing = store.list(10).unwrap();
         assert_eq!(listing.unread, 2);
         assert!(!serde_json::to_string(&listing)
@@ -4184,6 +4215,7 @@ mod tests {
             .unwrap();
         let n = &parked.notification;
         assert_eq!(n.source, Source::Task);
+        assert_eq!(n.started_by, StartedBy::Manager);
         assert_eq!(n.name, "task-a");
         assert_eq!(n.session.as_deref(), Some("chat"));
         assert_eq!(n.conclusion, mecha_core::conclusion::Conclusion::NeedsYou);

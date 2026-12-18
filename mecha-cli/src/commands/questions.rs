@@ -445,6 +445,7 @@ async fn answer_and_resume(
                 id,
                 &q.session_id,
                 &prepared.workspace,
+                mecha_core::notification::StartedBy::Owner,
                 chrono::Utc::now(),
             )?;
             store.update(id, |w| {
@@ -586,7 +587,7 @@ async fn answer_and_resume(
     if let Some((store, id, guard)) = &workflow {
         super::tasks::notify_task_run(
             id,
-            guard.run_id(),
+            guard,
             &q.session_id,
             unattended,
             &outcome,

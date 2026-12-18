@@ -25,6 +25,15 @@ export const conclusionOf = (word) => (Object.hasOwn(SAYS, word) ? word : 'unkno
 const KIND = { schedule: 'scheduled run', task: 'task', 'follow-up': 'follow-up' };
 export const kindOf = (source) => (Object.hasOwn(KIND, source) ? KIND[source] : 'run');
 
+const STARTER = {
+  owner: 'started by you',
+  manager: 'started by the manager',
+  schedule: 'started by a schedule',
+  'follow-up': 'started by a follow-up',
+  unknown: 'starter unknown',
+};
+export const startedBy = (word) => (Object.hasOwn(STARTER, word) ? STARTER[word] : STARTER.unknown);
+
 // "morning failed" — the owner's name for the run, then what happened.
 export function sentence(item) {
   const name = typeof item?.name === 'string' && item.name.trim() ? item.name.trim() : 'a run';
@@ -50,7 +59,8 @@ export function shown(listing) {
   // How many notifications the log held when this was read: what a clear
   // hands back, so it covers what was shown and nothing newer.
   const posted = Number.isInteger(listing.posted) && listing.posted >= 0 ? listing.posted : null;
-  return { state: 'ready', items, unread, atLeast, posted };
+  const waiting = Number.isInteger(listing.waiting) && listing.waiting > 0 ? listing.waiting : 0;
+  return { state: 'ready', items, unread, waiting, atLeast, posted };
 }
 
 // The badge: nothing for zero or unknown, "9+" past nine.
@@ -69,10 +79,17 @@ export function badge(view) {
 // happened.
 export function fresh(known, view) {
   if (view.state !== 'ready') return { known, toasts: [] };
-  const ids = new Set(view.items.map((i) => i.id));
-  if (known === null) return { known: ids, toasts: [] };
-  const toasts = view.items.filter((i) => !i.read && !known.has(i.id));
-  return { known: new Set([...known, ...ids]), toasts };
+  // What the first listing holds was already waiting when the page opened,
+  // held or not: the badge says it, and it never toasts, at once or when
+  // quiet hours end. A page opened at night would otherwise toast a week
+  // of old alerts at once in the morning.
+  if (known === null) return { known: new Set(view.items.map((i) => i.id)), toasts: [] };
+  // An id that arrives held while the page is open is left unknown, so it
+  // gets its one toast when hours open. Ids already announced stay known
+  // through later quiet periods and reconnects.
+  const ready = view.items.filter((i) => !i.held);
+  const toasts = ready.filter((i) => !i.read && !known.has(i.id));
+  return { known: new Set([...known, ...ready.map((i) => i.id)]), toasts };
 }
 
 // The tab's title, so a background tab shows there is something. The count
