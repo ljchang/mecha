@@ -213,7 +213,7 @@ needs the parked question to hold more.
 | Jobs · Scheduled | Schedules view |
 | Jobs · Workflows | Stays for now; follow-up runs appear as runs |
 | To do (the board) | Stays a board of tasks; its runs appear as runs |
-| Outbox sub-tab | Not this design's to move; PR #1058 proposes a new home for drafts |
+| Outbox sub-tab | Not this design's to move; `DRAFTS-HOME-DESIGN.md` moved drafts to Mail |
 
 Mail triage, the graph review queue and the front door stay where they are.
 Needs you links to a staged draft but does not own it.

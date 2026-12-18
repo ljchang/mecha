@@ -105,7 +105,8 @@ Rules that carry it:
   closed set or `unknown`.
 - **The owner can say so at capture**: a marker for "mine" and one for
   "yours" skip the reading.
-- **One tap moves a task between lanes**, and the move is recorded (§10).
+- **One tap moves a task between lanes**, and the move is recorded (§10;
+  the lane and its log line arrive together, §13 step 5).
 - **Which shapes start work unasked is the owner's setting, per shape.**
   A shape starts as *offer*: the card shows what mecha would do, and one
   tap starts it. The owner may turn a shape to *do*. A count of accepted
@@ -135,8 +136,8 @@ no design changes what an unattended run may do. This one does not.
   steps and the questions mecha cannot answer. The owner approves, edits
   or redirects. A plan is a document on the card and not a list of board
   tasks, which is where D12 of `TASK-AGENT-DESIGN.md` ended.
-- **Anything that goes out is staged.** A draft waits in Drafts as every
-  draft does. There is no second approval surface.
+- **Anything that goes out is staged.** A draft waits where every draft does: in
+  Mail, on its thread (`DRAFTS-HOME-DESIGN.md`). There is no second approval surface.
 - **An assumption is written on the card.** When the manager proceeds on a
   reading of what the owner meant, the card says which reading, so a wrong
   one is visible and cheap to reverse.
@@ -169,8 +170,13 @@ no design changes what an unattended run may do. This one does not.
   `TASK-AGENT-DESIGN.md`, where only the owner closes, which
   `Tool::narrows_surface_to` enforces today; and it adds a second way
   for a task to close under `GOAL-SYSTEM-DESIGN.md` §5.4, which reads a
-  close as the owner's act. Neither changes until the step that builds
-  it (§13, step 6), and a model's word never closes a task.
+  close as the owner's act. A shape's observed close is built with the
+  shape (§13: step 5 for a list item, step 8 for a reply sent), and
+  nothing changes before then. §5.4 counts the owner's close as
+  acceptance because only the owner could close; a close nobody made is
+  not that, so the appraisal reads the actor the log records
+  (`closure::Actor`) and counts only the owner's. A model's word never
+  closes a task.
 
 What text reaches a manager run is unchanged. A run seeded from mail gets
 the typed extraction and a pointer, never the prose (`MAIL-UX-DESIGN.md`
@@ -413,7 +419,8 @@ into three bins:
 
 ## 11. Learning
 
-Every intervention is a record the log already holds: a lane the owner
+Every intervention is a record the log holds once its step is built
+(§13, step 1 says which): a lane the owner
 moved, a plan edited, a draft rewritten, an ask ignored, a label or a kind
 corrected.
 
@@ -525,7 +532,12 @@ that design, it says so, and it is built once.
 
 1. **Built.** The state log, written by every path that changes a task,
    and the reading and reply events on a thread (`mail_events.rs`). No
-   page reads them yet.
+   page reads them yet. **What the task log holds today is a task's
+   creation and its status moves, and nothing else.** Every other change
+   §10 and §11 read is logged by the step that introduces it, in that
+   step's own pull request and never later, because the log cannot be
+   rebuilt: the "now" flag and a notes edit in step 2, a lane move in
+   step 5, a plan edit in step 6, an ask raised and answered in step 7.
 2. **Task fields**: notes, working-on (W3), and the "now" flag, which
    is the task half of W2. The project's rank is step 9.
 3. **The card**: notes, activity, the comment box over the three routes
@@ -542,7 +554,9 @@ that design, it says so, and it is built once.
    of the Autopilot design, moved up).
 6. **Steps and the plan**, then `reach-someone` and
    `assemble-and-draft`.
-7. **Asks as one list**, and the digest. This is the Needs you section
+7. **Asks as one list**, and their listing in the morning briefing. The
+   bell is the channel (W5); the briefing only lists what is still open
+   (W9). This is the Needs you section
    of the Autopilot design's step 5, and Pause all.
 8. **Reply owed.**
 9. **Projects**: create, rank, label by structure, the project's view,
