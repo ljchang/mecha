@@ -891,17 +891,20 @@ for line in sys.stdin:
                 .await
                 .map_err(|e| format!("the second mark: {e:?}"))
         };
-        // A backstop only: the calls in `mark_at` have deadlines of their
-        // own (`mail_program_at` 90 s, `McpClient` 120 s), which name the
-        // call that stalled, so this sits above them and speaks only for
-        // what has none (the wait for `TELLING`) or if one is lost. It
-        // goes over the `join!`, not over the first mark alone: a timeout
-        // on the first would stop polling it without `ended` being set,
-        // and the second's wait would spin for ever.
-        let both = tokio::time::timeout(std::time::Duration::from_secs(300), async {
+        // A backstop only. The calls in `mark_at` have deadlines of their
+        // own, which name the call that stalled: `mail_program_at` 90 s,
+        // and each ask of the vault two `McpClient` requests of 120 s (the
+        // `initialize` and the call), asked twice a mark, so about 570 s
+        // a mark and the second behind the first. This sits above both
+        // marks' worth, so it speaks only for what has no deadline (the
+        // wait for `TELLING`) or if one is lost. It goes over the `join!`,
+        // not over the first mark alone: a timeout on the first would
+        // stop polling it without `ended` being set, and the second's
+        // wait would spin for ever.
+        let both = tokio::time::timeout(std::time::Duration::from_secs(1200), async {
             tokio::join!(one, two)
         });
-        let (one, two) = both.await.expect("the marks did not end within 300 s");
+        let (one, two) = both.await.expect("the marks did not end within 1200 s");
         if let Err(why) = &two {
             panic!("{why}; the first mark ended with {one:?}");
         }
