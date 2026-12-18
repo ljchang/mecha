@@ -169,7 +169,9 @@ no choice after the fact: for a concept, a unit's shadow point is the
 first batch boundary at which the frozen concept matches, in the first
 run of that unit the reader sees, recorded there before the next batch
 exists. Every match is logged; the valid one is the earliest in a run
-that turns out eligible, since validity is settled after the fact
+that turns out eligible and at a batch another settled batch
+follows (a match at a run's last batch has no outcome to read and is
+never the unit's point), since validity is settled after the fact
 (contract §6) and a first run that a later rewrite makes ineligible
 must not cost the unit its point. Which match that is follows from
 the order of the log and the eligibility checks, never from how a
@@ -228,14 +230,21 @@ origin group because counting each day's run as independent "would let
 one sender who writes daily stand in for several origins, which is the
 lever the floor exists to bound", and census §10 lists it under what
 stays. That lever is bounded by the floor groups, and they do not
-change: for the three-floor-group requirement on tainted support, every
-firing of one trigger is still one floor group, and so is every mail
-session with no recorded sender. So a concept supported only by one
-trigger's firings that read outside content has one floor group and is
-not scored, with or without this section. What this section changes is
-the count the statistical test and the split use, for concepts that
-clear the floor groups on their own or whose support is clean. It does
-not make one daily sender into several origins for admission.
+change. A floor group is keyed on the recorded source (§11): one
+sender who writes daily is one source and so one floor group, however
+many firings read them. Where no source is recorded, outside content
+counts once per tool, which today makes every mail session one floor
+group with every other; from step 6 a mail sender is recorded and the
+floor reads that. So a concept whose tainted support all comes from
+one sender has one floor group and is not scored, with or without this
+section.
+
+What this section does change, stated plainly: the count the split and
+the statistical test use; and, once senders are recorded, one trigger
+that reads several distinct sources supplies several units and can
+clear three floor groups by itself, where under version 1 it supplied
+one unit. It does not make one daily sender into several origins for
+admission.
 
 **What else it trades.** The firings of one prompt share a procedure, so
 a concept can be learned from early firings and confirmed on late
@@ -317,7 +326,7 @@ rate, or inconclusive.
 | `census::read` | Split a session into runs; the reason codes of §2; §5's check |
 | `census::measure` | Enumerate points; the draws of §3; units, and the trigger each firing belongs to |
 | `census::origins` | Yield units with their points; the trigger rule of §4 |
-| `concept_search` | Its train floor and its two filters count distinct groups, not points (§3). The folds and the scoring are unchanged |
+| `concept_search` | Its train floor and its two filters count distinct groups, not points (§3). `Folds::score` keeps one count today that feeds both the filters and the fitted rate, so it tracks two: matched groups for the filters, matched points for the rate. How folds are dealt and how a candidate is scored are unchanged |
 | `concept_eval` | No arithmetic changes. `TestFacts` takes the train side twice, units for the floors and points for the one-outcome reading (§3); one `Side` holding both would fail its own validity check |
 | `memory::concept_manifest`, `concept_score` | None to the split, the order of writes or the one-record-per-origin rule; train records are simply not written (§3). A point on validation or test is named by its session and its batch position, so `Forecast` and `Outcome` gain the position. A result gains the trigger scope of §4 as a field, beside the one-tool reading it keeps |
 | The shadow reader (design step 7) | Not built; it is built to §3's first-match rule |
