@@ -77,6 +77,8 @@ function replay(userText, request_id) {
   }
 }
 
+const bell = fx.notifications();
+
 // Routes are matched in order, first match wins. A function may return a
 // value (sent as JSON) or a `Response`.
 // Exported so `website/scripts/check-demo.mjs` can ask this table directly
@@ -270,6 +272,22 @@ export const ROUTES = [
   ],
 
   ['GET', /^\/api\/tasks$/, () => fx.tasks],
+  // Like the bell, edits last until reload. Runs still stop at the demo boundary.
+  ['POST', /^\/api\/tasks\/set$/, (_url, _, init) => {
+    const { task, notes, now, status } = JSON.parse(init.body);
+    const row = fx.tasks.items.find((t) => t.id === task);
+    if (!row) return new Response('No such task.', { status: 404 });
+    if (typeof notes === 'string') row.notes = notes || null;
+    if (typeof now === 'boolean') row.now = now;
+    if (status) row.status = status;
+    return { ok: true, closure: null };
+  }],
+  ['POST', /^\/api\/tasks\/plan$/, (_url, _, init) => ({
+    todo: JSON.parse(init.body).session === 'demo-index' ? [
+      { status: 'completed', content: 'List the folders' },
+      { status: 'in_progress', content: 'Build the index' },
+    ] : [],
+  })],
   ['GET', /^\/api\/questions$/, () => fx.questions],
   ['GET', /^\/api\/background$/, () => fx.background()],
   ['GET', /^\/api\/results$/, (url) => (url.searchParams.get('count') ? { count: fx.results().cards.length, unreadable: 0 } : fx.results())],
@@ -411,10 +429,14 @@ export const ROUTES = [
   ['GET', /^\/api\/model$/, () => fx.modelList],
   ['POST', /^\/api\/incognito$/, () => ({ key: 'incognito-demo' })],
   ['POST', /^\/api\/incognito\/[^/]+\/(end|alive)$/, () => text('')],
-  // The bell. Its stream is an `EventSource` too, and stays silent here:
-  // the demo has no unattended runs, so the bell is drawn and empty.
-  ['GET', /^\/api\/notifications$/, () => ({ items: [], unread: 0, unreadable: 0 })],
-  ['POST', /^\/api\/notifications\/read$/, () => ({ items: [], unread: 0, unreadable: 0 })],
+  // The fixture bell remembers reads until the demo is reloaded.
+  ['GET', /^\/api\/notifications$/, () => bell],
+  ['POST', /^\/api\/notifications\/read$/, (_url, _, init) => {
+    const { all, id } = JSON.parse(init.body);
+    for (const item of bell.items) if (all || item.id === id) item.read = true;
+    bell.unread = bell.items.filter((n) => !n.read).length;
+    return bell;
+  }],
   ['GET', /^\/api\/notifications\/events$/, () => text('')],
   // Never reached: `EventSource` is replaced wholesale below, so the stream
   // does not go through `fetch` at all. Listed anyway, because `check-demo`

@@ -49,3 +49,9 @@ export function homeLine(reply) {
   if (!n) return null;
   return `${n} result${n === 1 ? '' : 's'} from your jobs to read`;
 }
+
+// The review lives in Drafts. A list without a pending id cannot point
+// at a particular card.
+export function pendingDraft(drafts) {
+  return drafts?.find((d) => d.status === 'pending' && d.id)?.id;
+}

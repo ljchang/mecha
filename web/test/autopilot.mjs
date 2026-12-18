@@ -1,0 +1,271 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { runBadge } from '../src/lib/background.js';
+import { lastOutcome, resultLine, runKey, runListUnread, runsOf, runTitle } from '../src/lib/autopilot.js';
+import { draftRoute, questionActions, questionState, scheduleAction, stopTask } from '../src/lib/run-actions.js';
+import { bounceFor, featureOf } from '../src/lib/features.js';
+import { runVerb } from '../src/lib/keymap.js';
+import { background, notifications, questions, jobs } from '../src/demo/fixtures.js';
+import { ROUTES } from '../src/demo/index.js';
+
+const feed = (triggers = [], tasks = [], follow = []) => ({
+  triggers: { rows: triggers }, tasks: { rows: tasks }, follow_ups: { rows: follow },
+});
+const bell = (...items) => ({ items, unread: items.filter((i) => !i.read).length });
+const at = (n) => new Date(1700000000000 + n).toISOString();
+const schedule = (n, conclusion = 'done') => ({
+  kind: 'trigger', state: 'done', name: 'sweep', started_at: at(n), finished_at: at(n + 1), conclusion,
+});
+const alert = (r, read = false) => ({ id: runKey(r), read, conclusion: r.conclusion, question: r.question });
+const parked = { ...schedule(5, 'needs-you'), state: 'waiting', question: 'q' };
+
+test('Runs and Schedules remain core with the board off', () => {
+  const off = new Map([['tasks', { shown: false, gated: true }]]);
+  for (const sub of [null, 'schedules', 'task%3A1']) {
+    assert.equal(featureOf('autopilot', sub), null);
+    assert.equal(bounceFor(off, 'autopilot', sub), null);
+  }
+  const body = { ...feed([schedule(1)]), tasks: { error: 'off' } };
+  const result = runsOf(body, [{ id: 'outside-window', task: 't' }], bell(), false);
+  assert.deepEqual(result.gaps, []);
+  assert.equal(result.needs.length, 1);
+  assert.equal(result.finished.length, 1);
+});
+
+test('the bell identifies the run, including different follow-ups sharing a chat', () => {
+  assert.equal(runKey(schedule(2)), 'schedule:sweep:1700000000002');
+  assert.equal(runKey({ kind: 'task', run_id: 'second' }), 'task:second');
+  const a = { kind: 'follow_up', workflow: 'a', session: 'same', state: 'failed', conclusion: 'failed' };
+  const b = { ...a, workflow: 'b' };
+  const out = runsOf(feed([], [], [a,b]), [], bell(alert(a, true), alert(b)));
+  assert.deepEqual(out.needs.map((r) => r.key), ['follow-up:b']);
+  assert.deepEqual(out.finished.map((r) => r.key), ['follow-up:a']);
+});
+
+test('the latest task alert wins even if the earlier delegation is still unread', () => {
+  const task = { kind: 'task', task: 't', session: 's', state: 'failed', conclusion: 'failed' };
+  const old = { id: 'task:old', name: 't', session: 's', source: 'task', conclusion: 'failed', read: false };
+  const current = { ...old, id: 'task:new', read: true };
+  assert.equal(runsOf(feed([], [task]), [], bell(current, old)).needs.length, 0);
+  const out = runsOf(feed([], [task]), [], bell({ ...current, read: false }, old));
+  assert.equal(out.needs[0].key, current.id);
+  assert.equal(runsOf(feed([], [task]), [], bell({ ...old, session: 'elsewhere' })).needs.length, 0);
+});
+
+test('only the five interrupting conclusions with unread alerts need attention', () => {
+  for (const end of ['needs-you', 'blocked', 'failed', 'delivery-failed', 'incomplete']) {
+    const r = schedule(4, end);
+    assert.equal(runsOf(feed([r]), [], bell(alert(r))).needs.length, 1, end);
+    assert.equal(runsOf(feed([r]), [], bell(alert(r, true))).needs.length, 0, end);
+    assert.equal(runsOf(feed([r]), [], bell()).needs.length, 0, end);
+  }
+  for (const end of ['done', 'stopped', 'skipped', 'unknown']) {
+    const r = schedule(4, end);
+    assert.equal(runsOf(feed([r]), [], bell(alert(r))).needs.length, 0);
+  }
+});
+
+test('unknown and future outcomes cannot pass for done in history or on a schedule', () => {
+  for (const end of ['unknown', 'future', 'toString', null]) {
+    const r = schedule(2, end);
+    const [old] = runsOf(feed([r]), [], bell()).finished;
+    assert.match(runBadge(old).word, /unknown/);
+    assert.match(resultLine(old), /unknown/);
+    assert.match(lastOutcome({ name: 'sweep', last: { at: r.finished_at } }, { rows: [r] }), /unknown/);
+    // Outside the feed's window, or with the feed unread, the ledger's word stands.
+    assert.equal(lastOutcome({ name: 'sweep', last: { at: at(999), status: 'finished' } }, { rows: [r] }), 'finished');
+    assert.equal(lastOutcome({ name: 'sweep', last: { at: at(999), status: 'finished' } }, undefined), 'finished');
+  }
+});
+
+test('the open store overrides a read bell, and an answer overrides an unread bell', () => {
+  const open = runsOf(feed([parked]), [{ id: 'q' }], bell(alert(parked, true)));
+  assert.equal(open.needs.length, 1);
+  assert.match(open.lead, /1 open question/);
+  for (const state of ['waiting', 'done']) {
+    const closed = runsOf(feed([{ ...parked, state }]), [], bell(alert(parked)));
+    assert.equal(closed.needs.length, 0);
+    assert.deepEqual(closed.finished[0].questions, []);
+    assert.match(resultLine(closed.finished[0]), /closed/);
+  }
+});
+
+test('all questions on the same task stay answerable, even beyond the run window', () => {
+  const task = { kind: 'task', task: 't', session: 's', state: 'waiting', question: 'q1' };
+  const qs = ['q1', 'q2'].map((id) => ({ id, task: 't', session: 's' }));
+  const out = runsOf(feed([], [task]), [...qs, { id: 'older', session: 'elsewhere' }], bell());
+  assert.equal(out.needs.length, 2);
+  assert.deepEqual(out.needs[0].questions, qs);
+  assert.equal(out.needs[1].key, 'question:older');
+  assert.match(out.lead, /3 open questions/);
+});
+
+test('a missing, unreadable or truncated source is named and never an all-clear', () => {
+  assert.match(runsOf(feed(), [], bell()).lead, /nothing waits/i);
+  for (const [key, name] of [['triggers', 'Schedules'], ['tasks', 'Tasks'], ['follow_ups', 'Follow-ups']]) {
+    for (const section of [undefined, { error: 'disk' }, { rows: [], unreadable: 1 }, { rows: [], truncated: true }]) {
+      const out = runsOf({ ...feed(), [key]: section }, [], bell());
+      assert.ok(out.gaps.some((s) => s.includes(name)));
+      assert.doesNotMatch(out.lead, /nothing|0 (open|run)/i);
+    }
+  }
+  for (const listing of [null, { error: 'log' }, { ...bell(), unreadable: 1 }, { ...bell(), unread: 4 }]) {
+    assert.doesNotMatch(runsOf(feed(), [], listing).lead, /nothing/i);
+  }
+  assert.doesNotMatch(runsOf(feed(), null, bell()).lead, /nothing/i);
+  const partial = runsOf({ ...feed([parked]), tasks: { error: 'disk' } }, [{ id: 'q' }], bell());
+  assert.equal(partial.needs.length, 1);
+});
+
+test('an unread failure outside the run window cannot give an all-clear', () => {
+  const past = alert(schedule(1, 'failed'));
+  const missing = runsOf(feed(), [], bell(past));
+  assert.doesNotMatch(missing.lead, /nothing/i);
+  assert.match(missing.gaps.join(' '), /bell/i);
+  assert.deepEqual(runsOf(feed(), [], bell(alert(parked))).gaps, []);
+  assert.deepEqual(runsOf(feed(), [], bell({ ...past, read: true })).gaps, []);
+});
+
+test('each section sorts newest first, including two running rows with starts', () => {
+  // Another schedule's name: a marker a moment after a ledger row of the same
+  // schedule is that run, and is dropped.
+  const live = (n) => ({ ...schedule(n), name: 'brief', state: 'running', finished_at: null });
+  const alerts = [schedule(3, 'blocked'), schedule(9, 'failed')];
+  const out = runsOf(feed([schedule(1), live(2), ...alerts, live(5), schedule(4)]), [], bell(...alerts.map((r) => alert(r))));
+  assert.deepEqual(out.needs.map((r) => r.started_at), [at(9), at(3)]);
+  assert.deepEqual(out.running.map((r) => r.started_at), [at(5), at(2)]);
+  assert.deepEqual(out.finished.map((r) => r.started_at), [at(4), at(1)]);
+  assert.equal(resultLine({ ...out.running[0], turn: 4, tool: 'fs_read' }), 'Turn 4 · fs_read');
+});
+
+test('a waiting run with no question recorded stays in Needs you, and says so', () => {
+  const out = runsOf(feed([{ ...schedule(5, 'needs-you'), state: 'waiting' }]), [], bell());
+  assert.equal(out.needs.length, 1);
+  assert.equal(out.finished.length, 0);
+  assert.ok(out.gaps.some((g) => g.includes('no question')));
+});
+
+test('a run that needs you with no question on its row does not claim a draft is waiting', () => {
+  const r = { ...schedule(1, 'needs-you'), questions: [] };
+  assert.match(resultLine(r), /question or staged a draft/);
+  assert.doesNotMatch(resultLine(r), /Check Drafts/);
+});
+
+test('a waiting run stays in Needs you when the question store cannot be read', () => {
+  const out = runsOf(feed([parked]), null, bell());
+  assert.equal(out.needs.length, 1);
+  assert.equal(out.finished.length, 0);
+  assert.ok(out.gaps.some((g) => g.includes('Questions')));
+});
+
+test('a scheduled run seen as both a marker and a ledger row is one card, and its next run is another', () => {
+  const ended = schedule(1000);
+  const marker = { kind: 'trigger', state: 'running', name: 'sweep', started_at: at(1001) };
+  const one = runsOf(feed([marker, ended]), [], bell());
+  assert.equal(one.running.length, 0);
+  assert.equal(one.finished.length, 1);
+  const next = { ...marker, started_at: at(60_000) };
+  const two = runsOf(feed([next, ended]), [], bell());
+  assert.equal(two.running.length, 1);
+  const other = runsOf(feed([{ ...marker, name: 'brief' }, ended]), [], bell());
+  assert.equal(other.running.length, 1);
+});
+
+test('a run is headed by its own name, and what it wrote never supplies the heading or the result', () => {
+  for (const kind of ['task', 'follow_up']) {
+    const r = { kind, workflow: 'demo-42', task: 't', state: 'done', conclusion: 'done', questions: [],
+      name: 'Book the room', summary: 'outside', detail: 'outside', answer: 'outside' };
+    assert.equal(runTitle(r), 'Book the room');
+    assert.doesNotMatch(runTitle(r) + resultLine(r), /outside/);
+    assert.match(runTitle({ ...r, name: '  ' }), kind === 'task' ? /^Task t$/ : /^Follow-up 42$/);
+  }
+});
+
+test('the demo joins all three kinds to the bell, open questions, and schedules', () => {
+  const out = runsOf(background(), questions.items, notifications());
+  assert.equal(out.needs.length, notifications().unread);
+  assert.equal(new Set(out.running.map((r) => r.kind)).size, 3);
+  assert.ok(out.finished.length > 5);
+  assert.equal(lastOutcome(jobs().jobs[0], background().triggers), 'needs you');
+});
+
+test('reading one demo alert moves its card to Finished under the same key', () => {
+  const route = (method, path) => ROUTES.find(([verb, re]) => verb === method && re.test(path))[2];
+  const listing = route('GET', '/api/notifications')();
+  const before = runsOf(background(), questions.items, listing);
+  const { key } = before.needs.find((r) => r.conclusion === 'blocked');
+  const read = route('POST', '/api/notifications/read')(null, [], { body: JSON.stringify({ id: key }) });
+  const after = runsOf(background(), questions.items, read);
+  assert.equal(after.needs.length, before.needs.length - 1);
+  assert.ok(after.finished.some((r) => r.key === key));
+});
+
+test('keys leave answer fields and focused buttons alone', () => {
+  assert.equal(runVerb({ key: 'j' }), 'next');
+  assert.equal(runVerb({ key: 'Enter', repeat: true }), null);
+  assert.equal(runVerb({ key: 'Enter', target: { closest: () => true } }), null);
+  assert.equal(runVerb({ key: 'ArrowUp', target: { closest: () => true } }), null);
+});
+
+test('shared actions post once, keep the answer through startup and retry after six polls', async (t) => {
+  const calls = [];
+  const state = questionState();
+  const errors = [];
+  const q = { id: 'q' };
+  const actions = questionActions(state, {
+    load: () => actions.reconcile([q]), watch: () => {}, report: (e) => errors.push(e),
+  });
+  let reply = { detached: true };
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(init.method, 'POST');
+    assert.equal(init.headers.get('X-Mecha-Request'), '1');
+    calls.push([path, JSON.parse(init.body)]);
+    return Response.json(reply);
+  });
+  state.answers.q = '  separate file ';
+  await Promise.all([actions.answer(q), actions.answer(q)]);
+  await actions.abandon(q);
+  for (let i = 0; i < 5; i++) actions.reconcile([q]);
+  assert.equal(state.resuming.q, 6);
+  assert.deepEqual(calls, [['/api/questions/answer', { question: 'q', answer: 'separate file' }]]);
+  actions.reconcile([q]);
+  assert.match(errors.at(-1), /did not start/);
+  assert.equal(state.answers.q.trim(), 'separate file');
+  await actions.answer(q);
+  actions.reconcile([]);
+  assert.equal(state.answers.q, undefined);
+  reply = { resumed: 'chat', session: 's', key: 'wrong' };
+  await actions.answer(q, 'Next week');
+  assert.equal(state.continued[0].session, 's');
+  assert.deepEqual(state.resuming, {});
+  await actions.abandon(q);
+  await stopTask('t');
+  await scheduleAction({ name: 'brief' }, 'stop');
+  await scheduleAction({ name: 'brief', version: 'v' }, 'run');
+  assert.deepEqual(calls.slice(-4), [
+    ['/api/questions/abandon', { question: 'q' }],
+    ['/api/tasks/stop', { task: 't' }],
+    ['/api/jobs/stop', { name: 'brief' }],
+    ['/api/jobs/run', { name: 'brief', version: 'v' }],
+  ]);
+});
+
+test('only a pending draft belonging to the selected run opens directly', async (t) => {
+  const drafts = [{ id: 'old', status: 'released' }, { id: 'd', status: 'pending' }];
+  t.mock.method(globalThis, 'fetch', async (path) => Response.json({
+    '/api/results': { cards: [{ kind: 'trigger', session: 's', drafts }] },
+    '/api/today': { items: [{ workflow: true, session_id: 's', task_id: 't', outbox: ['d'] }] },
+    '/api/outbox': { pending: drafts.slice(1) },
+  }[path]));
+  assert.equal(await draftRoute({ kind: 'trigger', session: 's' }), 'drafts/d');
+  assert.equal(await draftRoute({ kind: 'trigger', session: 'other' }), 'drafts');
+  assert.equal(await draftRoute({ kind: 'task', session: 's', task: 't' }), 'drafts/d');
+});
+
+test('a schedules section that answered an error is said, as a failed fetch is', () => {
+  assert.equal(runListUnread(null), false);
+  assert.equal(runListUnread({}), true);
+  assert.equal(runListUnread({ triggers: { error: 'the ledger could not be read' } }), true);
+  assert.equal(runListUnread({ triggers: { unavailable: 'off' } }), true);
+  assert.equal(runListUnread({ triggers: { rows: [] } }), false);
+});

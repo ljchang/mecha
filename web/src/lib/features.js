@@ -15,9 +15,9 @@
 
 /**
  * The view each nav place belongs to. A view not named is core — home,
- * chat, drafts, review and settings are there whatever is switched on. `factory`
- * rides `frontdoor`: a factory is what the front door is the door of, so one
- * switch hides both and the two cannot disagree about whether one is here.
+ * chat, drafts, review, autopilot, jobs and settings are there whatever
+ * is switched on. `factory` rides `frontdoor` so one switch hides both
+ * and the two cannot disagree about whether one is here.
  * `calendar` rides `mail` the same way: the calendars are the mail
  * accounts' (CALENDAR-DESIGN.md §5).
  */

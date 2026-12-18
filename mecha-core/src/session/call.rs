@@ -67,6 +67,7 @@ pub enum BlockedBy {
     /// A forbid rule preempted an already required send escalation.
     EscalatedForbid,
     Policy,
+    ArgumentGuard,
     AccessEscalation,
     Hook,
     PhaseGate,

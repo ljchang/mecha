@@ -1,0 +1,209 @@
+<script>
+  import { tick, untrack } from 'svelte';
+  import { apiFetch as fetch } from './api.js';
+  import { features } from './features.svelte.js';
+  import { isShown } from './features.js';
+  import { runVerb } from './keymap.js';
+  import { RECENT, runListUnread, runsOf } from './autopilot.js';
+  import { openChatHref } from './background.js';
+  import { questionActions, questionState, readQuestions } from './run-actions.js';
+  import { chatHref } from './question-resume.js';
+  import Jobs from './Jobs.svelte';
+  import RunCard from './RunCard.svelte';
+
+  let { sub, navigate, listing, markRead } = $props();
+  const schedules = $derived(sub === 'schedules');
+  const boardOn = $derived(isShown(features.rows, 'tasks'));
+  let body = $state(null);
+  let questions = $state();
+  let now = $state(Date.now());
+  let error = $state('');
+  let expanded = $state(false);
+  let page;
+  // The stream carries the latest 30 alerts. Ask for the longer list
+  // only when there are unread alerts beyond it.
+  let longer = $state(null);
+  $effect(() => {
+    longer = null;
+    if (schedules || !listing?.items || listing.unread <= listing.items.filter((n) => !n.read).length) return;
+    const ctl = new AbortController();
+    fetch('/api/notifications?limit=200', { signal: ctl.signal })
+      .then((res) => res.ok ? res.json() : null)
+      .then((next) => { if (!ctl.signal.aborted && next?.items) longer = next; })
+      .catch(() => {}); // The short list already says it is partial.
+    return () => ctl.abort();
+  });
+  const notices = $derived(longer ?? listing);
+  const runs = $derived(runsOf(body, questions, notices, boardOn));
+  const replies = $state(questionState());
+  const actions = questionActions(replies, {
+    load: async () => { await refreshQuestions(); reload(); },
+    report: (why) => (error = why),
+    resolved: (id) => {
+      const notice = notices?.items?.find((n) => n.question === id);
+      if (notice && !notice.read) markRead(notice.id);
+    },
+  });
+
+  let reading = false;
+  let again = false;
+  async function reload() {
+    // An action during a poll needs a fresh read after that poll returns.
+    if (reading) {
+      again = true;
+      return;
+    }
+    reading = true;
+    try {
+      const res = await fetch('/api/background');
+      if (!res.ok) throw new Error();
+      body = (await res.json()) ?? {};
+    } catch {
+      body = {};
+    } finally {
+      reading = false;
+      now = Date.now();
+      if (again) {
+        again = false;
+        reload();
+      }
+    }
+  }
+
+  let request = 0;
+  async function refreshQuestions() {
+    const mine = ++request;
+    try {
+      const next = await readQuestions();
+      if (request !== mine) return;
+      actions.reconcile(next);
+      questions = next;
+    } catch {
+      if (request === mine) questions = null;
+    }
+  }
+
+  // The child gets the board's six five-second polls without starting
+  // another board read for each one.
+  const resuming = $derived(Object.keys(replies.resuming).length > 0);
+  $effect(() => {
+    if (!resuming) return;
+    const timer = setInterval(async () => {
+      if (document.visibilityState !== 'visible') return;
+      await refreshQuestions();
+      if (!resuming) reload();
+    }, 5000);
+    return () => clearInterval(timer);
+  });
+
+  $effect(() => {
+    // A new bell target can arrive between polls while Runs is open.
+    const definitions = sub === 'schedules';
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return;
+      reload();
+      if (!definitions && !resuming) refreshQuestions();
+    };
+    untrack(refresh);
+    const timer = setInterval(refresh, definitions ? 30_000 : 15_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  });
+
+  const target = $derived(schedules || !sub ? null : sub);
+  const fallback = $derived(openChatHref(notices?.items?.find((n) => encodeURIComponent(n.id) === target)));
+  const sections = $derived([
+    ['Needs you', runs.needs],
+    ['Running', runs.running],
+    ['Finished', runs.finished],
+  ]);
+  const destination = $derived(target && sections.find(([, rows]) => rows.some((r) => encodeURIComponent(r.key) === target))?.[0]);
+
+  // A bell tap can mark the alert read while the page is opening. Follow
+  // the card into Finished once, without snapping back on every poll.
+  $effect(() => {
+    if (!target || !destination) return;
+    const id = `run-${target}`;
+    if (destination === 'Finished') expanded = true;
+    tick().then(() => document.getElementById(id)?.scrollIntoView({ block: 'center' }));
+  });
+
+  function onKey(e) {
+    if (schedules || document.querySelector('.bell[aria-expanded=true]')) return;
+    const verb = runVerb(e);
+    if (!verb) return;
+    const cards = [...page.querySelectorAll('article')];
+    const current = cards.indexOf(document.activeElement?.closest('article'));
+    if (verb === 'primary') {
+      if (current >= 0) cards[current].querySelector('.open')?.click();
+      return;
+    }
+    if (!cards.length) return;
+    e.preventDefault();
+    const index = Math.max(0, Math.min(cards.length - 1, current + (verb === 'next' ? 1 : -1)));
+    cards[index].focus();
+  }
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+<header>
+  <h1>Autopilot</h1>
+  <button class:on={!schedules} aria-pressed={!schedules} onclick={() => navigate('autopilot')}>Runs</button>
+  <button class:on={schedules} aria-pressed={schedules} onclick={() => navigate('autopilot/schedules')}>Schedules</button>
+</header>
+<main bind:this={page}>
+  {#if schedules}
+    {#if runListUnread(body)}<p class="warn">The run list could not be read, so a schedule's last outcome shows only what its ledger recorded.</p>{/if}
+    <Jobs autopilot triggers={body?.triggers} {navigate} />
+  {:else if body === null || questions === undefined}
+    <p>Reading the runs…</p>
+  {:else}
+    {#each sections as [name, rows] (name)}
+      {@const history = name === 'Finished'}
+      <section aria-label={name}>
+        <h2>{name} <span>{runs.gaps.length ? (rows.length ? `${rows.length}+` : '—') : rows.length}</span></h2>
+        {#if name === 'Needs you'}
+          <p class="lead">{runs.lead}</p>
+          {#each runs.gaps as gap}<p class="warn">{gap}</p>{/each}
+          {#if !boardOn}<p>The task board is off. Only open questions from tasks appear here.</p>{/if}
+          {#if target && !destination}
+            <p class="warn">This alert’s run is outside the available list.
+              {#if fallback}<button onclick={() => navigate(fallback.slice(1))}>Open chat</button>{/if}
+            </p>
+          {/if}
+          {#if error}<p class="warn" role="alert">{error}</p>{/if}
+          {#each replies.continued as c (c.id)}
+            <p role="status">Your answer continues in the chat. <button onclick={() => navigate(chatHref(c.session).slice(1))}>Open chat</button></p>
+          {/each}
+        {/if}
+        {#each history && !expanded ? rows.slice(0, RECENT) : rows as row (row.key)}
+          <RunCard {row} {actions} {now} {reload} {navigate} {markRead} targeted={target === encodeURIComponent(row.key)} />
+        {/each}
+        {#if history && rows.length > RECENT}
+          <button class="more" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+            {expanded ? 'Hide' : 'Show'} {rows.length - RECENT} older {rows.length - RECENT === 1 ? 'run' : 'runs'}
+          </button>
+        {/if}
+      </section>
+    {/each}
+  {/if}
+</main>
+
+<style>
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 14px var(--gutter-gear) 12px var(--gutter); border-bottom: 1px solid var(--accent-900); }
+  h1 { font-size: 17px; font-weight: 600; margin: 0 6px 0 0; }
+  button { background: none; border: 1px solid var(--accent-900); color: var(--text-muted); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; min-height: 40px; cursor: pointer; }
+  button.on, button:hover { background: var(--accent-900); border-color: var(--accent-500); color: var(--text); }
+  main { flex: 1; min-height: 0; overflow-y: auto; padding: 16px var(--gutter) 40px; }
+  section { display: flex; flex-direction: column; gap: 8px; margin-bottom: 22px; }
+  h2 { font-size: 15px; font-weight: 600; margin: 0; }
+  h2 span { font: 12px var(--mono); color: var(--text-muted); margin-left: 4px; }
+  p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-muted); overflow-wrap: anywhere; }
+  .lead { margin-bottom: 4px; }
+  .warn { color: var(--hazard); }
+  .more { align-self: center; color: var(--accent-400); }
+</style>

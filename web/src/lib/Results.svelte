@@ -2,7 +2,7 @@
   import { apiFetch as fetch } from './api.js';
   import ChatProse from './ChatProse.svelte';
   import { KIND_WORDS, RUN_STATES, openChatHref, runState, taintBadge, when } from './background.js';
-  import { HOLD_MS, VERDICTS, draftLine, earlierLine, heldWords, visibleCards } from './results.js';
+  import { HOLD_MS, VERDICTS, draftLine, earlierLine, heldWords, pendingDraft, visibleCards } from './results.js';
   // Review → Results: what an unattended run came back with
   // (ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Jobs from the web, step 1).
   //
@@ -159,7 +159,7 @@
           <button class="verdict" class:primary={word === 'useful'} onclick={() => hold(c, word)}>{label}</button>
         {/each}
         <span class="grow"></span>
-        {#if c.drafts?.some((d) => d.status === 'pending')}
+        {#if pendingDraft(c.drafts)}
           <button onclick={() => navigate('drafts')}>Drafts</button>
         {/if}
         {#if href}<button onclick={() => (location.hash = href)}>Open chat</button>{/if}

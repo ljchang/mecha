@@ -21,7 +21,9 @@
 //! timer list, then every service's state at once), each under a timeout —
 //! plus, per row, one question-store read for each `waiting` trigger row
 //! (at most `TRIGGER_ROWS`), one transcript read for each failed trigger row
-//! (its ledger row carries no reading of its taint), and one for each woken
+//! (its ledger row carries no reading of its taint) and for each `ok` row
+//! whose counts show a refused call or do not say (to name the guard; a
+//! row refused nothing opens no file), and one for each woken
 //! follow-up in the seven-day window, as the board's run summaries read
 //! theirs.
 
@@ -36,10 +38,11 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use mecha_core::agent::{StopCause, Taint};
-use mecha_core::conclusion::{of_turn, Conclusion};
+use mecha_core::conclusion::{Conclusion, Ending, Turn};
+use mecha_core::notification::StartedBy;
 use mecha_core::questions::QuestionStore;
 use mecha_core::runmarker::RunMarkers;
-use mecha_core::session::{RunStats, Session};
+use mecha_core::session::{call::BlockedBy, Session};
 use mecha_core::trigger::{RunRecord, RunStatus, TriggerStore};
 use mecha_core::workflow::{
     Workflow, WorkflowStore, FOLLOW_UP_ANSWERED, FOLLOW_UP_ASKED, FOLLOW_UP_FAILED,
@@ -131,6 +134,7 @@ pub(super) enum Kind {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub(super) struct RunRow {
     pub kind: Kind,
+    pub started_by: StartedBy,
     /// What it is: the schedule or task name, or the follow-up's words.
     pub name: String,
     pub state: RunState,
@@ -155,13 +159,25 @@ pub(super) struct RunRow {
     /// How the run ended, from its record (`mecha_core::conclusion`). It is
     /// what `state` cannot say: a `done` row whose run was cut off or
     /// refused. Absent while running, unknown on insufficient evidence.
-    pub conclusion: Option<mecha_core::conclusion::Conclusion>,
+    pub conclusion: Option<Conclusion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_by: Option<BlockedBy>,
 }
 
 impl RunRow {
+    fn set_ending(&mut self, ending: Ending) {
+        self.conclusion = Some(ending.conclusion);
+        self.blocked_by = ending.blocked_by;
+    }
+
     pub(super) fn new(kind: Kind, name: String, state: RunState) -> Self {
         RunRow {
             kind,
+            started_by: match kind {
+                Kind::FollowUp => StartedBy::FollowUp,
+                Kind::Trigger => StartedBy::Schedule,
+                Kind::Task => StartedBy::Unknown,
+            },
             name,
             state,
             started_at: None,
@@ -174,6 +190,7 @@ impl RunRow {
             task: None,
             workflow: None,
             conclusion: None,
+            blocked_by: None,
         }
     }
 }
@@ -254,7 +271,7 @@ fn task_rows(board: &serde_json::Value, now: DateTime<Utc>) -> anyhow::Result<Se
     let sessions = Session::default_dir()?;
     let store = WorkflowStore::default_store()?;
     let live = crate::commands::tasks::markers()?.live_names()?;
-    let (questions, skipped) =
+    let (questions, mut skipped) =
         QuestionStore::at(QuestionStore::default_root()?).items_counting()?;
     // The question store lists newest first. Keep the first per task.
     let mut open = HashMap::new();
@@ -302,22 +319,25 @@ fn task_rows(board: &serde_json::Value, now: DateTime<Utc>) -> anyhow::Result<Se
         let failure = end.filter(|e| e.kind == "failed").map(|e| e.at);
         let path = sessions.join(format!("{session}.jsonl"));
         let transcript = super::board::is_bare_path_component(session) && path.try_exists()?;
-        let (stats, taint) = if transcript {
-            Session::outcome_and_taint(&path, during)?
+        let turn = if transcript {
+            Turn::read(&path, during).unwrap_or_else(|_| {
+                skipped += 1;
+                Turn::default()
+            })
         } else {
-            (None, None)
+            Turn::default()
         };
         let held = t["waiting_on"] == crate::commands::tasks::AGENT;
         let stalled = t["stalled"] == true || (held && !live.names.iter().any(|name| name == task));
         let mut row = delegated_row(
             t,
-            stats.as_ref(),
+            &turn,
             failure,
             open.get(task).cloned(),
             stalled,
             transcript,
         );
-        row.taint = taint;
+        row.started_by = run.map_or(StartedBy::Unknown, |w| w.started_by);
         let closed = matches!(t["status"].as_str(), Some("done" | "dropped"));
         if matches!(row.state, RunState::Running | RunState::Waiting)
             || row.finished_at.map_or(!closed, |at| at >= now - WINDOW)
@@ -337,7 +357,7 @@ fn task_rows(board: &serde_json::Value, now: DateTime<Utc>) -> anyhow::Result<Se
 /// the loop returned no stats.
 fn delegated_row(
     t: &serde_json::Value,
-    stats: Option<&RunStats>,
+    turn: &Turn,
     failure: Option<DateTime<Utc>>,
     question: Option<String>,
     stalled: bool,
@@ -349,19 +369,22 @@ fn delegated_row(
     row.task = Some(task.into());
     row.session = t["session"].as_str().map(str::to_owned);
     row.question = question;
-    row.conclusion = Some(of_turn(stats, failure.is_some(), row.question.is_some()));
+    row.taint = turn.taint;
+    row.set_ending(turn.ending(failure.is_some(), row.question.is_some()));
     if row.question.is_some() {
         row.state = RunState::Waiting;
     } else if stalled {
         row.detail = Some("the board says mecha has it, and no run is alive".into());
         row.conclusion = Some(Conclusion::Unknown);
+        row.blocked_by = None;
     } else if t["status"] == "waiting" && t["waiting_on"] == crate::commands::tasks::AGENT {
         row.state = RunState::Running;
         row.conclusion = None;
+        row.blocked_by = None;
     } else if failure.is_some() {
         row.state = RunState::Failed;
         row.finished_at = failure;
-    } else if let Some(stats) = stats {
+    } else if let Some(stats) = &turn.stats {
         row.finished_at = stats.ended_at;
         match stats.stop_cause {
             Some(
@@ -467,6 +490,9 @@ pub(super) fn trigger_rows(
             continue;
         };
         let mut row = RunRow::new(Kind::Trigger, name.clone(), RunState::Running);
+        if marker.slot.is_none() {
+            row.started_by = StartedBy::Owner;
+        }
         row.started_at = Some(marker.started_at);
         row.session = marker.session;
         rows.push(row);
@@ -543,6 +569,9 @@ pub(super) fn trigger_row(
         }
     }
     let mut row = RunRow::new(Kind::Trigger, r.trigger.clone(), state);
+    if r.manual {
+        row.started_by = StartedBy::Owner;
+    }
     row.started_at = Some(r.started_at);
     row.finished_at = r.finished_at;
     row.session = r.session_id.clone();
@@ -550,7 +579,7 @@ pub(super) fn trigger_row(
     row.taint = trigger_taint(r, sessions);
     row.summary = first_line(&r.summary);
     row.detail = detail;
-    row.conclusion = Some(r.conclusion());
+    row.set_ending(r.ending_in(sessions));
     row
 }
 
@@ -645,21 +674,15 @@ pub(super) fn follow_up_row(
     let during = row
         .finished_at
         .map(|end| (w.woken_at.unwrap_or(woken.at), end));
-    let (stats, taint) = sessions
+    let turn = sessions
         .zip(row.session.as_deref())
         .filter(|(_, id)| super::board::is_bare_path_component(id))
-        .and_then(|(dir, id)| {
-            Session::outcome_and_taint(&dir.join(format!("{id}.jsonl")), during).ok()
-        })
+        .and_then(|(dir, id)| Turn::read(&dir.join(format!("{id}.jsonl")), during).ok())
         .unwrap_or_default();
-    row.taint = taint;
-    row.conclusion = outcome.map(|e| {
-        of_turn(
-            stats.as_ref(),
-            e.kind == FOLLOW_UP_FAILED,
-            e.kind == FOLLOW_UP_ASKED,
-        )
-    });
+    row.taint = turn.taint;
+    if let Some(e) = outcome {
+        row.set_ending(turn.ending(e.kind == FOLLOW_UP_FAILED, e.kind == FOLLOW_UP_ASKED));
+    }
     Some(row)
 }
 
@@ -1006,6 +1029,7 @@ mod tests {
     use super::*;
     use chrono::Duration;
     use mecha_core::followup::{self, FollowUp};
+    use mecha_core::session::RunStats;
     use std::path::PathBuf;
 
     /// A scratch directory under the temp dir, never the mecha home.
@@ -1164,9 +1188,9 @@ mod tests {
         widened.status = "superseded-by-a-later-build".into();
         questions.put(&widened).unwrap();
 
-        store
-            .append_run(&run("good", RunStatus::Ok, now - Duration::hours(5)))
-            .unwrap();
+        let mut good = run("good", RunStatus::Ok, now - Duration::hours(5));
+        good.session_id = None;
+        store.append_run(&good).unwrap();
         let mut bad = run("bad", RunStatus::Error, now - Duration::hours(4));
         bad.error = Some("provider timed out".into());
         store.append_run(&bad).unwrap();
@@ -1287,6 +1311,14 @@ mod tests {
         let got = rows(&section);
         let names: Vec<&str> = got.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["nightly-build", "recent"]);
+        assert_eq!(got[0].started_by, StartedBy::Owner);
+        assert_eq!(got[1].started_by, StartedBy::Schedule);
+        let mut manual = run("manual", RunStatus::Ok, now);
+        manual.manual = true;
+        assert_eq!(
+            trigger_row(&manual, None, None).started_by,
+            StartedBy::Owner
+        );
         assert_eq!(got[0].state, RunState::Running);
         assert!(got[0].started_at.is_some());
         assert_eq!(got[0].session.as_deref(), Some("20261120T110000-nightly1"));
@@ -1736,6 +1768,63 @@ mod tests {
     }
 
     #[test]
+    fn each_background_row_uses_the_guards_from_its_own_turn() {
+        let home = crate::testenv::HomeGuard::new("feed-guards");
+        let now = Utc::now();
+        let start = now - Duration::minutes(5);
+        let mut w = follow_up("turn", "check a build", Some(start));
+        w.record(FOLLOW_UP_WOKEN, "chat", start);
+        w.record(FOLLOW_UP_ANSWERED, "chat", now);
+        let dir = Session::default_dir().unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut log = String::new();
+        for (at, guard) in [
+            (start - Duration::seconds(1), "interlock"),
+            (start + Duration::seconds(1), "leak_guard"),
+            (now + Duration::seconds(1), "escalated_forbid"),
+        ] {
+            let call = serde_json::json!({
+                "record":"call","session_id":"chat","version":1,"run_id":guard,
+                "batch":0,"ordinal":0,"tool_use_id":"reused","name":"fixture",
+                "effect":"read","harness":false,"disposition":"blocked","blocked_by":guard,
+                "is_error":true,"not_dispatched":false,"input_sha256":"fixture",
+                "input_bytes":1,"completion_order":0
+            });
+            let outcome =
+                serde_json::json!({"record":"outcome","ended_at":at,"stop_cause":"completed"});
+            log.push_str(&format!("{call}\n{outcome}\n"));
+        }
+        std::fs::write(dir.join("chat.jsonl"), log).unwrap();
+        let mut r = run("check", RunStatus::Ok, now);
+        r.session_id = Some("chat".into());
+        let scheduled = trigger_row(&r, Some(&dir), None);
+        assert_eq!(scheduled.blocked_by, Some(BlockedBy::Interlock));
+        let follow = follow_up_row(&w, Some(&dir), None).unwrap();
+        assert_eq!(follow.conclusion, Some(Conclusion::Blocked));
+        assert_eq!(
+            serde_json::to_value(follow).unwrap()["blocked_by"],
+            "leak_guard"
+        );
+        let workflows = WorkflowStore::default_store().unwrap();
+        let run = workflows
+            .start_task(
+                "task-a",
+                "build",
+                "chat",
+                &home.dir,
+                StartedBy::Owner,
+                start,
+            )
+            .unwrap();
+        workflows
+            .finish_task("task-a", run.run_id(), false, vec![], vec![], now)
+            .unwrap();
+        let board = serde_json::json!({"items":[{"id":"task-a","session":"chat"}]});
+        let tasks = rows(&task_rows(&board, now).unwrap());
+        assert_eq!(tasks[0].blocked_by, Some(BlockedBy::LeakGuard));
+    }
+
+    #[test]
     fn the_workflow_selects_its_own_turn_and_records_a_failure_without_an_outcome() {
         let home = crate::testenv::HomeGuard::new("feed-turn");
         let now = Utc::now();
@@ -1768,26 +1857,35 @@ mod tests {
         assert_eq!(row.conclusion, Some(Conclusion::Blocked));
         let workflows = WorkflowStore::default_store().unwrap();
         let run = workflows
-            .start_task("task-a", "build", "chat", &home.dir, start)
+            .start_task(
+                "task-a",
+                "build",
+                "chat",
+                &home.dir,
+                StartedBy::Manager,
+                start,
+            )
             .unwrap();
         workflows
             .finish_task("task-a", run.run_id(), true, vec![], vec![], now)
             .unwrap();
         let board = serde_json::json!({"items":[{"id":"task-a","session":"chat"}]});
         let got = rows(&task_rows(&board, now).unwrap());
+        assert_eq!(got[0].started_by, StartedBy::Manager);
         assert_eq!(got[0].conclusion, Some(Conclusion::Failed));
         assert_eq!(got[0].finished_at, Some(now));
 
         // A successful slot with no outcome of its own must not borrow
         // the answer written a second later.
         let run = workflows
-            .start_task("task-b", "build", "chat", &home.dir, now)
+            .start_task("task-b", "build", "chat", &home.dir, StartedBy::Owner, now)
             .unwrap();
         workflows
             .finish_task("task-b", run.run_id(), false, vec![], vec![], now)
             .unwrap();
         let board = serde_json::json!({"items":[{"id":"task-b","session":"chat"}]});
         let got = rows(&task_rows(&board, now).unwrap());
+        assert_eq!(got[0].started_by, StartedBy::Owner);
         assert_eq!(got[0].conclusion, Some(Conclusion::Unknown));
     }
 
@@ -1839,11 +1937,13 @@ echo '{"items":[{"id":"task-a","session":"gone"}],"truncated":true}'
         assert!(v["triggers"]["error"].is_string(), "{v}");
         assert_eq!(v["tasks"]["rows"][0]["kind"], "task", "{v}");
         assert_eq!(v["tasks"]["rows"][0]["conclusion"], "unknown");
+        assert_eq!(v["tasks"]["rows"][0]["started_by"], "unknown");
         assert_eq!(v["tasks"]["truncated"], true);
         let follow_ups = v["follow_ups"]["rows"].as_array().unwrap();
         assert_eq!(follow_ups.len(), 1, "{v}");
         assert_eq!(follow_ups[0]["state"], "running");
         assert_eq!(follow_ups[0]["kind"], "follow_up");
+        assert_eq!(follow_ups[0]["started_by"], "follow-up");
         assert_eq!(follow_ups[0]["session"], "20261118T050000-end00001");
         // Jobs read this machine's systemd, whatever it is: one of the three
         // answers, never absent.

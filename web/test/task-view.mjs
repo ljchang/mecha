@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { compile, compileModule } from 'svelte/compiler';
+import { render } from 'svelte/server';
+import { boardColumns, columnOf, commentAction, filterTasks, orderTasks, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
+import { questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
+
+let passed = 0;
+function test(name, check) {
+  check();
+  console.log('  ok   ', name);
+  passed++;
+}
+
+const old = { id: 'first', name: 'Check the list', status: 'next', due_at: '2026-12-04', position: 2 };
+const flagged = { id: 'second', status: 'inbox', now: true, position: 1 };
+const mine = { id: 'third', status: 'working' };
+const live = { id: 'fourth', status: 'waiting', session: 'file-list', waiting_on: 'mecha' };
+const parked = { ...live, id: 'fifth', waiting_on: 'owner' };
+const gone = { ...live, stalled: true };
+const questions = [{ id: 'pick', question: 'Which folder?', handle: 'pick', tainted: true }];
+const all = [old, flagged, mine, live, parked];
+
+test('only a real completion goes in Done', () => {
+  for (const status of ['next', 'inbox', 'scheduled', 'waiting', 'future', 'constructor', undefined]) {
+    assert.equal(columnOf({ status }), 'next');
+  }
+  assert.equal(columnOf({ status: 'done' }), 'done');
+  assert.equal(columnOf({ status: 'dropped' }), null);
+  assert.equal(columnOf(mine), 'working');
+  assert.equal(running(mine), false);
+});
+
+test('who holds the task wins over any status until the marker dies', () => {
+  for (const status of ['waiting', 'working', 'next', 'done', 'dropped', 'future']) {
+    const task = { ...live, status };
+    assert.equal(columnOf(task), 'working');
+    assert.equal(commentAction(task, []), 'steer');
+  }
+  assert.equal(columnOf(gone), 'next');
+  assert.equal(stateOf(gone, []), 'stalled');
+  assert.equal(stateOf(gone, questions), 'needs');
+});
+
+test('the comment acts on the run and never assumes an unread question store is empty', () => {
+  assert.equal(commentAction(old, []), 'start');
+  assert.equal(commentAction(mine, []), 'start');
+  assert.equal(commentAction(parked, []), 'start');
+  assert.equal(commentAction(parked, questions), 'answer');
+  assert.equal(commentAction(parked, null), 'unavailable');
+  assert.equal(commentAction({ status: 'done' }, []), 'reopen');
+});
+
+test('filters compose, and opening a conversation alone does not delegate', () => {
+  const chat = { ...old, session: 'open' };
+  assert.deepEqual(filterTasks([...all, chat], { whose: 'mine' }), [old, flagged, mine, chat]);
+  assert.deepEqual(filterTasks(all, { whose: 'mecha' }), [live, parked]);
+  assert.deepEqual(filterTasks(all, { whose: 'both', now: true }), [flagged]);
+  assert.deepEqual(filterTasks(all, { whose: 'mecha', now: true }), []);
+});
+
+test('order is stable, local to a list and leaves the source alone', () => {
+  const other = { ...old, status: 'scheduled', position: 1 };
+  const rows = [old, other, flagged];
+  assert.deepEqual(orderTasks(rows, 'mine'), [flagged, old, other]);
+  assert.deepEqual(orderTasks(rows, 'due'), [old, other, flagged]);
+  assert.deepEqual(orderTasks(rows, 'now'), [flagged, old, other]);
+  assert.deepEqual(rows, [old, other, flagged]);
+});
+
+test('the board shows recent completions and each live task exactly once', () => {
+  const done = Array.from({ length: 12 }, (_, id) => ({ id, status: 'done' }));
+  const columns = boardColumns([...all, ...done], 'due');
+  assert.deepEqual(columns.map((c) => c.rows), [[old, flagged, parked], [mine, live], done.slice(0, 10)]);
+});
+
+test('view choices round trip in the hash, unknown choices fall back', () => {
+  const view = { list: 'scheduled', board: true, whoseChosen: true, order: 'now', whose: 'mecha', now: true };
+  assert.deepEqual(taskView(taskRoute(view).split('/')[1]), view);
+  assert.deepEqual(taskView('other?now=yes&whose=all&order=created'), taskView(null));
+  assert.equal(taskView('board').whose, 'both');
+});
+
+// Render the real card, including the shared question controls, without
+// starting a dev server or depending on a browser.
+registerHooks({
+  load(url, context, next) {
+    if (!url.endsWith('.svelte') && !url.endsWith('.svelte.js')) return next(url, context);
+    const source = readFileSync(new URL(url), 'utf8');
+    const compiler = url.endsWith('.svelte') ? compile : compileModule;
+    return { format: 'module', shortCircuit: true, source: compiler(source, { filename: url, generate: 'server' }).js.code };
+  },
+});
+const { default: Card } = await import('../src/lib/TaskCard.svelte');
+const draw = (t, extra = {}) => render(Card, {
+  props: { t, open: true, questions: [], actions: { state: questionState() }, comment: '', starting: null, ...extra },
+}).body;
+
+test('a row without either new field renders with empty notes and Now off', () => {
+  for (const board of [true, false]) {
+    const html = draw(old, { board });
+    assert.match(html, /Check the list/);
+    assert.match(html, /aria-label="Notes"[^>]*><\/textarea>/);
+    assert.match(html, /aria-pressed="false"[^>]*>Mark now/);
+    assert.match(draw(flagged, { board, open: false }), />Now<\/span>/);
+  }
+});
+
+test('one answer box, with the warning, even with more than one open question', () => {
+  const html = draw(parked, { questions: [...questions, { id: 'other' }] });
+  assert.equal(html.match(/<input /g)?.length, 1);
+  assert.match(html, /third-party content/);
+  assert.match(html, /answer &amp; resume/);
+  assert.doesNotMatch(html, /Start run|Steer run|aria-label="Comment"/);
+});
+
+test('the running card offers steering but no status move, and shows only run evidence', () => {
+  const html = draw({ ...live, run: { turn: 3, current_tool: 'read', summary: 'unverified' } }, { board: true });
+  assert.match(html, /Steer the live run/);
+  assert.match(html, /turn 3/);
+  assert.match(html, /read/);
+  assert.doesNotMatch(html, /unverified|Move…|work on it|>drop</);
+});
+
+test('an unsaved draft outranks a poll and never fills the instruction box', () => {
+  const html = draw({ ...old, notes: 'stored words' }, { draft: 'edited words', problem: 'Write refused.' });
+  assert.match(html, /Write refused\./);
+  assert.match(html, /aria-label="Notes"[^>]*>edited words<\/textarea>/);
+  assert.match(html, /aria-label="Comment"[^>]*><\/textarea>/);
+  assert.doesNotMatch(html, /stored words/);
+  assert.match(draw({ ...old, notes: 'saved words' }), />saved words<\/textarea>/);
+});
+
+// The instruction is singular on the wire. Empty notes and false are writes.
+const original = globalThis.fetch;
+const calls = [];
+try {
+  globalThis.fetch = async (path, init) => {
+    assert.equal(init.method, 'POST');
+    assert.equal(init.headers.get('X-Mecha-Request'), '1');
+    calls.push([path, JSON.parse(init.body)]);
+    return Response.json({ ok: true });
+  };
+  await writeTask('a', { notes: 'for later' });
+  await writeTask('a', { notes: '' });
+  await writeTask('a', { now: false });
+  await steerTask('a', 'change direction');
+  await startTask('a', 'check the index');
+  await startTask('a');
+  test('notes, flags, steering and background work post only their own fields', () => {
+    assert.deepEqual(calls, [
+      ['/api/tasks/set', { task: 'a', notes: 'for later' }],
+      ['/api/tasks/set', { task: 'a', notes: '' }],
+      ['/api/tasks/set', { task: 'a', now: false }],
+      ['/api/tasks/steer', { task: 'a', text: 'change direction' }],
+      ['/api/tasks/work', { task: 'a', note: 'check the index' }],
+      ['/api/tasks/work', { task: 'a' }],
+    ]);
+  });
+  globalThis.fetch = async () => new Response('Nothing to change.', { status: 400 });
+  await assert.rejects(writeTask('a', { now: true }), /Nothing to change\./);
+} finally {
+  globalThis.fetch = original;
+}
+
+console.log(`\n${passed} passed, 0 failed`);

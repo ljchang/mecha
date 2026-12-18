@@ -1161,7 +1161,9 @@ server says so instead of showing an empty board.
 | `add` | `--project <NAME>` | parent project — **must already name a node on the graph**; an unknown name is an error, not an implicit node |
 | `add` | `--context <TAG>` | GTD context, e.g. `@email`, `@lab` |
 | `set` | `<ID>` | the task's node id, from `tasks list` |
-| `set` | `--status <S>` | `next`, `inbox`, `scheduled`, `waiting`, `done`, `dropped` |
+| `set` | `--status <S>` | `working`, `next`, `inbox`, `scheduled`, `waiting`, `done`, `dropped` |
+| `set` | `--notes <TEXT>` | Keep your own notes on the task. Pass `""` to clear them. |
+| `set` | `--now <true\|false>` | Set or clear the now flag independently of status. |
 | `set` | `--due` / `--defer` / `--context` / `--waiting-on` / `--project` | Omit to leave untouched; pass `""` to clear. Projects resolve by name or node ID. |
 | `set` | `--session <SESSION>` | The conversation working this task. Set by the harness that starts one, never typed by a person. |
 | `source` | `<ID>` | Read the source the task was captured from. |
@@ -1178,9 +1180,14 @@ A capture lands in `inbox` — captured, not yet committed to. `done` and
 reopens the task. Nothing here deletes, and there is no delete verb, because
 the board is the record.
 
-The omit-versus-empty distinction on `set` is the tool's and is passed through
-rather than reinterpreted — a driver that read "unset" as "clear" would wipe a
-due date every time somebody changed a status.
+Omitted fields stay unchanged. Mark a task `working` when you start it.
+It stays open and appears ahead of `next`. Only you can move it into or
+out of `working`, edit its notes or change its now flag. Runs can read the
+fields. Saving notes starts no work. Use `tasks work --note` to give a
+run an instruction.
+
+Older graph servers show empty notes and a false now flag. Update
+mecha-graph to write these fields or use `working`.
 
 **Closing a task appraises the run that served it.** The transition *into*
 `done` or `dropped` — and only that transition, once — builds an appraisal off
@@ -1194,7 +1201,8 @@ whether or not the appraisal does. See
 ```bash
 mecha tasks
 mecha tasks add --due +3d --context @lab -- Re-run the eval set on the new prefix
-mecha tasks set task-1a2b3c4d --status next
+mecha tasks set task-1a2b3c4d --status working --now true
+mecha tasks set task-1a2b3c4d --notes "Check the gauge twice"
 mecha tasks set task-1a2b3c4d --due ""          # clear it
 mecha tasks list --closed
 ```

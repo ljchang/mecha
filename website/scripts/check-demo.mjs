@@ -31,6 +31,7 @@ const {ROUTES} = await import(join(web, 'src/demo/index.js'));
 // An interpolation stands in for one path segment, which is exactly what the
 // routes match with `[^/]+`.
 const CALL = /(?:fetch|new EventSource)\(\s*[`'"]([^`'"]*)/g;
+const RUN_CALL = /(?:fetch|post)\(\s*[`'"]([^`'"]*)/g;
 
 const paths = new Set();
 const files = [join(web, 'src/App.svelte'), ...readdirSync(lib).map((f) => join(lib, f))];
@@ -38,9 +39,11 @@ for (const file of files) {
   // `.svelte.js` too: a runes module (mail-queue.svelte.js) makes API calls
   // that no component names any more, and a guard that skipped it would pass
   // green through a rename of every endpoint it holds.
-  if (!/\.svelte(\.js)?$/.test(file)) continue;
+  // Run cards share their reads and writes with the original panes.
+  const runActions = file === join(lib, 'run-actions.js');
+  if (!/\.svelte(\.js)?$/.test(file) && !runActions) continue;
   const source = readFileSync(file, 'utf8');
-  for (const [, raw] of source.matchAll(CALL)) {
+  for (const [, raw] of source.matchAll(runActions ? RUN_CALL : CALL)) {
     if (!raw.startsWith('/api/')) continue;
     // Drop the query string and substitute interpolations with a placeholder
     // segment, so `/api/chat/${key}/send` is checked as a real path shape.

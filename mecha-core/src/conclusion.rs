@@ -8,10 +8,15 @@
 //! as the answer, and a run whose send was refused says so only in whatever
 //! the model chose to write last.
 //!
-//! [`Conclusion`] is the one answer, and it is **a pure function of the
-//! record**. The ledger stores the facts, so a row written
-//! before this module existed has one too, and what a run says about its own
-//! work never enters it (`CLAUDE.md`, "everything a model says about its own
+//! [`Conclusion`] is the one answer, and it is **derived from what was
+//! recorded and nothing else**: [`Facts::conclusion`] is a pure function,
+//! and what a run says about its own work never enters it. The record is
+//! in two places, though. A ledger row or an outcome holds counts; the
+//! run's transcript holds one row per call, which says *which* guard
+//! refused. So [`RunRecord::ending_in`] and [`Turn::read`] read a file,
+//! and a row whose counts show a refusal while its transcript is gone
+//! concludes with the counts alone and names no guard. A row written
+//! before this module existed has counts and so has a conclusion too (`CLAUDE.md`, "everything a model says about its own
 //! work is hearsay").
 //!
 //! It says how the run *ended*. Whether a question it parked has since been
@@ -26,10 +31,15 @@
 //! "cut short", because [`StopCause::cut_short`] already means the narrower
 //! one.
 
+use std::io::BufRead;
+use std::path::Path;
+
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::agent::StopCause;
-use crate::session::RunStats;
+use crate::agent::{Conversation, StopCause, Taint};
+use crate::session::call::{BlockedBy, Call, Disposition};
+use crate::session::{Record, RunStats, Session};
 use crate::trigger::{RunRecord, RunStatus};
 
 /// Derived from the run record. The notification log carries the word the
@@ -116,7 +126,7 @@ pub struct Facts {
     /// Calls a policy, a hook or an approver refused. `None` on a record
     /// from before the count was kept: unknown, never zero.
     pub refused: Option<u32>,
-    /// Sends the leak guard or the interlock refused.
+    /// Sends refused outright or on escalation.
     pub blocked_sends: u32,
     /// Calls the outbox staged for the owner.
     pub staged: u32,
@@ -194,54 +204,287 @@ impl From<&RunRecord> for Facts {
     }
 }
 
+/// The guard belongs only to a block. A question or a partial answer
+/// takes precedence even when a send was refused along the way.
+#[derive(Debug, Clone, Copy)]
+pub struct Ending {
+    pub conclusion: Conclusion,
+    pub blocked_by: Option<BlockedBy>,
+    pub blocked_sends: u32,
+}
+
+#[derive(Default)]
+struct Calls {
+    total: u32,
+    refused: u32,
+    sends: u32,
+    guard: Option<BlockedBy>,
+}
+
+/// Lower ranks win. Keep the send flag in step with `Checked::blocked_send`.
+fn guard_priority(guard: BlockedBy) -> (u8, bool) {
+    match guard {
+        BlockedBy::Interlock => (0, true),
+        BlockedBy::LeakGuard => (1, true),
+        BlockedBy::EscalatedForbid => (2, true),
+        BlockedBy::Policy => (3, false),
+        BlockedBy::AccessEscalation => (4, false),
+        BlockedBy::Hook => (5, false),
+        BlockedBy::PhaseGate => (6, false),
+        BlockedBy::Restriction => (7, false),
+        BlockedBy::TaskBatch => (8, false),
+        BlockedBy::SandboxChanged => (9, false),
+        BlockedBy::PictureAlreadyStarted => (10, false),
+        BlockedBy::QueueBusy => (11, false),
+        BlockedBy::StoppedWhileWaiting => (12, false),
+        BlockedBy::ToolFlag => (13, false),
+        BlockedBy::ArgumentGuard => (14, false),
+        BlockedBy::Unknown => (u8::MAX, false),
+    }
+}
+
+impl Calls {
+    fn count(&mut self, call: &Call) {
+        // RunStats::of_run and the trigger ledger both exclude checks and recalls.
+        if call.harness {
+            return;
+        }
+        self.total += 1;
+        // Both set ToolCallTrace::denied. A human denial names no guard.
+        if matches!(call.disposition, Disposition::Denied | Disposition::Blocked) {
+            self.refused += 1;
+        }
+        if let Some(guard) = call.blocked_by.filter(|g| *g != BlockedBy::Unknown) {
+            let (priority, send) = guard_priority(guard);
+            self.sends += u32::from(send);
+            if self
+                .guard
+                .is_none_or(|old| priority < guard_priority(old).0)
+            {
+                self.guard = Some(guard);
+            }
+        }
+    }
+
+    fn ending(&self, mut facts: Facts) -> Ending {
+        // Replace the denominator too. Mixing sources can make a partial
+        // refusal look like every call was refused.
+        if self.total > 0 {
+            facts.tool_calls = self.total;
+            facts.refused = Some(self.refused);
+            facts.blocked_sends = self.sends;
+        }
+        let conclusion = facts.conclusion();
+        Ending {
+            conclusion,
+            blocked_by: self.guard.filter(|_| conclusion == Conclusion::Blocked),
+            blocked_sends: facts.blocked_sends,
+        }
+    }
+}
+
+/// A single outcome and its calls. Taint belongs to the whole conversation.
+#[derive(Default)]
+pub struct Turn {
+    pub stats: Option<RunStats>,
+    pub taint: Option<Taint>,
+    calls: Calls,
+    skipped: bool,
+}
+
+type Window = (DateTime<Utc>, DateTime<Utc>);
+
+impl Turn {
+    /// Same selection as Session::outcome_and_taint. The workflow can
+    /// finish before the owner continues in the very same transcript.
+    pub fn read(path: &Path, during: Option<Window>) -> anyhow::Result<Self> {
+        Self::scan(path, during, false)
+    }
+
+    fn scan(path: &Path, during: Option<Window>, first: bool) -> anyhow::Result<Self> {
+        // This runs on a poll, and a transcript is mostly message bodies.
+        // `record` is the serde tag, so it is the first key of every line
+        // this crate writes: the kind is read off the front of the line and
+        // a body is never tokenized. A line shaped otherwise is parsed for
+        // its tag, so prose inside a message is never mistaken for a call.
+        #[derive(Deserialize)]
+        struct Tag {
+            record: String,
+        }
+        const FRONT: &str = "{\"record\":\"";
+        let mut turn = Self::default();
+        let mut calls = Calls::default();
+        let mut run = None;
+        let file = std::fs::File::open(path)?;
+        for bytes in std::io::BufReader::new(file).split(b'\n') {
+            // A killed writer can leave even a UTF-8 character unfinished.
+            let bytes = bytes?;
+            let Ok(line) = std::str::from_utf8(&bytes) else {
+                turn.skipped = true;
+                continue;
+            };
+            if line.trim().is_empty() {
+                continue;
+            }
+            let parsed;
+            let kind = match line
+                .strip_prefix(FRONT)
+                .filter(|_| line.trim_end().ends_with('}'))
+                .and_then(|rest| rest.split_once('"'))
+            {
+                Some((kind, _)) => kind,
+                None => {
+                    let Ok(tag) = serde_json::from_str::<Tag>(line) else {
+                        turn.skipped = true;
+                        continue;
+                    };
+                    parsed = tag.record;
+                    parsed.as_str()
+                }
+            };
+            match kind {
+                "call" | "outcome" | "taint" => {}
+                "run_error" if first => break,
+                "run_error" | "message" | "rewrite" | "extend" | "config" => {
+                    calls = Calls::default();
+                    run = None;
+                    continue;
+                }
+                _ => continue,
+            }
+            match serde_json::from_str::<Record>(line) {
+                Ok(Record::Call { session_id, call }) => {
+                    if path.file_stem().and_then(|s| s.to_str()) != Some(session_id.as_str())
+                        || call.run_id.is_empty()
+                    {
+                        turn.skipped = true;
+                        continue;
+                    }
+                    // A failed run may have left calls without an outcome.
+                    if run.as_ref() != Some(&call.run_id) {
+                        calls = Calls::default();
+                        run = Some(call.run_id.clone());
+                    }
+                    calls.count(&call);
+                }
+                Ok(Record::Outcome(stats)) => {
+                    if first {
+                        break;
+                    }
+                    if during.is_none_or(|(start, end)| {
+                        turn.stats.is_none()
+                            && stats.ended_at.is_some_and(|at| start <= at && at <= end)
+                    }) {
+                        turn.stats = Some(stats);
+                        turn.calls = calls;
+                    }
+                    calls = Calls::default();
+                    run = None;
+                }
+                Ok(Record::Taint(t)) => turn.taint.get_or_insert_default().merge(t),
+                Err(_) => turn.skipped = true,
+                Ok(_) => {}
+            }
+        }
+        if first {
+            turn.calls = calls;
+        }
+        Ok(turn)
+    }
+
+    pub fn ending(&self, errored: bool, asked: bool) -> Ending {
+        let facts = turn_facts(self.stats.as_ref(), errored, asked);
+        if !self.skipped {
+            return self.calls.ending(facts);
+        }
+        // A line could not be read, so the rows are a partial set and must
+        // not overrule the outcome's own counts: the unread line may be
+        // the refused send. The counts conclude; the rows that were read
+        // may still name the guard of a block the counts found.
+        let mut ending = Calls::default().ending(facts);
+        if ending.conclusion == Conclusion::Blocked {
+            ending.blocked_by = self.calls.guard;
+        }
+        ending
+    }
+}
+
 impl RunRecord {
-    /// How this fire ended. A row that only accounts for a slot is
-    /// `Skipped`, and a status this build cannot name is `Unknown`.
-    pub fn conclusion(&self) -> Conclusion {
+    /// A trigger starts its own session. Any resumed turn belongs to the
+    /// person who opened it, even if it answered the trigger's question.
+    pub fn ending_in(&self, sessions: Option<&Path>) -> Ending {
+        let facts = Facts::from(self);
+        let mut ending = Calls::default().ending(facts);
         match self.status {
-            RunStatus::SkippedOverlap | RunStatus::SkippedStale => Conclusion::Skipped,
-            RunStatus::Unknown => Conclusion::Unknown,
-            RunStatus::Ok | RunStatus::Error | RunStatus::Waiting => Facts::from(self).conclusion(),
+            RunStatus::SkippedOverlap | RunStatus::SkippedStale => {
+                ending.conclusion = Conclusion::Skipped
+            }
+            RunStatus::Unknown => ending.conclusion = Conclusion::Unknown,
+            // The ledger's own counts say whether anything was refused.
+            // Where they say nothing was, the rows could only agree, and
+            // this is read for every row of a polled feed: no file is
+            // opened. A row from before the count was kept is read.
+            RunStatus::Ok
+                if self.session_id.is_some()
+                    && (self.tool_denied != Some(0) || self.blocked_sends > 0) =>
+            {
+                let turn = sessions
+                    .zip(self.session_id.as_deref())
+                    .and_then(|(dir, id)| {
+                        let name = format!("{id}.jsonl");
+                        if Path::new(&name).file_name()? != name.as_str() {
+                            return None;
+                        }
+                        Turn::scan(&dir.join(name), None, true).ok()
+                    });
+                // The board can show surviving checkpoints. Partial call
+                // counts cannot overrule the ledger or prove a clean finish.
+                if let Some(turn) = turn.filter(|t| !t.skipped) {
+                    ending = turn.calls.ending(facts);
+                } else if ending.conclusion == Conclusion::Done {
+                    ending.conclusion = Conclusion::Unknown;
+                }
+            }
+            _ => {}
         }
+        ending
+    }
+
+    pub fn conclusion(&self) -> Conclusion {
+        self.ending_in(Session::default_dir().ok().as_deref())
+            .conclusion
     }
 }
 
-/// From a transcript's outcome record, for a run with no ledger row (a task
-/// run, a woken follow-up). The record cannot say two things, so the caller
-/// does: `errored`, because a run that failed may have written no outcome at
-/// all, and `asked`, which the question store knows.
-///
-/// One place this is weaker than a ledger row: `RunStats::tool_denied` is a
-/// plain count that defaults to zero, so a transcript from before it was
-/// kept reads "refused nothing" where the truth is unknown. Such a run can
-/// conclude `Done` where it was `Blocked`, never the reverse.
-pub fn of_stats(stats: &RunStats, errored: bool, asked: bool) -> Conclusion {
-    Facts {
+fn turn_facts(stats: Option<&RunStats>, errored: bool, asked: bool) -> Facts {
+    let mut facts = Facts {
         errored,
-        delivery_failed: false,
         asked,
-        stop_cause: stats.stop_cause,
-        tool_calls: stats.tool_calls,
-        refused: Some(stats.tool_denied),
-        blocked_sends: stats.blocked_sends,
-        staged: stats.tool_staged,
+        ..Facts::default()
+    };
+    if let Some(stats) = stats {
+        facts.stop_cause = stats.stop_cause;
+        facts.tool_calls = stats.tool_calls;
+        facts.refused = Some(stats.tool_denied);
+        facts.blocked_sends = stats.blocked_sends;
+        facts.staged = stats.tool_staged;
     }
-    .conclusion()
+    facts
 }
 
-/// A failed run may leave no outcome. The workflow still records its
-/// failure and a parked question takes precedence over it. Without any
-/// of those facts, there is no evidence of completion.
-pub fn of_turn(stats: Option<&RunStats>, errored: bool, asked: bool) -> Conclusion {
-    match stats {
-        Some(stats) => of_stats(stats, errored, asked),
-        None => Facts {
-            errored,
-            asked,
-            ..Facts::default()
-        }
-        .conclusion(),
+/// A live task has its own buffer, even if writing the outcome failed.
+/// Reading the last outcome on disk could ring for the preceding turn.
+pub fn of_live_turn(
+    convo: &Conversation,
+    stats: Option<&RunStats>,
+    errored: bool,
+    asked: bool,
+) -> Conclusion {
+    let mut calls = Calls::default();
+    for call in convo.calls.iter() {
+        calls.count(call);
     }
+    calls.ending(turn_facts(stats, errored, asked)).conclusion
 }
 
 #[cfg(test)]
@@ -315,7 +558,10 @@ mod tests {
     #[test]
     fn an_unrecorded_or_unattributed_stop_is_unknown_and_never_done() {
         let stats = RunStats::default();
-        assert_eq!(of_stats(&stats, false, false), Conclusion::Unknown);
+        assert_eq!(
+            of_live_turn(&Conversation::new(), Some(&stats), false, false),
+            Conclusion::Unknown
+        );
         let facts = Facts {
             stop_cause: Some(StopCause::Interrupted),
             ..completed()
@@ -448,5 +694,252 @@ mod tests {
             serde_json::to_string(&Conclusion::NeedsYou).unwrap(),
             "\"needs-you\""
         );
+    }
+    fn call(disposition: &str, guard: Option<&str>, ordinal: usize) -> serde_json::Value {
+        serde_json::json!({
+            "record":"call", "session_id":"test", "version":1, "run_id":"a",
+            "batch":0, "ordinal":ordinal, "tool_use_id":"reused", "name":"fixture",
+            "effect":"read", "harness":false, "disposition":disposition, "blocked_by":guard,
+            "is_error":true, "not_dispatched":false, "input_sha256":"fixture",
+            "input_bytes":1, "completion_order":ordinal
+        })
+    }
+
+    #[test]
+    fn a_successful_harness_check_cannot_hide_two_denied_model_calls() {
+        let dir = crate::testdir::TestDir::new("check");
+        let path = dir.join("test.jsonl");
+        let first = call("denied", None, 0);
+        let second = call("denied", None, 1);
+        let mut check = call("ran", None, 0);
+        check["batch"] = 1.into();
+        check["harness"] = true.into();
+        check["is_error"] = false.into();
+        let outcome = serde_json::json!({"record":"outcome", "stop_cause":"completed",
+            "tool_calls":2, "tool_denied":2});
+        std::fs::write(&path, format!("{first}\n{second}\n{check}\n{outcome}\n")).unwrap();
+        let mut row = RunRecord::started("check", None, false);
+        row.status = RunStatus::Ok;
+        row.session_id = Some("test".into());
+        row.tool_calls = 2;
+        row.tool_denied = Some(2);
+        assert_eq!(row.ending_in(Some(&dir)).conclusion, Conclusion::Blocked);
+        let turn = Turn::read(&path, None).unwrap();
+        assert_eq!(turn.ending(false, false).conclusion, Conclusion::Blocked);
+    }
+
+    #[test]
+    fn an_interlocked_harness_check_neither_blocks_nor_names_a_guard() {
+        let mut convo = Conversation::new();
+        let rows = convo
+            .calls
+            .issue([("a", "check", &serde_json::json!({}))], true, &[], |_| {
+                crate::tool::effect::EffectClass::Read
+            });
+        rows[0]
+            .as_mut()
+            .unwrap()
+            .blocked(0, BlockedBy::Interlock, "blocked");
+        let stats = RunStats {
+            stop_cause: Some(StopCause::Completed),
+            ..RunStats::default()
+        };
+        assert_eq!(
+            of_live_turn(&convo, Some(&stats), false, false),
+            Conclusion::Done
+        );
+
+        let dir = crate::testdir::TestDir::new("interlocked-check");
+        let path = dir.join("test.jsonl");
+        let check = Record::Call {
+            session_id: "test".into(),
+            call: convo.calls.iter().next().unwrap().clone(),
+        };
+        let mut log = crate::session::encode_record_line(&check).unwrap();
+        log.extend(crate::session::encode_record_line(&Record::Outcome(stats)).unwrap());
+        std::fs::write(&path, log).unwrap();
+        let ending = Turn::read(&path, None).unwrap().ending(false, false);
+        assert_eq!(ending.conclusion, Conclusion::Done);
+        assert_eq!(ending.blocked_sends, 0);
+        assert_eq!(ending.blocked_by, None);
+    }
+
+    #[test]
+    fn the_scheduled_runs_calls_override_both_ledger_counts_in_either_direction() {
+        let _home = crate::work::tests::HomeGuard::new();
+        let dir = crate::session::Session::default_dir().unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut row = RunRecord::started("check", None, false);
+        row.status = RunStatus::Ok;
+        row.session_id = Some("test".into());
+        let path = dir.join("test.jsonl");
+        let outcome = serde_json::json!({"record":"outcome"});
+        let send = call("blocked", Some("leak_guard"), 0);
+        let ran = call("ran", None, 0);
+        std::fs::write(&path, format!("{send}\n{outcome}\n{ran}\n{outcome}\n")).unwrap();
+        assert_eq!(row.conclusion(), Conclusion::Blocked);
+        row.blocked_sends = 1;
+        row.tool_calls = 2;
+        row.tool_denied = Some(2);
+        std::fs::write(&path, format!("{ran}\n{outcome}\n{send}\n{outcome}\n")).unwrap();
+        assert_eq!(row.conclusion(), Conclusion::Done);
+        std::fs::write(&path, format!("{outcome}\n{send}\n{outcome}\n")).unwrap();
+        assert_eq!(row.conclusion(), Conclusion::Blocked);
+    }
+
+    #[test]
+    fn a_bad_row_keeps_the_surrounding_evidence_but_cannot_clear_a_trigger() {
+        let dir = crate::testdir::TestDir::new("bad-row");
+        let path = dir.join("test.jsonl");
+        let mut row = RunRecord::started("check", None, false);
+        row.status = RunStatus::Ok;
+        row.session_id = Some("test".into());
+        let mut foreign = call("blocked", Some("interlock"), 1);
+        foreign["session_id"] = "other".into();
+        let ran = call("ran", None, 0);
+        let outcome = serde_json::json!({"record":"outcome","stop_cause":"completed"});
+        for bad in [
+            r#"{"record":"ca"#,
+            r#"{"record":"call"}"#,
+            r#"{"record":"message","text":"torn"#,
+            &foreign.to_string(),
+        ] {
+            std::fs::write(&path, format!("{ran}\n{bad}\n{outcome}\n")).unwrap();
+            let turn = Turn::read(&path, None).unwrap();
+            assert_eq!(turn.calls.total, 1);
+            assert_eq!(turn.ending(false, false).conclusion, Conclusion::Done);
+            assert_eq!(row.ending_in(Some(&dir)).conclusion, Conclusion::Unknown);
+        }
+    }
+
+    /// The unread line may be the refused send. The outcome's own counts
+    /// still say one was refused, and a partial set of rows cannot say
+    /// otherwise.
+    #[test]
+    fn a_torn_call_line_cannot_turn_a_blocked_run_into_a_clean_one() {
+        let dir = crate::testdir::TestDir::new("torn-send");
+        let path = dir.join("test.jsonl");
+        let send = call("blocked", Some("leak_guard"), 0).to_string();
+        let ran = call("ran", None, 1);
+        let outcome = serde_json::json!({"record":"outcome","stop_cause":"completed",
+            "tool_calls":2, "tool_denied":1, "blocked_sends":1});
+        std::fs::write(&path, format!("{send}\n{ran}\n{outcome}\n")).unwrap();
+        let whole = Turn::read(&path, None).unwrap().ending(false, false);
+        assert_eq!(whole.conclusion, Conclusion::Blocked);
+        assert_eq!(whole.blocked_by, Some(BlockedBy::LeakGuard));
+        std::fs::write(&path, format!("{}\n{ran}\n{outcome}\n", &send[..40])).unwrap();
+        let torn = Turn::read(&path, None).unwrap().ending(false, false);
+        assert_eq!(torn.conclusion, Conclusion::Blocked);
+        assert_eq!(torn.blocked_by, None);
+    }
+
+    #[test]
+    fn an_unreadable_session_cannot_certify_a_clean_finish() {
+        let _home = crate::work::tests::HomeGuard::new();
+        let mut row = RunRecord::started("check", None, false);
+        row.status = RunStatus::Ok;
+        assert_eq!(row.conclusion(), Conclusion::Done);
+        row.session_id = Some("test".into());
+        assert_eq!(row.conclusion(), Conclusion::Unknown);
+        let dir = crate::session::Session::default_dir().unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("test.jsonl"), r#"{"record":"call","#).unwrap();
+        assert_eq!(row.conclusion(), Conclusion::Unknown);
+        row.stop_cause = Some(StopCause::Shutdown);
+        assert_eq!(row.conclusion(), Conclusion::Incomplete);
+    }
+
+    /// The feed polls every row. A row whose own counts say nothing was
+    /// refused has nothing to learn from its transcript and opens no file,
+    /// so a transcript that is gone does not make it unknown.
+    #[test]
+    fn a_row_refused_nothing_is_concluded_without_its_transcript() {
+        let _home = crate::work::tests::HomeGuard::new();
+        let mut row = RunRecord::started("check", None, false);
+        row.status = RunStatus::Ok;
+        row.session_id = Some("gone".into());
+        row.tool_calls = 3;
+        row.tool_denied = Some(0);
+        assert_eq!(row.conclusion(), Conclusion::Done);
+        row.tool_denied = Some(1);
+        assert_eq!(row.conclusion(), Conclusion::Unknown);
+        row.tool_denied = Some(0);
+        row.blocked_sends = 1;
+        assert_ne!(row.conclusion(), Conclusion::Done);
+    }
+
+    /// A message body that quotes a call record is not a call, and a line
+    /// not written tag first is still read by its tag.
+    #[test]
+    fn the_kind_is_read_off_the_front_of_a_line_and_prose_is_never_a_call() {
+        let dir = crate::testdir::TestDir::new("front");
+        let path = dir.join("test.jsonl");
+        let outcome = serde_json::json!({"record":"outcome","stop_cause":"completed",
+            "tool_calls":1, "tool_denied":0});
+        let prose = serde_json::json!({"record":"note-from-a-later-build",
+            "text": call("blocked", Some("interlock"), 0).to_string()});
+        std::fs::write(&path, format!("{prose}\n {outcome}\n")).unwrap();
+        let ending = Turn::read(&path, None).unwrap().ending(false, false);
+        assert_eq!(ending.conclusion, Conclusion::Done);
+        assert!(ending.blocked_by.is_none());
+    }
+    #[test]
+    fn only_denied_and_blocked_are_refusals_and_only_guards_have_names() {
+        let dir = crate::testdir::TestDir::new("refusals");
+        let path = dir.join("test.jsonl");
+        let outcome = serde_json::json!({"record":"outcome","stop_cause":"completed",
+            "tool_calls":8, "tool_denied":0});
+        let denied = call("denied", None, 0);
+        let read = |second| {
+            std::fs::write(&path, format!("{denied}\n{second}\n{outcome}")).unwrap();
+            Turn::read(&path, None).unwrap().ending(false, false)
+        };
+        let human = read(call("denied", None, 1));
+        assert_eq!(human.conclusion, Conclusion::Blocked);
+        assert_eq!(human.blocked_by, None);
+        let mixed = read(call("blocked", Some("hook"), 1));
+        assert_eq!(mixed.conclusion, Conclusion::Blocked);
+        assert_eq!(mixed.blocked_by, Some(BlockedBy::Hook));
+        for other in [
+            "ran",
+            "staged",
+            "malformed_input",
+            "unknown_tool",
+            "staging_failed",
+            "not_dispatched",
+            "discarded",
+            "pending",
+            "unsettled",
+        ] {
+            assert_eq!(
+                read(call(other, None, 1)).conclusion,
+                Conclusion::Done,
+                "{other}"
+            );
+        }
+    }
+
+    #[test]
+    fn guard_priority_is_independent_of_call_order_and_hidden_on_a_higher_conclusion() {
+        let dir = crate::testdir::TestDir::new("guards");
+        let path = dir.join("test.jsonl");
+        for guards in [
+            ["policy", "escalated_forbid", "leak_guard", "interlock"],
+            ["interlock", "leak_guard", "escalated_forbid", "policy"],
+        ] {
+            let mut log = String::new();
+            for (i, guard) in guards.into_iter().enumerate() {
+                log.push_str(&format!("{}\n", call("blocked", Some(guard), i)));
+            }
+            log.push_str(r#"{"record":"outcome","stop_cause":"completed"}"#);
+            std::fs::write(&path, log).unwrap();
+            let turn = Turn::read(&path, None).unwrap();
+            let ending = turn.ending(false, false);
+            assert_eq!(ending.blocked_sends, 3);
+            assert_eq!(ending.blocked_by, Some(BlockedBy::Interlock));
+            let asked = turn.ending(true, true);
+            assert_eq!(asked.conclusion, Conclusion::NeedsYou);
+            assert_eq!(asked.blocked_by, None);
+        }
     }
 }

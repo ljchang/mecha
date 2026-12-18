@@ -6910,9 +6910,26 @@ turn the board into "no tasks". The one shared helper is `setup::find_tool`,
 because two copies of that rule is two places for a hardcoded `graph__` to
 creep back in.
 
+**Working is open, alongside next.** The graph orders it first.
+`closure::TASK_STATUSES` mirrors that order for the brief. Only `W`
+selects `working` in the TUI. Space cycles through `next`, `inbox`,
+`scheduled` and `waiting` so it still works on older graphs. It reopens
+a closed task to `inbox` and moves a `working` task to `next`.
+`now` is a separate flag. A task's `notes` are the owner's text and
+start nothing. They are distinct from the instruction on `tasks work
+--note` and stay out of the seed, notifications and closure record,
+including errors. A run can read the board. `tasks::task_outcome` removes
+`notes` throughout the update echo before the web board or Slack sees it.
+Slack reads `task.status` and `task.name` from that same reply.
+For older graphs the CLI listing supplies `notes: null` and
+`now: false`, so the web board sees
+the same shape. `tasks::check_fields` checks the update schema before
+a mixed edit can land in part on a server that ignores unknown fields.
+
 **On the web, the board and the review queues share one tab with
 To do, Review and Jobs** (`web/src/lib/Work.svelte`). The split is by who
-acts next. *To do* is the owner's own tasks. *Review* is what mecha needs
+acts next. *To do* opens on the owner's Next list and can include delegated
+tasks. *Review* is what mecha needs
 a verdict on — results, run questions, the graph queue, the front door and
 proposals. *Jobs* holds scheduled jobs, runs in flight and workflows.
 D4 (2026-12-14, `DRAFTS-HOME-DESIGN.md` §3.4) reverses the Outbox part of
@@ -6934,8 +6951,9 @@ Drafts has its own nav entry at `#drafts`, whatever the board setting.
 The tab uses the shared keymap
 (`web/src/lib/keymap.js`): ↵ and `a` mark done, ⌫ drops, every change held
 `HOLD_MS` with `z` to undo, the circle going through the same hold. To do
-orders by due date across the view (`byDue`), not status-first as the board
-returns it. **The owner's manual order is theirs alone:** a drag (or ⌥↑/⌥↓, or an open card's *move up* / *move down*, the touch
+orders open tasks by due date across the view by default (`compareDue`).
+**The owner's manual order is theirs alone.** A drag (or ⌥↑/⌥↓, or an
+open card's *move up* / *move down*, the touch
 route — HTML5 drag fires nothing for a finger) writes `position` through `/api/tasks/order` → `mecha-graph task-position`,
 the owner's lane, which is deliberately not a `kg_task_update` field, so no
 model can rearrange the list. The first move places every task on screen
@@ -6947,10 +6965,25 @@ read the numbers as one board order. A task that changes status carries its
 old view's number into the new one — a `scheduled` task placed at 1 surfaces
 as `next` tied with the owner's own first — and the tie falls back to the
 board's order until the next drag in that view renumbers it; known, and
-self-healing, rather than rewritten on every status change. The sort
-choice lives for the page's life only (the page stores nothing on the
-device), so a reload starts on due date — the dragged order also breaks
-due-date ties, so it shows through the default view.
+self-healing, rather than rewritten on every status change.
+
+**List and Board share one card and one hold.** `taskView` reads only
+closed choices from the hash so a reload restores the view without
+writing task text to browser storage. `orderTasks` compares positions
+within each list. Only the full owner list writes positions. Renumbering
+a filtered subset would collide with the tasks it hid. A board drag
+uses pointer capture on a grip so a finger elsewhere can still scroll.
+It changes status through `holdStatus`, as does the card's Move control.
+`working` means the owner started work. A live `waiting_on` marker takes
+precedence over every status in `columnOf` and blocks moves. A stale
+marker (`stalled`) must leave the owner free to move the task.
+
+**Saving notes starts nothing.** `writeTask` sends `notes` or `now` to
+the board. Only a comment can supply the singular `note` to `startTask`.
+`commentAction` routes live input to steering and a parked answer to
+`RunQuestion`. An unread question store cannot authorize a fresh start.
+Drafts stay in memory by task or question id across polls and layout
+changes, including after a refusal.
 
 The modal drives the CLI, on the `/triggers` rule, so nothing it can do is
 missing from a script. Three decisions on top of that:
@@ -6965,10 +6998,12 @@ missing from a script. Three decisions on top of that:
   model's** — closing a task consumes §5.4's one-shot closure appraisal, so
   on every model-facing registry `kg_task_update` is wrapped
   (`closure_guard::ClosedStatusGuard`, `setup::build`, inherited by
-  subagents) to refuse a `status` of `done`/`dropped` and point at
-  `mecha tasks set`, which closes *and* appraises. Every other field of the
-  tool passes through; D6's outright withholding on delegated runs is
-  unchanged and sits on top.
+  subagents) to refuse every status update. Only the prior row tells a
+  reopen or a move out of `working`. Both create and update refuse
+  `notes` and `now`, including clears, and creation also refuses `working`.
+  `tasks set` checks the caller and prior status so even a run's approved
+  shell cannot make these owner-only edits. D6 still withholds the update
+  tool entirely on delegated runs.
 - **A reload re-finds the cursor by id.** Changing a status is also the thing
   that *reorders* the board — actionable first, then by due date — so an index
   carried across a reload names a different task to the next keypress, and the
@@ -6984,8 +7019,8 @@ in it would be worse than not offering one.
 
 **A delegated run's seed points at context; it never pastes it.** The prompt
 is built by code from the board record (D4) — name, project, context, dates,
-`defer_until`, the owner's note — plus `captured_from`, the pointer saying
-what asked for the task. What the run may look up is *named*: the mail-thread
+`defer_until`, the owner's instruction for this run — plus `captured_from`, the
+pointer saying what asked for the task. What the run may look up is *named*: the mail-thread
 reader when the capture is mail, and whichever of `kg_search` / `kg_entity` /
 `kg_related` / `kg_timeline` this surface holds. Three rules on it, each a bug
 if undone. **The pointer, never the prose** — `captured_from` can point at
@@ -8360,7 +8395,7 @@ the task board rather than a run — at `pre_task_close`, `task_closed` and
 event as JSON on stdin. The point is that policy, redaction and logging attach
 *without* editing the loop. Four decisions carry it:
 
-- **The order in the dispatch path is interlock → hook → approver.** A hook can
+- **The order is interlock → argument guard → hook → approver.** A hook can
   narrow policy and never loosen security, and a `pre_tool` denial never
   reaches the human: mechanical policy is cheaper than an interruption, and a
   hook cannot be talked into clicking yes.
@@ -8399,12 +8434,12 @@ name fails on every start rather than only on the runs that needed it.
 
 ### Every task change carries who and where
 
-The graph keeps a log of each task's creation and status moves
-(`task_event`, mecha-graph's `gtd::TaskEvent`), so the time a task spends
-in each status can be read. The log is the graph's. What mecha adds is
-two words on each call it makes to `kg_task_create` and to
-`kg_task_update` with a status: who made the change and through which
-door (`closure::LogWords`, put on by `tasks::stamp`).
+The graph logs creation, status moves, changes to `now` and the fact
+that notes changed. Its `task_event` rows (mecha-graph's `gtd::TaskEvent`)
+keep the time spent in each status and never contain the note text.
+On each `kg_task_create` and each `kg_task_update` that sets status,
+notes or now, `tasks::stamp` adds two words for who made the change
+and through which door (`closure::LogWords`).
 
 - **The words are closed and are never a name.** The graph stores what
   it is given as a caller's claim, so mecha gives fixed labels: the actor
@@ -8423,10 +8458,13 @@ door (`closure::LogWords`, put on by `tasks::stamp`).
   `kg_task_update` on every model-facing registry and writes `model` /
   `tool-call` over whatever the call carried; `closure_guard::verify`
   fails the start if either tool is there unwrapped. A task tool routed
-  to the outbox is staged in place of the call, so the wrapper never
-  sees it; its release writes `model` / `outbox` instead
-  (`closure_guard::relabel_released`). The harness's own
-  calls go through a registry that was never wrapped, or through
+  to the outbox skips `Tool::call`, so `Agent::check` asks the wrapper's
+  `argument_refusal` about the model's own arguments before staging.
+  Hooks still see pinned defaults. At release, `closure_guard::relabel_released`
+  omits guarded fields that `OutboxItem::unedited_defaults` identifies as
+  unchanged pins, checks the remaining arguments and writes `model` /
+  `outbox`. Sending a default `now: false` would clear the owner's flag.
+  The harness's own calls go through a registry that was never wrapped, or through
   `Tool::unguarded`, and keep their words.
 - **Every status move goes through `mecha tasks set` or the harness's
   own `tasks::move_task`**, because the same guard refuses any status
@@ -8681,9 +8719,10 @@ carry:
 
 **A call's gate and its rendering are separate steps** (`CODE-MODE-DESIGN.md`
 §7). `Agent::dispatch`, which `run_tools` and `dispatch_one` wrap, runs each
-call's checks in `Agent::check` (phase gate, restriction, interlock, hooks,
-staging, rules, approver), runs a cleared call in `Agent::execute`, arms the
-taint from the raw output with `jobs::arm`, and only then renders it for the
+call's checks in `Agent::check` (phase gate, restriction, interlock,
+argument guard, hooks, staging, rules, approver), runs a cleared call in
+`Agent::execute`, arms the taint from the raw output with `jobs::arm`,
+and only then renders it for the
 context with `jobs::render`: the cap at `output_budget_bytes`, the spill
 behind `CAP_MARKER`, and the `mark_untrusted_output` wrapper. A late job
 result takes the same two through `jobs::settle`. `Agent::gate` is the
@@ -9823,6 +9862,9 @@ reboot. The owner can clear stale ownership with `workflow recover --reason` onl
 after confirming the old runner stopped. Recovery preserves partial effects and
 delivery uncertainty; `finish_task` requires the originating `run_id`, so an old
 completion or dropped guard cannot overwrite a replacement run.
+`WorkflowStore::start_task` records `started_by` alongside the new run id.
+The feed reads it only for a matching task and session. The writer uses
+the copy on `WorkflowRun` so a later start cannot change which rule applies.
 
 Web/voice turns record the incoming message before claiming the workflow run.
 A rejected transcript append leaves prior workflow verification untouched; it
@@ -9974,9 +10016,10 @@ child (`chat::answer_in_chat`): the conversation is resumed `by_owner`, and
 the owner's turn is begun through `begin_turn` — the page's approver at the
 chat's own mode, `owner_input`, never unattended — under the question store's
 lock (`QuestionStore::answer_with`), so two racing answers start one turn and a
-turn that cannot begin leaves the question open. The page stays on Tasks: the
-reply carries the chat's key for an *Open chat* there, and nothing navigates
-by itself. The resumed chat keeps its recorded taint and the card keeps its
+turn that cannot begin leaves the question open. The page stays on Tasks
+or Autopilot. The reply carries the session id for *Open chat*
+(`answeredChat`). The chat route looks up a session, so passing the live
+key there would 404. The resumed chat keeps its recorded taint and the card keeps its
 pre-answer taint warning; `mecha questions answer` refuses a `chat` question
 without consuming it. A question never expires (A3).
 
@@ -10000,12 +10043,22 @@ directly. A prefix search per missing transcript would scan the session
 directory once per missing row. Live and waiting tasks stay visible.
 An undated run stays only on an open task. A dead marker is unknown.
 A workflow can record failure even where the transcript has no outcome.
-`Session::outcome_and_taint` takes the first outcome between the workflow
-claim and finish. Writers record the outcome before finishing the
-workflow. Looking at the last outcome would give a follow-up the
-conclusion of the owner's next turn.
+`conclusion::Turn::read` takes the first outcome between the workflow
+claim and finish, as `Session::outcome_and_taint` does, and the calls
+that precede that outcome. Writers record the outcome before finishing
+the workflow. Looking at the last outcome would give a follow-up the
+conclusion of the owner's next turn. Taint still spans the conversation.
 Answers stay in Review, stops on the board card and dismissals on the
 workflow card.
+
+**Autopilot shares the actions as well as the feed** (`AUTOPILOT-DESIGN.md`
+§8). `runsOf` joins the open questions to the run rows and the shell's
+notification listing. Reading an alert never closes a question, and a
+stale alert cannot reopen one. Questions outlive the seven-day window.
+`RunQuestion.svelte` and `questionActions` keep the warning, the typed
+answer and the detached child's startup grace together on both pages.
+`stopTask` and `scheduleAction` also serve the original panes. Drafts
+owns review. `draftRoute` looks up a pending id only on a tap.
 
 **What the owner did about a woken answer is a sensor nothing reads**
 (`followup::measure`, `mecha followups measure`, design §Step 4): replied,
@@ -10171,14 +10224,30 @@ the app's shell.
   bell is built in `notifications.js` from closed words. A run's answer or
   summary never rides in one: it is read at a glance, out of the context
   that marks prose as a model's, and a run that read outside content would
-  otherwise choose the words.
-- **Only an unattended run whose conclusion interrupts is posted.**
+  otherwise choose the words. Autopilot follows the same rule for
+  `resultLine`. `runTitle` is the run's own name, as the Running now pane
+  draws it, and for a follow-up that name is the model's proposal, which
+  is why the bell carries only the key. Only the answer controls show the parked
+  question and its options, with the same warning as the board.
+- **A bell link names a run.** `hrefOf` carries its encoded notification
+  id. Two follow-ups can wake in the same chat. `runKey` uses the
+  workflow for those and the start in milliseconds for a schedule.
+  `RunRow` lacks the task run id, so `noticeFor` checks the newest post
+  for that task and session, including read posts. Searching only unread
+  posts could attach an earlier delegation's alert to a later one.
+- **Only an unattended run that passes `StartedBy::rings` is posted.**
+  `Source` identifies the record. `StartedBy` identifies who started
+  that run. A manager's attempt rings only for `NeedsYou` because the
+  owner loses nothing if the attempt fails. An absent or unrecognised
+  starter keeps the usual `Conclusion::interrupts` rule.
   Task starts and question resumes use their explicit `--unattended`
   flag. The workflow run id changes on each resume. A follow-up wakes
   once, so its workflow id identifies the run. Use the task key and a
   short follow-up key on the bell. A captured task name can repeat a
   mail subject and both the follow-up title and expectation quote model
-  text. `conclusion::of_turn` serves both the feed and these writers.
+  text. The feed and the writers use the same refusal rule. A live
+  task uses its own call buffer because a failed append can leave the
+  previous turn last on disk.
   `Conclusion::interrupts` includes needs you, blocked, failed, incomplete
   and delivery failed. A run that would otherwise be done concludes
   `DeliveryFailed` when `RunRecord::notify_error` is set. The slot stays
@@ -10195,11 +10264,18 @@ the app's shell.
   `Retired` carries the absolute position after each gap, so even a clear
   from a page opened before the cut stops at the right post. Unread
   alerts can exceed the target. Doctor reports the size and torn lines.
-- **The stream watches the file.** The writers are other processes (the
-  trigger daemon, a detached run), so there is no channel to subscribe to;
+- **Quiet hours hold unread posts at the reader.** Writers append at once.
+  The bell checks `WorkflowStore::policy_if_set` and `AttentionPolicy::quiet`
+  in the policy's zone. An unset policy leaves the bell active all day.
+  Held items stay visible and can be marked read. Only ready items count
+  or enter the page's set of ids already seen for toasts.
+- **The stream watches the file and the clock.** Other processes write to
+  the log, so there is no channel to subscribe to.
   `GET /api/notifications/events` re-sends the folded listing when the
-  file changes, including a same-length replacement. An unreadable
-  log is an `error` on the page. Unreadable lines make the unread count a lower
+  file changes, including a same-length replacement, or when the quiet
+  state changes. Reading `Clock` on each check releases held items even
+  when nothing else is posted. An unreadable log or attention policy
+  produces an `error` on the page. Unreadable lines make the unread count a lower
   bound that the badge marks.
 
 It stays inside the web app by the owner's ruling (2026-12-14): no service
@@ -10232,6 +10308,16 @@ briefing used to record `ok` and go out as the answer; `settle` now puts
 the ending ahead of what the run left, in the delivery and in the summary.
 The rule for a new reader: show `conclusion()`, never `status`, as the
 outcome.
+
+**Use the model's calls from the run being shown.** `RunRecord::ending_in`
+skips the transcript when the ledger records zero refusals and no blocked
+sends. When it needs the transcript it reads only the trigger's first run,
+since the owner can continue the chat. The model's rows supply both the
+refused count and its denominator (§Per-call execution records). Mixing
+rows with the ledger's total can turn a partial refusal into a block.
+A run with no model rows or no session uses the recorded counts.
+If the required read fails or skips a damaged row, the ledger keeps its
+verdict except that an otherwise clean finish is `unknown`.
 
 Five decisions, each of which is a bug if undone:
 
@@ -10652,6 +10738,9 @@ IDs can repeat or be empty. `RunCalls::issue` allocates zero-based positions
 before the loop can discard a call or clip its arguments. Each run with
 calls gets a fresh UUID because a failed run may have no outcome to count.
 Harness checks and recalls have their own batches and carry `harness`.
+Like `RunStats::of_run`, `conclusion::Calls::count` excludes them. A check
+that ran could otherwise hide a run denied every call, and a refused
+check could name a guard that never stopped the model.
 The writer supplies the session ID. A button press outside the loop has
 no run, and a job accepted for later delivery has no final result here.
 
@@ -10660,7 +10749,8 @@ The same error flag can mean an owner denial, a policy block or a tool
 failure. `Agent::dispatch` stamps completion within each batch before
 the join restores issue order. The effect uses the live outbox route.
 New blocked rows name the deciding guard in `blocked_by`, which older
-version-1 rows may lack. `blocked_sends` counts `interlock`, `leak_guard`
+version-1 rows may lack. A tool's `argument_guard` is distinct from a
+command rule's `policy`. `blocked_sends` counts `interlock`, `leak_guard`
 and `escalated_forbid` (a rule preempted a required send escalation).
 The schema hash fingerprints the single offered tool, when present.
 Input hashes cover canonical parsed JSON before defaults or pinning.
@@ -10677,6 +10767,12 @@ several times, and a rollback cannot undo a call. `Record::Call` carries
 no message, taint checkpoint or capture authority. Resume starts with
 an empty buffer. Keeping the rows in the transcript alone gives them
 the session's lifetime and leaves the request prefix unchanged.
+
+**Keep the readable rows around a torn line.** `conclusion::Turn::read`
+keeps the selected outcome and merges taint across the conversation even
+when the writer died partway through the last line. A call with the wrong
+session or no run ID is skipped too. The trigger reader needs to know
+when this happened because partial counts cannot establish a clean finish.
 
 ### Request history and replay
 
@@ -14874,7 +14970,9 @@ in five different ways. The design and its open steps are
   `featureOf` gives the list no Mail banner, and `draftsRoute` resolves
   its address before the bounce check. The reply recipient lookup still
   needs Mail. With Mail off the card explains that limit and keeps the
-  same rule for Send (§The outbox). An unready view
+  same rule for Send (§The outbox).
+  Autopilot is core too. Only its task rows follow the board switch.
+  Open questions remain answerable with the board off. An unready view
   keeps its tab, with a mark, and a banner naming the first switched-on need
   that is not ready. Settings → Features lists every
   row with its command and runs none of them (design §8). No route changed

@@ -2,7 +2,8 @@
 
 Design of 2026-12-14. **Steps 1, 2 and 3 are built.** The
 server lists all three sources of runs, all three can ring the bell, and
-the review queues count unread results. Step 4 on remains open. Decisions
+the review queues count unread results. Active hours from step 7 are
+built too. The rest from step 4 on remains open. Decisions
 D1 and D4 are ruled; the rest of §9 is open and is the owner's.
 
 It follows a read of mecha's own unattended paths and web app at `main`
@@ -81,15 +82,23 @@ you"), so the page rarely needs the category's name.
 Rules that carry it:
 
 - **The harness derives it; the model does not report it.** It is a pure
-  function of what the run already records: the stop cause, the counts of
-  refused calls and refused sends, what was staged, whether a question was
+  function of what the run already records: the stop cause, the calls and
+  their dispositions, what was staged, whether a question was
   parked. Nothing stores it, so a run from before it existed has one too.
   This follows the repo's rule that what a model says about its own work is
   hearsay.
 - **`blocked` is not "any refusal".** A read-only schedule refuses calls
   outside its allowlist as a matter of course, and that is the harness
   working. A block is a refused send, or a run in which nothing it called
-  was let through.
+  was let through, given at least two calls. Both `denied` and `blocked`
+  count as refusals. Only the model's own calls count. Harness checks and
+  recalls cannot cause or hide a block or supply its guard. Only a block
+  can name a guard. `conclusion::guard_priority` ranks the three send
+  guards first, in order of `interlock`, `leak_guard`, then `escalated_forbid`.
+  A run without model call rows uses its recorded counts. The board keeps
+  the outcome and taint around a torn line. A schedule that needs its
+  transcript to establish a clean finish reads `unknown` if that read
+  fails or skips a damaged row.
 - **`incomplete` is wider than `StopCause::cut_short`**, which leaves a
   shutdown out because it grades the work. This asks whether the owner got
   the whole answer, and has its own name so the two are never confused.
@@ -175,12 +184,17 @@ needs the parked question to hold more.
 
 ## 6. Delivery
 
-- **`needs-you`, `blocked`, `failed` and `incomplete` interrupt, inside the
-  web app, on whatever page is open** (ruled, D4). One notification layer
+- **`needs-you`, `blocked`, `failed`, `delivery-failed` and `incomplete`
+  interrupt inside the web app on whatever page is open** (ruled, D4).
+  One notification layer
   lives in the app shell, above every page: a toast when the event arrives,
   a bell with a count and a list of what is unread, and the count in the
   tab's title so a background tab shows it. Clicking a notification opens
   the run on Autopilot.
+- **Every ask rings.** A manager-started run rings only for `needs-you`.
+  A failed attempt costs the owner nothing. The run feed and bell carry
+  `started_by` separately from the kind of run. An unknown starter keeps
+  the usual rule.
 - **One event stream feeds it.** The server keeps one stream per signed-in
   browser (server-sent events, as a chat already uses), and the same stream
   carries the live run state the Running section needs. Notifications are
@@ -195,8 +209,11 @@ needs the parked question to hold more.
   sender.
 - **`done` is quiet by default** and can be set per schedule to notify.
 - **`nothing-to-report` sends nothing.**
-- **Active hours apply to every interruption**, not only to workflow
-  notices as now. Outside them, items wait in Needs you.
+- **Active hours apply to every interruption.** The bell uses the quiet
+  hours and timezone set with `mecha workflow attention`. Without a policy
+  it is always active. During quiet hours posts go straight to the log
+  and appear as waiting in the bell. When hours open the stream releases
+  unread items. They count again and each may toast once per open page.
 - **A notification carries a title and outcome, never content**, so nothing
   private lands on a lock screen.
 - **The log retires read history.** At 256 KiB a writer keeps unread
@@ -264,9 +281,9 @@ there.
    design's card (its step 3) and its one list of asks (its step 7).
 6. **Quiet token and a no-model pre-check** for schedules. This
    design's alone.
-7. **Active hours** on notifications, built before that design's step 5,
-   because every ask rings (W5 there); other senders join the layer
-   (mail, calendar, the outbox) if the owner wants them.
+7. **Active hours on notifications are built**, before that design's
+   step 5, because every ask rings (W5 there). Other senders join the
+   layer (mail, calendar, the outbox) if the owner wants them.
 8. **Retire the old panes** and split `Tasks.svelte`. That design's
    step 12.
 9. Later: the browser live view on a run card; wall-clock limit and queueing
