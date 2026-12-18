@@ -3133,6 +3133,11 @@ async fn task(
     if let Some(p) = project {
         args["project"] = json!(p);
     }
+    // For the task's log: whoever ran this verb, through the mail door.
+    super::tasks::stamp(
+        &mut args,
+        mecha_core::closure::acting_log_words(None).through("mail"),
+    );
     let out = create.call(args, &ctx).await?;
     if out.is_error {
         bail!("creating the task failed: {}", out.content);
