@@ -395,24 +395,41 @@ impl Drop for Run {
     }
 }
 
-/// Why a Mac's browser cannot start. `Image` is the one reason mecha
-/// itself can mend, and the usual one: the image's tag follows mecha's own
-/// sources, so an upgrade names an image not built yet. The owner ruled
-/// (2026-12-16) that a start then goes on without `browse` and says so,
-/// rather than refusing; every other reason is the wall's, and refuses.
+/// Why a Mac's browser cannot start. Two reasons are a pin of mecha's
+/// that stopped matching a fact of the machine, and the owner ruled that a
+/// start then goes on without `browse` and says so, rather than refusing:
+/// `Image` (2026-12-16, BRM4), the usual one, since the image's tag
+/// follows mecha's own sources and an upgrade names an image not built
+/// yet; and `Version` (2026-12-18, BRM8), a `container` that is not the
+/// pinned version, which is never run past its `--version`. Every other
+/// reason is the wall's, and refuses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unready {
-    /// The wall itself: the arch, the CLI, its service, the kernel, or a
-    /// question about the image that could not be asked.
+    /// The wall itself: the arch, a `container` that is missing or cannot
+    /// say its version, its service, the kernel, or a question about the
+    /// image that could not be asked.
     Wall(String),
     /// Only the image is not built.
     Image(String),
+    /// `container` is there and says it is another version than the pin.
+    Version(String),
+}
+
+impl Unready {
+    /// Why a start goes on without `browse`, for the two reasons that do
+    /// not refuse it (BRM4, BRM8); `None` for the wall's, which do.
+    pub fn skips_browse(&self) -> Option<&str> {
+        match self {
+            Unready::Image(why) | Unready::Version(why) => Some(why),
+            Unready::Wall(_) => None,
+        }
+    }
 }
 
 impl std::fmt::Display for Unready {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Unready::Wall(why) | Unready::Image(why) => f.write_str(why),
+            Unready::Wall(why) | Unready::Image(why) | Unready::Version(why) => f.write_str(why),
         }
     }
 }
@@ -464,34 +481,51 @@ mod mac {
 
     /// The pinned CLI: present at one of its paths and reporting its
     /// version (start condition 1).
-    fn pinned_container() -> std::result::Result<PathBuf, String> {
+    fn pinned_container() -> std::result::Result<PathBuf, Unready> {
         let paths: Vec<PathBuf> = CONTAINER_PATHS.iter().map(PathBuf::from).collect();
         pinned_container_among(&paths)
     }
 
+    /// `Version` only for a `container` that ran and named another
+    /// version: one that is missing, cannot be run, fails, or says
+    /// something that is not a version is the wall's (BRM8).
     pub(super) fn pinned_container_among(
         paths: &[PathBuf],
-    ) -> std::result::Result<PathBuf, String> {
+    ) -> std::result::Result<PathBuf, Unready> {
         let path = paths.iter().find(|p| p.is_file()).cloned().ok_or_else(|| {
-            format!(
+            Unready::Wall(format!(
                 "no `container` at {} (install Apple's `container` {CONTAINER_VERSION})",
                 CONTAINER_PATHS.join(" or ")
-            )
+            ))
         })?;
         let out = command(&path)
             .arg("--version")
             .output()
-            .map_err(|e| format!("`{}` could not be run: {e}", path.display()))?;
+            .map_err(|e| Unready::Wall(format!("`{}` could not be run: {e}", path.display())))?;
         let said = String::from_utf8_lossy(&out.stdout);
-        let wanted = format!("container CLI version {CONTAINER_VERSION} ");
-        if !out.status.success() || !said.starts_with(&wanted) {
-            return Err(format!(
-                "`{}` is not `container` {CONTAINER_VERSION}: it says {:?}",
-                path.display(),
-                said.trim()
-            ));
+        const SAYS: &str = "container CLI version ";
+        let wanted = format!("{SAYS}{CONTAINER_VERSION} ");
+        if out.status.success() && said.starts_with(&wanted) {
+            return Ok(path);
         }
-        Ok(path)
+        let why = format!(
+            "`{}` is not `container` {CONTAINER_VERSION}: it says {:?}",
+            path.display(),
+            said.trim()
+        );
+        let another = out.status.success()
+            && said
+                .strip_prefix(SAYS)
+                .and_then(|rest| rest.chars().next())
+                .is_some_and(|c| c.is_ascii_digit());
+        Err(if another {
+            Unready::Version(format!(
+                "{why}; the browser runs only on the version it was measured on, \
+                 so `browse` waits for mecha's pin to move or for {CONTAINER_VERSION} to be installed again"
+            ))
+        } else {
+            Unready::Wall(why)
+        })
     }
 
     /// Its service is running (start condition 2).
@@ -654,7 +688,7 @@ mod mac {
             }
             let answer = match Self::wall_kept() {
                 Ok((container, kernel)) => Self::with_this_build(container, kernel),
-                Err(why) => Err(Unready::Wall(why)),
+                Err(why) => Err(why),
             };
             match answer {
                 // Only a found VM is kept. Every other answer comes from
@@ -670,8 +704,8 @@ mod mac {
         }
 
         /// [`Vm::all_but_the_image`], asked once per process and kept.
-        fn wall_kept() -> std::result::Result<(PathBuf, PathBuf), String> {
-            static WALL: OnceLock<std::result::Result<(PathBuf, PathBuf), String>> =
+        fn wall_kept() -> std::result::Result<(PathBuf, PathBuf), Unready> {
+            static WALL: OnceLock<std::result::Result<(PathBuf, PathBuf), Unready>> =
                 OnceLock::new();
             WALL.get_or_init(Self::all_but_the_image).clone()
         }
@@ -684,7 +718,7 @@ mod mac {
         /// for. The sweep needs `container` and its service, never the
         /// image.
         pub fn sweep_without_the_image() -> std::result::Result<Swept, String> {
-            let (container, _) = Self::wall_kept()?;
+            let (container, _) = Self::wall_kept().map_err(|why| why.to_string())?;
             sweep_with(&container)
         }
 
@@ -702,13 +736,13 @@ mod mac {
         /// Every start condition the Mac answers but the image: Apple
         /// silicon, the pinned CLI, its service and the pinned kernel. What
         /// building the image cannot fix, so asked before a build.
-        pub fn all_but_the_image() -> std::result::Result<(PathBuf, PathBuf), String> {
+        pub fn all_but_the_image() -> std::result::Result<(PathBuf, PathBuf), Unready> {
             if !cfg!(target_arch = "aarch64") {
-                return Err("the browser's VM needs Apple silicon".into());
+                return Err(Unready::Wall("the browser's VM needs Apple silicon".into()));
             }
             let container = pinned_container()?;
-            service_running(&container)?;
-            Ok((container, pinned_kernel()?))
+            service_running(&container).map_err(Unready::Wall)?;
+            Ok((container, pinned_kernel().map_err(Unready::Wall)?))
         }
 
         /// [`Vm::find`] asked again, not the answer it kept: for the
@@ -720,7 +754,7 @@ mod mac {
 
         /// [`Vm::find_now`], saying whether the image is all that is missing.
         pub fn find_why_now() -> std::result::Result<Vm, Unready> {
-            let (container, kernel) = Self::all_but_the_image().map_err(Unready::Wall)?;
+            let (container, kernel) = Self::all_but_the_image()?;
             Self::with_this_build(container, kernel)
         }
 
@@ -1279,13 +1313,32 @@ esac"#,
             "other",
             "echo 'container CLI version 1.7.10 (build: release)'",
         );
-        let err = pinned_container_among(&[other]).unwrap_err();
-        assert!(err.contains("is not `container` 1.7.1"), "{err}");
-        let err = pinned_container_among(&[dir.join("absent")]).unwrap_err();
-        assert!(err.contains("no `container` at"), "{err}");
+        // BRM8: another version is `Version`, which a start goes on
+        // without `browse` for; everything else about the CLI is the
+        // wall's, and refuses.
+        match pinned_container_among(&[other]).unwrap_err() {
+            Unready::Version(why) => assert!(why.contains("is not `container` 1.7.1"), "{why}"),
+            got => panic!("another version is Version: {got:?}"),
+        }
+        match pinned_container_among(&[dir.join("absent")]).unwrap_err() {
+            Unready::Wall(why) => assert!(why.contains("no `container` at"), "{why}"),
+            got => panic!("a missing CLI is the wall's: {got:?}"),
+        }
         // The first path present is the one asked, as `find` asks them.
-        let err = pinned_container_among(&[script(&dir, "broken", "exit 1"), pinned]).unwrap_err();
-        assert!(err.contains("is not `container`"), "{err}");
+        for (name, body) in [
+            ("broken", "exit 1"),
+            ("silent", "true"),
+            ("else", "echo 'container CLI version unknown'"),
+            (
+                "failing",
+                "echo 'container CLI version 1.8.0 (build: release)'; exit 1",
+            ),
+        ] {
+            match pinned_container_among(&[script(&dir, name, body), pinned.clone()]).unwrap_err() {
+                Unready::Wall(why) => assert!(why.contains("is not `container`"), "{why}"),
+                got => panic!("{name}: a CLI that names no version is the wall's: {got:?}"),
+            }
+        }
     }
 
     #[test]
