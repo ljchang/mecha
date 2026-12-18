@@ -724,7 +724,7 @@
             {@render layerList()}
           </details>
         {/if}
-        <div class="grid" class:phone={!wide}>
+        <div class="grid" class:phone={!wide} style:--band-strip="{BAND_STRIP}px">
           <div class="dayhead">
             <div class="gutter"></div>
             {#each dates as d (d)}
@@ -1075,7 +1075,7 @@
   .ev.hold .et, .ev.hold .ew { pointer-events: auto; }
   /* The strip an event over the band leaves showing takes the pointer too,
      so a band whose label is covered can still be opened. */
-  .ev.hold::after { content: ''; position: absolute; top: 0; bottom: 0; right: 0; width: 12px; pointer-events: auto; }
+  .ev.hold::after { content: ''; position: absolute; top: 0; bottom: 0; right: 0; width: var(--band-strip); pointer-events: auto; }
   .ev.hold:hover, .ev.hold.on { background: hsl(var(--h) 45% 48% / 0.32); }
   .ev.hold:focus-visible { outline: 2px solid hsl(var(--h) 60% 75%); }
   .ev.hold .et { font-size: 10px; color: hsl(var(--h) 40% 80%); }
@@ -1092,7 +1092,9 @@
   /* A phone's day is the same hour grid as a wide screen's, one column
      wide: a block's height is its length, and events at once sit side by
      side, narrower. */
-  .fold.above { padding: 0 var(--gutter); }
+  .fold.above { padding: 0 var(--gutter); flex-shrink: 0; }
+  /* Open, the list scrolls in its own space and never takes the grid's. */
+  .fold.above[open] { max-height: 40vh; overflow-y: auto; }
   .grid.phone { margin: 0 var(--gutter) 10px; }
   .grid.phone .gutter { width: 44px; }
   .grid.phone .ev { padding: 4px calc(6px + var(--extras, 0) * 10px) 4px 6px; }

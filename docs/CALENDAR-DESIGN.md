@@ -133,7 +133,8 @@ behind the other buttons. Each is a faint band, opened by its label
 and in time order for the keyboard. To avoid moving a band by mistake,
 it has no drag or resize gesture. Its detail still offers the usual edits.
 An event drawn over a band stops short of the column's right edge, so a
-strip of the band always shows and opens it.
+strip of the band shows and opens it. Where two bands overlap, the strip
+is the right-hand band's and the other is opened by its label.
 In the grid only a band's label takes the pointer, so a click elsewhere
 on it still makes an event.
 
