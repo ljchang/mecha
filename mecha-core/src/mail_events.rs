@@ -20,6 +20,8 @@
 //! The words are written to an append-only file and so are a wire format:
 //! they are kept as strings, and a word this build does not know is
 //! counted as unknown and never fails the line.
+//! A line must still carry `v`, `event`, `at` and `thread_id` to be read:
+//! a later build may add fields and events, never drop those four.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -103,7 +105,7 @@ impl Line {
             at: at.to_string(),
             account: Some(account.to_string()),
             thread_id: thread_id.to_string(),
-            arrived_at: Some(arrived_at.to_string()).filter(|s| !s.is_empty()),
+            arrived_at: Some(arrived_at.trim().to_string()).filter(|s| !s.is_empty()),
             bucket: Some(bucket.to_string()),
             rule: None,
             request_type: None,

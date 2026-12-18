@@ -6699,7 +6699,11 @@ it fresh.
 - **`replied`**: written when a `mail_reply` draft is released from the
   outbox and the send succeeded (`outbox::log_reply`), with who wrote
   the draft (`outbox::Author`) and whether its arguments changed before
-  release. A failed send writes nothing.
+  release. A failed send writes nothing. A draft may leave the account
+  out; the line then takes the one the thread was triaged under, when
+  exactly one mailbox holds it. The home's own outbox is the configured
+  one (`[outbox] dir`), so a relocated outbox still writes the home's
+  log.
 - **A line holds ids, closed words, times and one boolean.** No
   subject, address, body or model prose; the file is read for counts and
   times.
