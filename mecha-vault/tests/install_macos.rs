@@ -435,7 +435,10 @@ fn the_vault_serves_under_its_daemons_profile_and_the_profile_holds_the_rest() {
     );
     assert!(!ran(true, "/bin/ls", user_home), "the profile reads a home");
     // And `ls` itself runs confined, so the refusal above is the home's.
-    assert!(ran(true, "/bin/ls", &home), "ls cannot run under the profile");
+    assert!(
+        ran(true, "/bin/ls", &home),
+        "ls cannot run under the profile"
+    );
     assert!(ran(false, "/usr/bin/touch", &outside));
     std::fs::remove_file(&outside).unwrap();
     assert!(
