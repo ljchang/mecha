@@ -2164,7 +2164,8 @@ mod vault_reach_tests {
         let err = McpClient::connect(
             &cfg,
             &sandbox(Backend::Landlock, false),
-            &std::env::temp_dir(),
+            // Refused before anything is started, so no directory is used.
+            Path::new("/"),
         )
         .await
         .err()
@@ -2180,7 +2181,8 @@ mod vault_reach_tests {
         let err = McpClient::connect(
             &project,
             &sandbox(Backend::Landlock, false),
-            &std::env::temp_dir(),
+            // Refused before anything is started, so no directory is used.
+            Path::new("/"),
         )
         .await
         .err()

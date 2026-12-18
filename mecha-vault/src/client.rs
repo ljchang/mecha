@@ -169,10 +169,14 @@ mod peer_tests {
     /// before a byte is written, and says so.
     #[test]
     fn only_the_expected_uid_is_spoken_to() {
-        let dir = std::env::temp_dir().join(format!("mv-peer-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("s");
-        let _ = std::fs::remove_file(&path);
+        // SAFETY: getuid cannot fail.
+        if unsafe { libc::getuid() } == 0 {
+            // Root at the other end is always spoken to, so nothing here
+            // could be refused.
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s");
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let stream = UnixStream::connect(&path).unwrap();
         let (_accepted, _) = listener.accept().unwrap();
