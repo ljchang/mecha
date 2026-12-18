@@ -72,7 +72,7 @@ Taken on 2026-12-16 (V21) and 2026-12-17 (V22), for the vault on a Mac (§12):
 
 | # | Ruling |
 |---|---|
-| V21 | **On a Mac the vault's key is a file only the vault's user can read, kept out of Time Machine.** Asked as O13, with (a), the Secure Enclave, and (b), this, laid out. The owner first put two needs: "we need to make sure the agent can access the vault without owner permission and that things work reliably". Asked whether (b) answered them, the owner's answer was "yes". Read as: §12.3's (b), the installer making the key as root into the vault's home and excluding it from backups, the service reading it at every start with no one at the Mac, and a start refused by name when the file is missing, the wrong length, readable by another user or not excluded. (a) is not built; it would come back to the owner. |
+| V21 | **On a Mac the vault's key is a file only the vault's user can read, kept out of Time Machine.** Asked as O13, with (a), the Secure Enclave, and (b), this, laid out. The owner first put two needs: "we need to make sure the agent can access the vault without owner permission and that things work reliably". Asked whether (b) answered them, the owner's answer was "yes". Read as: §12.3's (b), the installer making the key as root into the vault's home and excluding it from backups, the service reading it at every start with no one at the Mac, and a start refused by name for each reason §12.3 lists, an access list on the file among them, which the mode does not show. (a) is not built; it would come back to the owner. |
 | V22 | **On a Mac the installer refuses with FileVault off; afterwards FileVault off is warned of, never a refused start** (2026-12-17). Under V21 FileVault is the whole of what keeps the key from a copied or removed disk (§12.3). Put to the owner as a recommendation: the installer refuses unless `--allow-no-filevault` takes the risk by name, an installed vault's start warns on its log, and `mecha doctor` names it, neither refusing, since a start that refused would trade the vault's reliability for a setting that rarely changes. The owner's answer was "yes". §12.2 has what was measured. |
 
 The 2026-11-18 ruling was that vault research waits until autonomous work
@@ -1194,7 +1194,9 @@ LaunchDaemon and a socket, measured them, and removed all of it.
    `SocketMode`) gave a socket of exactly that owner and mode, handed to the
    process by `launch_activate_socket`, which launchd started on the first
    connection and again on the next. The probe's values are not the
-   design's: a Mac's owner's group is `staff`, everyone's (§12.2).
+   design's: the design's socket is the owner's, not the vault's, and a
+   Mac's owner's group is `staff`, everyone's (§12.2). The design's own
+   values were measured a day later, as launchd made them (§12.4).
 3. **The peer's uid is read on a Mac.** `getpeereid` in the daemon named the
    owner (502), so §3's rule that only root approves and only the owner or
    root asks (`Service::may`) carries over unchanged. A user outside the
@@ -1259,11 +1261,20 @@ LaunchDaemon and a socket, measured them, and removed all of it.
    read the mecha home could use an entry. So the Mac's start check has
    `landlock`'s shape and is not left to memory: the `invoices` feature
    refuses to start, by name, while any Seatbelt-confined surface allows
-   the network, read from the profiles mecha would build, not from a list
-   kept beside them (§12.4). Building a profile can fail (no `HOME`, a path
-   that does not resolve), so the check has three answers, not two: one
-   that cannot be built refuses the start by that name, as one that allows
-   the network does.
+   the network, asked of each surface as mecha builds it, not from a list
+   kept beside them (§12.4). What is asked, as #1125 builds it
+   (`mcp::vault_reach_refusal`): of document rendering and the layout
+   worker, the `network` setting their own constructors give the sandbox,
+   which needs no program found and no workspace, so a Mac without
+   poppler, or with `documents` off, is asked the same and starts; of code
+   mode's worker, whose profile is text, that text built for a stand-in
+   workspace and read for any `allow` of the network. Only that build can
+   fail, so the check has three answers, not two: a profile that cannot be
+   built refuses the start by that name, as one that allows the network
+   does. A surface Seatbelt does not confine (`confine = "none"`) has no
+   profile to read and is no refusal of this check's: nothing
+   Seatbelt-confined is reaching the socket there, and what an unconfined
+   tool reaches is §3's question, not this one.
 
 ### 12.2 The layout
 
