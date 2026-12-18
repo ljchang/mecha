@@ -73,6 +73,7 @@ Taken on 2026-12-16, for the vault on a Mac (§12):
 | # | Ruling |
 |---|---|
 | V21 | **On a Mac the vault's key is a file only the vault's user can read, kept out of Time Machine.** Asked as O13, with (a), the Secure Enclave, and (b), this, laid out. The owner first put two needs: "we need to make sure the agent can access the vault without owner permission and that things work reliably". Asked whether (b) answered them, the owner's answer was "yes". Read as: §12.3's (b), the installer making the key as root into the vault's home and excluding it from backups, the service reading it at every start with no one at the Mac, and a start refused by name when the file is missing, the wrong length, readable by another user or not excluded. (a) is not built; it would come back to the owner. |
+| V22 | **On a Mac the installer refuses with FileVault off; afterwards FileVault off is warned of, never a refused start** (2026-12-17). Under V21 FileVault is the whole of what keeps the key from a copied or removed disk (§12.3). Put to the owner as a recommendation: the installer refuses unless `--allow-no-filevault` takes the risk by name, an installed vault's start warns on its log, and `mecha doctor` names it, neither refusing, since a start that refused would trade the vault's reliability for a setting that rarely changes. The owner's answer was "yes". §12.2 has what was measured. |
 
 The 2026-11-18 ruling was that vault research waits until autonomous work
 has a shape, so its use cases are known. The owner asking for it with a use
@@ -1270,7 +1271,7 @@ The same parts as §3's first row, each in its Mac form:
 
 | | Linux | Mac |
 |---|---|---|
-| the vault's user | `useradd --system`, which picks a free uid | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*`. `dscl` picks no id, so the installer does: the first id from 499 down to 400 that is neither a user's nor a group's, and none free is a refusal; a `_mechavault` already there is kept only if its id is below 500. Apple ships system accounts in that range too (`_oahd` is 441), and an update could land one on the vault's uid, the same principal to the kernel; **the service refuses at every start a uid any other account shares**, by name. It reads the accounts with `getpwent` as the vault's user; `dscl` was measured under the owner's `sudo` (§12.1 item 1), and the read as the vault's user was measured by §12.4's gate on 2026-12-17: the service started under launchd, which it does only after that read lists `root` and `nobody` and finds the uid unshared. A read that ends in an error, or does not list `root` and `nobody`, is not the whole directory, and is refused by name, since a check over part of it would pass by reading nothing. The check is on the uid alone: nothing the vault holds gives its group a bit (state `0700`, key `0600`, the socket's group bits `0`), so an account sharing the gid gains nothing; the installer avoids a used gid only so the group stays the vault's own |
+| the vault's user | `useradd --system`, which picks a free uid | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*`. `dscl` picks no id, so the installer does: the first id from 499 down to 400 that is neither a user's nor a group's, and none free is a refusal; a `_mechavault` already there is kept only if its id is below 500. Apple ships system accounts in that range too (`_oahd` is 441), and an update could land one on the vault's uid, the same principal to the kernel; **the service refuses at every start a uid any other account shares**, by name. It reads the accounts with `getpwent` as the vault's user; `dscl` was measured under the owner's `sudo` (§12.1 item 1), and the read as the vault's user was measured by §12.4's gate on 2026-12-17: the service started under launchd, which it does only after that read lists `root` and `nobody` and finds the uid unshared. A read that ends in an error, or does not list `root` and `nobody`, is not the whole directory, and is refused by name, since a check over part of it would pass by reading nothing. Those two are in the flat `/etc/passwd`, which on macOS 26 also holds the accounts Apple ships (132 entries measured, `_oahd` among them), so they do not show the directory was read. What does is the third refusal: a read that finds no account at the vault's uid. `_mechavault` was made by `dscl` and is in the directory only (measured: not in `/etc/passwd`), so a read served from the flat file, or one the directory declined, does not find it and the start is refused; the service finds itself or does not start. The check is on the uid alone: nothing the vault holds gives its group a bit (state `0700`, key `0600`, the socket's group bits `0`), so an account sharing the gid gains nothing; the installer avoids a used gid only so the group stays the vault's own |
 | the next step `mecha features` prints | `sudo scripts/vault/install.sh …` | `sudo scripts/vault/install-macos.sh …`: the `invoices` feature's install hint is one value per system, as the socket's path is, or a Mac is told to run Linux's installer |
 | its state | `StateDirectory=` `0700` | `/var/db/mecha-vault`, `0700`, the vault's |
 | the service | a system unit | a LaunchDaemon in `/Library/LaunchDaemons`, root's, `0644`, `UserName` the vault's user |
@@ -1292,14 +1293,17 @@ more are a Mac's own**, each named and not built:
   plain file, so the only thing between a copied or removed disk and the
   key is FileVault being on and locked; Linux's host credential does not
   lean on disk encryption for that row (§3). §12.1 measured with FileVault
-  on. Ruled by the owner, 2026-12-17: the installer refuses with FileVault
+  on. Ruled as V22: the installer refuses with FileVault
   off (`fdesetup status`, which answers without root, measured as the
-  owner), unless `--allow-no-filevault` takes the risk; afterwards the
-  vault's start warns on its log and `mecha doctor` names it, and neither
-  refuses, since a start that refused would trade the vault's reliability
-  for a setting that rarely changes. Read as the vault's user at start:
-  measured on 2026-12-17, the service's log after a start held no warning
-  with FileVault on, so `fdesetup status` answers that user.
+  owner on 2026-12-17), unless `--allow-no-filevault` takes the risk;
+  afterwards the vault's start warns on its log and `mecha doctor` names
+  it, and neither refuses. At the start only an answer that begins
+  "FileVault is On" is silent: any other answer, the empty one of a
+  command that failed, and a command that did not run each warn, by a
+  unit test (#1125, `filevault_warning_for`). So the log of a start as
+  the vault's user that held no warning, read on 2026-12-17 with FileVault
+  on, shows `fdesetup status` answered that user "On". The warning itself
+  was not seen on the Mac, which would take a start with FileVault off.
 
 - **No systemd hardening.** Linux's unit gives the service
   `ProtectSystem=strict`, `ProtectHome=yes`, private `/tmp` and devices, no
@@ -1397,6 +1401,14 @@ plus:
   account, with its default primary group `staff` as the owner's, is
   refused at `connect`;
 - `approve` asks for the password seconds after another `sudo`;
+- the service starts under launchd as the vault's user, which it does only
+  after its account read lists `root`, `nobody` and its own account, alone
+  at its uid (§12.2's uid row);
+- the owner's client is answered at the vault's own path, which it is only
+  after reading root's or the vault's uid at the other end (§12.2's socket
+  bullet); a listener of any other uid is refused before a byte is
+  written, by a unit test (#1125, `only_the_expected_uid_is_spoken_to`),
+  since planting one at the vault's path takes root or `daemon`;
 - a child confined by the profile mecha builds for documents fails to
   connect to the socket, beside the same call with the network open that
   connects. No config gives a Seatbelt surface the network (each denies
@@ -1409,6 +1421,26 @@ GitHub-hosted runner does not give a test to use, so the gate runs on the
 owner's Mac, as the open
 browser's does (its step 7, which #1101 adds), and the installer's own
 checks say what they found there.
+
+Run on the owner's Mac on 2026-12-17 (macOS 26, FileVault on), and what
+each found; these are a day later than §12.1's, which that section's date
+does not cover:
+
+- the installer made `_mechavault` at uid and gid 499, the key and its
+  directory, and the daemon; the service started under launchd and
+  answered the owner, so its account read and its key checks (mode, Time
+  Machine, no access list) passed as the vault's user;
+- `launchctl kill TERM` ended it and the next call started it again, with
+  a new pid and exit status 0;
+- `nobody` was refused at `connect`;
+- `sudo mecha-vault list` asked for the password straight after `sudo
+  true` had;
+- the owner's client was answered at the vault's path, where the other end
+  reads as root, launchd having called `listen`;
+- the start's log held no FileVault warning (§12.2).
+
+Not run: a restart that nobody logs in after, then a fetch, which needs a
+vendor entry; and a start with FileVault off.
 
 ## Sources
 
