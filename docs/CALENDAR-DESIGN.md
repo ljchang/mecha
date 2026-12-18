@@ -99,14 +99,41 @@ view; "beside it" in the day view is not built (§8).
 The split between wide and narrow follows `MailDesk` and `Mail`: one route,
 two layouts.
 
-The narrow layout draws the day and the week as an agenda: one row per
-event, filled in its calendar's colour like a block in the grid,
-with the times in one column and the title largest. An event held on two
-calendars is one row that shows both colours. On today, what is over is
-dimmed, what is running is outlined, and a line with the time sits where the
-day has got to. Its header is three rows: the pager with the date, the views
-with the two actions, then when it was read (`agendaRows` in
-`web/src/lib/calendar.js`).
+The narrow layout draws the day and week as an agenda, with times in one
+column and the title largest. On today, what is over is dimmed, what is
+running is outlined, and a line with the time sits where the day has got
+to. The header gives the pager and date, the views and actions, then when
+the calendar was read.
+
+Both layouts fold copies before laying out the day (`foldCopies` in
+`web/src/lib/calendar.js`). The title and status must agree, along with
+the start and end minutes and both marks for crossing midnight. All-day
+bars compare their original dates before clipping. Untitled events,
+mecha's own layers and two bookings on the same calendar stay separate.
+The first writable copy wins, or the first copy if none is writable.
+Opening, editing and dragging address that copy alone. Its colour fills
+the grid block, with one dot per extra calendar. The agenda shows all the
+dots. The month still counts each provider event.
+
+**Holds.** The provisional rule is at least 180 minutes on that day and
+at least two other timed segments wholly inside it after folding. Equal
+starts and ends count. Shorter spans are classified first so only ordinary
+events count towards a hold. Overlapping holds share their own columns
+behind the other buttons. Each is a faint band, clickable where exposed
+and in time order for the keyboard. To avoid moving a band by mistake,
+it has no drag or resize gesture. Its detail still offers the usual edits.
+In the agenda a hold is an outlined row. Ordinary rows starting at or
+after its start and before its end indent 14px, even if they finish later.
+Where holds overlap, `agendaRows` uses the latest one still running.
+
+**Clashes.** The grid packs ordinary events separately. Within each run
+of overlaps a block takes every adjacent column to its right up to the
+first occupied during any of its drawn time, including the minimum height
+for short events. The agenda joins consecutive overlapping rows with a
+one-pixel gap, using real times. Touching ends and starts are separate.
+All-day rows, holds and zero-length reminders break a group. A chain stays
+together while any member is running. The label gives the peak number
+running at once, so three in a chain can read “2 at once”.
 
 ### 3.2 Layers
 

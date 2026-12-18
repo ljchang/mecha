@@ -242,6 +242,77 @@ assert.deepEqual(pack([{ start: 0, end: 60 }, { start: 60, end: 120 }]).map((s) 
 // Two five-minute events a minute apart would print over each other: side by side.
 assert.deepEqual(pack([{ start: 600, end: 605 }, { start: 606, end: 610 }]).map((s) => s.col), [0, 1]);
 
+// The grid folds before it counts columns, holds or all-day rows. Opening
+// the block must still give the very event that can be edited.
+{
+  const date = '2031-05-05';
+  const event = (key, layer, start, end) => ({
+    key, layer, title: 'Tour', start_time: `${date}T${start}:00Z`, end_time: `${date}T${end}:00Z`,
+  });
+  const partner = event('a', 'shared', '09:30', '10:00');
+  const mine = event('b', 'work', '09:30', '10:00');
+  const long = event('c', 'work', '09:00', '12:00');
+  const bar = { ...partner, key: 'd', is_all_day: true, start_time: date, end_time: '2031-05-07' };
+  const ownBar = { ...bar, key: 'e', layer: 'work' };
+  const editable = (e) => e.layer === 'work';
+  const grid = placeDays([partner, mine, long, bar, ownBar], [date], 'UTC', editable);
+  const timed = grid.days[0].timed;
+  assert.equal(timed.length, 2);
+  assert.equal(timed[0].hold, false); // one meeting inside, held twice
+  assert.equal(timed[1].event, mine);
+  assert.deepEqual(timed[1].layers, ['shared', 'work']);
+  assert.equal(timed[1].cols, 2);
+  assert.equal(grid.allDay.length, 1);
+  assert.equal(grid.allDay[0].event, ownBar);
+  assert.deepEqual(grid.allDay[0].layers, ['shared', 'work']);
+  const { agendaRows } = await import('../src/lib/calendar.js');
+  const agenda = agendaRows(timed, grid.allDay);
+  assert.deepEqual(agenda.rows.map((r) => r.event.key), ['e', 'c', 'b']);
+  assert.deepEqual(agenda.rows.map((r) => r.layers), [['shared', 'work'], ['work'], ['shared', 'work']]);
+  const place = (...events) => placeDays(events, [date], 'UTC').days[0].timed;
+  assert.equal(place(partner, mine)[0].event, partner);
+  assert.equal(placeMonth([partner, mine], '2031-05', 'UTC').weeks.flat().find((c) => c.date === date).items.length, 2);
+  assert.equal(place(mine, { ...partner, layer: 'work' }).length, 2);
+  assert.equal(place(mine, { ...partner, status: 'cancelled' }).length, 2);
+  assert.equal(place(mine, { ...partner, kind: 'pending' }).length, 2);
+  assert.equal(place({ ...mine, title: '' }, { ...partner, title: '' }).length, 2);
+  // Both draw from midnight, but only one started yesterday.
+  assert.equal(place({ ...mine, start_time: '2031-05-04T23:00:00Z' }, { ...partner, start_time: '2031-05-05T00:00:00Z' }).length, 2);
+  assert.equal(place({ ...mine, end_time: '2031-05-06T00:00:00Z' }, { ...partner, end_time: '2031-05-06T01:00:00Z' }).length, 2);
+  // The previous evening doesn't count towards today's threshold.
+  const night = { ...long, start_time: '2031-05-04T22:00:00Z' };
+  const early = [event('f', 'work', '00:30', '01:00'), event('g', 'work', '01:30', '02:00')];
+  assert.equal(place({ ...night, end_time: '2031-05-05T02:59:00Z' }, ...early)[0].hold, false);
+  assert.equal(place({ ...night, end_time: '2031-05-05T03:00:00Z' }, ...early)[0].hold, true);
+}
+
+{
+  const seg = (start, end) => ({ start, end });
+  const holds = (...segments) => pack(segments).filter((s) => s.hold);
+  assert.equal(holds(seg(0, 179), seg(0, 60), seg(90, 120)).length, 0);
+  assert.equal(holds(seg(0, 180), seg(0, 60), seg(90, 180)).length, 1);
+  assert.equal(holds(seg(0, 180), seg(30, 90)).length, 0);
+  assert.equal(holds(seg(0, 180), seg(30, 90), seg(100, 181)).length, 0);
+  const inside = [seg(45, 90), seg(60, 120), seg(135, 180)];
+  const columns = (ss) => ss.map((s) => [s.col, s.cols, s.wide]);
+  const alone = columns(pack(inside));
+  assert.deepEqual(inside, [seg(45, 90), seg(60, 120), seg(135, 180)]);
+  const together = pack([seg(0, 180), seg(30, 240), ...inside]);
+  assert.deepEqual(columns(together.filter((s) => s.hold)), [[0, 2, 1], [1, 2, 1]]);
+  assert.deepEqual(columns(together.filter((s) => !s.hold)), alone);
+  // Two equal long spans with two shorter bookings are both bands.
+  assert.equal(holds(seg(0, 180), seg(0, 180), seg(20, 40), seg(50, 80)).length, 2);
+
+  // An early three-way clash leaves column 2 empty beside the late event.
+  const late = (...more) => pack([seg(0, 150), seg(0, 45), seg(0, 30), seg(60, 100), ...more]).find((s) => s.start === 60);
+  assert.deepEqual(columns([late()]), [[1, 3, 2]]);
+  assert.equal(late(seg(0, 25)).wide, 3);
+  assert.equal(late(seg(95, 120)).wide, 1);
+  assert.equal(late(seg(100, 120)).wide, 2);
+  // A later neighbour in the last five minutes of the minimum drawn height.
+  assert.equal(pack([seg(0, 120), seg(30, 35), seg(45, 60)])[1].wide, 1);
+}
+
 assert.equal(clock(0), '12am');
 assert.equal(clock(9 * 60), '9am');
 assert.equal(clock(12 * 60), '12pm');
@@ -609,6 +680,45 @@ assert.equal(layerHues(null).size, 0);
     assert.equal(r.current, false);
     assert.equal(agendaRows([at(ev('r', 'Reminder', 'work'), 420, 420)], [], 400).rows[0].past, false);
   }
+  {
+    const item = (key, start, end) => at(ev(key, key, 'work'), start, end);
+    const agenda = (...items) => agendaRows(items, []).rows;
+    const touching = agenda(item('a', 0, 5), item('b', 5, 10), item('c', 6, 6));
+    assert.ok(touching.every((r) => !r.clash));
+    const chain = agenda(item('a', 0, 60), item('b', 30, 90), item('c', 60, 120));
+    assert.deepEqual(chain.map((r) => r.clash), [
+      { first: true, last: false, atOnce: 2 },
+      { first: false, last: false, atOnce: 2 },
+      { first: false, last: true, atOnce: 2 },
+    ]);
+    const triple = agenda(item('a', 0, 60), item('b', 30, 90), item('c', 45, 120));
+    assert.equal(triple[0].clash.atOnce, 3);
+    // The first event bridges two bookings that do not touch one another.
+    const bridge = agenda(item('a', 0, 120), item('b', 30, 60), item('c', 90, 120));
+    assert.ok(bridge.every((r) => r.clash.atOnce === 2));
+    assert.ok(agendaRows([], bars).rows.every((r) => !r.clash && !r.hold && !r.inside));
+    const { rows, nowAt } = agendaRows([
+      item('a', 0, 60), item('band', 0, 180), item('b', 30, 90),
+      item('out', 150, 200), item('next', 180, 210),
+    ], [], 15);
+    assert.equal(rows[0].event.key, 'band');
+    assert.ok(rows[0].hold && !rows[0].clash && rows[0].current);
+    assert.deepEqual(rows.map((r) => r.inside), [null, 'band', 'band', 'band', null]);
+    assert.equal(rows[1].clash.atOnce, 2);
+    assert.equal(nowAt, 2);
+    // The later hold ends first. The earlier one still covers the next start.
+    const nested = agenda(item('outer', 0, 300), item('inner', 30, 210), item('a', 60, 90), item('b', 120, 150), item('c', 210, 240));
+    assert.deepEqual(nested.map((r) => r.inside), [null, null, 'inner', 'inner', 'outer']);
+  }
+}
+
+// Copies fold only when both day-crossing marks agree.
+{
+  const { agendaRows } = await import('../src/lib/calendar.js');
+  const seg = (key, layer, more) => ({ event: { key, title: 'Retreat', layer }, start: 600, end: 1440, continued: false, continues: false, ...more });
+  assert.equal(agendaRows([seg('a', 'work', {}), seg('b', 'home', { continues: true })], [], null).rows.length, 2);
+  assert.equal(agendaRows([seg('a', 'work', {}), seg('b', 'home', { continued: true })], [], null).rows.length, 2);
+  assert.equal(agendaRows([seg('a', 'work', { continues: true }), seg('b', 'home', { continues: true })], [], null).rows.length, 1);
 }
 
 console.log('ok   calendar');
