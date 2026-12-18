@@ -339,6 +339,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`mecha trigger runs` names the guard that blocked a run.** Scheduled
+  runs, delegated tasks and follow-ups now use the run's recorded calls
+  to decide whether it was blocked. `/api/background` includes
+  `blocked_by` when the guard is known. Older runs without call records
+  still use their counts.
 - Runs are no longer told when they repeat themselves. Mecha still
   counts the repeats and reports them in `mecha sessions health`.
 - **`http_fetch` and `web_open` refuse two more kinds of address.** With
@@ -503,6 +508,10 @@ Records these wrote still load.
 
 ### Fixed
 
+- **Only the model's own calls count toward a blocked run.** A successful
+  automatic check could hide a block, and a refused check could trigger
+  a false alert. The task board also keeps the run's outcome, counts and
+  taint badge when another line in the transcript is damaged.
 - Scheduled jobs only get `browse` if you wrote them or accepted the
   proposal yourself. Jobs carrying their last answer run without it.
   With browsing on, saving a carrying job requires a nonempty `tools`

@@ -2309,6 +2309,7 @@ pub(super) fn notify_task_run(
     run: &mecha_core::workflow::WorkflowRun,
     session: &str,
     unattended: bool,
+    convo: &mecha_core::agent::Conversation,
     outcome: &Result<mecha_core::agent::RunOutcome>,
     question: Option<String>,
 ) {
@@ -2316,8 +2317,12 @@ pub(super) fn notify_task_run(
         .as_ref()
         .ok()
         .map(mecha_core::session::RunStats::from);
-    let conclusion =
-        mecha_core::conclusion::of_turn(stats.as_ref(), outcome.is_err(), question.is_some());
+    let conclusion = mecha_core::conclusion::of_live_turn(
+        convo,
+        stats.as_ref(),
+        outcome.is_err(),
+        question.is_some(),
+    );
     if let Some(note) = mecha_core::notification::Notification::of_task_run(
         task, run, session, unattended, conclusion, question,
     ) {
@@ -3287,6 +3292,7 @@ async fn work(
         &_workflow_run,
         &session.meta.id,
         unattended,
+        &convo,
         &outcome,
         asker.parked().into_iter().next(),
     );
@@ -4166,6 +4172,7 @@ mod tests {
         use mecha_core::notification::{NotificationStore, Source, StartedBy};
         let home = crate::testenv::HomeGuard::new("task-bell");
         let store = NotificationStore::at(NotificationStore::root_under(&home.dir));
+        let convo = mecha_core::agent::Conversation::new();
         let failed = Err(anyhow::anyhow!("private diagnostic"));
         let workflows = mecha_core::workflow::WorkflowStore::default_store().unwrap();
         let start = |by| {
@@ -4178,6 +4185,7 @@ mod tests {
             &start(StartedBy::Owner),
             "chat",
             false,
+            &convo,
             &failed,
             None,
         );
@@ -4186,13 +4194,14 @@ mod tests {
             &start(StartedBy::Manager),
             "chat",
             true,
+            &convo,
             &failed,
             None,
         );
         assert_eq!(store.list(10).unwrap().posted, 0);
         let run = start(StartedBy::Owner);
         for _ in 0..2 {
-            notify_task_run("task-a", &run, "chat", true, &failed, None);
+            notify_task_run("task-a", &run, "chat", true, &convo, &failed, None);
         }
         drop(run);
         notify_task_run(
@@ -4200,6 +4209,7 @@ mod tests {
             &start(StartedBy::Manager),
             "chat",
             true,
+            &convo,
             &failed,
             Some("q1".into()),
         );

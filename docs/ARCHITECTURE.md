@@ -10021,12 +10021,13 @@ directly. A prefix search per missing transcript would scan the session
 directory once per missing row. Live and waiting tasks stay visible.
 An undated run stays only on an open task. A dead marker is unknown.
 A workflow can record failure even where the transcript has no outcome.
-`Session::outcome_and_taint` takes the first outcome between the workflow
-claim and finish. Writers record the outcome before finishing the
-workflow. Looking at the last outcome would give a follow-up the
-conclusion of the owner's next turn.
-Running now still links to Review for answers. Workflow dismissals stay
-on the workflow card.
+`conclusion::Turn::read` takes the first outcome between the workflow
+claim and finish, as `Session::outcome_and_taint` does, and the calls
+that precede that outcome. Writers record the outcome before finishing
+the workflow. Looking at the last outcome would give a follow-up the
+conclusion of the owner's next turn. Taint still spans the conversation.
+Answers stay in Review, stops on the board card and dismissals on the
+workflow card.
 
 **Autopilot shares the actions as well as the feed** (`AUTOPILOT-DESIGN.md`
 §8). `runsOf` joins the open questions to the run rows and the shell's
@@ -10222,7 +10223,9 @@ the app's shell.
   once, so its workflow id identifies the run. Use the task key and a
   short follow-up key on the bell. A captured task name can repeat a
   mail subject and both the follow-up title and expectation quote model
-  text. `conclusion::of_turn` serves both the feed and these writers.
+  text. The feed and the writers use the same refusal rule. A live
+  task uses its own call buffer because a failed append can leave the
+  previous turn last on disk.
   `Conclusion::interrupts` includes needs you, blocked, failed, incomplete
   and delivery failed. A run that would otherwise be done concludes
   `DeliveryFailed` when `RunRecord::notify_error` is set. The slot stays
@@ -10283,6 +10286,16 @@ briefing used to record `ok` and go out as the answer; `settle` now puts
 the ending ahead of what the run left, in the delivery and in the summary.
 The rule for a new reader: show `conclusion()`, never `status`, as the
 outcome.
+
+**Use the model's calls from the run being shown.** `RunRecord::ending_in`
+skips the transcript when the ledger records zero refusals and no blocked
+sends. When it needs the transcript it reads only the trigger's first run,
+since the owner can continue the chat. The model's rows supply both the
+refused count and its denominator (§Per-call execution records). Mixing
+rows with the ledger's total can turn a partial refusal into a block.
+A run with no model rows or no session uses the recorded counts.
+If the required read fails or skips a damaged row, the ledger keeps its
+verdict except that an otherwise clean finish is `unknown`.
 
 Five decisions, each of which is a bug if undone:
 
@@ -10703,6 +10716,9 @@ IDs can repeat or be empty. `RunCalls::issue` allocates zero-based positions
 before the loop can discard a call or clip its arguments. Each run with
 calls gets a fresh UUID because a failed run may have no outcome to count.
 Harness checks and recalls have their own batches and carry `harness`.
+Like `RunStats::of_run`, `conclusion::Calls::count` excludes them. A check
+that ran could otherwise hide a run denied every call, and a refused
+check could name a guard that never stopped the model.
 The writer supplies the session ID. A button press outside the loop has
 no run, and a job accepted for later delivery has no final result here.
 
@@ -10728,6 +10744,12 @@ several times, and a rollback cannot undo a call. `Record::Call` carries
 no message, taint checkpoint or capture authority. Resume starts with
 an empty buffer. Keeping the rows in the transcript alone gives them
 the session's lifetime and leaves the request prefix unchanged.
+
+**Keep the readable rows around a torn line.** `conclusion::Turn::read`
+keeps the selected outcome and merges taint across the conversation even
+when the writer died partway through the last line. A call with the wrong
+session or no run ID is skipped too. The trigger reader needs to know
+when this happened because partial counts cannot establish a clean finish.
 
 ### Request history and replay
 

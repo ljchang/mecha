@@ -37,8 +37,8 @@ pub(super) async fn read_board(state: &super::WebState) -> anyhow::Result<serde_
 /// request, every card correct on first paint.
 ///
 /// Bounded the way `runlog`'s scans are: only sessions the board actually
-/// names, and only their outcome records — no message parsing, no
-/// `Session::load`. Measured, a task transcript is 9–76 KB and a board names
+/// names. On this polled route `Turn::read` parses calls, outcomes and taint
+/// without parsing message bodies. A task transcript is 9–76 KB and a board names
 /// a handful, so this is a few tens of milliseconds beside a child process
 /// that pays an MCP startup.
 pub async fn tasks(State(state): St) -> Response {
@@ -214,22 +214,16 @@ fn run_summary(dir: &std::path::Path, session_id: &str) -> serde_json::Value {
             Err(_) => return serde_json::json!({ "recorded": false, "transcript": false }),
         }
     };
-    // `last_outcome`, not `outcomes`: this needs where the session stands
-    // now, and an outcome is appended last, so scanning backwards finds it in
-    // one parse instead of one per line of a transcript that is mostly
-    // messages.
-    //
-    // The taint rides from the same read: Tasks → Background shows a
-    // delegated run with the badge the question card carries, and `null`
-    // (no checkpoint recorded) is unknown, which the page never draws as
-    // clean.
-    let (stats, taint) = match mecha_core::session::Session::last_outcome_and_taint(&path) {
-        Ok((Some(stats), taint)) => (stats, taint),
-        Ok((None, taint)) => {
-            return serde_json::json!({ "recorded": false, "transcript": true, "taint": taint })
-        }
-        Err(_) => return serde_json::json!({ "recorded": false, "transcript": true }),
+    // Use the last outcome's own calls, even when the owner resumed the
+    // task. Taint still covers the whole conversation.
+    let Ok(turn) = mecha_core::conclusion::Turn::read(&path, None) else {
+        return serde_json::json!({ "recorded": false, "transcript": true });
     };
+    let taint = turn.taint;
+    let Some(stats) = &turn.stats else {
+        return serde_json::json!({ "recorded": false, "transcript": true, "taint": taint });
+    };
+    let ending = turn.ending(false, false);
     serde_json::json!({
         "recorded": true,
         "transcript": true,
@@ -260,7 +254,8 @@ fn run_summary(dir: &std::path::Path, session_id: &str) -> serde_json::Value {
         // card joins whether that question is still open. `errored` is
         // false because this is only reached with an outcome record, and a
         // run that errored wrote none.
-        "conclusion": mecha_core::conclusion::of_stats(&stats, false, false),
+        "conclusion": ending.conclusion,
+        "blocked_by": ending.blocked_by,
         // The silent failure: the model stopped of its own accord with its
         // last call failed and answered as though it had not. An observation
         // rather than an error — a task whose right answer is "that file does
@@ -2126,6 +2121,30 @@ mod tests {
         .unwrap();
         let v = run_summary(&dir, "20260826T090000-aaaa0001");
         assert_eq!(v["taint"]["untrusted"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn a_torn_line_does_not_erase_the_run_summary() {
+        let dir = tmpdir("torn");
+        let path = dir.join("test.jsonl");
+        let taint = serde_json::json!({"record":"taint", "untrusted":true});
+        let outcome = serde_json::json!({"record":"outcome", "ended_at":"2026-08-26T09:30:00Z",
+            "stop_cause":"max_turns", "turns":3, "tool_calls":4, "tool_errors":1,
+            "tool_denied":2, "tool_staged":1});
+        std::fs::write(&path, format!("{taint}\n{outcome}\n")).unwrap();
+        let intact = run_summary(&dir, "test");
+        assert_eq!(intact["recorded"], true);
+        assert_eq!(intact["taint"]["untrusted"], true);
+        assert_eq!(intact["tool_calls"], 4);
+        for damaged in [
+            format!("{taint}\nnot json\n{outcome}\n").into_bytes(),
+            format!("{taint}\n{outcome}\n{{\"record\":\"ca").into_bytes(),
+            format!("{taint}\n{outcome}\n{{\"record\":\"call\",\"sess").into_bytes(),
+            [format!("{taint}\n{outcome}\n").as_bytes(), b"\xe2\x80"].concat(),
+        ] {
+            std::fs::write(&path, damaged).unwrap();
+            assert_eq!(run_summary(&dir, "test"), intact);
+        }
     }
 
     /// **The path comes from the id, not from a search.** `Session::find`

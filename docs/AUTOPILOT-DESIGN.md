@@ -82,15 +82,23 @@ you"), so the page rarely needs the category's name.
 Rules that carry it:
 
 - **The harness derives it; the model does not report it.** It is a pure
-  function of what the run already records: the stop cause, the counts of
-  refused calls and refused sends, what was staged, whether a question was
+  function of what the run already records: the stop cause, the calls and
+  their dispositions, what was staged, whether a question was
   parked. Nothing stores it, so a run from before it existed has one too.
   This follows the repo's rule that what a model says about its own work is
   hearsay.
 - **`blocked` is not "any refusal".** A read-only schedule refuses calls
   outside its allowlist as a matter of course, and that is the harness
   working. A block is a refused send, or a run in which nothing it called
-  was let through.
+  was let through, given at least two calls. Both `denied` and `blocked`
+  count as refusals. Only the model's own calls count. Harness checks and
+  recalls cannot cause or hide a block or supply its guard. Only a block
+  can name a guard. `conclusion::guard_priority` ranks the three send
+  guards first, in order of `interlock`, `leak_guard`, then `escalated_forbid`.
+  A run without model call rows uses its recorded counts. The board keeps
+  the outcome and taint around a torn line. A schedule that needs its
+  transcript to establish a clean finish reads `unknown` if that read
+  fails or skips a damaged row.
 - **`incomplete` is wider than `StopCause::cut_short`**, which leaves a
   shutdown out because it grades the work. This asks whether the owner got
   the whole answer, and has its own name so the two are never confused.
