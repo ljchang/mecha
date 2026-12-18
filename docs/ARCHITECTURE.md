@@ -11043,10 +11043,17 @@ counts, which makes them a lower bound on what the live extractor
 way is counted as not asked, never as "neither".
 
 `concept_eval` scores forecasts and decides the held-out verdict and the
-shadow gate from numbers alone. It has no caller yet. Keep these rules
+shadow gate from numbers alone. Keep these rules
 together so selection, testing and later admission measure the same
 paired loss. [CONCEPT-EVAL-DESIGN.md](CONCEPT-EVAL-DESIGN.md) fixes the
 unit, thresholds and order in which outcomes may be read.
+
+`concept_search::search` sees only training prefixes. It has no caller yet. Keep each origin
+group in one fold and fit both rates outside it. Splitting retries across
+folds can make a pattern unique to one task look predictive. A pattern
+without fitting matches uses the baseline fitted outside that fold. Freeze both rates on
+all training points for later validation. Supplied patterns share the
+refinements' identity check, support filters and scoring budget.
 
 ### The gate
 

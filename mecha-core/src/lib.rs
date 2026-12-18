@@ -76,6 +76,7 @@ pub mod comfyui_unit;
 pub mod compact;
 pub mod comparison;
 pub mod concept_eval;
+pub mod concept_search;
 pub mod conclusion;
 pub mod config;
 pub mod counterfactual;
