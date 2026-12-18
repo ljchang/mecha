@@ -101,6 +101,9 @@
     'outbox drafts': 'Drafts',
     'blocked questions': 'Questions',
   };
+  // Queues this page already shows as a line of its own below the cards,
+  // from the same read: listed again as a small card they would count twice.
+  const queueLines = ['run results'];
   const cardQueue = Object.fromEntries(Object.entries(queueCards).map(([q, label]) => [label, q]));
   // A queue whose feature is off leaves the page only when nothing waits in
   // it: the front door's drain fills its store whatever the switch says,
@@ -108,7 +111,7 @@
   // kept for that reason says it is off, and what turns it on.
   const machine = $derived(
     (summary?.queues ?? [])
-      .filter((q) => !(q.queue in queueCards))
+      .filter((q) => !(q.queue in queueCards) && !queueLines.includes(q.queue))
       .filter((q) => queueCardShown(features.rows, q.queue, q.depth ?? null)),
   );
   const offFix = (queue) => {
@@ -138,6 +141,7 @@
     'mail rules': 'Mail rules',
     'follow-ups': 'Follow-ups',
     'proposed jobs': 'Proposed jobs',
+    'run results': 'Job results',
     'image candidates': 'Image library',
   };
   // A card that has a surface on this phone navigates to it; the ones that

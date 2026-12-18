@@ -1059,6 +1059,21 @@ fn collect_queues() -> Vec<Queue> {
         oldest,
     });
 
+    // What unattended runs came back with and the owner has not marked: the
+    // web's Results pane, counted by the pane's own read
+    // (`serve::results::waiting`), so the row and the pane cannot disagree.
+    // A scheduled run or a woken follow-up; a task run's verdict belongs to
+    // the board.
+    let results = crate::commands::serve::results_waiting();
+    let oldest = results.oldest.map(|at| at.to_rfc3339());
+    out.push(Queue {
+        name: "run results",
+        depth: results.depth,
+        detail: results.detail,
+        opens: "mecha trigger runs",
+        oldest: age_of(oldest.as_deref()),
+    });
+
     // The image library's candidates: characters and styles a model proposed,
     // waiting on the owner's approval. Read directly, like the stores above,
     // and kept off `backlog::Backlog`, which is recorded on every run — a new
@@ -1933,6 +1948,21 @@ mod tests {
                 "Home.svelte's queueCards names {queue:?}, which no longer exists — \
                  its large card would read \"could not be read\" and the renamed \
                  queue would come back as a small card below it."
+            );
+        }
+
+        // The queues Home shows as a line of its own and keeps out of the
+        // small cards: a renamed queue would come back as a second card.
+        let lines = js_string_array(
+            include_str!("../../../web/src/lib/Home.svelte"),
+            "const queueLines =",
+        );
+        assert!(!lines.is_empty(), "queueLines parsed as empty");
+        for queue in &lines {
+            assert!(
+                names.contains(&queue.as_str()),
+                "Home.svelte's queueLines names {queue:?}, which no longer exists — \
+                 the renamed queue would show as a small card beside its own line."
             );
         }
 
