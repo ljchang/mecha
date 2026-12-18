@@ -270,6 +270,7 @@ pub fn held_outside_content(transcript: &str) -> bool {
             // What carries nothing into the conversation, by name.
             Record::Meta(_)
             | Record::Call { .. }
+            | Record::Repeat { .. }
             | Record::ChatMemory { .. }
             | Record::Summary { .. }
             | Record::Outcome(_)

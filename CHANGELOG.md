@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`mecha sessions calls` shows emotion readings.** The report derives
+  surprise, disappointment, guilt and boredom from recorded conditions.
+  Sessions now keep the batch and tool for each repeat threshold crossed.
 - **A log of mail events.** Each thread mecha classifies, and each
   reply released from the outbox, is appended to
   `~/.mecha/mail-events/events.jsonl` with its time: the first data for

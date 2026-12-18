@@ -42,6 +42,80 @@ mod call_record {
         assistant(vec![Block::text("done")], StopReason::EndTurn)
     }
 
+    #[tokio::test]
+    async fn repeat_records_follow_the_calls_even_after_rollback() {
+        use crate::session::{FailedTurn, Record, RunErrorClass, Session, SessionMeta};
+
+        for rollback in [false, true] {
+            let dir = crate::testdir::TestDir::new("repeat");
+            let session = Session::create(
+                &dir,
+                SessionMeta {
+                    id: Session::new_id(),
+                    created_at: chrono::Utc::now(),
+                    provider: "scripted".into(),
+                    model: "scripted-1".into(),
+                    workspace: dir.to_path_buf(),
+                    title: None,
+                    kind: None,
+                },
+            )
+            .unwrap();
+            let mut script = repeated_echo();
+            if rollback {
+                script.pop();
+            }
+            let (mut agent, _) = agent_with(script, PermissionMode::Allow);
+            agent.cfg.max_turns = 10;
+            let mut convo = Conversation::user("go");
+            let before = convo.messages.clone();
+            session.append(&Record::Message(before[0].clone())).unwrap();
+            let result = agent.run(&mut convo, None).await;
+            assert_eq!(result.is_err(), rollback);
+            if rollback {
+                convo.roll_back_failed_turn(before.clone());
+            }
+            session.record_run(&before, &convo).unwrap();
+            match result {
+                Ok(outcome) => session.record_outcome(&outcome).unwrap(),
+                Err(error) => session
+                    .record_run_error(RunErrorClass::of(&error), FailedTurn::RolledBack)
+                    .unwrap(),
+            }
+            session.append(&Record::Taint(convo.taint)).unwrap();
+
+            let rows: Vec<Value> = std::fs::read_to_string(&session.path)
+                .unwrap()
+                .lines()
+                .map(|s| serde_json::from_str(s).unwrap())
+                .collect();
+            let last = rows.iter().rposition(|v| v["record"] == "call").unwrap();
+            let repeats: Vec<_> = rows.iter().filter(|v| v["record"] == "repeat").collect();
+            assert_eq!(repeats.len(), 2);
+            for (i, (batch, rung)) in [(2, "change"), (5, "delegate")].into_iter().enumerate() {
+                let call = &rows[last - 6 + batch];
+                assert_eq!(call["batch"], batch);
+                assert_eq!(call["repeat_records"], true);
+                assert_eq!(repeats[i], &rows[last + 1 + i]);
+                assert_eq!(
+                    *repeats[i],
+                    json!({"record":"repeat", "run_id":call["run_id"],
+                    "batch":batch, "rung":rung, "tool":"echo"})
+                );
+            }
+            assert_eq!(rows.last().unwrap()["record"], "taint");
+            let ending = &rows[rows.len() - 2];
+            if rollback {
+                assert_eq!(ending["rolled_back"], true);
+            } else {
+                assert_eq!(ending["boredom_rungs"]["count"], repeats.len());
+            }
+            let resumed = Session::read(&session.path).unwrap();
+            assert_eq!(resumed.convo.messages, convo.messages);
+            assert_eq!(resumed.convo.calls.iter().count(), 0);
+        }
+    }
+
     struct Decline;
     #[async_trait]
     impl Approver for Decline {

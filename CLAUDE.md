@@ -216,6 +216,8 @@ planning.rs  verified step feedback, bounded advice, and goal-specific context
 mismatch.rs  isolated artifact-task grading and owner-bound criterion evidence
 boredom.rs   repeated outcomes and failures, counted silently for session
              health and appraisal
+emotion.rs   emotion readings derived from recorded conditions for the call
+             report, never written to a store
 attempts.rs  what the assistant tried in real use and what the owner made of
              it: a verdict read off their own acts, joined by id, and named
              when a later run retraces it — clean words and tool names only
