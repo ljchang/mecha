@@ -810,7 +810,10 @@ what narrow the first step; nothing here removes the second.
 - **One VM per call, reaped by name.** The profile is new per run (§3),
   and that run is the driver's: `browse` starts a fresh driver run for
   each call, so a conversation that browses twice has two VMs, one after
-  the other, and "call" is the unit here. A VM that ends with its call
+  the other, and "call" is the unit here. Across conversations two can be
+  live at once and no more: `browse` holds `MAX_BROWSERS` = 2 seats for the
+  whole process (`tool/browse.rs`), so the Mac's ceiling is two VMs'
+  memory, not one's (§12.4), and two boots at once are ordinary. A VM that ends with its call
   takes everything it held. A killed client
   does not end it (M-C9, §12.4), so each VM is started with `--name
   mecha-browser-<a fresh UUID>` and labels naming its owner (`--label
@@ -1005,7 +1008,9 @@ what narrow the first step; nothing here removes the second.
   That is one page, not a browse of minutes; the host-side figure (M-C13)
   and M-C5 remain. A page that reaches the ceiling must end the call with a
   named failure, never a hang; the values of `--memory` and `--cpus` are set
-  from M-C13. **Step 7 ships with neither measured**: its `--memory`,
+  from M-C13, against two VMs live at once (`MAX_BROWSERS`), which is what
+  the Mac must hold. The gate has no test of two calls' VMs live together;
+  the sweep's test holds several VMs at once, one of them in use. **Step 7 ships with neither measured**: its `--memory`,
   `--cpus` and `vm::TMPFS` are the values its VM tests pass under, not
   sized from M-C13, and whether the guest's OOM killer holds the ceiling
   (M-C5) and a page driven past it ends the call by name within a bound
