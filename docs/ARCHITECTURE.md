@@ -6700,13 +6700,16 @@ it fresh.
   outbox and the send succeeded (`outbox::log_reply`), with who wrote
   the draft (`outbox::Author`) and whether its arguments changed before
   release. A failed send writes nothing.
-- **A line holds ids, closed words, times and two booleans.** No
+- **A line holds ids, closed words, times and one boolean.** No
   subject, address, body or model prose; the file is read for counts and
   times.
 - **It does not know a reply sent from another mail client.** A thread
   with no `replied` line was not seen replying through mecha, which is
-  not the same as unanswered. `mecha mail events` prints counts and says
-  this every time; it prints no rate. The measured reply rate is still
+  not the same as unanswered; neither does it know a reply made by a
+  reply tool that is not routed to the outbox. `mecha mail events`
+  prints counts and says this every time; it prints no rate. A thread
+  classified more than once (`classify --force`) is counted as it was
+  last read. The measured reply rate is still
   `mecha mail score`, against a corpus.
 - **A line that cannot be written never stops the work it records.** The
   triage record is already stored and the mail already sent, so the

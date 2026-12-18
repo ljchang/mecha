@@ -2156,11 +2156,6 @@ fn row_to_input(row: &Value) -> ThreadInput {
     }
 }
 
-/// The record a failed classification writes: the error, and the retry
-/// pacing carried forward from the thread's previous record — its own
-/// failures advance it, an outage's do not (`Record::carry_failure`,
-/// `mail_triage::retry_after`). A function so the wiring is testable: drop
-/// the carry and the backoff is decorative, with nothing else to say so.
 /// A thread just classified, on the mail events log
 /// (`mecha_core::mail_events`): its arrival and what it was read as, in the
 /// verdict's closed words (bucket, request type, tags) and the prefilter
@@ -2198,6 +2193,11 @@ fn log_classified(store: &TriageStore, rec: &Record, rule: Option<&str>, unlogge
     }
 }
 
+/// The record a failed classification writes: the error, and the retry
+/// pacing carried forward from the thread's previous record — its own
+/// failures advance it, an outage's do not (`Record::carry_failure`,
+/// `mail_triage::retry_after`). A function so the wiring is testable: drop
+/// the carry and the backoff is decorative, with nothing else to say so.
 fn failed_record(
     t: &ThreadInput,
     prev: Option<&Record>,
@@ -2790,19 +2790,6 @@ fn account_from_store(store: &TriageStore, thread_id: &str) -> Result<Option<Str
     }
 }
 
-/// Score the live store against a corpus window.
-///
-/// Two kinds of evidence, reported apart because they are not the same claim.
-///
-/// **A reply is behaviour**, and it is one-sided in the way §3 of
-/// `MAIL-CORPUS-RESEARCH.md` describes: answering proves the thread mattered,
-/// silence proves nothing.
-///
-/// **A correction is testimony** — the user saying outright that a field was
-/// wrong. It is the stronger signal and it is symmetric, so it is the one a
-/// `triage` rule should ultimately be judged on. It is reported separately
-/// rather than folded in, because merging a hundred behavioural samples with
-/// three explicit corrections would let volume drown the better evidence.
 /// `mecha mail events`: the log's counts, and where the log is.
 fn events(json_out: bool) -> Result<()> {
     let store = mecha_core::mail_events::Store::in_home(&mecha_core::work::mecha_home()?);
@@ -2839,7 +2826,7 @@ fn events_text(c: &mecha_core::mail_events::Counts) -> String {
         }
     }
     let sent: usize = c.replied.values().sum();
-    let _ = writeln!(out, "replies sent through mecha  {sent}");
+    let _ = writeln!(out, "replies released from the outbox  {sent}");
     for (who, n) in &c.replied {
         let _ = writeln!(out, "  {who:<12} {n}");
     }
@@ -2853,10 +2840,26 @@ fn events_text(c: &mecha_core::mail_events::Counts) -> String {
     if c.unreadable > 0 {
         let _ = writeln!(out, "{} line(s) could not be read", c.unreadable);
     }
-    out.push_str("a reply sent from another mail client is not in this log\n");
+    out.push_str(
+        "a reply sent from another mail client, or by a reply tool not routed to the outbox, \
+         is not in this log\n",
+    );
     out
 }
 
+/// Score the live store against a corpus window.
+///
+/// Two kinds of evidence, reported apart because they are not the same claim.
+///
+/// **A reply is behaviour**, and it is one-sided in the way §3 of
+/// `MAIL-CORPUS-RESEARCH.md` describes: answering proves the thread mattered,
+/// silence proves nothing.
+///
+/// **A correction is testimony** — the user saying outright that a field was
+/// wrong. It is the stronger signal and it is symmetric, so it is the one a
+/// `triage` rule should ultimately be judged on. It is reported separately
+/// rather than folded in, because merging a hundred behavioural samples with
+/// three explicit corrections would let volume drown the better evidence.
 fn score(account: &str, min_age_hours: i64, json_out: bool) -> Result<()> {
     let store = TriageStore::open(TriageStore::default_root()?)?;
     let records: Vec<Record> = store
@@ -4823,9 +4826,12 @@ mod draft_prompt_tests {
         );
         assert!(text.contains("recognised requests\n  letter"), "{text}");
         assert!(text.contains("topics\n  rec-letter"), "{text}");
-        assert!(text.contains("replies sent through mecha  0"), "{text}");
+        assert!(
+            text.contains("replies released from the outbox  0"),
+            "{text}"
+        );
         assert!(text.contains("2 line(s) could not be read"), "{text}");
-        assert!(text.ends_with("not in this log\n"), "{text}");
+        assert!(text.ends_with("is not in this log\n"), "{text}");
     }
 
     /// 2026-09-23: "add to calendar" on a faculty-meeting save-the-date

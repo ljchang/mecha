@@ -8,7 +8,7 @@
 //! difference between two moments, and neither can be rebuilt afterwards,
 //! so both are appended here as they happen (`WORK-MANAGER-DESIGN.md` §10).
 //!
-//! **What a line holds.** Ids, closed words, times and two booleans. No
+//! **What a line holds.** Ids, closed words, times and one boolean. No
 //! subject, no address, no body, no model's prose: this file is read for
 //! counts and times, and nothing in it is text to reason about.
 //!
@@ -185,13 +185,24 @@ pub struct Counts {
 }
 
 impl Kept {
+    /// A thread is counted as it was **last** classified: a forced
+    /// re-classification appends a second line for the same thread, and
+    /// counting both would inflate the mix. Replies are counted each.
     pub fn counts(&self) -> Counts {
         let mut c = Counts {
             unreadable: self.unreadable,
             ..Counts::default()
         };
-        for line in &self.lines {
+        let key = |l: &Line| (l.account.clone(), l.thread_id.clone());
+        let mut last: BTreeMap<(Option<String>, String), usize> = BTreeMap::new();
+        for (i, line) in self.lines.iter().enumerate() {
+            if line.event == CLASSIFIED {
+                last.insert(key(line), i);
+            }
+        }
+        for (i, line) in self.lines.iter().enumerate() {
             match line.event.as_str() {
+                CLASSIFIED if last.get(&key(line)) != Some(&i) => {}
                 CLASSIFIED => {
                     let bucket = line.bucket.clone().unwrap_or_else(|| "unknown".into());
                     *c.classified.entry(bucket).or_default() += 1;
@@ -388,6 +399,26 @@ mod tests {
         assert_eq!(c.replied["model-edited"], 1);
         assert_eq!(c.replied["owner"], 1);
         assert_eq!((c.unknown_events, c.unreadable), (0, 0));
+    }
+
+    /// A thread classified twice is counted once, as it was last read.
+    #[test]
+    fn a_thread_classified_again_is_counted_as_it_was_last_read() {
+        let kept = Kept {
+            lines: vec![
+                Line::classified("campus", "t1", "", "notify", "a"),
+                Line::classified("home", "t1", "", "notify", "b"),
+                Line {
+                    tags: vec!["admin".into()],
+                    ..Line::classified("campus", "t1", "", "respond", "c")
+                },
+            ],
+            unreadable: 0,
+        };
+        let c = kept.counts();
+        assert_eq!(c.classified["respond"], 1, "campus/t1, as last read");
+        assert_eq!(c.classified["notify"], 1, "another account's t1 is its own");
+        assert_eq!(c.by_tag["admin"], 1);
     }
 
     /// A line a later build wrote is kept and counted as unknown; a line
