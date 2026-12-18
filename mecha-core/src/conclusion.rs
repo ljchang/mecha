@@ -393,8 +393,19 @@ impl Turn {
     }
 
     pub fn ending(&self, errored: bool, asked: bool) -> Ending {
-        self.calls
-            .ending(turn_facts(self.stats.as_ref(), errored, asked))
+        let facts = turn_facts(self.stats.as_ref(), errored, asked);
+        if !self.skipped {
+            return self.calls.ending(facts);
+        }
+        // A line could not be read, so the rows are a partial set and must
+        // not overrule the outcome's own counts: the unread line may be
+        // the refused send. The counts conclude; the rows that were read
+        // may still name the guard of a block the counts found.
+        let mut ending = Calls::default().ending(facts);
+        if ending.conclusion == Conclusion::Blocked {
+            ending.blocked_by = self.calls.guard;
+        }
+        ending
     }
 }
 
@@ -799,6 +810,27 @@ mod tests {
             assert_eq!(turn.ending(false, false).conclusion, Conclusion::Done);
             assert_eq!(row.ending_in(Some(&dir)).conclusion, Conclusion::Unknown);
         }
+    }
+
+    /// The unread line may be the refused send. The outcome's own counts
+    /// still say one was refused, and a partial set of rows cannot say
+    /// otherwise.
+    #[test]
+    fn a_torn_call_line_cannot_turn_a_blocked_run_into_a_clean_one() {
+        let dir = crate::testdir::TestDir::new("torn-send");
+        let path = dir.join("test.jsonl");
+        let send = call("blocked", Some("leak_guard"), 0).to_string();
+        let ran = call("ran", None, 1);
+        let outcome = serde_json::json!({"record":"outcome","stop_cause":"completed",
+            "tool_calls":2, "tool_denied":1, "blocked_sends":1});
+        std::fs::write(&path, format!("{send}\n{ran}\n{outcome}\n")).unwrap();
+        let whole = Turn::read(&path, None).unwrap().ending(false, false);
+        assert_eq!(whole.conclusion, Conclusion::Blocked);
+        assert_eq!(whole.blocked_by, Some(BlockedBy::LeakGuard));
+        std::fs::write(&path, format!("{}\n{ran}\n{outcome}\n", &send[..40])).unwrap();
+        let torn = Turn::read(&path, None).unwrap().ending(false, false);
+        assert_eq!(torn.conclusion, Conclusion::Blocked);
+        assert_eq!(torn.blocked_by, None);
     }
 
     #[test]
