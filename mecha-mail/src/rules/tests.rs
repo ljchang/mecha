@@ -205,6 +205,9 @@ for line in sys.stdin:
         assert_eq!(captured["captured_from"]["id"], "thread-alpha");
         assert_eq!(captured["due"], "2026-12-01");
         assert!(captured["captured_from"].get("label").is_none());
+        // The task log's words: a rule filed it, nobody present.
+        assert_eq!(captured["actor"], "harness");
+        assert_eq!(captured["surface"], "mail-rules");
         task.name = "refused".into();
         assert!(matches!(
             graph.create(&task).await,

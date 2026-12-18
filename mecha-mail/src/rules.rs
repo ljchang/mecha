@@ -754,6 +754,11 @@ impl TaskSink for GraphSink {
         if let Some(due) = task.due {
             args["due"] = serde_json::json!(due.to_string());
         }
+        // For the task's log in the graph: a rule filed this, with nobody
+        // present (`closure::LogWords`).
+        let words = mecha_core::closure::LogWords::harness("mail-rules");
+        args["actor"] = serde_json::json!(words.actor);
+        args["surface"] = serde_json::json!(words.surface);
         match self.create.call(args, &self.ctx).await {
             Ok(output) if output.deferred.is_some() => {
                 // The MCP job is lazy: it has not been submitted to a job sink

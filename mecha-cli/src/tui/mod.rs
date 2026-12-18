@@ -6741,7 +6741,7 @@ fn submit_task_form(app: &mut App) -> Result<()> {
         }
         None if name.is_empty() => Err(anyhow::anyhow!("a task needs a name")),
         None => {
-            let mut args = vec!["add"];
+            let mut args = vec!["add", "--surface", "tui"];
             for (flag, value) in [
                 ("--due", &due),
                 ("--project", &project),

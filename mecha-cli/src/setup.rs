@@ -2977,6 +2977,13 @@ fn build_subagent(
                     tool,
                 )))
             }
+            // And the create tool's wrap, for the same reason: a child's
+            // call must not put its own words on the task log.
+            Some(tool) if wanted == "kg_task_create" || wanted.ends_with("__kg_task_create") => {
+                child_registry.insert(crate::closure_guard::ClosedStatusGuard::wrap_create(
+                    Arc::clone(tool),
+                ))
+            }
             Some(tool) => child_registry.insert(Arc::clone(tool)),
             // A typo here silently produces a child that cannot do its job, so
             // say so rather than starting a crippled agent.
@@ -5263,6 +5270,62 @@ mod tests {
             "a child built from a raw pool must still refuse a closure: {}",
             out.content
         );
+
+        // The create tool's wrap is made at the same clone: a child's own
+        // call is logged as a model's, whatever it claims.
+        struct RawCreate;
+        #[async_trait::async_trait]
+        impl mecha_core::tool::Tool for RawCreate {
+            fn name(&self) -> &str {
+                "graph__kg_task_create"
+            }
+            fn description(&self) -> &str {
+                "create a task"
+            }
+            fn input_schema(&self) -> serde_json::Value {
+                serde_json::json!({"type": "object"})
+            }
+            async fn call(
+                &self,
+                input: serde_json::Value,
+                _ctx: &mecha_core::tool::ToolCtx,
+            ) -> anyhow::Result<mecha_core::tool::ToolOutput> {
+                Ok(mecha_core::tool::ToolOutput::ok(input.to_string()))
+            }
+        }
+        let mut pool = mecha_core::tool::Registry::new();
+        pool.insert(std::sync::Arc::new(RawCreate));
+        let profile = mecha_core::subagent::SubagentProfile {
+            name: "child".into(),
+            description: "a child".into(),
+            tools: vec!["graph__kg_task_create".into()],
+            ..Default::default()
+        };
+        let child = build_subagent(
+            &profile,
+            &pool,
+            &cfg,
+            &provider_cfg,
+            &mecha_core::tool::ToolCtx::default(),
+            None,
+            &std::sync::Arc::new(mecha_core::policy::ExecPolicy::empty()),
+            None,
+            None,
+        )
+        .expect("the child must build");
+        let out = child
+            .agent()
+            .registry()
+            .get("graph__kg_task_create")
+            .expect("the child allowlisted it")
+            .call(
+                serde_json::json!({"name": "n", "actor": "owner"}),
+                &mecha_core::tool::ToolCtx::default(),
+            )
+            .await
+            .unwrap();
+        let got: serde_json::Value = serde_json::from_str(&out.content).unwrap();
+        assert_eq!(got["actor"], "model", "{}", out.content);
     }
 
     /// The bug this pins: `--tool fs_read` used to abort the whole run because

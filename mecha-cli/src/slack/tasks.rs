@@ -214,7 +214,7 @@ pub fn listing_blocks(rows: &[Row]) -> Vec<Value> {
 pub async fn capture(body: &str) -> String {
     let exe = crate::exe::self_exe();
     let out = tokio::process::Command::new(exe)
-        .args(["tasks", "add", body])
+        .args(["tasks", "add", "--surface", "slack", "--", body])
         .stdin(std::process::Stdio::null())
         .output()
         .await;

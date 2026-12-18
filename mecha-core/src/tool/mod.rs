@@ -777,6 +777,15 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// Whether this handle writes the task log's two words over whatever
+    /// its caller sent (`closure::LogWords::model`). A trait answer for the
+    /// reason [`Self::guards_closures`] is one, and a separate one: a
+    /// wrapper that only labels does not refuse a status write, and the
+    /// start check must not take one for the other.
+    fn stamps_task_log(&self) -> bool {
+        false
+    }
+
     /// The tool a guard wraps, for the **harness's own** hand — never the
     /// model's, which calls `call` and nothing else. `None` for every tool
     /// that is not a guard. Exists because the closure guard refuses every

@@ -8275,6 +8275,46 @@ event as JSON on stdin. The point is that policy, redaction and logging attach
 Config is validated even when `--no-hooks` skips installing, so a typo'd event
 name fails on every start rather than only on the runs that needed it.
 
+### Every task change carries who and where
+
+The graph keeps a log of each task's creation and status moves
+(`task_event`, mecha-graph's `gtd::TaskEvent`), so the time a task spends
+in each status can be read. The log is the graph's. What mecha adds is
+two words on each call it makes to `kg_task_create` and to
+`kg_task_update` with a status: who made the change and through which
+door (`closure::LogWords`, put on by `tasks::stamp`).
+
+- **The words are closed and are never a name.** The graph stores what
+  it is given as a caller's claim, so mecha gives fixed labels: the actor
+  is `owner`, `owner-approved`, `run`, `harness`, `model` or `unknown`,
+  and the surface is a `closure::Surface` word, `run` for a run with
+  nobody present, or one the caller names for itself (`task-run`,
+  `closure`, `mail`, `mail-rules`, `tool-call`, `outbox`).
+- **They follow the closure record's rules** (`closure::log_words` reads
+  the same signals as `closure::decide`), so a close cannot be logged
+  under a different actor than its closure record names. Where `decide`
+  refuses because a run with nobody present is the caller, the actor is
+  `run`; a refused caller's `--surface` is not believed.
+- **A model cannot name itself.** The graph cannot tell mecha's call
+  from a model's on the same connection, and it accepts the two words
+  from either. So `closure_guard` wraps `kg_task_create` as well as
+  `kg_task_update` on every model-facing registry and writes `model` /
+  `tool-call` over whatever the call carried; `closure_guard::verify`
+  fails the start if either tool is there unwrapped. A task tool routed
+  to the outbox is staged in place of the call, so the wrapper never
+  sees it; its release writes `model` / `outbox` instead
+  (`closure_guard::relabel_released`). The harness's own
+  calls go through a registry that was never wrapped, or through
+  `Tool::unguarded`, and keep their words.
+- **Every status move goes through `mecha tasks set` or the harness's
+  own `tasks::move_task`**, because the same guard refuses any status
+  write from a model's tool call.
+- **Every creator is stamped**: `mecha tasks add`, the closure
+  appraisal's follow-up, `mecha mail task`, and the mail rules' task
+  sink in `mecha-mail` (`GraphSink::create`, `harness` / `mail-rules`).
+- **A graph from before the log ignores the words**, so this is safe to
+  install first.
+
 ### Closing a task is a recorded event
 
 `closure.rs` (S8 of `APPRAISAL-WIRING-DESIGN.md`, ruled 2026-09-24). Every

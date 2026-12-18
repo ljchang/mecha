@@ -824,13 +824,16 @@ pub async fn task_add(State(state): St, Json(body): Json<TaskAddBody>) -> Respon
     if name.is_empty() {
         return (StatusCode::BAD_REQUEST, "a task needs a name\n").into_response();
     }
-    let mut args: Vec<&str> = vec!["tasks", "add", name];
+    let mut args: Vec<&str> = vec!["tasks", "add", "--surface", "web"];
     if let Some(v) = &body.due {
         args.extend(["--due", v]);
     }
     if let Some(v) = &body.context {
         args.extend(["--context", v]);
     }
+    // `--` before the name, as the TUI and Slack send it: a capture that
+    // starts with a dash is a task, not a flag.
+    args.extend(["--", name]);
     verb(&state, &args).await
 }
 
