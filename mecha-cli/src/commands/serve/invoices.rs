@@ -872,9 +872,7 @@ for line in sys.stdin:
             // to the vault is still out. Bounded: a first mark that ends
             // or stalls before it is on record would leave this waiting
             // for ever (a CI job hung 2 h 20 min on it), so it fails by
-            // name, and the first's own result is shown with it. The
-            // first is bounded below too: `join!` waits for both, so a
-            // first that stalls would still hang the test.
+            // name, and the first's own result is shown with it.
             tokio::time::timeout(std::time::Duration::from_secs(10), async {
                 while w.marks.read(december).unwrap().marks.is_empty() {
                     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -886,10 +884,14 @@ for line in sys.stdin:
                 .await
                 .map_err(|e| format!("the second mark: {e:?}"))
         };
-        let one = tokio::time::timeout(std::time::Duration::from_secs(30), one);
+        // A backstop only: every call in `mark_at` has a deadline of its
+        // own (`mail_program_at` 90 s, `McpClient` 120 s), which names the
+        // call that stalled, so this sits above them and speaks only if
+        // one of them is lost. `join!` waits for both sides.
+        let one = tokio::time::timeout(std::time::Duration::from_secs(300), one);
         let (one, two) = tokio::join!(one, two);
         let one = one.unwrap_or_else(|_| {
-            panic!("the first mark did not end within 30 s; the second: {two:?}")
+            panic!("the first mark did not end within 300 s; the second: {two:?}")
         });
         if let Err(why) = &two {
             panic!("{why}; the first mark ended with {one:?}");
