@@ -39,7 +39,7 @@ board does not yet have a way to express.
 ### 1.1 What is there now, and why it did not read
 
 `mecha tasks` and the phone's Tasks page are a GTD board over the knowledge
-graph — capture, five statuses, due/defer/context, a project link — with
+graph — capture, seven statuses, notes, a now flag, due/defer/context, a project link — with
 every verb going through the graph's MCP surface (`kg_task_list`,
 `kg_task_create`, `kg_task_update`), which is what keeps mecha from growing
 a second reader of somebody else's schema.
@@ -345,8 +345,13 @@ documented failure in a shipping product; there is no excuse for
 reproducing it.
 
 **D8 — `waiting_on` the agent needs a graph change, and it is small.**
-`kg_task_update` accepts `status`, `due`, `defer`, `context` — not
-`waiting_on`, which is a fact written by the extractor. Preferred: **extend
+
+> The graph now accepts `waiting_on` and `project`. Ordinary runs can edit
+> both. Only the owner can edit task notes, change `now` or move a task into
+> or out of `working`. D6 still withholds the update tool on delegated runs.
+
+At the time of the proposal, `kg_task_update` accepted `status`, `due`,
+`defer` and `context`. Only the extractor wrote `waiting_on`. Preferred: **extend
 `kg_task_update` with `waiting_on`** (a name that must resolve to an
 existing node, like `project` does) and give the graph a `mecha` agent node.
 Smallest change, keeps mecha's MCP-only rule intact, makes the existing

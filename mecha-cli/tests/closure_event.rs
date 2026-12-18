@@ -839,3 +839,151 @@ fn off_linux_a_live_registered_shell_refuses_a_close_it_cannot_place() {
     assert!(!out.status.success(), "must be refused off Linux");
     assert_eq!(f.status(), "next", "nothing moved");
 }
+
+// The fixture advertises the older graph schema and ignores unknown fields.
+#[test]
+fn an_older_board_defaults_owner_fields_and_refuses_a_mixed_edit_before_closing() {
+    let Some(f) = Fixture::new("") else { return };
+    let out = f.command(&["tasks", "list", "--json"], None);
+    ok(&out);
+    let board: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let row = &board["items"][0];
+    assert_eq!(row.get("notes"), Some(&Value::Null));
+    assert_eq!(row["now"], false);
+    for flags in [
+        &["--notes", "private marker", "--status", "done"][..],
+        &["--now", "false"],
+        &["--status", "working"],
+    ] {
+        let mut args = vec!["tasks", "set", "task-1"];
+        args.extend_from_slice(flags);
+        let out = f.command(&args, None);
+        refused(&out, "update mecha-graph");
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("private marker"));
+        assert_eq!(f.status(), "next");
+        assert!(records(&f.root).is_empty());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn even_an_interactive_shell_cannot_move_the_owners_working_task() {
+    let Some(f) = Fixture::new("") else { return };
+    let _shell = f.under_shell(Some(RunPosture::Interactive));
+    set_board_status(&f, "working");
+    for to in ["next", "done"] {
+        refused(
+            &f.command(
+                &["tasks", "set", "task-1", "--status", to, "--surface", "web"],
+                None,
+            ),
+            "Blocked by policy:",
+        );
+    }
+    assert_eq!(f.status(), "working");
+    assert!(records(&f.root).is_empty());
+}
+
+// Run this test binary as a small MCP peer so the older fixture stays useful.
+// Return the row on every edit, as the graph does even on a schedule change.
+fn task_field_server() {
+    for line in std::io::stdin().lines() {
+        let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        let Some(id) = request.get("id") else {
+            continue;
+        };
+        let mut row =
+            json!({"id":"task-1", "status":"working", "notes":"private marker", "now":true});
+        let result = match request["method"].as_str().unwrap() {
+            "initialize" => json!({}),
+            "tools/list" => json!({"tools":[
+                {"name":"kg_task_list","inputSchema":{"type":"object"}},
+                {"name":"kg_task_update","inputSchema":{"type":"object","properties":{
+                    "status":{"enum":mecha_core::closure::TASK_STATUSES},
+                    "notes":{"type":["string","null"]},"now":{"type":"boolean"}
+                }}}
+            ]}),
+            "tools/call" => {
+                let answer = if request["params"]["name"] == "kg_task_list" {
+                    json!({"items":[row]})
+                } else {
+                    let args = &request["params"]["arguments"];
+                    let ok = args
+                        == &json!({"task":"task-1","notes":"--private marker\n","now":true,"actor":"owner","surface":"web"})
+                        || args
+                            == &json!({"task":"task-1","status":"done","notes":"","now":false,"actor":"owner","surface":"cli"});
+                    if !ok {
+                        panic!("unexpected task edit");
+                    }
+                    if let Some(status) = args.get("status") {
+                        row["status"] = status.clone();
+                        row["notes"] = Value::Null;
+                        row["now"] = args["now"].clone();
+                    }
+                    json!({"status":"updated","task":row})
+                };
+                json!({"content":[{"type":"text","text":answer.to_string()}]})
+            }
+            _ => continue,
+        };
+        println!("\n{}", json!({"jsonrpc":"2.0","id":id,"result":result}));
+    }
+}
+
+#[test]
+fn owner_fields_reach_the_graph_with_their_stamp_and_stay_out_of_the_ledger() {
+    if std::env::var_os("MECHA_TEST_TASK_FIELDS_PEER").is_some() {
+        return task_field_server();
+    }
+    let Some(f) = Fixture::new("") else { return };
+    let config = format!(
+        r#"
+[features]
+graph = true
+[[mcp]]
+name = "graph"
+command = {:?}
+args = ["--exact", "owner_fields_reach_the_graph_with_their_stamp_and_stay_out_of_the_ledger", "--nocapture"]
+[mcp.env]
+MECHA_TEST_TASK_FIELDS_PEER = "1"
+"#,
+        std::env::current_exe().unwrap()
+    );
+    std::fs::write(f.root.join("home/config.toml"), config).unwrap();
+    let listed = f.command(&["tasks", "list", "--json"], None);
+    ok(&listed);
+    let board: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(board["items"][0]["notes"], "private marker");
+    assert_eq!(board["items"][0]["now"], true);
+
+    let edit = f.command_with(
+        &[
+            "tasks",
+            "set",
+            "task-1",
+            "--notes",
+            "--private marker\n",
+            "--now",
+            "true",
+            "--surface",
+            "web",
+        ],
+        None,
+        &[("MECHA_LOG", "debug")],
+    );
+    ok(&edit);
+    assert!(!String::from_utf8_lossy(&edit.stderr).contains("private marker"));
+    assert!(!String::from_utf8_lossy(&edit.stdout).contains("private marker"));
+    assert!(records(&f.root).is_empty());
+
+    let close = f.command(
+        &[
+            "tasks", "set", "task-1", "--notes", "", "--now", "false", "--status", "done",
+        ],
+        None,
+    );
+    ok(&close);
+    let ledger = std::fs::read_to_string(f.root.join("home/closures/closures.jsonl")).unwrap();
+    assert!(ledger.contains("working"));
+    assert!(!ledger.contains("private marker"));
+}

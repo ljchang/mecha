@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attention`. Alerts appear in the list as waiting and stay out of the
   count and tab title until quiet hours end. An open page can then show
   them once as toasts. Run cards also show who started the run.
+- **Tasks can show what you're working on.** Use `mecha tasks set` with
+  `--status working`, `--now true` or `--notes "Check the gauge"`. Notes
+  stay on the task and start no work. These changes need an updated
+  mecha-graph. In `/tasks`, press `W` for working and `w` for waiting.
+
 - **`mecha sessions census`** now also counts completed runs in longer
   sessions and reports how often the next batch of calls finished without
   a failure. The `version3` section includes a separate reading based on
@@ -512,6 +517,10 @@ Records these wrote still load.
   automatic check could hide a block, and a refused check could trigger
   a false alert. The task board also keeps the run's outcome, counts and
   taint badge when another line in the transcript is damaged.
+- **Tasks.** In `/tasks`, Space reopens a closed task to `inbox` and
+  moves `waiting` or `working` to `next`. Only `W` selects `working`.
+  Graph defaults no longer block ordinary task drafts. `tasks set`
+  omits notes throughout the reply that Slack and the web board read.
 - Scheduled jobs only get `browse` if you wrote them or accepted the
   proposal yourself. Jobs carrying their last answer run without it.
   With browsing on, saving a carrying job requires a nonempty `tools`

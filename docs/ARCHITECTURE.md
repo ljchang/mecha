@@ -6910,6 +6910,22 @@ turn the board into "no tasks". The one shared helper is `setup::find_tool`,
 because two copies of that rule is two places for a hardcoded `graph__` to
 creep back in.
 
+**Working is open, alongside next.** The graph orders it first.
+`closure::TASK_STATUSES` mirrors that order for the brief. Only `W`
+selects `working` in the TUI. Space cycles through `next`, `inbox`,
+`scheduled` and `waiting` so it still works on older graphs. It reopens
+a closed task to `inbox` and moves a `working` task to `next`.
+`now` is a separate flag. A task's `notes` are the owner's text and
+start nothing. They are distinct from the instruction on `tasks work
+--note` and stay out of the seed, notifications and closure record,
+including errors. A run can read the board. `tasks::task_outcome` removes
+`notes` throughout the update echo before the web board or Slack sees it.
+Slack reads `task.status` and `task.name` from that same reply.
+For older graphs the CLI listing supplies `notes: null` and
+`now: false`, so the web board sees
+the same shape. `tasks::check_fields` checks the update schema before
+a mixed edit can land in part on a server that ignores unknown fields.
+
 **On the web, the board and the review queues share one tab with
 To do, Review and Jobs** (`web/src/lib/Work.svelte`). The split is by who
 acts next. *To do* opens on the owner's Next list and can include delegated
@@ -6982,10 +6998,12 @@ missing from a script. Three decisions on top of that:
   model's** — closing a task consumes §5.4's one-shot closure appraisal, so
   on every model-facing registry `kg_task_update` is wrapped
   (`closure_guard::ClosedStatusGuard`, `setup::build`, inherited by
-  subagents) to refuse a `status` of `done`/`dropped` and point at
-  `mecha tasks set`, which closes *and* appraises. Every other field of the
-  tool passes through; D6's outright withholding on delegated runs is
-  unchanged and sits on top.
+  subagents) to refuse every status update. Only the prior row tells a
+  reopen or a move out of `working`. Both create and update refuse
+  `notes` and `now`, including clears, and creation also refuses `working`.
+  `tasks set` checks the caller and prior status so even a run's approved
+  shell cannot make these owner-only edits. D6 still withholds the update
+  tool entirely on delegated runs.
 - **A reload re-finds the cursor by id.** Changing a status is also the thing
   that *reorders* the board — actionable first, then by due date — so an index
   carried across a reload names a different task to the next keypress, and the
@@ -8377,7 +8395,7 @@ the task board rather than a run — at `pre_task_close`, `task_closed` and
 event as JSON on stdin. The point is that policy, redaction and logging attach
 *without* editing the loop. Four decisions carry it:
 
-- **The order in the dispatch path is interlock → hook → approver.** A hook can
+- **The order is interlock → argument guard → hook → approver.** A hook can
   narrow policy and never loosen security, and a `pre_tool` denial never
   reaches the human: mechanical policy is cheaper than an interruption, and a
   hook cannot be talked into clicking yes.
@@ -8416,12 +8434,12 @@ name fails on every start rather than only on the runs that needed it.
 
 ### Every task change carries who and where
 
-The graph keeps a log of each task's creation and status moves
-(`task_event`, mecha-graph's `gtd::TaskEvent`), so the time a task spends
-in each status can be read. The log is the graph's. What mecha adds is
-two words on each call it makes to `kg_task_create` and to
-`kg_task_update` with a status: who made the change and through which
-door (`closure::LogWords`, put on by `tasks::stamp`).
+The graph logs creation, status moves, changes to `now` and the fact
+that notes changed. Its `task_event` rows (mecha-graph's `gtd::TaskEvent`)
+keep the time spent in each status and never contain the note text.
+On each `kg_task_create` and each `kg_task_update` that sets status,
+notes or now, `tasks::stamp` adds two words for who made the change
+and through which door (`closure::LogWords`).
 
 - **The words are closed and are never a name.** The graph stores what
   it is given as a caller's claim, so mecha gives fixed labels: the actor
@@ -8440,10 +8458,13 @@ door (`closure::LogWords`, put on by `tasks::stamp`).
   `kg_task_update` on every model-facing registry and writes `model` /
   `tool-call` over whatever the call carried; `closure_guard::verify`
   fails the start if either tool is there unwrapped. A task tool routed
-  to the outbox is staged in place of the call, so the wrapper never
-  sees it; its release writes `model` / `outbox` instead
-  (`closure_guard::relabel_released`). The harness's own
-  calls go through a registry that was never wrapped, or through
+  to the outbox skips `Tool::call`, so `Agent::check` asks the wrapper's
+  `argument_refusal` about the model's own arguments before staging.
+  Hooks still see pinned defaults. At release, `closure_guard::relabel_released`
+  omits guarded fields that `OutboxItem::unedited_defaults` identifies as
+  unchanged pins, checks the remaining arguments and writes `model` /
+  `outbox`. Sending a default `now: false` would clear the owner's flag.
+  The harness's own calls go through a registry that was never wrapped, or through
   `Tool::unguarded`, and keep their words.
 - **Every status move goes through `mecha tasks set` or the harness's
   own `tasks::move_task`**, because the same guard refuses any status
@@ -8698,9 +8719,10 @@ carry:
 
 **A call's gate and its rendering are separate steps** (`CODE-MODE-DESIGN.md`
 §7). `Agent::dispatch`, which `run_tools` and `dispatch_one` wrap, runs each
-call's checks in `Agent::check` (phase gate, restriction, interlock, hooks,
-staging, rules, approver), runs a cleared call in `Agent::execute`, arms the
-taint from the raw output with `jobs::arm`, and only then renders it for the
+call's checks in `Agent::check` (phase gate, restriction, interlock,
+argument guard, hooks, staging, rules, approver), runs a cleared call in
+`Agent::execute`, arms the taint from the raw output with `jobs::arm`,
+and only then renders it for the
 context with `jobs::render`: the cap at `output_budget_bytes`, the spill
 behind `CAP_MARKER`, and the `mark_untrusted_output` wrapper. A late job
 result takes the same two through `jobs::settle`. `Agent::gate` is the
@@ -10727,7 +10749,8 @@ The same error flag can mean an owner denial, a policy block or a tool
 failure. `Agent::dispatch` stamps completion within each batch before
 the join restores issue order. The effect uses the live outbox route.
 New blocked rows name the deciding guard in `blocked_by`, which older
-version-1 rows may lack. `blocked_sends` counts `interlock`, `leak_guard`
+version-1 rows may lack. A tool's `argument_guard` is distinct from a
+command rule's `policy`. `blocked_sends` counts `interlock`, `leak_guard`
 and `escalated_forbid` (a rule preempted a required send escalation).
 The schema hash fingerprints the single offered tool, when present.
 Input hashes cover canonical parsed JSON before defaults or pinning.

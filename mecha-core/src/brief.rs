@@ -387,7 +387,7 @@ pub enum Board {
 pub struct BoardCounts {
     /// Tasks not closed.
     pub open: u32,
-    /// Open tasks per status (`inbox`, `next`, `scheduled`, `waiting`, …);
+    /// Open tasks per status (`working`, `next`, `inbox`, `scheduled`, `waiting`, …);
     /// a status this build does not know counts under `other`.
     pub by_status: BTreeMap<String, u32>,
     /// Open tasks past their due date.
@@ -2065,6 +2065,26 @@ mod tests {
                 {"id": "task-torn", "name": "Torn"}
             ]
         })
+    }
+
+    #[test]
+    fn working_is_live_and_the_brief_keeps_no_task_notes() {
+        let b = json!({"items": [
+            {"id": "task-a", "status": "working", "project_id": "project-a",
+             "now": true, "notes": "private marker"},
+            {"id": "task-b", "status": "next", "project_id": "project-a"}
+        ]});
+        let board = board_of(Ok(&b), Some("task-a"));
+        let Board::Read(c) = &board else {
+            panic!("unread board")
+        };
+        assert_eq!(c.open, 2);
+        assert_eq!(c.by_status.get("working"), Some(&1));
+        assert_eq!(open_under(&b, "project-a"), Some(2));
+        assert!(board_line(&board).contains("1 working"));
+        assert!(!serde_json::to_string(&board)
+            .unwrap()
+            .contains("private marker"));
     }
 
     /// Counts and pointers, and no prose: no row's name, no person a task
