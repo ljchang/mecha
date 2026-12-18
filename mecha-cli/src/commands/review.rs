@@ -1059,6 +1059,21 @@ fn collect_queues() -> Vec<Queue> {
         oldest,
     });
 
+    // What unattended runs came back with and the owner has not marked: the
+    // web's Results pane, counted by the pane's own read
+    // (`serve::results::waiting`), so the row and the pane cannot disagree.
+    // A scheduled run or a woken follow-up; a task run's verdict belongs to
+    // the board.
+    let results = crate::commands::serve::results_waiting();
+    let oldest = results.oldest.map(|at| at.to_rfc3339());
+    out.push(Queue {
+        name: "run results",
+        depth: results.depth,
+        detail: results.detail,
+        opens: "mecha trigger runs (marking one is on the web: Tasks, Review, Results)",
+        oldest: age_of(oldest.as_deref()),
+    });
+
     // The image library's candidates: characters and styles a model proposed,
     // waiting on the owner's approval. Read directly, like the stores above,
     // and kept off `backlog::Backlog`, which is recorded on every run — a new

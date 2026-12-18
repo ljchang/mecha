@@ -31,6 +31,12 @@ $ mecha review
       0          rule proposals         0 decided
 ```
 
+Further rows follow the same shape: follow-ups and scheduled jobs a
+conversation proposed, image library candidates, mail rules, and
+`run results`. That last row counts scheduled runs and woken follow-ups
+that finished in the past seven days and that you have not marked. It
+is the same count as the web app's Results list, where you mark them.
+
 The `graph shadow` row is the graph's *surfaced-verdict* queue
 (review-on-use): extracted facts no longer wait in the candidate queue —
 they go live as **shadow facts**, retrievable but rank-discounted and

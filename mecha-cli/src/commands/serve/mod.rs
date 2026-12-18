@@ -70,6 +70,9 @@ mod preview;
 mod proposals;
 mod questions;
 mod results;
+// The Results pane's count is one row of `mecha review queues`, from the
+// pane's own read.
+pub(crate) use results::waiting as results_waiting;
 mod review;
 #[cfg(feature = "memory-prototype")]
 mod web_memory;
