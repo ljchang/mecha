@@ -1065,7 +1065,7 @@
   .grip { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; cursor: ns-resize; }
   .ev.lifted { opacity: 0.35; }
   .ev.ghost { pointer-events: none; z-index: 3; outline: 1px solid hsl(var(--h) 55% 70%); background: hsl(var(--h) 40% 36%); cursor: grabbing; }
-  .ev.pend, .bar.pend, .lrow.pend { background: hsl(var(--h) 30% 20% / 0.55); outline: 1px dashed hsl(var(--h) 50% 62%); outline-offset: -1px; }
+  .ev.pend, .bar.pend, .lrow.pend, .lrow.cur.pend { background: hsl(var(--h) 30% 20% / 0.55); outline: 1px dashed hsl(var(--h) 50% 62%); outline-offset: -1px; }
   .ev.short { flex-direction: row; gap: 6px; align-items: baseline; padding-top: 1px; padding-bottom: 1px; }
   .ev:hover, .ev.on, .bar:hover { background: hsl(var(--h) 38% 34%); }
   /* Only a band's label takes the pointer: the rest of it lets a click
