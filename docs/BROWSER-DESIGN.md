@@ -624,7 +624,9 @@ nothing.
 one §12.3 uses, so step 7's gate re-runs under the pin every item that
 rests on the kernel: 1 and 2, its network stack; 3, what the VM mounts, by the
 canary file; 4, the pipe byte-exact; 6 and 7), Debian stable's `chromium`
-(Google ships no Linux Chrome for arm64). `APPLE-CONTAINER-RESEARCH.md` is
+(Google ships no stable-channel Chrome for Linux arm64; Chrome for Testing,
+which BRM3 pins, has an arm64 build, found the day after this was measured).
+`APPLE-CONTAINER-RESEARCH.md` is
 the reference for `container` itself: start-up (§2), what it isolates (§4)
 and the measurements it leaves open (§8, M-C1 to M-C15). This section
 records what the browser needs from it. Where an item gives a figure the
