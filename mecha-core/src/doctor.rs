@@ -693,6 +693,100 @@ fn mount_reaches(path: &Path, protected: &Path) -> bool {
     protected.starts_with(&path) || path.starts_with(&protected)
 }
 
+/// The open browser's VMs on a Mac that no run holds (`BROWSER-DESIGN.md`
+/// §12.3): one whose owner is provably gone, which the next browse's sweep
+/// deletes, and one whose owner cannot be read, which no sweep ever deletes
+/// and only the owner can. Read and never changed: doctor does not sweep.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn browser_vm_findings(
+    container: &Path,
+    listed: &[crate::browser::vm::Listed],
+    alive: impl Fn(u32) -> bool,
+    started: impl Fn(u32) -> Option<String>,
+) -> Vec<Finding> {
+    use crate::browser::vm::{fate, Fate};
+    let remedy = |id: &str| Remedy {
+        description: format!("delete the browser VM `{id}`"),
+        argv: vec![
+            container.to_string_lossy().into_owned(),
+            "delete".into(),
+            "--force".into(),
+            id.into(),
+        ],
+        needs_terminal: false,
+    };
+    let mut out = Vec::new();
+    for vm in listed {
+        let (summary, detail) = match fate(vm, &alive, &started) {
+            Fate::NotOurs | Fate::Live => continue,
+            Fate::Reap => (
+                format!("browser VM `{}` outlived its run", vm.id),
+                "its owner is gone; the next browse deletes it before its own VM starts"
+                    .to_string(),
+            ),
+            Fate::Unreadable(why) => (
+                format!("browser VM `{}` is left running", vm.id),
+                format!("{why}; only a provably gone owner lets the sweep delete a VM"),
+            ),
+        };
+        out.push(Finding {
+            component: "browser".to_string(),
+            severity: Severity::Attention,
+            summary,
+            detail,
+            remedy: Some(remedy(&vm.id)),
+        });
+    }
+    out
+}
+
+/// [`browser_vm_findings`] for this Mac's VMs; a list that cannot be read
+/// is a finding, never silence.
+#[cfg(target_os = "macos")]
+pub fn check_browser_vms() -> Vec<Finding> {
+    match crate::browser::vm::listed_now() {
+        Ok(None) => Vec::new(),
+        Ok(Some((container, listed))) => browser_vm_findings(
+            &container,
+            &listed,
+            crate::process_alive,
+            crate::browser::vm::process_started,
+        ),
+        Err(why) => vec![Finding::unreadable("browser", "the browser's VMs", why)],
+    }
+}
+
+/// The browser's image, when the feature is on and that is all a Mac lacks:
+/// the one case a start goes on without `browse` (BRM4), named here so a
+/// skip that only a start's log said is a finding someone sees.
+#[cfg(target_os = "macos")]
+pub fn check_browser_image() -> Vec<Finding> {
+    browser_image_findings(crate::browser::vm::Vm::find_why().err())
+}
+
+/// [`check_browser_image`] given the answer: only `Image` is a finding
+/// here; a wall that cannot be built refuses every start and says so there.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn browser_image_findings(unready: Option<crate::browser::vm::Unready>) -> Vec<Finding> {
+    match unready {
+        Some(crate::browser::vm::Unready::Image(why)) => vec![Finding {
+            component: "browser".to_string(),
+            severity: Severity::Attention,
+            summary: "the browser's image is not built, so every start goes without `browse`"
+                .to_string(),
+            detail: why,
+            remedy: Some(Remedy {
+                description: "Build the browser's image (the feature stays on)".to_string(),
+                argv: ["mecha", "features", "enable", "browser"]
+                    .map(String::from)
+                    .to_vec(),
+                needs_terminal: false,
+            }),
+        }],
+        _ => Vec::new(),
+    }
+}
+
 /// Whether a confined `shell` is confined away from the mecha home. Not a
 /// store, so not in [`examine`]: the caller hands in the loaded `[sandbox]`.
 /// An unconfined `shell` is not a finding: it is the stock default, and a
@@ -3744,6 +3838,27 @@ fn render_age(now: DateTime<Utc>, stamp: &str) -> String {
     }
 }
 
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod browser_image_tests {
+    use super::*;
+    use crate::browser::vm::Unready;
+
+    /// Only an image not built is doctor's to name here, with the command
+    /// that builds it; a wall refuses every start and says so there.
+    #[test]
+    fn a_stale_image_is_a_finding_with_its_command_and_a_wall_is_not() {
+        let found = browser_image_findings(Some(Unready::Image("not built".into())));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].detail, "not built");
+        assert_eq!(
+            found[0].remedy.as_ref().unwrap().argv,
+            ["mecha", "features", "enable", "browser"]
+        );
+        assert!(browser_image_findings(Some(Unready::Wall("no kernel".into()))).is_empty());
+        assert!(browser_image_findings(None).is_empty());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6238,6 +6353,43 @@ mod tests {
             .expect("names the one verb that still opens it");
         assert_eq!(remedy.argv, ["mecha", "trigger", "edit", "morning"]);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A browser VM no run holds is a finding with its delete as the
+    /// remedy, whether its owner is gone or cannot be read; a live run's VM
+    /// and a VM that is not mecha's are not.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_browser_vm_no_run_holds_is_reported_and_never_deleted() {
+        use crate::browser::vm::{parse_list, LABEL_PID, LABEL_STARTED, NAME_PREFIX};
+        let list = format!(
+            r#"[
+              {{"id": "{p}gone", "configuration": {{"labels": {{"{lp}": "41", "{ls}": "1.000001"}}}}}},
+              {{"id": "{p}live", "configuration": {{"labels": {{"{lp}": "42", "{ls}": "2.000002"}}}}}},
+              {{"id": "{p}unlabelled", "configuration": {{"labels": {{}}}}}},
+              {{"id": "someone-elses", "configuration": {{"labels": {{}}}}}}
+            ]"#,
+            p = NAME_PREFIX,
+            lp = LABEL_PID,
+            ls = LABEL_STARTED
+        );
+        let listed = parse_list(&list).unwrap();
+        let f = browser_vm_findings(
+            Path::new("/usr/local/bin/container"),
+            &listed,
+            |pid| pid == 42,
+            |pid| (pid == 42).then(|| "2.000002".to_string()),
+        );
+        let said: Vec<&str> = f.iter().map(|f| f.summary.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                format!("browser VM `{NAME_PREFIX}gone` outlived its run").as_str(),
+                format!("browser VM `{NAME_PREFIX}unlabelled` is left running").as_str(),
+            ]
+        );
+        assert!(f.iter().all(|f| f.severity == Severity::Attention
+            && f.remedy.as_ref().unwrap().argv[1..3] == ["delete", "--force"]));
     }
 
     /// A configured path that does not exist yet, reached through a symlink

@@ -111,7 +111,11 @@ pub enum Cmd {
     },
 }
 
-pub async fn execute(args: Args) -> Result<()> {
+/// `yes` is the global `--yes`. To `enable` it answers one question:
+/// whether to build the browser's image on a Mac, which is how a session
+/// with no terminal (the update skill) answers it. Every other install
+/// still asks.
+pub async fn execute(args: Args, yes: bool) -> Result<()> {
     // Checked here, not with clap's `args_conflicts_with_subcommands`: that
     // also refuses the global flags (`mecha features --yes enable graph`).
     if args.probe && args.cmd.is_some() {
@@ -123,7 +127,7 @@ pub async fn execute(args: Args) -> Result<()> {
             no_install,
             turbo,
             reinstall,
-        }) => return enable(&ids, no_install, turbo, reinstall, false).await,
+        }) => return enable(&ids, no_install, turbo, reinstall, yes).await,
         Some(Cmd::Disable { ids }) => {
             let was = set(&ids, false)?;
             follow_pictures(was, false).await;
@@ -231,9 +235,15 @@ pub(super) async fn enable(
     no_install: bool,
     turbo: bool,
     reinstall: bool,
-    yes: bool,
+    build_image: bool,
 ) -> Result<()> {
-    let on = enable_unwired(ids, no_install, turbo, reinstall, yes).await?;
+    // The command line's `--yes` answers one question, whether to build
+    // the browser's image on a Mac, which is what the update skill's line
+    // needs. Every other install still asks: a licence line printed before
+    // "Install now?" is there to be read before the yes (review of #649),
+    // and a flag whose help says "approve every tool call" does not answer
+    // it (review of #1123).
+    let on = enable_unwired(ids, no_install, turbo, reinstall, false, build_image).await?;
     // The switches are written whatever the wiring does: the note is said
     // either way (review of #698).
     let wired = mcp_entries(&on);
@@ -254,7 +264,10 @@ pub(super) async fn enable_unwired(
     turbo: bool,
     reinstall: bool,
     yes: bool,
+    build_image: bool,
 ) -> Result<Vec<Feature>> {
+    // Only the Mac's image build reads it.
+    let _ = build_image;
     use mecha_core::comfyui_unit as comfy;
     use mecha_core::install;
     use mecha_core::sidecar::SidecarState;
@@ -672,6 +685,91 @@ pub(super) async fn enable_unwired(
     // found nothing (review of #691, pass 5).
     if reinstall && !can_install {
         println!("Nothing to reinstall here for {}.", ids.join(" "));
+    }
+    // The browser's image on a Mac (`BROWSER-DESIGN.md` §12.3), the only
+    // step of the browser with a network, built before the switch is
+    // written: with the switch on and no image, every start goes on without
+    // `browse` and warns (the owner's ruling, 2026-12-16), and with the rest
+    // of the wall missing every start refuses (review of #1123). So a build
+    // that fails switches nothing on. `--no-install` builds nothing and
+    // writes the switch where only the image is missing, which is what the
+    // flag says and what BRM4 allows (the next start goes without `browse`
+    // and warns); a wall that cannot be built still switches nothing on.
+    #[cfg(target_os = "macos")]
+    if features.contains(&Feature::Browser) {
+        if no_install {
+            mecha_core::browser::vm::Vm::all_but_the_image().map_err(|why| {
+                anyhow::anyhow!("the browser cannot start here ({why}); nothing was switched on")
+            })?;
+            // Only an image not built is excused (BRM4). A list that
+            // could not be asked is the wall's, and every later start
+            // would refuse on it, so it switches nothing on.
+            match mecha_core::browser::vm::Vm::find_why_now() {
+                Ok(_) => {}
+                Err(mecha_core::browser::vm::Unready::Image(why)) => println!(
+                    "The browser's image is not built ({why}); until it is, every start \
+                     goes without `browse` and says so."
+                ),
+                Err(why) => {
+                    anyhow::bail!("the browser cannot start here ({why}); nothing was switched on")
+                }
+            }
+        } else {
+            // What the image cannot fix is asked first, so a Mac without
+            // the pinned kernel hears it in a second, not after a build.
+            mecha_core::browser::vm::Vm::all_but_the_image().map_err(|why| {
+                anyhow::anyhow!("the browser cannot start here ({why}); nothing was switched on")
+            })?;
+            // A current image is the no-op the update skill relies on:
+            // nothing asked, nothing built.
+            let current = mecha_core::browser::vm::Vm::find_now().is_ok();
+            // The question comes before the yes, not at the fetch (review
+            // of #649). The build's own size is not known ahead of it: the
+            // plan has no figure for it, and saying none is honest.
+            if !current && !(yes || build_image) {
+                if !std::io::stdin().is_terminal() {
+                    anyhow::bail!(
+                        "the browser's image needs building (minutes, with a network) and \
+                         nothing here can answer whether to; nothing was switched on. \
+                         `mecha features enable browser --yes` builds without asking"
+                    );
+                }
+                println!(
+                    "The browser needs its image built here: a Linux VM's, with Chrome for \
+                     Testing (pinned by sha256) and Debian's packages for it, downloaded \
+                     inside the build VM. Its size is not known ahead; it takes a few minutes."
+                );
+                print!("Build now? [y/N] ");
+                use std::io::Write;
+                std::io::stdout().flush()?;
+                let mut answer = String::new();
+                std::io::stdin().read_line(&mut answer)?;
+                if !matches!(answer.trim(), "y" | "Y" | "yes") {
+                    anyhow::bail!(
+                        "nothing was built and nothing was switched on; `mecha features enable \
+                         browser --yes` builds without asking"
+                    );
+                }
+            }
+            if !current {
+                println!("Building the browser's image (a Linux VM's, with Chrome for Testing)...");
+            }
+            let tag = mecha_core::browser::vm::build_image().with_context(|| {
+                "building the browser's image — nothing was switched on; run the same command \
+                 again once that is fixed"
+            })?;
+            println!("The browser's image is {tag}.");
+            // The image is not the whole of a start: Apple silicon and the
+            // pinned kernel are asked too, and a switch written without
+            // them refuses every later `run`, `chat` and `tui` (review of
+            // #1123). Asked afresh: `Vm::find` keeps its first answer, which
+            // may predate this build when the switch was already on.
+            mecha_core::browser::vm::Vm::find_now().map_err(|why| {
+                anyhow::anyhow!(
+                    "the browser still cannot start here ({why}); nothing was switched on"
+                )
+            })?;
+        }
     }
     let was = set(ids, true)?;
     follow_pictures(was, !no_install).await;

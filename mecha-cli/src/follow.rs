@@ -291,6 +291,11 @@ impl Follower {
         Ok(self.holds()?.try_hold(&base, what)?.map(Some))
     }
 
+    /// The options every agent of this surface is built with.
+    pub fn opts(&self) -> &GlobalOpts {
+        &self.opts
+    }
+
     /// The binding as it stands, without asking the router. For what is not a
     /// turn: the page's session listing, a health probe.
     pub fn current(&self) -> Arc<Bound> {

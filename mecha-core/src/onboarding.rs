@@ -1075,9 +1075,15 @@ pub fn blurb(f: crate::feature::Feature) -> &'static str {
             "Letting the assistant read this machine's state: memory, disk, GPU, models."
         }
         Feature::Browser => {
-            "Letting the assistant use a web browser for a task: open pages, follow links, \
-             fill in public forms. Signed in nowhere, in a jail that can reach nothing on \
-             this machine."
+            if cfg!(target_os = "macos") {
+                "Letting the assistant use a web browser for a task: open pages, follow \
+                 links, fill in public forms. Signed in nowhere, in a Linux VM that can \
+                 reach nothing on this machine."
+            } else {
+                "Letting the assistant use a web browser for a task: open pages, follow \
+                 links, fill in public forms. Signed in nowhere, in a jail that can reach \
+                 nothing on this machine."
+            }
         }
         Feature::Code => {
             "Letting the assistant run a short Python program over what its read-only tools \

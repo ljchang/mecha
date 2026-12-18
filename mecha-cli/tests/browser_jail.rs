@@ -60,7 +60,7 @@ fn the_inside_command_speaks_only_relay_on_stdio() {
         .env_clear()
         .env(
             mecha_core::browser::chrome::INSIDE_ENV,
-            json!({"browser": "/nonexistent", "args": []}).to_string(),
+            json!({"browser": "/nonexistent", "args": [], "probe": false}).to_string(),
         )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
