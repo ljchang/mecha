@@ -37,6 +37,7 @@ only what comes back over `/api`: fixtures instead of a box.
     {hash: 'review', label: 'review'},
     {hash: 'review/frontdoor', label: 'front door'},
     {hash: 'tasks', label: 'tasks'},
+    {hash: 'autopilot', label: 'autopilot'},
     {hash: 'graph/Priya%20Raghavan', label: 'graph'},
     {hash: 'settings', label: 'settings'},
   ]}
@@ -121,19 +122,36 @@ run inside the server so active conversations stay coordinated.
 | **Calendar** | Your day, week or month across every mail account's calendars, read without a model. **Day**, **Week** and **Month** in the header (or `d`, `w`, `m`) switch the view; a day's name in the week, or its number in the month, opens that day. One toggle per calendar, grouped by account. Which calendars are on the tab at all is chosen once in **Settings → Calendars** (the **Choose calendars…** link under the list goes there): one left out is not read and stays off the page until you tick it there again. Both choices are kept by the server, so they survive a reload and a restart. A click on an event shows its time, place, people and description, with **Edit** and **Delete** where the calendar is yours to change; a click on an empty time, or **+ New**, adds an event. A save or a delete waits five seconds, in which **Undo** or `z` takes it back, and for an event with guests says how many will be told (on a Google calendar you can choose not to tell them). A new event can repeat every day, weekday, week, month or year, until a last day or for good; a change to an event that repeats asks whether it is for **only this one** or **this and all following**, and so does a delete. From one on, the series ends before it and a new one starts there with the change, so one-off changes to later ones are not carried over and guests are invited again. The form's **Guests** field takes addresses: they are invited by the calendar itself when the save is sent, with no outbox draft (an invitation mecha writes for you still waits in **Drafts**). On the day and week views an event can be dragged to another time or day, or its lower edge pulled to change when it ends, with a mouse or pen; one of a repeating event moves alone. Under **mecha** in the list, **Due tasks** puts each open task with a due date in the all-day strip and **Scheduled jobs** marks when each job runs; they link to their own pages and are not events. **Waiting in Drafts** draws a staged new event as a dashed block where it would land, and opens its card in **Drafts**. The page shows the last read at once, says when it was read, and reads again behind it; an account or a calendar that could not be read is named, and its older events stay on the page marked as old. ←, → and `t` move by the view's own step. On a phone a day or a week is a list, and a month shows how many events each day has. |
 | **Graph** | One surface over the [knowledge graph](/docs/features/memory/graph): capture a note (typed or dictated) with the graph's own confirmation of what it linked, a recent-notes list with in-place edit, one find field over everything (hybrid keyword + semantic search, ⌘K focuses it), and entity pages — facts with Confirm/Refute on anything unreviewed, aliases, per-source coverage, the connected neighborhood, history with superseded facts, and recent evidence. Opening an entity is itself a review trigger; see [the graph](/docs/features/memory/graph#where-you-review-what-it-proposes). The old `#notes` address still works |
 | **Tasks** | One tab, three sub-tabs, split by who acts next. **To do** is your own tasks — Next, Scheduled, Waiting and Done as chips, ordered by due date (or by when they were added, or your own order — drag a task, press ⌥↑/⌥↓, or on a phone open it and tap *move up* / *move down*); ↵ or `a` marks one done, ⌫ drops it, `z` undoes within five seconds. **Review** is what mecha needs a verdict on: agent jobs (delegated runs that finished, failed or stopped on a question), the graph's merge queue, the [front door](/docs/features/public-surface/frontdoor), **Proposals** (rule proposals, graph entity proposals, and the follow-ups and scheduled jobs a conversation proposed). **Jobs** shows scheduled jobs, runs in progress and [workflows](/docs/features/automation/workflows). With the task board off, **Review** and **Jobs** share the **Review** entry. The address `#review` opens **Results**. |
+| **Autopilot** | **Runs** (`#autopilot`) brings together schedules, tasks you handed over and follow-ups that woke up. **Schedules** (`#autopilot/schedules`) shows when each schedule runs next and how its last run went. Create, edit, pause, resume or run one now. You can use Autopilot with the task board off. |
 | **Personas** | Characters you write and talk to, apart from the assistant: each persona's chats, its files, its picture settings and a call in its voice. Everything goes through the persona door, so nothing here reads or writes one of the assistant's conversations. Shares the library's lock |
 | **Library** | The character and style library [`image_generate`](/docs/features/tools/image-generation#recurring-characters-the-image-library) compiles a scene against, in four panes — **Characters**, **Styles**, **Voices** (every voice a persona can speak in, with recording and cloning) and **Candidates** (entries a model proposed, approved or rejected from their detail view). Locked entries stay hidden until you unlock |
 | **Settings** | Behind the gear — upper-right on *every* view, since settings is chrome rather than a place to be. An index of panes: the [charter](/docs/features/appraisal/charter) (edited as a list — tap a line, drag its grip to re-rank — behind a validated two-tap save); the [learning](/docs/features/learning) store — reflections and rules, read, edited and refused; **Skills**, the [skills](/docs/features/learning/skills) you have installed, each one's `SKILL.md` to read and edit, and the drafts waiting to be installed; the [voice](/docs/features/interfaces/voice) stack's health and preferences; **Images**, the chat's [picture settings](/docs/features/tools/image-generation), which a persona follows wherever it leaves one at "chat"; **Lock**, how long an unlock of the library and Personas lasts; and **Features**, every optional part of mecha, off ones included, with the command that turns each on — shown, never run. Each row says what is in there — a count, or a dash where the store could not be read |
 
-**Tasks → Jobs → Running now** lists scheduled runs, delegated tasks and
+**Autopilot → Runs** shows the newest runs first in each section.
+
+- **Needs you** lists open questions and unread alerts from unattended
+  work. Answer on the card or choose **Abandon** to close a question
+  without resuming. A warning above the question tells you if the run
+  had read outside content. A task resumes in the background. An answer
+  to a schedule or follow-up continues in its chat. **Drafts** opens a
+  waiting draft when the run identifies one, or the list to check.
+- **Running** refreshes every 15 seconds while the page is visible.
+  **Stop** asks a task or scheduled run to stop at its next safe point.
+- **Finished** shows the latest five runs. Tap the count to see older
+  ones. **Open** takes you to the chat when one was recorded. **Run
+  again** starts a fresh run without moving the next scheduled time.
+
+**Tasks → Jobs → Running now** still lists scheduled runs, delegated tasks and
 follow-ups that woke up in the past seven days. Task runs still in flight
 or waiting for you stay visible. A task whose run disappeared is marked
 unknown. Choose **Open chat** to read the conversation.
 
 The **bell** on every page tells you when unattended work needs you, was
 blocked, failed or ended early. It also reports a scheduled delivery that
-failed. Open an alert to see the run. Answer parked questions in **Tasks →
-Review**. Alerts identify tasks and follow-ups by key to keep private
+failed. Opening an alert marks it read and scrolls to the run in
+**Autopilot** if it is still listed. A read alert leaves **Needs you**,
+but an open question stays until you answer or abandon it. You can also
+answer in **Tasks → Review**. Alerts identify tasks and follow-ups by key to keep private
 text out of the preview. If you close the app, unread alerts wait for
 your next visit. Clearing the bell leaves newer arrivals unread.
 

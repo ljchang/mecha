@@ -13,7 +13,9 @@
   import { AGENT, CLOSED_STATUSES, QUIET_STOPS } from './background.js';
   import { handedLine, notRunningLine, takeBoardNote } from './job-handoff.js';
   import Results from './Results.svelte';
-  import { answeredChat, chatHref, resumesInChat } from './question-resume.js';
+  import { chatHref } from './question-resume.js';
+  import { questionActions, questionState, readQuestions, RESUME_GRACE_POLLS, stopTask } from './run-actions.js';
+  import RunQuestion from './RunQuestion.svelte';
   // The GTD board, over `mecha tasks …` — which reaches the graph's own
   // store through its MCP surface. Nothing here confirms: every status is
   // one tap from where it was, and the tool surface has no delete.
@@ -89,10 +91,8 @@
 
   async function loadQuestions() {
     try {
-      const res = await fetch('/api/questions');
-      if (!res.ok) throw new Error((await res.text()).trim());
-      questions = (await res.json()).items ?? [];
-      reconcileResuming();
+      questions = await readQuestions();
+      actions.reconcile(questions);
     } catch (e) {
       // Loud, not quiet. A question store that will not load looks exactly
       // like an empty one from a blank card, and those are opposite findings
@@ -103,13 +103,10 @@
     }
   }
 
-  // The owner's words, per question, kept while they type. Not sent until
-  // they say so: answering resumes a run, and a keystroke must not.
-  let answers = $state({});
-  let answering = $state(null);
-  // Questions whose answer has been handed to a detached child that has not
-  // yet been seen to act.
-  //
+  const replies = $state(questionState());
+  const actions = questionActions(replies, { load, watch, report: (why) => (error = why) });
+  const continued = $derived(replies.continued);
+
   // What the owner is typing at a run in flight, per task. Kept while they
   // type and cleared only on a queue that actually landed — a steer that was
   // refused because the run had just ended must leave the words on screen,
@@ -147,107 +144,6 @@
       steerNote = { ...steerNote, [id]: String(e?.message ?? e) };
     } finally {
       busy = false;
-    }
-  }
-
-  // **The card must stop inviting a second tap.** The endpoint returns as
-  // soon as the child is spawned, so the next poll still lists the question
-  // and the card used to re-render with every option live and the text box
-  // cleared. On a phone, where nothing visibly happened, tapping again is the
-  // expected move — and it starts a *second* concurrent resume of the same
-  // conversation, which the CLI now refuses but which should never have been
-  // offered.
-  //
-  // **And the words stay in the box until the store says otherwise.** The
-  // child writes the answer only after building an agent, so an unset outbox
-  // route or a graph server that is down loses it — and clearing the input on
-  // a 200 meant the owner's sentence then existed nowhere. Keeping it is the
-  // whole recovery: the card is still there, the text is still in it.
-  let resuming = $state({});
-  const RESUME_GRACE_POLLS = 6; // ~30s: provider preflight plus MCP startup
-
-  // Questions answered here whose run went on as the owner's turn in its
-  // chat (a trigger's or a woken follow-up's). Their conversation is one tap
-  // away and never opened by itself: Tasks is the hub for background work.
-  // Kept for this page's life — the store no longer lists an answered one.
-  let continued = $state([]);
-
-  async function answerQuestion(q, text) {
-    const answer = (text ?? answers[q.id] ?? '').trim();
-    if (!answer) return;
-    answering = q.id;
-    try {
-      const res = await fetch('/api/questions/answer', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ question: q.id, answer }),
-      });
-      if (!res.ok) throw new Error((await res.text()).trim());
-      error = null;
-      // A chat resume answered in this request, synchronously: the turn has
-      // begun and the question is closed, so there is nothing to watch for.
-      const session = answeredChat(await res.json().catch(() => null));
-      if (session) {
-        continued = [{ id: q.id, question: q.question, session }, ...continued.filter((c) => c.id !== q.id)];
-        answers[q.id] = '';
-        await load();
-        return;
-      }
-      resuming[q.id] = 0;
-      // The resume is detached, so there is nothing to await — the same
-      // arrangement *run in background* has, and the board is the meeting point for
-      // the same reason. It takes a moment for the child to move the ball
-      // back to the agent, so the watcher does the looking.
-      await load();
-      watch();
-    } catch (e) {
-      error = String(e?.message ?? e);
-    } finally {
-      answering = null;
-    }
-  }
-
-  // Retire a `resuming` mark once the store agrees, or give it back when the
-  // child plainly never got going.
-  //
-  // Giving it back matters more than it looks: the endpoint cannot see why a
-  // resume failed (the child's output goes to `/dev/null`), so a card stuck
-  // on "resuming…" forever would be the only evidence, and it would read as
-  // work in progress. After the grace window the control returns, with the
-  // owner's text still in it and a line saying what to do.
-  function reconcileResuming() {
-    const open = new Set((questions ?? []).map((q) => q.id));
-    for (const id of Object.keys(resuming)) {
-      if (!open.has(id)) {
-        delete resuming[id];
-        answers[id] = '';
-        continue;
-      }
-      resuming[id] += 1;
-      if (resuming[id] > RESUME_GRACE_POLLS) {
-        delete resuming[id];
-        error =
-          'that answer did not start a run — the outbox route or the graph server is the ' +
-          'usual reason. Your words are still in the box; try again, or run it from a terminal.';
-      }
-    }
-  }
-
-  async function abandonQuestion(q) {
-    answering = q.id;
-    try {
-      const res = await fetch('/api/questions/abandon', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ question: q.id }),
-      });
-      if (!res.ok) throw new Error((await res.text()).trim());
-      error = null;
-      await load();
-    } catch (e) {
-      error = String(e?.message ?? e);
-    } finally {
-      answering = null;
     }
   }
 
@@ -795,12 +691,7 @@
   async function stopMecha(task) {
     busy = true;
     try {
-      const res = await fetch('/api/tasks/stop', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ task }),
-      });
-      if (!res.ok) throw new Error((await res.text()).trim());
+      await stopTask(task);
       error = null;
       // Not reloaded immediately: the run stops at its next safe point, so
       // the board still says the agent has it for a moment. The watcher
@@ -998,16 +889,6 @@
   ];
 </script>
 
-<!-- **`waiting on you`, and it is the loud one** (D16). It is the only state
-     that stalls indefinitely and the only one whose remedy is a person, so it
-     gets a card of its own rather than a chip — a question rendered as a chip
-     is a delegation frozen behind a word nobody taps.
-
-     The question is shown whole, its proposed answers are one tap each, and
-     the free-text box is there because the tool's own contract says the
-     options are never exhaustive. Both are the measured `ask_user` finding
-     from the other side: a visible default a person taps is the opposite
-     arrangement to a model told to proceed with its best interpretation. -->
 {#snippet questionCard(q, taskName, more = 0)}
   <div class="qcard">
     <div class="qhead">
@@ -1015,78 +896,7 @@
       <span class="qhandle">{q.handle}</span>
     </div>
     {#if taskName}<div class="qtask">{taskName}</div>{/if}
-    {#if q.tainted}
-      <!-- Not decoration. An injected run asks well-formed questions —
-           "which credential should I use for the deploy?" is indistinguishable
-           in shape from a reasonable one — and the owner is the one composing
-           the answer. `mecha questions` says this on stderr, which a browser
-           cannot see, so without it this would be the one surface that knows
-           and does not say. It warns and does not block: the answer is the
-           owner's own words, and a confirm immediately after they typed them
-           would buy nothing and teach them to tap through. -->
-      <div class="qwarn">
-        {@render hazardGlyph(12)}
-        <span>third-party content was in this conversation when the question was
-          asked — read the question itself as possibly not the assistant's own.</span>
-      </div>
-    {/if}
-    <div class="qtext">{q.question}</div>
-    {#if more && more > 1}
-      <!-- Surprising enough to say out loud: answering *any* of these resumes
-           the run, and the rest stay open with the resumed run never seeing
-           them. Better said here than discovered from a queue that grew. -->
-      <div class="qnote">{more} questions parked on this task — answering one resumes the run, so answer or abandon the others too.</div>
-    {/if}
-    {#if resumesInChat(q)}
-      <!-- Said before the answer, not after: this one does not resume in the
-           background. The answer becomes your own turn in the chat that
-           asked, behind that chat's approvals, tracked from here. -->
-      <div class="qnote">answering continues this conversation as your turn in its chat — it is tracked here, and opens only if you open it.</div>
-    {/if}
-    {#if resuming[q.id] !== undefined}
-      <div class="qnote">resuming — this card clears itself when the run picks it up.</div>
-    {/if}
-    {#if q.options.length}
-      <div class="qopts">
-        {#each q.options as opt}
-          <button
-            class="statusbtn qopt"
-            disabled={answering === q.id || resuming[q.id] !== undefined}
-            onclick={() => answerQuestion(q, opt)}
-          >{opt}</button>
-        {/each}
-      </div>
-    {/if}
-    <div class="namerow">
-      <input
-        class="field"
-        placeholder="or answer in your own words"
-        bind:value={answers[q.id]}
-        onkeydown={(e) => { if (e.key === 'Enter') answerQuestion(q); }}
-      />
-      <Dictate onText={(text, err) => { if (text) answers[q.id] = answers[q.id] ? `${answers[q.id]} ${text}` : text; if (err) error = err; }} />
-    </div>
-    <div class="statusrow">
-      <button
-        class="statusbtn askbtn"
-        disabled={answering === q.id
-          || resuming[q.id] !== undefined
-          || !(answers[q.id] ?? '').trim()}
-        onclick={() => answerQuestion(q)}
-      >answer &amp; resume</button>
-      <button
-        class="statusbtn"
-        onclick={() => (location.hash = `chat/${encodeURIComponent(q.session)}`)}
-      >open the conversation</button>
-      <!-- Giving up is a decision about the question, not a reply to it, so
-           it writes no answer and resumes nothing. The task stays where it
-           is; only the question stops asking. -->
-      <button
-        class="statusbtn"
-        disabled={answering === q.id || resuming[q.id] !== undefined}
-        onclick={() => abandonQuestion(q)}
-      >give up on it</button>
-    </div>
+    <RunQuestion {q} {actions} {more} />
   </div>
 {/snippet}
 
@@ -1385,7 +1195,7 @@
                 disabled={starting === t.id}
                 onclick={(e) => {
                   e.stopPropagation();
-                  location.hash = `chat/${encodeURIComponent(t.session)}`;
+                  location.hash = chatHref(t.session);
                 }}
               >open the conversation</button>
             {/if}
@@ -1698,9 +1508,6 @@
   .qtask { font-size: 12px; color: var(--text-muted); }
   .qtext { font-size: 14px; line-height: 1.5; }
   .qnote { font-size: 11.5px; color: var(--text-muted); line-height: 1.45; }
-  .qwarn { display: flex; gap: 8px; font-size: 11.5px; color: var(--hazard); line-height: 1.45; }
-  .qopts { display: flex; gap: 6px; flex-wrap: wrap; }
-  .qopt { color: var(--accent-400); border-color: var(--accent-700); }
   /* Loud, and not the hazard colour: nothing is wrong, somebody is waited on. */
   .needs { color: var(--accent-400); border-color: var(--accent-400); }
   /* A run that broke, or one that never said how it ended. Not the agent

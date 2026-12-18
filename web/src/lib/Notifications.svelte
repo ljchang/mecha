@@ -10,9 +10,7 @@
   import { apiFetch } from './api.js';
   import { ago, badge, clearBody, fresh, hrefOf, kindOf, sentence, shown, titleWith } from './notifications.js';
 
-  let { navigate } = $props();
-
-  let listing = $state(null);
+  let { navigate, listing = $bindable(null) } = $props();
   let open = $state(false);
   let toasts = $state([]);
   let now = $state(Date.now());
@@ -47,11 +45,11 @@
   $effect(() => {
     let heard = false;
     apiFetch('/api/notifications')
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => (res.ok ? res.json() : { error: `HTTP ${res.status}` }))
       .then((first) => {
         if (first && !heard) take(first);
       })
-      .catch(() => {});
+      .catch(() => { if (!heard) take({ error: 'No response' }); });
     if (typeof EventSource !== 'function') return;
     const source = new EventSource('/api/notifications/events');
     source.onmessage = (event) => {
@@ -79,7 +77,7 @@
     return () => clearInterval(tick);
   });
 
-  async function markRead(body) {
+  export async function markRead(body) {
     try {
       const res = await apiFetch('/api/notifications/read', {
         method: 'POST',

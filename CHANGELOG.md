@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Autopilot in the web app.** See what needs you, what is running
+  and what finished. The bell takes you to the run. Answer a parked
+  question, open the chat, stop a task or scheduled run, run a schedule
+  again or follow a link to Drafts. **Schedules** lets you change what
+  runs and when. The existing Tasks and Jobs panes stay available.
 - **A log of mail events.** Each thread mecha classifies, and each
   reply released from the outbox, is appended to
   `~/.mecha/mail-events/events.jsonl` with its time: the first data for

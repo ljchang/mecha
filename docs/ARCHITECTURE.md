@@ -9958,9 +9958,10 @@ child (`chat::answer_in_chat`): the conversation is resumed `by_owner`, and
 the owner's turn is begun through `begin_turn` — the page's approver at the
 chat's own mode, `owner_input`, never unattended — under the question store's
 lock (`QuestionStore::answer_with`), so two racing answers start one turn and a
-turn that cannot begin leaves the question open. The page stays on Tasks: the
-reply carries the chat's key for an *Open chat* there, and nothing navigates
-by itself. The resumed chat keeps its recorded taint and the card keeps its
+turn that cannot begin leaves the question open. The page stays on Tasks
+or Autopilot. The reply carries the session id for *Open chat*
+(`answeredChat`). The chat route looks up a session, so passing the live
+key there would 404. The resumed chat keeps its recorded taint and the card keeps its
 pre-answer taint warning; `mecha questions answer` refuses a `chat` question
 without consuming it. A question never expires (A3).
 
@@ -9988,8 +9989,17 @@ A workflow can record failure even where the transcript has no outcome.
 claim and finish. Writers record the outcome before finishing the
 workflow. Looking at the last outcome would give a follow-up the
 conclusion of the owner's next turn.
-Answers stay in Review, stops on the board card and dismissals on the
-workflow card.
+Running now still links to Review for answers. Workflow dismissals stay
+on the workflow card.
+
+**Autopilot shares the actions as well as the feed** (`AUTOPILOT-DESIGN.md`
+§8). `runsOf` joins the open questions to the run rows and the shell's
+notification listing. Reading an alert never closes a question, and a
+stale alert cannot reopen one. Questions outlive the seven-day window.
+`RunQuestion.svelte` and `questionActions` keep the warning, the typed
+answer and the detached child's startup grace together on both pages.
+`stopTask` and `scheduleAction` also serve the original panes. Drafts
+owns review. `draftRoute` looks up a pending id only on a tap.
 
 **What the owner did about a woken answer is a sensor nothing reads**
 (`followup::measure`, `mecha followups measure`, design §Step 4): replied,
@@ -10155,7 +10165,15 @@ the app's shell.
   bell is built in `notifications.js` from closed words. A run's answer or
   summary never rides in one: it is read at a glance, out of the context
   that marks prose as a model's, and a run that read outside content would
-  otherwise choose the words.
+  otherwise choose the words. Autopilot follows the same rule for
+  `runTitle` and `resultLine`. Only the answer controls show the parked
+  question and its options, with the same warning as the board.
+- **A bell link names a run.** `hrefOf` carries its encoded notification
+  id. Two follow-ups can wake in the same chat. `runKey` uses the
+  workflow for those and the start in milliseconds for a schedule.
+  `RunRow` lacks the task run id, so `noticeFor` checks the newest post
+  for that task and session, including read posts. Searching only unread
+  posts could attach an earlier delegation's alert to a later one.
 - **Only an unattended run whose conclusion interrupts is posted.**
   Task starts and question resumes use their explicit `--unattended`
   flag. The workflow run id changes on each resume. A follow-up wakes
@@ -14809,7 +14827,9 @@ in five different ways. The design and its open steps are
   `featureOf` gives the list no Mail banner, and `draftsRoute` resolves
   its address before the bounce check. The reply recipient lookup still
   needs Mail. With Mail off the card explains that limit and keeps the
-  same rule for Send (§The outbox). An unready view
+  same rule for Send (§The outbox).
+  Autopilot is core too. Only its task rows follow the board switch.
+  Open questions remain answerable with the board off. An unready view
   keeps its tab, with a mark, and a banner naming the first switched-on need
   that is not ready. Settings → Features lists every
   row with its command and runs none of them (design §8). No route changed

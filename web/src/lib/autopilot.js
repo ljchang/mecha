@@ -1,0 +1,162 @@
+import { runBadge, runState, sectionOf } from './background.js';
+import { conclusionOf, shown } from './notifications.js';
+
+const interrupts = new Set(['needs-you', 'blocked', 'failed', 'delivery-failed', 'incomplete']);
+const sources = { triggers: 'Schedules', follow_ups: 'Follow-ups', tasks: 'Tasks' };
+export const RECENT = 5;
+
+// A session can hold several follow-ups and several delegations of a task.
+export function runKey(r) {
+  if (r.kind === 'follow_up') return `follow-up:${r.workflow}`;
+  if (r.kind === 'trigger') return `schedule:${r.name}:${Date.parse(r.started_at)}`;
+  if (r.run_id) return `task:${r.run_id}`;
+  return `task-row:${r.task}:${r.session}:${r.finished_at ?? r.question ?? r.state}`;
+}
+
+function noticeFor(row, items) {
+  if (row.kind !== 'task' || row.run_id) return items.find((n) => n.id === runKey(row));
+  // RunRow currently has only the latest delegation, without its run id.
+  // The newest post for that task and transcript can name it. Never look
+  // past a read post for an older unread one in the same conversation.
+  if (!row.task || !row.session || row.state === 'running') return;
+  const n = items.find((n) => n.source === 'task' && n.name === row.task && n.session === row.session);
+  if (!n || n.conclusion !== row.conclusion) return;
+  if (row.question) return n.question === row.question ? n : undefined;
+  // For a failed turn the workflow writes its finish after posting.
+  if (row.state !== 'failed' && Date.parse(n.at) < Date.parse(row.finished_at)) return;
+  return n;
+}
+
+// The heading is the name the owner knows the run by: the schedule's, the
+// board task's, the follow-up's, as the Running now pane has always shown
+// them. A key is the fallback, and what a run wrote (its summary, detail or
+// answer) stays in the chat.
+export function runTitle(r) {
+  const name = typeof r.name === 'string' ? r.name.trim() : '';
+  if (name) return name;
+  if (r.kind === 'follow_up') return r.workflow ? `Follow-up ${r.workflow.split('-').at(-1)}` : 'Follow-up';
+  return r.task ? `Task ${r.task}` : 'Parked question';
+}
+
+export function resultLine(r) {
+  if (r.questions.length) return r.questions.length === 1 ? 'One question is open.' : `${r.questions.length} questions are open.`;
+  if (r.state === 'running') {
+    const turn = r.turn ?? r.turns;
+    return [Number.isInteger(turn) ? `Turn ${turn}` : '', r.current_tool ?? r.tool].filter(Boolean).join(' · ') || 'In progress';
+  }
+  if (r.state === 'waiting') return 'Could not confirm whether the question is still open.';
+  if (r.state === 'unknown') return 'How the run ended is unknown.';
+  if (r.question && r.state === 'done') return 'The question is closed.';
+  return {
+    'needs-you': 'Check Drafts for work awaiting review.',
+    blocked: 'The run could not carry out a requested action.',
+    failed: 'The run failed to produce an answer.',
+    'delivery-failed': 'The result did not reach its destination.',
+    incomplete: 'The run ended early. Its work may be partial.',
+    stopped: 'A person stopped the run.',
+    done: r.session ? 'The result is in the chat.' : 'The run finished.',
+    skipped: 'The schedule skipped this time.',
+    unknown: 'How the run ended is unknown.',
+  }[conclusionOf(r.conclusion)];
+}
+
+function lead(needs, gaps) {
+  const questions = needs.reduce((sum, r) => sum + r.questions.length, 0);
+  const alerts = needs.filter((r) => !r.questions.length).length;
+  const parts = [];
+  if (questions) parts.push(`${questions} open question${questions === 1 ? '' : 's'}`);
+  if (alerts) parts.push(`${alerts} run alert${alerts === 1 ? '' : 's'}`);
+  if (parts.length) return `You have ${parts.join(' and ')}${gaps.length ? ' in the records available' : ''}.`;
+  return gaps.length ? 'Could not check everything that might need you.' : 'Nothing waits for you.';
+}
+
+function time(r) {
+  const at = Date.parse(r.questions[0]?.asked_at ?? r.finished_at ?? r.started_at);
+  return Number.isFinite(at) ? at : -Infinity;
+}
+
+export function runsOf(body, questions, listing, boardOn = true) {
+  const { items, state, unread, atLeast } = shown(listing);
+  const gaps = [];
+  const needs = [], running = [], finished = [];
+  const remaining = new Map((questions ?? []).map((q) => [q.id, q]));
+  if (!questions) gaps.push('Questions could not be read.');
+  if (state === 'pending') gaps.push('Checking notifications…');
+  else if (state === 'error' || unread === null) gaps.push('Notifications could not be read.');
+  else if (atLeast || unread > items.filter((i) => !i.read).length) gaps.push('Only some notifications could be read.');
+
+  for (const [key, label] of Object.entries(sources)) {
+    if (key === 'tasks' && !boardOn) continue;
+    const section = sectionOf(body, key);
+    if (!section.rows || section.unreadable) gaps.push(`${label} could not be read in full.`);
+    if (section.truncated) gaps.push(`${label} were cut short.`);
+    // A marker may still be present when the same run reaches the ledger.
+    const ended = new Set(section.rows?.filter((r) => r.state !== 'running').map(runKey));
+    for (const raw of section.rows ?? []) {
+      if (raw.state === 'running' && ended.has(runKey(raw))) continue;
+      const r = { ...raw, state: runState(raw.state), questions: [] };
+      r.notice = noticeFor(r, items);
+      r.key = r.notice?.id ?? runKey(r);
+      // A single turn can park several questions. Only one rides on
+      // RunRow, and a shared chat by itself proves no match.
+      for (const q of remaining.values()) {
+        if (q.id === r.question || q.id === r.notice?.question || (r.task && q.task === r.task && q.session === r.session)) {
+          r.questions.push(q);
+          remaining.delete(q.id);
+        }
+      }
+      if (r.questions.length) {
+        r.state = 'waiting';
+        r.session ??= r.questions[0].session;
+        needs.push(r);
+      } else if (r.state === 'running') {
+        running.push(r);
+      } else if (r.question || r.notice?.question || r.state === 'waiting') {
+        // The open list wins a race with the background poll. A closed
+        // question must not come back just because its alert is unread.
+        if (questions && (r.question || r.notice?.question)) {
+          r.question ??= r.notice?.question;
+          if (r.state === 'waiting') r.state = 'done';
+        } else if (r.state === 'waiting' && questions) {
+          gaps.push('A waiting run has no question to show.');
+        }
+        finished.push(r);
+      } else if (interrupts.has(r.conclusion) && r.notice?.read === false) {
+        needs.push(r);
+      } else {
+        finished.push(r);
+      }
+    }
+  }
+
+  // Questions do not expire with the seven-day run list. The question
+  // store is core even when the board cannot be read.
+  for (const q of remaining.values()) {
+    const notice = items.find((n) => n.question === q.id);
+    needs.push({
+      key: notice?.id ?? `question:${q.id}`, notice, kind: 'question', task: q.task,
+      session: q.session, state: 'waiting', conclusion: 'needs-you', question: q.id,
+      questions: [q], taint: { untrusted: q.tainted }, finished_at: q.asked_at,
+    });
+  }
+  // The bell outlives the run window. An old question can be checked
+  // against the open store, but an old failure can still need attention.
+  const matched = new Set(needs.map((r) => r.key));
+  if (items.some((n) => !n.read && !n.question && interrupts.has(n.conclusion) &&
+    (boardOn || n.source !== 'task') && !matched.has(n.id))) {
+    gaps.push('Some unread alerts have no matching run here. Check the bell.');
+  }
+  for (const rows of [needs, running, finished]) rows.sort((a, b) => time(b) - time(a));
+  return { needs, running, finished, gaps, lead: lead(needs, gaps) };
+}
+
+// Jobs' last.status accounts for a slot. Only a matching run says how
+// it ended. A skipped slot has no row in the background feed.
+export function lastOutcome(job, triggers) {
+  const last = job.last;
+  const run = triggers?.rows?.find((r) => r.name === job.name && r.state !== 'running' &&
+    (last.session ? r.session === last.session : (r.finished_at ?? r.started_at) === last.at));
+  if (run) return runBadge(run).word;
+  if (last.status?.startsWith('skipped')) return last.status;
+  return last.status === 'finished' ? 'outcome unknown' : last.status;
+}

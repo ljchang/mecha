@@ -78,6 +78,7 @@ const ROUTES = [
   'review/outbox', // saved address before Drafts moved into Mail
   'review/graph',
   'review/frontdoor',
+  'autopilot/schedules',
   // The board's views are hash suffixes as well; home links into these two
   // (Review's agent jobs, where run questions live, and the workflows).
   'tasks/jobs',
