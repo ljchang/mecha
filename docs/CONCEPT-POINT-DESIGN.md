@@ -31,10 +31,10 @@ supplies. Three rules multiply:
 The counts are not written here; `mecha sessions census --json` prints
 them, and census version 3 (§6) will print the ones this text needs.
 
-What does not change: the search (`concept_search`), the arithmetic
-(`concept_eval`), the manifest, prediction records and scoring
-(`memory::concept_manifest`), and the exact test. §3's last paragraph
-says why they survive.
+What does not change: how the search refines and scores, the
+arithmetic (`concept_eval`), the manifest, prediction records and
+scoring (`memory::concept_manifest`), and the exact test. §3 says why
+they survive, and §7 lists the small changes they do take.
 
 ## 2. The episode is a run
 
@@ -49,13 +49,26 @@ the first message: opening, outcome, opening, outcome. Then:
 | Case | Reading |
 |---|---|
 | The last opening has no outcome (a killed process, a failed provider) | That last stretch is left out; the earlier runs stay. Counted |
-| Two openings with no outcome between, or two outcomes with no opening between, anywhere before the end | The session is left out, under a reason code of its own. The record does not say where one run ended |
+| Anything else before the end: two openings with no outcome between, or an outcome with no opening of its own before it (a follow-up's wake is the harness's message and carries none of the owner's words, so the run it starts has no opening; so does a session whose first message is not one) | The session is left out, under a reason code of its own. This is caution and not an unreadable record: the runs before the break are well formed, and a later version may keep them. Counted, so the cost is known |
 | A `Record::Rewrite` or `Record::GoalContextClear` anywhere | The session is left out, as in version 1. Which runs a rewrite touched is not rebuilt |
 
-The other session checks stay on the session (size, torn, kind, live,
-parked, owed, grew while read). Two move to the run: a taint checkpoint
-must cover the run's last message (check 9), and a run's stop cause is
-its own outcome's.
+The four cases are disjoint and every admitted session falls in one:
+all runs read, the last stretch dropped, left out by a break, left out
+by a rewrite.
+
+Where each of version 1's thirteen checks now sits:
+
+| Check | Sits on |
+|---|---|
+| 1 `too_large`, 2 `torn`, 3 `kind_unknown`, 8 `owed`, 11 `live`, 13 `grew_while_read` | The session, unchanged |
+| 4 `no_outcome` | The session: no `Record::Outcome` at all |
+| 5 `several_runs` | Replaced by the table above |
+| 6 `rewritten` | The session, unchanged |
+| 7 `parked` | Both. The session is left out when its **last** outcome's stop cause is `StopCause::Parked` or a question naming it is open. An earlier run that parked is left out alone: it did not finish, and the run that resumed it is its own run |
+| 9 `uncovered` | The run: a taint checkpoint covers the run's last message |
+| 10 `untimed`, 12 `quiet_period` | The session's **last** outcome. The quiet period asks whether the file is still being written, which is one question per file (§5 changes check 10) |
+
+A run's stop cause is its own outcome's.
 
 **A run's prefix is its own calls.** A pattern is matched against the
 finished calls of the run, never against an earlier run of the same
@@ -74,17 +87,25 @@ drops the condition:
 > At a settled batch of a run that is followed by another settled
 > batch, predict whether the next batch holds no failed call.
 
+This is a new forecast and not the old one widened. The old one asked
+about the failed tool alone, and called a batch with failures of
+several tools unscoreable; this one asks about the whole next batch.
+At the same batch the two can differ: the failed tool retried with
+success beside another call that failed was `y = 1` and is `y = 0`
+here. Nothing scored under version 1 carries over, and nothing was
+scored. The contract's test (its §4) is about a binary outcome and a
+frozen forecast, and holds for this one as it did for that.
+
 `y = 1` when no finished call of the next batch failed. "Finished
 call", "batch", "settled" and what is left out (staged, blocked,
 denied, the harness's own calls, the memory tools) are census §6's,
 unchanged. A next batch with no finished call left after those filters
 is no point. The prefix is the run's finished calls up to and including
-the current batch. The old forecast is a special case: a pattern whose
-last call is an error predicts the next batch as before.
+the current batch.
 
-Every batch but a run's last is now a point, so a run of several
-batches has several, and they are not independent of each other. The
-rule that keeps the test exact:
+Every batch of a run that another settled batch follows is now a
+point, so a run of several batches has several, and they are not
+independent of each other. The rule that keeps the test exact:
 
 - **Train uses every point**, on folds dealt by whole unit
   (`concept_search` already takes a group number per point). One unit
@@ -99,9 +120,25 @@ rule that keeps the test exact:
 So the test side is again one independent point per unit, the exact
 binomial test of contract §4 holds as written, and the store's rule of
 one point per origin for a concept version (`Memory::write_predictions`)
-is already the right one. The floors keep their numerals and now count
-units: 30 on test with 5 of each outcome, 90 on train (units, not
-points).
+is already the right one.
+
+**Every floor counts units, and every rate is fitted on points.**
+Under version 1 a point was a unit, so the code counts points
+(`concept_eval::MIN_TRAIN_POINTS`, `MIN_TRAIN_MATCHES`, the coverage
+check; `concept_search`'s floor and its two filters). Left as they
+are, each would stop binding without anything failing: ninety train
+points could be five long runs, and eight matches could be eight
+batches of one. So, in units:
+
+| Floor | Counts |
+|---|---|
+| Train: 90 | Distinct train units with at least one point |
+| Train support: 8 | Distinct train units with at least one matched point |
+| Coverage: a tenth | Train units with a matched point, over train units |
+| Test: 30, with 5 of each outcome; held-out matches: 8 | Unchanged: the test side is one point per unit |
+
+The baseline and a concept's matched rate are still the smoothed rates
+over the train points themselves, capped per unit as above.
 
 ## 4. A scheduled firing is its own unit (author's proposal)
 
@@ -127,10 +164,25 @@ The design asks that positives all from one task family be reported
 inconclusive (`CONCEPT-GRAPH-DESIGN.md` §8 item 5); the contract reads
 that today as "every matched test point from one tool" (its §7), and
 that reading stays. This adds a second one, by family, and it is a
-scope and not a refusal. A **family** is the version 1 origin group. A concept whose test matches all lie in one family is
-Tested **for that family** and carries its key; step 8 may deliver it
-only to runs of that family. A concept with matches in two or more
-families is Tested without a scope.
+scope and not a refusal.
+
+A **family** is one scheduled prompt: the trigger a firing's goal
+reference names. It is the trigger's own identifier, which the harness
+assigned, and nothing of the owner's words; the opening-prompt hash is
+still compared in memory and never written. Only a trigger has a
+family. Every other unit is a whole version 1 origin group already, and
+since the test side holds one point per unit, eight held-out matches
+there are eight separate origins.
+
+A concept whose test matches all come from firings of one trigger is
+Tested **for that trigger** and its result records the trigger's
+identifier. Step 8 may deliver it only to a run that trigger started,
+which a live run knows from its own goal reference; no grouping is
+recomputed at delivery, so the scope cannot widen as sessions
+accumulate. A concept with test matches from two or more triggers, or
+from any unit that is not a firing, is Tested without a scope. A
+trigger that is deleted takes its scope with it: the concept is
+delivered to nothing.
 
 ## 5. An old outcome with no end time (author's proposal, past ruling 13's letter)
 
@@ -156,13 +208,14 @@ field stay out, and the store reaches §3's floors only on new work.
 The census is run again to this text before anything is mined. It
 adds, beside every version 2 line:
 
-- runs read, by the three cases of §2, and runs per session;
+- sessions by the four cases of §2, runs read, and runs per session;
 - points per run and per unit, and units with at least one point;
 - the base rate of §3's forecast over all points and over one drawn
   point per unit;
 - units by side under the 60/20/20 cut, with the test side's count of
   each outcome, read against §3's floors;
-- families, and how many units the largest holds;
+- triggers with at least one firing among the units, and how many
+  units the largest holds;
 - how many sessions §5 admits that check 10 refused.
 
 Its readings are version 1's (§8 there): enough, thin with the monthly
@@ -173,16 +226,17 @@ rate, or inconclusive.
 | Piece | Change |
 |---|---|
 | `census::read` | Split a session into runs; the reason codes of §2; §5's check |
-| `census::measure` | Enumerate points; the draws of §3; units and families |
+| `census::measure` | Enumerate points; the draws of §3; units, and the trigger each firing belongs to |
 | `census::origins` | Yield units with their points; the trigger rule of §4 |
-| `concept_eval`, `concept_search`, `memory::concept_manifest`, `concept_score` | None |
-| Contract §7 | The family scope of §4, as a field on a result, beside the one-tool reading it keeps |
+| `concept_search` | Its train floor and its two filters count distinct groups, not points (§3). The folds and the scoring are unchanged |
+| `concept_eval` | No arithmetic changes. The train `Side` it is handed for the floors holds unit counts, and the constants' comments say so |
+| `memory::concept_manifest`, `concept_score` | None to the split or the order of writes. A result gains the trigger scope of §4 as a field, beside the one-tool reading it keeps |
 | The driver (design step 6, second half) | Built to this text; it does not exist yet |
 
 ## 8. Open for the owner
 
-- §4: whether a firing is its own unit, and whether a one-family
-  concept may be delivered to that family.
+- §4: whether a firing is its own unit, and whether a concept
+  proven on one trigger may be delivered to that trigger's runs.
 - §5: whether an old outcome may use the file's time.
 - The cap of 20 train points per unit.
 - Whether sessions another agent drove (`SessionKind::Driven`) may
