@@ -124,7 +124,9 @@ test('an unread failure outside the run window cannot give an all-clear', () => 
 });
 
 test('each section sorts newest first, including two running rows with starts', () => {
-  const live = (n) => ({ ...schedule(n), state: 'running', finished_at: null });
+  // Another schedule's name: a marker a moment after a ledger row of the same
+  // schedule is that run, and is dropped.
+  const live = (n) => ({ ...schedule(n), name: 'brief', state: 'running', finished_at: null });
   const alerts = [schedule(3, 'blocked'), schedule(9, 'failed')];
   const out = runsOf(feed([schedule(1), live(2), ...alerts, live(5), schedule(4)]), [], bell(...alerts.map((r) => alert(r))));
   assert.deepEqual(out.needs.map((r) => r.started_at), [at(9), at(3)]);
