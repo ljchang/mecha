@@ -22,7 +22,7 @@ belonged in three other places.
 | [`TRIFECTA.md`](TRIFECTA.md) | The ways a session assembles the lethal trifecta, which mechanism owns each, and every opt-in switch with its cost. Read before loosening anything | present | rarely |
 | [`EGRESS-DESIGN.md`](EGRESS-DESIGN.md) | Why the third leg is a class rather than a bool, and which control owns each class. `TRIFECTA.md` channel 2b is its map entry | present | once |
 | [`LLAMA-SERVER.md`](LLAMA-SERVER.md) | The local model server: slot geometry, the KV arithmetic, the measured `-np` table, and what each flag cost to learn | present | with the server |
-| `*-RESEARCH.md` | One question, researched once, with evidence and a date | past | one per question |
+| `*-RESEARCH.md` | One question, researched once, with evidence and a date. One exception: `APPLE-CONTAINER-RESEARCH.md`'s §1 release row and §8 measured blocks are the reference for Apple's `container` itself, and are edited, each reading with its date, when a later `container` changes them | past | one per question |
 | `*-DESIGN.md` | One thing, designed before it is built — the decisions, and what is deliberately not in scope | present, then past | one per thing |
 | [`LEARNING-AUTONOMY-DESIGN.md`](LEARNING-AUTONOMY-DESIGN.md) | Why learning is ungated in every domain, what replaces the gate, and the cost of that in `behavior`. Read §3 before loosening anything further | present | once |
 | [`GOAL-SYSTEM-DESIGN.md`](GOAL-SYSTEM-DESIGN.md) | The goal representation, the signed error signal it produces, and its three consumers. Read §7 before letting any disposition stand in for a structural check | present | once |

@@ -635,7 +635,8 @@ and the measurements it leaves open (§8, M-C1 to M-C15). This section
 records what the browser needs from it. Where an item gives a figure the
 research doc also holds, the research doc is the reference and is the one
 edited when a later `container` changes it; the figures kept here are the
-ones the browser's design uses. Each check has a control.
+ones the browser's design uses. Each check has a control, or names the
+gate that adds one.
 
 1. **No network device** (M-C7's first half). `container run --network none`
    gives the VM only its own `lo`. From inside, the Mac's LAN address, its
@@ -958,7 +959,10 @@ what narrow the first step; nothing here removes the second.
   4. a VM started with the run's flags reports no device but `lo`;
   5. in that VM, behind the inside program's seccomp filter, a vsock
      socket and an io_uring both fail to open (the flags alone deny
-     neither, §12.2 item 2);
+     neither: vsock by §12.2 item 2; io_uring was not measured there and
+     is by step 7's own test, whose control sets one up in the same VM
+     before the filter is installed,
+     `vsock_and_io_uring_are_refused_only_behind_the_filter`);
   6. in that VM, Chromium's sandbox finds the user namespaces it needs,
      since a Mac never drops that layer (above);
   7. the built image boots under `--read-only` with the pinned kernel
