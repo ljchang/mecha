@@ -895,13 +895,23 @@ what narrow the first step; nothing here removes the second.
   1. the Mac is Apple silicon, the pinned `container` is present at its
      pinned path, and the pinned kernel is where `container` keeps its
      kernels, proven by its sha256 (macOS 26 or later is `container`'s own
-     need; on an older one its service does not start, which is 2);
+     need; on an older one its service does not start, which is 2). The
+     kernel is `container`'s to install, not mecha's to fetch: `container
+     system kernel set --recommended` puts it there, and a refusal for a
+     missing or different one names that command (`vm::kernel_is_pinned`),
+     as `mecha features enable browser` does before it builds
+     (`Vm::all_but_the_image`). So a missing kernel refuses the start and
+     is not BRM4's case, which is only what mecha itself builds. `vminit`
+     is named to `container` by digest (`vm::VMINIT`) and pulled by
+     `container` when it does not hold it, which its own progress lines
+     show at a first run; a pull that fails fails that VM's boot, the
+     call's refusal, and was not measured offline;
   2. its service is running, and its image list answers; an image that
      list says it does not hold is BRM4's one case, which starts without
      `browse` instead of refusing;
-  3. the label query the reaper uses answers (M-C15) and parses; an
-     answer without labels is not a clean sweep, as the reaper's bullet
-     above says;
+  3. the label query the reaper uses answers (M-C15) and parses. (A VM
+     it lists without labels is not this condition's: it refuses nothing
+     and is reported, as the reaper's bullet above rules.)
   4. a VM started with the run's flags reports no device but `lo`;
   5. in that VM, behind the inside program's seccomp filter, a vsock
      socket and an io_uring both fail to open (the flags alone deny
