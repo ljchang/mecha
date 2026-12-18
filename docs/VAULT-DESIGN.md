@@ -1588,9 +1588,19 @@ asked before
 runner is on 26, so CI shows the grant is enough, and only a Mac on 27
 shows it is needed.
 
-**Not run with the profile:** the daemon itself with the grant, as
-`_mechavault` under launchd's system domain from the installer, which
-needs the owner's `sudo`, and a real fetch, which needs an approved entry.
+**The daemon under the profile, measured** on espeon on 2026-12-18
+(macOS 27.2.1), from the installer as `sudo`, with #1154's grant: the
+installer's own checks said the vault answered the owner at
+`/var/run/mecha-vault.sock`, under its profile (it serves launchd's socket
+only confined), and that `nobody` was refused at the socket. Read after
+it, as the owner: launchd's job `running`, one run and never exited, its
+process `_mechavault`'s and the vault's own (`sandbox-exec` having exec'd
+it); the socket `srw-------`, the owner's, group `_mechavault`; `list`
+answered "The vault holds no entries."; and the system log held no
+sandbox denial of the vault's in the five minutes after.
+
+**Not run with the profile:** a real fetch, which needs an approved
+entry, and a restart that nobody logs in after.
 
 Not run: a restart that nobody logs in after, then a fetch, which needs a
 vendor entry; a start with FileVault off; and a `connect` by a second
