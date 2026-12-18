@@ -4433,6 +4433,14 @@ refused at load today; the check's arm for it is a tripwire for the day
 that is loosened, not a case a config reaches.) The vault's start also
 refuses an account read that errs or does not list `root` and `nobody`,
 since a uid check over part of the directory passes by reading nothing.
+**The daemon runs under a Seatbelt profile** (`install-macos.sh`,
+`daemon_profile`), a Mac's form of the Linux unit's `Protect*` lines,
+since the service parses vendors' bytes in its own process: its own
+directory, the definitions read only, TCP out and the resolver, and the
+socket's path inbound, which launchd needs before it hands the socket
+over. **The vault serves launchd's socket only where the kernel says it
+is confined** (`sandbox_check`, `confinement_refusal`), so a plist that
+lost the wrapper refuses the start rather than serving open.
 
 **Everything stored has one spelling and refuses what it does not
 understand.** An origin is `https` to a host by name, never an address:

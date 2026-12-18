@@ -122,11 +122,26 @@ fn the_daemon_is_for_this_owner_and_its_socket_is_where_the_binary_looks() {
     );
     assert_eq!(plist(&file, &format!("{socket}.SockPathGroup")), "451");
 
-    let argv: Vec<String> = (0..8)
+    let argv: Vec<String> = (0..11)
         .map(|i| plist(&file, &format!("ProgramArguments.{i}")))
         .collect();
+    // Under its Seatbelt profile, the one `daemon_profile` writes for the
+    // daemon's own paths as the kernel spells them, and with no grant to
+    // bind: launchd's socket is handed over.
+    let profile = function(
+        "daemon_profile",
+        &[
+            "/usr/local/bin/mecha-vault",
+            "/private/var/db/mecha-vault",
+            "/private/etc/mecha-vault-vendors",
+            "/private/var/run/mecha-vault.sock",
+        ],
+    );
+    assert!(!profile.contains("network-bind"), "{profile}");
+    assert!(profile.contains("(deny default)"), "{profile}");
+    assert_eq!(argv[..3], ["/usr/bin/sandbox-exec", "-p", profile.as_str()]);
     assert_eq!(
-        argv,
+        argv[3..],
         [
             "/usr/local/bin/mecha-vault",
             "serve",
@@ -312,5 +327,121 @@ fn the_walk_to_the_top_follows_etc_to_what_it_names() {
     assert_eq!(
         function("not_roots_alone_to_the_top", &["/private/var/db"]),
         ""
+    );
+}
+
+/// The daemon's Seatbelt profile, as the installer writes it, for paths
+/// of this test's own. `bind` adds the one grant a service that binds its
+/// own socket needs; the daemon's socket is launchd's.
+fn profile(home: &Path, vendors: &Path, socket: &Path, extra: &str) -> String {
+    let canon = |p: &Path| p.to_str().unwrap().to_string();
+    let bin = std::fs::canonicalize(VAULT).unwrap();
+    let text = function(
+        "daemon_profile",
+        &[
+            bin.to_str().unwrap(),
+            &canon(home),
+            &canon(vendors),
+            &canon(socket),
+            "bind",
+        ],
+    );
+    format!("{text}\n{extra}\n")
+}
+
+/// The vault serves under its daemon's profile, and the profile keeps
+/// what the vault is not: another program run under it with the same
+/// file rules (and leave to be run) reads no home and writes nowhere but
+/// the vault's directory, where the same program unconfined does both, so
+/// neither refusal is vacuous. What launchd adds (the socket handed over,
+/// and its `network-inbound` check) needs a launchd job, and is measured
+/// on the owner's Mac (`VAULT-DESIGN.md` §12.4).
+#[test]
+fn the_vault_serves_under_its_daemons_profile_and_the_profile_holds_the_rest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(tmp.path()).unwrap();
+    let home = base.join("vault");
+    let vendors = base.join("vendors");
+    let store = home.join("entries");
+    for dir in [&home, &store, &vendors] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    }
+    let key = home.join("vault.key");
+    std::fs::write(&key, [7u8; 32]).unwrap();
+    std::fs::set_permissions(&key, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    stdout("/usr/bin/tmutil", &["addexclusion", key.to_str().unwrap()]);
+    let socket = home.join("s");
+    let me = stdout("id", &["-u"]);
+    let owner = if me == "0" {
+        "4242".to_string()
+    } else {
+        me.clone()
+    };
+
+    let text = profile(&home, &vendors, &socket, "");
+    let mut child = Command::new("/usr/bin/sandbox-exec")
+        .args(["-p", &text, VAULT, "--socket", socket.to_str().unwrap()])
+        .args(["serve", "--dir", store.to_str().unwrap()])
+        .args(["--key-file", key.to_str().unwrap(), "--owner-uid", &owner])
+        .args(["--vendors", vendors.to_str().unwrap(), "--vendors-uid", &me])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+        if let Some(status) = child.try_wait().unwrap() {
+            let out = child.wait_with_output().unwrap();
+            panic!("the confined vault exited ({status}): {}", said(&out));
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let listed = Command::new(VAULT)
+        .args(["--socket", socket.to_str().unwrap(), "list"])
+        .output()
+        .unwrap();
+    child.kill().unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(listed.status.success(), "{}{}", said(&listed), said(&out));
+    assert!(
+        said(&listed).contains("holds no entries"),
+        "{}",
+        said(&listed)
+    );
+
+    // The same file rules, with leave to run two small programs.
+    let tools = "(allow process-exec (literal \"/bin/ls\") (literal \"/usr/bin/touch\"))\n\
+                 (allow file-read* (literal \"/bin/ls\") (literal \"/usr/bin/touch\"))";
+    let confined = profile(&home, &vendors, &socket, tools);
+    let user_home = std::env::var("HOME").unwrap();
+    let outside = base.join("outside");
+    let inside = home.join("inside");
+    let ran = |sandboxed: bool, program: &str, arg: &Path| -> bool {
+        let mut c = if sandboxed {
+            let mut c = Command::new("/usr/bin/sandbox-exec");
+            c.args(["-p", &confined, program]);
+            c
+        } else {
+            Command::new(program)
+        };
+        c.arg(arg).output().unwrap().status.success()
+    };
+    let user_home = Path::new(&user_home);
+    assert!(
+        ran(false, "/bin/ls", user_home),
+        "the home must be listable"
+    );
+    assert!(!ran(true, "/bin/ls", user_home), "the profile reads a home");
+    assert!(ran(false, "/usr/bin/touch", &outside));
+    std::fs::remove_file(&outside).unwrap();
+    assert!(
+        !ran(true, "/usr/bin/touch", &outside),
+        "the profile writes outside"
+    );
+    assert!(
+        ran(true, "/usr/bin/touch", &inside),
+        "the vault's own directory"
     );
 }

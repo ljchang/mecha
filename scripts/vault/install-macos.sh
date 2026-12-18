@@ -24,8 +24,9 @@
 #   /etc/mecha-vault-vendors/                 the vendors' definitions, as
 #                                             files only root can write
 #   /Library/LaunchDaemons/mecha.vault.plist  the service, as its own user,
-#                                             on a socket launchd makes for
-#                                             the owner alone (0600)
+#                                             under a Seatbelt profile, on a
+#                                             socket launchd makes for the
+#                                             owner alone (0600)
 #   /etc/sudoers.d/mecha-vault                sudo asks for the password every
 #                                             time for this one command
 #
@@ -190,6 +191,65 @@ filevault_refusal() {
   esac
 }
 
+# The Seatbelt profile the daemon runs under (VAULT-DESIGN.md §12.2, "No
+# systemd hardening"): what Linux's unit gives the service by its
+# Protect* lines, in a Mac's form. The service parses vendors' bytes in
+# its own process, so this bounds a parser bug to the vault's own files.
+# Deny by default over Apple's `system.sb` (the dyld cache, libSystem's
+# own reads, and the account services the start's read of the accounts
+# uses, opendirectoryd's `libinfo` among them), then only what was
+# measured to be needed, each grant removed in turn on 2026-12-18:
+#
+#   - running the vault itself (`sandbox-exec` applies the profile, then
+#     execs it) and `fdesetup`, which the start asks about FileVault;
+#     `process-fork` to start it. Without the fork the start warns that
+#     FileVault could not be read; nothing else may be run;
+#   - `fdesetup`'s own needs: diskarbitrationd, the APFS user client and
+#     metadata. Without any one of them it answers "Off" or nothing, and
+#     the start warns (V22), so a missing grant is never a silent pass;
+#   - the system's read-only trees and the devices every program opens;
+#   - its own directory, read and written, the key's attribute that
+#     keeps it out of Time Machine included; and the vendors' definitions,
+#     read only. Nothing else is written, and no home is readable;
+#   - the network for fetches: outbound TCP, and mDNSResponder's socket,
+#     which is how a name resolves. Where a fetch may go is still the
+#     vault's own check (`attach.rs`, mecha-netguard), as on Linux, where
+#     the unit's address families do not narrow it either.
+#
+#   - `network-inbound` on the socket's own path. launchd hands a socket
+#     over only to a process its sandbox lets take connections there:
+#     without it `launch_activate_socket` failed with 159, "Sandbox
+#     restriction", and the vault never served.
+#
+# Paths are as the kernel resolves them: `/var` and `/etc` are links to
+# `/private/…`, and a profile naming the link matches nothing. $1 is the
+# binary, $2 the vault's home, $3 the definitions and $4 the socket, all
+# canonical; a test names its own. $5 `bind` lets a test's service bind
+# the socket for itself; the daemon's is launchd's, and it binds nothing.
+daemon_profile() {
+  local bin=$1 home=$2 vendors=$3 socket=$4 bind=${5:-}
+  cat <<SB
+(version 1)
+(deny default)
+(import "system.sb")
+(allow file-read-metadata)
+(allow process-exec (literal "$bin") (literal "/usr/bin/fdesetup"))
+(allow process-fork)
+(allow file-read* (subpath "/usr/lib") (subpath "/usr/share") (subpath "/System") (subpath "/private/var/db/timezone") (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom") (literal "$bin") (literal "/usr/bin/fdesetup"))
+(allow file-write* (literal "/dev/null"))
+(deny file-read-data file-read-xattr file-write* (subpath "/System/Volumes/Data"))
+(allow file-read* file-write* (subpath "$home"))
+(allow file-read* (subpath "$vendors"))
+(allow mach-lookup (global-name "com.apple.DiskArbitration.diskarbitrationd"))
+(allow iokit-open-user-client (iokit-user-client-class "AppleAPFSUserClient"))
+(allow network-outbound (remote tcp) (literal "/private/var/run/mDNSResponder"))
+(allow network-inbound (local unix-socket (path-literal "$socket")))
+SB
+  if [ "$bind" = bind ]; then
+    echo "(allow network-bind (local unix-socket (path-literal \"$socket\")))"
+  fi
+}
+
 # Sourced, this file gives its functions and does nothing: that is how they
 # are tested. Run, it goes on.
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
@@ -260,7 +320,12 @@ owner_uid=$(id -u "$owner" 2>/dev/null) || die "there is no user $owner"
 # the owner's group would let any local account connect (VAULT-DESIGN.md
 # §12.2). Owner, the vault's group, 0600, written in decimal (384) because
 # a property list has no octal (launchd.plist(5)). The vault group's id is
-# filled in by the caller, which knows it.
+# filled in by the caller, which knows it. The vault runs under
+# `sandbox-exec` and the profile above, which applies it and then execs the
+# vault in the same process, so launchd's job is still the vault's pid and
+# hands it the socket. A profile that does not apply stops `sandbox-exec`
+# before the vault runs, and the vault refuses to serve launchd's socket
+# unless the kernel says it is confined, so neither way does it run open.
 daemon_plist() {
   local vault_gid=$1
   cat <<PLIST
@@ -272,6 +337,9 @@ daemon_plist() {
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
   <array>
+    <string>/usr/bin/sandbox-exec</string>
+    <string>-p</string>
+    <string>$(daemon_profile "$BIN" "/private$HOME_DIR" "/private$VENDORS" "/private$SOCKET")</string>
     <string>$BIN</string>
     <string>serve</string>
     <string>--owner-uid</string><string>$owner_uid</string>
@@ -325,7 +393,7 @@ fi
 [ "$(id -u)" = 0 ] || die "this needs root: sudo $0 --binary PATH"
 [ -n "$binary" ] || die "which binary? --binary target/release/mecha-vault"
 [ -f "$binary" ] || die "there is no file $binary; build it first: cargo build --release -p mecha-vault"
-for tool in dscl launchctl plutil tmutil visudo install; do
+for tool in dscl launchctl plutil tmutil visudo install sandbox-exec; do
   command -v "$tool" >/dev/null || die "this needs $tool, and it is not here"
 done
 
@@ -453,6 +521,12 @@ fi
 
 install -d -o root -g wheel -m 0755 "$VENDORS"
 
+# The profile the daemon will run under parses and lets the installed
+# binary run, asked before launchd is given it: a profile that does not
+# apply would leave a daemon launchd starts and stops again forever.
+sandbox-exec -p "$(daemon_profile "$BIN" "/private$HOME_DIR" "/private$VENDORS" "/private$SOCKET")" "$BIN" --help >/dev/null \
+  || die "the vault does not run under its Seatbelt profile; the binary is installed and the daemon is not changed"
+
 # A daemon whose file changed is loaded again, or launchd goes on with the
 # old socket and arguments.
 loaded=no
@@ -514,6 +588,8 @@ for _ in $(seq 20); do
 done
 if [ "$answered" = yes ]; then
   echo "the vault answers $owner at $SOCKET"
+  # It serves launchd's socket only where the kernel says it is confined.
+  echo "it runs under its Seatbelt profile (the vault answers launchd's socket only confined)"
 else
   cat "$staging/list.err" >&2
   echo "the vault's own words, from $HOME_DIR/serve.log:" >&2
