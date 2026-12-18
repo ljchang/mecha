@@ -335,12 +335,21 @@ for.
 
 ## 10. Measurement
 
-**One log of state changes.** Each line: the item, from, to, who (the
-owner, the manager, a run, the harness), where, and when. It is
-append-only, and its words are a closed set written to a wire format, so
-an unknown word loads as unknown. `closures.jsonl` already records closes
-and reopens with an actor; this is that record for every change. It
-cannot be rebuilt afterwards, which is why it is the first thing built.
+**One log of state changes.** Each line: the item, from, to, who, where,
+and when. It is append-only, and its words are a closed set written to a
+wire format, so an unknown word loads as unknown. It cannot be rebuilt
+afterwards, which is why it was the first thing built. **It is the
+graph's `task_event` log**, with the actor and surface mecha stamps on
+every task create and update (`closure::LogWords`, `tasks::stamp`;
+`ARCHITECTURE.md`, "Every task change carries who and where"). It is not
+a second file beside `closures.jsonl`, which keeps only the moves across
+the open and closed line.
+
+**Who is one of the words that log already has**: the owner, the owner
+approving, a run, the harness, a model, unknown. There is no word for
+the manager, and none is added: a change a manager-started run makes is
+logged as a run's. Whether the manager started that run is a fact about
+the run (§4; §13, step 5), and a reading that needs it joins the two.
 
 **For mail**, three things kept about a thread, in a log beside the triage
 store (`mail_events`):
@@ -486,7 +495,7 @@ above:
 |---|---|---|
 | D1, `TASK-AGENT-DESIGN.md` | delegated to, never assigned; no assignee field | a lane is recorded on the task (§3) |
 | §3.2, same | priority is not a field | W2 |
-| §2.5, same | no subtasks on the board | steps, held by mecha, never on the board (§4) |
+| §2.5, same | notes in passing that the board has no subtasks | still none: steps are held by mecha, never on the board (§4) |
 | F1, `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` | only an accepted follow-up starts a run by itself | W1 |
 | B1, same | one door per act | the act is on the card (§6) |
 | J4, same | Jobs is a Tasks sub-tab | Autopilot takes it, as that design proposed |
@@ -507,7 +516,8 @@ that design, it says so, and it is built once.
 1. **Built.** The state log, written by every path that changes a task,
    and the reading and reply events on a thread (`mail_events.rs`). No
    page reads them yet.
-2. **Task fields**: notes, working-on, and the "now" flag (W2, W3).
+2. **Task fields**: notes, working-on (W3), and the "now" flag, which
+   is the task half of W2. The project's rank is step 9.
 3. **The card**: notes, activity, the comment box over the three routes
    that exist. With step 7 this is step 5 of the Autopilot design
    (actions on the card).
