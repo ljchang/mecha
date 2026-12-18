@@ -57,26 +57,27 @@ forgetting, the evaluation contract and its arithmetic, the split
 manifest, and prediction records with scoring. HISTORY has the entry.
 The installed build (`4ac27f2e1`) has all of it but the last two pull
 requests; none of the evaluation code has a caller. Open work:
-- **The store is far short of the contract's floors, and waiting will
-  not fix it.** The contract's unit is one point per origin group
-  (`CONCEPT-EVAL-DESIGN.md` §1), and the census run on 2026-12-17 found
-  origin groups a small fraction of what the train and test floors
-  need. Scheduled runs share a prompt and join one group; a web chat of
-  more than one turn holds several runs and is excluded
-  (`excluded.several_runs`). The levers are the forecast and the unit;
-  `CONCEPT-POINT-DESIGN.md` is the proposed text, and the bullet on it
-  below says what the owner has ruled. Run `mecha sessions census
-  --json` for the current counts; they are not written here.
+- **Paused on 2026-12-18 (the owner's ruling), after census version
+  3.** `census::version3` is built to `CONCEPT-POINT-DESIGN.md` §2 to
+  §6 (the run as the episode, a point at every batch boundary, a
+  scheduled firing as its own unit) and printed beside version 1. Run
+  once, it still reads thin: most units are firings of one scheduled
+  prompt, and a failed next batch is rare, so the test floor of five
+  failed outcomes and the smallest gain are far off at the present
+  rate of use. Nothing past the census is built until a later run
+  reads otherwise. Run `mecha sessions census --json` about monthly;
+  the counts are not written here.
 - **Step 6, the miner, is half built.** Its search is merged
   (`concept_search::search`, #1137): a pure function over points handed
   to it, with no caller. Its driver, which reads sessions and takes the
-  named exception to "provenance gates learning" in `CLAUDE.md`, waits
-  for the unit.
-- **The unit has a proposed text**, `CONCEPT-POINT-DESIGN.md`: a
-  forecast at every batch boundary, the run as the episode, a scheduled
-  firing as its own unit. The owner ruled the first two in direction on
-  2026-12-18; the rest is the author's proposal. Next is census version
-  3 built to it, then the driver.
+  named exception to "provenance gates learning" in `CLAUDE.md`, is not
+  started.
+- **`CONCEPT-POINT-DESIGN.md` is a proposal with open gaps.** The owner
+  ruled the run and the batch point in direction; the firing as a unit
+  and the file-time rule for old outcomes are the author's, and the
+  second admits more than half of what version 3 reads, so it needs a
+  ruling before anything is mined. Its §8 lists four gaps left open at
+  the pause. Floor groups are not in the census yet.
 - **Every threshold in `CONCEPT-EVAL-DESIGN.md` is the author's
   proposal**, as is the rule that a generation never predicted is
   retired by the next cut. None is ruled.

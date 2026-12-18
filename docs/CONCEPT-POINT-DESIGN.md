@@ -12,6 +12,16 @@ groups and census version 2's entity counts, and everything in §7
 below the census rows (`concept_search`, the manifest and scoring
 changes, the driver, the shadow reader).
 
+**Paused, 2026-12-18 (the owner's ruling).** Census version 3 was run
+once and still reads thin. The unit is no longer what binds: most
+units are firings of one scheduled prompt, and a failed next batch is
+rare, so the test side's floor of five failed outcomes and the
+smallest gain are far off at the present rate of use. The rest of this
+text stays a proposal and is not built until a later census reads
+otherwise. §8 lists four gaps a review found in §4 that are left open
+for the same reason. Run `mecha sessions census --json` for the
+counts; they are not written here.
+
 **What is ruled and what is not.** On 2026-12-18 the owner ruled the
 direction of §2 and §3: change the forecast to one every run can
 supply, and let a run inside a multi-run session be an episode. §4 and
@@ -446,6 +456,25 @@ side's drawn points. The monthly rate is of new units with a point.
 | The driver (design step 6, second half) | Built to this text; it does not exist yet |
 
 ## 8. Open for the owner
+
+Left open at the pause, all four from §4 making a firing a unit. One
+answer that closes them together is two populations that never mix:
+the general one, where a trigger is one unit as in version 1, and one
+per trigger, whose units are its firings and whose concepts are scoped
+to it.
+
+- A group that joins another after the cut then holds two drawn
+  points on the train side; §3 has no rule for which stands.
+- An unscoped test counts a trigger's matched firings once and still
+  takes each unmatched firing as a zero difference in the gain.
+- The cap of 20 points bounds a unit, so one trigger supplies 20 for
+  every firing, and the search's folds no longer keep its firings
+  together.
+- `CONCEPT-EVAL-DESIGN.md` §2 says a session resumed after the cut
+  leaves the census; under §2 here it stays.
+
+The rest:
+
 
 - §4: whether a firing is its own unit, and whether a concept
   proven on one trigger may be delivered to that trigger's runs. It
