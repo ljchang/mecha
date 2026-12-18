@@ -190,10 +190,19 @@ no design changes what an unattended run may do. This one does not.
 
 What text reaches a manager run is unchanged. A run seeded from mail gets
 the typed extraction and a pointer, never the prose (`MAIL-UX-DESIGN.md`
-§0, D4 of `TASK-AGENT-DESIGN.md`). A task named from a mail thread is
-named by the harness from typed slots (`MAIL-RULES-DESIGN.md` §5). The
-manager changes how often runs start, so it changes how often these rules
-are exercised, and they are the reason it is safe to.
+§0, D4 of `TASK-AGENT-DESIGN.md`). A task an automatic mail rule makes
+is named by the harness from typed slots (`MAIL-RULES-DESIGN.md` §7).
+The manager changes how often runs start, so it changes how often these
+rules are exercised, and they are the reason it is safe to.
+
+One path is not yet covered. A task the owner makes with `t` on a thread
+is named from the classifier's one line or the subject, which a sender
+influences, and that name goes into the run's prompt. That is fine while
+the owner's tap on "have mecha do it" is the review, and W1 removes the
+tap for a shape turned to *do*. So the step that builds the lanes (§13
+step 5) extends the harness-written name to every task made from a mail
+thread, and until a task has one the manager may offer it and may not
+start it.
 
 ## 5. Asks
 
@@ -376,7 +385,9 @@ and when. It is append-only, and its words are a closed set written to a
 wire format, so an unknown word loads as unknown. It cannot be rebuilt
 afterwards, which is why it was the first thing built. **It is the
 graph's `task_event` log**, with the actor and surface mecha stamps on
-every task create and update (`closure::LogWords`, `tasks::stamp`;
+a task's creation and on an update that carries a status
+(`closure::LogWords`, `tasks::stamp`; an edit with no status is neither
+stamped nor logged until its own step, §13 step 1;
 `ARCHITECTURE.md`, "Every task change carries who and where"). It is not
 a second file beside `closures.jsonl`, which keeps only the moves across
 the open and closed line.
@@ -579,7 +590,8 @@ that design, it says so, and it is built once.
 5. **The capture reading and lanes**, for `look-up` first, offering
    only. `list-item` waits for step 9: a list is a project drawn as a
    checklist (§8), so before projects there is nothing to add the item
-   to and nothing to observe its close by. Two things come before it, because the manager
+   to and nothing to observe its close by. This step also gives every
+   task made from a mail thread a harness-written name (§4). Two things come before it, because the manager
    changes how often runs start and how often the bell rings: a run
    records who started it (§4), and the bell keeps active hours (step 7
    of the Autopilot design, moved up).
