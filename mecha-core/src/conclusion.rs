@@ -238,6 +238,7 @@ fn guard_priority(guard: BlockedBy) -> (u8, bool) {
         BlockedBy::QueueBusy => (11, false),
         BlockedBy::StoppedWhileWaiting => (12, false),
         BlockedBy::ToolFlag => (13, false),
+        BlockedBy::ArgumentGuard => (14, false),
         BlockedBy::Unknown => (u8::MAX, false),
     }
 }
