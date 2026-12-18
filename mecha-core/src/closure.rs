@@ -138,9 +138,7 @@ impl Surface {
             _ => None,
         }
     }
-}
 
-impl Surface {
     /// The word the store writes.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -267,8 +265,8 @@ pub fn attribute_explained(
 ///
 /// **Closed words, and never a name.** The graph stores what it is given as
 /// a caller's claim, so what mecha gives is one of a few fixed labels. The
-/// actor is `owner`, `owner-approved`, [`LOG_RUN`], [`LOG_HARNESS`] or
-/// `unknown`; the surface is a [`Surface`] word or one a harness caller
+/// actor is `owner`, `owner-approved`, [`LOG_RUN`], [`LOG_HARNESS`],
+/// [`LOG_MODEL`] or `unknown`; the surface is a [`Surface`] word or one a harness caller
 /// names for itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LogWords {
@@ -280,6 +278,8 @@ pub struct LogWords {
 pub const LOG_RUN: &str = "run";
 /// The actor of a change the harness made by its own rule, no model asking.
 pub const LOG_HARNESS: &str = "harness";
+/// The actor of a change a model made by calling the graph's tool itself.
+pub const LOG_MODEL: &str = "model";
 
 impl LogWords {
     /// A change the harness makes itself, named by the part that makes it.
@@ -290,8 +290,19 @@ impl LogWords {
         }
     }
 
+    /// A model's own call to a task tool. Put on by the wrapper the
+    /// model-facing registry holds (`closure_guard`), over anything the
+    /// model sent.
+    pub fn model() -> Self {
+        LogWords {
+            actor: LOG_MODEL,
+            surface: "tool-call",
+        }
+    }
+
     /// The same actor through a door the caller knows better: a verb that
-    /// has no `--surface` and is itself the door.
+    /// has no `--surface` and is itself the door. The door is the verb's
+    /// and is kept even where the actor could not be told.
     pub fn through(self, surface: &'static str) -> Self {
         LogWords { surface, ..self }
     }
@@ -328,7 +339,8 @@ pub fn log_words(
 }
 
 /// [`log_words`] over this process's own signals. Run markers that cannot
-/// be read leave both words `unknown`.
+/// be read leave both words `unknown` (a caller may still name its own
+/// door with [`LogWords::through`]).
 pub fn acting_log_words(flagged: Option<Surface>) -> LogWords {
     let ancestor = match live_run_pids() {
         Ok(pids) => run_ancestor(&pids),

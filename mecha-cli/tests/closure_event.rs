@@ -596,6 +596,112 @@ fn seed_uncertain(f: &Fixture, from: &str, to: &str) -> String {
     t.id
 }
 
+/// The fixture board's task log: `(task, kind, from, to, actor, surface)`.
+fn log_lines(f: &Fixture) -> Vec<(String, String, String, String, String, String)> {
+    let board: Value =
+        serde_json::from_str(&std::fs::read_to_string(f.root.join("board/board.json")).unwrap())
+            .unwrap();
+    let word = |v: &Value| v.as_str().unwrap_or("-").to_string();
+    board["events"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|e| {
+                    (
+                        word(&e["task"]),
+                        word(&e["kind"]),
+                        word(&e["from"]),
+                        word(&e["to"]),
+                        word(&e["actor"]),
+                        word(&e["surface"]),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Every task change mecha makes reaches the graph with who made it and
+/// through which door: a capture, a capture from a named surface, a status
+/// move, and a close. A change with no status sends nothing to log.
+#[test]
+fn every_task_change_tells_the_board_who_and_where() {
+    let Some(f) = Fixture::new("") else { return };
+    ok(&f.command(&["tasks", "add", "Book", "the", "room"], None));
+    ok(&f.command(
+        &["tasks", "add", "--surface", "slack", "--", "Order", "lunch"],
+        None,
+    ));
+    ok(&f.command(
+        &[
+            "tasks",
+            "set",
+            "task-1",
+            "--status",
+            "waiting",
+            "--surface",
+            "web",
+        ],
+        None,
+    ));
+    ok(&f.command(&["tasks", "set", "task-1", "--due", "tomorrow"], None));
+    ok(&f.command(
+        &[
+            "tasks",
+            "set",
+            "task-1",
+            "--status",
+            "done",
+            "--surface",
+            "tui",
+        ],
+        None,
+    ));
+    let line = |t: &str, k: &str, from: &str, to: &str, actor: &str, surface: &str| {
+        (
+            t.to_string(),
+            k.to_string(),
+            from.to_string(),
+            to.to_string(),
+            actor.to_string(),
+            surface.to_string(),
+        )
+    };
+    assert_eq!(
+        log_lines(&f),
+        vec![
+            line("task-fx0002", "created", "-", "inbox", "owner", "cli"),
+            line("task-fx0003", "created", "-", "inbox", "owner", "slack"),
+            line("task-1", "status", "next", "waiting", "owner", "web"),
+            line("task-1", "status", "waiting", "done", "owner", "tui"),
+        ]
+    );
+}
+
+/// A capture from a run with nobody present is logged as a run's, and the
+/// surface the command text chose is not believed.
+#[test]
+fn a_capture_from_an_unattended_shell_is_logged_as_a_run_s() {
+    let Some(f) = Fixture::new("") else { return };
+    let _shell = f.under_shell(Some(RunPosture::Unattended));
+    ok(&f.command(
+        &[
+            "tasks",
+            "add",
+            "--surface",
+            "web",
+            "--",
+            "Chase",
+            "the",
+            "form",
+        ],
+        Some("unattended"),
+    ));
+    let lines = log_lines(&f);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!((lines[0].4.as_str(), lines[0].5.as_str()), ("run", "run"));
+}
+
 fn set_board_status(f: &Fixture, status: &str) {
     let path = f.root.join("board/board.json");
     let mut board: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();

@@ -2977,6 +2977,13 @@ fn build_subagent(
                     tool,
                 )))
             }
+            // And the create tool's wrap, for the same reason: a child's
+            // call must not put its own words on the task log.
+            Some(tool) if wanted == "kg_task_create" || wanted.ends_with("__kg_task_create") => {
+                child_registry.insert(crate::closure_guard::ClosedStatusGuard::wrap_create(
+                    Arc::clone(tool),
+                ))
+            }
             Some(tool) => child_registry.insert(Arc::clone(tool)),
             // A typo here silently produces a child that cannot do its job, so
             // say so rather than starting a crippled agent.

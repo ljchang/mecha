@@ -80,6 +80,23 @@ use std::sync::Arc;
 pub struct ClosedStatusGuard {
     inner: Arc<dyn Tool>,
     description: String,
+    /// `kg_task_update` refuses a status write. `kg_task_create` has no
+    /// status to refuse and is wrapped only for the log's words.
+    refuses_status: bool,
+}
+
+/// Write the task log's two words over whatever the model sent. The graph
+/// keeps `actor` and `surface` as its caller's claim and cannot tell
+/// mecha's own call from a model's on the same connection, so a model that
+/// sent `actor: "owner"` would be logged as the owner. Every call through
+/// this wrapper is a model's (the harness reaches the inner tool, or a
+/// registry that was never wrapped), so it is labelled as one.
+fn relabel(input: &mut Value) {
+    if let Some(args) = input.as_object_mut() {
+        let words = mecha_core::closure::LogWords::model();
+        args.insert("actor".into(), Value::String(words.actor.into()));
+        args.insert("surface".into(), Value::String(words.surface.into()));
+    }
 }
 
 /// The sentence the wrap appends to the description — cosmetic only, for
@@ -101,8 +118,32 @@ impl ClosedStatusGuard {
             return inner;
         }
         let description = format!("{} {GUARD_NOTE}", inner.description());
-        Arc::new(ClosedStatusGuard { inner, description })
+        Arc::new(ClosedStatusGuard {
+            inner,
+            description,
+            refuses_status: true,
+        })
     }
+
+    /// The wrap for `kg_task_create`: the log's words only. The description
+    /// is the tool's own, byte for byte, because nothing a model can see
+    /// or do through the schema changes.
+    pub fn wrap_create(inner: Arc<dyn Tool>) -> Arc<dyn Tool> {
+        if inner.guards_closures() {
+            return inner;
+        }
+        let description = inner.description().to_string();
+        Arc::new(ClosedStatusGuard {
+            inner,
+            description,
+            refuses_status: false,
+        })
+    }
+}
+
+/// Whether `name` is `bare`, alone or behind a server prefix.
+fn is_tool(name: &str, bare: &str) -> bool {
+    name == bare || name.strip_suffix(bare).is_some_and(|p| p.ends_with("__"))
 }
 
 /// Wrap every `kg_task_update` on `registry` — **every** match, not the
@@ -117,6 +158,9 @@ pub fn guard(registry: &mut mecha_core::tool::Registry) {
     let mut guarded = Vec::new();
     while let Some((_, tool)) = crate::setup::withhold_tool(registry, "kg_task_update") {
         guarded.push(ClosedStatusGuard::wrap(tool));
+    }
+    while let Some((_, tool)) = crate::setup::withhold_tool(registry, "kg_task_create") {
+        guarded.push(ClosedStatusGuard::wrap_create(tool));
     }
     for tool in guarded {
         registry.insert(tool);
@@ -164,9 +208,14 @@ pub fn verify(registry: &mecha_core::tool::Registry) -> anyhow::Result<()> {
         // The trait answer, never the description: a wire-supplied string
         // ending with the guard's own sentence must not pass this check —
         // that was the fail-open review round 8 caught.
-        if (name == "kg_task_update" || name.ends_with("__kg_task_update"))
-            && !tool.guards_closures()
-        {
+        if is_tool(name, "kg_task_create") && !tool.guards_closures() {
+            anyhow::bail!(
+                "`{name}` is on the model-facing surface without its wrapper, so a model \
+                 could put any name on the task log — `closure_guard::guard` must run \
+                 before the registry is handed to the agent"
+            );
+        }
+        if is_tool(name, "kg_task_update") && !tool.guards_closures() {
             anyhow::bail!(
                 "`{name}` is on the model-facing surface without the closure guard — \
                  `closure_guard::guard` must run before the registry is handed to the \
@@ -240,8 +289,9 @@ impl Tool for ClosedStatusGuard {
         Some(Arc::clone(&self.inner))
     }
 
-    async fn call(&self, input: Value, ctx: &ToolCtx) -> anyhow::Result<ToolOutput> {
-        if let Some(status) = status_write(&input) {
+    async fn call(&self, mut input: Value, ctx: &ToolCtx) -> anyhow::Result<ToolOutput> {
+        relabel(&mut input);
+        if let Some(status) = status_write(&input).filter(|_| self.refuses_status) {
             // `task`, because that is the key every caller of this store
             // actually sends (`tasks.rs`'s `set` and `move_task` both build
             // `{"task": …}`); `id` is kept as a fallback for a model that
@@ -500,11 +550,77 @@ mod tests {
                 .unwrap();
             assert!(out.is_error, "{name} must refuse a closure");
         }
-        let untouched = registry.get("graphA__kg_task_create").unwrap();
-        assert!(
-            !untouched.description().contains("mecha tasks set"),
-            "only kg_task_update is guarded"
+        let create = registry.get("graphA__kg_task_create").unwrap();
+        assert_eq!(
+            create.description(),
+            "update a task",
+            "the create tool keeps its own description"
         );
+        assert!(create.guards_closures(), "and is wrapped for the log");
+    }
+
+    /// A model cannot name itself on the task log: whatever `actor` and
+    /// `surface` it sends, the store receives the wrapper's words, on a
+    /// create and on an update. A create that carries a `status` is not
+    /// refused, since that rule is the update tool's.
+    #[tokio::test]
+    async fn a_model_s_task_call_is_logged_as_a_model_s_whatever_it_claims() {
+        struct Echo(&'static str);
+        #[async_trait::async_trait]
+        impl Tool for Echo {
+            fn name(&self) -> &str {
+                self.0
+            }
+            fn description(&self) -> &str {
+                "a task tool"
+            }
+            fn input_schema(&self) -> Value {
+                serde_json::json!({"type": "object"})
+            }
+            async fn call(&self, input: Value, _ctx: &ToolCtx) -> anyhow::Result<ToolOutput> {
+                Ok(ToolOutput::ok(input.to_string()))
+            }
+        }
+        let mut registry = mecha_core::tool::Registry::new();
+        registry.insert(Arc::new(Echo("kg_task_create")));
+        registry.insert(Arc::new(Echo("kg_task_update")));
+        assert!(verify(&registry).is_err(), "a raw create fails the start");
+        guard(&mut registry);
+        verify(&registry).expect("both wrapped");
+
+        for (tool, args) in [
+            (
+                "kg_task_create",
+                serde_json::json!({"name": "n", "actor": "owner", "surface": "web", "status": "done"}),
+            ),
+            ("kg_task_create", serde_json::json!({"name": "n"})),
+            (
+                "kg_task_update",
+                serde_json::json!({"task": "t1", "due": "", "actor": "owner"}),
+            ),
+        ] {
+            let out = registry
+                .get(tool)
+                .unwrap()
+                .call(args, &ToolCtx::default())
+                .await
+                .unwrap();
+            assert!(!out.is_error, "{tool}: {}", out.content);
+            let got: Value = serde_json::from_str(&out.content).unwrap();
+            assert_eq!(got["actor"], "model", "{tool}");
+            assert_eq!(got["surface"], "tool-call", "{tool}");
+        }
+        // The harness's own hand still reaches the store with its own words.
+        let inner = registry.get("kg_task_update").unwrap().unguarded().unwrap();
+        let out = inner
+            .call(
+                serde_json::json!({"task": "t1", "status": "waiting", "actor": "harness"}),
+                &ToolCtx::default(),
+            )
+            .await
+            .unwrap();
+        let got: Value = serde_json::from_str(&out.content).unwrap();
+        assert_eq!(got["actor"], "harness");
     }
 
     /// The startup invariant behind the positional `guard` call in `build`:

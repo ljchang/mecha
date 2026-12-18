@@ -297,6 +297,16 @@ def check_captured_from(value):
         raise ToolError("`captured_from.account` is required for kind 'mail': thread ids are account-scoped")
 
 
+def log_event(store, task_id, kind, was, to, args):
+    """The real server's task log (`task_event`), as a list on the board:
+    one line per creation and per status move, with the caller's two words
+    as given. A self-move writes nothing."""
+    store.board.setdefault("events", []).append({
+        "task": task_id, "kind": kind, "from": was, "to": to,
+        "actor": args.get("actor"), "surface": args.get("surface") or "mcp",
+    })
+
+
 def kg_task_create(store, args):
     name = args.get("name")
     if not isinstance(name, str) or not name.strip():
@@ -334,6 +344,7 @@ def kg_task_create(store, args):
         "created_at": now(),
     }
     store.board["tasks"].append(task)
+    log_event(store, task["id"], "created", None, "inbox", args)
     store.save_board()
     # The whole row under `task` beside the top-level keys, as the real
     # server's create echo renders it.
@@ -387,6 +398,8 @@ def kg_task_update(store, args):
 
     if status is not None:
         was_closed = t["status"] in ("done", "dropped")
+        if t["status"] != status:
+            log_event(store, t["id"], "status", t["status"], status, args)
         t["status"] = status
         if status in ("done", "dropped"):
             t["completed_at"] = now()
