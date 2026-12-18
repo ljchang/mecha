@@ -12,7 +12,7 @@
 /// The read must list the uid's own account: none found is a refusal, not
 /// a free id. That is what shows the directory was read and not the flat
 /// `/etc/passwd` alone, which holds `root`, `nobody` and the accounts
-/// Apple ships (measured, macOS 26) and none made since: the vault's
+/// Apple ships (measured, macOS 27.2.1) and none made since: the vault's
 /// account, which `dscl` made, and the owner's exist only in the
 /// directory, so a read without it finds no account and refuses.
 pub fn uid_is_one_account(uid: u32) -> Result<(), String> {
