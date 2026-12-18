@@ -614,7 +614,9 @@ mod mac {
     impl Vm {
         /// The pinned `container`, its service, the pinned kernel and the
         /// browser's image, or the reason a browser cannot start here.
-        /// Asked once per process (§12.3); the answer is kept.
+        /// Asked once per process (§12.3); the answer is kept, except an
+        /// image not built yet, which is asked again: a long `mecha serve`
+        /// must see the image `mecha features enable browser` builds.
         pub fn find() -> std::result::Result<Vm, String> {
             Self::find_why().map_err(|why| why.to_string())
         }
@@ -622,7 +624,13 @@ mod mac {
         /// [`Vm::find`], saying whether the image is all that is missing.
         pub fn find_why() -> std::result::Result<Vm, Unready> {
             static FOUND: OnceLock<std::result::Result<Vm, Unready>> = OnceLock::new();
-            FOUND.get_or_init(Self::find_why_now).clone()
+            if let Some(kept) = FOUND.get() {
+                return kept.clone();
+            }
+            match Self::find_why_now() {
+                Err(Unready::Image(why)) => Err(Unready::Image(why)),
+                answer => FOUND.get_or_init(|| answer).clone(),
+            }
         }
 
         /// Every start condition the Mac answers but the image: Apple

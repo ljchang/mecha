@@ -1302,6 +1302,61 @@ fn browse_off(opts: &GlobalOpts, cfg: &mecha_core::config::Config) -> bool {
         || !browse_registered(cfg)
 }
 
+/// What a chat on a long-lived surface (`mecha serve`) is told when the
+/// owner switched `browse` on and the agent was built without it: on a Mac,
+/// an image not built when the agent was (BRM4), which starts the surface
+/// without the tool rather than dashboard-only (owner's ruling, 2026-12-17).
+/// The surface's log is not where the owner looks, so the chat says it.
+/// `None` where the agent has the tool, the owner did not ask for it, or
+/// the start would have refused instead.
+pub(crate) fn browse_missing_notice(cfg: &Config, agent: &Agent) -> Option<String> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let has_browse = agent
+        .registry()
+        .get(mecha_core::tool::browse::BROWSE)
+        .is_some();
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let has_browse = {
+        let _ = agent;
+        false
+    };
+    if has_browse
+        || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Browser)
+        || !browse_registered(cfg)
+    {
+        return None;
+    }
+    browse_image_notice()
+}
+
+#[cfg(target_os = "macos")]
+fn browse_image_notice() -> Option<String> {
+    image_notice(mecha_core::browser::vm::Vm::find_why().map(|_| ()))
+}
+
+/// The notice for each answer the Mac gives about its browser now, for an
+/// agent built without `browse`.
+#[cfg(target_os = "macos")]
+fn image_notice(found: Result<(), mecha_core::browser::vm::Unready>) -> Option<String> {
+    use mecha_core::browser::vm::Unready;
+    match found {
+        Err(Unready::Image(why)) => Some(format!(
+            "browse is off in this server: {why}. A running `mecha serve` picks up the \
+             built image when it restarts."
+        )),
+        Ok(()) => Some(
+            "browse is off in this server: the browser's image was built after \
+             `mecha serve` started; restart it to use browse."
+                .into(),
+        ),
+        Err(Unready::Wall(_)) => None,
+    }
+}
+#[cfg(not(target_os = "macos"))]
+fn browse_image_notice() -> Option<String> {
+    None
+}
+
 /// Whether `[tools]` registers `browse`; the name exists only where the
 /// tool is built.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -5137,6 +5192,25 @@ mod tests {
         )> {
             anyhow::bail!("none")
         }
+    }
+
+    /// BRM4 on `mecha serve`: a chat is told why `browse` is missing, in
+    /// the image's own words, and told nothing where the start would have
+    /// refused.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_chat_is_told_why_browse_is_missing_only_for_the_image() {
+        use mecha_core::browser::vm::Unready;
+        let stale = super::image_notice(Err(Unready::Image("the image is not built".into())))
+            .expect("a stale image is said");
+        assert!(stale.contains("the image is not built"), "{stale}");
+        assert!(stale.contains("restarts"), "{stale}");
+        let built_since = super::image_notice(Ok(())).expect("built since the start is said");
+        assert!(built_since.contains("restart"), "{built_since}");
+        assert_eq!(
+            super::image_notice(Err(Unready::Wall("no service".into()))),
+            None
+        );
     }
 
     /// `BROWSER-DESIGN.md` §8.1: the driver's registry is held by this test,
