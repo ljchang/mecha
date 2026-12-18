@@ -129,10 +129,16 @@ assert.equal(titleWith('mecha', morning), '(2) mecha');
 seen = fresh(seen.known, morning);
 assert.deepEqual(seen.toasts.map((t) => t.id), ['night']);
 assert.deepEqual(fresh(fresh(seen.known, quiet).known, morning).toasts, []);
+// A page opened during quiet hours: what was already waiting never toasts
+// when hours open, and something that arrives held afterwards does, once.
 const openedAtNight = fresh(null, quiet);
 assert.deepEqual(openedAtNight.toasts, []);
-const readAtNight = shown({ items: [item('night', true), item('a')], unread: 1 });
-assert.deepEqual(fresh(openedAtNight.known, readAtNight).toasts.map((t) => t.id), ['a']);
+assert.deepEqual(fresh(openedAtNight.known, morning).toasts, []);
+const laterAtNight = shown({ items: [waiting, { ...item('a'), held: true }, { ...item('late'), held: true }], unread: 0, waiting: 3 });
+const stillNight = fresh(openedAtNight.known, laterAtNight);
+assert.deepEqual(stillNight.toasts, []);
+const nextMorning = shown({ items: [item('night'), item('a'), item('late')], unread: 3 });
+assert.deepEqual(fresh(stillNight.known, nextMorning).toasts.map((t) => t.id), ['late']);
 
 // A clear names how many the page was shown, so one that arrived since
 // stays unread.

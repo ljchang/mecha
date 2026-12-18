@@ -86,13 +86,17 @@ export function badge(view) {
 // happened.
 export function fresh(known, view) {
   if (view.state !== 'ready') return { known, toasts: [] };
-  // A waiting id gets its first chance when hours open. Keep ids already
-  // announced through later quiet periods and reconnects.
+  // What the first listing holds was already waiting when the page opened,
+  // held or not: the badge says it, and it never toasts, at once or when
+  // quiet hours end. A page opened at night would otherwise toast a week
+  // of old alerts at once in the morning.
+  if (known === null) return { known: new Set(view.items.map((i) => i.id)), toasts: [] };
+  // An id that arrives held while the page is open is left unknown, so it
+  // gets its one toast when hours open. Ids already announced stay known
+  // through later quiet periods and reconnects.
   const ready = view.items.filter((i) => !i.held);
-  const ids = new Set(ready.map((i) => i.id));
-  if (known === null) return { known: ids, toasts: [] };
   const toasts = ready.filter((i) => !i.read && !known.has(i.id));
-  return { known: new Set([...known, ...ids]), toasts };
+  return { known: new Set([...known, ...ready.map((i) => i.id)]), toasts };
 }
 
 // The tab's title, so a background tab shows there is something. The count
