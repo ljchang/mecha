@@ -1065,9 +1065,9 @@
   .lhead { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); padding-top: 2px; }
   .lday.today .lhead { color: var(--accent-400); }
   /* The agenda's rows are the grid's blocks laid flat: the calendar's hue
-     fills the row and edges it, the time sits in one column to run an eye
+     fills the row, the time sits in one column to run an eye
      down, and the title is the largest thing on it. */
-  .lrow { display: flex; align-items: flex-start; gap: 10px; min-height: 46px; box-sizing: border-box; background: hsl(var(--h) 35% 26%); border: none; border-left: 3px solid hsl(var(--h) 55% 62%); border-radius: 6px; color: var(--text); font: inherit; text-align: left; padding: 7px 10px 8px; cursor: pointer; }
+  .lrow { display: flex; align-items: flex-start; gap: 10px; min-height: 46px; box-sizing: border-box; background: hsl(var(--h) 35% 26%); border: none; border-radius: 6px; color: var(--text); font: inherit; text-align: left; padding: 7px 10px 8px; cursor: pointer; }
   .lrow.allday { min-height: 32px; padding-top: 5px; padding-bottom: 5px; align-items: center; }
   .lrow.cur { background: hsl(var(--h) 40% 34%); box-shadow: inset 0 0 0 1px hsl(var(--h) 55% 66%); }
   .lrow.past { opacity: 0.6; }
