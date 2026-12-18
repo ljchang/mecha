@@ -1337,8 +1337,10 @@ more are a Mac's own**, each named with what is built against it:
   `fdesetup`'s own needs (diskarbitrationd, the APFS user client, file
   metadata); the system's read-only trees and the devices; the vault's
   own directory read and written; the definitions read; TCP out and
-  mDNSResponder's socket, for fetches; and `network-inbound` on the
-  socket's path. Nothing else is read or written: no home's contents, not
+  mDNSResponder's socket, for fetches; `network-inbound` on the
+  socket's path; and `file-write-create` on the socket's directory, the
+  directory itself and nothing in it, which launchd also asks before it
+  hands the socket over (§12.4). Nothing else is read or written: no home's contents, not
   `/private/etc` beyond the definitions, and nothing outside the vault's
   directory. Metadata is readable everywhere (a name, a size, `stat` of
   any path), as in the documents profile, since path resolution needs it
@@ -1550,9 +1552,45 @@ was `daemon_profile`'s for paths of the probe's own:
   the start and the refusals on every macOS CI run
   (`the_vault_serves_under_its_daemons_profile_and_the_profile_holds_the_rest`).
 
-**Not run with the profile:** the daemon itself, as `_mechavault` under
-launchd's system domain from the installer, which needs the owner's
-`sudo`, and a real fetch, which needs an approved entry.
+**What that measurement missed, and the first install found.** The
+probe's socket was in the vault's own directory, which the profile lets
+the vault write, so it said nothing of a socket elsewhere. The daemon's is
+in `/private/var/run`, and the first install under the profile (espeon,
+2026-12-18, #1149's) never answered: launchd ran the vault every ten
+seconds and each start ended with `launch_activate_socket` failing with
+159, the sandbox's report naming `deny(1) file-write-create
+/private/var/run`, the socket's directory. Reproduced the same day without
+`sudo`, as a job of the owner's with its socket in a directory the profile
+grants nothing in and no socket file at the path when it was loaded, as
+the installer leaves it:
+
+- under `(allow default)` the socket was handed over; denying
+  `network-inbound` or `file-write-create` failed it with 159, and no
+  other of the ten file and network operations denied one at a time
+  did;
+- `file-write-create` on the socket's path, on any name in its directory,
+  or on `/private/var/run`'s subtree did not let it through; on the
+  directory's own path, as a literal, it did. So it is that grant the
+  profile adds, and only it;
+- under the profile with it, a `touch` and a `mkdir` in the socket's
+  directory were refused, where the same `touch` unconfined made the
+  file: the grant names the directory, and a create is checked against
+  the new entry's path, so nothing can be made there.
+
+**It is macOS 27's ask.** CI's runner, on macOS 26.7.3, handed the
+socket over without the grant, so macOS 26 does not check it; the grant
+changes nothing there and is given on every version. A test repeats the
+hand-over on every macOS CI run, as a launchd job of the runner's with no
+socket file at the path; its control, the same job without the
+directory's grant, must fail with 159 on macOS 27 and later and is not
+asked before
+(`launchd_hands_its_socket_to_the_vault_under_the_daemons_profile`). CI's
+runner is on 26, so CI shows the grant is enough, and only a Mac on 27
+shows it is needed.
+
+**Not run with the profile:** the daemon itself with the grant, as
+`_mechavault` under launchd's system domain from the installer, which
+needs the owner's `sudo`, and a real fetch, which needs an approved entry.
 
 Not run: a restart that nobody logs in after, then a fetch, which needs a
 vendor entry; a start with FileVault off; and a `connect` by a second

@@ -222,6 +222,16 @@ filevault_refusal() {
 #     over only to a process its sandbox lets take connections there:
 #     without it `launch_activate_socket` failed with 159, "Sandbox
 #     restriction", and the vault never served.
+#   - `file-write-create` on the socket's directory, the directory itself
+#     and nothing in it. launchd asks that too before it hands the socket
+#     over: without it the same 159, with the sandbox's report naming the
+#     directory (`deny(1) file-write-create /private/var/run`; on espeon,
+#     2026-12-18, the first install under this profile, which the vault
+#     never answered). It lets nothing be made there: a create is checked
+#     against the new entry's own path, and a file or a directory made in
+#     the socket's directory under this profile was refused, where the
+#     same `touch` unconfined made it. macOS 26 does not ask for it (CI's
+#     runner handed the socket over without it); 27 does.
 #
 # Paths are as the kernel resolves them: `/var` and `/etc` are links to
 # `/private/…`, and a profile naming the link matches nothing. $1 is the
@@ -246,6 +256,7 @@ daemon_profile() {
 (allow iokit-open-user-client (iokit-user-client-class "AppleAPFSUserClient"))
 (allow network-outbound (remote tcp) (literal "/private/var/run/mDNSResponder"))
 (allow network-inbound (local unix-socket (path-literal "$socket")))
+(allow file-write-create (literal "$(dirname "$socket")"))
 SB
   if [ "$bind" = bind ]; then
     echo "(allow network-bind (local unix-socket (path-literal \"$socket\")))"

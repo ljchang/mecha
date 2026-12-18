@@ -450,3 +450,194 @@ fn the_vault_serves_under_its_daemons_profile_and_the_profile_holds_the_rest() {
         "the vault's own directory"
     );
 }
+
+/// A launchd job of this user's, booted out when the test ends however it
+/// ends.
+struct Job {
+    target: String,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        let _ = Command::new("/bin/launchctl")
+            .args(["bootout", &self.target])
+            .output();
+    }
+}
+
+fn xml(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// launchd hands its socket over to the vault under the daemon's own
+/// profile, with no socket file at the path when the job is loaded, as
+/// the installer leaves it (it removes the old one). This is the step the
+/// profile's first install on a Mac failed at: `launch_activate_socket`
+/// answered 159, "Sandbox restriction", until the profile allowed
+/// `file-write-create` on the socket's directory. Run as a job of this
+/// user's (the daemon's is root's to load), at a path of the test's own.
+/// With the directory's grant taken out of the profile the job fails with
+/// that 159 on macOS 27, so the hand-over shown here is the grant's doing;
+/// macOS 26 does not ask for it, and the control is not asked there.
+#[test]
+fn launchd_hands_its_socket_to_the_vault_under_the_daemons_profile() {
+    let me = stdout("id", &["-u"]);
+    if me == "0" {
+        return; // root's jobs are the system domain's; the daemon's case
+    }
+    let domain = ["gui", "user"]
+        .into_iter()
+        .map(|d| format!("{d}/{me}"))
+        .find(|d| {
+            Command::new("/bin/launchctl")
+                .args(["print", d])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        });
+    let Some(domain) = domain else {
+        assert!(
+            std::env::var_os("MECHA_TEST_REQUIRE_BACKENDS").is_none(),
+            "no launchd domain of this user's to load a job into"
+        );
+        return;
+    };
+
+    let started = |profile: &str, tag: &str| -> (bool, String) {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let home = base.join("vault");
+        let vendors = base.join("vendors");
+        let store = home.join("entries");
+        for dir in [&home, &store, &vendors] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+                .unwrap();
+        }
+        let key = home.join("vault.key");
+        std::fs::write(&key, [7u8; 32]).unwrap();
+        std::fs::set_permissions(&key, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
+        stdout("/usr/bin/tmutil", &["addexclusion", key.to_str().unwrap()]);
+        let socket = base.join("s");
+        let text = profile_without_bind(&home, &vendors, &socket, profile);
+        let label = format!("mecha.vault.test.{}.{tag}", std::process::id());
+        let log = base.join("serve.log");
+        let bin = std::fs::canonicalize(VAULT).unwrap();
+        let args = [
+            "/usr/bin/sandbox-exec",
+            "-p",
+            &text,
+            bin.to_str().unwrap(),
+            "--socket",
+            socket.to_str().unwrap(),
+            "serve",
+            "--dir",
+            store.to_str().unwrap(),
+            "--key-file",
+            key.to_str().unwrap(),
+            "--owner-uid",
+            &me,
+            "--vendors",
+            vendors.to_str().unwrap(),
+            "--vendors-uid",
+            &me,
+        ];
+        let argv: String = args
+            .iter()
+            .map(|a| format!("<string>{}</string>", xml(a)))
+            .collect();
+        let plist = base.join("job.plist");
+        std::fs::write(
+            &plist,
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>{label}</string>
+<key>ProgramArguments</key><array>{argv}</array>
+<key>StandardErrorPath</key><string>{log}</string>
+<key>Sockets</key><dict><key>Listener</key><dict>
+<key>SockPathName</key><string>{socket}</string>
+<key>SockPathMode</key><integer>384</integer>
+</dict></dict>
+</dict></plist>
+"#,
+                log = xml(log.to_str().unwrap()),
+                socket = xml(socket.to_str().unwrap()),
+            ),
+        )
+        .unwrap();
+        assert!(!socket.exists());
+        let loaded = Command::new("/bin/launchctl")
+            .args(["bootstrap", &domain, plist.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(loaded.status.success(), "{}", said(&loaded));
+        let _job = Job {
+            target: format!("{domain}/{label}"),
+        };
+        let begun = std::time::Instant::now();
+        loop {
+            let listed = Command::new(VAULT)
+                .args(["--socket", socket.to_str().unwrap(), "list"])
+                .output()
+                .unwrap();
+            let words = std::fs::read_to_string(&log).unwrap_or_default();
+            if listed.status.success() {
+                return (true, said(&listed));
+            }
+            if words.contains("could not be taken") || begun.elapsed().as_secs() > 20 {
+                return (false, format!("{}{words}", said(&listed)));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    };
+
+    let (answered, said) = started("", "daemon");
+    assert!(answered, "the vault under its daemon's profile: {said}");
+    assert!(said.contains("holds no entries"), "{said}");
+
+    // The control: the same job, with the directory's grant taken out.
+    // macOS 27 asks for the grant (measured on 27.2.1, where its absence
+    // is the 159); macOS 26 does not (CI's runner, 26.7.3, handed the
+    // socket over without it). So on 27 and later the control must fail,
+    // and earlier it is not asked: the grant changes nothing there.
+    let major: u32 = stdout("/usr/bin/sw_vers", &["-productVersion"])
+        .split('.')
+        .next()
+        .and_then(|m| m.parse().ok())
+        .expect("sw_vers names a major version");
+    let (answered, said) = started("drop-dir-grant", "control");
+    if major >= 27 {
+        assert!(!answered, "the hand-over passed without the grant: {said}");
+        assert!(said.contains("159"), "{said}");
+    }
+}
+
+/// The daemon's profile exactly as the installer writes it (no `bind`),
+/// for this test's paths; `drop-dir-grant` removes the socket directory's
+/// `file-write-create`, for the control.
+fn profile_without_bind(home: &Path, vendors: &Path, socket: &Path, how: &str) -> String {
+    let bin = std::fs::canonicalize(VAULT).unwrap();
+    let text = function(
+        "daemon_profile",
+        &[
+            bin.to_str().unwrap(),
+            home.to_str().unwrap(),
+            vendors.to_str().unwrap(),
+            socket.to_str().unwrap(),
+        ],
+    );
+    let grant = format!(
+        "(allow file-write-create (literal \"{}\"))",
+        socket.parent().unwrap().display()
+    );
+    assert!(text.contains(&grant), "{text}");
+    match how {
+        "drop-dir-grant" => text.replace(&grant, ""),
+        _ => text,
+    }
+}
