@@ -1927,7 +1927,8 @@ mod tests {
             assert_eq!(opts.no_browse, withheld);
             assert_eq!(
                 setup::levers_off(&opts, &cfg).contains(&Lever::Browse),
-                withheld || !cfg!(target_os = "linux")
+                // Where there is a browser: Linux, and a Mac (step 7).
+                withheld || !cfg!(any(target_os = "linux", target_os = "macos"))
             );
         };
 
