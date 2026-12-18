@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **List and Board in Tasks → To do.** Move a card between To do,
+  Working on and Done, mark it **Now**, or filter by who has it. Save
+  notes for yourself. A separate comment steers a run, answers its
+  question or starts work in the background.
+- **Autopilot in the web app.** See what needs you, what is running
+  and what finished. The bell takes you to the run. Answer a parked
+  question, open the chat, stop a task or scheduled run, run a schedule
+  again or follow a link to Drafts. **Schedules** lets you change what
+  runs and when. The existing Tasks and Jobs panes stay available.
+- **The bell respects your quiet hours.** Set them with `mecha workflow
+  attention`. Alerts appear in the list as waiting and stay out of the
+  count and tab title until quiet hours end. An open page can then show
+  them once as toasts. Run cards also show who started the run.
+- **Tasks can show what you're working on.** Use `mecha tasks set` with
+  `--status working`, `--now true` or `--notes "Check the gauge"`. Notes
+  stay on the task and start no work. These changes need an updated
+  mecha-graph. In `/tasks`, press `W` for working and `w` for waiting.
+
 - **`mecha sessions census`** now also counts completed runs in longer
   sessions and reports how often the next batch of calls finished without
   a failure. The `version3` section includes a separate reading based on
@@ -41,7 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A notification bell on every page of the web app.** A scheduled run,
   background task or woken follow-up that failed, did not finish, was
   blocked or is waiting on you now shows
-  as a toast when it happens, a count on the bell and in the tab's title,
+  during active hours as a toast, a count on the bell and in the tab's title,
   and a line in the list behind the bell that opens the run. The bell
   also tells you when a run finished but delivery failed. Forgetting a
   session removes links to its chat and questions without changing which
@@ -326,6 +344,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`mecha trigger runs` names the guard that blocked a run.** Scheduled
+  runs, delegated tasks and follow-ups now use the run's recorded calls
+  to decide whether it was blocked. `/api/background` includes
+  `blocked_by` when the guard is known. Older runs without call records
+  still use their counts.
 - Runs are no longer told when they repeat themselves. Mecha still
   counts the repeats and reports them in `mecha sessions health`.
 - **`http_fetch` and `web_open` refuse two more kinds of address.** With
@@ -490,6 +513,14 @@ Records these wrote still load.
 
 ### Fixed
 
+- **Only the model's own calls count toward a blocked run.** A successful
+  automatic check could hide a block, and a refused check could trigger
+  a false alert. The task board also keeps the run's outcome, counts and
+  taint badge when another line in the transcript is damaged.
+- **Tasks.** In `/tasks`, Space reopens a closed task to `inbox` and
+  moves `waiting` or `working` to `next`. Only `W` selects `working`.
+  Graph defaults no longer block ordinary task drafts. `tasks set`
+  omits notes throughout the reply that Slack and the web board read.
 - Scheduled jobs only get `browse` if you wrote them or accepted the
   proposal yourself. Jobs carrying their last answer run without it.
   With browsing on, saving a carrying job requires a nonempty `tools`

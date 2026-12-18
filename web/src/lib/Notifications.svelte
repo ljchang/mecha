@@ -8,11 +8,9 @@
   // With no tab open nothing interrupts, and what arrived is waiting here on
   // the next visit, because a notification is a record and this only reads it.
   import { apiFetch } from './api.js';
-  import { ago, badge, clearBody, fresh, hrefOf, kindOf, sentence, shown, titleWith } from './notifications.js';
+  import { ago, badge, clearBody, fresh, hrefOf, kindOf, sentence, shown, startedBy, titleWith } from './notifications.js';
 
-  let { navigate } = $props();
-
-  let listing = $state(null);
+  let { navigate, listing = $bindable(null) } = $props();
   let open = $state(false);
   let toasts = $state([]);
   let now = $state(Date.now());
@@ -28,6 +26,7 @@
 
   function take(next) {
     listing = next;
+    if (next.waiting) toasts = [];
     const seen = fresh(known, shown(next));
     known = seen.known;
     for (const item of seen.toasts) {
@@ -47,11 +46,11 @@
   $effect(() => {
     let heard = false;
     apiFetch('/api/notifications')
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => (res.ok ? res.json() : { error: `HTTP ${res.status}` }))
       .then((first) => {
         if (first && !heard) take(first);
       })
-      .catch(() => {});
+      .catch(() => { if (!heard) take({ error: 'No response' }); });
     if (typeof EventSource !== 'function') return;
     const source = new EventSource('/api/notifications/events');
     source.onmessage = (event) => {
@@ -79,7 +78,7 @@
     return () => clearInterval(tick);
   });
 
-  async function markRead(body) {
+  export async function markRead(body) {
     try {
       const res = await apiFetch('/api/notifications/read', {
         method: 'POST',
@@ -126,7 +125,7 @@
   <section class="panel" aria-label="notifications">
     <header>
       <h2>Notifications</h2>
-      {#if view.unread}
+      {#if view.unread || view.waiting}
         <button class="clear" onclick={() => markRead(clearBody(view))}>mark all read</button>
       {/if}
     </header>
@@ -148,7 +147,10 @@
             <button class="item" class:read={item.read} onclick={() => go(item)}>
               <span class="dot" aria-hidden="true"></span>
               <span class="what">{sentence(item)}</span>
-              <span class="meta">{kindOf(item.source)} · {ago(item.at, now)}</span>
+              <span class="meta">
+                {#if item.held}waiting for active hours · {/if}
+                {kindOf(item.source)}{#if item.source === 'task'} · {startedBy(item.started_by)}{/if} · {ago(item.at, now)}
+              </span>
             </button>
           </li>
         {/each}

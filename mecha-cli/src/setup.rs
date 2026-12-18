@@ -679,9 +679,8 @@ fn build(
 
     // Closing a task is the owner's act — §5.4's closure appraisal fires only
     // inside `tasks set`, so a model-driven `kg_task_update {status: done}`
-    // consumed that one-shot moment silently. The guard refuses exactly the
-    // closing statuses and leaves every other field of the tool alone; see
-    // `closure_guard` for the argument. Wrapped HERE, before the subagent
+    // consumed that one-shot moment silently. The guard also protects the owner's
+    // task fields on both create and update. Wrapped HERE, before the subagent
     // loop below clones the pool, or a child registry would hold the
     // unwrapped handle — the delegation hole `withhold_tool`'s own doc names.
     // The wrapper keeps the inner tool's name and schema (the re-insert

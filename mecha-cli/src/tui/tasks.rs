@@ -93,10 +93,8 @@ impl Captured {
     }
 }
 
-/// The four statuses a task can be in while it is still work. `done` and
-/// `dropped` are the other two, and they are an ending rather than a step,
-/// which is why `space` walks these and not those.
-pub const ACTIVE_STATUSES: [&str; 4] = ["next", "inbox", "scheduled", "waiting"];
+/// Only `W` asks for `working`, so cycling also works on older graphs.
+const CYCLE: [&str; 4] = ["next", "inbox", "scheduled", "waiting"];
 
 /// A form being filled in: a capture when `editing` is `None`, otherwise the
 /// schedule and project of that task id.
@@ -277,7 +275,7 @@ pub struct Key {
 /// table, so a legend cannot advertise a key the map does not answer to.
 ///
 /// **The letters are the graph TUI's letters.** `mecha-graph tui` screen 6 is
-/// the same board with the same six status keys, and a person who has learned
+/// the same board with the same seven status keys, and a person who has learned
 /// `d` there must not find it means something else here. Where the two differ
 /// it is because this modal has a sibling convention to keep instead —
 /// `enter` opens a detail and `q`/`esc` close, as they do in every mecha
@@ -295,7 +293,7 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         key: '\n',
-        short: "↵ open",
+        short: "↵",
         note: "the whole task: full name, id, dates, project",
     },
     Key {
@@ -307,6 +305,11 @@ pub const KEYS: &[Key] = &[
         key: 'e',
         short: "e edit",
         note: "due, defer, project and context of the selected task",
+    },
+    Key {
+        key: 'W',
+        short: "W work",
+        note: "status → working: you are working on it",
     },
     Key {
         key: 'n',
@@ -341,7 +344,7 @@ pub const KEYS: &[Key] = &[
     Key {
         key: ' ',
         short: "spc cycle",
-        note: "walk next → inbox → scheduled → waiting",
+        note: "walk next → inbox → scheduled → waiting, reopen to inbox",
     },
     Key {
         key: 'o',
@@ -359,7 +362,7 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         key: 'z',
-        short: "z closed",
+        short: "z all",
         note: "show or hide done and dropped",
     },
     Key {
@@ -398,6 +401,7 @@ pub fn key_strip() -> String {
 /// The key map.
 pub fn action_for(key: char) -> Option<Action> {
     Some(match key {
+        'W' => Action::Status("working"),
         'n' => Action::Status("next"),
         'i' => Action::Status("inbox"),
         's' => Action::Status("scheduled"),
@@ -444,16 +448,14 @@ impl TasksModal {
         self.detail_scroll = 0;
     }
 
-    /// The status `space` moves the selection to: the next actionable one
-    /// after the current. A closed task re-enters the cycle at the front
-    /// rather than staying closed — `space` on a done task means "put this
-    /// back to work", which is the only reading it can have.
     pub fn next_in_cycle(&self) -> Option<&'static str> {
         let row = self.selected_row()?;
-        let at = ACTIVE_STATUSES.iter().position(|s| *s == row.status);
-        Some(match at {
-            Some(i) => ACTIVE_STATUSES[(i + 1) % ACTIVE_STATUSES.len()],
-            None => ACTIVE_STATUSES[0],
+        if mecha_core::closure::is_closed_status(&row.status) {
+            return Some("inbox");
+        }
+        Some(match CYCLE.iter().position(|s| *s == row.status) {
+            Some(i) => CYCLE[(i + 1) % CYCLE.len()],
+            None => "next",
         })
     }
 
@@ -657,7 +659,7 @@ impl TasksModal {
         let max_scroll = drawn.saturating_sub(visible);
         let scroll = self.detail_scroll.min(max_scroll);
         let title = if max_scroll == 0 {
-            " task · e edit · n/i/s/w/d/x status · esc back ".to_string()
+            " task · e edit · W/n/i/s/w/d/x status · esc back ".to_string()
         } else {
             format!(
                 " task · {}/{} · ↑↓ scrolls · e edit · esc back ",
@@ -1027,13 +1029,14 @@ mod tests {
         }
     }
 
-    /// The six status letters are the graph TUI's six. Somebody who learned
+    /// The status letters match the graph TUI. Somebody who learned
     /// this board in `mecha-graph tui` must not find that `d` means something
     /// else here — two boards over one store with divergent keys is a trap,
     /// and `x` on a task you meant to finish is not one this modal should set.
     #[test]
     fn the_status_letters_match_the_graph_tui() {
         for (key, status) in [
+            ('W', "working"),
             ('n', "next"),
             ('i', "inbox"),
             ('w', "waiting"),
@@ -1056,7 +1059,14 @@ mod tests {
     #[test]
     fn the_key_strip_names_the_actions_and_fits_a_line() {
         let strip = key_strip();
-        for expected in ["a add", "e edit", "d done", "spc cycle", "r reload"] {
+        for expected in [
+            "a add",
+            "e edit",
+            "W work",
+            "d done",
+            "spc cycle",
+            "r reload",
+        ] {
             assert!(strip.contains(expected), "{expected} missing from {strip}");
         }
         assert!(!strip.contains(" j "), "{strip}");
@@ -1271,23 +1281,25 @@ mod tests {
         assert_eq!(rows[0].tail(), "@email");
     }
 
-    /// `space` walks the working statuses and never lands on done or dropped:
-    /// finishing something is a decision, not the next step in a rotation.
     #[test]
-    fn cycling_stays_among_the_actionable_statuses() {
+    fn space_cycles_four_statuses_and_only_w_selects_working() {
         let (rows, today) = rows_from_json(BOARD).unwrap();
         let mut modal = TasksModal::new(rows, today);
-        assert_eq!(
-            modal.next_in_cycle(),
-            Some("scheduled"),
-            "inbox → scheduled"
-        );
-        modal.selected = 1;
-        assert_eq!(modal.next_in_cycle(), Some("inbox"), "next → inbox");
-        // The closed one re-enters the cycle at the front rather than being
-        // stuck: `space` on a finished task means "put this back to work".
-        modal.selected = 2;
-        assert_eq!(modal.next_in_cycle(), Some("next"));
+        assert_eq!(action_for(' '), Some(Action::Cycle));
+        assert_eq!(action_for('W'), Some(Action::Status("working")));
+        for (from, to) in [
+            ("next", "inbox"),
+            ("inbox", "scheduled"),
+            ("scheduled", "waiting"),
+            ("waiting", "next"),
+            ("working", "next"),
+            ("done", "inbox"),
+            ("dropped", "inbox"),
+        ] {
+            modal.rows[0].status = from.into();
+            modal.rows[0].closed = mecha_core::closure::is_closed_status(from);
+            assert_eq!(modal.next_in_cycle(), Some(to), "from {from}");
+        }
     }
 
     /// An edit form is prefilled, or changing a context would blank a due date

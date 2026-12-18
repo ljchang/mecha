@@ -3,7 +3,7 @@
 //! An unattended run that needs the owner used to wait to be found: a failed
 //! trigger sent nothing, and a parked question sat in one tab of one page. A
 //! [`Notification`] is the record that a run concluded in a way that
-//! interrupts ([`Conclusion::interrupts`]). Any process that ends a run
+//! interrupts ([`StartedBy::rings`]). Any process that ends a run
 //! appends one; the web app's bell and toast are the first reader.
 //!
 //! Three rules:
@@ -32,8 +32,10 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::clock::{Clock, SystemClock};
 use crate::conclusion::Conclusion;
 use crate::trigger::RunRecord;
+use crate::workflow::WorkflowRun;
 
 const STORE_DIR: &str = "notifications";
 /// A cut keeps at least the largest page the bell serves. Unread posts
@@ -42,8 +44,8 @@ pub const CUT_BYTES: u64 = 256 * 1024;
 pub const HISTORY: usize = 200;
 const LOG: &str = "log.jsonl";
 
-/// What started the run. A closed set written to an append-only log, so a
-/// newer build's word loads as `Unknown` and the notification still shows.
+/// Which kind of record the run belongs to. A task stays a task whether
+/// its [starter](StartedBy) was the owner or the manager.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Source {
@@ -54,6 +56,27 @@ pub enum Source {
     Unknown,
 }
 
+/// Who started this run. Missing and newer words keep the usual bell rule.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StartedBy {
+    Owner,
+    Manager,
+    Schedule,
+    FollowUp,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl StartedBy {
+    /// A manager's unsuccessful attempt costs the owner nothing. Its asks
+    /// still need an answer.
+    pub fn rings(self, conclusion: Conclusion) -> bool {
+        conclusion.interrupts() && (self != Self::Manager || conclusion == Conclusion::NeedsYou)
+    }
+}
+
 /// One thing the owner should hear about.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notification {
@@ -62,6 +85,8 @@ pub struct Notification {
     pub id: String,
     pub at: DateTime<Utc>,
     pub source: Source,
+    #[serde(default)]
+    pub started_by: StartedBy,
     /// The schedule name, task key or short follow-up key.
     pub name: String,
     pub conclusion: Conclusion,
@@ -78,16 +103,18 @@ impl Notification {
     /// of the same transcript. The task key is the name safe to announce.
     pub fn of_task_run(
         task: &str,
-        run_id: &str,
+        run: &WorkflowRun,
         session: &str,
         unattended: bool,
         conclusion: Conclusion,
         question: Option<String>,
     ) -> Option<Self> {
-        (unattended && conclusion.interrupts()).then(|| Self {
-            id: format!("task:{run_id}"),
-            at: Utc::now(),
+        let started_by = run.started_by();
+        (unattended && started_by.rings(conclusion)).then(|| Self {
+            id: format!("task:{}", run.run_id()),
+            at: SystemClock.now(),
             source: Source::Task,
+            started_by,
             name: task.into(),
             conclusion,
             session: Some(session.into()),
@@ -103,10 +130,12 @@ impl Notification {
         conclusion: Conclusion,
         question: Option<String>,
     ) -> Option<Self> {
-        conclusion.interrupts().then(|| Self {
+        let started_by = StartedBy::FollowUp;
+        started_by.rings(conclusion).then(|| Self {
             id: format!("follow-up:{workflow}"),
-            at: Utc::now(),
+            at: SystemClock.now(),
             source: Source::FollowUp,
+            started_by,
             name: format!("Follow-up {}", crate::followup::short(workflow)),
             conclusion,
             session: Some(session.into()),
@@ -129,7 +158,8 @@ impl Notification {
     /// scheduled run to be labelled as one.
     pub fn of_trigger_run(record: &RunRecord) -> Option<Self> {
         let conclusion = record.conclusion();
-        if record.manual || !conclusion.interrupts() {
+        let started_by = StartedBy::Schedule;
+        if record.manual || !started_by.rings(conclusion) {
             return None;
         }
         Some(Notification {
@@ -140,6 +170,7 @@ impl Notification {
             ),
             at: record.finished_at.unwrap_or(record.started_at),
             source: Source::Schedule,
+            started_by,
             name: record.trigger.clone(),
             conclusion,
             session: record.session_id.clone(),
@@ -190,6 +221,8 @@ pub struct Item {
     #[serde(flatten)]
     pub notification: Notification,
     pub read: bool,
+    /// Computed for the reader so a change of hours needs no log write.
+    pub held: bool,
 }
 
 /// The folded log.
@@ -197,8 +230,10 @@ pub struct Item {
 pub struct Listing {
     /// Newest first, at most the limit asked for.
     pub items: Vec<Item>,
-    /// Unread across the whole log, not only the items returned.
+    /// Unread and ready across the whole log, including items off the page.
     pub unread: usize,
+    /// Unread posts held until quiet hours end.
+    pub waiting: usize,
     /// Lines that did not parse. Said, because an unread count over a log
     /// with unreadable lines is a lower bound.
     pub unreadable: usize,
@@ -414,6 +449,11 @@ impl NotificationStore {
     /// missing log is an empty listing; an unreadable one is an error, which
     /// a surface must show as unknown and never as "nothing waiting".
     pub fn list(&self, limit: usize) -> Result<Listing> {
+        self.list_for_bell(limit, false)
+    }
+
+    /// Apply quiet hours before paging so the badge counts the whole log.
+    pub fn list_for_bell(&self, limit: usize, quiet: bool) -> Result<Listing> {
         let bytes = match std::fs::read(self.log_path()) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Listing::default()),
@@ -423,9 +463,13 @@ impl NotificationStore {
         let mut folded: Vec<Item> = log
             .posts
             .into_iter()
-            .map(|(place, n, _)| Item {
-                read: place <= log.cleared || log.read.contains_key(&n.id),
-                notification: n,
+            .map(|(place, n, _)| {
+                let read = place <= log.cleared || log.read.contains_key(&n.id);
+                Item {
+                    read,
+                    held: quiet && !read,
+                    notification: n,
+                }
             })
             .collect();
         let unread = folded.iter().filter(|i| !i.read).count();
@@ -433,7 +477,8 @@ impl NotificationStore {
         folded.truncate(limit);
         Ok(Listing {
             items: folded,
-            unread,
+            unread: if quiet { 0 } else { unread },
+            waiting: if quiet { unread } else { 0 },
             unreadable: log.unreadable,
             posted: log.total,
         })
@@ -461,11 +506,74 @@ mod tests {
             id: id.into(),
             at: at(minute),
             source: Source::Schedule,
+            started_by: StartedBy::Schedule,
             name: "morning".into(),
             conclusion: Conclusion::Failed,
             session: None,
             question: None,
         }
+    }
+
+    #[test]
+    fn quiet_hours_hold_only_unread_posts_including_those_beyond_the_page() {
+        let (_dir, store) = store();
+        for (i, id) in ["first", "second", "read"].into_iter().enumerate() {
+            store.post(&note(id, i as u32)).unwrap();
+        }
+        store.mark_read("read", at(4)).unwrap();
+        let quiet = store.list_for_bell(2, true).unwrap();
+        assert_eq!((quiet.posted, quiet.unread, quiet.waiting), (3, 0, 2));
+        assert!(!quiet.items[0].held);
+        assert!(quiet.items[1].held && !quiet.items[1].read);
+        let active = store.list_for_bell(2, false).unwrap();
+        assert_eq!((active.unread, active.waiting), (2, 0));
+        assert!(active.items.iter().all(|i| !i.held));
+    }
+
+    #[test]
+    fn only_the_managers_asks_ring() {
+        for end in [
+            Conclusion::NeedsYou,
+            Conclusion::Blocked,
+            Conclusion::Failed,
+            Conclusion::DeliveryFailed,
+            Conclusion::Incomplete,
+            Conclusion::Done,
+            Conclusion::Skipped,
+            Conclusion::Stopped,
+            Conclusion::Unknown,
+        ] {
+            assert_eq!(
+                StartedBy::Manager.rings(end),
+                end == Conclusion::NeedsYou,
+                "{end:?}"
+            );
+            for starter in [
+                StartedBy::Owner,
+                StartedBy::Schedule,
+                StartedBy::FollowUp,
+                StartedBy::Unknown,
+            ] {
+                assert_eq!(starter.rings(end), end.interrupts(), "{starter:?} {end:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn old_and_future_starters_keep_the_post() {
+        let (_dir, store) = store();
+        let mut old = serde_json::to_value(Entry::Posted(note("old", 1))).unwrap();
+        old.as_object_mut().unwrap().remove("started_by");
+        let mut future = serde_json::to_value(Entry::Posted(note("future", 2))).unwrap();
+        future["started_by"] = "other".into();
+        crate::create_private_dir(&store.root).unwrap();
+        std::fs::write(store.log_path(), format!("{old}\n{future}\n")).unwrap();
+        let listing = store.list(10).unwrap();
+        assert_eq!((listing.unread, listing.unreadable), (2, 0));
+        assert!(listing
+            .items
+            .iter()
+            .all(|item| item.notification.started_by == StartedBy::Unknown));
     }
 
     #[test]
@@ -656,6 +764,7 @@ mod tests {
         let notice = Notification::of_trigger_run(&row).expect("delivery failed");
         let wire = serde_json::to_value(&notice).unwrap();
         assert_eq!(wire["conclusion"], "delivery-failed");
+        assert_eq!(wire["started_by"], "schedule");
         assert!(!wire.to_string().contains("private delivery diagnostic"));
 
         row.question_id = Some("q-1".into());

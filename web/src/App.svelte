@@ -8,6 +8,7 @@
   import MailDesk from './lib/MailDesk.svelte';
   import MailRules from './lib/MailRules.svelte';
   import Outbox from './lib/Outbox.svelte';
+  import Autopilot from './lib/Autopilot.svelte';
   import Work from './lib/Work.svelte';
   import Library from './lib/Library.svelte';
   import Personas from './lib/Personas.svelte';
@@ -24,7 +25,9 @@
   // A hash may carry a sub-view after a slash (#review/frontdoor), which the
   // view's component interprets. Drafts also carries a card id. Resolve
   // the alias before the feature check, even when the switches change.
-  const views = ['home', 'chat', 'mail', 'drafts', 'calendar', 'review', 'tasks', 'graph', 'personas', 'library', 'factory', 'settings', 'hud', 'jobs'];
+  const views = ['home', 'chat', 'mail', 'drafts', 'calendar', 'review', 'tasks', 'autopilot', 'graph', 'personas', 'library', 'factory', 'settings', 'hud', 'jobs'];
+  let bell = $state();
+  let listing = $state(null);
   let path = $state(location.hash.slice(1));
   const destination = $derived(draftsRoute(features.rows, path));
   const route = $derived.by(() => {
@@ -193,6 +196,8 @@
       <!-- #mail/rules is one responsive page for both builds; the pane's
            feature (PANE_FEATURE) sends a link home while it refuses. -->
       {#if route.sub === 'rules'}<MailRules {navigate} />{:else if wide}<MailDesk {navigate} />{:else}<Mail {navigate} />{/if}
+    {:else if view === 'autopilot'}
+      <Autopilot sub={route.sub} {navigate} {listing} markRead={(id) => bell.markRead({ id })} />
     {:else if view === 'review' || view === 'tasks' || view === 'jobs'}
       <!-- One tab since 2026-12-01: To do · Review · Jobs (Work.svelte).
            Both hashes land here and keep their meanings (work-tabs.js). -->
@@ -237,7 +242,7 @@
   </button>
 
   <!-- The bell: in the shell, so it is there and listening on every page. -->
-  <Notifications {navigate} />
+  <Notifications bind:this={bell} bind:listing {navigate} />
 
   <Nav {view} {navigate} />
 </div>

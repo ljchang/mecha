@@ -14,6 +14,7 @@
     ['graph', 'M5 7a2 2 0 104 0 2 2 0 10-4 0M15 17a2 2 0 104 0 2 2 0 10-4 0M15 5.5a2 2 0 104 0 2 2 0 10-4 0M8.7 8.2l5.4 7.4M9 6.7l4-0.5'],
     ['review', 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5'],
     ['tasks', 'M4 6h2M4 12h2M4 18h2M9 6h11M9 12h11M9 18h11'],
+    ['autopilot', 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M16 8l-2.5 5.5L8 16l2.5-5.5z'],
     ['personas', 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 20c.8-3.5 3.8-5.5 7.5-5.5s6.7 2 7.5 5.5'],
     ['library', 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5h.01'],
     // A sawtooth roof and a stack: the instruments on the public surface.
@@ -74,7 +75,8 @@
   nav {
     display: flex;
     align-items: stretch;
-    justify-content: space-around;
+    overflow-x: auto;
+    flex-shrink: 0;
     border-top: 1px solid var(--accent-900);
     background: var(--bg);
     padding: 8px 8px calc(14px + env(safe-area-inset-bottom));
@@ -85,12 +87,10 @@
     align-items: center;
     justify-content: center;
     gap: 3px;
-    /* Shared, not fixed: eight places at a fixed 52px need 432px and pushed
-       the last tab off a 375px phone when Personas became the eighth. Each
-       now takes an equal share — about 45px there, still a thumb's width;
-       Factory, the ninth, brings it to about 40px. */
-    flex: 1 1 0;
-    min-width: 0;
+    /* With every feature on, let the bar scroll before labels collide. */
+    flex: 1 0 40px;
+    min-width: max-content;
+    padding-inline: 5px;
     min-height: 44px;
     /* The frame the unready mark sits against. */
     position: relative;
@@ -105,8 +105,6 @@
     font-family: var(--mono);
     font-size: 9px;
     white-space: nowrap;
-    /* Below ~360px a share is narrower than `personas`: clip rather than
-       run into the neighbour. */
     max-width: 100%;
     overflow: hidden;
   }
@@ -149,6 +147,7 @@
       gap: 2px;
       width: var(--rail);
       flex-shrink: 0;
+      overflow-x: hidden;
       overflow-y: auto;
       border-top: none;
       border-right: 1px solid var(--accent-900);

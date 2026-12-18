@@ -10,6 +10,7 @@ import {
   kindOf,
   sentence,
   shown,
+  startedBy,
   titleWith,
 } from '../src/lib/notifications.js';
 
@@ -23,11 +24,24 @@ for (const word of words) {
   assert.equal(conclusionOf(word), word);
   assert.doesNotMatch(sentence({ conclusion: word }), /undefined$/);
 }
+const notifications = readFileSync(new URL('../../mecha-core/src/notification.rs', import.meta.url), 'utf8');
+const starters = notifications.match(/pub enum StartedBy \{([\s\S]*?)\n\}/)[1];
+const labels = [...starters.matchAll(/^\s*(\w+),/gm)].map(([, v]) => v.replace(/(?!^)[A-Z]/g, '-$&').toLowerCase());
+assert.ok(labels.includes('follow-up') && labels.includes('unknown'));
+assert.equal(startedBy('unknown'), 'starter unknown');
+for (const word of labels) {
+  if (word !== 'unknown') assert.match(startedBy(word), /^started by /, word);
+}
+assert.equal(startedBy('owner'), 'started by you');
+assert.equal(startedBy('manager'), 'started by the manager');
+assert.equal(startedBy('toString'), 'starter unknown');
+assert.equal(startedBy('other'), 'starter unknown');
+
 for (const source of ['task', 'follow-up']) {
   assert.equal(kindOf(source), source);
-  // A parked question is answered in Review whatever started the run.
-  assert.equal(hrefOf({ source, session: 's-2', question: 'q-2' }), '#tasks/jobs');
-  assert.equal(hrefOf({ source, session: 's-2' }), '#chat/s-2');
+  const item = { id: source + ':run-2', source, session: 's-2' };
+  assert.equal(hrefOf({ ...item, question: 'q-2' }), `#autopilot/${source}%3Arun-2`);
+  assert.equal(hrefOf(item), `#autopilot/${source}%3Arun-2`);
 }
 
 // Conclusions: a known word, or unknown — never done for a newer build's.
@@ -52,10 +66,10 @@ assert.equal(
   'no other field of the record reaches the bell',
 );
 
-// Where it opens: the question, else the chat, else the list of runs.
-assert.equal(hrefOf({ question: 'q-1', session: 's-1' }), '#tasks/jobs');
-assert.equal(hrefOf({ session: 's 1' }), '#chat/s%201');
-assert.equal(hrefOf({}), '#tasks/background');
+// A notification still identifies a run after its chat was forgotten.
+assert.equal(hrefOf({ id: 'schedule:brief:10' }), '#autopilot/schedule%3Abrief%3A10');
+assert.equal(hrefOf({ id: 'task:a/b' }), '#autopilot/task%3Aa%2Fb');
+assert.equal(hrefOf({}), '#autopilot');
 
 // Before the first event there is no count; an unreadable log is an error
 // and never "nothing waiting".
@@ -101,6 +115,30 @@ assert.deepEqual(seen.toasts, []);
 const before = seen.known;
 seen = fresh(seen.known, broken);
 assert.equal(seen.known, before);
+
+// Quiet hours can open and close without a new post. Only a waiting,
+// unread arrival gets its first toast on release.
+const waiting = { ...item('night'), held: true };
+const quiet = shown({ items: [waiting, { ...item('a'), held: true }], unread: 0, waiting: 2, posted: 2 });
+assert.equal(titleWith('mecha', quiet), 'mecha');
+assert.equal(badge(quiet), '');
+seen = fresh(seen.known, quiet);
+assert.deepEqual(seen.toasts, []);
+const morning = shown({ items: [item('night'), item('a')], unread: 2, posted: 2 });
+assert.equal(titleWith('mecha', morning), '(2) mecha');
+seen = fresh(seen.known, morning);
+assert.deepEqual(seen.toasts.map((t) => t.id), ['night']);
+assert.deepEqual(fresh(fresh(seen.known, quiet).known, morning).toasts, []);
+// A page opened during quiet hours: what was already waiting never toasts
+// when hours open, and something that arrives held afterwards does, once.
+const openedAtNight = fresh(null, quiet);
+assert.deepEqual(openedAtNight.toasts, []);
+assert.deepEqual(fresh(openedAtNight.known, morning).toasts, []);
+const laterAtNight = shown({ items: [waiting, { ...item('a'), held: true }, { ...item('late'), held: true }], unread: 0, waiting: 3 });
+const stillNight = fresh(openedAtNight.known, laterAtNight);
+assert.deepEqual(stillNight.toasts, []);
+const nextMorning = shown({ items: [item('night'), item('a'), item('late')], unread: 3 });
+assert.deepEqual(fresh(stillNight.known, nextMorning).toasts.map((t) => t.id), ['late']);
 
 // A clear names how many the page was shown, so one that arrived since
 // stays unread.

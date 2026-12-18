@@ -773,7 +773,8 @@ impl McpClient {
                         continue;
                     }
                     let Ok(msg) = serde_json::from_str::<Value>(line) else {
-                        tracing::warn!(server, line, "MCP server sent non-JSON on stdout");
+                        // A torn response can still contain private task notes.
+                        tracing::warn!(server, "MCP server sent non-JSON on stdout");
                         continue;
                     };
                     let Some(id) = response_id(&msg) else {

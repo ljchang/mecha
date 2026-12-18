@@ -49,12 +49,12 @@ assert.equal(taintBadge({ taint: { private: true, untrusted: false } }), null);
 assert.equal(taintBadge({ taint: null }), 'unknown', 'not recorded is not clean');
 assert.equal(taintBadge({}), 'unknown');
 
-// One copy of the board's words: Tasks.svelte imports them from here rather
+// One copy of the board's words: task-view.js imports them from here rather
 // than keeping its own (the home-view precedent for `isActionable`).
 assert.equal(AGENT, 'mecha');
 assert.deepEqual(CLOSED_STATUSES, ['done', 'dropped']);
 assert.deepEqual(QUIET_STOPS, ['interrupted', 'parked', 'stopped', 'shutdown']);
-const board = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/lib/Tasks.svelte'), 'utf8');
+const board = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/lib/task-view.js'), 'utf8');
 assert.match(
   board,
   /import \{ AGENT, CLOSED_STATUSES, QUIET_STOPS \} from '\.\/background\.js'/,

@@ -4,7 +4,7 @@
 //! them — every read and mutation drives the CLI (`mecha tasks …`,
 //! `mecha kg …`), which reaches the graph over its MCP surface. The board's
 //! rules ride along for free: nothing here confirms (every status is one tap
-//! from where it was, and the tool surface has no delete), and a note is
+//! from where it was, and the tool surface has no delete), and a notebook entry is
 //! evidence — the graph's extractor mines it, and candidates wait in the
 //! owner's review queue, never entering belief directly.
 
@@ -37,8 +37,8 @@ pub(super) async fn read_board(state: &super::WebState) -> anyhow::Result<serde_
 /// request, every card correct on first paint.
 ///
 /// Bounded the way `runlog`'s scans are: only sessions the board actually
-/// names, and only their outcome records — no message parsing, no
-/// `Session::load`. Measured, a task transcript is 9–76 KB and a board names
+/// names. On this polled route `Turn::read` parses calls, outcomes and taint
+/// without parsing message bodies. A task transcript is 9–76 KB and a board names
 /// a handful, so this is a few tens of milliseconds beside a child process
 /// that pays an MCP startup.
 pub async fn tasks(State(state): St) -> Response {
@@ -47,7 +47,7 @@ pub async fn tasks(State(state): St) -> Response {
     // list it filters never contains either — so that view has been
     // structurally empty since it shipped, in the way that reads as "you have
     // finished nothing" rather than as a filter that cannot match. No other
-    // view widens: the three above it select `next|inbox`, `scheduled` and
+    // view widens: the three above it select `working|next|inbox`, `scheduled` and
     // `waiting`, none of which a closed task can be.
     let mut board = match read_board(&state).await {
         Ok(v) => v,
@@ -214,22 +214,16 @@ fn run_summary(dir: &std::path::Path, session_id: &str) -> serde_json::Value {
             Err(_) => return serde_json::json!({ "recorded": false, "transcript": false }),
         }
     };
-    // `last_outcome`, not `outcomes`: this needs where the session stands
-    // now, and an outcome is appended last, so scanning backwards finds it in
-    // one parse instead of one per line of a transcript that is mostly
-    // messages.
-    //
-    // The taint rides from the same read: Tasks → Background shows a
-    // delegated run with the badge the question card carries, and `null`
-    // (no checkpoint recorded) is unknown, which the page never draws as
-    // clean.
-    let (stats, taint) = match mecha_core::session::Session::last_outcome_and_taint(&path) {
-        Ok((Some(stats), taint)) => (stats, taint),
-        Ok((None, taint)) => {
-            return serde_json::json!({ "recorded": false, "transcript": true, "taint": taint })
-        }
-        Err(_) => return serde_json::json!({ "recorded": false, "transcript": true }),
+    // Use the last outcome's own calls, even when the owner resumed the
+    // task. Taint still covers the whole conversation.
+    let Ok(turn) = mecha_core::conclusion::Turn::read(&path, None) else {
+        return serde_json::json!({ "recorded": false, "transcript": true });
     };
+    let taint = turn.taint;
+    let Some(stats) = &turn.stats else {
+        return serde_json::json!({ "recorded": false, "transcript": true, "taint": taint });
+    };
+    let ending = turn.ending(false, false);
     serde_json::json!({
         "recorded": true,
         "transcript": true,
@@ -260,7 +254,8 @@ fn run_summary(dir: &std::path::Path, session_id: &str) -> serde_json::Value {
         // card joins whether that question is still open. `errored` is
         // false because this is only reached with an outcome record, and a
         // run that errored wrote none.
-        "conclusion": mecha_core::conclusion::of_stats(&stats, false, false),
+        "conclusion": ending.conclusion,
+        "blocked_by": ending.blocked_by,
         // The silent failure: the model stopped of its own accord with its
         // last call failed and answered as though it had not. An observation
         // rather than an error — a task whose right answer is "that file does
@@ -282,43 +277,63 @@ fn run_summary(dir: &std::path::Path, session_id: &str) -> serde_json::Value {
 #[derive(serde::Deserialize)]
 pub struct TaskSetBody {
     pub task: String,
+    pub notes: Option<String>,
+    pub now: Option<bool>,
     pub status: Option<String>,
     pub due: Option<String>,
     pub defer: Option<String>,
     pub context: Option<String>,
 }
 
-/// POST /api/tasks/set — lifecycle and scheduling, through the one driver.
+impl TaskSetBody {
+    fn argv(&self) -> Option<Vec<&str>> {
+        let mut args = vec!["tasks", "set", self.task.as_str()];
+        for (flag, value) in [
+            ("--status", &self.status),
+            ("--due", &self.due),
+            ("--defer", &self.defer),
+            ("--context", &self.context),
+        ] {
+            if let Some(v) = value {
+                args.extend([flag, v]);
+            }
+        }
+        if self.notes.is_some() {
+            args.push("--notes-stdin");
+        }
+        if let Some(now) = self.now {
+            args.extend(["--now", if now { "true" } else { "false" }]);
+        }
+        if args.len() == 3 {
+            return None;
+        }
+        args.extend(["--surface", "web"]);
+        Some(args)
+    }
+}
+
+/// POST /api/tasks/set — through the one driver.
 /// Omitted fields stay omitted: the unset-vs-clear distinction is the
 /// tool's, and flattening it here would wipe due dates on status changes.
 pub async fn task_set(State(state): St, Json(body): Json<TaskSetBody>) -> Response {
-    let mut args: Vec<&str> = vec!["tasks", "set", &body.task];
-    if let Some(v) = &body.status {
-        args.extend(["--status", v]);
-    }
-    if let Some(v) = &body.due {
-        args.extend(["--due", v]);
-    }
-    if let Some(v) = &body.defer {
-        args.extend(["--defer", v]);
-    }
-    if let Some(v) = &body.context {
-        args.extend(["--context", v]);
-    }
-    if args.len() == 3 {
+    let Some(args) = body.argv() else {
         return (StatusCode::BAD_REQUEST, "nothing to change\n").into_response();
-    }
-    // The surface lands on the closure record (S8), and the closure's
-    // readout is read back from that record: the child's stderr, where the
-    // appraisal used to be printed, never reached this page.
-    args.extend(["--surface", "web"]);
+    };
     // The readout is this request's only if its record was written after
     // the request began: a repeated tap crosses no line and records nothing,
     // and must not show the earlier tap's appraisal as its own (review).
     let began = chrono::Utc::now();
-    let out = match super::review::verb_output(&state, &args).await {
-        Ok(out) => out,
-        Err(refusal) => return *refusal,
+    let out = if let Some(notes) = body.notes.as_deref() {
+        // Notes can contain newlines, NULs or more than one argument can hold.
+        match super::review::self_json_input_within(&state, &args, 120, Some(notes)).await {
+            Ok(value) => value.to_string(),
+            Err(e) => return (StatusCode::CONFLICT, format!("{e}\n")).into_response(),
+        }
+    } else {
+        match super::review::verb_output(&state, &args).await {
+            Ok(out) => out,
+            Err(refusal) => return *refusal,
+        }
     };
     let closure = body
         .status
@@ -1372,6 +1387,47 @@ pub async fn notes(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn task_edits_keep_empty_and_false_distinct_from_omission() {
+        use serde_json::json;
+        let edit = |v| serde_json::from_value::<super::TaskSetBody>(v).unwrap();
+        assert!(edit(json!({"task":"t"})).argv().is_none());
+        assert_eq!(
+            edit(json!({"task":"t","notes":"","now":false}))
+                .argv()
+                .unwrap(),
+            [
+                "tasks",
+                "set",
+                "t",
+                "--notes-stdin",
+                "--now",
+                "false",
+                "--surface",
+                "web"
+            ]
+        );
+        assert_eq!(
+            edit(json!({"task":"t","status":"working","due":""}))
+                .argv()
+                .unwrap(),
+            [
+                "tasks",
+                "set",
+                "t",
+                "--status",
+                "working",
+                "--due",
+                "",
+                "--surface",
+                "web"
+            ]
+        );
+        assert!(
+            serde_json::from_value::<super::TaskSetBody>(json!({"task":"t","now":"true"})).is_err()
+        );
+    }
+
     /// A drag's batch is refused whole before anything is written.
     #[test]
     fn an_order_batch_is_validated_before_any_write() {
@@ -2126,6 +2182,30 @@ mod tests {
         .unwrap();
         let v = run_summary(&dir, "20260826T090000-aaaa0001");
         assert_eq!(v["taint"]["untrusted"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn a_torn_line_does_not_erase_the_run_summary() {
+        let dir = tmpdir("torn");
+        let path = dir.join("test.jsonl");
+        let taint = serde_json::json!({"record":"taint", "untrusted":true});
+        let outcome = serde_json::json!({"record":"outcome", "ended_at":"2026-08-26T09:30:00Z",
+            "stop_cause":"max_turns", "turns":3, "tool_calls":4, "tool_errors":1,
+            "tool_denied":2, "tool_staged":1});
+        std::fs::write(&path, format!("{taint}\n{outcome}\n")).unwrap();
+        let intact = run_summary(&dir, "test");
+        assert_eq!(intact["recorded"], true);
+        assert_eq!(intact["taint"]["untrusted"], true);
+        assert_eq!(intact["tool_calls"], 4);
+        for damaged in [
+            format!("{taint}\nnot json\n{outcome}\n").into_bytes(),
+            format!("{taint}\n{outcome}\n{{\"record\":\"ca").into_bytes(),
+            format!("{taint}\n{outcome}\n{{\"record\":\"call\",\"sess").into_bytes(),
+            [format!("{taint}\n{outcome}\n").as_bytes(), b"\xe2\x80"].concat(),
+        ] {
+            std::fs::write(&path, damaged).unwrap();
+            assert_eq!(run_summary(&dir, "test"), intact);
+        }
     }
 
     /// **The path comes from the id, not from a search.** `Session::find`
