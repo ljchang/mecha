@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`mecha sessions census`** now also counts completed runs in longer
+  sessions and reports how often the next batch of calls finished without
+  a failure. The `version3` section includes a separate reading based on
+  one sampled point per unit. The original counts remain alongside it.
 - **A log of mail events.** Each thread mecha classifies, and each
   reply released from the outbox, is appended to
   `~/.mecha/mail-events/events.jsonl` with its time: the first data for
