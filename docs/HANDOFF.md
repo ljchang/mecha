@@ -68,10 +68,16 @@ requests; none of the evaluation code has a caller. Open work:
   version 1". That is a change to the census and the contract and is
   the owner's to rule. Run `mecha sessions census --json` for the
   current counts; they are not written here.
-- **Step 6, the miner, is half started.** Its search (a pure function
-  over points handed to it) is being built; its driver, which reads
-  sessions and takes the named exception to "provenance gates learning"
-  in `CLAUDE.md`, waits for the unit.
+- **Step 6, the miner, is half built.** Its search is merged
+  (`concept_search::search`, #1137): a pure function over points handed
+  to it, with no caller. Its driver, which reads sessions and takes the
+  named exception to "provenance gates learning" in `CLAUDE.md`, waits
+  for the unit.
+- **The unit has a proposed text**, `CONCEPT-POINT-DESIGN.md`: a
+  forecast at every batch boundary, the run as the episode, a scheduled
+  firing as its own unit. The owner ruled the first two in direction on
+  2026-12-18; the rest is the author's proposal. Next is census version
+  3 built to it, then the driver.
 - **Every threshold in `CONCEPT-EVAL-DESIGN.md` is the author's
   proposal**, as is the rule that a generation never predicted is
   retired by the next cut. None is ruled.
