@@ -1,7 +1,7 @@
 # Apple's `container` as a macOS confinement for the monty worker
 
 **Research pass, 2026-10-30.** No code or config changed. **Measured on a
-Mac since, 2026-12-15 to 17**, for the open browser (`BROWSER-DESIGN.md`
+Mac since, 2026-12-15 to 18**, for the open browser (`BROWSER-DESIGN.md`
 §12): §8 holds what ran, each block dated and marked **[M]**.
 
 **The question.** Is Apple's Containerization framework, with its
@@ -94,7 +94,7 @@ So the recommendation is the third option in the brief:
 
 | | Finding | Mark |
 |---|---|---|
-| Latest release | **1.8.0, 2026-12-15** (the releases API's `latest`, read 2026-12-18), **not measured**: nothing here ran on it, and the browser pins 1.7.1 and refuses any other (`BROWSER-DESIGN.md` §12.3 condition 1), so a Mac upgraded to it has no browser until the pin is moved and the measurements are run again. Its notes mark no change as breaking; they add `--label` filtering to `container ls` and change how the kernel and the init image are installed, which are the reaper's query and conditions 1 and 7. **What ran is 1.7.1, 2026-11-06** (`published_at`, read 2026-12-18), which the measurements added 2026-12-15 (M-C4 in part, M-C7, M-C8, M-C9 in part), M-C2's on 2026-12-16 and M-C4's `--tmpfs` size on 2026-12-17 ran on, from Homebrew (`container --version`). This was written against 1.6.1, 2026-10-23; 1.6.0 was 2026-10-20 and 1.5.0 2026-09-29 | [V] releases API, for every version and date here; [M] for 1.7.1 being what ran, `container --version` on the Mac the measurements ran on |
+| Latest release | **1.8.0, 2026-12-15** (the releases API's `latest`, read 2026-12-18), **not measured**: nothing here ran on it, and the browser pins 1.7.1 and refuses any other (`BROWSER-DESIGN.md` §12.3 condition 1), so on a Mac upgraded to it, with `[features] browser` on, every `run`, `chat` and `tui` refuses to start, not only `browse` (conditions 1 to 3 refuse the start; BRM4 excuses the image alone), until the pin is moved and the measurements are run again, or the feature is turned off. Whether a `container` upgrade should skip `browse` as a stale image does was not put to the owner. Its notes mark no change as breaking; they add `--label` filtering to `container ls` and change how the kernel and the init image are installed, which are the reaper's query and conditions 1 and 7. **What ran is 1.7.1, 2026-11-06** (`published_at`, read 2026-12-18), which the measurements added 2026-12-15 (M-C4 in part, M-C7, M-C8, M-C9 in part), M-C2's on 2026-12-16 and M-C4's `--tmpfs` size on 2026-12-17 ran on, from Homebrew (`container --version`). This was written against 1.6.1, 2026-10-23; 1.6.0 was 2026-10-20 and 1.5.0 2026-09-29 | [V] releases API, for every version and date here; [M] for 1.7.1 being what ran, `container --version` on the Mac the measurements ran on |
 | First 1.0 | **1.0.0, 2026-06-09**, a year after 0.1.0 (2025-06-09). 0.12.3 (2026-04-30) was the last 0.x | [V] |
 | Versioning | "Its release versions are product versions, not semantic versions." The CLI "generally" keeps compatibility within a major release, but "breaking changes may occur occasionally". `cluster` is experimental | [V] README at 1.6.1 |
 | Breaking changes since 1.0 | ⌨️ CLI breaks in 1.3.0 (`--scheme auto` removed) and 1.5.0 (`k8s start` removed). 👩‍💻 API breaks in 1.4.1 (`system status` shape; JSON no longer escapes `/`). 1.0.0 itself reshaped the `ls`/`inspect` JSON of containers, images, networks and volumes | [V] release notes |
@@ -741,6 +741,19 @@ alpine:3 sleep 300` with stdin from `/dev/null`, the client SIGKILLed after
 4 s. **The VM was still running 5 s and 25 s later**, so a killed client
 orphans its VM and a reaper is needed. Busy (a), (b) with a pipe closed
 after the kill, and (c) were not run, and the 60 s reading was not taken.
+
+**[M]** *Measured while step 7 was built, 2026-12-16 or 17 (which was not
+noted), and 2026-12-18* (container 1.7.1, the browser's image): what an
+ended client leaves listed.
+- `run --rm` can return before its VM is deleted: with the browser's VM,
+  it stayed in `list --all` for up to 20 s after the client returned. Not
+  every run's: on 2026-12-18 a `run --rm … /bin/true` was gone from the
+  list as soon as the client returned.
+- `delete --force <name>` on a running VM (2026-12-18): exit 0, and the
+  VM is gone from `list --all` at once, and 1 s and 3 s later.
+- `delete --force <name>` on a name already removed, by an earlier delete
+  or by `--rm` (2026-12-18): exit 1, `Error: notFound: "container with ID
+  … not found"`.
 
 **M-C10: the `exec -i` descriptor leak** (#2439). The pipe count should
 not climb by 50.

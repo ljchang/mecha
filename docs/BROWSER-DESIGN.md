@@ -857,7 +857,7 @@ what narrow the first step; nothing here removes the second.
   meanwhile: `mecha doctor` names a VM whose owner is gone or unreadable,
   and this one's owner is alive. A call that ended well is never reaped a
   second time: its own delete, once it succeeds, leaves nothing listed
-  (measured 2026-12-18 on 1.7.1: gone from `list --all` at once; the 20 s
+  (research §8, M-C9: gone from `list --all` at once; the 20 s
   of §12.4 is `--rm`'s alone), and when `--rm` got there first that
   delete answers `notFound`, which is read as done and not as a VM left
   (`vm::already_gone`). Names cannot collide, a call's with the one
@@ -970,9 +970,10 @@ what narrow the first step; nothing here removes the second.
   Measured on 1.7.1 with the browser image (research §8, M-C2, which is
   the reference and holds the readings): boots serialize, 16 at once all
   succeed with the last at 9.1 s, and none hung. Step 7's gate still
-  requires the named timeout, set from that figure with margin. Also measured: `run --rm` returns before its VM is
-  deleted, which stays listed for up to 20 s, so the reaper treats a VM
-  whose owner is gone but whose delete is under way as no error.
+  requires the named timeout, set from that figure with margin. What an ended client leaves listed is research §8, M-C9, which is the
+  reference: `run --rm` can return before its VM is deleted (up to 20 s
+  listed), so the reaper treats a VM whose owner is gone but whose delete
+  is under way as no error.
 - **A scheduled run without `browse`.** BRM4's skip is said on the start's
   log and by `doctor`. The `Browse` lever stays on, and the run's `tools`
   show `browse` absent, as `CompactTool` records a tool the machine could
