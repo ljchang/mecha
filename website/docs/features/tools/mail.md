@@ -790,6 +790,23 @@ The analysis that produced those decisions is **gitignored**. One mailbox's
 figures are its owner's, so what the measurement decided is written down and
 what it counted is not.
 
+### The events log
+
+Each thread mecha classifies, and each reply you release from the outbox,
+is appended to `~/.mecha/mail-events/events.jsonl` with its time, so that
+how long replies take can be measured later. A line holds ids, fixed words
+and times, never a subject, an address or any text.
+
+```bash
+mecha mail events                 # counts: threads classified, replies released
+```
+
+**It prints counts and no rate.** A reply you send from another mail
+client is not in the log, and neither is one made by a reply tool you have
+not routed to the outbox, so a thread with no reply line was not seen
+replying through mecha. That is not the same as unanswered. The measured
+reply rate is `mecha mail score`, below.
+
 ### Measuring it: `score` and `eval`
 
 Classification accuracy stops being a feeling. Two instruments, answering

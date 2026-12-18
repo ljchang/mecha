@@ -1427,7 +1427,81 @@ impl Surface {
         // lookup, so a page-sized answer must not ride every sent item.
         let kept: String = output.content.chars().take(16_384).collect();
         store.resolve_with_output(&item.id, "sent", None, Some(kept), by)?;
+        log_reply(store, item, self.tools.config.outbox.dir.as_deref());
         Ok(output.content.trim().to_string())
+    }
+}
+
+/// A released reply, on the mail events log (`mecha_core::mail_events`):
+/// the thread, who wrote the draft, and whether it changed before it went.
+/// Every other tool's release writes nothing. The mail is already sent
+/// when this runs, so a log that cannot be written is said and the
+/// release still succeeds; `mecha doctor` reads the log's own distress.
+///
+/// `configured` is `[outbox] dir`, which is how the release store was
+/// chosen (`open_store`).
+fn log_reply(store: &OutboxStore, item: &OutboxItem, configured: Option<&Path>) {
+    use mecha_core::mail_events::{reply_target, Line};
+    let Some((account, thread)) = reply_target(&item.tool, &item.args) else {
+        return;
+    };
+    let written = reply_log(store, configured).and_then(|(log, home)| {
+        // `mail_reply` lets a draft leave the account out, and a line with
+        // no account cannot be joined to the thread's `classified` line
+        // later. The triage store knows which mailbox a thread is in.
+        let found = match (account, home) {
+            (None, Some(home)) => triaged_account(&home, thread),
+            _ => None,
+        };
+        log.append(&[Line::replied(
+            account.or(found.as_deref()),
+            thread,
+            item.author().as_str(),
+            item.edited(),
+            &item.id,
+            &chrono::Utc::now().to_rfc3339(),
+        )])
+    });
+    if let Err(e) = written {
+        eprintln!("mecha: the reply was sent, and the mail events log was not written: {e:#}");
+    }
+}
+
+/// The mail events log a release from `store` writes
+/// (`mail_events::Store::for_writer`), and the home when it is the
+/// home's log. The home's own outbox is the configured one: `[outbox] dir`
+/// where it is set, the default otherwise. Comparing against the default
+/// alone would send a relocated outbox's lines to a file no reader opens.
+fn reply_log(
+    store: &OutboxStore,
+    configured: Option<&Path>,
+) -> Result<(mecha_core::mail_events::Store, Option<PathBuf>)> {
+    let own = match configured {
+        Some(dir) => dir.to_path_buf(),
+        None => OutboxStore::default_root()?,
+    };
+    let home = mecha_core::work::mecha_home()?;
+    let log = mecha_core::mail_events::Store::for_writer(store.root(), &own, &home);
+    let is_home = store.root() == own;
+    Ok((log, is_home.then_some(home)))
+}
+
+/// The account a thread was triaged under in `home`, when exactly one
+/// record holds that thread id. None, or more than one, is no answer.
+fn triaged_account(home: &Path, thread: &str) -> Option<String> {
+    let store = mecha_core::mail_triage::TriageStore::open_existing(home.join("mail-triage"))?;
+    let mut accounts: Vec<String> = store
+        .list()
+        .ok()?
+        .into_iter()
+        .filter(|r| r.thread_id == thread)
+        .map(|r| r.account)
+        .collect();
+    accounts.sort();
+    accounts.dedup();
+    match accounts.as_slice() {
+        [one] => Some(one.clone()),
+        _ => None,
     }
 }
 
@@ -2670,6 +2744,138 @@ mod tests {
             unheld_args(&json!("text"), &["expect_recipients"]),
             json!("text")
         );
+    }
+
+    /// A released reply is one line on the mail events log: the thread,
+    /// who wrote the draft and whether it changed first. A reply that
+    /// fails writes none, and neither does a release of anything else.
+    #[tokio::test]
+    async fn a_released_reply_is_logged_and_a_failed_one_is_not() {
+        let store = temp_store();
+        let stage = |tool: &str, args: Value| {
+            store
+                .stage(
+                    tool,
+                    OutboxKind::Message,
+                    args,
+                    Default::default(),
+                    mecha_core::outbox::Provenance {
+                        anticipation: None,
+                        filled_defaults: Vec::new(),
+                        session_id: None,
+                        workspace: None,
+                        call_id: None,
+                    },
+                )
+                .unwrap()
+        };
+        let as_written = stage(
+            "mail__mail_reply",
+            json!({"thread_id": "t1", "account": "campus", "body": "Thanks."}),
+        );
+        let changed = stage(
+            "mail__mail_reply",
+            json!({"thread_id": "t2", "body": "Yes."}),
+        );
+        let changed = store
+            .update_args(
+                &changed.id,
+                json!({"thread_id": "t2", "body": "Yes, Tuesday."}),
+                Actor::Owner,
+            )
+            .unwrap();
+
+        let mut surface = empty_surface();
+        surface.tools.registry.insert(Arc::new(Reply {
+            declares: true,
+            got: Arc::new(Mutex::new(Vec::new())),
+        }));
+        let _lock = store.lock().unwrap();
+        for item in [&as_written, &changed] {
+            surface
+                .release(&store, item, Actor::Owner, None)
+                .await
+                .unwrap();
+        }
+        // A tool that is not there: the release fails before any send.
+        let lost = stage("mail__mail_gone", json!({"thread_id": "t3"}));
+        assert!(surface
+            .release(&store, &lost, Actor::Owner, None)
+            .await
+            .is_err());
+
+        let (log, home) = reply_log(&store, None).unwrap();
+        assert!(home.is_none(), "a scratch outbox is not the home's");
+        // A relocated outbox is the home's own, and writes the home's log.
+        let (own, home) = reply_log(&store, Some(store.root())).unwrap();
+        assert!(home.is_some());
+        assert!(
+            !own.path().starts_with(store.root()),
+            "{}",
+            own.path().display()
+        );
+        assert!(
+            log.path().starts_with(store.root()),
+            "a scratch outbox logs inside itself: {}",
+            log.path().display()
+        );
+        let lines = log.load().unwrap().lines;
+        let told: Vec<_> = lines
+            .iter()
+            .map(|l| {
+                (
+                    l.event.as_str(),
+                    l.thread_id.as_str(),
+                    l.account.as_deref(),
+                    l.author.as_deref(),
+                    l.edited,
+                    l.outbox_item.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            told,
+            vec![
+                (
+                    "replied",
+                    "t1",
+                    Some("campus"),
+                    Some("model"),
+                    false,
+                    Some(as_written.id.as_str())
+                ),
+                (
+                    "replied",
+                    "t2",
+                    None,
+                    Some("model"),
+                    true,
+                    Some(changed.id.as_str())
+                ),
+            ]
+        );
+    }
+
+    /// The account a reply's draft left out is found from the triage
+    /// store, when one mailbox holds the thread; two is no answer.
+    #[test]
+    fn a_reply_s_missing_account_is_the_one_the_thread_was_triaged_under() {
+        let home = mecha_core::testdir::TestDir::new("reply-account");
+        assert_eq!(triaged_account(&home, "t1"), None, "no triage store");
+        let store = mecha_core::mail_triage::TriageStore::open(home.join("mail-triage")).unwrap();
+        let put = |account: &str, thread: &str| {
+            let rec: mecha_core::mail_triage::Record = serde_json::from_value(json!({
+                "thread_id": thread, "account": account, "state": "classified"
+            }))
+            .unwrap();
+            store.put(&rec).unwrap();
+        };
+        put("campus", "t1");
+        put("campus", "t2");
+        put("home", "t2");
+        assert_eq!(triaged_account(&home, "t1").as_deref(), Some("campus"));
+        assert_eq!(triaged_account(&home, "t2"), None, "two mailboxes");
+        assert_eq!(triaged_account(&home, "t9"), None);
     }
 
     /// The seam the whole dispatch claim cashes out at: `release` must route

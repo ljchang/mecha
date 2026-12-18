@@ -6739,6 +6739,54 @@ Description matching and all sends remain unsupported in P1b;
 `resolve_mode` supplies their permanent ceilings, including spam's propose-only
 ceiling and the Board origin gate.
 
+### The mail events log
+
+`mail_events.rs` (`WORK-MANAGER-DESIGN.md` §10, the mail half of its
+first step). `~/.mecha/mail-events/events.jsonl` is an append-only log of
+two moments in a thread's life, kept because neither can be rebuilt: a
+triage record is one file written whole, and a re-classification starts
+it fresh.
+
+- **`classified`**: written by the classify sweep after a record with a
+  verdict is stored (`mail::log_classified`), with the message's arrival
+  time as the provider gave it and what the thread was read as, in the
+  verdict's closed words: the bucket, the request type, what was
+  proposed and the topic tags, and the prefilter rule when one decided it with no model. That
+  is what the mix of mail is counted from; there is no separate
+  category for a thread.
+- **`replied`**: written when a `mail_reply` draft is released from the
+  outbox and the send succeeded (`outbox::log_reply`), with who wrote
+  the draft (`outbox::Author`) and whether its arguments changed before
+  release. A failed send writes nothing. A draft may leave the account
+  out; the line then takes the one the thread was triaged under, when
+  exactly one mailbox holds it. The home's own outbox is the configured
+  one (`[outbox] dir`), so a relocated outbox still writes the home's
+  log.
+- **A line holds ids, closed words, times and one boolean.** No
+  subject, address, body or model prose; the file is read for counts and
+  times.
+- **It does not know a reply sent from another mail client.** A thread
+  with no `replied` line was not seen replying through mecha, which is
+  not the same as unanswered; neither does it know a reply made by a
+  reply tool that is not routed to the outbox. `mecha mail events`
+  prints counts and says this every time; it prints no rate. A thread
+  classified more than once (`classify --force`) is counted as it was
+  last read. The measured reply rate is still
+  `mecha mail score`, against a corpus.
+- **A line that cannot be written never stops the work it records.** The
+  triage record is already stored and the mail already sent, so the
+  sweep counts the lines it could not write and says so at the end, and
+  a release says so and succeeds. `doctor::check_mail_events` reports a
+  log, or a line, that cannot be read.
+- **A writer in a scratch store writes inside that store**
+  (`mail_events::Store::for_writer`), so a test or a copied outbox never
+  reaches the owner's log.
+- **The words are a wire format**: kept as strings, and a line with an
+  event a later build wrote is kept and counted as unknown.
+
+Not built: detecting a reply the owner sent elsewhere, and the tasks a
+thread spawned.
+
 ## Documents
 
 `mecha-docs` is the fourth binary on `mecha-mail`, and **the scope is the
