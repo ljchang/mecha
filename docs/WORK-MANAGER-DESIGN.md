@@ -175,14 +175,17 @@ no design changes what an unattended run may do. This one does not.
   close as the owner's act. A shape's observed close is built with the
   shape (§13: step 5 for a list item, step 8 for a reply sent), and
   nothing changes before then. §5.4 counts the owner's close as
-  acceptance because only the owner could close; a close nobody made is
-  not that, so the appraisal reads the actor the log records
-  (`closure::Actor`) and counts only the owner's. So does every other
-  reader of a close: `success.rs` derives an owner-verified success from
-  a `done` close and leaves out only an unknown actor, which is safe
-  today because the log has no word for the harness. The step that adds
-  that word changes those readers in the same pull request. A model's word never
-  closes a task.
+  acceptance because only the owner could close, and a close nobody made
+  is not that. Two records name who closed, and they differ. The task
+  log's actor (`closure::LogWords`) has a word for the harness. The
+  closure store's (`closure::Actor`, filled by `closure::decide`) does
+  not: `decide` refuses a close from inside a run, and answers the
+  owner for every other process, so a close a sweep or a timer made
+  would be recorded as the owner's, and `success.rs`, which derives an
+  owner-verified success from a `done` close, would count it. So the
+  step that builds an observed close first teaches `Actor` and `decide`
+  a word that is not the owner's, and changes every reader of a close
+  in the same pull request. A model's word never closes a task.
 
 What text reaches a manager run is unchanged. A run seeded from mail gets
 the typed extraction and a pointer, never the prose (`MAIL-UX-DESIGN.md`
@@ -544,6 +547,9 @@ that design, it says so, and it is built once.
    step's own pull request and never later, because the log cannot be
    rebuilt: the "now" flag and a notes edit in step 2, a lane move in
    step 5, a plan edit in step 6, an ask raised and answered in step 7.
+   Each of those is a new event in mecha-graph's task log
+   (`gtd::TaskEvent`), so each such step has a pull request in that
+   repository as well as here.
 2. **Task fields**: notes, working-on (W3), and the "now" flag, which
    is the task half of W2. The project's rank is step 9.
 3. **The card**: notes, activity, the comment box over the three routes
