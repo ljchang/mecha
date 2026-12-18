@@ -14,7 +14,7 @@ every number. §8 lists what the owner can change; nothing waits for it.
 
 ## 1. Why
 
-The census's first runs (`CONCEPT-CENSUS-DESIGN.md` §8, §10) read
+The census's first run (`CONCEPT-CENSUS-DESIGN.md` §8, §10) read
 "thin: record more first", and the reason is not volume that waiting
 supplies. Three rules multiply:
 
@@ -31,17 +31,25 @@ supplies. Three rules multiply:
 The counts are not written here; `mecha sessions census --json` prints
 them, and census version 3 (§6) will print the ones this text needs.
 
+Census version 2 (§10 there) was written and never frozen or run. This
+text takes its four changes as they stand and is the next version to
+be built; there is no separate version 2 run.
+
 What does not change: how the search refines and scores, the
-arithmetic (`concept_eval`), the manifest, prediction records and
-scoring (`memory::concept_manifest`), and the exact test. §3 says why
+arithmetic (`concept_eval`), the manifest and the order of its writes
+(`memory::concept_manifest`), and the exact test. §3 says why
 they survive, and §7 lists the small changes they do take.
 
 ## 2. The episode is a run
 
 A **run** is a stretch of a session's messages from an opening to its
-outcome. An opening is census check 5's: a user message holding no
-`Block::ToolResult` that carries the owner's words (`agent::owner_text`
-non-empty). Its outcome is the next `Record::Outcome` in file order.
+outcome. An opening is census check 5's. The session's first message
+opens its first run when it is a user message holding no
+`Block::ToolResult`, whoever composed it, exactly as check 5 reads it,
+so a single-run session the harness opened is admitted as before. A
+later opening is a user message holding no `Block::ToolResult` that
+carries the owner's words (`agent::owner_text` non-empty). A run's
+outcome is the next `Record::Outcome` in file order.
 
 A session's runs are read when openings and outcomes alternate from
 the first message: opening, outcome, opening, outcome. Then:
@@ -49,14 +57,15 @@ the first message: opening, outcome, opening, outcome. Then:
 | Case | Reading |
 |---|---|
 | The last opening has no outcome (a killed process, a failed provider) | That last stretch is left out; the earlier runs stay. Counted |
-| Anything else before the end: two openings with no outcome between, or an outcome with no opening of its own before it (a follow-up's wake is the harness's message and carries none of the owner's words, so the run it starts has no opening; so does a session whose first message is not one) | The session is left out, under a reason code of its own. This is caution and not an unreadable record: the runs before the break are well formed, and a later version may keep them. Counted, so the cost is known |
+| An opening is followed by a `Record::RunError` and no outcome before the next opening | That run ended in an error and the record says where: it is left out alone and the session's other runs stay. Counted. Sessions written before the record existed have none, and fall in the next row |
+| Anything else before the end: two openings with no outcome between, or an outcome with no opening of its own before it (a follow-up's wake is the harness's message and carries none of the owner's words, so the run it starts has no opening) | The session is left out, under a reason code of its own. This is caution and not an unreadable record: the runs before the break are well formed, and a later version may keep them. Counted, so the cost is known |
 | A `Record::Rewrite` or `Record::GoalContextClear` anywhere | The session is left out, as in version 1. Which runs a rewrite touched is not rebuilt |
 
 The split takes check 5's place in version 1's order, where a session
 is counted under the first check it fails. So a session with both a
-break and a rewrite is counted under the break, and the four cases are
-disjoint: all runs read, the last stretch dropped, left out by a break,
-left out by a rewrite.
+break and a rewrite is counted under the break, and the cases are
+disjoint: all runs read, a run dropped (the last stretch, or one that
+ended in an error), left out by a break, left out by a rewrite.
 
 Where each of version 1's thirteen checks now sits:
 
@@ -105,6 +114,22 @@ unchanged. A next batch with no finished call left after those filters
 is no point. The prefix is the run's finished calls up to and including
 the current batch.
 
+**A gate refusing is read as a call failing, and here that reaches
+every point.** Census §6 says what it cannot tell apart: the interlock,
+the leak guard, the planning gate, a withheld tool, malformed arguments
+and a failed staging each write a plain failed result. Under version 1
+that touched the rare conditioned point. Here `y = 0` wherever any call
+of the next batch failed, so a gate that refuses twice is two points,
+and a concept that learned "the harness refuses again" would be one
+about the harness and not the work. Until the per-call record
+(`Record::Call`, its `Disposition`) is read, which names a refusal
+exactly, the bound is the one version 1 had, widened: §6 reports the
+points whose run counts any of `RunStats::tool_denied`,
+`malformed_tool_args` or `blocked_sends`, beside the base rate they
+move. Where a run has per-call records, a call a gate refused is no
+finished call, by the rule that already leaves out a blocked or denied
+one.
+
 Every batch of a run that another settled batch follows is now a
 point, so a run of several batches has several, and they are not
 independent of each other. The rule that keeps the test exact:
@@ -131,7 +156,9 @@ Train is different: mining reads train outcomes by design, the folds
 are computed in memory by the search, and several points of one unit
 cannot be written under one origin. So this version writes no train
 prediction records. That is a change to contract §3's wording and none
-to the store.
+to the store. Contract §7's void reading (a prediction missing for a
+point whose outcome was read) is about the test side, as the store
+enforces it, and is unchanged there.
 
 **The shadow reader takes a unit's first match.** The shadow rate
 (contract §6) is the one gate that admits a concept, and its unit is
@@ -141,8 +168,12 @@ have, so no uniform draw can be fixed in advance. The rule that needs
 no choice after the fact: for a concept, a unit's shadow point is the
 first batch boundary at which the frozen concept matches, in the first
 run of that unit the reader sees, recorded there before the next batch
-exists. Later matches in the same unit are logged and are not valid
-matches. This is a different mix of points from the test side's
+exists. Every match is logged; the valid one is the earliest in a run
+that turns out eligible, since validity is settled after the fact
+(contract §6) and a first run that a later rewrite makes ineligible
+must not cost the unit its point. Which match that is follows from
+the order of the log and the eligibility checks, never from how a
+batch went. This is a different mix of points from the test side's
 uniform draw (early in a run, and matched by construction), and the
 gate's claim is about that mix: at the first place the concept
 applies, it is less wrong than the baseline. The three looks and their
@@ -159,7 +190,7 @@ batches of one. So, in units:
 | Floor | Counts |
 |---|---|
 | Train: 90 | Distinct train units with at least one point |
-| Train support: 8 | Distinct train units with at least one matched point |
+| Train support: 8 | Distinct train units with at least one matched point. The row's second half is unchanged: three **floor groups** where any support is tainted, counted as `CONCEPT-GRAPH-DESIGN.md` §11 defines them. A unit is not a floor group (§4) |
 | Coverage: a tenth | Train units with a matched point, over train units |
 | Test: 30, with 5 of each outcome; held-out matches: 8 | Unchanged: the test side is one point per unit |
 
@@ -191,7 +222,22 @@ does, and so does a delivery. Everything else in §5 stands, so a board
 task re-delegated, a thread, and the same request typed twice are one
 unit as before.
 
-**What this trades.** The firings of one prompt share a procedure, so
+**This reverses a rule that carries a taint argument, and keeps the
+argument.** `CONCEPT-GRAPH-DESIGN.md` §11 holds a trigger's runs to one
+origin group because counting each day's run as independent "would let
+one sender who writes daily stand in for several origins, which is the
+lever the floor exists to bound", and census §10 lists it under what
+stays. That lever is bounded by the floor groups, and they do not
+change: for the three-floor-group requirement on tainted support, every
+firing of one trigger is still one floor group, and so is every mail
+session with no recorded sender. So a concept supported only by one
+trigger's firings that read outside content has one floor group and is
+not scored, with or without this section. What this section changes is
+the count the statistical test and the split use, for concepts that
+clear the floor groups on their own or whose support is clean. It does
+not make one daily sender into several origins for admission.
+
+**What else it trades.** The firings of one prompt share a procedure, so
 a concept can be learned from early firings and confirmed on late
 ones. That is a true forecast of the repeated work, and it is not
 evidence the concept holds outside that work. So the claim is scoped.
@@ -205,9 +251,10 @@ A **family** is one scheduled prompt: the trigger a firing's goal
 reference names. It is the trigger's own identifier, which the harness
 assigned, and nothing of the owner's words; the opening-prompt hash is
 still compared in memory and never written. Only a trigger has a
-family. Every other unit is a whole version 1 origin group already, and
-since the test side holds one point per unit, eight held-out matches
-there are eight separate origins.
+family. Every other unit is a whole version 1 origin group already.
+Eight held-out matches are eight units; where those units are firings
+of one trigger they are eight days of one procedure and not eight
+origins, which is what the scope below records.
 
 A concept whose test matches all come from firings of one trigger is
 Tested **for that trigger** and its result records the trigger's
@@ -246,10 +293,14 @@ field stay out, and the store reaches §3's floors only on new work.
 The census is run again to this text before anything is mined. It
 adds, beside every version 2 line:
 
-- sessions by the four cases of §2, runs read, and runs per session;
+- sessions by the cases of §2, runs read, and runs per session; and
+  how many sessions version 1 admitted that §2 leaves out;
 - points per run and per unit, and units with at least one point;
 - the base rate of §3's forecast over all points and over one drawn
-  point per unit;
+  point per unit, and beside it the points in a run whose outcome
+  counts a gate's refusal (§3);
+- for each side, units and floor groups, so the gap between the two is
+  read and not assumed;
 - units by side under the 60/20/20 cut, with the test side's count of
   each outcome, read against §3's floors;
 - triggers with at least one firing among the units, and how many
@@ -275,7 +326,9 @@ rate, or inconclusive.
 ## 8. Open for the owner
 
 - §4: whether a firing is its own unit, and whether a concept
-  proven on one trigger may be delivered to that trigger's runs.
+  proven on one trigger may be delivered to that trigger's runs. It
+  reverses a rule the design and the census both state, and keeps that
+  rule's floor.
 - §5: whether an old outcome may use the file's time.
 - The cap of 20 train points per unit, and the floor of five test
   points of each outcome, which §3 expects to bind first.
