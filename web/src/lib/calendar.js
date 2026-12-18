@@ -321,15 +321,21 @@ function foldCopies(items, writable) {
 // Provisional until we have seen how real calendars use long bookings.
 const HOLD_MINUTES = 180;
 
-// A shorter hold cannot count towards a longer one. Work from the
-// shortest up, resolving identical intervals in input order.
+// A hold is judged against the calendar's own events only: mecha's rows (a
+// job's fire, a due task, a staged draft) and zero-length marks are not
+// something it contains, and are never holds themselves. A shorter hold
+// cannot count towards a longer one, so work from the shortest up. An event
+// spanning exactly the candidate's time is beside it, not inside it, which
+// keeps two alike from splitting into a band and a block.
 function markHolds(segments) {
   const duration = (s) => s.end - s.start;
+  const real = (s) => !s.event?.kind && duration(s) > 0;
   const ordinary = [];
   for (const s of [...segments].sort((a, b) => duration(a) - duration(b))) {
-    s.hold = duration(s) >= HOLD_MINUTES &&
-      ordinary.filter((o) => o.start >= s.start && o.end <= s.end).length >= 2;
-    if (!s.hold) ordinary.push(s);
+    s.hold = real(s) && duration(s) >= HOLD_MINUTES &&
+      ordinary.filter((o) => o.start >= s.start && o.end <= s.end &&
+        !(o.start === s.start && o.end === s.end)).length >= 2;
+    if (!s.hold && real(s)) ordinary.push(s);
   }
 }
 
@@ -388,13 +394,24 @@ function markClashes(rows) {
     ends = [];
     atOnce = 0;
   };
+  // A mark (zero length, or one of mecha's own rows) is no clash and ends
+  // none: it waits, and joins the group only if a member follows it while
+  // the group is still running, so the group stays one run of rows.
+  let marks = [];
   for (const r of rows) {
-    if (r.allDay || r.hold || r.start === r.end) {
+    if (r.allDay || r.hold) {
       close();
+      marks = [];
+      continue;
+    }
+    if (r.start === r.end || r.event?.kind) {
+      marks.push(r);
       continue;
     }
     ends = ends.filter((end) => end > r.start);
     if (!ends.length) close();
+    else group.push(...marks);
+    marks = [];
     group.push(r);
     ends.push(r.end);
     atOnce = Math.max(atOnce, ends.length);

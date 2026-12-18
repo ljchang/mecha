@@ -721,4 +721,32 @@ assert.equal(layerHues(null).size, 0);
   assert.equal(agendaRows([seg('a', 'work', { continues: true }), seg('b', 'home', { continues: true })], [], null).rows.length, 1);
 }
 
+// Mecha's own rows and zero-length marks neither make a hold nor end a clash.
+{
+  const { agendaRows, pack } = await import('../src/lib/calendar.js');
+  const seg = (key, start, end, more = {}) => ({ event: { key, title: key, layer: 'work', ...more }, start, end, continued: false, continues: false });
+  // Two job fires inside a long event: it is still an ordinary block.
+  const long = pack([seg('writing', 840, 1020), seg('fire1', 900, 900, { kind: 'job' }), seg('fire2', 960, 960, { kind: 'job' })]);
+  assert.equal(long.find((s) => s.event.key === 'writing').hold, false);
+  // A due task with a length does not count either, nor a zero-length reminder.
+  assert.equal(pack([seg('writing', 840, 1020), seg('task', 900, 930, { kind: 'task' }), seg('ping', 960, 960)]).find((s) => s.event.key === 'writing').hold, false);
+  // One of mecha's own rows is never a hold, whatever it contains.
+  assert.equal(pack([seg('job', 0, 240, { kind: 'job' }), seg('a', 30, 60), seg('b', 90, 120)]).find((s) => s.event.key === 'job').hold, false);
+  // Two alike with one event inside agree: neither is a band.
+  assert.deepEqual(pack([seg('offsite', 0, 240), seg('workshop', 0, 240), seg('talk', 30, 60)]).map((s) => s.hold), [false, false, false]);
+  // With two inside, both are.
+  assert.deepEqual(pack([seg('offsite', 0, 240), seg('workshop', 0, 240), seg('talk', 30, 60), seg('lunch', 120, 150)]).filter((s) => s.hold).map((s) => s.event.key).sort(), ['offsite', 'workshop']);
+
+  // A job's fire between two overlapping meetings: the clash stands, the
+  // fire sits in the run of rows and is not counted.
+  const { rows } = agendaRows([seg('standup', 540, 600), seg('digest', 555, 555, { kind: 'job' }), seg('review', 570, 630)], [], null);
+  assert.deepEqual(rows.map((r) => r.event.key), ['standup', 'digest', 'review']);
+  assert.deepEqual(rows.map((r) => r.clash?.atOnce), [2, 2, 2]);
+  assert.deepEqual(rows.map((r) => [r.clash.first, r.clash.last]), [[true, false], [false, false], [false, true]]);
+  // A mark after the last member, or between events that do not overlap, joins nothing.
+  const after = agendaRows([seg('standup', 540, 600), seg('review', 570, 630), seg('digest', 620, 620, { kind: 'job' }), seg('later', 700, 730)], [], null).rows;
+  assert.deepEqual(after.map((r) => r.clash?.atOnce ?? null), [2, 2, null, null]);
+  assert.deepEqual(agendaRows([seg('one', 540, 600), seg('digest', 610, 610, { kind: 'job' }), seg('two', 620, 680)], [], null).rows.map((r) => r.clash ?? null), [null, null, null]);
+}
+
 console.log('ok   calendar');

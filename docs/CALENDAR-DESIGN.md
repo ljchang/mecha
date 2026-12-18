@@ -117,7 +117,10 @@ dots. The month still counts each provider event.
 
 **Holds.** The provisional rule is at least 180 minutes on that day and
 at least two other timed segments wholly inside it after folding. Equal
-starts and ends count. Shorter spans are classified first so only ordinary
+starts and ends count, but an event spanning exactly the same time is
+beside it, not inside it. Only the calendar's own events with a length
+count, and only they can be holds: a job's fire, a due task and a staged
+draft are neither. Shorter spans are classified first so only ordinary
 events count towards a hold. Overlapping holds share their own columns
 behind the other buttons. Each is a faint band, clickable where exposed
 and in time order for the keyboard. To avoid moving a band by mistake,
@@ -131,7 +134,9 @@ of overlaps a block takes every adjacent column to its right up to the
 first occupied during any of its drawn time, including the minimum height
 for short events. The agenda joins consecutive overlapping rows with a
 one-pixel gap, using real times. Touching ends and starts are separate.
-All-day rows, holds and zero-length reminders break a group. A chain stays
+All-day rows and holds break a group. A zero-length mark or one of mecha's
+own rows neither clashes nor breaks one: between two members it sits in
+the joined run, uncounted. A chain stays
 together while any member is running. The label gives the peak number
 running at once, so three in a chain can read “2 at once”.
 
