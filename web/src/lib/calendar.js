@@ -176,8 +176,7 @@ export function mayAdopt(outBefore, out, before, now) {
 /**
  * Every event of every shown layer, each tagged with its layer. `hidden` is
  * a Set of layer keys. An event's identity on the page is its layer plus its
- * id: one meeting on two of the owner's calendars is two rows, as it is two
- * events to the providers.
+ * id. Copies stay distinct here, even when drawn as one block later.
  */
 export function eventsOf(answer, hidden = new Set()) {
   const out = [];
@@ -206,16 +205,27 @@ export function eventsOf(answer, hidden = new Set()) {
  * - An event whose stamps could not be read is in `unplaced`, to be counted
  *   on the page: a week that silently lacks one is the wrong week.
  */
-// The tests' spelling of one week; the page calls `placeDays` for every view.
+// The tests' spelling of one week. The page calls `placeDays` for day and week.
 export function placeWeek(events, monday, zone) {
   return placeDays(events, weekDates(monday), zone);
 }
 
 /**
  * `placeWeek` over any run of consecutive `dates`: seven for a week, one for
- * a day. An all-day bar's `from`/`to` index into `dates`.
+ * a day. An all-day bar's `from`/`to` index into `dates`. Both timed
+ * segments and bars carry all their `layers` and one retained `event`.
  */
-export function placeDays(events, dates, zone) {
+export function placeDays(events, dates, zone, writable = () => false) {
+  const { days, allDay, unplaced } = splitDays(events, dates, zone);
+  for (const day of days) day.timed = pack(foldCopies(day.timed, writable));
+  const bars = foldCopies(allDay, writable);
+  bars.sort((a, b) => a.from - b.from || b.to - a.to || a.event.title?.localeCompare(b.event.title ?? '') || 0);
+  return { days, allDay: rows(bars), unplaced };
+}
+
+// The month counts every provider event. Share the date cuts and unplaced
+// list with it before folding copies or allocating any grid space.
+function splitDays(events, dates, zone) {
   const monday = dates[0];
   const days = dates.map((date) => ({ date, timed: [] }));
   const index = new Map(dates.map((d, i) => [d, i]));
@@ -271,67 +281,85 @@ export function placeDays(events, dates, zone) {
     }
   }
 
-  for (const day of days) pack(day.timed);
-  allDay.sort((a, b) => a.from - b.from || b.to - a.to || a.event.title?.localeCompare(b.event.title ?? '') || 0);
-  rows(allDay);
   return { days, allDay, unplaced };
 }
 
 /**
- * One day's rows for the narrow agenda, from what `placeDays` drew for it:
- * the all-day bars first, then the timed events in order.
- *
- * The same event held on two calendars (a shared calendar and its copy) is
- * one row carrying both layers, so the day is not read twice. Two rows are
- * the same only when title, times, status and both "runs past this day"
- * marks agree, they sit on different calendars, and neither is mecha's own
- * (a task, a job, a staged draft): an untitled event is never folded into
- * another, and two alike on one calendar are both drawn. The row carries
- * the copy `writable` says the owner can change, where there is one, since
- * that is the one a tap opens.
- *
- * `nowMinutes` is the minute of this day it is now, or null on any other
- * day. With it each timed row is `past`, `current` or neither, and `nowAt`
- * is the index of the first row that has not started (rows.length when all
- * have, null on a day with no timed event), which is where the agenda draws
- * its "now" line.
+ * One block per meeting across calendars. Compare the actual dates of
+ * all-day bars (they may be clipped), and the minutes and both crossing
+ * marks of timed segments. Never fold a mecha layer, an untitled event or
+ * two bookings on one calendar. Keep the first writable copy if possible.
  */
-export function agendaRows(timed, bars, nowMinutes = null, writable = () => false) {
-  const rows = [];
+function foldCopies(items, writable) {
   const seen = new Map();
-  const add = (key, row) => {
-    const e = row.event;
-    const foldable = !e.kind && !!e.title;
-    const had = foldable ? seen.get(key) : undefined;
-    // Only a copy on another calendar folds: two events alike on one
-    // calendar are a double booking, and both stay.
+  const out = [];
+  for (const item of items) {
+    const e = item.event;
+    // The agenda also accepts already placed blocks, with their layers.
+    if (item.layers) {
+      out.push({ ...item });
+      continue;
+    }
+    const foldable = !e.kind && !!e.title?.trim();
+    const times = item.start === undefined
+      ? [e.start_time, lastDay(e)]
+      : [item.start, item.end, item.continued, item.continues];
+    // The same meeting reads a little differently on each calendar: one
+    // provider says `confirmed` where another says `tentative`, and a
+    // copied title gains a space or a capital. Only what the page draws
+    // differently keeps copies apart: the words, the times, and cancelled.
+    const title = (e.title ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const key = JSON.stringify([title, e.status === 'cancelled', ...times]);
+    const had = foldable && seen.get(key);
     if (had && !had.layers.includes(e.layer)) {
       had.layers.push(e.layer);
-      // The row opens the copy the owner can change, where there is one.
       if (!writable(had.event) && writable(e)) had.event = e;
-      return;
+      continue;
     }
-    row.layers = [e.layer];
-    if (foldable) seen.set(key, row);
-    rows.push(row);
-  };
-  for (const b of bars) {
-    const e = b.event;
-    add(`a|${e.title}|${e.status ?? ''}|${e.start_time}|${e.end_time}`, { event: e, allDay: true, past: false, current: false });
+    const block = { ...item, layers: [e.layer] };
+    if (foldable) seen.set(key, block);
+    out.push(block);
   }
-  const ordered = [...timed].sort((a, b) => a.start - b.start || a.end - b.end);
-  for (const s of ordered) {
-    const e = s.event;
-    const live = nowMinutes !== null;
-    add(`t|${e.title}|${e.status ?? ''}|${s.start}|${s.end}|${s.continued}|${s.continues}`, {
-      event: e,
-      allDay: false,
-      start: s.start,
-      end: s.end,
-      continued: s.continued,
-      continues: s.continues,
-      past: live && s.end <= nowMinutes,
-      current: live && s.start <= nowMinutes && nowMinutes < s.end,
+  return out;
+}
+
+// Provisional until we have seen how real calendars use long bookings.
+const HOLD_MINUTES = 180;
+
+// A hold is judged against the calendar's own events only: mecha's rows (a
+// job's fire, a due task, a staged draft) and zero-length marks are not
+// something it contains, and are never holds themselves. A shorter hold
+// cannot count towards a longer one, so work from the shortest up. An event
+// spanning exactly the candidate's time is beside it, not inside it, which
+// keeps two alike from splitting into a band and a block.
+function markHolds(segments) {
+  const duration = (s) => s.end - s.start;
+  const real = (s) => !s.event?.kind && duration(s) > 0;
+  const ordinary = [];
+  for (const s of [...segments].sort((a, b) => duration(a) - duration(b))) {
+    s.hold = real(s) && duration(s) >= HOLD_MINUTES &&
+      ordinary.filter((o) => o.start >= s.start && o.end <= s.end &&
+        !(o.start === s.start && o.end === s.end)).length >= 2;
+    if (!s.hold && real(s)) ordinary.push(s);
+  }
+}
+
+/**
+ * The phone week shows folded all-day bars first, then timed rows by
+ * start and end. For today, `current` marks running events and `nowAt`
+ * puts the line before the first event yet to start (rows.length once
+ * all have started, null with no timed events or on another day).
+ */
+export function agendaRows(timed, bars, nowMinutes = null, writable = () => false) {
+  const rows = foldCopies(bars, writable).map(({ event, layers }) => ({
+    event, layers, allDay: true, start: null, end: null, continued: false, continues: false, current: false,
+  }));
+  const ordered = foldCopies(timed, writable);
+  ordered.sort((a, b) => a.start - b.start || a.end - b.end);
+  for (const { event, layers, start, end, continued, continues } of ordered) {
+    rows.push({
+      event, layers, allDay: false, start, end, continued, continues,
+      current: nowMinutes !== null && start <= nowMinutes && nowMinutes < end,
     });
   }
   let nowAt = null;
@@ -395,7 +423,7 @@ export function monthGrid(month) {
 export function placeMonth(events, month, zone) {
   const grid = monthGrid(month);
   const dates = grid.flat();
-  const placed = placeDays(events, dates, zone);
+  const placed = splitDays(events, dates, zone);
   const cells = dates.map((date) => ({ date, inMonth: date.slice(0, 7) === month, items: [] }));
   for (const bar of placed.allDay) {
     for (let i = bar.from; i <= bar.to; i++) cells[i].items.push({ event: bar.event, allDay: true, start: 0, continued: false });
@@ -415,32 +443,52 @@ export function placeMonth(events, month, zone) {
 export const MIN_DRAWN = 20;
 
 /**
- * Side-by-side columns for a day's overlapping segments: each gets `col` and
- * `cols`, where `cols` is the width of the run of overlapping segments it is
- * in. Overlap is judged on the drawn length, so two short events a minute
- * apart do not print over each other.
+ * Keep the day's buttons in time order, but pack holds and ordinary
+ * events independently. Each gets its starting column `col`, cluster
+ * width `cols` and number of adjacent columns it can cover, `wide`.
  */
 export function pack(segments) {
-  segments.sort((a, b) => a.start - b.start || b.end - a.end);
+  const placed = segments.map((s) => ({ ...s }));
+  markHolds(placed);
+  placed.sort((a, b) => a.start - b.start || b.end - a.end);
+  const holds = placed.filter((s) => s.hold);
+  packColumns(holds);
+  packColumns(placed.filter((s) => !s.hold));
+  // An event drawn over a hold leaves the band a strip at its edge, so the
+  // band can always be reached with a pointer.
+  for (const s of placed) {
+    s.banded = !s.hold && holds.some((h) => s.start < h.end && Math.max(s.end, s.start + MIN_DRAWN) > h.start);
+  }
+  return placed;
+}
+
+function packColumns(segments) {
   const drawnEnd = (s) => Math.max(s.end, s.start + MIN_DRAWN);
-  let cluster = [];
+  let columns = [];
   let clusterEnd = -1;
   const close = () => {
-    const cols = Math.max(0, ...cluster.map((s) => s.col)) + 1;
-    for (const s of cluster) s.cols = cols;
-    cluster = [];
+    for (const column of columns) {
+      for (const s of column) {
+        s.cols = columns.length;
+        s.wide = 1;
+        // Check the whole drawn span, including neighbours starting later.
+        for (let i = s.col + 1; i < s.cols; i++) {
+          if (columns[i].some((o) => o.start < drawnEnd(s) && drawnEnd(o) > s.start)) break;
+          s.wide++;
+        }
+      }
+    }
+    columns = [];
   };
   for (const s of segments) {
-    if (cluster.length && s.start >= clusterEnd) close();
-    const taken = new Set(cluster.filter((o) => drawnEnd(o) > s.start).map((o) => o.col));
+    if (s.start >= clusterEnd) close();
     let col = 0;
-    while (taken.has(col)) col++;
+    while (columns[col] && drawnEnd(columns[col].at(-1)) > s.start) col++;
     s.col = col;
-    cluster.push(s);
+    (columns[col] ??= []).push(s);
     clusterEnd = Math.max(clusterEnd, drawnEnd(s));
   }
-  if (cluster.length) close();
-  return segments;
+  close();
 }
 
 /** Stack all-day bars: each gets the first `row` free across its columns. */

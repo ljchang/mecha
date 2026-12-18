@@ -64,6 +64,8 @@
   );
   const hiddenCount = $derived(Object.keys(calendarView.hidden).filter((k) => calendarView.hidden[k] && !calendarView.excluded[k]).length);
   const groups = $derived(layers(answer));
+  const calendarOf = (ev) => groups.flatMap((g) => g.calendars).find((c) => c.key === ev.layer);
+  const canEdit = (event) => !!calendarOf(event)?.can_edit;
   // The columns of the hour grid: one day, or the week.
   const dates = $derived(view === 'day' ? [day] : weekDates(monday));
   // Mecha's own layers (§3.2): due tasks and the scheduled jobs' fires.
@@ -143,7 +145,7 @@
     readJobs(month);
     readOutbox();
   }
-  const week = $derived(shown && view !== 'month' ? placeDays(shown, dates, zone) : null);
+  const week = $derived(shown && view !== 'month' ? placeDays(shown, dates, zone, canEdit) : null);
   const monthly = $derived(shown && view === 'month' ? placeMonth(shown, month, zone) : null);
   const unplaced = $derived(week?.unplaced ?? monthly?.unplaced ?? []);
   // Events a month's cell lists before "+n more".
@@ -202,7 +204,6 @@
 
   // Calendars an event can be made on: writable, and not removed.
   const writable = $derived(groups.flatMap((g) => g.calendars).filter((c) => c.can_edit && !calendarView.excluded[c.key]));
-  const calendarOf = (ev) => groups.flatMap((g) => g.calendars).find((c) => c.key === ev.layer);
 
   function openNew(date, minutes) {
     // One that is drawn first: an event added to a hidden calendar would
@@ -263,7 +264,7 @@
   let drag = $state(null);
   let dragged = false;
   const mayDrag = (s) =>
-    !s.continued && !s.continues && s.event.status !== 'cancelled' && !!calendarOf(s.event)?.can_edit;
+    !s.hold && !s.continued && !s.continues && s.event.status !== 'cancelled' && canEdit(s.event);
   function dragStart(e, s, edge) {
     if (e.button !== 0 || e.pointerType === 'touch' || !mayDrag(s)) return;
     const was = draftOf(s.event, zone);
@@ -537,8 +538,10 @@
 
   const hues = $derived(layerHues(answer));
   const tint = (layer) => `--h: ${MECHA_HUES[layer] ?? hues.get(layer) ?? 258}`;
+  // What an event over a hold leaves showing of the band, at the right.
+  const BAND_STRIP = 12;
   const span = (s) =>
-    `top: ${(s.start / 60) * HOUR}px; height: ${(Math.max(s.end - s.start, MIN_DRAWN) / 60) * HOUR - 2}px; left: calc(${(s.col / s.cols) * 100}% + 1px); width: calc(${100 / s.cols}% - 3px);`;
+    `top: ${(s.start / 60) * HOUR}px; height: ${(Math.max(s.end - s.start, MIN_DRAWN) / 60) * HOUR - 2}px; left: calc(${(s.col / s.cols) * 100}% + 1px); width: calc(${(s.wide / s.cols) * 100}% - ${s.banded && s.col + s.wide === s.cols ? BAND_STRIP + 1 : 1}px);`;
   const stale = (e) => groups.some((g) => g.calendars.some((c) => c.key === e.layer && c.stale_since));
   // The two states worth a word in the detail. The field is Google's event
   // status on one provider and Graph's show-as on the other, so naming what
@@ -652,6 +655,19 @@
         <button class="chooselink" onclick={() => navigate('settings/calendars')} title="Which calendars are included is set in Settings">Choose calendars…</button>
       {/snippet}
 
+      {#snippet layerDots(item, grid)}
+        {#if item.layers.length > 1}
+          <span class="lalso" title="On {item.layers.length} calendars">
+            {#each item.layers as layer (layer)}
+              {#if !grid || layer !== item.event.layer}
+                <span class="ldot" style={tint(layer)} aria-hidden="true"></span>
+              {/if}
+            {/each}
+            <span class="sr">On {item.layers.length} calendars</span>
+          </span>
+        {/if}
+      {/snippet}
+
       {#snippet monthGridView()}
         <div class="month">
           <div class="mhead">
@@ -699,9 +715,16 @@
             {@render monthGridView()}
           </div>
         {/if}
-      {:else if wide}
-        <aside class="layers">{@render layerList()}</aside>
-        <div class="grid">
+      {:else if wide || view === 'day'}
+        {#if wide}
+          <aside class="layers">{@render layerList()}</aside>
+        {:else}
+          <details class="fold above">
+            <summary><span class="tri" aria-hidden="true">▸</span> Calendars{#if hiddenCount} · {hiddenCount} hidden{/if}</summary>
+            {@render layerList()}
+          </details>
+        {/if}
+        <div class="grid" class:phone={!wide} style:--band-strip="{BAND_STRIP}px">
           <div class="dayhead">
             <div class="gutter"></div>
             {#each dates as d (d)}
@@ -722,9 +745,10 @@
                     class:stale={stale(b.event)}
                     class:before={b.before}
                     class:after={b.after}
+                    style:--extras={b.layers.length - 1}
                     style="{tint(b.event.layer)}; left: calc({(b.from / dates.length) * 100}% + 1px); width: calc({((b.to - b.from + 1) / dates.length) * 100}% - 3px); top: {b.row * 22 + 2}px"
                     onclick={() => (picked = b.event)}
-                  >{b.event.title || 'untitled'}</button>
+                  >{b.event.title || 'untitled'}{@render layerDots(b, true)}</button>
                 {/each}
               </div>
             </div>
@@ -748,18 +772,21 @@
                   {#each day.timed as s (s.event.key + day.date)}
                     <button
                       class="ev"
+                      class:hold={s.hold}
                       class:pend={s.event.kind === 'pending'}
                       class:faint={s.event.status === 'cancelled'}
                       class:stale={stale(s.event)}
-                      class:short={s.end - s.start < 45}
+                      class:short={s.hold || s.end - s.start < 45}
                       class:on={picked?.key === s.event.key}
                       class:lifted={drag?.moved && drag.event.key === s.event.key}
+                      style:--extras={s.layers.length - 1}
                       style="{tint(s.event.layer)}; {span(s)}"
                       onpointerdown={(e) => dragStart(e, s, 'move')}
                       onclick={() => !dragged && (picked = s.event)}
                     >
                       <span class="et">{s.event.title || 'untitled'}</span>
                       <span class="ew">{s.continued ? '' : clock(s.start)}{s.continues ? ' →' : ''}</span>
+                      {@render layerDots(s, true)}
                       {#if mayDrag(s)}
                         <span class="grip" onpointerdown={(e) => dragStart(e, s, 'end')} aria-hidden="true"></span>
                       {/if}
@@ -784,7 +811,7 @@
           </details>
           {#each week.days as day, i (day.date)}
             {@const bars = week.allDay.filter((b) => b.from <= i && b.to >= i)}
-            {@const agenda = agendaRows(day.timed, bars, now?.date === day.date ? now.minutes : null, (e) => !!calendarOf(e)?.can_edit)}
+            {@const agenda = agendaRows(day.timed, bars, now?.date === day.date ? now.minutes : null)}
             <div class="lday" class:today={now?.date === day.date}>
               <div class="lhead">{dayLabel(day.date)}</div>
               {#each agenda.rows as r, n (r.event.key + day.date)}
@@ -792,7 +819,6 @@
                 <button
                   class="lrow"
                   class:allday={r.allDay}
-                  class:past={r.past}
                   class:cur={r.current}
                   class:pend={r.event.kind === 'pending'}
                   class:faint={r.event.status === 'cancelled'}
@@ -809,12 +835,7 @@
                     <span class="lt">{r.event.title || 'untitled'}</span>
                     {#if !r.allDay && r.event.location}<span class="lsub">{r.event.location}</span>{/if}
                   </span>
-                  {#if r.layers.length > 1}
-                    <span class="lalso" title="On {r.layers.length} calendars">
-                      {#each r.layers as l (l)}<span class="ldot" style={tint(l)} aria-hidden="true"></span>{/each}
-                      <span class="sr">On {r.layers.length} calendars</span>
-                    </span>
-                  {/if}
+                  {@render layerDots(r, false)}
                 </button>
               {/each}
               {#if agenda.nowAt !== null && agenda.nowAt === agenda.rows.length && agenda.rows.length}<div class="lnow"><span class="sr">Now, </span><span>{clock(now.minutes)}</span></div>{/if}
@@ -1044,9 +1065,22 @@
   .grip { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; cursor: ns-resize; }
   .ev.lifted { opacity: 0.35; }
   .ev.ghost { pointer-events: none; z-index: 3; outline: 1px solid hsl(var(--h) 55% 70%); background: hsl(var(--h) 40% 36%); cursor: grabbing; }
-  .ev.pend, .bar.pend { background: hsl(var(--h) 30% 20% / 0.55); outline: 1px dashed hsl(var(--h) 50% 62%); outline-offset: -1px; }
+  .ev.pend, .bar.pend, .lrow.pend, .lrow.cur.pend { background: hsl(var(--h) 30% 20% / 0.55); outline: 1px dashed hsl(var(--h) 50% 62%); outline-offset: -1px; }
   .ev.short { flex-direction: row; gap: 6px; align-items: baseline; padding-top: 1px; padding-bottom: 1px; }
   .ev:hover, .ev.on, .bar:hover { background: hsl(var(--h) 38% 34%); }
+  /* Only a band's label takes the pointer: the rest of it lets a click
+     through to the column, so a day under a long hold can still be clicked
+     to make an event. */
+  .ev.hold { z-index: 0; background: hsl(var(--h) 45% 48% / 0.2); pointer-events: none; }
+  .ev.hold .et, .ev.hold .ew { pointer-events: auto; }
+  /* The strip an event over the band leaves showing takes the pointer too,
+     so a band whose label is covered can still be opened. */
+  .ev.hold::after { content: ''; position: absolute; top: 0; bottom: 0; right: 0; width: var(--band-strip); pointer-events: auto; }
+  .ev.hold:hover, .ev.hold.on { background: hsl(var(--h) 45% 48% / 0.32); }
+  .ev.hold:focus-visible { outline: 2px solid hsl(var(--h) 60% 75%); }
+  .ev.hold .et { font-size: 10px; color: hsl(var(--h) 40% 80%); }
+  .ev, .bar { padding-right: calc(6px + var(--extras, 0) * 10px); }
+  .ev .lalso, .bar .lalso { position: absolute; right: 5px; top: 4px; }
   .et { font-size: 11px; font-weight: 500; line-height: 1.25; overflow: hidden; overflow-wrap: anywhere; }
   .ev.short .et { white-space: nowrap; text-overflow: ellipsis; }
   .ew { font-family: var(--mono); font-size: 9px; color: hsl(var(--h) 40% 80%); white-space: nowrap; }
@@ -1055,6 +1089,18 @@
   .stale { outline: 1px dashed hsl(var(--h) 45% 60%); outline-offset: -1px; background: hsl(var(--h) 25% 20%); }
 
   .list { flex: 1; overflow-y: auto; padding: 0 var(--gutter) 24px; display: flex; flex-direction: column; gap: 12px; }
+  /* A phone's day is the same hour grid as a wide screen's, one column
+     wide: a block's height is its length, and events at once sit side by
+     side, narrower. */
+  .fold.above { padding: 0 var(--gutter); flex-shrink: 0; }
+  /* Open, the list scrolls in its own space and never takes the grid's. */
+  .fold.above[open] { max-height: 40vh; overflow-y: auto; }
+  .grid.phone { margin: 0 var(--gutter) 10px; }
+  .grid.phone .gutter { width: 44px; }
+  .grid.phone .ev { padding: 4px calc(6px + var(--extras, 0) * 10px) 4px 6px; }
+  .grid.phone .ev .et { font-size: 13.5px; font-weight: 500; }
+  .grid.phone .ev.short { padding-top: 1px; padding-bottom: 1px; }
+  .grid.phone .ev.short .et { font-size: 12px; }
   .fold { font-size: 13px; }
   .fold summary { cursor: pointer; color: var(--text-muted); min-height: 32px; display: flex; align-items: center; gap: 6px; list-style: none; }
   .fold summary::-webkit-details-marker { display: none; }
@@ -1069,11 +1115,8 @@
      fills the row, the time sits in one column to run an eye
      down, and the title is the largest thing on it. */
   .lrow { display: flex; align-items: flex-start; gap: 10px; min-height: 46px; box-sizing: border-box; background: hsl(var(--h) 35% 26%); border: none; border-radius: 6px; color: var(--text); font: inherit; text-align: left; padding: 7px 10px 8px; cursor: pointer; }
-  .lrow.allday { min-height: 32px; padding-top: 5px; padding-bottom: 5px; align-items: center; }
+  .lrow.allday { min-height: 44px; padding-top: 5px; padding-bottom: 5px; align-items: center; }
   .lrow.cur { background: hsl(var(--h) 40% 34%); box-shadow: inset 0 0 0 1px hsl(var(--h) 55% 66%); }
-  .lrow.past { opacity: 0.6; }
-  .lrow.past.faint { opacity: 0.35; }
-  .lrow.pend { background: hsl(var(--h) 30% 20% / 0.55); outline: 1px dashed hsl(var(--h) 50% 62%); outline-offset: -1px; }
   .lw { flex: 0 0 60px; display: flex; flex-direction: column; gap: 1px; font-family: var(--mono); white-space: nowrap; padding-top: 1px; }
   .ls { font-size: 12.5px; color: var(--text); }
   .le { font-size: 11px; color: hsl(var(--h) 40% 80%); }

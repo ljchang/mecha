@@ -88,7 +88,7 @@ today, and ← and → page (↑ and ↓ stay the shared keymap's next and previ
 
 | View | Shows | Default on |
 |---|---|---|
-| Week | Seven time columns; all-day events in a strip above | a wide screen |
+| Week | Seven time columns with all-day events above on a wide screen, an agenda on a phone | a wide screen |
 | Day | One column, with the event detail beside it | a phone, and a click on a month day or a week's day name |
 | Month | Each day's first three titles and a count of the rest; on a phone, the count alone | never |
 
@@ -99,14 +99,49 @@ view; "beside it" in the day view is not built (§8).
 The split between wide and narrow follows `MailDesk` and `Mail`: one route,
 two layouts.
 
-The narrow layout draws the day and the week as an agenda: one row per
-event, filled in its calendar's colour like a block in the grid,
-with the times in one column and the title largest. An event held on two
-calendars is one row that shows both colours. On today, what is over is
-dimmed, what is running is outlined, and a line with the time sits where the
-day has got to. Its header is three rows: the pager with the date, the views
-with the two actions, then when it was read (`agendaRows` in
-`web/src/lib/calendar.js`).
+On a phone the day uses the same hour grid as on a wide screen, one column
+wide. A block's height shows how long the event lasts, and simultaneous
+events sit side by side. On 2026-12-17 the owner tried an agenda that
+joined overlapping rows and indented events under a hold. It was hard to
+tell how long events lasted and where they overlapped.
+
+The phone's week stays an agenda of plain rows, one per event, filled in
+its calendar's colour. Times line up in one column. Copies on two calendars
+fold into one row. A line marks the current time and an outline marks each
+running event. Rows stay undimmed when an event ends. The header
+gives the pager and date, the views and actions, then when the calendar
+was read.
+
+Both layouts fold copies before laying out the day (`foldCopies` in
+`web/src/lib/calendar.js`). The title and status must agree, along with
+the start and end minutes and both marks for crossing midnight. All-day
+bars compare their original dates before clipping. Untitled events,
+mecha's own layers and two bookings on the same calendar stay separate.
+The first writable copy wins, or the first copy if none is writable.
+Opening, editing and dragging address that copy alone. Its colour fills
+the grid block, with one dot per extra calendar. The agenda shows all the
+dots. The month still counts each provider event.
+
+**Holds.** The provisional rule is at least 180 minutes on that day and
+at least two other timed segments wholly inside it after folding. Equal
+starts and ends count, but an event spanning exactly the same time is
+beside it, not inside it. Only the calendar's own events with a length
+count, and only they can be holds: a job's fire, a due task and a staged
+draft are neither. Shorter spans are classified first so only ordinary
+events count towards a hold. Overlapping holds share their own columns
+behind the other buttons. Each is a faint band, opened by its label
+and in time order for the keyboard. To avoid moving a band by mistake,
+it has no drag or resize gesture. Its detail still offers the usual edits.
+An event drawn over a band stops short of the column's right edge, so a
+strip of the band shows and opens it. Where two bands overlap, the strip
+is the right-hand band's and the other is opened by its label.
+In the grid only a band's label takes the pointer, so a click elsewhere
+on it still makes an event.
+
+**Clashes.** The grid packs ordinary events separately. Within each run
+of overlaps a block takes every adjacent column to its right up to the
+first occupied during any of its drawn time, including the minimum height
+for short events.
 
 ### 3.2 Layers
 
