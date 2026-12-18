@@ -68,9 +68,10 @@ pub const MAC_VAULT_USER: &str = "_mechavault";
 /// how it is spelled: on a Mac `/var` is a link to `/private/var`, and the
 /// other spelling must not skip the check. The directory is resolved, not
 /// the socket, which need not exist yet; one that does not resolve is
-/// compared as written.
+/// compared as written. The service asks the same of the path it is
+/// started at, so the two ends agree on which path is the vault's.
 #[cfg(target_os = "macos")]
-fn is_the_vaults_path(socket: &Path) -> bool {
+pub fn is_the_vaults_path(socket: &Path) -> bool {
     let resolved = |path: &Path| -> std::path::PathBuf {
         match (path.parent(), path.file_name()) {
             (Some(dir), Some(name)) => std::fs::canonicalize(dir)

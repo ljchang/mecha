@@ -740,7 +740,7 @@ fn serve_at(
         // At the vault's own socket the account is known by name, which
         // is what shows the directory was read (`accounts::uid_is_only`);
         // at a path a caller named (a test's) it is whoever runs it.
-        if socket == Path::new(mecha_vault::relay::SOCKET) {
+        if mecha_vault::client::is_the_vaults_path(socket) {
             mecha_vault::accounts::uid_is_only(me, mecha_vault::client::MAC_VAULT_USER)?;
         } else {
             mecha_vault::accounts::uid_is_one_account(me)?;
@@ -755,6 +755,26 @@ fn serve_at(
     let key = Key::read(&key_file).map_err(|e| e.to_string())?;
     let store = Store::open(&dir, key).map_err(|e| e.to_string())?;
     let service = Arc::new(Service::new(store, owner)?.vendors(vendors.0, vendors.1));
+
+    #[cfg(target_os = "macos")]
+    {
+        // A socket this process binds is its own user's at `0600`. Bound
+        // by anyone but the owner it answers, the owner could never
+        // connect: a vault that comes up and answers nobody. Under its
+        // daemon launchd makes the socket the owner's and hands it over,
+        // so this is the daemon's user started by hand, refused by name.
+        // Root's is root's to answer for (a test run as root).
+        // SAFETY: getuid cannot fail.
+        let me = unsafe { libc::getuid() };
+        if handed.is_none() && me != owner && me != 0 {
+            return Err(format!(
+                "launchd handed over no socket, and one user {me} binds is its own at 0600, \
+                 so user {owner}, whom the vault answers, could never connect: start the \
+                 vault by its daemon (`sudo launchctl kickstart system/mecha.vault`), or as \
+                 user {owner}"
+            ));
+        }
+    }
 
     // A socket file left by a service that died is cleared. One that
     // answers is another vault, and two must not share a directory. A

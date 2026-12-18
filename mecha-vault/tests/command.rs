@@ -230,6 +230,37 @@ fn a_service_that_cannot_keep_its_promises_does_not_start() {
     assert!(!socket.exists());
 }
 
+/// On a Mac a vault that binds its own socket for an owner who is not the
+/// user running it would answer nobody, the socket being that user's at
+/// `0600`: refused by name, not started.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_vault_binding_for_another_user_is_refused_on_a_mac() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let uid = me(dir);
+    if uid == 0 {
+        return;
+    }
+    let out = Command::new(VAULT)
+        .arg("--socket")
+        .arg(dir.join("s.sock"))
+        .arg("serve")
+        .arg("--dir")
+        .arg(dir.join("store"))
+        .arg("--key-file")
+        .arg(key(dir))
+        .arg("--owner-uid")
+        .arg((uid + 1).to_string())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("could never connect"), "{said}");
+    assert!(!dir.join("s.sock").exists(), "a socket was bound anyway");
+}
+
 #[test]
 fn a_second_service_on_one_socket_is_refused_and_a_dead_ones_socket_is_cleared() {
     let tmp = tempfile::tempdir().unwrap();
