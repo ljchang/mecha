@@ -8,6 +8,13 @@
 /// 441), and an update that put one on this uid would make it the same
 /// principal to the kernel, able to read the key (`VAULT-DESIGN.md` §12.2).
 /// Asked at every start, so it holds after the update as well.
+///
+/// The read must list the uid's own account: none found is a refusal, not
+/// a free id. That is what shows the directory was read and not the flat
+/// `/etc/passwd` alone, which holds `root`, `nobody` and the accounts
+/// Apple ships (measured, macOS 26) and none made since: the vault's
+/// account, which `dscl` made, and the owner's exist only in the
+/// directory, so a read without it finds no account and refuses.
 pub fn uid_is_one_account(uid: u32) -> Result<(), String> {
     let names = accounts_with_uid(uid)?;
     match names.len() {

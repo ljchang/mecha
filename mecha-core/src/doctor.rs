@@ -769,7 +769,17 @@ impl MailStores {
 /// Best-effort throughout: each check appends what it found, a failed check
 /// appends a finding about the failure, and no check can stop another.
 pub fn examine(home: &Path, now: DateTime<Utc>) -> Vec<Finding> {
-    examine_with(home, &MailStores::of_owner(), now)
+    #[allow(unused_mut)]
+    let mut findings = examine_with(home, &MailStores::of_owner(), now);
+    // The one check that reads the machine and not a store, so here and
+    // not in `examine_with`: a test's empty home must stay healthy on a
+    // Mac whose own vault is installed with FileVault off.
+    #[cfg(target_os = "macos")]
+    findings.extend(check_filevault(
+        Path::new(VAULT_DAEMON_PLIST).exists(),
+        filevault_status,
+    ));
+    findings
 }
 
 /// [`examine`], with the mail crate's stores given rather than located.
@@ -797,11 +807,6 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
     findings.extend(check_followups(&home.join("followups"), now));
     findings.extend(check_job_proposals(&home.join("job-proposals")));
     findings.extend(check_statements(home));
-    #[cfg(target_os = "macos")]
-    findings.extend(check_filevault(
-        Path::new(VAULT_DAEMON_PLIST).exists(),
-        filevault_status,
-    ));
     findings.extend(check_frontdoor(&home.join("requests"), now, charter));
     findings.extend(check_triggers(&home.join("triggers"), now, charter));
     findings.extend(check_hud(&home.join("hud"), now));
@@ -1660,11 +1665,6 @@ fn check_job_proposals(root: &Path) -> Vec<Finding> {
     out
 }
 
-/// The owner's marks of card statements (`statement::Marks`): only whether
-/// each month's file reads. One that does not is a month no mail can be
-/// marked for, since the month's list is added up from that file. Whether
-/// the vault holds the same list is not asked: that is a socket, and this
-/// reads files.
 /// Where the Mac vault's installer puts its daemon: its presence is what
 /// says the vault is installed here.
 #[cfg(target_os = "macos")]
@@ -1717,6 +1717,11 @@ fn check_filevault(
     }]
 }
 
+/// The owner's marks of card statements (`statement::Marks`): only whether
+/// each month's file reads. One that does not is a month no mail can be
+/// marked for, since the month's list is added up from that file. Whether
+/// the vault holds the same list is not asked: that is a socket, and this
+/// reads files.
 fn check_statements(home: &Path) -> Vec<Finding> {
     let months = match crate::statement::Marks::under(home).months() {
         Ok(months) => months,
@@ -3725,8 +3730,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// No marks is no finding, and neither is a month that reads; a month
-    /// whose file does not read is named, and the others are still read.
+    /// FileVault off is a finding where the Mac's vault is installed, and
+    /// nowhere else; a state that could not be read is one too.
     #[test]
     fn filevault_off_is_a_finding_only_where_the_vault_is_installed() {
         let on = || Ok::<_, String>("FileVault is On.".to_string());
@@ -3747,6 +3752,8 @@ mod tests {
         assert!(found[0].detail.contains("no fdesetup"), "{:?}", found[0]);
     }
 
+    /// No marks is no finding, and neither is a month that reads; a month
+    /// whose file does not read is named, and the others are still read.
     #[test]
     fn a_month_of_marked_statements_that_does_not_read_is_named() {
         let home = std::env::temp_dir().join(format!("mecha-doctor-stmt-{}", uuid::Uuid::new_v4()));

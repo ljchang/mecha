@@ -924,18 +924,31 @@ fn has_access_list(path: &Path) -> Result<bool, String> {
 /// Says on the vault's log when FileVault is not on, or cannot be read.
 #[cfg(target_os = "macos")]
 fn filevault_warning() {
-    match std::process::Command::new("/usr/bin/fdesetup")
+    let said = std::process::Command::new("/usr/bin/fdesetup")
         .arg("status")
         .output()
-    {
-        Ok(out) if String::from_utf8_lossy(&out.stdout).starts_with("FileVault is On") => {}
-        Ok(out) => eprintln!(
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .map_err(|e| e.to_string());
+    if let Some(warning) = filevault_warning_for(said) {
+        eprintln!("{warning}");
+    }
+}
+
+/// The warning for what `fdesetup status` printed, or for why it could not
+/// be run. Only "FileVault is On" is silent: an answer that is anything
+/// else, an empty one from a command that failed, and a command that did
+/// not run each warn, so a start whose log holds no warning read "On".
+#[cfg(target_os = "macos")]
+fn filevault_warning_for(said: Result<String, String>) -> Option<String> {
+    match said {
+        Ok(said) if said.starts_with("FileVault is On") => None,
+        Ok(said) => Some(format!(
             "mecha-vault: warning: FileVault is not on ({}); the key file can be read from a copied disk",
-            String::from_utf8_lossy(&out.stdout).trim()
-        ),
-        Err(e) => eprintln!(
+            said.trim()
+        )),
+        Err(e) => Some(format!(
             "mecha-vault: warning: whether FileVault is on could not be read ({e})"
-        ),
+        )),
     }
 }
 
@@ -1106,6 +1119,19 @@ mod key_file_tests {
             assert!(done.success());
         }
         path
+    }
+
+    /// Only "FileVault is On" is silent at a start: off, an empty answer
+    /// (a command that failed) and a command that did not run each warn.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn every_filevault_answer_but_on_warns() {
+        assert_eq!(filevault_warning_for(Ok("FileVault is On.\n".into())), None);
+        let off = filevault_warning_for(Ok("FileVault is Off.\n".into())).unwrap();
+        assert!(off.contains("FileVault is Off."), "{off}");
+        assert!(filevault_warning_for(Ok(String::new())).is_some());
+        let unread = filevault_warning_for(Err("not found".into())).unwrap();
+        assert!(unread.contains("could not be read"), "{unread}");
     }
 
     /// An access list reads past the mode, so a key carrying one is

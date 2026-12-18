@@ -145,11 +145,17 @@ place_relay() {
 # for system accounts (below 500), or nothing. From the top down, away from
 # where Apple's own sit (`_oahd` is 441); the service refuses at every
 # start a uid another account shares, should an update land one there.
+# A `dscl` that fails is not an id that is free: the search's own status is
+# read (0 with or without a match, measured), so a failure refuses by name
+# and never plants a second account on a used id.
 free_system_id() {
-  local id
+  local id user group
   for id in $(seq 499 -1 400); do
-    if ! dscl . -search /Users UniqueID "$id" | grep -q . \
-      && ! dscl . -search /Groups PrimaryGroupID "$id" | grep -q .; then
+    user=$(dscl . -search /Users UniqueID "$id") \
+      || die "dscl could not be asked whether uid $id is free"
+    group=$(dscl . -search /Groups PrimaryGroupID "$id") \
+      || die "dscl could not be asked whether gid $id is free"
+    if [ -z "$user" ] && [ -z "$group" ]; then
       echo "$id"
       return
     fi

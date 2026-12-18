@@ -64,9 +64,27 @@ pub const MAC_VAULT_USER: &str = "_mechavault";
 /// nothing is sent until the other end is shown to be the vault's user; a
 /// path a caller named (a test's) is the caller's to vouch for. Linux's
 /// socket sits in a directory only root can write, so the name is proof.
+/// Whether `socket` names the vault's own socket, by where it is and not
+/// how it is spelled: on a Mac `/var` is a link to `/private/var`, and the
+/// other spelling must not skip the check. The directory is resolved, not
+/// the socket, which need not exist yet; one that does not resolve is
+/// compared as written.
+#[cfg(target_os = "macos")]
+fn is_the_vaults_path(socket: &Path) -> bool {
+    let resolved = |path: &Path| -> std::path::PathBuf {
+        match (path.parent(), path.file_name()) {
+            (Some(dir), Some(name)) => std::fs::canonicalize(dir)
+                .map(|dir| dir.join(name))
+                .unwrap_or_else(|_| path.to_path_buf()),
+            _ => path.to_path_buf(),
+        }
+    };
+    resolved(socket) == resolved(Path::new(crate::relay::SOCKET))
+}
+
 #[cfg(target_os = "macos")]
 fn peer_is_the_vault(socket: &Path, stream: &UnixStream) -> Result<(), Refused> {
-    if socket != Path::new(crate::relay::SOCKET) {
+    if !is_the_vaults_path(socket) {
         return Ok(());
     }
     let refused = |message: String| Refused {
@@ -134,6 +152,18 @@ fn answered_by(socket: &Path, stream: &UnixStream, want: libc::uid_t) -> Result<
 #[cfg(all(test, target_os = "macos"))]
 mod peer_tests {
     use super::*;
+
+    /// The vault's path under its other spelling is still the vault's, so
+    /// the peer check is not skipped by naming `/private/var`; a path
+    /// elsewhere is the caller's.
+    #[test]
+    fn the_vaults_path_is_known_by_either_spelling() {
+        let written = Path::new(crate::relay::SOCKET);
+        assert!(is_the_vaults_path(written));
+        let other = Path::new("/private").join(written.strip_prefix("/").unwrap());
+        assert!(is_the_vaults_path(&other), "{other:?}");
+        assert!(!is_the_vaults_path(Path::new("/tmp/mecha-vault.sock")));
+    }
 
     /// A listener of the expected uid passes; one of any other is refused
     /// before a byte is written, and says so.
