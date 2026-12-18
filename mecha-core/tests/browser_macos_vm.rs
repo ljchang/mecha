@@ -605,7 +605,8 @@ fn a_vm_with_a_network_device_is_refused_by_the_inside_program() {
 /// addresses (its LAN, its tailnet, the VM gateway) and at loopback, and
 /// the Mac's own names resolve to nothing. The same probe in a VM given a
 /// network reaches each address but loopback, which there is the VM's own
-/// (the control).
+/// (the control); for loopback the control is the Mac's own connection to
+/// the same listener.
 #[test]
 fn the_vm_reaches_no_address_of_the_mac() {
     let Some(launcher) = launcher() else { return };
@@ -657,8 +658,19 @@ fn the_vm_reaches_no_address_of_the_mac() {
             "the control did not reach {address}: {control}"
         );
     }
-    // The VM's own loopback is not the Mac's, in either mode.
+    // The VM's own loopback is not the Mac's, in either mode. No VM can
+    // be the control for that, so the Mac is: the listener answers at its
+    // own loopback after both probes, which is what makes "not reached"
+    // mean the wall and not a listener that was never there.
     assert!(!control.contains("REACHED 127."), "{control}");
+    for address in mine.iter().filter(|a| a.starts_with("127.")) {
+        std::net::TcpStream::connect((address.as_str(), port))
+            .unwrap_or_else(|e| panic!("the Mac's own {address}:{port} did not answer: {e}"));
+    }
+    assert!(
+        mine.iter().any(|a| a.starts_with("127.")),
+        "no loopback among {mine:?}"
+    );
 }
 
 /// No file of the Mac is in the VM; the same read with its directory
