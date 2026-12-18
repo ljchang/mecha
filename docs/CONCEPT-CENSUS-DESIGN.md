@@ -4,6 +4,12 @@
 `census::count`) and has been run; `HISTORY.md` has the entry ("The
 concept graph, steps 0 to 5"), and §10 below says what the run changed.
 
+**Addendum, 2026-12-18.** `CONCEPT-POINT-DESIGN.md` is the proposed
+text of the next version of this contract: the run as the episode
+(§3 check 5 and §10's fourth row here), a forecast at every batch
+boundary, and a scheduled firing as its own unit (§5 here). Nothing
+below is edited for it.
+
 2026-12-15. Step 2 of `CONCEPT-GRAPH-DESIGN.md` §13. Version 1 of the
 census contract.
 
