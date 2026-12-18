@@ -21,7 +21,9 @@
 //! timer list, then every service's state at once), each under a timeout —
 //! plus, per row, one question-store read for each `waiting` trigger row
 //! (at most `TRIGGER_ROWS`), one transcript read for each failed trigger row
-//! (its ledger row carries no reading of its taint), and one for each woken
+//! (its ledger row carries no reading of its taint) and for each `ok` row
+//! whose counts show a refused call or do not say (to name the guard; a
+//! row refused nothing opens no file), and one for each woken
 //! follow-up in the seven-day window, as the board's run summaries read
 //! theirs.
 

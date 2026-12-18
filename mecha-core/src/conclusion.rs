@@ -8,10 +8,15 @@
 //! as the answer, and a run whose send was refused says so only in whatever
 //! the model chose to write last.
 //!
-//! [`Conclusion`] is the one answer, and it is **a pure function of the
-//! record**. The ledger keeps counts for runs without call rows, so a row written
-//! before this module existed has one too, and what a run says about its own
-//! work never enters it (`CLAUDE.md`, "everything a model says about its own
+//! [`Conclusion`] is the one answer, and it is **derived from what was
+//! recorded and nothing else**: [`Facts::conclusion`] is a pure function,
+//! and what a run says about its own work never enters it. The record is
+//! in two places, though. A ledger row or an outcome holds counts; the
+//! run's transcript holds one row per call, which says *which* guard
+//! refused. So [`RunRecord::ending_in`] and [`Turn::read`] read a file,
+//! and a row whose counts show a refusal while its transcript is gone
+//! concludes with the counts alone and names no guard. A row written
+//! before this module existed has counts and so has a conclusion too (`CLAUDE.md`, "everything a model says about its own
 //! work is hearsay").
 //!
 //! It says how the run *ended*. Whether a question it parked has since been
@@ -272,12 +277,16 @@ impl Turn {
     }
 
     fn scan(path: &Path, during: Option<Window>, first: bool) -> anyhow::Result<Self> {
-        // This runs on a poll. Skip message bodies and future record types
-        // without decoding them as messages or mistaking prose for a call.
+        // This runs on a poll, and a transcript is mostly message bodies.
+        // `record` is the serde tag, so it is the first key of every line
+        // this crate writes: the kind is read off the front of the line and
+        // a body is never tokenized. A line shaped otherwise is parsed for
+        // its tag, so prose inside a message is never mistaken for a call.
         #[derive(Deserialize)]
         struct Tag {
             record: String,
         }
+        const FRONT: &str = "{\"record\":\"";
         let mut turn = Self::default();
         let mut calls = Calls::default();
         let mut run = None;
@@ -287,8 +296,18 @@ impl Turn {
             if line.trim().is_empty() {
                 continue;
             }
-            let tag: Tag = serde_json::from_str(&line)?;
-            match tag.record.as_str() {
+            let parsed;
+            let kind = match line
+                .strip_prefix(FRONT)
+                .and_then(|rest| rest.split_once('"'))
+            {
+                Some((kind, _)) => kind,
+                None => {
+                    parsed = serde_json::from_str::<Tag>(&line)?.record;
+                    parsed.as_str()
+                }
+            };
+            match kind {
                 "call" | "outcome" | "taint" => {}
                 "run_error" if first => break,
                 "run_error" | "message" | "rewrite" | "extend" | "config" => {
@@ -353,7 +372,14 @@ impl RunRecord {
                 ending.conclusion = Conclusion::Skipped
             }
             RunStatus::Unknown => ending.conclusion = Conclusion::Unknown,
-            RunStatus::Ok if self.session_id.is_some() => {
+            // The ledger's own counts say whether anything was refused.
+            // Where they say nothing was, the rows could only agree, and
+            // this is read for every row of a polled feed: no file is
+            // opened. A row from before the count was kept is read.
+            RunStatus::Ok
+                if self.session_id.is_some()
+                    && (self.tool_denied != Some(0) || self.blocked_sends > 0) =>
+            {
                 let turn = sessions
                     .zip(self.session_id.as_deref())
                     .and_then(|(dir, id)| {
@@ -673,6 +699,41 @@ mod tests {
         assert_eq!(row.conclusion(), Conclusion::Unknown);
         row.stop_cause = Some(StopCause::Shutdown);
         assert_eq!(row.conclusion(), Conclusion::Incomplete);
+    }
+
+    /// The feed polls every row. A row whose own counts say nothing was
+    /// refused has nothing to learn from its transcript and opens no file,
+    /// so a transcript that is gone does not make it unknown.
+    #[test]
+    fn a_row_refused_nothing_is_concluded_without_its_transcript() {
+        let _home = crate::work::tests::HomeGuard::new();
+        let mut row = RunRecord::started("check", None, false);
+        row.status = RunStatus::Ok;
+        row.session_id = Some("gone".into());
+        row.tool_calls = 3;
+        row.tool_denied = Some(0);
+        assert_eq!(row.conclusion(), Conclusion::Done);
+        row.tool_denied = Some(1);
+        assert_eq!(row.conclusion(), Conclusion::Unknown);
+        row.tool_denied = Some(0);
+        row.blocked_sends = 1;
+        assert_ne!(row.conclusion(), Conclusion::Done);
+    }
+
+    /// A message body that quotes a call record is not a call, and a line
+    /// not written tag first is still read by its tag.
+    #[test]
+    fn the_kind_is_read_off_the_front_of_a_line_and_prose_is_never_a_call() {
+        let dir = crate::testdir::TestDir::new("front");
+        let path = dir.join("test.jsonl");
+        let outcome = serde_json::json!({"record":"outcome","stop_cause":"completed",
+            "tool_calls":1, "tool_denied":0});
+        let prose = serde_json::json!({"record":"note-from-a-later-build",
+            "text": call("blocked", Some("interlock"), 0).to_string()});
+        std::fs::write(&path, format!("{prose}\n {outcome}\n")).unwrap();
+        let ending = Turn::read(&path, None).unwrap().ending(false, false);
+        assert_eq!(ending.conclusion, Conclusion::Done);
+        assert!(ending.blocked_by.is_none());
     }
     #[test]
     fn only_denied_and_blocked_are_refusals_and_only_guards_have_names() {
