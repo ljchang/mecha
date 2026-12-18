@@ -333,11 +333,14 @@ an unknown word loads as unknown. `closures.jsonl` already records closes
 and reopens with an actor; this is that record for every change. It
 cannot be rebuilt afterwards, which is why it is the first thing built.
 
-**For mail**, three additions to a thread's record:
+**For mail**, three things kept about a thread, in a log beside the triage
+store (`mail_events`):
 
-- **A kind**, beside the bucket: `work`, `request`, `informational`,
-  `automated`, `spam`. The bucket says whether a reply is owed. The kind
-  says what the thread costs.
+- **What the thread was read as**, in words the classifier already
+  produces: the bucket, the request type, what was proposed, the topic
+  tags, and the prefilter rule when one decided it. No separate "kind"
+  (dropped 2026-12-18: four of its five values restated these, and the
+  fifth was vague).
 - **Reply events**: when a thread that needed a reply arrived, when the
   reply went out, and who wrote it (the owner; mecha; mecha, edited).
 - **The tasks it spawned**, from the link §9 needs.
@@ -350,7 +353,8 @@ cannot be rebuilt afterwards, which is why it is the first thing built.
   asks left unanswered.
 - What mecha took off the owner: tasks finished alone, steps removed.
 - How well it manages: lane moves, plan edits, drafts rewritten.
-- Mail: volume and mix by kind; replies sent; arrival to reply by kind;
+- Mail: volume and mix by what it was read as; replies sent; arrival to
+  reply by request type and topic;
   tasks per thread; replies owed now and the oldest.
 
 Rules:
@@ -359,8 +363,10 @@ Rules:
   is not shown.
 - **A count of finished tasks is never shown alone.** It rewards small
   tasks. It is shown with cycle time and weighted by project rank.
-- **The kind is a model's reading and is shown with its correction
-  rate.**
+- **What a thread was read as is a model's reading and is shown with its
+  correction rate.** Types of mail come from measured cost (time to
+  reply, tasks spawned, drafts edited) grouped by these words and by
+  sender, not from a category chosen in advance.
 - **The comparison starts with the log.** The board's two timestamps give
   a rough before: tasks are closed in bursts, so the gap between them
   overstates how long work took.
@@ -400,9 +406,11 @@ corrected.
 
 ## 12. Decisions for the owner
 
-Each has a recommendation. None is settled.
+Each has a recommendation. W1 to W5, W8 and W9 were ruled by the owner on
+2026-12-18; W6 and W7 are open.
 
 **W1. Does mecha start work on a capture without being asked?**
+**Ruled 2026-12-18: the recommendation. Every capture is read; work starts unasked only for shapes the owner has turned to *do*, and every other shape offers.**
 Today a run starts only when the owner hands a task over, or through a
 follow-up or a schedule the owner accepted. The workflow rule in
 `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` was that nothing there starts an
@@ -415,6 +423,7 @@ agent by itself, and F1 amended it for an accepted follow-up only.
 - Nothing is automatic; a marker at capture hands the task to mecha.
 
 **W2. How is priority set?**
+**Ruled 2026-12-18: the recommendation. Rank on the project, inherited by its tasks, and one "now" flag on a task.**
 §3.2 of `TASK-AGENT-DESIGN.md` refused a priority field.
 - Rank on the project, inherited by its tasks, and one "now" flag on a
   task (recommended).
@@ -422,10 +431,12 @@ agent by itself, and F1 amended it for an accepted follow-up only.
 - Keep §3.2: dates only.
 
 **W3. Does the owner's own task get a working-on status?**
+**Ruled 2026-12-18: yes, a seventh status the owner sets by moving the card.**
 - Yes, a seventh status the owner sets by moving the card (recommended).
 - No; the board's middle column holds only what mecha is running.
 
 **W4. May a task close without the owner?**
+**Ruled 2026-12-18: the recommendation. The manager closes its own steps; a board task closes on the owner's word or on a harness-observed fact the shape names, and the card says which.**
 D6 and `GOAL-SYSTEM-DESIGN.md` §5.4 say only the owner closes.
 - The manager closes its own steps. A board task closes on the owner's
   word, or on a harness-observed fact the shape names (the list item was
@@ -433,6 +444,7 @@ D6 and `GOAL-SYSTEM-DESIGN.md` §5.4 say only the owner closes.
 - Only the owner, always.
 
 **W5. How do asks reach the owner?**
+**Ruled 2026-12-18: the bell, for every ask as it arises. Not the recommendation: the digest is not the channel.**
 - One list, a daily digest in the morning briefing, and the bell only for
   an ask with a date inside the day (recommended).
 - The bell for every ask as it arises.
@@ -446,11 +458,13 @@ D6 and `GOAL-SYSTEM-DESIGN.md` §5.4 say only the owner closes.
 - Yes, standing instructions per project.
 
 **W8. Where does mail join?**
+**Ruled 2026-12-18: the recommendation. Tasks and runs carry projects first; threads and notes follow.**
 - Tasks and runs carry projects first; threads and notes follow when the
   thread record has its link (recommended).
 - Everything at once.
 
 **W9. Where does a reminder reach the owner away from the screen?**
+**Ruled 2026-12-18: the recommendation. D4 stands; a reminder is an ask in the bell and the briefing.**
 D4 of `AUTOPILOT-DESIGN.md` keeps notifications inside the web app.
 - Keep D4; a reminder is an ask in the bell and the briefing
   (recommended to start).
