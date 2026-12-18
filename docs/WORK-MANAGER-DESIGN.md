@@ -158,7 +158,9 @@ no design changes what an unattended run may do. This one does not.
   an owner's run does today: the quiet rule is for a run known to be the
   manager's, and unknown is never read as that.
 - **Work yields to the owner.** Manager runs take a background seat
-  (`permit.rs`) and wait while a chat or a call holds the model.
+  (`permit.rs`), one of the few that module keeps for unattended work,
+  so the model is never filled with them. It reserves and does not
+  preempt: a run in flight is not stopped for a chat.
 - **One task, one conversation.** §2.5 of `TASK-AGENT-DESIGN.md` refused
   "do my whole board": one run over many tasks would carry the union of
   everything it read, and its review would be a wall. That stands. The
@@ -175,7 +177,11 @@ no design changes what an unattended run may do. This one does not.
   nothing changes before then. §5.4 counts the owner's close as
   acceptance because only the owner could close; a close nobody made is
   not that, so the appraisal reads the actor the log records
-  (`closure::Actor`) and counts only the owner's. A model's word never
+  (`closure::Actor`) and counts only the owner's. So does every other
+  reader of a close: `success.rs` derives an owner-verified success from
+  a `done` close and leaves out only an unknown actor, which is safe
+  today because the log has no word for the harness. The step that adds
+  that word changes those readers in the same pull request. A model's word never
   closes a task.
 
 What text reaches a manager run is unchanged. A run seeded from mail gets
@@ -421,13 +427,13 @@ into three bins:
 
 Every intervention is a record the log holds once its step is built
 (§13, step 1 says which): a lane the owner
-moved, a plan edited, a draft rewritten, an ask ignored, a label or a kind
+moved, a plan edited, a draft rewritten, an ask ignored, a label or a reading
 corrected.
 
 - **`attempts.rs` already reads a verdict off the owner's acts.** A
   manager's attempt joins it unchanged: sent as written is good, edited is
   not good enough, rejected or steered is bad, nothing is no verdict.
-- **Corrections to a thread's kind and to a capture's shape are field
+- **Corrections to what a thread was read as and to a capture's shape are field
   corrections**, the form `MAIL-UX-DESIGN.md` §6 keeps, and they feed the
   same few-shot pool.
 - **What the owner did is a label too.** A thread read as informational
@@ -515,7 +521,7 @@ above:
 | F1, `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` | only an accepted follow-up starts a run by itself | W1 |
 | B1, same | one door per act | the act is on the card (§6) |
 | D6, `TASK-AGENT-DESIGN.md`; §5.4, `GOAL-SYSTEM-DESIGN.md` | only the owner closes a board task | W4: also a harness-observed fact the shape names |
-| J4, same | Jobs is a Tasks sub-tab | Autopilot takes it, as that design proposed |
+| J4, `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` | Jobs is a Tasks sub-tab | Autopilot takes it, as that design proposed |
 | D5, D6, `AUTOPILOT-DESIGN.md` | open | §5 |
 
 Unchanged, and relied on: the typed extraction (`MAIL-UX-DESIGN.md` §0),
@@ -566,11 +572,15 @@ that design, it says so, and it is built once.
 12. **Retire the old Tasks sub-tabs**, which is step 8 of the Autopilot
     design.
 
-Three pieces of the Autopilot design have no step here and are built
+Four pieces of the Autopilot design have no step here and are built
 beside these, since they touch other files: `Conclusion` reading the
 call records, the quiet token with the no-model pre-check for schedules
-(its step 6), and other senders joining the bell (the rest of its step
-7).
+(its step 6), other senders joining the bell (the rest of its step 7),
+and the harness-sourced pick and evidence for an ask
+(`AUTOPILOT-DESIGN.md` §5.1). Until that last piece is built, an ask
+shows the question, its options and the taint warning, and no pick or
+evidence at all: a run's own account is never shown in their place,
+which is what keeps §6's "harness words only".
 
 ## 14. Not in this design
 
