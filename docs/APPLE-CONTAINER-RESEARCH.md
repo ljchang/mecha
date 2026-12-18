@@ -655,6 +655,14 @@ Debian image with Chromium, under `$F --read-only --tmpfs /tmp`, booted
 and ran. That image has `/etc` in it; the scratch image's case, #1737's,
 is still open.
 
+**[M]** *Measured 2026-12-17* (container 1.7.1, default kernel, a Debian
+image, for `BROWSER-DESIGN.md` §12.3): `--tmpfs` takes a `:size=` suffix
+and the size holds. Under `--network none --read-only --tmpfs
+/tmp:size=256m` the VM mounts `/tmp` as `tmpfs … size=262144k`, and a
+write of 300 MiB stops at 256 MiB; the same run with plain `--tmpfs /tmp`
+mounts 563,784 KiB (the control). This is the reference for it; the
+design doc cites the figures it uses.
+
 **M-C5: the memory ceiling holds.** Expect a kill (137) or `MemoryError`,
 and never `536870912`.
 
