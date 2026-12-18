@@ -842,8 +842,9 @@ what narrow the first step; nothing here removes the second.
   (`vm::finished_here`). This narrows the hold and does not end it: the
   sweep runs at a start and before a browse, so such a VM is held until
   this process's next browse or its exit, and a `serve` that never
-  browses again holds it until it stops; `mecha doctor` names it
-  meanwhile. Names cannot collide, a call's with the one
+  browses again holds it until it stops. Only the failed delete's log line says so
+  meanwhile: `mecha doctor` names a VM whose owner is gone or unreadable,
+  and this one's owner is alive. Names cannot collide, a call's with the one
   before it in the same run included (whose VM stays listed for up to
   20 s, §12.4): each call's VM is `mecha-browser-` and a fresh UUID. The sweep finds VMs by their name or their labels
   in `container list --all --format json` (stopped ones too, which a
