@@ -341,6 +341,14 @@ pub fn finished_here(listed: &Listed, me: u32, still_in_use: impl Fn(&str) -> bo
         && !still_in_use(&listed.id)
 }
 
+/// Whether a delete failed only because there was no such VM, which is
+/// how `container` 1.7.1 answers for one `--rm` has already removed
+/// (measured 2026-12-18: `Error: notFound: "container with ID … not
+/// found"`, exit 1).
+fn already_gone(stderr: &[u8]) -> bool {
+    String::from_utf8_lossy(stderr).contains("notFound")
+}
+
 impl Run {
     pub fn name(&self) -> &str {
         &self.name
@@ -363,15 +371,17 @@ impl Drop for Run {
                 .env_clear()
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
+                .output();
             in_use()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&name);
-            match deleted {
-                Ok(status) if status.success() => {}
-                Ok(status) => tracing::warn!(
+            match deleted.map(|out| (out.status, already_gone(&out.stderr))) {
+                Ok((status, _)) if status.success() => {}
+                // `--rm` got there first: a client that ended by itself
+                // removes its VM, and the delete then finds none.
+                Ok((_, true)) => {}
+                Ok((status, false)) => tracing::warn!(
                     "browser VM {name} was not deleted at the end of its call ({status}); \
                      it runs until this mecha exits and the next start's sweep"
                 ),
@@ -646,8 +656,15 @@ mod mac {
                 Err(why) => Err(Unready::Wall(why)),
             };
             match answer {
-                Err(Unready::Image(why)) => Err(Unready::Image(why)),
-                answer => FOUND.get_or_init(|| answer).clone(),
+                // Only a found VM is kept. Every other answer comes from
+                // the image query, which is asked again: an image not
+                // built yet (BRM4), and a query that failed or could not
+                // be read, which is `container`'s moment and not this
+                // process's verdict. Kept, that one would refuse every
+                // agent a long `serve` builds afterwards, image or no.
+                // The wall's own answers are kept by `wall_kept`.
+                Ok(vm) => FOUND.get_or_init(|| Ok(vm)).clone(),
+                Err(why) => Err(why),
             }
         }
 
@@ -990,6 +1007,17 @@ mod tests {
             ),
             Fate::Unreadable(_)
         ));
+    }
+
+    /// A delete that finds no VM is one `--rm` beat, not a VM left
+    /// running; any other failure is.
+    #[test]
+    fn a_delete_that_finds_no_vm_is_not_a_vm_left() {
+        assert!(already_gone(
+            b"Error: notFound: \"container with ID mecha-browser-1 not found\"\n"
+        ));
+        assert!(!already_gone(b"Error: internalError: \"XPC timeout\"\n"));
+        assert!(!already_gone(b""));
     }
 
     /// The shape `container` 1.7.1 prints, cut down; anything else is an
