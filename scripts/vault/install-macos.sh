@@ -512,6 +512,14 @@ tmutil addexclusion "$KEY" \
 [ "$(tmutil isexcluded "$KEY" | awk '{print $1}')" = "[Excluded]" ] \
   || die "$KEY is not excluded from Time Machine after tmutil addexclusion"
 
+# The new binary runs under the daemon's profile before it replaces the
+# old: a vault that serves launchd's socket only confined, behind a profile
+# that does not apply, would refuse every start. Rendered for the new
+# binary's own path, since the profile names what it may run by path.
+binary_at=$(cd "$(dirname "$binary")" && pwd -P)/$(basename "$binary")
+sandbox-exec -p "$(daemon_profile "$binary_at" "/private$HOME_DIR" "/private$VENDORS" "/private$SOCKET")" "$binary_at" --help >/dev/null \
+  || die "$binary does not run under the vault's Seatbelt profile; nothing more was changed"
+
 install -o root -g wheel -m 0755 "$binary" "$BIN.new"
 mv -f "$BIN.new" "$BIN"
 echo "installed $BIN"

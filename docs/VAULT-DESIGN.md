@@ -1347,8 +1347,10 @@ more are a Mac's own**, each named with what is built against it:
   launchd's socket only where the kernel says it is confined
   (`sandbox_check`, `confinement_refusal`), so a plist without the wrapper
   refuses the start by name; a socket the vault binds itself (a start by
-  hand, a test's) is not asked. The installer also runs the installed
-  binary under the profile before launchd is given it. **A missing grant
+  hand, a test's) is not asked. The installer runs the new binary under
+  the profile before it replaces the old one, and the installed one again
+  before launchd is given it, so a profile that does not apply changes
+  nothing. **A missing grant
   of `fdesetup`'s is never a silent pass**: without one it answers "Off"
   or nothing, and V22's warning says so.
 - **The socket's directory is not the vault's.** On Linux
