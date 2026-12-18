@@ -9807,6 +9807,9 @@ reboot. The owner can clear stale ownership with `workflow recover --reason` onl
 after confirming the old runner stopped. Recovery preserves partial effects and
 delivery uncertainty; `finish_task` requires the originating `run_id`, so an old
 completion or dropped guard cannot overwrite a replacement run.
+`WorkflowStore::start_task` records `started_by` alongside the new run id.
+The feed reads it only for a matching task and session. The writer uses
+the copy on `WorkflowRun` so a later start cannot change which rule applies.
 
 Web/voice turns record the incoming message before claiming the workflow run.
 A rejected transcript append leaves prior workflow verification untouched; it
@@ -10156,7 +10159,11 @@ the app's shell.
   summary never rides in one: it is read at a glance, out of the context
   that marks prose as a model's, and a run that read outside content would
   otherwise choose the words.
-- **Only an unattended run whose conclusion interrupts is posted.**
+- **Only an unattended run that passes `StartedBy::rings` is posted.**
+  `Source` identifies the record. `StartedBy` identifies who started
+  that run. A manager's attempt rings only for `NeedsYou` because the
+  owner loses nothing if the attempt fails. An absent or unrecognised
+  starter keeps the usual `Conclusion::interrupts` rule.
   Task starts and question resumes use their explicit `--unattended`
   flag. The workflow run id changes on each resume. A follow-up wakes
   once, so its workflow id identifies the run. Use the task key and a
@@ -10179,11 +10186,18 @@ the app's shell.
   `Retired` carries the absolute position after each gap, so even a clear
   from a page opened before the cut stops at the right post. Unread
   alerts can exceed the target. Doctor reports the size and torn lines.
-- **The stream watches the file.** The writers are other processes (the
-  trigger daemon, a detached run), so there is no channel to subscribe to;
+- **Quiet hours hold unread posts at the reader.** Writers append at once.
+  The bell checks `WorkflowStore::policy_if_set` and `AttentionPolicy::quiet`
+  in the policy's zone. An unset policy leaves the bell active all day.
+  Held items stay visible and can be marked read. Only ready items count
+  or enter the page's set of ids already seen for toasts.
+- **The stream watches the file and the clock.** Other processes write to
+  the log, so there is no channel to subscribe to.
   `GET /api/notifications/events` re-sends the folded listing when the
-  file changes, including a same-length replacement. An unreadable
-  log is an `error` on the page. Unreadable lines make the unread count a lower
+  file changes, including a same-length replacement, or when the quiet
+  state changes. Reading `Clock` on each check releases held items even
+  when nothing else is posted. An unreadable log or attention policy
+  produces an `error` on the page. Unreadable lines make the unread count a lower
   bound that the badge marks.
 
 It stays inside the web app by the owner's ruling (2026-12-14): no service

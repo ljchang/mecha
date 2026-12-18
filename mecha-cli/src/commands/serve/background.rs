@@ -37,6 +37,7 @@ use serde::Serialize;
 
 use mecha_core::agent::{StopCause, Taint};
 use mecha_core::conclusion::{of_turn, Conclusion};
+use mecha_core::notification::StartedBy;
 use mecha_core::questions::QuestionStore;
 use mecha_core::runmarker::RunMarkers;
 use mecha_core::session::{RunStats, Session};
@@ -131,6 +132,7 @@ pub(super) enum Kind {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub(super) struct RunRow {
     pub kind: Kind,
+    pub started_by: StartedBy,
     /// What it is: the schedule or task name, or the follow-up's words.
     pub name: String,
     pub state: RunState,
@@ -162,6 +164,11 @@ impl RunRow {
     pub(super) fn new(kind: Kind, name: String, state: RunState) -> Self {
         RunRow {
             kind,
+            started_by: match kind {
+                Kind::FollowUp => StartedBy::FollowUp,
+                Kind::Trigger => StartedBy::Schedule,
+                Kind::Task => StartedBy::Unknown,
+            },
             name,
             state,
             started_at: None,
@@ -318,6 +325,7 @@ fn task_rows(board: &serde_json::Value, now: DateTime<Utc>) -> anyhow::Result<Se
             transcript,
         );
         row.taint = taint;
+        row.started_by = run.map_or(StartedBy::Unknown, |w| w.started_by);
         let closed = matches!(t["status"].as_str(), Some("done" | "dropped"));
         if matches!(row.state, RunState::Running | RunState::Waiting)
             || row.finished_at.map_or(!closed, |at| at >= now - WINDOW)
@@ -467,6 +475,9 @@ pub(super) fn trigger_rows(
             continue;
         };
         let mut row = RunRow::new(Kind::Trigger, name.clone(), RunState::Running);
+        if marker.slot.is_none() {
+            row.started_by = StartedBy::Owner;
+        }
         row.started_at = Some(marker.started_at);
         row.session = marker.session;
         rows.push(row);
@@ -543,6 +554,9 @@ pub(super) fn trigger_row(
         }
     }
     let mut row = RunRow::new(Kind::Trigger, r.trigger.clone(), state);
+    if r.manual {
+        row.started_by = StartedBy::Owner;
+    }
     row.started_at = Some(r.started_at);
     row.finished_at = r.finished_at;
     row.session = r.session_id.clone();
@@ -1287,6 +1301,14 @@ mod tests {
         let got = rows(&section);
         let names: Vec<&str> = got.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["nightly-build", "recent"]);
+        assert_eq!(got[0].started_by, StartedBy::Owner);
+        assert_eq!(got[1].started_by, StartedBy::Schedule);
+        let mut manual = run("manual", RunStatus::Ok, now);
+        manual.manual = true;
+        assert_eq!(
+            trigger_row(&manual, None, None).started_by,
+            StartedBy::Owner
+        );
         assert_eq!(got[0].state, RunState::Running);
         assert!(got[0].started_at.is_some());
         assert_eq!(got[0].session.as_deref(), Some("20261120T110000-nightly1"));
@@ -1768,26 +1790,35 @@ mod tests {
         assert_eq!(row.conclusion, Some(Conclusion::Blocked));
         let workflows = WorkflowStore::default_store().unwrap();
         let run = workflows
-            .start_task("task-a", "build", "chat", &home.dir, start)
+            .start_task(
+                "task-a",
+                "build",
+                "chat",
+                &home.dir,
+                StartedBy::Manager,
+                start,
+            )
             .unwrap();
         workflows
             .finish_task("task-a", run.run_id(), true, vec![], vec![], now)
             .unwrap();
         let board = serde_json::json!({"items":[{"id":"task-a","session":"chat"}]});
         let got = rows(&task_rows(&board, now).unwrap());
+        assert_eq!(got[0].started_by, StartedBy::Manager);
         assert_eq!(got[0].conclusion, Some(Conclusion::Failed));
         assert_eq!(got[0].finished_at, Some(now));
 
         // A successful slot with no outcome of its own must not borrow
         // the answer written a second later.
         let run = workflows
-            .start_task("task-b", "build", "chat", &home.dir, now)
+            .start_task("task-b", "build", "chat", &home.dir, StartedBy::Owner, now)
             .unwrap();
         workflows
             .finish_task("task-b", run.run_id(), false, vec![], vec![], now)
             .unwrap();
         let board = serde_json::json!({"items":[{"id":"task-b","session":"chat"}]});
         let got = rows(&task_rows(&board, now).unwrap());
+        assert_eq!(got[0].started_by, StartedBy::Owner);
         assert_eq!(got[0].conclusion, Some(Conclusion::Unknown));
     }
 
@@ -1839,11 +1870,13 @@ echo '{"items":[{"id":"task-a","session":"gone"}],"truncated":true}'
         assert!(v["triggers"]["error"].is_string(), "{v}");
         assert_eq!(v["tasks"]["rows"][0]["kind"], "task", "{v}");
         assert_eq!(v["tasks"]["rows"][0]["conclusion"], "unknown");
+        assert_eq!(v["tasks"]["rows"][0]["started_by"], "unknown");
         assert_eq!(v["tasks"]["truncated"], true);
         let follow_ups = v["follow_ups"]["rows"].as_array().unwrap();
         assert_eq!(follow_ups.len(), 1, "{v}");
         assert_eq!(follow_ups[0]["state"], "running");
         assert_eq!(follow_ups[0]["kind"], "follow_up");
+        assert_eq!(follow_ups[0]["started_by"], "follow-up");
         assert_eq!(follow_ups[0]["session"], "20261118T050000-end00001");
         // Jobs read this machine's systemd, whatever it is: one of the three
         // answers, never absent.

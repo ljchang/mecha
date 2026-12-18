@@ -10,6 +10,7 @@ import {
   kindOf,
   sentence,
   shown,
+  startedBy,
   titleWith,
 } from '../src/lib/notifications.js';
 
@@ -23,6 +24,19 @@ for (const word of words) {
   assert.equal(conclusionOf(word), word);
   assert.doesNotMatch(sentence({ conclusion: word }), /undefined$/);
 }
+const notifications = readFileSync(new URL('../../mecha-core/src/notification.rs', import.meta.url), 'utf8');
+const starters = notifications.match(/pub enum StartedBy \{([\s\S]*?)\n\}/)[1];
+const labels = [...starters.matchAll(/^\s*(\w+),/gm)].map(([, v]) => v.replace(/(?!^)[A-Z]/g, '-$&').toLowerCase());
+assert.ok(labels.includes('follow-up') && labels.includes('unknown'));
+assert.equal(startedBy('unknown'), 'starter unknown');
+for (const word of labels) {
+  if (word !== 'unknown') assert.match(startedBy(word), /^started by /, word);
+}
+assert.equal(startedBy('owner'), 'started by you');
+assert.equal(startedBy('manager'), 'started by the manager');
+assert.equal(startedBy('toString'), 'starter unknown');
+assert.equal(startedBy('other'), 'starter unknown');
+
 for (const source of ['task', 'follow-up']) {
   assert.equal(kindOf(source), source);
   // A parked question is answered in Review whatever started the run.
@@ -101,6 +115,24 @@ assert.deepEqual(seen.toasts, []);
 const before = seen.known;
 seen = fresh(seen.known, broken);
 assert.equal(seen.known, before);
+
+// Quiet hours can open and close without a new post. Only a waiting,
+// unread arrival gets its first toast on release.
+const waiting = { ...item('night'), held: true };
+const quiet = shown({ items: [waiting, { ...item('a'), held: true }], unread: 0, waiting: 2, posted: 2 });
+assert.equal(titleWith('mecha', quiet), 'mecha');
+assert.equal(badge(quiet), '');
+seen = fresh(seen.known, quiet);
+assert.deepEqual(seen.toasts, []);
+const morning = shown({ items: [item('night'), item('a')], unread: 2, posted: 2 });
+assert.equal(titleWith('mecha', morning), '(2) mecha');
+seen = fresh(seen.known, morning);
+assert.deepEqual(seen.toasts.map((t) => t.id), ['night']);
+assert.deepEqual(fresh(fresh(seen.known, quiet).known, morning).toasts, []);
+const openedAtNight = fresh(null, quiet);
+assert.deepEqual(openedAtNight.toasts, []);
+const readAtNight = shown({ items: [item('night', true), item('a')], unread: 1 });
+assert.deepEqual(fresh(openedAtNight.known, readAtNight).toasts.map((t) => t.id), ['a']);
 
 // A clear names how many the page was shown, so one that arrived since
 // stays unread.

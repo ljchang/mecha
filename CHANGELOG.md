@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The bell respects your quiet hours.** Set them with `mecha workflow
+  attention`. Alerts appear in the list as waiting and stay out of the
+  count and tab title until quiet hours end. An open page can then show
+  them once as toasts. Run cards also show who started the run.
 - **A log of mail events.** Each thread mecha classifies, and each
   reply released from the outbox, is appended to
   `~/.mecha/mail-events/events.jsonl` with its time: the first data for
@@ -37,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A notification bell on every page of the web app.** A scheduled run,
   background task or woken follow-up that failed, did not finish, was
   blocked or is waiting on you now shows
-  as a toast when it happens, a count on the bell and in the tab's title,
+  during active hours as a toast, a count on the bell and in the tab's title,
   and a line in the list behind the bell that opens the run. The bell
   also tells you when a run finished but delivery failed. Forgetting a
   session removes links to its chat and questions without changing which

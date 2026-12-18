@@ -2,6 +2,7 @@
   import { apiFetch as fetch } from './api.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
+  import { startedBy } from './notifications.js';
   import {
     KIND_WORDS,
     runBadge,
@@ -110,7 +111,7 @@
         {/if}
       </div>
       <h3>{r.name}</h3>
-      <p class="when">{stamp(r)}</p>
+      <p class="when">{stamp(r)} · {startedBy(r.started_by)}</p>
       {#if r.summary}<p>{r.summary}</p>{/if}
       {#if r.detail}<p class:hazard={r.state === 'failed' || r.state === 'unknown'}>{r.detail}</p>{/if}
       <div class="actions">

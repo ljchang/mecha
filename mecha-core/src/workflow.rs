@@ -5,6 +5,7 @@
 //! Owner commands establish commitments and
 //! completion checks; task runners record their lifecycle. Refresh observes
 //! questions and deliveries without resuming a conversation or granting authority.
+use crate::notification::StartedBy;
 use anyhow::{ensure, Context, Result};
 use chrono::{DateTime, Timelike, Utc};
 use serde::{Deserialize, Serialize};
@@ -140,6 +141,9 @@ pub struct Workflow {
     pub runner_pid: Option<u32>,
     #[serde(default)]
     pub run_id: Option<String>,
+    /// Starter of the latest task run, replaced with its run id on resume.
+    #[serde(default)]
+    pub started_by: StartedBy,
     #[serde(default)]
     pub depends_on: Vec<String>,
     #[serde(default)]
@@ -358,6 +362,7 @@ impl Workflow {
             state: "idle".into(),
             runner_pid: None,
             run_id: None,
+            started_by: StartedBy::Unknown,
             depends_on: vec![],
             questions: vec![],
             outbox: vec![],
@@ -836,8 +841,12 @@ pub struct WorkflowRun {
     root: PathBuf,
     id: String,
     run_id: String,
+    started_by: StartedBy,
 }
 impl WorkflowRun {
+    pub fn started_by(&self) -> StartedBy {
+        self.started_by
+    }
     pub fn run_id(&self) -> &str {
         &self.run_id
     }
@@ -964,6 +973,7 @@ impl WorkflowStore {
         title: &str,
         session: &str,
         workspace: &Path,
+        started_by: StartedBy,
         now: DateTime<Utc>,
     ) -> Result<WorkflowRun> {
         let _lock = self.lock()?;
@@ -991,12 +1001,14 @@ impl WorkflowStore {
         w.runner_pid = Some(std::process::id());
         let run_id = uuid::Uuid::new_v4().to_string();
         w.run_id = Some(run_id.clone());
+        w.started_by = started_by;
         w.record("started", session, now);
         self.write(&w)?;
         Ok(WorkflowRun {
             root: self.root.clone(),
             id: task.into(),
             run_id,
+            started_by,
         })
     }
     pub fn finish_task(
@@ -1654,10 +1666,10 @@ mod tests {
         let store = h.store();
         let now = at("2026-09-08T13:00:00Z");
         let old = store
-            .start_task("flow-one", "work", "old", &h.0, now)
+            .start_task("flow-one", "work", "old", &h.0, StartedBy::Owner, now)
             .unwrap();
         assert!(store
-            .start_task("flow-one", "work", "new", &h.0, now)
+            .start_task("flow-one", "work", "new", &h.0, StartedBy::Owner, now)
             .is_err());
         // Model the owner's recovery of a recorded PID that now belongs to
         // another process. The old identity must never finish the new run.
@@ -1669,7 +1681,7 @@ mod tests {
         assert!(recovered.runner_pid.is_none() && recovered.run_id.is_none());
         assert_eq!(recovered.state, "interrupted");
         let fresh = store
-            .start_task("flow-one", "work", "new", &h.0, now)
+            .start_task("flow-one", "work", "new", &h.0, StartedBy::Owner, now)
             .unwrap();
         assert!(
             store
@@ -1878,13 +1890,15 @@ mod lifecycle_tests {
         }
         store.depend("send", "prepare", now).unwrap();
         assert!(store.depend("prepare", "send", now).is_err());
-        assert!(store.start_task("send", "send", "s", &root, now).is_err());
+        assert!(store
+            .start_task("send", "send", "s", &root, StartedBy::Owner, now)
+            .is_err());
         let guard = store
-            .start_task("prepare", "prepare", "s", &root, now)
+            .start_task("prepare", "prepare", "s", &root, StartedBy::Owner, now)
             .unwrap();
         assert!(
             store
-                .start_task("prepare", "prepare", "s", &root, now)
+                .start_task("prepare", "prepare", "s", &root, StartedBy::Owner, now)
                 .is_err(),
             "one live runner"
         );
@@ -1901,7 +1915,9 @@ mod lifecycle_tests {
                 Ok(())
             })
             .unwrap();
-        let guard = store.start_task("send", "send", "s", &root, now).unwrap();
+        let guard = store
+            .start_task("send", "send", "s", &root, StartedBy::Owner, now)
+            .unwrap();
         store
             .finish_task("send", guard.run_id(), false, vec![], vec![], now)
             .unwrap();
