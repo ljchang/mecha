@@ -99,6 +99,15 @@ view; "beside it" in the day view is not built (§8).
 The split between wide and narrow follows `MailDesk` and `Mail`: one route,
 two layouts.
 
+The narrow layout draws the day and the week as an agenda: one row per
+event, filled in its calendar's colour like a block in the grid,
+with the times in one column and the title largest. An event held on two
+calendars is one row that shows both colours. On today, what is over is
+dimmed, what is running is outlined, and a line with the time sits where the
+day has got to. Its header is three rows: the pager with the date, the views
+with the two actions, then when it was read (`agendaRows` in
+`web/src/lib/calendar.js`).
+
 ### 3.2 Layers
 
 A row of toggles. They last for the life of the page: the page stores

@@ -10,7 +10,7 @@
   import { calendarView, calendarTaps } from './calendar-view.svelte.js';
   import {
     weekStart, weekDates, weekday, addMonths, nowIn, layers, eventsOf, placeDays, placeMonth, clock, choicesFrom, mayAdopt,
-    dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN, VIEWS, viewOf, monthOf, pageBy, rangeLabel,
+    dayLabel, whenLine, asOf, agendaRows, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN, VIEWS, viewOf, monthOf, pageBy, rangeLabel,
     draftAt, draftOf, editBody, deleteBody, guestLine, reached, HOLD_MS, REPEATS, shifted, DAY_MINUTES,
     STALE_AFTER, REFRESH_EVERY, SETTLE_MS, mayRefresh,
     taskEvents, jobEvents, pendingEvents, TASKS_LAYER, JOBS_LAYER, PENDING_LAYER, MECHA_HUES,
@@ -569,10 +569,10 @@
       {#if loading}reading your calendars…{:else if refreshing}{asOf(answer)} · refreshing…{:else}{asOf(answer)}{/if}{#if zone} · {zone}{/if}
     </span>
     {#if writable.length}
-      <button class="pg word" onclick={newNow} title="New event">+ New</button>
+      <button class="pg word act" onclick={newNow} title="New event">+ New</button>
     {/if}
     {#if answer}
-      <button class="pg" onclick={() => { refresh(month); readOwn(); }} disabled={refreshing} aria-label="Read again" title="Read again">↻</button>
+      <button class="pg act" onclick={() => { refresh(month); readOwn(); }} disabled={refreshing} aria-label="Read again" title="Read again">↻</button>
     {/if}
   </div>
 
@@ -784,18 +784,40 @@
           </details>
           {#each week.days as day, i (day.date)}
             {@const bars = week.allDay.filter((b) => b.from <= i && b.to >= i)}
+            {@const agenda = agendaRows(day.timed, bars, now?.date === day.date ? now.minutes : null, (e) => !!calendarOf(e)?.can_edit)}
             <div class="lday" class:today={now?.date === day.date}>
               <div class="lhead">{dayLabel(day.date)}</div>
-              {#each bars as b (b.event.key)}
-                <button class="lrow" style={tint(b.event.layer)} class:faint={b.event.status === 'cancelled'} onclick={() => (picked = b.event)}>
-                  <span class="dot"></span><span class="lw">all day</span><span class="lt">{b.event.title || 'untitled'}</span>
+              {#each agenda.rows as r, n (r.event.key + day.date)}
+                {#if agenda.nowAt === n}<div class="lnow"><span class="sr">Now, </span><span>{clock(now.minutes)}</span></div>{/if}
+                <button
+                  class="lrow"
+                  class:allday={r.allDay}
+                  class:past={r.past}
+                  class:cur={r.current}
+                  class:pend={r.event.kind === 'pending'}
+                  class:faint={r.event.status === 'cancelled'}
+                  class:stale={stale(r.event)}
+                  style={tint(r.event.layer)}
+                  onclick={() => (picked = r.event)}
+                >
+                  {#if r.allDay}
+                    <span class="lw"><span class="ls">all day</span></span>
+                  {:else}
+                    <span class="lw"><span class="ls">{r.continued ? '…' : clock(r.start)}</span>{#if r.continues || r.end > r.start}<span class="le">{r.continues ? '…' : clock(r.end)}</span>{/if}</span>
+                  {/if}
+                  <span class="lb">
+                    <span class="lt">{r.event.title || 'untitled'}</span>
+                    {#if !r.allDay && r.event.location}<span class="lsub">{r.event.location}</span>{/if}
+                  </span>
+                  {#if r.layers.length > 1}
+                    <span class="lalso" title="On {r.layers.length} calendars">
+                      {#each r.layers as l (l)}<span class="ldot" style={tint(l)} aria-hidden="true"></span>{/each}
+                      <span class="sr">On {r.layers.length} calendars</span>
+                    </span>
+                  {/if}
                 </button>
               {/each}
-              {#each day.timed as s (s.event.key + day.date)}
-                <button class="lrow" style={tint(s.event.layer)} class:faint={s.event.status === 'cancelled'} onclick={() => (picked = s.event)}>
-                  <span class="dot"></span><span class="lw">{s.continued ? '…' : clock(s.start)} – {s.continues ? '…' : clock(s.end)}</span><span class="lt">{s.event.title || 'untitled'}</span>
-                </button>
-              {/each}
+              {#if agenda.nowAt !== null && agenda.nowAt === agenda.rows.length && agenda.rows.length}<div class="lnow"><span class="sr">Now, </span><span>{clock(now.minutes)}</span></div>{/if}
               {#if !bars.length && !day.timed.length}<div class="none">nothing</div>{/if}
             </div>
           {/each}
@@ -1040,12 +1062,31 @@
   .fold[open] .tri { transform: rotate(90deg); }
   .fold[open] summary { margin-bottom: 8px; }
   .fold .group { margin-bottom: 10px; }
-  .lday { display: flex; flex-direction: column; gap: 4px; }
-  .lhead { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+  .lday { display: flex; flex-direction: column; gap: 5px; }
+  .lhead { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); padding-top: 2px; }
   .lday.today .lhead { color: var(--accent-400); }
-  .lrow { display: flex; align-items: baseline; gap: 8px; min-height: 40px; background: var(--surface); border: none; border-radius: var(--radius-chip); color: var(--text); font: inherit; font-size: 13px; text-align: left; padding: 8px 10px; cursor: pointer; }
-  .lw { font-family: var(--mono); font-size: 11px; color: var(--text-muted); white-space: nowrap; }
-  .lt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  /* The agenda's rows are the grid's blocks laid flat: the calendar's hue
+     fills the row, the time sits in one column to run an eye
+     down, and the title is the largest thing on it. */
+  .lrow { display: flex; align-items: flex-start; gap: 10px; min-height: 46px; box-sizing: border-box; background: hsl(var(--h) 35% 26%); border: none; border-radius: 6px; color: var(--text); font: inherit; text-align: left; padding: 7px 10px 8px; cursor: pointer; }
+  .lrow.allday { min-height: 32px; padding-top: 5px; padding-bottom: 5px; align-items: center; }
+  .lrow.cur { background: hsl(var(--h) 40% 34%); box-shadow: inset 0 0 0 1px hsl(var(--h) 55% 66%); }
+  .lrow.past { opacity: 0.6; }
+  .lrow.past.faint { opacity: 0.35; }
+  .lrow.pend { background: hsl(var(--h) 30% 20% / 0.55); outline: 1px dashed hsl(var(--h) 50% 62%); outline-offset: -1px; }
+  .lw { flex: 0 0 60px; display: flex; flex-direction: column; gap: 1px; font-family: var(--mono); white-space: nowrap; padding-top: 1px; }
+  .ls { font-size: 12.5px; color: var(--text); }
+  .le { font-size: 11px; color: hsl(var(--h) 40% 80%); }
+  .lb { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .lt { font-size: 14.5px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
+  .lsub { font-size: 11.5px; line-height: 1.3; color: hsl(var(--h) 40% 80%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lalso { display: flex; gap: 3px; align-self: center; flex-shrink: 0; }
+  /* Said, not shown. */
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .ldot { width: 7px; height: 7px; border-radius: 50%; background: hsl(var(--h) 55% 62%); }
+  /* Where the day has got to: the grid's red line, with the time on it. */
+  .lnow { display: flex; align-items: center; gap: 6px; height: 12px; font-family: var(--mono); font-size: 10px; color: var(--hazard); }
+  .lnow::after { content: ''; flex: 1; border-top: 2px solid var(--hazard); }
   .none { font-size: 12px; color: var(--text-muted); font-style: italic; }
 
   .detail { position: absolute; right: 20px; bottom: 20px; width: min(360px, calc(100% - 40px)); max-height: 60%; overflow-y: auto; background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius); padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; z-index: 5; box-shadow: 0 8px 30px rgb(0 0 0 / 0.45); }
@@ -1074,4 +1115,15 @@
   .hbar { position: absolute; left: 0; top: 0; height: 2px; width: 100%; background: var(--accent-400); transform-origin: left; animation: drain linear forwards; }
   @keyframes drain { from { transform: scaleX(1); } to { transform: scaleX(0); } }
   @media (prefers-reduced-motion: reduce) { .hbar { animation: none; } }
+  /* A phone's header in three short rows: the pager with the date, the
+     views with the two actions, then when it was read. The tab bar already
+     says "calendar". */
+  @media (max-width: 899.98px) {
+    .head { gap: 8px; padding-top: 10px; padding-bottom: 6px; }
+    .head .title, .head .grow { display: none; }
+    .range { order: 1; flex: 1 1 120px; min-width: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .views { order: 2; margin-right: auto; }
+    .act { order: 3; }
+    .asof { order: 9; flex-basis: 100%; font-size: 10px; }
+  }
 </style>
