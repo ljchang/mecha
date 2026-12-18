@@ -122,10 +122,12 @@ unit as before.
 **What this trades.** The firings of one prompt share a procedure, so
 a concept can be learned from early firings and confirmed on late
 ones. That is a true forecast of the repeated work, and it is not
-evidence the concept holds outside that work. So the claim is scoped:
-contract §7's reading for positives that all come from one family
-becomes a scope and not a refusal. A **family** is the version 1
-origin group. A concept whose test matches all lie in one family is
+evidence the concept holds outside that work. So the claim is scoped.
+The design asks that positives all from one task family be reported
+inconclusive (`CONCEPT-GRAPH-DESIGN.md` §8 item 5); the contract reads
+that today as "every matched test point from one tool" (its §7), and
+that reading stays. This adds a second one, by family, and it is a
+scope and not a refusal. A **family** is the version 1 origin group. A concept whose test matches all lie in one family is
 Tested **for that family** and carries its key; step 8 may deliver it
 only to runs of that family. A concept with matches in two or more
 families is Tested without a scope.
@@ -174,7 +176,7 @@ rate, or inconclusive.
 | `census::measure` | Enumerate points; the draws of §3; units and families |
 | `census::origins` | Yield units with their points; the trigger rule of §4 |
 | `concept_eval`, `concept_search`, `memory::concept_manifest`, `concept_score` | None |
-| Contract §7 | The family scope of §4, as a field on a result |
+| Contract §7 | The family scope of §4, as a field on a result, beside the one-tool reading it keeps |
 | The driver (design step 6, second half) | Built to this text; it does not exist yet |
 
 ## 8. Open for the owner
