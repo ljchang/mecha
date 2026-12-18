@@ -138,6 +138,13 @@ test('each section sorts newest first, including two running rows with starts', 
   assert.equal(resultLine({ ...out.running[0], turn: 4, tool: 'fs_read' }), 'Turn 4 · fs_read');
 });
 
+test('a waiting run with no question recorded stays in Needs you, and says so', () => {
+  const out = runsOf(feed([{ ...schedule(5, 'needs-you'), state: 'waiting' }]), [], bell());
+  assert.equal(out.needs.length, 1);
+  assert.equal(out.finished.length, 0);
+  assert.ok(out.gaps.some((g) => g.includes('no question')));
+});
+
 test('a run that needs you with no question on its row does not claim a draft is waiting', () => {
   const r = { ...schedule(1, 'needs-you'), questions: [] };
   assert.match(resultLine(r), /question or staged a draft/);

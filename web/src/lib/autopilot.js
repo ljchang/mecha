@@ -133,9 +133,10 @@ export function runsOf(body, questions, listing, boardOn = true) {
         } else if (r.state === 'waiting' && questions) {
           gaps.push('A waiting run has no question to show.');
         }
-        // With the question store unread, a waiting run may still be
-        // waiting. It stays where the owner looks for what needs them.
-        (r.state === 'waiting' && !questions ? needs : finished).push(r);
+        // Still waiting here means the question could not be shown: the
+        // store was unread, or the run recorded none. Either way a person
+        // may be what it waits on, so it stays where they look.
+        (r.state === 'waiting' ? needs : finished).push(r);
       } else if (interrupts.has(r.conclusion) && r.notice?.read === false) {
         needs.push(r);
       } else {
