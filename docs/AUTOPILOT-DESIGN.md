@@ -144,12 +144,12 @@ One page, named Autopilot, with three sections, newest first in each.
 - **Later, a run card can open the browser's live view** when a sign-in is
   waiting. No other change to the page is needed for that.
 
-### 5.1 What a waiting item shows (proposed, D9)
+### 5.1 What a waiting item shows (D9, settled)
 
 Relayed by a peer session on 2026-12-14 from a review the owner asked for
 of an open-source "catch-up" skill (the `ketchup` skill in the pstack
-plugin, MIT). It is a display contract for Needs you, not a new store, and
-it is not ruled.
+plugin, MIT). It is a display contract for Needs you, not a new store. It was
+adopted on 2026-12-18 as the contract for an ask (D9).
 
 - **The section leads with one sentence**: what waits on the owner, or that
   nothing does.

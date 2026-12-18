@@ -151,7 +151,11 @@ no design changes what an unattended run may do. This one does not.
   today: a notification's source is a task, a follow-up or a schedule,
   and a failed task run rings whoever started it. So a run records who
   started it (the owner, the manager, a schedule, a follow-up) before
-  the manager starts any (§13, step 5).
+  the manager starts any (§13, step 5). The word is a closed set written
+  to an append-only log, so a word a build cannot name, and a record
+  from before the field, load as unknown. An unknown starter rings as
+  an owner's run does today: the quiet rule is for a run known to be the
+  manager's, and unknown is never read as that.
 - **Work yields to the owner.** Manager runs take a background seat
   (`permit.rs`) and wait while a chat or a call holds the model.
 - **One task, one conversation.** §2.5 of `TASK-AGENT-DESIGN.md` refused
@@ -159,9 +163,14 @@ no design changes what an unattended run may do. This one does not.
   everything it read, and its review would be a wall. That stands. The
   manager is a rule applied to each capture. Each task has its own run and
   its own taint, and D11's one live run per task holds.
-- **Who closes a task.** Only the owner closes a board task (D6 there,
-  `GOAL-SYSTEM-DESIGN.md` §5.4). The manager closes its own steps. Whether
-  a harness-observed fact may close a task is W4.
+- **Who closes a task.** The manager closes its own steps. A board task
+  closes on the owner's word, or on a harness-observed fact the task's
+  shape names, and the card says which (W4, ruled). That amends D6 of
+  `TASK-AGENT-DESIGN.md`, where only the owner closes, which
+  `Tool::narrows_surface_to` enforces today; and it adds a second way
+  for a task to close under `GOAL-SYSTEM-DESIGN.md` §5.4, which reads a
+  close as the owner's act. Neither changes until the step that builds
+  it (§13, step 6), and a model's word never closes a task.
 
 What text reaches a manager run is unchanged. A run seeded from mail gets
 the typed extraction and a pointer, never the prose (`MAIL-UX-DESIGN.md`
@@ -498,6 +507,7 @@ above:
 | §2.5, same | notes in passing that the board has no subtasks | still none: steps are held by mecha, never on the board (§4) |
 | F1, `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` | only an accepted follow-up starts a run by itself | W1 |
 | B1, same | one door per act | the act is on the card (§6) |
+| D6, `TASK-AGENT-DESIGN.md`; §5.4, `GOAL-SYSTEM-DESIGN.md` | only the owner closes a board task | W4: also a harness-observed fact the shape names |
 | J4, same | Jobs is a Tasks sub-tab | Autopilot takes it, as that design proposed |
 | D5, D6, `AUTOPILOT-DESIGN.md` | open | §5 |
 
