@@ -68,7 +68,7 @@ Taken on 2026-12-13, to the three questions §11 then held and to half of one it
 | V19 | **The owner marks the mail itself as the month's statement.** Asked as O10, with (b) recommended; ruled by the same answer as V18. So §7's mark is on a message, behind the same guard as the mark on a file: mecha's own code fetches that one message, pins its body by hash and reads its table, with no model on the way. |
 | V20 | **A charge newer than the list is gathered from mail first, with no sign-in.** Asked as O11, with (b) recommended; ruled by the same answer as V18. So "no statement, no fetch" (§8, §10) stands as written, V11 is untouched, and a receipt already in the mailbox is gathered with the mail tools mecha has. Nothing in this design changes for it. |
 
-Taken on 2026-12-16, for the vault on a Mac (§12):
+Taken on 2026-12-16 (V21) and 2026-12-17 (V22), for the vault on a Mac (§12):
 
 | # | Ruling |
 |---|---|
@@ -1271,7 +1271,7 @@ The same parts as §3's first row, each in its Mac form:
 
 | | Linux | Mac |
 |---|---|---|
-| the vault's user | `useradd --system`, which picks a free uid | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*`. `dscl` picks no id, so the installer does: the first id from 499 down to 400 that is neither a user's nor a group's, and none free is a refusal; a `_mechavault` already there is kept only if its id is below 500. Apple ships system accounts in that range too (`_oahd` is 441), and an update could land one on the vault's uid, the same principal to the kernel; **the service refuses at every start a uid any other account shares**, by name. It reads the accounts with `getpwent` as the vault's user; `dscl` was measured under the owner's `sudo` (§12.1 item 1), and the read as the vault's user was measured by §12.4's gate on 2026-12-17: the service started under launchd, which it does only after that read lists `root` and `nobody` and finds the uid unshared. A read that ends in an error, or does not list `root` and `nobody`, is not the whole directory, and is refused by name, since a check over part of it would pass by reading nothing. Those two are in the flat `/etc/passwd`, which on macOS 26 also holds the accounts Apple ships (132 entries measured, `_oahd` among them), so they do not show the directory was read. What does is the third refusal: a read that finds no account at the vault's uid. `_mechavault` was made by `dscl` and is in the directory only (measured: not in `/etc/passwd`), so a read served from the flat file, or one the directory declined, does not find it and the start is refused; the service finds itself or does not start. The check is on the uid alone: nothing the vault holds gives its group a bit (state `0700`, key `0600`, the socket's group bits `0`), so an account sharing the gid gains nothing; the installer avoids a used gid only so the group stays the vault's own |
+| the vault's user | `useradd --system`, which picks a free uid | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*`. `dscl` picks no id, so the installer does: the first id from 499 down to 400 that is neither a user's nor a group's, and none free is a refusal; a `_mechavault` already there is kept only if its id is below 500. Apple ships system accounts in that range too (`_oahd` is 441), and an update could land one on the vault's uid, the same principal to the kernel; **the service refuses at every start a uid any other account shares**, by name. It reads the accounts with `getpwent` as the vault's user; `dscl` was measured under the owner's `sudo` (§12.1 item 1), and the read as the vault's user was measured by §12.4's gate on 2026-12-17: the service started under launchd, which it does only after that read lists `root` and `nobody` and finds the uid unshared. A read that ends in an error, or does not list `root` and `nobody`, is not the whole directory, and is refused by name, since a check over part of it would pass by reading nothing. Those two are in the flat `/etc/passwd`, which on macOS 26 also holds the accounts Apple ships (132 entries measured, `_oahd` among them), so they do not show the directory was read. What does is the third refusal, which is by name: at its own socket the service's uid must be `_mechavault`'s and no other account's (#1125, `accounts::uid_is_only`), and the client asks the same of a vault uid it reads at that socket. `_mechavault` was made by `dscl` and is in the directory only (measured: not in `/etc/passwd`), so a read served from the flat file, or one the directory declined, does not find it and the start is refused; the service finds itself by name or does not start. A count would not do: an account Apple shipped onto the vault's uid, read from the flat file while the directory answered nothing, is one account at the uid and is not the vault. The refusal lasts until the uid is the vault's alone again, so an update that lands an account there stops the vault at its next start and it stays stopped, unattended or not. That is kept, unlike V22's warning, because a shared uid is the same principal to the kernel and reads the key, which FileVault off does not let any local account do. **Getting back is not built and not measured**: the refusal names the accounts, `mecha doctor` does not yet name it, and no command moves the vault's id. By hand, as root, it is the daemon booted out, `_mechavault`'s `UniqueID` and its group's `PrimaryGroupID` changed with `dscl` to a free id in 400 to 499, `/var/db/mecha-vault` given to the new id with `chown -R`, and the installer run again; the key and the store are files in that directory and move with it. It is open, with the Seatbelt profile below. The check is on the uid alone: nothing the vault holds gives its group a bit (state `0700`, key `0600`, the socket's group bits `0`), so an account sharing the gid gains nothing; the installer avoids a used gid only so the group stays the vault's own |
 | the next step `mecha features` prints | `sudo scripts/vault/install.sh …` | `sudo scripts/vault/install-macos.sh …`: the `invoices` feature's install hint is one value per system, as the socket's path is, or a Mac is told to run Linux's installer |
 | its state | `StateDirectory=` `0700` | `/var/db/mecha-vault`, `0700`, the vault's |
 | the service | a system unit | a LaunchDaemon in `/Library/LaunchDaemons`, root's, `0644`, `UserName` the vault's user |
@@ -1432,7 +1432,12 @@ does not cover:
   Machine, no access list) passed as the vault's user;
 - `launchctl kill TERM` ended it and the next call started it again, with
   a new pid and exit status 0;
-- `nobody` was refused at `connect`;
+- the socket is `srw-------`, owner the owner, group `_mechavault`, with
+  no access list (`ls -led /var/run/mecha-vault.sock`), which is the
+  layout's row as launchd made it from `SockPathMode` 384;
+- `nobody` was refused at `connect`. `nobody`'s group is `nobody`, not
+  `staff`, so this shows the socket gives nothing to other accounts, and
+  not the case the bullet above names;
 - `sudo mecha-vault list` asked for the password straight after `sudo
   true` had;
 - the owner's client was answered at the vault's path, where the other end
@@ -1440,7 +1445,12 @@ does not cover:
 - the start's log held no FileVault warning (§12.2).
 
 Not run: a restart that nobody logs in after, then a fetch, which needs a
-vendor entry; and a start with FileVault off.
+vendor entry; a start with FileVault off; and a `connect` by a second
+standard account, whose group is `staff` as the owner's is, which this
+Mac does not have. The mode above gives the group and others no bit, and
+the group is the vault's and not `staff`, so the kernel refuses that
+account as it refused `nobody`; it is reasoned from the measured mode,
+not measured.
 
 ## Sources
 
