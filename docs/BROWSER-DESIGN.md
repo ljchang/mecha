@@ -624,7 +624,9 @@ nothing.
 pins, though no hash was taken when these were run, so step 7's gate
 re-runs, where the hash is proven first, every item that
 rests on the kernel: 1 and 2, its network stack; 3, what the VM mounts, by the
-canary file; 4, the pipe byte-exact; 6 and 7), Debian stable's `chromium`
+canary file; 4, the pipe byte-exact; 5, since the relay listens on the
+VM's own loopback; 6 and 7; and 8, which is the build's and is measured
+again in §12.4), Debian stable's `chromium`
 (Google ships no stable-channel Chrome for Linux arm64; Chrome for Testing,
 which BRM3 pins, has an arm64 build, found the day after this was measured).
 `APPLE-CONTAINER-RESEARCH.md` is
@@ -774,7 +776,7 @@ what narrow the first step; nothing here removes the second.
   `NO_NEW_PRIVS` and installs a seccomp filter that fails
   `socket(AF_VSOCK, …)` and `io_uring_setup` (whose `IORING_OP_SOCKET`
   makes a socket without the `socket` call), and kills a process of any
-  architecture but x86_64 and aarch64, which also closes i386's
+  architecture but the build's own, which also closes i386's
   `socketcall`. Chromium inherits it, and its own filters stack on top. It
   is the inside program's (`install_filter`, called from `run_inside`: in
   `browser::chrome` today, in `browser::inside` once step 7 moves the
@@ -1032,6 +1034,20 @@ what narrow the first step; nothing here removes the second.
     `-v` and no published socket, is not assessed. Owed: move the pin to
     1.8.0 (CLI version, kernel hash, `vminit` digest) and run step 7's
     gate and §12.2's items again on it.
+- **A `container` upgrade shuts every start, and whether it should was
+  not put to the owner.** Condition 1 takes 1.7.1 only, and conditions 1
+  to 3 refuse the start, so a bare `brew upgrade` that moves `container`
+  takes a Mac with `[features] browser` on to one where no `run`, `chat`
+  or `tui` starts, for a reason that is not the command's. BRM4 ruled the
+  like case the other way: mecha's pin stopped matching a fact of the
+  machine (there the image, here the CLI), and the start goes on without
+  `browse` and warns. Whether a version that is not the pin should skip
+  `browse` so, or go on refusing, is open and goes to the owner with step
+  7's merge, beside BRM4's third rule. Until it is ruled, the refusal
+  says the way out itself: the version `container` reported, that
+  `[features] browser` is what holds the start, and `--no-browse` or
+  `mecha features disable browser` to run without it
+  (`setup::browse_launcher`'s refusal).
 - **CPU**: M-C6 (the `--cpus` ceiling holds); §12.3 sets `--cpus` from it.
 - **Memory per run**: M-C5 (whether the guest's OOM killer enforces
   `--memory`) and M-C13 (host memory per VM, idle and at peak). Measured
