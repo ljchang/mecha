@@ -1,6 +1,8 @@
 # Apple's `container` as a macOS confinement for the monty worker
 
-**Research pass, 2026-10-30.** No code or config changed.
+**Research pass, 2026-10-30.** No code or config changed. **Measured on a
+Mac since, 2026-12-15 to 18**, for the open browser (`BROWSER-DESIGN.md`
+§12): §8 holds what ran, each block dated and marked **[M]**.
 
 **The question.** Is Apple's Containerization framework, with its
 `container` CLI, a better macOS backend than Seatbelt for confining code
@@ -31,11 +33,21 @@ sandbox cannot cap a worker's memory. Seatbelt's design for documents is
   `scratch/seatbelt-monty-probe`, 2026-10-30).
 - Published third-party benchmarks.
 
-Nothing ran on a Mac from this lane. §8 lists what must.
+Nothing ran on a Mac in the research pass. §8 lists what must, and since
+2026-12-15 holds what did, for the browser's lane.
 
 **Marks.** Each claim carries one:
 - **[V]** Verified here: read in source at the named commit, read from an
   API, or read from a CI log.
+- **[M]** Measured here, by the browser's lane: §8's blocks headed
+  *Measured* or *Measured in part*, with their date. All ran on one Mac
+  (Apple silicon, macOS 27.2.1) with `container` 1.7.1 from Homebrew.
+  Each block's heading says what else it used, and no more than that: a
+  block that names no kernel ran on `container`'s default (6.18.56),
+  which is the kernel the browser pins, though none of these runs took
+  its hash, which is why `BROWSER-DESIGN.md` step 7's gate runs its own
+  again where the hash is proven first. The
+  CPU brand string §8's preamble asks for was not recorded.
 - **[M3]** Measured by a third party and published. The method is stated
   where the source states it. Not reproduced here.
 - **[C]** A vendor claim: Apple's own words, unmeasured.
@@ -71,7 +83,8 @@ So the recommendation is the third option in the brief:
 - **`container` is an opt-in "strong" backend** on Apple silicon and
   macOS 26+, one VM per worker.
 - **It is built only after §8's measurements**, M-C9 (what a SIGKILLed
-  client leaves running) before any other.
+  client leaves running) before any other. M-C9 is measured in part (§8):
+  a killed client leaves its VM running, so the reaper is needed.
 - **The memory gap does not wait on it.** Monty's own heap limit is the
   first wall on every platform today, and a Seatbelt worker should say
   plainly that it has no second one.
@@ -82,7 +95,7 @@ So the recommendation is the third option in the brief:
 
 | | Finding | Mark |
 |---|---|---|
-| Latest release | **1.6.1, 2026-10-23.** 1.6.0 was 2026-10-20 and 1.5.0 2026-09-29 | [V] releases API |
+| Latest release | **1.8.0, 2026-12-15** (the releases API's `latest`, read 2026-12-18), **not measured**: nothing here ran on it, and the browser pins 1.7.1 and refuses any other (`BROWSER-DESIGN.md` §12.3 condition 1), so on a Mac upgraded to it, with `[features] browser` on, every `run`, `chat` and `tui` refuses to start, not only `browse` (conditions 1 to 3 refuse the start; BRM4 excuses the image alone), until the pin is moved and the measurements are run again, or the feature is turned off. Whether a `container` upgrade should skip `browse` as a stale image does was not put to the owner. Its notes open with a **security block of nine advisories**: six in `EXT4` reading and writing (GHSA-r2h7-3mxx-q7xr, the reader trusting superblock, inode, extent and size fields a container can write; GHSA-pqjf-4j8f-r7vr, a short read letting `container export` include process memory; GHSA-f3rx-4p9r-fvwv, GHSA-hj9w-fp82-qqgx, GHSA-wx9h-j5gg-mxqr, GHSA-vvv4-4vrm-679w), GHSA-fq2f-w8p7-7j8r (`EXT4.Formatter.link`), GHSA-qc5q-w8wf-cxr2 (socket permissions ignored for host sockets relayed out of a container) and GHSA-wjrx-pwwp-2xw3 (a kubeconfig written world-readable). The browser's pin refuses the version that fixes them; which of them a browser VM can reach is not assessed, and moving the pin is owed (`BROWSER-DESIGN.md` §12.4, *Image upkeep*). They mark no change as breaking; they add `--label` filtering to `container ls` and change how the kernel and the init image are installed, which are the reaper's query and conditions 1 and 7. **What ran is 1.7.1, 2026-11-06** (`published_at`, read 2026-12-18), which the measurements added 2026-12-15 (M-C4 in part, M-C7, M-C8, M-C9 in part), M-C2's on 2026-12-16 and M-C4's `--tmpfs` size on 2026-12-17 ran on, from Homebrew (`container --version`). This was written against 1.6.1, 2026-10-23; 1.6.0 was 2026-10-20 and 1.5.0 2026-09-29 | [V] releases API, for every version and date here; [M] for 1.7.1 being what ran, `container --version` on the Mac the measurements ran on |
 | First 1.0 | **1.0.0, 2026-06-09**, a year after 0.1.0 (2025-06-09). 0.12.3 (2026-04-30) was the last 0.x | [V] |
 | Versioning | "Its release versions are product versions, not semantic versions." The CLI "generally" keeps compatibility within a major release, but "breaking changes may occur occasionally". `cluster` is experimental | [V] README at 1.6.1 |
 | Breaking changes since 1.0 | ⌨️ CLI breaks in 1.3.0 (`--scheme auto` removed) and 1.5.0 (`k8s start` removed). 👩‍💻 API breaks in 1.4.1 (`system status` shape; JSON no longer escapes `/`). 1.0.0 itself reshaped the `ls`/`inspect` JSON of containers, images, networks and volumes | [V] release notes |
@@ -200,7 +213,8 @@ the container keeps running. `container run` has the same shape [I]:
   spinning in a loop, which is exactly the one the pool is killing, would
   not.
 
-**M-C9 measures this, and it gates every option below.**
+**M-C9 measures this, and it gates every option below.** Measured in
+part (§8): a killed client leaves its VM running.
 
 ### Option A: one VM per worker
 
@@ -235,7 +249,8 @@ below).
 - **Isolation is the best of the three.** Each worker has its own kernel
   and memory ceiling, nothing shared between workers, and no virtiofs share
   at all, because the binary is in the image.
-- **Kill.** If M-C9 shows the VM orphaned, closing it needs a reaper.
+- **Kill.** M-C9 showed the VM orphaned (in part, §8), so closing it
+  needs a reaper.
   - Each launcher writes its container ID to a file named by its pid
     (`--cidfile`; `exec` keeps the pid). The pid is the one the pool will
     kill.
@@ -323,7 +338,7 @@ The costs:
 
 | | Start per worker | Worker isolation | Memory cap per worker | Kill contract | New code |
 |---|---|---|---|---|---|
-| A, VM per worker | ~0.7 s [M3] | full | yes | needs a reaper unless M-C9 says otherwise | launcher, reaper, image builder |
+| A, VM per worker | ~0.7 s [M3] | full | yes | needs a reaper: M-C9, measured in part (§8), shows a killed client leaves its VM running | launcher, reaper, image builder |
 | B, shared VM + `exec` | ~60–90 ms [M3] | none between workers | no, shared | needs a reaper; plus #2439 | as A, plus VM lifecycle |
 | C, pool in VM | one VM per pool | Linux-grade | yes, in-guest cgroups | native | a protocol and a second binary |
 | D, Swift helper | ~0.7 s [I] | full | yes | plausibly native [I] | a Swift build |
@@ -334,7 +349,7 @@ The costs:
 
 | Axis | Linux: bwrap + `systemd-run` | macOS: Seatbelt | macOS: `container` (option A) |
 |---|---|---|---|
-| **Network** | Every namespace unshared, nothing bound [V] (`Confinement::argv`) | `(deny network*)`, as designed for poppler's per-call profile (`DOCUMENT-EXTRACTION-DESIGN.md` §3.1) [I for the worker] | `--network none` creates **no interface at all** (`Utility.containerConfigFromFlags` sets `config.networks = []`; another network beside `none` is refused) [V]. The VM keeps vsock to its own runtime helper, which carries stdio and the agent [V] (`vminitd` `StandardIO`). Whether a guest process can open `AF_VSOCK` is M-C7: the framework's seccomp profile denies it, but no seccomp is on by default (next row) [V] |
+| **Network** | Every namespace unshared, nothing bound [V] (`Confinement::argv`) | `(deny network*)`, as designed for poppler's per-call profile (`DOCUMENT-EXTRACTION-DESIGN.md` §3.1) [I for the worker] | `--network none` creates **no interface at all** (`Utility.containerConfigFromFlags` sets `config.networks = []`; another network beside `none` is refused) [V]. The VM keeps vsock to its own runtime helper, which carries stdio and the agent [V] (`vminitd` `StandardIO`). A guest process **can** open `AF_VSOCK`, and every connect sampled was reset (99,999 host ports of 2³², M-C7, measured 2026-12-15, §8), so nothing listened on what was tried. That is a sample, not a proof, which is why `BROWSER-DESIGN.md` §12.3 denies the call instead: the framework's seccomp profile would deny it, but no seccomp is on by default (next row) [V] |
 | **Filesystem** | Only the static binary, read-only at `/monty`. The root is empty and read-only [V] | Deny-default with explicit reads (the libraries a Mach-O names), and the home denied, as designed for poppler (§3.1 there) [I for the worker] | The guest sees its image and only the shares named with `-v`/`--mount`, each a virtiofs mount. Option A names none [V] (technical overview, "Privacy"). `--read-only` exists [V]; whether a scratch image boots with it is M-C4, since #1737 reports bootstrap failing on images without a writable `/etc` |
 | **Memory** | cgroup `memory.max` (`[sandbox] memory_mb`); a kill reads `End::Backstop` [V] | **None.** `ulimit -v`, `-d` and `-m` of 1 GiB all fail to set on macOS 26.6.2, and a 3 GiB string then allocates (RSS 3.23 GB) [V] (CI run 41145654354). Monty's own allocator limit is the only bound | **The VM's RAM is a hard ceiling** (`--memory` + 128 MiB), with a cgroup limit of `--memory` inside the guest [V] (`LinuxContainer.Configuration.memoryInBytes`, `RuntimeService`). Enforcement by the guest's OOM killer is M-C5 |
 | **CPU** | cgroup `cpu.max` (`[sandbox] cpus`) [V] | `RLIMIT_CPU` and the wall clock, as designed for poppler (§3.1 there) [I for the worker] | `--cpus` vCPUs (+1 overhead) and a guest cgroup limit [V] |
@@ -561,7 +576,9 @@ not Seatbelt only.**
 ## 8. Measurements to run on a Mac
 
 Each measurement runs on the owner's Apple-silicon Mac under macOS 26 or
-27, with `container` 1.6.1 installed and `container system start` done.
+27, with `container` installed and `container system start` done: 1.6.1
+when this list was written, and 1.7.1 for every block below that is
+headed *Measured*, which names its own version.
 Prefix each with `export MECHA_SESSION_KIND=test` if any mecha binary is
 involved. Record `sw_vers`, `sysctl -n machdep.cpu.brand_string` and
 `container system version --format json` beside every result.
@@ -608,6 +625,10 @@ cost under a near-unconfined profile, not the shipping profile's cost. The
 3a-mac slice measures that.
 
 **M-C2: concurrent boots**, which tests the serialization claim.
+**[M]** *Measured 2026-12-16* (container 1.7.1, the browser's image, for
+`BROWSER-DESIGN.md` §12.4): one start-and-exit takes 0.65 s; 8 at once
+all succeed, the last at 4.8 s; 16 at once, twice, all 32 succeed, the
+last at 9.1 s. Boots serialize, at about 0.55 s each, and none hung.
 
 ```bash
 hyperfine -r 5 "seq 4 | xargs -P4 -I{} container run $F mecha-monty:1.4.0 -c 1" \
@@ -628,6 +649,20 @@ tests #1737.
 container run $F --read-only mecha-monty:1.4.0 -c 'print(21 * 2)'; echo "exit=$?"
 container run $F --read-only --memory 64M --cpus 1 mecha-monty:1.4.0 -c 'print(1)'; echo "exit=$?"   # the smallest VM that boots
 ```
+
+**[M]** *Measured in part, 2026-12-15* (container 1.7.1, default kernel, for
+`BROWSER-DESIGN.md` §12.2 item 6): not the scratch monty image, but a
+Debian image with Chromium, under `$F --read-only --tmpfs /tmp`, booted
+and ran. That image has `/etc` in it; the scratch image's case, #1737's,
+is still open.
+
+**[M]** *Measured 2026-12-17* (container 1.7.1, default kernel, a Debian
+image, for `BROWSER-DESIGN.md` §12.3): `--tmpfs` takes a `:size=` suffix
+and the size holds. Under `--network none --read-only --tmpfs
+/tmp:size=256m` the VM mounts `/tmp` as `tmpfs … size=262144k`, and a
+write of 300 MiB stops at 256 MiB; the same run with plain `--tmpfs /tmp`
+mounts 563,784 KiB (the control). This is the reference for it; the
+design doc cites the figures it uses.
 
 **M-C5: the memory ceiling holds.** Expect a kill (137) or `MemoryError`,
 and never `536870912`.
@@ -657,6 +692,15 @@ for cid in (1, 2):
         print(cid, port, s.connect_ex((cid, port))); s.close()'
 ```
 
+**[M]** *Measured 2026-12-15* (container 1.7.1, default kernel 6.18.56, for
+`BROWSER-DESIGN.md` §12.2 items 1 and 2): only `lo`, and the Mac's LAN,
+tailnet and gateway addresses *Network unreachable* (reachable with the
+default network, the control). A guest process **can open** an
+`AF_VSOCK` socket. Every connect was reset (`ECONNRESET`): CIDs 0, 1, 2
+and `VMADDR_CID_ANY` on 79 ports, and 99,999 host (CID 2) ports with the
+VM's stdio live. So nothing listened, but the socket is not denied; the
+browser denies it with a seccomp filter of its own.
+
 **M-C8: the environment.** The pool's launcher runs with an empty
 environment. Expect the CLI to work under `env -i`, and the guest to show
 nothing of the host's.
@@ -665,6 +709,11 @@ nothing of the host's.
 env -i "$(command -v container)" run $F alpine:3.22 env; echo "exit=$?"
 FOO_SECRET=leak SSH_AUTH_SOCK=/tmp/x container run $F alpine:3.22 env | grep -E 'FOO_SECRET|SSH_AUTH' || echo none-leaked
 ```
+
+**[M]** *Measured 2026-12-15* (container 1.7.1, macOS 27.2.1, Apple silicon, for
+`BROWSER-DESIGN.md` §12): both as expected. Under `env -i` the guest's
+environment is `PATH` and `HOME=/` alone, exit 0; neither variable reached
+the guest (`none-leaked`).
 
 **M-C9 (decisive): what a SIGKILLed client leaves running.** (a) Run a
 busy worker, as the pool would kill it. (b) Run an idle `subprocess`
@@ -686,6 +735,26 @@ print(subprocess.run(["container","list","--all","--format","json"], capture_out
 container exec -i ac-host /w/monty -c 'while True: pass' & p=$!
 sleep 5; kill -9 $p; sleep 10; container exec ac-host ps -o pid,stat,time,args
 ```
+
+**[M]** *Measured in part, 2026-12-15* (container 1.7.1, for `BROWSER-DESIGN.md`
+§12), in a shape between (a) and (b): `container run -i --rm --network none
+alpine:3 sleep 300` with stdin from `/dev/null`, the client SIGKILLed after
+4 s. **The VM was still running 5 s and 25 s later**, so a killed client
+orphans its VM and a reaper is needed. Busy (a), (b) with a pipe closed
+after the kill, and (c) were not run, and the 60 s reading was not taken.
+
+**[M]** *Measured while step 7 was built, 2026-12-16 or 17 (which was not
+noted), and 2026-12-18* (container 1.7.1, the browser's image): what an
+ended client leaves listed.
+- `run --rm` can return before its VM is deleted: with the browser's VM,
+  it stayed in `list --all` for up to 20 s after the client returned. Not
+  every run's: on 2026-12-18 a `run --rm … /bin/true` was gone from the
+  list as soon as the client returned.
+- `delete --force <name>` on a running VM (2026-12-18): exit 0, and the
+  VM is gone from `list --all` at once, and 1 s and 3 s later.
+- `delete --force <name>` on a name already removed, by an earlier delete
+  or by `--rm` (2026-12-18): exit 1, `Error: notFound: "container with ID
+  … not found"`.
 
 **M-C10: the `exec -i` descriptor leak** (#2439). The pipe count should
 not climb by 50.
@@ -772,11 +841,16 @@ container kill ac-host ac-sleep ac-mem ac-busy ac-idle 2>/dev/null; container de
 ```
 
 **What decides it:**
-- M-C9 decides whether option A needs a reaper.
-- M-C1, M-C2 and M-C13 decide whether the cost is acceptable beside
-  bwrap's 4 ms.
-- M-C5, M-C7 and M-C8 decide whether the isolation table in §4 holds as
-  written.
+- M-C9 decided that option A needs a reaper (measured in part, §8: a
+  killed client leaves its VM running).
+- M-C1 and M-C13 decide whether the cost is acceptable beside bwrap's
+  4 ms. (M-C2 is measured: boots serialize at about 0.55 s each, §8.)
+- M-C5 decides whether the isolation table in §4 holds as written. M-C7
+  and M-C8 are measured (§8). M-C7 answered against §4: vsock is open to
+  a guest process, so option A owes a seccomp filter of its own, as the
+  browser installs one (`BROWSER-DESIGN.md` §12.3); nothing here builds it
+  yet. M-C8: the CLI works under an empty environment, nothing of the
+  host's leaking.
 - M-C12 decides whether `mecha serve` can drive it at all.
 
 ---

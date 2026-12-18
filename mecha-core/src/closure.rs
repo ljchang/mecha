@@ -138,6 +138,19 @@ impl Surface {
             _ => None,
         }
     }
+
+    /// The word the store writes.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Surface::Cli => "cli",
+            Surface::Tui => "tui",
+            Surface::Web => "web",
+            Surface::Slack => "slack",
+            Surface::Chat => "chat",
+            Surface::GraphTui => "graph-tui",
+            Surface::Unknown => "unknown",
+        }
+    }
 }
 
 /// Who made the move.
@@ -244,6 +257,106 @@ pub fn attribute_explained(
         ),
         Err(why) => (Actor::Unknown, Some(why)),
     }
+}
+
+/// The two words mecha puts on a task's log line in the graph
+/// (`task_event`, mecha-graph's `gtd::Who`): who made a change to a board
+/// row, and through which door.
+///
+/// **Closed words, and never a name.** The graph stores what it is given as
+/// a caller's claim, so what mecha gives is one of a few fixed labels. The
+/// actor is `owner`, `owner-approved`, [`LOG_RUN`], [`LOG_HARNESS`],
+/// [`LOG_MODEL`] or `unknown`; the surface is a [`Surface`] word or one a harness caller
+/// names for itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogWords {
+    pub actor: &'static str,
+    pub surface: &'static str,
+}
+
+/// The actor of a change a run made with nobody in the conversation.
+pub const LOG_RUN: &str = "run";
+/// The actor of a change the harness made by its own rule, no model asking.
+pub const LOG_HARNESS: &str = "harness";
+/// The actor of a change a model made by calling the graph's tool itself.
+pub const LOG_MODEL: &str = "model";
+
+impl LogWords {
+    /// A change the harness makes itself, named by the part that makes it.
+    pub fn harness(surface: &'static str) -> Self {
+        LogWords {
+            actor: LOG_HARNESS,
+            surface,
+        }
+    }
+
+    /// A model's own call to a task tool. Put on by the wrapper the
+    /// model-facing registry holds (`closure_guard`), over anything the
+    /// model sent.
+    pub fn model() -> Self {
+        LogWords {
+            actor: LOG_MODEL,
+            surface: "tool-call",
+        }
+    }
+
+    /// The same actor through a door the caller knows better: a verb that
+    /// has no `--surface` and is itself the door. The door is the verb's
+    /// and is kept even where the actor could not be told.
+    pub fn through(self, surface: &'static str) -> Self {
+        LogWords { surface, ..self }
+    }
+}
+
+/// The log words for a task change made by this process, from the signals
+/// [`decide`] reads and by the same rules, so the log and the closure
+/// record cannot name different actors for one move. Where `decide`
+/// answers, these are its actor and surface. Where it refuses because a
+/// run with nobody present is the caller (a run marker above this process,
+/// or a registered shell of a delegated or scheduled run) the actor is
+/// [`LOG_RUN`]. Every other refusal is `unknown`. A refused caller's
+/// `--surface` is not believed: the command text chose it.
+pub fn log_words(
+    env: &PostureReading,
+    shell: &ShellReading,
+    ancestor_run: Option<u32>,
+    flagged: Option<Surface>,
+) -> LogWords {
+    match cause(env, shell, ancestor_run, flagged) {
+        Ok((actor, surface)) => LogWords {
+            actor: actor.as_str(),
+            surface: surface.as_str(),
+        },
+        Err(_) => {
+            let unattended = ancestor_run.is_some()
+                || matches!(shell, ShellReading::Registered { posture: Ok(_), .. });
+            LogWords {
+                actor: if unattended { LOG_RUN } else { "unknown" },
+                surface: if unattended { LOG_RUN } else { "unknown" },
+            }
+        }
+    }
+}
+
+/// [`log_words`] over this process's own signals. Run markers that cannot
+/// be read leave both words `unknown` (a caller may still name its own
+/// door with [`LogWords::through`]).
+pub fn acting_log_words(flagged: Option<Surface>) -> LogWords {
+    let ancestor = match live_run_pids() {
+        Ok(pids) => run_ancestor(&pids),
+        Err(_) => {
+            return LogWords {
+                actor: "unknown",
+                surface: "unknown",
+            }
+        }
+    };
+    log_words(
+        &posture_from_env(),
+        &ShellReading::from_registry(),
+        ancestor,
+        flagged,
+    )
 }
 
 /// The posture of a run, as the harness stamps it on the commands the run's
@@ -1097,6 +1210,89 @@ mod tests {
         assert_eq!(ts[1].actor, Actor::Unknown);
         assert_eq!(ts[1].kind, Move::Unknown);
         assert!(matches!(entries[2], Entry::Unknown));
+    }
+
+    /// The log's words follow the closure record's rules: its actor and
+    /// surface where a move is allowed, `run` where the caller is a run
+    /// with nobody present, and `unknown` for everything else. A refused
+    /// caller's `--surface` is not believed.
+    #[test]
+    fn the_log_words_name_the_owner_a_run_or_nothing() {
+        use PostureReading as P;
+        use ShellReading as S;
+        let words = |w: LogWords| (w.actor, w.surface);
+        assert_eq!(
+            words(log_words(&P::NotInRun, &S::NotRegistered, None, None)),
+            ("owner", "cli")
+        );
+        assert_eq!(
+            words(log_words(
+                &P::NotInRun,
+                &S::NotRegistered,
+                None,
+                Some(Surface::Web)
+            )),
+            ("owner", "web")
+        );
+        let registered = |posture| S::Registered { pid: 7, posture };
+        assert_eq!(
+            words(log_words(
+                &P::NotInRun,
+                &registered(Ok(RunPosture::Interactive)),
+                None,
+                Some(Surface::Web)
+            )),
+            ("owner-approved", "chat"),
+            "a chat's shell is a chat whatever the flag says"
+        );
+        for p in [RunPosture::Unattended, RunPosture::Delegated] {
+            assert_eq!(
+                words(log_words(
+                    &P::NotInRun,
+                    &registered(Ok(p)),
+                    None,
+                    Some(Surface::Web)
+                )),
+                (LOG_RUN, LOG_RUN)
+            );
+        }
+        assert_eq!(
+            words(log_words(
+                &P::NotInRun,
+                &S::NotRegistered,
+                Some(41),
+                Some(Surface::Slack)
+            )),
+            (LOG_RUN, LOG_RUN),
+            "a run marker above this process"
+        );
+        for shell in [
+            registered(Err("later".into())),
+            S::Unreadable("no registry".into()),
+        ] {
+            assert_eq!(
+                words(log_words(&P::NotInRun, &shell, None, Some(Surface::Web))),
+                ("unknown", "unknown")
+            );
+        }
+        assert_eq!(
+            words(log_words(
+                &P::InRun(RunPosture::Interactive),
+                &S::NotRegistered,
+                None,
+                None
+            )),
+            ("unknown", "unknown"),
+            "a posture no registration confirms"
+        );
+        assert_eq!(
+            words(LogWords::harness("task-run")),
+            (LOG_HARNESS, "task-run")
+        );
+        assert_eq!(
+            words(log_words(&P::NotInRun, &S::NotRegistered, None, None).through("mail")),
+            ("owner", "mail")
+        );
     }
 
     #[test]

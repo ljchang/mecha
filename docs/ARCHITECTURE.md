@@ -4413,6 +4413,27 @@ The service takes its directory and key from the unit
 left by a service that died is cleared at the next start; one that still
 answers is another vault, and the second refuses to start.
 
+**On a Mac the same parts take their Mac form** (`VAULT-DESIGN.md` §12,
+`scripts/vault/install-macos.sh`). The socket is `/var/run/mecha-vault.sock`
+(one `relay::SOCKET` per system), made by a LaunchDaemon and taken with
+`launch_activate_socket`, held to the same rule as systemd's: at the
+vault's path or refused. It is the owner's, `0600`, not `0660` to the
+owner's group, because every Mac account's group is `staff`. The key is a
+file (V21), and the start refuses it by name unless it is a plain file of
+the vault's user, readable by no one else, and excluded from Time Machine,
+which copies `/var/db`. **The relay does not start** under `landlock`, as
+`[sandbox]` or as `[documents] confine` (a backend of its own, read from
+the global config and refused when unreadable), or beside any Seatbelt
+profile mecha builds that allows the network
+(`mcp::vault_reach_refusal`): neither can keep a confined tool from the
+socket, and on a Mac only `(deny network*)` refuses a unix-socket
+connect. The profiles are read as built, not from a list, and one that
+cannot be built refuses the start too. (`[sandbox] kind = "seatbelt"` is
+refused at load today; the check's arm for it is a tripwire for the day
+that is loosened, not a case a config reaches.) The vault's start also
+refuses an account read that errs or does not list `root` and `nobody`,
+since a uid check over part of the directory passes by reading nothing.
+
 **Everything stored has one spelling and refuses what it does not
 understand.** An origin is `https` to a host by name, never an address:
 the vault is to resolve a name itself and vet each answer
@@ -5417,7 +5438,7 @@ anywhere else goes through it and is refused when armed.
 `browse` (`tool/browse.rs`) is a driver run with one tool, `browser`, over
 real Chrome (`browser/`). The design and its rulings are
 `docs/BROWSER-DESIGN.md`; this section is what a change must not break.
-Step 1 only: the open browser, signed in nowhere. Linux only so far.
+The open browser, signed in nowhere, on Linux and on a Mac (step 7).
 
 - **Only stdio crosses the browser wall.** Linux uses
   `bwrap --unshare-all`, with private loopback and no writable host bind.
@@ -5434,6 +5455,40 @@ Step 1 only: the open browser, signed in nowhere. Linux only so far.
   Through `Browser.getVersion`, a launch error includes up to 4 KiB of
   escaped stderr from bwrap or the inside. Drain past the cap so the child
   can reach HELLO or exit. Chrome's own stderr stays disconnected.
+- **On a Mac the wall is a Linux VM with no network device** (Apple's
+  `container`, `browser/vm.rs`; `BROWSER-DESIGN.md` §12). One VM per run,
+  `--network none`, `--read-only`, no Mac file, nobody's uid, and the same
+  inside program (`browser/inside.rs`, built into the image standalone with
+  only `relay`) on its standard input and output. Every pin is a constant
+  there: the CLI version and paths, the kernel by sha256, `vminit` and both
+  base images by digest, Chrome for Testing and its dictionary by
+  `ADD --checksum`, the inside program by the workspace's own lock (a test
+  holds them equal). The image's tag is a hash of its whole build context,
+  so a change to the inside program is a new image, never a stale one.
+  `mecha features enable browser` builds it; that is the only step with a
+  network. **An image not built yet is the one thing that does not refuse
+  the start**: an upgrade that changed it is the usual cause, so the start
+  goes on without `browse` and warns (`vm::Unready::Image`, the owner's
+  ruling of 2026-12-16). Anything else missing from the wall (Apple
+  silicon, the pinned CLI, its service, the pinned kernel, the reaper's
+  query) refuses the start, as on Linux.
+- **A VM is deleted only when its owner is provably gone.** Each carries
+  its owner's pid and kernel start time as labels; the sweep (at start and
+  before each browse) deletes one whose pid is dead or reused, leaves and
+  reports one it cannot read (`doctor` too), and a label query that fails
+  refuses the start. `run --rm` returns before the VM is gone, and a killed
+  client never deletes it, so `vm::Run` deletes by name on drop.
+- **On a Mac Chromium keeps its own sandbox.** Only bwrap's jail, which
+  shares one user namespace, passes `--no-sandbox`; the VM gives renderers
+  their own. The inside program proves start conditions 4 to 6 in the VM
+  before Chromium starts (only `lo`; vsock and io_uring refused behind the
+  filter; a user namespace opens) and refuses by name; 1 to 3 and 7 are
+  asked once per process on the Mac. A start whose VM never answers ends at
+  `vm::BOOT_TIMEOUT` by name (`apple/container#1884`). Its tests need
+  `container`, which no CI runner has: they are `browser::vm_tests`, unit tests of `mecha-core`
+  behind `macos-vm-tests`, built in CI and run on the owner's Mac. Unit
+  tests, so the proxy's loopback waiver they load fixtures through stays
+  `cfg(test)` and no other build can spell it.
 - **The relay multiplexes bytes. Only the proxy may dial a host.** In
   `browser/relay.rs`, HELLO on stream 0 checks the protocol and version.
   Stream 1 carries CDP. Only the inside may open further streams, one per
@@ -5454,7 +5509,10 @@ Step 1 only: the open browser, signed in nowhere. Linux only so far.
 - **Chrome's own requests are off by managed policy**, bound read-only into
   the jail; flags did not stop them (Chrome 158 contacted its maker three
   times with no page asking). A real-browser test fails on any host the
-  page did not ask for.
+  page did not ask for. The Mac's Chrome for Testing reads policy only from
+  `/etc/opt/chrome_for_testing`, and needs two more things to be quiet:
+  `--disable-features=AutofillServerCommunication` and its spellcheck
+  dictionary seeded into the profile, or it fetches one (§12.4).
 - **Driven over a pipe, never a port** (`browser/cdp.rs`). Only the
   inside sets up fds 3 and 4 and copies the NUL-delimited messages
   between Chrome and stream 1. A new pipe is often already 3 and 4,
@@ -6680,6 +6738,54 @@ effects or override the typed apply exit status.
 Description matching and all sends remain unsupported in P1b;
 `resolve_mode` supplies their permanent ceilings, including spam's propose-only
 ceiling and the Board origin gate.
+
+### The mail events log
+
+`mail_events.rs` (`WORK-MANAGER-DESIGN.md` §10, the mail half of its
+first step). `~/.mecha/mail-events/events.jsonl` is an append-only log of
+two moments in a thread's life, kept because neither can be rebuilt: a
+triage record is one file written whole, and a re-classification starts
+it fresh.
+
+- **`classified`**: written by the classify sweep after a record with a
+  verdict is stored (`mail::log_classified`), with the message's arrival
+  time as the provider gave it and what the thread was read as, in the
+  verdict's closed words: the bucket, the request type, what was
+  proposed and the topic tags, and the prefilter rule when one decided it with no model. That
+  is what the mix of mail is counted from; there is no separate
+  category for a thread.
+- **`replied`**: written when a `mail_reply` draft is released from the
+  outbox and the send succeeded (`outbox::log_reply`), with who wrote
+  the draft (`outbox::Author`) and whether its arguments changed before
+  release. A failed send writes nothing. A draft may leave the account
+  out; the line then takes the one the thread was triaged under, when
+  exactly one mailbox holds it. The home's own outbox is the configured
+  one (`[outbox] dir`), so a relocated outbox still writes the home's
+  log.
+- **A line holds ids, closed words, times and one boolean.** No
+  subject, address, body or model prose; the file is read for counts and
+  times.
+- **It does not know a reply sent from another mail client.** A thread
+  with no `replied` line was not seen replying through mecha, which is
+  not the same as unanswered; neither does it know a reply made by a
+  reply tool that is not routed to the outbox. `mecha mail events`
+  prints counts and says this every time; it prints no rate. A thread
+  classified more than once (`classify --force`) is counted as it was
+  last read. The measured reply rate is still
+  `mecha mail score`, against a corpus.
+- **A line that cannot be written never stops the work it records.** The
+  triage record is already stored and the mail already sent, so the
+  sweep counts the lines it could not write and says so at the end, and
+  a release says so and succeeds. `doctor::check_mail_events` reports a
+  log, or a line, that cannot be read.
+- **A writer in a scratch store writes inside that store**
+  (`mail_events::Store::for_writer`), so a test or a copied outbox never
+  reaches the owner's log.
+- **The words are a wire format**: kept as strings, and a line with an
+  event a later build wrote is kept and counted as unknown.
+
+Not built: detecting a reply the owner sent elsewhere, and the tasks a
+thread spawned.
 
 ## Documents
 
@@ -8274,6 +8380,46 @@ event as JSON on stdin. The point is that policy, redaction and logging attach
 
 Config is validated even when `--no-hooks` skips installing, so a typo'd event
 name fails on every start rather than only on the runs that needed it.
+
+### Every task change carries who and where
+
+The graph keeps a log of each task's creation and status moves
+(`task_event`, mecha-graph's `gtd::TaskEvent`), so the time a task spends
+in each status can be read. The log is the graph's. What mecha adds is
+two words on each call it makes to `kg_task_create` and to
+`kg_task_update` with a status: who made the change and through which
+door (`closure::LogWords`, put on by `tasks::stamp`).
+
+- **The words are closed and are never a name.** The graph stores what
+  it is given as a caller's claim, so mecha gives fixed labels: the actor
+  is `owner`, `owner-approved`, `run`, `harness`, `model` or `unknown`,
+  and the surface is a `closure::Surface` word, `run` for a run with
+  nobody present, or one the caller names for itself (`task-run`,
+  `closure`, `mail`, `mail-rules`, `tool-call`, `outbox`).
+- **They follow the closure record's rules** (`closure::log_words` reads
+  the same signals as `closure::decide`), so a close cannot be logged
+  under a different actor than its closure record names. Where `decide`
+  refuses because a run with nobody present is the caller, the actor is
+  `run`; a refused caller's `--surface` is not believed.
+- **A model cannot name itself.** The graph cannot tell mecha's call
+  from a model's on the same connection, and it accepts the two words
+  from either. So `closure_guard` wraps `kg_task_create` as well as
+  `kg_task_update` on every model-facing registry and writes `model` /
+  `tool-call` over whatever the call carried; `closure_guard::verify`
+  fails the start if either tool is there unwrapped. A task tool routed
+  to the outbox is staged in place of the call, so the wrapper never
+  sees it; its release writes `model` / `outbox` instead
+  (`closure_guard::relabel_released`). The harness's own
+  calls go through a registry that was never wrapped, or through
+  `Tool::unguarded`, and keep their words.
+- **Every status move goes through `mecha tasks set` or the harness's
+  own `tasks::move_task`**, because the same guard refuses any status
+  write from a model's tool call.
+- **Every creator is stamped**: `mecha tasks add`, the closure
+  appraisal's follow-up, `mecha mail task`, and the mail rules' task
+  sink in `mecha-mail` (`GraphSink::create`, `harness` / `mail-rules`).
+- **A graph from before the log ignores the words**, so this is safe to
+  install first.
 
 ### Closing a task is a recorded event
 
@@ -10880,6 +11026,28 @@ observational. No model, prompt, ranking or scheduling decision reads it.
   a late failure on its own settles one too, which is what is left when a
   compaction cut the call's message. A late success whose message was
   cut leaves no record, and that call stays pending.
+- **A run that came back as an error writes `Record::RunError`, before
+  the taint.** A host's error path calls `Session::record_run_error`
+  after `Session::record_run` and before it appends `Record::Taint`. The
+  record holds a `RunErrorClass`, whether the host rolled the failed
+  turn back, and a time. It never holds the error's text, which can
+  carry a server's body: the writer takes the class, so no host can hand
+  it the text. Before the taint, because the memory recorder reads a
+  turn as settled only when the taint is its last record. The record is
+  diagnostic. It is not an outcome, so `Session::outcomes`, the corpus
+  and appraisal do not count it, and nothing that rebuilds a
+  conversation reads it. The call report counts it in
+  `CallReport::run_errors`, with or without call rows, and
+  `RunTable::errored` is the part of the no-outcome row that has one. A
+  run that made no call has no row in the run table. A rollback removes
+  the turn's messages and never its call rows (`record_run` writes what
+  ran), so a rolled-back run that called a tool is in both counts. A
+  new host that can end a run in `Err` adds the call. A reader with a
+  closed list of records that carry no content names this one
+  (`tool::spans`, the memory recorders), or an errored turn changes how
+  its session is classified. Not written: a chat task turn recorded
+  through `task_record_final`, the memory trial workflows in core, and
+  work with no session.
 
 The design decisions, each of which is a bug if undone:
 

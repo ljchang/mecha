@@ -53,12 +53,158 @@ pub struct Client {
     stream: UnixStream,
 }
 
+/// The vault's own account on a Mac, as `scripts/vault/install-macos.sh`
+/// makes it.
+#[cfg(target_os = "macos")]
+pub const MAC_VAULT_USER: &str = "_mechavault";
+
+/// On a Mac the socket is flat in `/var/run`, a directory another system
+/// account can write (`VAULT-DESIGN.md` §12.2), so a listener could stand at
+/// the vault's name and be handed what `add` sends. At the vault's own path
+/// nothing is sent until the other end is shown to be the vault's user; a
+/// path a caller named (a test's) is the caller's to vouch for. Linux's
+/// socket sits in a directory only root can write, so the name is proof.
+/// Whether `socket` names the vault's own socket, by where it is and not
+/// how it is spelled: on a Mac `/var` is a link to `/private/var`, and the
+/// other spelling must not skip the check. The directory is resolved, not
+/// the socket, which need not exist yet; one that does not resolve is
+/// compared as written. The service asks the same of the path it is
+/// started at, so the two ends agree on which path is the vault's.
+#[cfg(target_os = "macos")]
+pub fn is_the_vaults_path(socket: &Path) -> bool {
+    let resolved = |path: &Path| -> std::path::PathBuf {
+        match (path.parent(), path.file_name()) {
+            (Some(dir), Some(name)) => std::fs::canonicalize(dir)
+                .map(|dir| dir.join(name))
+                .unwrap_or_else(|_| path.to_path_buf()),
+            _ => path.to_path_buf(),
+        }
+    };
+    resolved(socket) == resolved(Path::new(crate::relay::SOCKET))
+}
+
+#[cfg(target_os = "macos")]
+fn peer_is_the_vault(socket: &Path, stream: &UnixStream) -> Result<(), Refused> {
+    if !is_the_vaults_path(socket) {
+        return Ok(());
+    }
+    let refused = |message: String| Refused {
+        kind: RefusalKind::Protocol,
+        message,
+    };
+    let want = crate::accounts::uid_of(MAC_VAULT_USER).ok_or_else(|| {
+        refused(format!(
+            "there is no `{MAC_VAULT_USER}` account, so whatever answers at {} \
+             cannot be shown to be the vault; nothing was sent",
+            socket.display()
+        ))
+    })?;
+    answered_by(socket, stream, want, MAC_VAULT_USER)
+}
+
+/// Whether the other end of `stream` is root or uid `want`, the uid of the
+/// account `name` and of no other, refused by name if not.
+#[cfg(target_os = "macos")]
+fn answered_by(
+    socket: &Path,
+    stream: &UnixStream,
+    want: libc::uid_t,
+    name: &str,
+) -> Result<(), Refused> {
+    use std::os::fd::AsRawFd;
+    let refused = |message: String| Refused {
+        kind: RefusalKind::Protocol,
+        message,
+    };
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: writes two ids for a socket we hold.
+    if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } != 0 {
+        return Err(refused(format!(
+            "who answers at {} cannot be read: {}; nothing was sent",
+            socket.display(),
+            io::Error::last_os_error()
+        )));
+    }
+    // launchd calls `listen` on the socket it makes, and a unix socket's
+    // peer credentials are the listener's, so the vault started by launchd
+    // reads as root; only root could stand there that way. The vault's own
+    // uid is the other honest answer (a vault that bound its own socket),
+    // taken only while no other account holds it: an account sharing the
+    // uid is the same principal to the kernel (§12.2's uid row).
+    if uid == 0 {
+        return Ok(());
+    }
+    if uid != want {
+        return Err(refused(format!(
+            "what answers at {} is uid {uid}, not root's or the vault's \
+             (`{name}`, uid {want}); nothing was sent",
+            socket.display()
+        )));
+    }
+    crate::accounts::uid_is_only(uid, name).map_err(|why| {
+        refused(format!(
+            "what answers at {} is uid {uid}, and {why}; nothing was sent",
+            socket.display()
+        ))
+    })
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod peer_tests {
+    use super::*;
+
+    /// The vault's path under its other spelling is still the vault's, so
+    /// the peer check is not skipped by naming `/private/var`; a path
+    /// elsewhere is the caller's.
+    #[test]
+    fn the_vaults_path_is_known_by_either_spelling() {
+        let written = Path::new(crate::relay::SOCKET);
+        assert!(is_the_vaults_path(written));
+        let other = Path::new("/private").join(written.strip_prefix("/").unwrap());
+        assert!(is_the_vaults_path(&other), "{other:?}");
+        assert!(!is_the_vaults_path(Path::new("/tmp/mecha-vault.sock")));
+    }
+
+    /// A listener of the expected uid passes; one of any other is refused
+    /// before a byte is written, and says so.
+    #[test]
+    fn only_the_expected_uid_is_spoken_to() {
+        // SAFETY: getuid cannot fail.
+        if unsafe { libc::getuid() } == 0 {
+            // Root at the other end is always spoken to, so nothing here
+            // could be refused.
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let stream = UnixStream::connect(&path).unwrap();
+        let (_accepted, _) = listener.accept().unwrap();
+        // SAFETY: getuid cannot fail.
+        let me = unsafe { libc::getuid() };
+        let my_name = crate::accounts::accounts_with_uid(me).unwrap().remove(0);
+        // This user is one account's, so as the expected uid and name it
+        // passes; under another name the same uid is refused.
+        assert_eq!(answered_by(&path, &stream, me, &my_name), Ok(()));
+        let why = answered_by(&path, &stream, me, MAC_VAULT_USER).unwrap_err();
+        assert!(why.message.contains("nothing was sent"), "{why}");
+        let why = answered_by(&path, &stream, me + 1, &my_name).unwrap_err();
+        assert!(why.message.contains("nothing was sent"), "{why}");
+        assert!(why.message.contains(&format!("uid {me}")), "{why}");
+        // Any path but the vault's own is the caller's to vouch for.
+        assert_eq!(peer_is_the_vault(&path, &stream), Ok(()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 impl Client {
     pub fn connect(socket: &Path) -> Result<Client, Refused> {
         let stream = UnixStream::connect(socket).map_err(|e| Refused {
             kind: RefusalKind::Protocol,
             message: format!("cannot reach the vault at {}: {e}", socket.display()),
         })?;
+        #[cfg(target_os = "macos")]
+        peer_is_the_vault(socket, &stream)?;
         stream.set_read_timeout(Some(WAIT)).map_err(transport)?;
         stream.set_write_timeout(Some(WAIT)).map_err(transport)?;
         Ok(Client { stream })

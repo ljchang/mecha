@@ -1131,12 +1131,21 @@ impl State {
             let outcome = agent
                 .run_in(&cx, &mut conversation, Some(events_tx))
                 .await
-                .map(Box::new)
-                .map_err(|e| e.to_string());
+                .map(Box::new);
+            // The class, read before the error becomes the text Slack shows.
+            let failed = outcome
+                .as_ref()
+                .err()
+                .map(mecha_core::session::RunErrorClass::of);
+            let outcome = outcome.map_err(|e| e.to_string());
             let _ = renderer.await;
             // Recorded whether it succeeded or not: a failed run is exactly
             // the transcript someone wants afterwards.
             let _ = session_for_task.record_run(&before, &conversation);
+            if let Some(class) = failed {
+                let _ =
+                    session_for_task.record_run_error(class, mecha_core::session::FailedTurn::Kept);
+            }
             // Only on success: an errored run has no outcome to describe, and
             // the transcript above is the part worth keeping either way.
             if let Ok(o) = &outcome {

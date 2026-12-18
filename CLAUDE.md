@@ -177,6 +177,8 @@ provider/    Provider trait + anthropic.rs (raw HTTP) + openai.rs (compatible)
 quarantine.rs a one-shot with no tools and no history: the property in the type
 mail_triage.rs the front door's shape one directory over: a typed verdict per
              thread, out of a quarantined pass the privileged run never reads
+mail_events.rs a thread's arrival and its reply through mecha, as appended lines: ids,
+             closed words and times, never prose; a reply sent elsewhere is not in it
 mail_write.rs a new email from the owner's instruction: a quarantined pass into the
              compose form; it stages nothing
 tool/        Tool trait, Registry, Approver, builtin.rs
@@ -292,9 +294,9 @@ replay_run.rs  the driver behind that, shared with the validation probes
 work.rs      ~/.mecha/work/<producer>/ — a run's workspace, and its retention
 workspace_files.rs descriptor-relative upload and download I/O in a session jail
 batch.rs     bounded-concurrency fan-out over many prompts
-browser/     Chrome in a jail with no network, driven over a pipe, a page read as quoted
-             text with references, its one way out a proxy that vets every connection;
-             `tool/browse.rs` is `browse`, a fresh driver run per call
+browser/     Chrome in a jail with no network (bwrap; a Linux VM on a Mac), driven over a
+             pipe, a page read as quoted text with references, its one way out a proxy
+             that vets every connection; `tool/browse.rs` is `browse`, a fresh run per call
 eval.rs      case types, graders, the LLM judge
 experiment.rs a designed comparison over a chosen set of runs: the manifest
              written before the run, one trial per arm × task × seed, an

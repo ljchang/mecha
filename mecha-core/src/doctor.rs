@@ -170,6 +170,35 @@ pub fn check_corrections(home: &Path) -> Vec<Finding> {
     }
 }
 
+/// The mail events log (`mail_events`): a file that cannot be read, or a
+/// line that cannot, is an arrival or a reply missing from every time
+/// read off it later, and the log cannot be rebuilt. A file that is not
+/// there is a home that has classified no mail yet.
+pub fn check_mail_events(home: &Path) -> Vec<Finding> {
+    let store = crate::mail_events::Store::in_home(home);
+    match store.load() {
+        Err(e) => vec![Finding::unreadable(
+            "mail-events",
+            "the mail events log",
+            format!("{e:#}"),
+        )],
+        Ok(kept) if kept.unreadable > 0 => vec![Finding {
+            component: "mail-events".to_string(),
+            severity: Severity::Attention,
+            summary: format!(
+                "{} line(s) of the mail events log could not be read",
+                kept.unreadable
+            ),
+            detail: format!(
+                "{}: each is a thread's arrival or a reply that no count or time will include.",
+                store.path().display()
+            ),
+            remedy: None,
+        }],
+        Ok(_) => Vec::new(),
+    }
+}
+
 /// The image-learning store (`IMAGE-LEARNING-DESIGN.md` §5): whether it
 /// reads whole, and what of it cannot be scored — a pin the budget refused,
 /// and a pinned picture gone since. Neither is ever a neutral, so each is
@@ -693,6 +722,100 @@ fn mount_reaches(path: &Path, protected: &Path) -> bool {
     protected.starts_with(&path) || path.starts_with(&protected)
 }
 
+/// The open browser's VMs on a Mac that no run holds (`BROWSER-DESIGN.md`
+/// §12.3): one whose owner is provably gone, which the next browse's sweep
+/// deletes, and one whose owner cannot be read, which no sweep ever deletes
+/// and only the owner can. Read and never changed: doctor does not sweep.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn browser_vm_findings(
+    container: &Path,
+    listed: &[crate::browser::vm::Listed],
+    alive: impl Fn(u32) -> bool,
+    started: impl Fn(u32) -> Option<String>,
+) -> Vec<Finding> {
+    use crate::browser::vm::{fate, Fate};
+    let remedy = |id: &str| Remedy {
+        description: format!("delete the browser VM `{id}`"),
+        argv: vec![
+            container.to_string_lossy().into_owned(),
+            "delete".into(),
+            "--force".into(),
+            id.into(),
+        ],
+        needs_terminal: false,
+    };
+    let mut out = Vec::new();
+    for vm in listed {
+        let (summary, detail) = match fate(vm, &alive, &started) {
+            Fate::NotOurs | Fate::Live => continue,
+            Fate::Reap => (
+                format!("browser VM `{}` outlived its run", vm.id),
+                "its owner is gone; the next browse deletes it before its own VM starts"
+                    .to_string(),
+            ),
+            Fate::Unreadable(why) => (
+                format!("browser VM `{}` is left running", vm.id),
+                format!("{why}; only a provably gone owner lets the sweep delete a VM"),
+            ),
+        };
+        out.push(Finding {
+            component: "browser".to_string(),
+            severity: Severity::Attention,
+            summary,
+            detail,
+            remedy: Some(remedy(&vm.id)),
+        });
+    }
+    out
+}
+
+/// [`browser_vm_findings`] for this Mac's VMs; a list that cannot be read
+/// is a finding, never silence.
+#[cfg(target_os = "macos")]
+pub fn check_browser_vms() -> Vec<Finding> {
+    match crate::browser::vm::listed_now() {
+        Ok(None) => Vec::new(),
+        Ok(Some((container, listed))) => browser_vm_findings(
+            &container,
+            &listed,
+            crate::process_alive,
+            crate::browser::vm::process_started,
+        ),
+        Err(why) => vec![Finding::unreadable("browser", "the browser's VMs", why)],
+    }
+}
+
+/// The browser's image, when the feature is on and that is all a Mac lacks:
+/// the one case a start goes on without `browse` (BRM4), named here so a
+/// skip that only a start's log said is a finding someone sees.
+#[cfg(target_os = "macos")]
+pub fn check_browser_image() -> Vec<Finding> {
+    browser_image_findings(crate::browser::vm::Vm::find_why().err())
+}
+
+/// [`check_browser_image`] given the answer: only `Image` is a finding
+/// here; a wall that cannot be built refuses every start and says so there.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn browser_image_findings(unready: Option<crate::browser::vm::Unready>) -> Vec<Finding> {
+    match unready {
+        Some(crate::browser::vm::Unready::Image(why)) => vec![Finding {
+            component: "browser".to_string(),
+            severity: Severity::Attention,
+            summary: "the browser's image is not built, so every start goes without `browse`"
+                .to_string(),
+            detail: why,
+            remedy: Some(Remedy {
+                description: "Build the browser's image (the feature stays on)".to_string(),
+                argv: ["mecha", "features", "enable", "browser"]
+                    .map(String::from)
+                    .to_vec(),
+                needs_terminal: false,
+            }),
+        }],
+        _ => Vec::new(),
+    }
+}
+
 /// Whether a confined `shell` is confined away from the mecha home. Not a
 /// store, so not in [`examine`]: the caller hands in the loaded `[sandbox]`.
 /// An unconfined `shell` is not a finding: it is the stock default, and a
@@ -810,7 +933,17 @@ impl MailStores {
 /// Best-effort throughout: each check appends what it found, a failed check
 /// appends a finding about the failure, and no check can stop another.
 pub fn examine(home: &Path, now: DateTime<Utc>) -> Vec<Finding> {
-    examine_with(home, &MailStores::of_owner(), now)
+    #[allow(unused_mut)]
+    let mut findings = examine_with(home, &MailStores::of_owner(), now);
+    // The one check that reads the machine and not a store, so here and
+    // not in `examine_with`: a test's empty home must stay healthy on a
+    // Mac whose own vault is installed with FileVault off.
+    #[cfg(target_os = "macos")]
+    findings.extend(check_filevault(
+        Path::new(VAULT_DAEMON_PLIST).exists(),
+        filevault_status,
+    ));
+    findings
 }
 
 /// [`examine`], with the mail crate's stores given rather than located.
@@ -848,6 +981,7 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
     ));
     findings.extend(check_charter(&home.join("charter.toml")));
     findings.extend(check_corrections(home));
+    findings.extend(check_mail_events(home));
     findings.extend(check_image_learning(home));
     findings.extend(check_runs(&home.join("sessions"), charter));
     findings.extend(check_unfinished_forgets(&home.join("sessions")));
@@ -1695,6 +1829,58 @@ fn check_job_proposals(root: &Path) -> Vec<Finding> {
         )),
     }
     out
+}
+
+/// Where the Mac vault's installer puts its daemon: its presence is what
+/// says the vault is installed here.
+#[cfg(target_os = "macos")]
+const VAULT_DAEMON_PLIST: &str = "/Library/LaunchDaemons/mecha.vault.plist";
+
+/// What `fdesetup status` says, or why it could not be asked.
+#[cfg(target_os = "macos")]
+fn filevault_status() -> Result<String, String> {
+    let out = std::process::Command::new("/usr/bin/fdesetup")
+        .arg("status")
+        .output()
+        .map_err(|e| format!("`fdesetup status` could not be run: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "`fdesetup status` failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// On a Mac the vault's key is a plain file that only FileVault keeps from
+/// a copied disk (`VAULT-DESIGN.md` §12.2, owner's ruling 2026-12-17: the
+/// installer refuses without it, and afterwards it is warned of, never a
+/// refused start). Asked only where the vault is installed.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn check_filevault(
+    vault_installed: bool,
+    status: impl FnOnce() -> Result<String, String>,
+) -> Vec<Finding> {
+    if !vault_installed {
+        return Vec::new();
+    }
+    let said = match status() {
+        Ok(said) if said.starts_with("FileVault is On") => return Vec::new(),
+        Ok(said) => said,
+        Err(why) => return vec![Finding::unreadable("invoices", "FileVault's state", why)],
+    };
+    vec![Finding {
+        component: "invoices".into(),
+        severity: Severity::Broken,
+        summary: "FileVault is not on, so the vault's key file is readable from a copied disk"
+            .into(),
+        detail: format!(
+            "`fdesetup status` says: {said}. On a Mac the vault's key is a file only its user \
+             reads, and with the disk unencrypted anyone holding the disk reads it, and with it \
+             every secret in the vault."
+        ),
+        remedy: None,
+    }]
 }
 
 /// The owner's marks of card statements (`statement::Marks`): only whether
@@ -3682,6 +3868,27 @@ fn render_age(now: DateTime<Utc>, stamp: &str) -> String {
     }
 }
 
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod browser_image_tests {
+    use super::*;
+    use crate::browser::vm::Unready;
+
+    /// Only an image not built is doctor's to name here, with the command
+    /// that builds it; a wall refuses every start and says so there.
+    #[test]
+    fn a_stale_image_is_a_finding_with_its_command_and_a_wall_is_not() {
+        let found = browser_image_findings(Some(Unready::Image("not built".into())));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].detail, "not built");
+        assert_eq!(
+            found[0].remedy.as_ref().unwrap().argv,
+            ["mecha", "features", "enable", "browser"]
+        );
+        assert!(browser_image_findings(Some(Unready::Wall("no kernel".into()))).is_empty());
+        assert!(browser_image_findings(None).is_empty());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3733,6 +3940,28 @@ mod tests {
             .summary
             .contains("1 proposed job record could not be read"));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// FileVault off is a finding where the Mac's vault is installed, and
+    /// nowhere else; a state that could not be read is one too.
+    #[test]
+    fn filevault_off_is_a_finding_only_where_the_vault_is_installed() {
+        let on = || Ok::<_, String>("FileVault is On.".to_string());
+        let off = || Ok::<_, String>("FileVault is Off.".to_string());
+        assert!(check_filevault(true, on).is_empty());
+        assert!(check_filevault(false, off).is_empty());
+        let found = check_filevault(true, off);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].severity, Severity::Broken);
+        assert!(
+            found[0].detail.contains("FileVault is Off."),
+            "{:?}",
+            found[0]
+        );
+        // Unreadable is a finding, never a pass.
+        let found = check_filevault(true, || Err("no fdesetup".to_string()));
+        assert_eq!(found.len(), 1);
+        assert!(found[0].detail.contains("no fdesetup"), "{:?}", found[0]);
     }
 
     /// No marks is no finding, and neither is a month that reads; a month
@@ -3852,6 +4081,34 @@ mod tests {
             found[0].summary
         );
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// The mail events log, the same three states: no file is silent, a
+    /// line that cannot be read is a finding, and so is a file that cannot.
+    #[test]
+    fn an_unreadable_mail_events_line_or_file_is_a_finding_and_no_file_is_none() {
+        let home = crate::testdir::TestDir::new("doctor-mail-events");
+        assert!(check_mail_events(&home).is_empty());
+        let store = crate::mail_events::Store::in_home(&home);
+        store
+            .append(&[crate::mail_events::Line::classified(
+                "a", "t", "", "notify", "now",
+            )])
+            .unwrap();
+        assert!(check_mail_events(&home).is_empty(), "a whole log is silent");
+        let mut text = std::fs::read_to_string(store.path()).unwrap();
+        text.push_str("not json\n");
+        std::fs::write(store.path(), text).unwrap();
+        let found = check_mail_events(&home);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].summary.starts_with("1 line(s)"), "{found:?}");
+        std::fs::remove_file(store.path()).unwrap();
+        std::fs::create_dir_all(store.path()).unwrap();
+        let found = check_mail_events(&home);
+        assert!(
+            found[0].summary.starts_with("store unreadable"),
+            "{found:?}"
+        );
     }
 
     /// Image learning on over a record that could name its model's picture
@@ -6154,6 +6411,43 @@ mod tests {
             .expect("names the one verb that still opens it");
         assert_eq!(remedy.argv, ["mecha", "trigger", "edit", "morning"]);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A browser VM no run holds is a finding with its delete as the
+    /// remedy, whether its owner is gone or cannot be read; a live run's VM
+    /// and a VM that is not mecha's are not.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_browser_vm_no_run_holds_is_reported_and_never_deleted() {
+        use crate::browser::vm::{parse_list, LABEL_PID, LABEL_STARTED, NAME_PREFIX};
+        let list = format!(
+            r#"[
+              {{"id": "{p}gone", "configuration": {{"labels": {{"{lp}": "41", "{ls}": "1.000001"}}}}}},
+              {{"id": "{p}live", "configuration": {{"labels": {{"{lp}": "42", "{ls}": "2.000002"}}}}}},
+              {{"id": "{p}unlabelled", "configuration": {{"labels": {{}}}}}},
+              {{"id": "someone-elses", "configuration": {{"labels": {{}}}}}}
+            ]"#,
+            p = NAME_PREFIX,
+            lp = LABEL_PID,
+            ls = LABEL_STARTED
+        );
+        let listed = parse_list(&list).unwrap();
+        let f = browser_vm_findings(
+            Path::new("/usr/local/bin/container"),
+            &listed,
+            |pid| pid == 42,
+            |pid| (pid == 42).then(|| "2.000002".to_string()),
+        );
+        let said: Vec<&str> = f.iter().map(|f| f.summary.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                format!("browser VM `{NAME_PREFIX}gone` outlived its run").as_str(),
+                format!("browser VM `{NAME_PREFIX}unlabelled` is left running").as_str(),
+            ]
+        );
+        assert!(f.iter().all(|f| f.severity == Severity::Attention
+            && f.remedy.as_ref().unwrap().argv[1..3] == ["delete", "--force"]));
     }
 
     /// A configured path that does not exist yet, reached through a symlink

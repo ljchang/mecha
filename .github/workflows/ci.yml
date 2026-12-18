@@ -123,6 +123,10 @@ jobs:
     # compared against 'false': no output runs the job.
     if: ${{ !cancelled() && needs.scope.outputs.full != 'false' }}
     runs-on: ${{ matrix.os }}
+    # About twice the longest leg seen on main (macOS, 41 min), so a hung
+    # test ends the job in under two hours instead of GitHub's six; a test
+    # waited on 2 h 20 min before it was cancelled by hand.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -525,6 +529,25 @@ jobs:
         env:
           MECHA_TEST_REQUIRE_BACKENDS: "1"
         run: cargo test --locked -p mecha-core --test seatbelt_backend
+
+      # The open browser's Mac tests need Apple's `container`, which no
+      # GitHub runner can run (`BROWSER-DESIGN.md` §10 step 7), so they run
+      # on the owner's Mac only. Built here, which is the one place their
+      # body is type-checked, so a compile break is found before merge.
+      - name: Build the browser's Mac VM tests (run on the owner's Mac only)
+        timeout-minutes: 30
+        run: cargo test -p mecha-core --locked --lib --features macos-vm-tests --no-run
+      # The browser's platform-split unit tests: the Mac arms of
+      # `chrome::args_tests` (a VM's inside is told to probe) and
+      # `vm::mac_tests` (conditions 1, 2 and 7, and BRM4's split). The
+      # `test (macos-latest, pinned)` leg runs them too, with the whole
+      # workspace, and is the Mac gate (it is also what type-checks
+      # mecha-cli's macOS halves); this step is the earlier, cheaper signal
+      # on the browser alone. Linux's `sandbox backends` job runs the Linux
+      # arms. They stand in for `container` and never ask the real one.
+      - name: The browser's macOS unit tests
+        run: |
+          cargo test -p mecha-core --locked --lib -- browser::
 
       # Code mode's interpreter on a Mac: the pinned macOS worker under its
       # own Seatbelt profile, the same tests as `sandbox backends` runs under

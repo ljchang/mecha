@@ -39,8 +39,27 @@ fn owner(dir: &Path) -> u32 {
 }
 
 fn key(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
     let path = dir.join("vault.key");
     std::fs::write(&path, [7u8; 32]).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    // A Mac's service takes a key only as V21 holds it: this user's alone
+    // and out of Time Machine, as its installer leaves it.
+    #[cfg(target_os = "macos")]
+    {
+        let out = Command::new("/usr/bin/tmutil")
+            .arg("addexclusion")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "tmutil addexclusion {} failed, so no service test here can start: {}{}",
+            path.display(),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
     path
 }
 
@@ -117,9 +136,15 @@ fn the_service_answers_its_owners_command() {
         said(&check)
     );
 
-    // The socket is for its user and group; the store is the service's alone.
+    // The socket is for its user and group (on a Mac its user's alone,
+    // every account's group being `staff`); the store is the service's.
     let mode = |p: &Path| std::fs::metadata(p).unwrap().mode() & 0o777;
-    assert_eq!(mode(&running.socket), 0o660);
+    let want = if cfg!(target_os = "macos") {
+        0o600
+    } else {
+        0o660
+    };
+    assert_eq!(mode(&running.socket), want);
     assert_eq!(mode(&tmp.path().join("store")), 0o700);
 }
 
@@ -171,12 +196,19 @@ fn a_service_that_cannot_keep_its_promises_does_not_start() {
     assert!(said(&out).contains("user 0"), "{}", said(&out));
 
     // A key of the wrong length, named by its file and not its bytes.
-    let short = tmp.path().join("short.key");
+    // Held as a good key is (on a Mac, V21), so it is the length that is
+    // refused and not the mode or the backup.
+    let short_dir = tmp.path().join("short");
+    std::fs::create_dir(&short_dir).unwrap();
+    let short = crate::key(&short_dir);
     std::fs::write(&short, b"canary-short-key").unwrap();
     let out = serve_with(&socket, &store, &short, "4242");
     assert!(!out.status.success());
     assert!(
-        said(&out).contains("short.key") && !said(&out).contains("canary"),
+        said(&out).contains("short/vault.key")
+            && !said(&out).contains("canary")
+            && !said(&out).contains("Time Machine")
+            && !said(&out).contains("read by others"),
         "{}",
         said(&out)
     );
@@ -196,6 +228,37 @@ fn a_service_that_cannot_keep_its_promises_does_not_start() {
 
     // None of those left a socket behind for a client to wait on.
     assert!(!socket.exists());
+}
+
+/// On a Mac a vault that binds its own socket for an owner who is not the
+/// user running it would answer nobody, the socket being that user's at
+/// `0600`: refused by name, not started.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_vault_binding_for_another_user_is_refused_on_a_mac() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let uid = me(dir);
+    if uid == 0 {
+        return;
+    }
+    let out = Command::new(VAULT)
+        .arg("--socket")
+        .arg(dir.join("s.sock"))
+        .arg("serve")
+        .arg("--dir")
+        .arg(dir.join("store"))
+        .arg("--key-file")
+        .arg(key(dir))
+        .arg("--owner-uid")
+        .arg((uid + 1).to_string())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("could never connect"), "{said}");
+    assert!(!dir.join("s.sock").exists(), "a socket was bound anyway");
 }
 
 #[test]
@@ -232,6 +295,10 @@ fn a_second_service_on_one_socket_is_refused_and_a_dead_ones_socket_is_cleared()
     assert!(run(&again.socket, &["list"]).status.success());
 }
 
+// systemd's handover. A Mac's is launchd's, which only a daemon launchd
+// started can ask for; the installer measures that one on the Mac
+// (`VAULT-DESIGN.md` §12.4).
+#[cfg(not(target_os = "macos"))]
 /// The service as its unit starts it: the socket is made by someone else
 /// and handed over as descriptor 3 with systemd's two variables.
 fn handed_over(dir: &Path, at: &Path, claimed: &Path, pid: &str) -> Child {
@@ -279,6 +346,7 @@ fn handed_over(dir: &Path, at: &Path, claimed: &Path, pid: &str) -> Child {
     child
 }
 
+#[cfg(not(target_os = "macos"))]
 /// Waits until something accepts at the service's socket, then lists.
 fn until_answers(running: &Running) -> Output {
     let started = Instant::now();
@@ -292,6 +360,7 @@ fn until_answers(running: &Running) -> Output {
     run(&running.socket, &["list"])
 }
 
+#[cfg(not(target_os = "macos"))]
 fn stderr_of(mut child: Child) -> (bool, String) {
     use std::io::Read;
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -312,6 +381,7 @@ fn stderr_of(mut child: Child) -> (bool, String) {
     (status.success(), said)
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn the_service_answers_on_the_socket_its_unit_hands_over_and_leaves_it_there() {
     let tmp = tempfile::tempdir().unwrap();
@@ -342,6 +412,7 @@ fn the_service_answers_on_the_socket_its_unit_hands_over_and_leaves_it_there() {
     );
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_handed_over_socket_at_another_path_is_refused_and_one_for_another_process_is_not_taken() {
     // The unit listens somewhere no client looks: refused at the start.

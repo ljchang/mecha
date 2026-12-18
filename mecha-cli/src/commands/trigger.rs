@@ -1666,6 +1666,13 @@ async fn run_agent(
         asker.stamp_taint(convo.taint);
     }
     session.record_run(&recorded, &convo)?;
+    // The ledger row says a run errored; the session says so too.
+    if let Err(e) = &outcome {
+        let _ = session.record_run_error(
+            mecha_core::session::RunErrorClass::of(e),
+            mecha_core::session::FailedTurn::Kept,
+        );
+    }
     session.append(&Record::Taint(convo.taint))?;
     if let Some(mb) = &prepared.mailbox {
         mb.detach(&session.meta.id);
@@ -1927,7 +1934,8 @@ mod tests {
             assert_eq!(opts.no_browse, withheld);
             assert_eq!(
                 setup::levers_off(&opts, &cfg).contains(&Lever::Browse),
-                withheld || !cfg!(target_os = "linux")
+                // Where there is a browser: Linux, and a Mac (step 7).
+                withheld || !cfg!(any(target_os = "linux", target_os = "macos"))
             );
         };
 

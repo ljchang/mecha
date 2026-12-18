@@ -56,6 +56,11 @@ pub enum Cmd {
         /// GTD context tag, e.g. `@email`, `@lab`.
         #[arg(long)]
         context: Option<String>,
+        /// Which surface is capturing the task — `cli`, `tui`, `web`,
+        /// `slack` or `graph-tui`. Set by the surface that shells out,
+        /// never typed; it lands on the task's log.
+        #[arg(long, hide = true)]
+        surface: Option<String>,
     },
     /// Move a task through its lifecycle, or edit its scheduling.
     ///
@@ -216,7 +221,8 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             due,
             project,
             context,
-        } => add(global, &name.join(" "), due, project, context).await,
+            surface,
+        } => add(global, &name.join(" "), due, project, context, surface).await,
         Cmd::Set {
             task,
             status,
@@ -504,19 +510,44 @@ async fn list(global: &GlobalOpts, closed: bool, as_json: bool) -> Result<()> {
     Ok(())
 }
 
+/// `--surface`, as the word a surface passes when it shells out. A surface
+/// this build cannot name is a caller's typo, and `chat` is not nameable at
+/// all (`Surface::from_flag`).
+fn surface_flag(surface: Option<&str>) -> Result<Option<mecha_core::closure::Surface>> {
+    surface
+        .map(|s| {
+            mecha_core::closure::Surface::from_flag(s).with_context(|| {
+                format!("--surface must be one of cli, tui, web, slack, graph-tui (got {s:?})")
+            })
+        })
+        .transpose()
+}
+
+/// Put who is changing a task, and through which door, on a call to the
+/// graph's task tools, for the task's log there
+/// (`mecha_core::closure::LogWords`). The graph keeps the words as this
+/// caller's claim. A graph from before the log ignores them.
+pub(crate) fn stamp(args: &mut Value, words: mecha_core::closure::LogWords) {
+    args["actor"] = json!(words.actor);
+    args["surface"] = json!(words.surface);
+}
+
 async fn add(
     global: &GlobalOpts,
     name: &str,
     due: Option<String>,
     project: Option<String>,
     context: Option<String>,
+    surface: Option<String>,
 ) -> Result<()> {
+    let flagged = surface_flag(surface.as_deref())?;
     let mut args = json!({ "name": name });
     for (key, value) in [("due", due), ("project", project), ("context", context)] {
         if let Some(v) = value {
             args[key] = json!(v);
         }
     }
+    stamp(&mut args, mecha_core::closure::acting_log_words(flagged));
     let out = call(global, "kg_task_create", args).await?;
     println!(
         "{}  {}",
@@ -577,14 +608,12 @@ async fn set(
     }
     // Checked before anything is read: a surface this build cannot name is a
     // caller's typo, and `chat` is not nameable at all (`Surface::from_flag`).
-    let flagged = surface
-        .as_deref()
-        .map(|s| {
-            mecha_core::closure::Surface::from_flag(s).with_context(|| {
-                format!("--surface must be one of cli, tui, web, slack, graph-tui (got {s:?})")
-            })
-        })
-        .transpose()?;
+    let flagged = surface_flag(surface.as_deref())?;
+    // The log's words ride only on a status change, the one field of this
+    // call the graph logs.
+    if status.is_some() {
+        stamp(&mut args, mecha_core::closure::acting_log_words(flagged));
+    }
 
     // One `prepare_tools` for everything below — the update, the
     // pre-mutation read, and a closure's appraisal-and-maybe-follow-up all
@@ -2045,6 +2074,8 @@ async fn stage_follow_up(
     // line must not then say one was staged under the project (found on
     // review).
     let mut args = follow_up_args(task_id, before, a);
+    // Filed by the closure appraisal, not by a person or a model.
+    stamp(&mut args, mecha_core::closure::LogWords::harness("closure"));
     let mut under_project = args.get("project").is_some();
     let out = match call_with(prepared, "kg_task_create", args.clone()).await {
         Ok(v) => v,
@@ -2346,6 +2377,11 @@ pub(crate) async fn move_task(
         .unguarded()
         .unwrap_or_else(|| std::sync::Arc::clone(update));
     let mut args = json!({ "task": task, "status": status, "waiting_on": waiting_on });
+    // The harness's own move around a task run, on the task's log as that.
+    stamp(
+        &mut args,
+        mecha_core::closure::LogWords::harness("task-run"),
+    );
     // Only the run that starts a conversation names one. A later move leaves
     // the field alone rather than re-asserting it, so a failed run keeps
     // pointing at the transcript of what it managed to do.
@@ -3206,9 +3242,18 @@ async fn work(
     // early return between here and the restore below leaves the board saying
     // somebody has the ball with no run in flight — the queue growing for a
     // reason nobody can see, which is what the restore exists to prevent.
-    let recording = session
-        .record_run(&recorded, &convo)
-        .and_then(|()| session.append(&mecha_core::session::Record::Taint(convo.taint)));
+    let recording = session.record_run(&recorded, &convo).and_then(|()| {
+        // When there is no outcome, that there is none: the board restores
+        // the status it found, so the session is where a reader learns the
+        // run broke.
+        if let Err(e) = &outcome {
+            let _ = session.record_run_error(
+                mecha_core::session::RunErrorClass::of(e),
+                mecha_core::session::FailedTurn::Kept,
+            );
+        }
+        session.append(&mecha_core::session::Record::Taint(convo.taint))
+    });
     if let Err(e) = &recording {
         eprintln!("warning: this run was not fully recorded: {e:#}");
     }

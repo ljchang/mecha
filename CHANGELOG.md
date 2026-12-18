@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A log of mail events.** Each thread mecha classifies, and each
+  reply released from the outbox, is appended to
+  `~/.mecha/mail-events/events.jsonl` with its time: the first data for
+  measuring how long replies take. `mecha mail events` prints the
+  counts. A reply sent from another mail client is not in the log.
 - **`mecha review` counts unread run results.** A new `run results` row
   shows how many scheduled runs and woken follow-ups finished and wait
   for your mark, and how long the oldest has waited. `/queues` and the
@@ -18,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--json` for the same counts and denominators. A result that arrived
   after its run closed counts for its call, and the repeat column reads
   the count of repeats a run crossed.
+- **A run that ends in an error is recorded in its session.** The record
+  holds the kind of failure (rate limit, authentication, transport and so
+  on) and never the error text. `mecha sessions calls` counts these runs
+  by kind (`run_errors` in JSON). Sessions from before this change hold
+  none.
 - **Browse signed-out sites on Linux.** Set `browser = true` under
   `[features]` to offer `browse`. Each task gets a fresh browser profile.
   Browsing defaults off. Use `--no-browse` to skip it for one run.

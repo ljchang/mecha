@@ -535,6 +535,11 @@ leaving a record an appraiser reads. It is the list the next steps start
 from. None of it is a decision to keep, and a step that changes a line
 here should say so in its own document.
 
+- *Since this list was read:* a host now writes `Record::RunError`
+  when a run comes back as an error (`ARCHITECTURE.md`, the call
+  report). It is counted by `mecha sessions calls` and read by no
+  appraiser, so the first three lines below still describe what
+  appraisal sees.
 - **A run that ends in an error leaves no outcome, and appraisal needs
   one.** Every `StopCause` comes back inside an `Ok` outcome. A provider
   failure that is not retried or has spent its retries, a second context

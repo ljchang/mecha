@@ -34,8 +34,14 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 use std::sync::{Condvar, Mutex};
 
-/// Where the vault's socket is, on every machine.
+/// Where the vault's socket is: one path per system, the only place a
+/// client looks. A Mac has no `/run`; its socket is launchd's, flat in
+/// `/var/run`, which macOS empties at boot and launchd makes again
+/// (`VAULT-DESIGN.md` §12.2).
+#[cfg(not(target_os = "macos"))]
 pub const SOCKET: &str = "/run/mecha-vault/vault.sock";
+#[cfg(target_os = "macos")]
+pub const SOCKET: &str = "/var/run/mecha-vault.sock";
 
 /// The one tool.
 pub const TOOL: &str = "invoice_fetch";

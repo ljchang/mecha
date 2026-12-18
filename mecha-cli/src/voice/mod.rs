@@ -2314,6 +2314,11 @@ async fn completion(
                      will replay the failed turn: {e:#}"
                 );
             }
+            // The turn is gone from the file; that it failed is not.
+            let _ = slot.session.record_run_error(
+                mecha_core::session::RunErrorClass::of(e),
+                mecha_core::session::FailedTurn::RolledBack,
+            );
             let _ = slot.session.append(&Record::Taint(slot.convo.taint));
         }
     }

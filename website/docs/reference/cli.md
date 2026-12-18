@@ -619,8 +619,19 @@ Only runs that recorded the crossing count enter that column
 (`repeats` in JSON). A ceiling is
 a turn, output-token or cost limit. Each cell gives the count and eligible
 runs, with `—` for a missing rate (`null` in JSON). A run without a matching
-outcome has its own row. These observations cannot establish cause. The
+outcome has its own row, and the row under it counts those that recorded
+an error. These observations cannot establish cause. The
 command reads local files, prints no conversation content and takes no action.
+
+Below the table the report counts runs that ended in an error, by kind of
+failure (`run_errors` in JSON): rate limit, overloaded, server error,
+authentication, billing, context overflow, invalid request, transport, a
+local-only refusal, or other. It includes runs that made no tool call,
+which have no row in the table. It also says how many had their failed
+turn dropped from the conversation by a chat. Such a run that made a tool
+call first is in the table's error row too, so the two counts overlap.
+Sessions recorded before this count existed
+hold none, so a zero does not mean no run failed.
 
 `census` counts completed single-run sessions at least 24 hours old and
 estimates how often a failed tool succeeds in the next batch. It groups
@@ -1058,6 +1069,7 @@ mecha mail correct 3f2a1b7c --bucket respond --urgency today
 mecha mail task 3f2a1b7c --due +3d
 mecha mail reflect --dry-run
 mecha-mail corpus --since 2026-07-01 --account campus && mecha mail score --account campus
+mecha mail events                                 # counts: threads classified, replies sent through mecha
 ```
 
 See [Mail and calendar](/docs/features/tools/mail#triage-the-queue-over-the-mailbox).
@@ -2251,7 +2263,7 @@ mecha features disable <id>...
 | Feature | Requirement and next step |
 |---|---|
 | `mail_rules` | Requires `mail`; `mecha features enable mail mail_rules`. Install the sibling mail binary and [five-minute timer](#mail-rule). Defaults off. |
-| `invoices` | Needs the vault and its relay, which root installs: `sudo scripts/vault/install.sh --binary target/release/mecha-vault --relay target/release/mecha-vault-relay`, then `mecha features enable invoices` writes the `[[mcp]]` entry. mecha builds and fetches nothing for it. Defaults off. |
+| `invoices` | Needs the vault and its relay, which root installs: `sudo scripts/vault/install.sh --binary target/release/mecha-vault --relay target/release/mecha-vault-relay` (on a Mac, `scripts/vault/install-macos.sh` with the same arguments), then `mecha features enable invoices` writes the `[[mcp]]` entry. mecha builds and fetches nothing for it. Defaults off. |
 | `browser` | Linux only. Install Chrome or Chromium and `bubblewrap`, then run `mecha features enable browser`. Defaults off. |
 | `github` | Needs the GitHub CLI on `PATH`, logged in (`gh auth login`), and `~/.mecha/github/repos.toml`; install `scripts/mecha-github-collect.{service,timer}` to [collect](#github) on a schedule. Defaults off. |
 

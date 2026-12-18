@@ -92,6 +92,9 @@ pub struct Refusal {
 
 type Resolve = Arc<dyn Fn(String, u16) -> BoxFuture<'static, Vec<SocketAddr>> + Send + Sync>;
 
+// The waiver exists only under `cfg(test)`: the Mac's VM tests are unit
+// tests of this crate (`browser::vm_tests`) for that reason, so no build
+// that is not a test build can spell it, their feature on or off.
 #[cfg(test)]
 type Waived = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
@@ -104,8 +107,8 @@ pub struct Policy {
     allowed: Vec<String>,
     resolve: Resolve,
     internal: fn(&IpAddr) -> bool,
-    /// Hosts a test serves on loopback and admits by name. Does not exist
-    /// outside this crate's tests.
+    /// Hosts a test serves on loopback and admits by name. Exists only in
+    /// this crate's tests.
     #[cfg(test)]
     waived: Option<Waived>,
 }
@@ -147,8 +150,15 @@ impl Policy {
     /// For this crate's tests with a real browser: names resolve as the
     /// test says, and a host `waived` names may be on loopback, where the
     /// test's fixture is. Every other host meets the real list.
-    // Only the Linux-only browser tests drive a real proxy this way.
-    #[cfg(all(test, target_os = "linux"))]
+    // The Linux browser tests drive a real proxy this way, and the Mac's
+    // VM tests (`browser::vm_tests`).
+    #[cfg(all(
+        test,
+        any(
+            target_os = "linux",
+            all(feature = "macos-vm-tests", target_os = "macos")
+        )
+    ))]
     pub(crate) fn for_tests(
         resolve: impl Fn(String, u16) -> Vec<SocketAddr> + Send + Sync + 'static,
         waived: impl Fn(&str) -> bool + Send + Sync + 'static,
@@ -160,7 +170,13 @@ impl Policy {
     }
 
     /// A fixture that also visits public sites must be able to await DNS.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(
+        test,
+        any(
+            target_os = "linux",
+            all(feature = "macos-vm-tests", target_os = "macos")
+        )
+    ))]
     pub(crate) fn for_tests_async<F>(
         resolve: impl Fn(String, u16) -> F + Send + Sync + 'static,
         waived: impl Fn(&str) -> bool + Send + Sync + 'static,

@@ -59,6 +59,7 @@ pub mod batch;
 pub mod boredom;
 pub mod brief;
 pub mod browser;
+
 pub mod build_source;
 pub mod cache_lens;
 pub mod call_report;
@@ -136,6 +137,7 @@ pub mod learning;
 pub mod llama_units;
 pub mod log_cap;
 pub mod loras;
+pub mod mail_events;
 pub mod mail_mcp;
 pub mod mail_rules;
 pub mod mail_triage;

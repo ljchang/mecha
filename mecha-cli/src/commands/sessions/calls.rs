@@ -62,6 +62,7 @@ fn print_report(r: &CallReport) {
     );
     print_signals("all", &runs.all);
     print_signals("no outcome record", &runs.no_outcome);
+    print_signals("  error on record", &runs.errored);
     print_signals("with outcome record", &runs.with_outcome);
     for (stop, signals) in &runs.by_stop {
         print_signals(&format!("  {stop}"), signals);
@@ -70,6 +71,16 @@ fn print_report(r: &CallReport) {
     print_signals("ended on failed call", &runs.ended_on_failed_call);
     print_signals("no output", &runs.no_output);
     print_signals("cut at ceiling", &runs.ceiling);
+
+    let e = &r.run_errors;
+    println!(
+        "\nRuns recorded as ended in an error {} · failed turn rolled back {}",
+        e.recorded, e.rolled_back
+    );
+    for (class, n) in &e.by_class {
+        println!("  {class} {n}");
+    }
+    println!("Sessions from before this record hold none, so zero is not \"no run errored\".");
 }
 
 fn print_counts(label: &str, c: &CallCounts) {

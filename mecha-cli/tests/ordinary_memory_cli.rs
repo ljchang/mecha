@@ -1124,6 +1124,10 @@ async fn fatal_provider_error_keeps_action_and_no_fabricated_outcome() {
     assert!(transcript.contains("before-error"));
     assert!(transcript.contains("\"record\":\"taint\""));
     assert!(!transcript.contains("\"record\":\"outcome\""));
+    // That the run errored is on file, ahead of the taint, as its class.
+    let error = transcript.find("\"record\":\"run_error\"").unwrap();
+    assert!(error < transcript.rfind("\"record\":\"taint\"").unwrap());
+    assert!(transcript.contains("\"class\":\"invalid\""));
     let retry = success(&f.host(&["retry", id]).await);
     assert_eq!(retry["status"], "unavailable");
     assert_eq!(retry["reason"], "source_unavailable");

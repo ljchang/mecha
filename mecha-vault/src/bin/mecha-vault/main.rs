@@ -733,9 +733,48 @@ fn serve_at(
     // the owner's and the owner needs no new one. Taken before anything
     // else is opened, so descriptor 3 can be nothing this process made.
     let handed = inherited(socket)?;
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: getuid cannot fail.
+        let me = unsafe { libc::getuid() };
+        // At the vault's own socket the account is known by name, which
+        // is what shows the directory was read (`accounts::uid_is_only`);
+        // at a path a caller named (a test's) it is whoever runs it.
+        if mecha_vault::client::is_the_vaults_path(socket) {
+            mecha_vault::accounts::uid_is_only(me, mecha_vault::client::MAC_VAULT_USER)?;
+        } else {
+            mecha_vault::accounts::uid_is_one_account(me)?;
+        }
+        key_file_is_held(&key_file)?;
+        // Warned of, never refused (the owner's ruling, 2026-12-17): the
+        // installer refused without FileVault, and a start that refused
+        // would trade the vault's reliability for a setting that rarely
+        // changes. `mecha doctor` names it too.
+        filevault_warning();
+    }
     let key = Key::read(&key_file).map_err(|e| e.to_string())?;
     let store = Store::open(&dir, key).map_err(|e| e.to_string())?;
     let service = Arc::new(Service::new(store, owner)?.vendors(vendors.0, vendors.1));
+
+    #[cfg(target_os = "macos")]
+    {
+        // A socket this process binds is its own user's at `0600`. Bound
+        // by anyone but the owner it answers, the owner could never
+        // connect: a vault that comes up and answers nobody. Under its
+        // daemon launchd makes the socket the owner's and hands it over,
+        // so this is the daemon's user started by hand, refused by name.
+        // Root's is root's to answer for (a test run as root).
+        // SAFETY: getuid cannot fail.
+        let me = unsafe { libc::getuid() };
+        if handed.is_none() && me != owner && me != 0 {
+            return Err(format!(
+                "launchd handed over no socket, and one user {me} binds is its own at 0600, \
+                 so user {owner}, whom the vault answers, could never connect: start the \
+                 vault by its daemon (`sudo launchctl kickstart system/mecha.vault`), or as \
+                 user {owner}"
+            ));
+        }
+    }
 
     // A socket file left by a service that died is cleared. One that
     // answers is another vault, and two must not share a directory. A
@@ -791,6 +830,19 @@ fn serve_at(
     })
 }
 
+/// The mode a socket the service makes for itself is given: as its unit
+/// would make it. On Linux the starter's group, `0660`; on a Mac every
+/// account's group is `staff`, so the starter's alone, `0600`
+/// (`VAULT-DESIGN.md` §12.2).
+#[cfg(not(target_os = "macos"))]
+const SOCKET_MODE: u32 = 0o660;
+#[cfg(not(target_os = "macos"))]
+const SOCKET_UMASK: libc::mode_t = 0o117;
+#[cfg(target_os = "macos")]
+const SOCKET_MODE: u32 = 0o600;
+#[cfg(target_os = "macos")]
+const SOCKET_UMASK: libc::mode_t = 0o177;
+
 /// Makes the socket, for a machine with no unit to make it.
 fn bind(socket: &Path) -> Result<tokio::net::UnixListener, String> {
     // The owner and the group, and nobody else. Who is answered is
@@ -801,14 +853,228 @@ fn bind(socket: &Path) -> Result<tokio::net::UnixListener, String> {
     // as well.
     // SAFETY: `umask` only swaps this process's mask and cannot fail.
     // Nothing else in the process is making files yet.
-    let mask = unsafe { libc::umask(0o117) };
+    let mask = unsafe { libc::umask(SOCKET_UMASK) };
     let bound = tokio::net::UnixListener::bind(socket);
     // SAFETY: as above.
     unsafe { libc::umask(mask) };
     let listener = bound.map_err(|e| format!("cannot listen at {}: {e}", socket.display()))?;
-    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o660))
+    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(SOCKET_MODE))
         .map_err(|e| format!("cannot set the mode of {}: {e}", socket.display()))?;
     Ok(listener)
+}
+
+/// On a Mac the key is a file and nothing more (V21), so the start asks
+/// what the file is: this user's, readable by no one else, and kept out of
+/// Time Machine, which copies `/var/db` into every backup. Each failure is
+/// a refused start, by name, never a key read anyway.
+#[cfg(target_os = "macos")]
+fn key_file_is_held(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("cannot read the key at {}: {e}", path.display()))?;
+    if !meta.file_type().is_file() {
+        return Err(format!("the key at {} is not a plain file", path.display()));
+    }
+    // SAFETY: getuid cannot fail.
+    let me = unsafe { libc::getuid() };
+    if meta.uid() != me {
+        return Err(format!(
+            "the key at {} belongs to user {}, not the vault's ({me})",
+            path.display(),
+            meta.uid()
+        ));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(format!(
+            "the key at {} can be read by others (mode {:o}); it must be 0600",
+            path.display(),
+            meta.mode() & 0o7777
+        ));
+    }
+    // On a Mac an access list grants read without touching the mode
+    // (`chmod +a "user:… allow read"` leaves 0600), so the mode alone does
+    // not say who reads the key. The installer writes no entry; any entry
+    // at all is refused, as the installer's own directory walk refuses one.
+    if has_access_list(path)? {
+        return Err(format!(
+            "the key at {} carries an access list, which can let another user read it whatever \
+             its mode; remove it (`chmod -N` as root)",
+            path.display()
+        ));
+    }
+    if !backup_excluded(path) {
+        return Err(format!(
+            "the key at {} is not excluded from Time Machine (`tmutil addexclusion` it as root)",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `path` itself carries any access-list entry.
+#[cfg(target_os = "macos")]
+fn has_access_list(path: &Path) -> Result<bool, String> {
+    use std::os::unix::ffi::OsStrExt;
+    // From <sys/acl.h>: an extended (NFSv4-style) list, and the first entry.
+    const ACL_TYPE_EXTENDED: libc::c_int = 0x0000_0100;
+    const ACL_FIRST_ENTRY: libc::c_int = 0;
+    extern "C" {
+        fn acl_get_link_np(path: *const libc::c_char, kind: libc::c_int) -> *mut libc::c_void;
+        fn acl_get_entry(
+            acl: *mut libc::c_void,
+            id: libc::c_int,
+            entry: *mut *mut libc::c_void,
+        ) -> libc::c_int;
+        fn acl_free(obj: *mut libc::c_void) -> libc::c_int;
+    }
+    let at = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| format!("the key's path {} holds a NUL", path.display()))?;
+    // SAFETY: a NUL-terminated path; the list returned is freed below.
+    let acl = unsafe { acl_get_link_np(at.as_ptr(), ACL_TYPE_EXTENDED) };
+    if acl.is_null() {
+        let e = std::io::Error::last_os_error();
+        // No list at all is ENOENT.
+        return match e.raw_os_error() {
+            Some(libc::ENOENT) => Ok(false),
+            _ => Err(format!(
+                "the key's access list at {} cannot be read: {e}",
+                path.display()
+            )),
+        };
+    }
+    let mut entry = std::ptr::null_mut();
+    // SAFETY: `acl` is a list acl_get_link_np returned, freed once.
+    let first = unsafe { acl_get_entry(acl, ACL_FIRST_ENTRY, &mut entry) };
+    unsafe { acl_free(acl) };
+    Ok(first == 0)
+}
+
+/// Says on the vault's log when FileVault is not on, or cannot be read.
+#[cfg(target_os = "macos")]
+fn filevault_warning() {
+    let said = std::process::Command::new("/usr/bin/fdesetup")
+        .arg("status")
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .map_err(|e| e.to_string());
+    if let Some(warning) = filevault_warning_for(said) {
+        eprintln!("{warning}");
+    }
+}
+
+/// The warning for what `fdesetup status` printed, or for why it could not
+/// be run. Only "FileVault is On" is silent: an answer that is anything
+/// else, an empty one from a command that failed, and a command that did
+/// not run each warn, so a start whose log holds no warning read "On".
+#[cfg(target_os = "macos")]
+fn filevault_warning_for(said: Result<String, String>) -> Option<String> {
+    match said {
+        Ok(said) if said.starts_with("FileVault is On") => None,
+        Ok(said) => Some(format!(
+            "mecha-vault: warning: FileVault is not on ({}); the key file can be read from a copied disk",
+            said.trim()
+        )),
+        Err(e) => Some(format!(
+            "mecha-vault: warning: whether FileVault is on could not be read ({e})"
+        )),
+    }
+}
+
+/// Whether Time Machine leaves `path` out: the attribute `tmutil
+/// addexclusion` sets on the file itself, which travels with it.
+#[cfg(target_os = "macos")]
+fn backup_excluded(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(at) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let name = c"com.apple.metadata:com_apple_backup_excludeItem";
+    // SAFETY: both strings are NUL-terminated and live for the call; a null
+    // buffer with size 0 asks only for the value's length.
+    let len = unsafe {
+        libc::getxattr(
+            at.as_ptr(),
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            0,
+            libc::XATTR_NOFOLLOW,
+        )
+    };
+    len > 0
+}
+
+/// The socket launchd made for this daemon and hands over on request
+/// (`launch_activate_socket`), if this process is a launchd job with one.
+/// Held to the same rule as systemd's: it must be at the vault's path.
+#[cfg(target_os = "macos")]
+fn inherited(socket: &Path) -> Result<Option<std::os::unix::net::UnixListener>, String> {
+    use std::os::fd::FromRawFd;
+    extern "C" {
+        fn launch_activate_socket(
+            name: *const libc::c_char,
+            fds: *mut *mut libc::c_int,
+            cnt: *mut libc::size_t,
+        ) -> libc::c_int;
+    }
+    let mut fds: *mut libc::c_int = std::ptr::null_mut();
+    let mut count: libc::size_t = 0;
+    // SAFETY: the name is NUL-terminated; on success launchd allocates the
+    // array, which is freed below once read.
+    let err = unsafe { launch_activate_socket(c"Listener".as_ptr(), &mut fds, &mut count) };
+    match err {
+        0 => {}
+        // Not a launchd job, or one with no socket of that name: a machine
+        // with no daemon, which binds its own.
+        libc::ESRCH | libc::ENOENT => return Ok(None),
+        e => {
+            return Err(format!(
+                "launchd's socket could not be taken: {}",
+                std::io::Error::from_raw_os_error(e)
+            ))
+        }
+    }
+    // SAFETY: launchd's word is `count` descriptors at `fds`, ours to own.
+    let handed: Vec<libc::c_int> = (0..count).map(|i| unsafe { *fds.add(i) }).collect();
+    // SAFETY: the array launchd allocated, freed once.
+    unsafe { libc::free(fds.cast()) };
+    let mut owned: Vec<std::os::unix::net::UnixListener> = handed
+        .into_iter()
+        // SAFETY: each descriptor is launchd's handed to this process.
+        .map(|fd| unsafe { std::os::unix::net::UnixListener::from_raw_fd(fd) })
+        .collect();
+    if owned.len() != 1 {
+        return Err(format!(
+            "the daemon hands over {} sockets, and the vault listens at one",
+            owned.len()
+        ));
+    }
+    let listener = owned.remove(0);
+    // launchd binds under a name of its own and moves the socket to the
+    // plist's path, so the address the socket reports is not where it is
+    // (measured 2026-12-17: `/var/run/com.apple.launchd.…/Listener`), and
+    // it cannot be compared with the vault's. Nor can a connection prove
+    // it: launchd starts the vault on a client's connect, so the queue
+    // holds that client's before any probe. The path is the plist's, which
+    // is root's in a directory only root writes (the installer checks
+    // both); what is asked here is that a socket stands at it.
+    use std::os::unix::fs::FileTypeExt;
+    let there = std::fs::symlink_metadata(socket).map_err(|e| {
+        format!(
+            "launchd handed over a socket, and there is none at the vault's path {}: {e}",
+            socket.display()
+        )
+    })?;
+    if !there.file_type().is_socket() {
+        return Err(format!(
+            "launchd handed over a socket, and {} is not one",
+            socket.display()
+        ));
+    }
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("cannot use the socket launchd handed over: {e}"))?;
+    Ok(Some(listener))
 }
 
 /// The socket systemd made and handed to this process, if it did
@@ -818,6 +1084,7 @@ fn bind(socket: &Path) -> Result<tokio::net::UnixListener, String> {
 /// **It must be the socket at the vault's one path.** Every client looks
 /// there and nowhere else, so a unit that listens somewhere else would
 /// start a vault nothing reaches, and that is refused at the start.
+#[cfg(not(target_os = "macos"))]
 fn inherited(socket: &Path) -> Result<Option<std::os::unix::net::UnixListener>, String> {
     use std::os::fd::FromRawFd;
     let Some(count) = std::env::var_os("LISTEN_FDS") else {
@@ -857,6 +1124,95 @@ fn inherited(socket: &Path) -> Result<Option<std::os::unix::net::UnixListener>, 
         .set_nonblocking(true)
         .map_err(|e| format!("cannot use the socket the unit handed over: {e}"))?;
     Ok(Some(listener))
+}
+
+/// The key file's start check (V21), each refusal beside the file that
+/// passes. Time Machine's exclusion is set with `tmutil`, as the
+/// installer sets it, not by writing the attribute by hand.
+#[cfg(all(test, target_os = "macos"))]
+mod key_file_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn key(dir: &Path, name: &str, mode: u32, excluded: bool) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, [7u8; 32]).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        if excluded {
+            let done = std::process::Command::new("/usr/bin/tmutil")
+                .arg("addexclusion")
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(done.success());
+        }
+        path
+    }
+
+    /// Only "FileVault is On" is silent at a start: off, an empty answer
+    /// (a command that failed) and a command that did not run each warn.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn every_filevault_answer_but_on_warns() {
+        assert_eq!(filevault_warning_for(Ok("FileVault is On.\n".into())), None);
+        let off = filevault_warning_for(Ok("FileVault is Off.\n".into())).unwrap();
+        assert!(off.contains("FileVault is Off."), "{off}");
+        assert!(filevault_warning_for(Ok(String::new())).is_some());
+        let unread = filevault_warning_for(Err("not found".into())).unwrap();
+        assert!(unread.contains("could not be read"), "{unread}");
+    }
+
+    /// An access list reads past the mode, so a key carrying one is
+    /// refused though its mode is 0600; removing it is taken again.
+    #[test]
+    fn a_key_with_an_access_list_is_refused_whatever_its_mode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let held = key(tmp.path(), "held", 0o600, true);
+        assert_eq!(has_access_list(&held), Ok(false));
+        assert_eq!(key_file_is_held(&held), Ok(()));
+        let added = std::process::Command::new("/bin/chmod")
+            .args(["+a", "everyone allow read"])
+            .arg(&held)
+            .status()
+            .unwrap();
+        assert!(added.success());
+        assert_eq!(has_access_list(&held), Ok(true));
+        let why = key_file_is_held(&held).unwrap_err();
+        assert!(why.contains("access list"), "{why}");
+        let removed = std::process::Command::new("/bin/chmod")
+            .arg("-N")
+            .arg(&held)
+            .status()
+            .unwrap();
+        assert!(removed.success());
+        assert_eq!(key_file_is_held(&held), Ok(()));
+    }
+
+    #[test]
+    fn only_a_key_this_user_alone_reads_and_backups_skip_is_taken() {
+        let tmp = tempfile::tempdir().unwrap();
+        let held = key(tmp.path(), "held", 0o600, true);
+        assert_eq!(key_file_is_held(&held), Ok(()));
+        assert!(Key::read(&held).is_ok());
+
+        let backed_up = key(tmp.path(), "backed-up", 0o600, false);
+        let err = key_file_is_held(&backed_up).unwrap_err();
+        assert!(err.contains("not excluded from Time Machine"), "{err}");
+
+        for (name, mode) in [("group", 0o640), ("world", 0o604)] {
+            let open = key(tmp.path(), name, mode, true);
+            let err = key_file_is_held(&open).unwrap_err();
+            assert!(err.contains("can be read by others"), "{name}: {err}");
+        }
+
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&held, &link).unwrap();
+        let err = key_file_is_held(&link).unwrap_err();
+        assert!(err.contains("not a plain file"), "{err}");
+
+        let err = key_file_is_held(&tmp.path().join("absent")).unwrap_err();
+        assert!(err.contains("cannot read the key"), "{err}");
+    }
 }
 
 #[cfg(test)]

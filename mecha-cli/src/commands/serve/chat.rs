@@ -342,6 +342,52 @@ fn waiting_json(ws: &WebSession) -> Vec<serde_json::Value> {
     out
 }
 
+/// The chats this process has told that `browse` is missing.
+fn browse_told() -> &'static StdMutex<std::collections::HashSet<String>> {
+    static TOLD: std::sync::OnceLock<StdMutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    TOLD.get_or_init(Default::default)
+}
+
+/// The line saying `browse` is missing though the owner switched it on
+/// (`setup::browse_missing_notice`), for a chat not told yet: a Mac whose
+/// browser image was not built when this server started keeps chat without
+/// the tool, and says so where the owner reads. Asked off the runtime's
+/// threads and before the sessions lock, since on that Mac it runs
+/// `container`.
+async fn browse_missing_for(
+    key: &str,
+    opts: &crate::GlobalOpts,
+    bound: &Arc<crate::follow::Bound>,
+) -> Option<String> {
+    if browse_told()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(key)
+    {
+        return None;
+    }
+    let (bound, opts) = (Arc::clone(bound), opts.clone());
+    tokio::task::spawn_blocking(move || {
+        crate::setup::browse_missing_notice(&bound.config, &opts, &bound.agent)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Say it, once a chat: a line no page was there to read is said again on
+/// the chat's next turn.
+fn tell_browse_missing(ws: &WebSession, key: &str, text: Option<String>) {
+    let Some(text) = text else { return };
+    if ws.events.send(WireEvent::Notice { text }).is_ok() {
+        browse_told()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.to_string());
+    }
+}
+
 /// Tell the page these waiting messages will not be sent, and why: each
 /// bubble then offers Send again. Empties `waiting`, and `starting` — a turn
 /// on its way out of the line is still the line's, and finds its mark gone.
@@ -4089,6 +4135,7 @@ async fn send_text(
         Ok(entered) => entered,
         Err(e) => return Err((StatusCode::SERVICE_UNAVAILABLE, format!("{e:#}\n"))),
     };
+    let browse_note = browse_missing_for(key, chat.follower.opts(), &bound).await;
     // Read before the sessions lock, which every conversation waits on, and
     // only for a model that can see: to a blind one the pixels would render
     // as a placeholder every turn, and the path is already in the text.
@@ -4124,6 +4171,7 @@ async fn send_text(
     if carried && ws.starting.remove(&request_id).is_none() {
         return Err((StatusCode::CONFLICT, format!("{STOPPED_ON_ITS_WAY}\n")));
     }
+    tell_browse_missing(ws, key, browse_note);
     // A run that started while this one waited: steer it after all.
     if waits(ws) {
         if draw.is_some() {
@@ -5681,7 +5729,7 @@ fn begin_turn(
             // exactly what memory holds. The rollback happens HERE rather
             // than in the hand-back below so there is one rolled-back state
             // and both readers of it (the file, the next request) agree.
-            Err(_) => {
+            Err(failure) => {
                 conversation.roll_back_failed_turn(before.to_vec());
                 // The one write whose failure reproduces the resume-time 400
                 // this arm exists to prevent — it must not fail silently.
@@ -5692,6 +5740,8 @@ fn begin_turn(
                              session will replay the failed turn: {e:#}"
                         );
                     }
+                    // The turn is gone from the file; that it failed is not.
+                    let _ = session.record_run_error(mecha_core::session::RunErrorClass::of(failure), mecha_core::session::FailedTurn::RolledBack);
                 }
             }
         }

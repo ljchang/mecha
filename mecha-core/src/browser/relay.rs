@@ -90,9 +90,14 @@ impl Frame {
     }
 }
 
+/// How long either side waits for the other's HELLO, unless told
+/// otherwise ([`Driver::outside_within`]).
+pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+
 async fn hello(
     r: &mut (impl AsyncRead + Unpin),
     w: &mut (impl AsyncWrite + Unpin),
+    limit: Duration,
 ) -> io::Result<()> {
     let ours = Frame {
         id: 0,
@@ -113,7 +118,7 @@ async fn hello(
         }
         Ok(())
     };
-    tokio::time::timeout(Duration::from_secs(10), exchange)
+    tokio::time::timeout(limit, exchange)
         .await
         .map_err(|_| invalid("HELLO timed out"))?
         .map_err(|e| io::Error::new(e.kind(), format!("browser relay HELLO failed: {e}")))
@@ -491,8 +496,8 @@ pub struct Driver<R, W> {
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Driver<R, W> {
-    async fn start(mut r: R, mut w: W) -> io::Result<(Self, Stream)> {
-        hello(&mut r, &mut w).await?;
+    async fn start(mut r: R, mut w: W, limit: Duration) -> io::Result<(Self, Stream)> {
+        hello(&mut r, &mut w, limit).await?;
         let shared = Arc::new(Shared::default());
         shared
             .state
@@ -522,13 +527,26 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Driver<R, W> {
         w: W,
         accept: impl Fn(Stream) + Send + Sync + 'static,
     ) -> io::Result<(Self, Stream)> {
-        let (mut driver, cdp) = Self::start(r, w).await?;
+        Self::outside_within(r, w, HELLO_TIMEOUT, accept).await
+    }
+
+    /// [`Self::outside`], waiting up to `limit` for the inside's HELLO.
+    /// The outside's wait starts when it starts the wall, so a wall that
+    /// boots first (a Mac's VM, `super::vm::BOOT_TIMEOUT`) waits for its
+    /// boot too.
+    pub async fn outside_within(
+        r: R,
+        w: W,
+        limit: Duration,
+        accept: impl Fn(Stream) + Send + Sync + 'static,
+    ) -> io::Result<(Self, Stream)> {
+        let (mut driver, cdp) = Self::start(r, w, limit).await?;
         driver.accept = Some(Box::new(accept));
         Ok((driver, cdp))
     }
 
     pub async fn inside(r: R, w: W) -> io::Result<(Self, Stream, Opener)> {
-        let (driver, cdp) = Self::start(r, w).await?;
+        let (driver, cdp) = Self::start(r, w, HELLO_TIMEOUT).await?;
         let opener = Opener {
             shared: driver.shared.clone(),
             next: 2,
@@ -630,7 +648,7 @@ mod tests {
     async fn hello_is_mandatory_in_both_directions() {
         let mut ours = Vec::new();
         let mut peer = GREETING;
-        hello(&mut peer, &mut ours).await.unwrap();
+        hello(&mut peer, &mut ours, HELLO_TIMEOUT).await.unwrap();
         assert_eq!(ours, GREETING);
         for (at, why) in [
             (3, "invalid HELLO"),
@@ -640,12 +658,12 @@ mod tests {
         ] {
             let mut bad = GREETING.to_vec();
             bad[at] ^= 2;
-            let err = hello(&mut bad.as_slice(), &mut Vec::new())
+            let err = hello(&mut bad.as_slice(), &mut Vec::new(), HELLO_TIMEOUT)
                 .await
                 .unwrap_err();
             assert!(err.to_string().contains(why), "{err}");
         }
-        let err = hello(&mut tokio::io::empty(), &mut Vec::new())
+        let err = hello(&mut tokio::io::empty(), &mut Vec::new(), HELLO_TIMEOUT)
             .await
             .unwrap_err();
         assert!(err.to_string().contains("HELLO"));

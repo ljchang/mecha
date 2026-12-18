@@ -349,11 +349,20 @@ export function calendarMonth(month, now = Date.now()) {
       ev('w4', 'Reviewer call', at(2, '18:00'), at(2, '18:45'), { attendees: ['editor@jac.example.org'], organizer: 'editor@jac.example.org' }),
       ev('w5', 'Writing block', at(3, '14:00'), at(3, '17:00')),
       ev('w6', 'Seminar: visiting speaker', at(4, '20:00'), at(4, '21:15'), { location: 'Auditorium B' }),
+      // Tuesday's scanner booking covers three sessions. The last is
+      // also on the lab calendar, and the first two overlap.
+      ev('w7', 'Pilot scan', at(1, '18:30'), at(1, '19:15')),
+      ev('w8', 'Consent review', at(1, '19:00'), at(1, '19:45')),
+      ev('w9', 'Scan debrief', at(1, '20:00'), at(1, '20:45'), { location: 'Maple Annex' }),
+      ev('w10', 'Grant call', at(1, '14:00'), at(1, '16:00')),
+      ev('w11', 'Office hours', at(1, '15:30'), at(1, '16:30')),
     ],
     'lab-shared': [
       ev('l1', 'Scanner booked', at(1, '18:00'), at(1, '21:00')),
       ev('l2', 'Scanner booked', at(3, '18:00'), at(3, '20:00')),
       allDay('l3', 'Amara away', 3, 5),
+      ev('l4', 'Scan debrief', at(1, '20:00'), at(1, '20:45'), { location: 'Maple Annex' }),
+      ev('l5', 'Lab tour', at(1, '14:45'), at(1, '15:15')),
     ],
     holidays: [],
     'owner@personal.example.org': [

@@ -1507,6 +1507,11 @@ fn finish_run(
                          will replay the failed turn: {e:#}"
                     )));
                 }
+                // The turn is gone from the file; that it failed is not.
+                let _ = s.record_run_error(
+                    mecha_core::session::RunErrorClass::of(&e),
+                    mecha_core::session::FailedTurn::RolledBack,
+                );
                 let _ = s.append(&Record::Taint(app.convo.taint));
             }
         }
@@ -6741,7 +6746,7 @@ fn submit_task_form(app: &mut App) -> Result<()> {
         }
         None if name.is_empty() => Err(anyhow::anyhow!("a task needs a name")),
         None => {
-            let mut args = vec!["add"];
+            let mut args = vec!["add", "--surface", "tui"];
             for (flag, value) in [
                 ("--due", &due),
                 ("--project", &project),

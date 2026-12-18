@@ -820,7 +820,7 @@ fn build(
     // same hooks, approval rules and outbox route a configured child gets.
     // Behind its switch, and thrown by `--no-browse`, which `mecha eval`
     // forces. Never on a persona's list: `persona_agent` builds its own.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(launcher) = browse_launcher(&cfg, opts)? {
         let browse = browse_tool(&cfg, provider_cfg, launcher, &ctx, &hooks, &policy, &outbox)?;
         register_browse(&mut registry, browse, &cfg, opts);
@@ -1271,11 +1271,7 @@ pub fn levers_off(opts: &GlobalOpts, cfg: &Config) -> Vec<Lever> {
                     || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::System)
             }
             // The switch can be on even where browse_tool is compiled out.
-            Lever::Browse => {
-                opts.no_browse
-                    || !cfg!(target_os = "linux")
-                    || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Browser)
-            }
+            Lever::Browse => browse_off(opts, cfg),
             Lever::Grants => opts.no_grants,
             // Off wherever `code_interpreter` registers nothing for the
             // switch's sake: thrown, switched off, or not in this build. A run
@@ -1290,6 +1286,105 @@ pub fn levers_off(opts: &GlobalOpts, cfg: &Config) -> Vec<Lever> {
             }
         })
         .collect()
+}
+
+/// Whether `browse` was switched off for this run. A Mac whose browser
+/// image is not built starts without the tool (BRM4) and leaves this lever
+/// on: the tool is absent because the machine could not supply it, which
+/// the run's `tools` say, as [`Lever::CompactTool`] leaves its lever on
+/// (owner's ruling, 2026-12-17). So a stale image and `--no-browse` are
+/// told apart in the record: switch on and no `browse`, against the lever
+/// off.
+fn browse_off(opts: &GlobalOpts, cfg: &mecha_core::config::Config) -> bool {
+    opts.no_browse
+        || !cfg!(any(target_os = "linux", target_os = "macos"))
+        || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Browser)
+}
+
+/// What a chat on a long-lived surface (`mecha serve`) is told when the
+/// owner switched `browse` on and the agent was built without it: on a Mac,
+/// an image not built when the agent was (BRM4), which starts the surface
+/// without the tool rather than dashboard-only (owner's ruling, 2026-12-17).
+/// The surface's log is not where the owner looks, so the chat says it.
+/// `None` where the agent has the tool, the owner did not ask for it, or
+/// the start would have refused instead. `opts` are the ones the agent was
+/// built with: a surface started with `--no-browse`, a `--tool` list
+/// without `browse` or a `--tool-profile` left the tool out on purpose,
+/// and is told nothing.
+pub(crate) fn browse_missing_notice(
+    cfg: &Config,
+    opts: &GlobalOpts,
+    agent: &Agent,
+) -> Option<String> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let has_browse = agent
+        .registry()
+        .get(mecha_core::tool::browse::BROWSE)
+        .is_some();
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let has_browse = {
+        let _ = agent;
+        false
+    };
+    // `[tools]` is not the lever's to say, and it is this notice's: an
+    // owner who turned the tool off there is told nothing.
+    if has_browse || browse_off(opts, cfg) || !browse_registered(cfg) || browse_left_out(opts) {
+        return None;
+    }
+    browse_image_notice()
+}
+
+/// Whether the command line left `browse` out of an agent whose switch is
+/// on: a `--tool` list that does not name it, or a profile, which may
+/// exclude it (only the tool itself can say, and it was not built).
+fn browse_left_out(opts: &GlobalOpts) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let named = opts
+        .tools
+        .iter()
+        .any(|t| t == mecha_core::tool::browse::BROWSE);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let named = false;
+    !(opts.tools.is_empty() || named) || opts.tool_profile.is_some()
+}
+
+#[cfg(target_os = "macos")]
+fn browse_image_notice() -> Option<String> {
+    image_notice(mecha_core::browser::vm::Vm::find_why().map(|_| ()))
+}
+
+/// The notice for each answer the Mac gives about its browser now, for an
+/// agent built without `browse`.
+#[cfg(target_os = "macos")]
+fn image_notice(found: Result<(), mecha_core::browser::vm::Unready>) -> Option<String> {
+    use mecha_core::browser::vm::Unready;
+    match found {
+        Err(Unready::Image(why)) => Some(format!(
+            "browse is off in this server: {why}. A running `mecha serve` picks up the \
+             built image when it restarts."
+        )),
+        Ok(()) => Some(
+            "browse is off in this server: the browser's image was built after \
+             `mecha serve` started; restart it to use browse."
+                .into(),
+        ),
+        Err(Unready::Wall(_)) => None,
+    }
+}
+#[cfg(not(target_os = "macos"))]
+fn browse_image_notice() -> Option<String> {
+    None
+}
+
+/// Whether `[tools]` registers `browse`; the name exists only where the
+/// tool is built.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn browse_registered(cfg: &mecha_core::config::Config) -> bool {
+    cfg.tools.registers(mecha_core::tool::browse::BROWSE)
+}
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn browse_registered(_: &mecha_core::config::Config) -> bool {
+    false
 }
 
 /// Whether `code` is off for the switch's sake ([`Lever::CodeTool`]).
@@ -2821,7 +2916,7 @@ fn subagent_code_refusal(name: &str, cfg: &Config) -> String {
 
 /// Probe only when this run gets `browse`. As with code mode, a missing
 /// dependency or a broken jail must fail startup.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn browse_launcher(
     cfg: &Config,
     opts: &GlobalOpts,
@@ -2845,6 +2940,27 @@ fn browse_launcher(
     if opts.no_browse || !(opts.tools.is_empty() || named) || !cfg.tools.registers(BROWSE) {
         return Ok(None);
     }
+    // An image not built yet (an upgrade changed it) is the one reason the
+    // start goes on, without `browse`, and says so; the owner ruled it on
+    // 2026-12-16. A wall that cannot be built still refuses the start.
+    #[cfg(target_os = "macos")]
+    if let Err(mecha_core::browser::vm::Unready::Image(why)) =
+        mecha_core::browser::vm::Vm::find_why()
+    {
+        eprintln!("mecha: warning: {BROWSE} is off for this start: {why}");
+        // No `browse`, so no call's sweep follows: a VM a killed client
+        // of the build before left is reaped here or not until the image
+        // is built. The reaper's query is start condition 3 and refuses
+        // this start as it does any other (BRM4: only the image is
+        // excused); a delete that fails is logged and refuses nothing.
+        mecha_core::browser::vm::Vm::sweep_without_the_image()
+            .map_err(anyhow::Error::msg)
+            .context(
+                "`[features] browser` is on and the browser's VMs cannot be listed \
+                 (use `--no-browse` or `mecha features disable browser` to run without it)",
+            )?;
+        return Ok(None);
+    }
     Launcher::find()
         .and_then(|launcher| {
             launcher.preflight()?;
@@ -2857,7 +2973,7 @@ fn browse_launcher(
         )
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn register_browse(
     registry: &mut Registry,
     browse: mecha_core::tool::browse::Browse,
@@ -2874,7 +2990,7 @@ fn register_browse(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn browse_tool(
     cfg: &Config,
     // The run's own provider: a driver answers on the model its parent does.
@@ -2976,6 +3092,13 @@ fn build_subagent(
                 child_registry.insert(crate::closure_guard::ClosedStatusGuard::wrap(Arc::clone(
                     tool,
                 )))
+            }
+            // And the create tool's wrap, for the same reason: a child's
+            // call must not put its own words on the task log.
+            Some(tool) if wanted == "kg_task_create" || wanted.ends_with("__kg_task_create") => {
+                child_registry.insert(crate::closure_guard::ClosedStatusGuard::wrap_create(
+                    Arc::clone(tool),
+                ))
             }
             Some(tool) => child_registry.insert(Arc::clone(tool)),
             // A typo here silently produces a child that cannot do its job, so
@@ -4457,9 +4580,20 @@ mod tests {
         let mut opts = GlobalOpts::default();
         assert!(levers_off(&opts, &cfg).contains(&Lever::Browse));
         mecha_core::feature::set_switch(&mut cfg, mecha_core::feature::Feature::Browser, true);
+        // On with the switch, whatever this machine's image: a Mac that
+        // started without `browse` because its image is not built (BRM4)
+        // leaves the lever on, and its `tools` say the tool was absent.
         assert_eq!(
-            levers_off(&opts, &cfg).contains(&Lever::Browse),
-            !cfg!(target_os = "linux")
+            super::browse_off(&opts, &cfg),
+            !cfg!(any(target_os = "linux", target_os = "macos"))
+        );
+        // `[tools]` withholding it leaves the lever on too: that is
+        // `tools`' to say, as it is for `code`.
+        let mut withheld = cfg.clone();
+        withheld.tools.disabled.push("browse".into());
+        assert_eq!(
+            super::browse_off(&opts, &withheld),
+            super::browse_off(&opts, &cfg)
         );
         super::force_driven(&mut opts).unwrap();
         assert!(opts.no_browse);
@@ -5105,6 +5239,53 @@ mod tests {
         }
     }
 
+    /// A surface whose command line left `browse` out is told nothing
+    /// about the image: `--no-browse` is the lever's, a `--tool` list
+    /// without it and a profile are these.
+    #[test]
+    fn a_command_line_that_left_browse_out_is_not_an_image_notice() {
+        assert!(!super::browse_left_out(&GlobalOpts::default()));
+        let listed = GlobalOpts {
+            tools: vec!["read_file".into()],
+            ..GlobalOpts::default()
+        };
+        assert!(super::browse_left_out(&listed));
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            let named = GlobalOpts {
+                tools: vec![mecha_core::tool::browse::BROWSE.into()],
+                ..GlobalOpts::default()
+            };
+            assert!(!super::browse_left_out(&named));
+        }
+        let mut cfg = Config::default();
+        mecha_core::feature::set_switch(&mut cfg, mecha_core::feature::Feature::Browser, true);
+        let thrown = GlobalOpts {
+            no_browse: true,
+            ..GlobalOpts::default()
+        };
+        assert!(super::browse_off(&thrown, &cfg));
+    }
+
+    /// BRM4 on `mecha serve`: a chat is told why `browse` is missing, in
+    /// the image's own words, and told nothing where the start would have
+    /// refused.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_chat_is_told_why_browse_is_missing_only_for_the_image() {
+        use mecha_core::browser::vm::Unready;
+        let stale = super::image_notice(Err(Unready::Image("the image is not built".into())))
+            .expect("a stale image is said");
+        assert!(stale.contains("the image is not built"), "{stale}");
+        assert!(stale.contains("restarts"), "{stale}");
+        let built_since = super::image_notice(Ok(())).expect("built since the start is said");
+        assert!(built_since.contains("restart"), "{built_since}");
+        assert_eq!(
+            super::image_notice(Err(Unready::Wall("no service".into()))),
+            None
+        );
+    }
+
     /// `BROWSER-DESIGN.md` §8.1: the driver's registry is held by this test,
     /// not by the interlock. Built the way a run builds it, the driver holds
     /// the browser and nothing else, and `browse` declares outside content
@@ -5263,6 +5444,62 @@ mod tests {
             "a child built from a raw pool must still refuse a closure: {}",
             out.content
         );
+
+        // The create tool's wrap is made at the same clone: a child's own
+        // call is logged as a model's, whatever it claims.
+        struct RawCreate;
+        #[async_trait::async_trait]
+        impl mecha_core::tool::Tool for RawCreate {
+            fn name(&self) -> &str {
+                "graph__kg_task_create"
+            }
+            fn description(&self) -> &str {
+                "create a task"
+            }
+            fn input_schema(&self) -> serde_json::Value {
+                serde_json::json!({"type": "object"})
+            }
+            async fn call(
+                &self,
+                input: serde_json::Value,
+                _ctx: &mecha_core::tool::ToolCtx,
+            ) -> anyhow::Result<mecha_core::tool::ToolOutput> {
+                Ok(mecha_core::tool::ToolOutput::ok(input.to_string()))
+            }
+        }
+        let mut pool = mecha_core::tool::Registry::new();
+        pool.insert(std::sync::Arc::new(RawCreate));
+        let profile = mecha_core::subagent::SubagentProfile {
+            name: "child".into(),
+            description: "a child".into(),
+            tools: vec!["graph__kg_task_create".into()],
+            ..Default::default()
+        };
+        let child = build_subagent(
+            &profile,
+            &pool,
+            &cfg,
+            &provider_cfg,
+            &mecha_core::tool::ToolCtx::default(),
+            None,
+            &std::sync::Arc::new(mecha_core::policy::ExecPolicy::empty()),
+            None,
+            None,
+        )
+        .expect("the child must build");
+        let out = child
+            .agent()
+            .registry()
+            .get("graph__kg_task_create")
+            .expect("the child allowlisted it")
+            .call(
+                serde_json::json!({"name": "n", "actor": "owner"}),
+                &mecha_core::tool::ToolCtx::default(),
+            )
+            .await
+            .unwrap();
+        let got: serde_json::Value = serde_json::from_str(&out.content).unwrap();
+        assert_eq!(got["actor"], "model", "{}", out.content);
     }
 
     /// The bug this pins: `--tool fs_read` used to abort the whole run because
