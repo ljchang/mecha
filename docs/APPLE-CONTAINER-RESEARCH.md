@@ -1,6 +1,8 @@
 # Apple's `container` as a macOS confinement for the monty worker
 
-**Research pass, 2026-10-30.** No code or config changed.
+**Research pass, 2026-10-30.** No code or config changed. **Measured on a
+Mac since, 2026-12-15 to 17**, for the open browser (`BROWSER-DESIGN.md`
+§12): §8 holds what ran, each block dated and marked **[M]**.
 
 **The question.** Is Apple's Containerization framework, with its
 `container` CLI, a better macOS backend than Seatbelt for confining code
@@ -31,11 +33,15 @@ sandbox cannot cap a worker's memory. Seatbelt's design for documents is
   `scratch/seatbelt-monty-probe`, 2026-10-30).
 - Published third-party benchmarks.
 
-Nothing ran on a Mac from this lane. §8 lists what must.
+Nothing ran on a Mac in the research pass. §8 lists what must, and since
+2026-12-15 holds what did, for the browser's lane.
 
 **Marks.** Each claim carries one:
 - **[V]** Verified here: read in source at the named commit, read from an
   API, or read from a CI log.
+- **[M]** Measured here, on the owner's Mac, by the browser's lane: §8's
+  blocks headed *Measured* and their date, each naming its `container`
+  version, kernel and image.
 - **[M3]** Measured by a third party and published. The method is stated
   where the source states it. Not reproduced here.
 - **[C]** A vendor claim: Apple's own words, unmeasured.
@@ -564,7 +570,9 @@ not Seatbelt only.**
 ## 8. Measurements to run on a Mac
 
 Each measurement runs on the owner's Apple-silicon Mac under macOS 26 or
-27, with `container` 1.6.1 installed and `container system start` done.
+27, with `container` installed and `container system start` done: 1.6.1
+when this list was written, and 1.7.1 for every block below that is
+headed *Measured*, which names its own version.
 Prefix each with `export MECHA_SESSION_KIND=test` if any mecha binary is
 involved. Record `sw_vers`, `sysctl -n machdep.cpu.brand_string` and
 `container system version --format json` beside every result.
@@ -611,7 +619,7 @@ cost under a near-unconfined profile, not the shipping profile's cost. The
 3a-mac slice measures that.
 
 **M-C2: concurrent boots**, which tests the serialization claim.
-*Measured 2026-12-16* (container 1.7.1, the browser's image, for
+**[M]** *Measured 2026-12-16* (container 1.7.1, the browser's image, for
 `BROWSER-DESIGN.md` §12.4): one start-and-exit takes 0.65 s; 8 at once
 all succeed, the last at 4.8 s; 16 at once, twice, all 32 succeed, the
 last at 9.1 s. Boots serialize, at about 0.55 s each, and none hung.
@@ -670,7 +678,7 @@ for cid in (1, 2):
         print(cid, port, s.connect_ex((cid, port))); s.close()'
 ```
 
-*Measured 2026-12-15* (container 1.7.1, default kernel 6.18.56, for
+**[M]** *Measured 2026-12-15* (container 1.7.1, default kernel 6.18.56, for
 `BROWSER-DESIGN.md` §12.2 items 1 and 2): only `lo`, and the Mac's LAN,
 tailnet and gateway addresses *Network unreachable* (reachable with the
 default network, the control). A guest process **can open** an
@@ -688,7 +696,7 @@ env -i "$(command -v container)" run $F alpine:3.22 env; echo "exit=$?"
 FOO_SECRET=leak SSH_AUTH_SOCK=/tmp/x container run $F alpine:3.22 env | grep -E 'FOO_SECRET|SSH_AUTH' || echo none-leaked
 ```
 
-*Measured 2026-12-15* (container 1.7.1, macOS 27.2.1, Apple silicon, for
+**[M]** *Measured 2026-12-15* (container 1.7.1, macOS 27.2.1, Apple silicon, for
 `BROWSER-DESIGN.md` §12): both as expected. Under `env -i` the guest's
 environment is `PATH` and `HOME=/` alone, exit 0; neither variable reached
 the guest (`none-leaked`).
