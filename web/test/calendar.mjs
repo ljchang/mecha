@@ -539,7 +539,6 @@ assert.equal(layerHues(null).size, 0);
   assert.deepEqual(countIncluded(undefined), { included: 0, total: 0, unread: 0 });
 }
 
-console.log('ok   calendar');
 
 // The narrow agenda: an event held on two calendars is one row with both
 // layers, mecha's own rows and untitled ones are never folded, and "now"
@@ -589,8 +588,20 @@ console.log('ok   calendar');
   // A day of all-day events only has no line: it would point at nothing.
   assert.equal(agendaRows([], bars, 750).nowAt, null);
   assert.equal(agendaRows([], [], 750).nowAt, null);
-  // The same layer twice is listed once.
-  assert.deepEqual(agendaRows([at(ev('p', 'Twice', 'work'), 60, 120), at(ev('q', 'Twice', 'work'), 60, 120)], [], null).rows[0].layers, ['work']);
+  // Two alike on one calendar are a double booking: both rows stay.
+  assert.deepEqual(agendaRows([at(ev('p', 'Twice', 'work'), 60, 120), at(ev('q', 'Twice', 'work'), 60, 120)], [], null).rows.map((r) => r.event.key), ['p', 'q']);
+  // The row opens the copy the owner can change, whichever came first, and
+  // keeps the first when neither or both can be.
+  {
+    const pair = [at(ev('ro', 'Review', 'shared'), 60, 120), at(ev('rw', 'Review', 'mine'), 60, 120)];
+    const canEdit = (e) => e.layer === 'mine';
+    const [row] = agendaRows(pair, [], null, canEdit).rows;
+    assert.equal(row.event.key, 'rw');
+    assert.deepEqual(row.layers, ['shared', 'mine']);
+    assert.equal(agendaRows([...pair].reverse(), [], null, canEdit).rows[0].event.key, 'rw');
+    assert.equal(agendaRows(pair, [], null).rows[0].event.key, 'ro');
+    assert.equal(agendaRows(pair, [], null, () => true).rows[0].event.key, 'ro');
+  }
   // A zero-length event (a reminder) is over once its minute has come, and is never "running".
   {
     const [r] = agendaRows([at(ev('r', 'Reminder', 'work'), 420, 420)], [], 750).rows;
@@ -599,3 +610,5 @@ console.log('ok   calendar');
     assert.equal(agendaRows([at(ev('r', 'Reminder', 'work'), 420, 420)], [], 400).rows[0].past, false);
   }
 }
+
+console.log('ok   calendar');

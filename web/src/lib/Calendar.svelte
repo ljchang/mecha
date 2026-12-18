@@ -784,11 +784,11 @@
           </details>
           {#each week.days as day, i (day.date)}
             {@const bars = week.allDay.filter((b) => b.from <= i && b.to >= i)}
-            {@const agenda = agendaRows(day.timed, bars, now?.date === day.date ? now.minutes : null)}
+            {@const agenda = agendaRows(day.timed, bars, now?.date === day.date ? now.minutes : null, (e) => !!calendarOf(e)?.can_edit)}
             <div class="lday" class:today={now?.date === day.date}>
               <div class="lhead">{dayLabel(day.date)}</div>
               {#each agenda.rows as r, n (r.event.key + day.date)}
-                {#if agenda.nowAt === n}<div class="lnow" aria-label="Now, {clock(now.minutes)}"><span>{clock(now.minutes)}</span></div>{/if}
+                {#if agenda.nowAt === n}<div class="lnow"><span class="sr">Now, </span><span>{clock(now.minutes)}</span></div>{/if}
                 <button
                   class="lrow"
                   class:allday={r.allDay}
@@ -810,13 +810,14 @@
                     {#if !r.allDay && r.event.location}<span class="lsub">{r.event.location}</span>{/if}
                   </span>
                   {#if r.layers.length > 1}
-                    <span class="lalso" title="On {r.layers.length} calendars" aria-label="On {r.layers.length} calendars">
-                      {#each r.layers as l (l)}<span class="ldot" style={tint(l)}></span>{/each}
+                    <span class="lalso" title="On {r.layers.length} calendars">
+                      {#each r.layers as l (l)}<span class="ldot" style={tint(l)} aria-hidden="true"></span>{/each}
+                      <span class="sr">On {r.layers.length} calendars</span>
                     </span>
                   {/if}
                 </button>
               {/each}
-              {#if agenda.nowAt !== null && agenda.nowAt === agenda.rows.length && agenda.rows.length}<div class="lnow" aria-label="Now, {clock(now.minutes)}"><span>{clock(now.minutes)}</span></div>{/if}
+              {#if agenda.nowAt !== null && agenda.nowAt === agenda.rows.length && agenda.rows.length}<div class="lnow"><span class="sr">Now, </span><span>{clock(now.minutes)}</span></div>{/if}
               {#if !bars.length && !day.timed.length}<div class="none">nothing</div>{/if}
             </div>
           {/each}
@@ -1080,6 +1081,8 @@
   .lt { font-size: 14.5px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
   .lsub { font-size: 11.5px; line-height: 1.3; color: hsl(var(--h) 40% 80%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lalso { display: flex; gap: 3px; align-self: center; flex-shrink: 0; }
+  /* Said, not shown. */
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .ldot { width: 7px; height: 7px; border-radius: 50%; background: hsl(var(--h) 55% 62%); }
   /* Where the day has got to: the grid's red line, with the time on it. */
   .lnow { display: flex; align-items: center; gap: 6px; height: 12px; font-family: var(--mono); font-size: 10px; color: var(--hazard); }

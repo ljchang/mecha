@@ -284,8 +284,11 @@ export function placeDays(events, dates, zone) {
  * The same event held on two calendars (a shared calendar and its copy) is
  * one row carrying both layers, so the day is not read twice. Two rows are
  * the same only when title, times, status and both "runs past this day"
- * marks agree and neither is mecha's own (a task, a job, a staged draft):
- * an untitled event is never folded into another.
+ * marks agree, they sit on different calendars, and neither is mecha's own
+ * (a task, a job, a staged draft): an untitled event is never folded into
+ * another, and two alike on one calendar are both drawn. The row carries
+ * the copy `writable` says the owner can change, where there is one, since
+ * that is the one a tap opens.
  *
  * `nowMinutes` is the minute of this day it is now, or null on any other
  * day. With it each timed row is `past`, `current` or neither, and `nowAt`
@@ -293,15 +296,19 @@ export function placeDays(events, dates, zone) {
  * have, null on a day with no timed event), which is where the agenda draws
  * its "now" line.
  */
-export function agendaRows(timed, bars, nowMinutes = null) {
+export function agendaRows(timed, bars, nowMinutes = null, writable = () => false) {
   const rows = [];
   const seen = new Map();
   const add = (key, row) => {
     const e = row.event;
     const foldable = !e.kind && !!e.title;
     const had = foldable ? seen.get(key) : undefined;
-    if (had) {
-      if (!had.layers.includes(e.layer)) had.layers.push(e.layer);
+    // Only a copy on another calendar folds: two events alike on one
+    // calendar are a double booking, and both stay.
+    if (had && !had.layers.includes(e.layer)) {
+      had.layers.push(e.layer);
+      // The row opens the copy the owner can change, where there is one.
+      if (!writable(had.event) && writable(e)) had.event = e;
       return;
     }
     row.layers = [e.layer];
