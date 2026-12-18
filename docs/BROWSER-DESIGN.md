@@ -576,7 +576,7 @@ ruled the same day on the two ways that were measured, on the browser build and 
 |---|---|
 | BRM1 | **On a Mac, the open browser runs in a Linux VM, not under Seatbelt.** "option 1 is probably better because then we have one version that works the same on linux and mac". Asked which runtime, with Colima recommended, the owner chose **Apple's `container`**: "Apple container". |
 | BRM2 | **Linux moves onto the same pipe**, so one inside program runs behind either wall (§12.3). "yes to making linux and mac work the same way. then lets open PR", said to the Linux lane, asked whether to unify before or after step 1's stack merges. Built now, at step 1, as its own pull request on step 1's stack, which merges unchanged; its gate is step 1's Linux gate run over the pipe (§12.3). |
-| BRM3 | **The browser is Chrome for Testing, the full build, pinned** (2026-12-16; Google's build, redistributed for Linux arm64 by Playwright's CDN, Google publishing none, and pinned by sha256), not Debian's Chromium, whose on-device model manifest no setting stops (§12.2 item 8, §12.4). "we want full browser, but can use headless when possible", then "Ok let's go with the one you recommend". Headless by default; the headless-only shell is not the browser. Measured quiet with its own policy path, `--disable-features=AutofillServerCommunication` and the spellcheck dictionary seeded into the profile (§12.4). Moving Linux's step 1 onto the same build is the Linux side's change. |
+| BRM3 | **The browser is Chrome for Testing, the full build, pinned** (2026-12-16; Google's own build for Linux arm64, fetched from Google's bucket and pinned by sha256; checked 2026-12-18: Google's `known-good-versions` listing names this version's `linux-arm64` zip, and its bytes hash to the pin, as do the ones Playwright's CDN serves, which is where it was first found), not Debian's Chromium, whose on-device model manifest no setting stops (§12.2 item 8, §12.4). "we want full browser, but can use headless when possible", then "Ok let's go with the one you recommend". Headless by default; the headless-only shell is not the browser. Measured quiet with its own policy path, `--disable-features=AutofillServerCommunication` and the spellcheck dictionary seeded into the profile (§12.4). Moving Linux's step 1 onto the same build is the Linux side's change. |
 | BRM4 | **An image not built yet skips `browse` with a warning, not the start** (2026-12-16). The image's tag is a hash of mecha's own sources, so an upgrade, even a dependency bump, names an image not built yet; refusing every `run`, `chat` and `tui` until a rebuild was put to the owner beside dropping only `browse`, and the owner's answer was "Skip browser with a warning when image is out of date". Only the image: anything else a start needs from the wall (Apple silicon, the pinned CLI, its service, the pinned kernel, the reaper's query) still refuses the start, and the VM's own conditions refuse the call, §3's rule. |
 | BRM5 | **A stale image leaves the `Browse` lever on** (2026-12-17). BRM4's skip could be recorded as the lever off, which reads the same as `--no-browse`, or as the lever on with `browse` absent from the run's `tools`, as `CompactTool` records a tool the machine could not supply. Recommended the second, so the two are told apart in the record; the owner's answer was "yes". |
 | BRM6 | **The sweep also reaps a VM of its own process whose call has ended** (2026-12-17). A delete that fails at a call's end leaves a VM whose owner, this mecha, is alive, so the sweep would keep it for as long as a `serve` runs, its `--memory` held. Refused: leaving it to the next start, which is what the sweep did. Each VM is marked in use until its delete has been tried (`vm::finished_here`). "yes". |
@@ -786,9 +786,7 @@ what narrow the first step; nothing here removes the second.
   1's cap and `--memory` are one constraint there: a download over the cap
   fills guest memory, not the Mac's disk. `container` 1.7.1 takes the
   suffix and the size holds, measured on 2026-12-17 (research §8, M-C4,
-  which is the reference): the VM mounts `/tmp`
-  as `tmpfs … size=262144k`, a write of 300 MiB stops at 256 MiB, and the
-  same run without the suffix mounts 563,784 KiB (the control). When downloads are built,
+  which is the reference and holds the readings and their control). When downloads are built,
   the tmpfs is sized from step 1's cap plus the profile's allowance, and
   `--memory` above that plus Chromium's own need, which is to be taken
   from M-C13 measured with Chromium (still open, §12.4), not a monty
@@ -811,7 +809,13 @@ what narrow the first step; nothing here removes the second.
   time>`, so a reused pid is not mistaken for the owner), stopped and
   deleted by name at the call's end (`--rm` is the client's job, and M-C9's
   killed client never does it) whatever happened to the client, and swept when mecha
-  starts and before each browse's own VM boots. The sweep stops and deletes a
+  starts and before each browse's own VM boots. The start's sweep needs
+  `container` and its service and not the image, so a start that skips
+  `browse` for an image not built (BRM4) runs it too
+  (`Vm::sweep_without_the_image`): that is the start right after an
+  upgrade, when a VM left by a killed client of the build before is
+  likeliest, and no call's sweep would follow it. A sweep that fails there
+  is a warning, since that start boots no VM. The sweep stops and deletes a
   VM whose owning process is gone: `process_alive` (`kill(pid, 0)`, as
   `permit.rs` and `jobs.rs` sweep), and then the process's start time,
   read from the kernel, compared with the label, so a reused pid does not
@@ -855,8 +859,9 @@ what narrow the first step; nothing here removes the second.
 - **The image is built locally, at setup, with every download pinned by
   sha256** (`browser/image/Containerfile`): Debian `trixie-slim` and the
   Rust builder by digest; Chrome for Testing 160.0.8195.19 for Linux arm64
-  from `cdn.playwright.dev/builds/cft/…/chrome-linux-arm64.zip`, Google
-  publishing no arm64 Linux build of its own (BRM3); and the spellcheck
+  from Google's bucket
+  (`storage.googleapis.com/chrome-for-testing-public/…/linux-arm64/chrome-linux-arm64.zip`,
+  BRM3); and the spellcheck
   dictionary `en-US-10-2.bdic`. The build is the only step with a network.
   Built in: the inside program (one static Linux binary), and step 1's
   policy at `/etc/opt/chrome_for_testing/policies/managed`, that build's
