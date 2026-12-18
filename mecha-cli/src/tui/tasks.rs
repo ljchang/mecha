@@ -93,10 +93,8 @@ impl Captured {
     }
 }
 
-/// The five statuses a task can be in while it is still work. `done` and
-/// `dropped` are the other two, and they are an ending rather than a step,
-/// which is why `space` walks these and not those.
-pub const ACTIVE_STATUSES: [&str; 5] = ["working", "next", "inbox", "scheduled", "waiting"];
+/// Only `W` asks for `working`, so cycling also works on older graphs.
+const CYCLE: [&str; 4] = ["next", "inbox", "scheduled", "waiting"];
 
 /// A form being filled in: a capture when `editing` is `None`, otherwise the
 /// schedule and project of that task id.
@@ -346,7 +344,7 @@ pub const KEYS: &[Key] = &[
     Key {
         key: ' ',
         short: "spc cycle",
-        note: "walk working → next → inbox → scheduled → waiting",
+        note: "walk next → inbox → scheduled → waiting, reopen to inbox",
     },
     Key {
         key: 'o',
@@ -450,16 +448,14 @@ impl TasksModal {
         self.detail_scroll = 0;
     }
 
-    /// The status `space` moves the selection to: the next actionable one
-    /// after the current. A closed task re-enters the cycle at the front
-    /// rather than staying closed — `space` on a done task means "put this
-    /// back to work", which is the only reading it can have.
     pub fn next_in_cycle(&self) -> Option<&'static str> {
         let row = self.selected_row()?;
-        let at = ACTIVE_STATUSES.iter().position(|s| *s == row.status);
-        Some(match at {
-            Some(i) => ACTIVE_STATUSES[(i + 1) % ACTIVE_STATUSES.len()],
-            None => ACTIVE_STATUSES[0],
+        if mecha_core::closure::is_closed_status(&row.status) {
+            return Some("inbox");
+        }
+        Some(match CYCLE.iter().position(|s| *s == row.status) {
+            Some(i) => CYCLE[(i + 1) % CYCLE.len()],
+            None => "next",
         })
     }
 
@@ -1285,25 +1281,25 @@ mod tests {
         assert_eq!(rows[0].tail(), "@email");
     }
 
-    /// `space` walks the working statuses and never lands on done or dropped:
-    /// finishing something is a decision, not the next step in a rotation.
     #[test]
-    fn cycling_stays_among_the_actionable_statuses() {
+    fn space_cycles_four_statuses_and_only_w_selects_working() {
         let (rows, today) = rows_from_json(BOARD).unwrap();
         let mut modal = TasksModal::new(rows, today);
-        assert_eq!(
-            modal.next_in_cycle(),
-            Some("scheduled"),
-            "inbox → scheduled"
-        );
-        modal.selected = 1;
-        assert_eq!(modal.next_in_cycle(), Some("inbox"), "next → inbox");
-        // The closed one re-enters the cycle at the front rather than being
-        // stuck: `space` on a finished task means "put this back to work".
-        modal.selected = 2;
-        assert_eq!(modal.next_in_cycle(), Some("working"));
-        modal.rows[2].status = "working".into();
-        assert_eq!(modal.next_in_cycle(), Some("next"));
+        assert_eq!(action_for(' '), Some(Action::Cycle));
+        assert_eq!(action_for('W'), Some(Action::Status("working")));
+        for (from, to) in [
+            ("next", "inbox"),
+            ("inbox", "scheduled"),
+            ("scheduled", "waiting"),
+            ("waiting", "next"),
+            ("working", "next"),
+            ("done", "inbox"),
+            ("dropped", "inbox"),
+        ] {
+            modal.rows[0].status = from.into();
+            modal.rows[0].closed = mecha_core::closure::is_closed_status(from);
+            assert_eq!(modal.next_in_cycle(), Some(to), "from {from}");
+        }
     }
 
     /// An edit form is prefilled, or changing a context would blank a due date

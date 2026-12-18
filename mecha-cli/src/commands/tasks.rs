@@ -422,11 +422,20 @@ fn task_outcome(
         }
         other => other,
     })?;
-    // The update echo also reaches other surfaces, including Slack.
-    if let Some(row) = answer.get_mut("task").and_then(Value::as_object_mut) {
-        row.remove("notes");
-    }
+    strip_task_notes(&mut answer);
     Ok(answer)
+}
+
+// Slack and the web read this echo whole. The graph owns its shape.
+fn strip_task_notes(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            fields.remove("notes");
+            fields.values_mut().for_each(strip_task_notes);
+        }
+        Value::Array(items) => items.iter_mut().for_each(strip_task_notes),
+        _ => {}
+    }
 }
 
 /// The classification behind [`write_with_outcome`], pure over what the
@@ -5201,6 +5210,33 @@ mod tests {
             Ok(ToolOutput::ok("{\"status\":\"updated\"}"))
         )
         .is_ok());
+    }
+
+    #[test]
+    fn task_echo_omits_notes_at_any_depth_and_slack_can_read_done() {
+        let row = json!({"id":"task-1","name":"Check the gauge","status":"done",
+                         "now":true,"notes":"private marker"});
+        let clean = json!({"id":"task-1","name":"Check the gauge","status":"done","now":true});
+        let update = |answer: Value| {
+            task_outcome(
+                "kg_task_update",
+                Ok(mecha_core::tool::ToolOutput::ok(answer.to_string())),
+                false,
+            )
+            .unwrap()
+        };
+        let echo = update(json!({"v":1,"status":"updated","task":row}));
+        let stdout = serde_json::to_string_pretty(&echo).unwrap();
+        let parsed = serde_json::from_slice(stdout.as_bytes()).unwrap();
+        let outcome = crate::slack::actions::task_outcome("task-1", "done", Some(&parsed));
+        assert_eq!(outcome.status, "done");
+        assert!(outcome.line.contains("Check the gauge"));
+        assert_eq!(echo, json!({"v":1,"status":"updated","task":clean}));
+        assert_eq!(update(row.clone()), clean);
+        assert_eq!(
+            update(json!({"item":row,"items":[{"nested":[row]}]})),
+            json!({"item":clean,"items":[{"nested":[clean]}]})
+        );
     }
 
     #[test]

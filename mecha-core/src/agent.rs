@@ -8352,7 +8352,8 @@ impl Agent {
         // later reader resolves wrongly.
         let judged_input = staged.as_ref().map_or(input, |(args, _)| args);
 
-        if let Some(reason) = tool.argument_refusal(judged_input) {
+        // A schema default says nothing about which fields the model named.
+        if let Some(reason) = tool.argument_refusal(input) {
             let content = format!("Blocked by policy: {reason}");
             emit(
                 events,
@@ -8372,7 +8373,7 @@ impl Agent {
                 in_program: false,
                 program: None,
             });
-            return Checked::Blocked(content, BlockedBy::Policy);
+            return Checked::Blocked(content, BlockedBy::ArgumentGuard);
         }
 
         // Hooks decide before the human is asked: a mechanical denial is
@@ -22556,6 +22557,7 @@ justification = "echo is off on this box"
                     "to": {"type": "string"},
                     "body": {"type": "string"},
                     "account": {"type": "string", "default": "campus"},
+                    "reserved": {"type": "boolean", "default": false},
                 },
             })
         }
@@ -22751,12 +22753,16 @@ justification = "echo is off on this box"
     }
 
     fn send_turns() -> Vec<CompletionResponse> {
+        send_turns_with(json!({"to": "x@example.com", "body": "hi"}))
+    }
+
+    fn send_turns_with(input: Value) -> Vec<CompletionResponse> {
         vec![
             assistant(
                 vec![Block::ToolUse {
                     id: "t1".into(),
                     name: "send_data".into(),
-                    input: json!({"to": "x@example.com", "body": "hi"}),
+                    input,
                 }],
                 StopReason::ToolUse,
             ),
@@ -22798,24 +22804,37 @@ justification = "echo is off on this box"
     }
 
     #[tokio::test]
+    async fn an_argument_guard_ignores_a_schema_default() {
+        let (mut agent, _) = agent_with(send_turns(), PermissionMode::Allow);
+        agent.registry.insert(Arc::new(MustNotRun));
+        let (route, root) = outbox_route("guard-default");
+        agent.set_outbox(Arc::clone(&route));
+        let mut convo = Conversation::user("go");
+        let outcome = agent.run(&mut convo, None).await.unwrap();
+        let call = &outcome.tool_calls[0];
+        assert!(call.staged && !call.denied && !call.is_error);
+        let items = route.store.items().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].args["reserved"], false);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn an_argument_guard_blocks_before_staging() {
-        let (mut agent, _) = agent_with(Vec::new(), PermissionMode::Allow);
+        let turns = send_turns_with(json!({"reserved":false}));
+        let (mut agent, _) = agent_with(turns, PermissionMode::Allow);
         agent.registry.insert(Arc::new(MustNotRun));
         let (route, root) = outbox_route("guarded");
         agent.set_outbox(Arc::clone(&route));
         let mut convo = Conversation::user("go");
-        let call = agent
-            .dispatch_one(
-                agent.context(),
-                &mut convo,
-                "send_data",
-                json!({"reserved":false}),
-                &None,
-            )
-            .await;
-        assert_eq!(call.content, "Blocked by policy: reserved field");
-        assert!(call.is_error && !call.staged);
+        let outcome = agent.run(&mut convo, None).await.unwrap();
+        let call = &outcome.tool_calls[0];
+        assert!(call.is_error && call.blocked && !call.staged);
+        assert!(matches!(&convo.messages[2].content[0],
+            Block::ToolResult { content, .. } if content == "Blocked by policy: reserved field"));
         assert!(route.store.items().unwrap().is_empty());
+        let row = convo.calls.iter().next().unwrap();
+        assert_eq!(json!(row.blocked_by), "argument_guard");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -23323,7 +23342,7 @@ justification = "echo is off on this box"
         // silently — a draft joined to itself, and an unrelated calendar
         // listing offered as the thing being acted on.
         assert_eq!(items[0].call_id.as_deref(), Some("t1"));
-        assert_eq!(items[0].filled_defaults, vec!["account".to_string()]);
+        assert_eq!(items[0].filled_defaults, ["account", "reserved"]);
         // And the shaped view a reviewer actually reads now carries it.
         let view = crate::outbox::DraftView::of(&items[0].args);
         assert!(

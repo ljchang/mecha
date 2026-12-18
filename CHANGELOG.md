@@ -495,6 +495,10 @@ Records these wrote still load.
 
 ### Fixed
 
+- **Tasks.** In `/tasks`, Space reopens a closed task to `inbox` and
+  moves `waiting` or `working` to `next`. Only `W` selects `working`.
+  Graph defaults no longer block ordinary task drafts. `tasks set`
+  omits notes throughout the reply that Slack and the web board read.
 - Scheduled jobs only get `browse` if you wrote them or accepted the
   proposal yourself. Jobs carrying their last answer run without it.
   With browsing on, saving a carrying job requires a nonempty `tools`

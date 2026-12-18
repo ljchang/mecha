@@ -37,11 +37,13 @@ status reopens it, and nothing is deleted. The full flag list is in the
 A model cannot change a task's status. Every model-facing copy of
 `kg_task_update` is wrapped so that it refuses any `status` write — closing
 and reopening a task are recorded acts with their own appraisal and hooks —
-and names `mecha tasks set` as the command to use. It can still change due
-dates and contexts. Only you can move a task into or out of `working`,
-write its notes or set its now flag. A run can read all three. The wrapper is applied before subagents are
-built, so a run cannot get around it by delegating to a subagent. Delegated runs
-go further: `kg_task_update` is removed from their tool surface entirely, and
+and names `mecha tasks set` as the command to use. A model can still change
+due dates, contexts, the parent project (`project`) and who the task is
+waiting on (`waiting_on`). Only you can move a task into or out of `working`,
+edit its notes or change its `now` flag. A run can read all three.
+The wrapper is applied before subagents are built, so a run cannot get
+around it by delegating to a subagent. Delegated runs lose access to
+`kg_task_update` entirely, and
 `tasks work` refuses to start if a configured subagent allowlists it.
 
 Closure goes through `mecha tasks set` because closing a task also appraises the

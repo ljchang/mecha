@@ -6909,13 +6909,18 @@ because two copies of that rule is two places for a hardcoded `graph__` to
 creep back in.
 
 **Working is open, alongside next.** The graph orders it first.
-`closure::TASK_STATUSES` mirrors that order for the brief and the TUI
-cycles the open statuses in it (`W` for working, `w` for waiting).
+`closure::TASK_STATUSES` mirrors that order for the brief. Only `W`
+selects `working` in the TUI. Space cycles through `next`, `inbox`,
+`scheduled` and `waiting` so it still works on older graphs. It reopens
+a closed task to `inbox` and moves a `working` task to `next`.
 `now` is a separate flag. A task's `notes` are the owner's text and
 start nothing. They are distinct from the instruction on `tasks work
 --note` and stay out of the seed, notifications and closure record,
-including errors. A run can read the board. The CLI listing supplies
-`notes: null` and `now: false` for older graphs, so the web board sees
+including errors. A run can read the board. `tasks::task_outcome` removes
+`notes` throughout the update echo before the web board or Slack sees it.
+Slack reads `task.status` and `task.name` from that same reply.
+For older graphs the CLI listing supplies `notes: null` and
+`now: false`, so the web board sees
 the same shape. `tasks::check_fields` checks the update schema before
 a mixed edit can land in part on a server that ignores unknown fields.
 
@@ -8371,7 +8376,7 @@ the task board rather than a run — at `pre_task_close`, `task_closed` and
 event as JSON on stdin. The point is that policy, redaction and logging attach
 *without* editing the loop. Four decisions carry it:
 
-- **The order in the dispatch path is interlock → hook → approver.** A hook can
+- **The order is interlock → argument guard → hook → approver.** A hook can
   narrow policy and never loosen security, and a `pre_tool` denial never
   reaches the human: mechanical policy is cheaper than an interruption, and a
   hook cannot be talked into clicking yes.
@@ -8435,10 +8440,12 @@ and through which door (`closure::LogWords`).
   `tool-call` over whatever the call carried; `closure_guard::verify`
   fails the start if either tool is there unwrapped. A task tool routed
   to the outbox skips `Tool::call`, so `Agent::check` asks the wrapper's
-  `argument_refusal` before staging. Release checks the draft again and
-  writes `model` / `outbox`
-  (`closure_guard::relabel_released`). The harness's own
-  calls go through a registry that was never wrapped, or through
+  `argument_refusal` about the model's own arguments before staging.
+  Hooks still see pinned defaults. At release, `closure_guard::relabel_released`
+  omits guarded fields that `OutboxItem::unedited_defaults` identifies as
+  unchanged pins, checks the remaining arguments and writes `model` /
+  `outbox`. Sending a default `now: false` would clear the owner's flag.
+  The harness's own calls go through a registry that was never wrapped, or through
   `Tool::unguarded`, and keep their words.
 - **Every status move goes through `mecha tasks set` or the harness's
   own `tasks::move_task`**, because the same guard refuses any status
@@ -8693,9 +8700,10 @@ carry:
 
 **A call's gate and its rendering are separate steps** (`CODE-MODE-DESIGN.md`
 §7). `Agent::dispatch`, which `run_tools` and `dispatch_one` wrap, runs each
-call's checks in `Agent::check` (phase gate, restriction, interlock, hooks,
-staging, rules, approver), runs a cleared call in `Agent::execute`, arms the
-taint from the raw output with `jobs::arm`, and only then renders it for the
+call's checks in `Agent::check` (phase gate, restriction, interlock,
+argument guard, hooks, staging, rules, approver), runs a cleared call in
+`Agent::execute`, arms the taint from the raw output with `jobs::arm`,
+and only then renders it for the
 context with `jobs::render`: the cap at `output_budget_bytes`, the spill
 behind `CAP_MARKER`, and the `mark_untrusted_output` wrapper. A late job
 result takes the same two through `jobs::settle`. `Agent::gate` is the
@@ -10672,7 +10680,8 @@ The same error flag can mean an owner denial, a policy block or a tool
 failure. `Agent::dispatch` stamps completion within each batch before
 the join restores issue order. The effect uses the live outbox route.
 New blocked rows name the deciding guard in `blocked_by`, which older
-version-1 rows may lack. `blocked_sends` counts `interlock`, `leak_guard`
+version-1 rows may lack. A tool's `argument_guard` is distinct from a
+command rule's `policy`. `blocked_sends` counts `interlock`, `leak_guard`
 and `escalated_forbid` (a rule preempted a required send escalation).
 The schema hash fingerprints the single offered tool, when present.
 Input hashes cover canonical parsed JSON before defaults or pinning.

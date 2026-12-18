@@ -79,9 +79,24 @@ fn relabel_as(input: &mut Value, words: mecha_core::closure::LogWords) {
 
 /// Recheck older or edited drafts at release. Return true for a task
 /// write so the outbox keeps no copy of the row the graph echoes.
-pub fn relabel_released(tool: &str, args: &mut Value) -> anyhow::Result<bool> {
-    if is_tool(tool, "kg_task_create") || is_tool(tool, "kg_task_update") {
-        if let Some(reason) = refusal(args, is_tool(tool, "kg_task_update")) {
+pub fn relabel_released(
+    tool: &str,
+    args: &mut Value,
+    unedited_defaults: &[String],
+) -> anyhow::Result<bool> {
+    let update = is_tool(tool, "kg_task_update");
+    if is_tool(tool, "kg_task_create") || update {
+        // Sending a pinned false would clear the owner's flag. Restore
+        // omission only for untouched pins, then check edits as usual.
+        let guarded_status = update || args["status"] == "working";
+        if let Some(fields) = args.as_object_mut() {
+            for key in unedited_defaults {
+                if matches!(key.as_str(), "notes" | "now") || (key == "status" && guarded_status) {
+                    fields.remove(key);
+                }
+            }
+        }
+        if let Some(reason) = refusal(args, update) {
             anyhow::bail!("Blocked by policy: {reason}");
         }
         relabel_as(
@@ -591,13 +606,15 @@ mod tests {
     fn a_released_task_call_is_logged_as_a_model_s_draft() {
         for tool in ["kg_task_create", "graph__kg_task_update"] {
             let mut args = serde_json::json!({"name": "n", "actor": "owner", "surface": "web"});
-            assert!(relabel_released(tool, &mut args).unwrap());
+            assert!(relabel_released(tool, &mut args, &[]).unwrap());
             for mut edit in [
                 serde_json::json!({"notes":"private marker"}),
                 serde_json::json!({"now":false}),
                 serde_json::json!({"status":"working"}),
             ] {
-                let reason = relabel_released(tool, &mut edit).unwrap_err().to_string();
+                let reason = relabel_released(tool, &mut edit, &[])
+                    .unwrap_err()
+                    .to_string();
                 assert!(reason.starts_with("Blocked by policy:"));
                 assert!(!reason.contains("private marker"));
             }
@@ -605,7 +622,7 @@ mod tests {
             assert_eq!(args["surface"], "outbox", "{tool}");
         }
         let mut other = serde_json::json!({"actor": "owner"});
-        assert!(!relabel_released("mail__send", &mut other).unwrap());
+        assert!(!relabel_released("mail__send", &mut other, &[]).unwrap());
         assert_eq!(other, serde_json::json!({"actor": "owner"}));
     }
 

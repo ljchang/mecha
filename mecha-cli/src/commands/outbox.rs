@@ -1386,9 +1386,12 @@ impl Surface {
                 bail!("{msg}");
             }
         };
-        // A routed task call never went through the model-facing wrapper,
-        // so the task log's words on it are the model's own until here.
-        let task_call = match crate::closure_guard::relabel_released(&item.tool, &mut args) {
+        // Staging skips the wrapper's call, so the draft still carries the model's labels.
+        let task_call = match crate::closure_guard::relabel_released(
+            &item.tool,
+            &mut args,
+            &item.unedited_defaults(),
+        ) {
             Ok(task) => task,
             Err(e) => {
                 store.record_error(&item.id, &e.to_string())?;
@@ -2661,11 +2664,11 @@ mod tests {
             .stage(
                 "kg_task_create",
                 OutboxKind::Message,
-                json!({"name": "Book the room", "actor": "owner", "surface": "web"}),
+                json!({"name": "Book the room", "now": false, "actor": "owner", "surface": "web"}),
                 Default::default(),
                 mecha_core::outbox::Provenance {
                     anticipation: None,
-                    filled_defaults: Vec::new(),
+                    filled_defaults: vec!["now".into()],
                     session_id: None,
                     workspace: None,
                     call_id: None,
@@ -2679,8 +2682,21 @@ mod tests {
             .registry
             .insert(Arc::new(Create(seen.clone())));
         let _lock = store.lock().unwrap();
+        let mut edit = staged.args.clone();
+        edit["now"] = json!(true);
+        let edited = store.update_args(&staged.id, edit, Actor::Owner).unwrap();
+        let err = surface
+            .release(&store, &edited, Actor::Owner, None)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().starts_with("Blocked by policy:"));
+        assert!(seen.lock().unwrap().is_empty());
+
+        let restored = store
+            .update_args(&staged.id, staged.args.clone(), Actor::Owner)
+            .unwrap();
         surface
-            .release(&store, &staged, Actor::Owner, None)
+            .release(&store, &restored, Actor::Owner, None)
             .await
             .unwrap();
         assert_eq!(

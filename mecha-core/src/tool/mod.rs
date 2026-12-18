@@ -458,8 +458,9 @@ pub trait Tool: Send + Sync {
         None
     }
 
-    /// A wrapper's argument guard also runs before hooks, approval and
-    /// staging, since a routed call never reaches [`Tool::call`].
+    /// Judge only the arguments the model supplied, before schema defaults.
+    /// This runs before hooks, approval and staging since a routed call
+    /// never reaches [`Tool::call`].
     fn argument_refusal(&self, _input: &Value) -> Option<String> {
         None
     }
