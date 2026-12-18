@@ -1132,7 +1132,7 @@ async fn dispatch() -> Result<()> {
         Command::Driven(args) => commands::driven::execute(args).await,
         Command::Setup(args) => commands::setup::execute(&cli.global, args).await,
         Command::Doctor(args) => commands::doctor::execute(args).await,
-        Command::Features(args) => commands::features::execute(args).await,
+        Command::Features(args) => commands::features::execute(args, cli.global.yes).await,
         Command::Serve(args) => commands::serve::execute(args, cli.global.dynamic_goals).await,
         Command::Diagnose(args) => commands::diagnose::execute(&cli.global, args).await,
         Command::Exp(args) => {
@@ -1324,6 +1324,30 @@ mod tests {
             assert!(!command.is_one_run());
             assert!(!command.announces_features());
         }
+    }
+
+    /// `mecha features enable browser --yes`, the update skill's line, is
+    /// the global `--yes` on an `enable`: what `features::execute` is
+    /// handed as its answer to the install question, before or after the
+    /// subcommand.
+    #[test]
+    fn the_update_skills_enable_carries_the_global_yes() {
+        for argv in [
+            ["mecha", "features", "enable", "browser", "--yes"],
+            ["mecha", "--yes", "features", "enable", "browser"],
+        ] {
+            let cli = Cli::try_parse_from(argv).unwrap();
+            assert!(cli.global.yes, "{argv:?}");
+            let Command::Features(args) = cli.command else {
+                panic!("not features: {argv:?}");
+            };
+            assert!(matches!(
+                args.cmd,
+                Some(commands::features::Cmd::Enable { .. })
+            ));
+        }
+        let asked = Cli::try_parse_from(["mecha", "features", "enable", "browser"]).unwrap();
+        assert!(!asked.global.yes);
     }
 
     /// The router snapshot is taken where a default provider can be resolved,

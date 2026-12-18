@@ -111,7 +111,10 @@ pub enum Cmd {
     },
 }
 
-pub async fn execute(args: Args) -> Result<()> {
+/// `yes` is the global `--yes`: `enable` then asks nothing before an
+/// install, which is how a session with no terminal (the update skill)
+/// answers it.
+pub async fn execute(args: Args, yes: bool) -> Result<()> {
     // Checked here, not with clap's `args_conflicts_with_subcommands`: that
     // also refuses the global flags (`mecha features --yes enable graph`).
     if args.probe && args.cmd.is_some() {
@@ -123,7 +126,7 @@ pub async fn execute(args: Args) -> Result<()> {
             no_install,
             turbo,
             reinstall,
-        }) => return enable(&ids, no_install, turbo, reinstall, false).await,
+        }) => return enable(&ids, no_install, turbo, reinstall, yes).await,
         Some(Cmd::Disable { ids }) => {
             let was = set(&ids, false)?;
             follow_pictures(was, false).await;
