@@ -14,7 +14,8 @@ the statement mark and its panel in the mail reader are on main;
 §The vault says what each holds. It was installed on 2026-12-14 and a
 real invoice has been fetched by the owner's own command, but not in a
 chat; nothing of step 2 is built. `HANDOFF.md` has what the gate needs.
-§9 is the order; §11 holds one question, O12. This is the design
+§9 is the order; §11 holds one question, O12; §12 is the vault on a
+Mac. This is the design
 `GITHUB-DASHBOARD-DESIGN.md` G9 and §8 were waiting for, and that file's
 collector becomes a later client (§10).
 
@@ -66,6 +67,13 @@ Taken on 2026-12-13, to the three questions §11 then held and to half of one it
 | V18 | **A vendor's definition is a file root places, not code in this repository.** Put to the owner on 2026-12-13 as the first of three decisions the fetch was waiting on, each with a recommendation; this one read "where the vendor's definition lives (I recommend a root-owned file placed at install, not code in the public repo)". The owner's answer to the three was "Let's go with your recs". Read as: §3's step-1 definition is data the vault reads from a directory only root can write, the approval names the file's contents, and no vendor's name, host or statement descriptor is in the repository (which V14 already asked of this file). |
 | V19 | **The owner marks the mail itself as the month's statement.** Asked as O10, with (b) recommended; ruled by the same answer as V18. So §7's mark is on a message, behind the same guard as the mark on a file: mecha's own code fetches that one message, pins its body by hash and reads its table, with no model on the way. |
 | V20 | **A charge newer than the list is gathered from mail first, with no sign-in.** Asked as O11, with (b) recommended; ruled by the same answer as V18. So "no statement, no fetch" (§8, §10) stands as written, V11 is untouched, and a receipt already in the mailbox is gathered with the mail tools mecha has. Nothing in this design changes for it. |
+
+Taken on 2026-12-16 (V21) and 2026-12-17 (V22), for the vault on a Mac (§12):
+
+| # | Ruling |
+|---|---|
+| V21 | **On a Mac the vault's key is a file only the vault's user can read, kept out of Time Machine.** Asked as O13, with (a), the Secure Enclave, and (b), this, laid out. The owner first put two needs: "we need to make sure the agent can access the vault without owner permission and that things work reliably". Asked whether (b) answered them, the owner's answer was "yes". Read as: §12.3's (b), the installer making the key as root into the vault's home and excluding it from backups, the service reading it at every start with no one at the Mac, and a start refused by name for each reason §12.3 lists, an access list on the file among them, which the mode does not show. (a) is not built; it would come back to the owner. |
+| V22 | **On a Mac the installer refuses with FileVault off; afterwards FileVault off is warned of, never a refused start** (2026-12-17). Under V21 FileVault is the whole of what keeps the key from a copied or removed disk (§12.3). Put to the owner as a recommendation: the installer refuses unless `--allow-no-filevault` takes the risk by name, an installed vault's start warns on its log, and `mecha doctor` names it, neither refusing, since a start that refused would trade the vault's reliability for a setting that rarely changes. The owner's answer was "yes". §12.2 has what was measured. |
 
 The 2026-11-18 ruling was that vault research waits until autonomous work
 has a shape, so its use cases are known. The owner asking for it with a use
@@ -312,7 +320,8 @@ the key to the chip, and nothing else changes.
   none of it either, so the service's status needs a probe there.
 - **More to break**: a system unit, a socket and its permissions, and Chrome
   running under a user with a home of its own.
-- **A second layout to design for macOS**, where none of this exists.
+- **A second layout to design for macOS**, where none of this exists;
+  §12 is that layout.
 
 **Secrets enter from an owner surface, never through a conversation.** A
 chat turn is written to the transcript, read by a model and indexed for
@@ -1119,11 +1128,16 @@ Stated so nobody mistakes it for closed.
      served by handing the value to a child process, which is the verb §3
      says does not exist. Each needs a design of its own, and the second
      may stay outside the vault.
-- **macOS.** The Keychain is the obvious key store there; not designed here.
+- **The browser route (step 2) on a Mac.** Step 1 on macOS is §12,
+  measured and ruled (V21) on 2026-12-16; the signed-in browser there
+  would run in the open browser's VM (`BROWSER-DESIGN.md` §12, which
+  #1101 adds) and is
+  its own design.
 
 ## 11. Open
 
 One question is open, O12, raised while step 1 was built (2026-12-14).
+O13, from §12, was ruled on 2026-12-16 as V21.
 
 **O12. Does a month need the owner to say "that is all of it"?** As
 built, a month's list is every vendor its marked mails showed, and each
@@ -1150,6 +1164,326 @@ O10, saving the mail into the chat folder and marking the file, or taking
 the mail by its sender with no mark; for O11, leaving a newer charge to
 the next list, or a sign-in ahead of the list, which V11 rules out.
 
+## 12. macOS
+
+The owner asked for the vault on a Mac too (2026-12-15). Step 1's vault is
+the API route and nothing of a browser, so what a Mac changes is the
+layout of §3's first row (V13) and where its key comes from; the crate
+itself already builds and passes its tests there (97, 13, 7 and 5 on
+2026-12-16, with `tests/install.rs` compiled out, being Linux's). The
+browser route (step 2) on a Mac would run in the open browser's VM
+(as the open browser does on a Mac, in `BROWSER-DESIGN.md` §12, which
+#1101 adds) and is not designed here.
+
+### 12.1 What was measured
+
+On this Mac (macOS 27.2.1, Apple M5 Max, FileVault on), 2026-12-16, with a
+probe the owner ran once with `sudo`, which made a system user, a
+LaunchDaemon and a socket, measured them, and removed all of it.
+
+1. **A system user of its own exists on a Mac as on Linux.** `dscl` made
+   `_mechavaultprobe` (uid and gid 450, shell `/usr/bin/false`, password
+   `*`, hidden from the login window); its home, `/var/db/…` at `0700`,
+   could not be listed by the owner.
+2. **launchd makes the socket, owned as systemd's is.** A LaunchDaemon with
+   `UserName` set to that user and a `Sockets` entry (`SockPathOwner` the
+   vault's uid, `SockPathGroup` the owner's group, `SockPathMode` 432,
+   which is `0660` written in decimal, since a property list has no octal
+   and `<integer>0660</integer>` is read as decimal 660 (`launchd.plist(5)`),
+   the same three as the Linux unit's `SocketUser`, `SocketGroup` and
+   `SocketMode`) gave a socket of exactly that owner and mode, handed to the
+   process by `launch_activate_socket`, which launchd started on the first
+   connection and again on the next. The probe's values are not the
+   design's: the design's socket is the owner's, not the vault's, and a
+   Mac's owner's group is `staff`, everyone's (§12.2). The design's own
+   values were measured a day later, as launchd made them (§12.4).
+3. **The peer's uid is read on a Mac.** `getpeereid` in the daemon named the
+   owner (502), so §3's rule that only root approves and only the owner or
+   root asks (`Service::may`) carries over unchanged. A user outside the
+   socket's group was refused at `connect`.
+4. **The Secure Enclave seals a key for a command-line program with no
+   entitlement.** An ad-hoc signed program made a Secure Enclave key, kept
+   its wrapped form (a 271 to 284 byte token) in a file, and a new process
+   opened a value sealed to it; a different build of the program opened it
+   too, so it is not bound to the binary's hash, and a token with one bit
+   changed was refused. Rust reaches it through the C API
+   (`SecKeyCreateRandomKey` with `kSecAttrTokenIDSecureEnclave`, not kept
+   in a keychain; the token from `SecKeyCopyAttributes` under `toid`; and
+   `SecKeyCreateWithData` with it to open). `toid` is not documented, but
+   CryptoKit's documented `dataRepresentation` is the same bytes: a
+   CryptoKit key's representation, given to the C API as `toid`, opened
+   the same key (its public key equal) and read back unchanged.
+5. **It works from the daemon, with no one logged in to it, and is bound
+   to the user that made it.** The LaunchDaemon, as the vault's user, made
+   the key on its first start and opened the sealed value on its second.
+   The same token file, copied out, opened neither as the owner nor as
+   root: `CryptoTokenKit` refused both (`AKSError -536362989`). So a copy of
+   the vault's files is useless off this Mac, and on it to anyone but the
+   vault's user. Root can still become that user, as on Linux.
+6. **Time Machine backs up `/var/db`** (`tmutil isexcluded` says
+   `[Included]`), so a plain key file there would be in every backup, unless
+   it is excluded: `tmutil addexclusion` on a file marks it with an
+   attribute it carries (`com.apple.metadata:com_apple_backup_excludeItem`,
+   whose key is `com_apple_backup_excludeItem`; the start reads the
+   attribute by its full name), and
+   `tmutil isexcluded` then says `[Excluded]`. The start's predicate is
+   that attribute, the one the installer set, and not `tmutil isexcluded`:
+   a key excluded some other way (`tmutil addexclusion -p`, a path rule
+   with no attribute) is refused, and the start runs no subprocess.
+7. **`sudo` on a Mac reads `/private/etc/sudoers.d`** (the `includedir`
+   line is there) and remembers a password for 5 minutes by default, so
+   step 1's drop-in, `timestamp_timeout=0` for the vault's binary, is as
+   needed on a Mac as on Linux.
+8. **A confined tool cannot reach the socket.** Under `(deny network*)` a
+   connect to a unix socket was refused (`EPERM`); allowing only IP traffic
+   let it through. That probe's profile was written for it; the same
+   refusal was then measured under the documents profile mecha builds
+   (`seatbelt::profile`). That profile imports `system.sb`, which allows
+   `network-outbound` to a few sockets it names, none of them the vault's,
+   and puts `(deny network*)` last; so the refusal is measured as a
+   property of the real profile and not of the probe's. The connect is
+   refused with
+   `Operation not permitted`, and with the network open it connects
+   (measured 2026-12-17 on the owner's Mac by the test that repeats it,
+   `a_unix_socket_outside_the_call_is_unreachable_unless_the_network_is_open`
+   in `seatbelt_backend.rs`, which lands with step 1's code, #1125, where
+   CI's macOS job runs it). Code mode's worker profile has no `system.sb`
+   and no network allow under `(deny default)`, so it refuses by having
+   nothing to allow. So on a Mac it is the network rule alone that keeps a
+   Seatbelt-confined process from the socket, Seatbelt having no mount
+   namespace. Today that is enough: `[sandbox]` refuses Seatbelt for
+   `shell` and MCP servers (`SEATBELT_IS_DOCUMENTS_ONLY`), and the three
+   things it does confine, document extraction's parser, its layout stage
+   and code mode's worker, deny the network in every profile. A `docker` sandbox mounts no socket,
+   and a Mac has no `landlock`. **That rests on literals in `mecha-core`**
+   that nothing ties to the vault, so a Seatbelt surface given the network
+   would be `landlock`'s case (§3) with nothing said: a process that cannot
+   read the mecha home could use an entry. So the Mac's start check has
+   `landlock`'s shape and is not left to memory: the `invoices` feature
+   refuses to start, by name, while any Seatbelt-confined surface allows
+   the network, asked of each surface as mecha builds it, not from a list
+   kept beside them (§12.4). What is asked, as #1125 builds it
+   (`mcp::vault_reach_refusal`): of document rendering and the layout
+   worker, the `network` setting their own constructors give the sandbox,
+   which needs no program found and no workspace, so a Mac without
+   poppler, or with `documents` off, is asked the same and starts; of code
+   mode's worker, whose profile is text, that text built for a stand-in
+   workspace and read for any `allow` of the network. Only that build can
+   fail, so the check has three answers, not two: a profile that cannot be
+   built refuses the start by that name, as one that allows the network
+   does. A surface Seatbelt does not confine (`confine = "none"`) has no
+   profile to read and is no refusal of this check's: nothing
+   Seatbelt-confined is reaching the socket there, and what an unconfined
+   tool reaches is §3's question, not this one.
+
+### 12.2 The layout
+
+The same parts as §3's first row, each in its Mac form:
+
+| | Linux | Mac |
+|---|---|---|
+| the vault's user | `useradd --system`, which picks a free uid | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*`. `dscl` picks no id, so the installer does: the first id from 499 down to 400 that is neither a user's nor a group's, and none free is a refusal; a `_mechavault` already there is kept only if its id is in that same range, 400 to 499. Apple ships system accounts in that range too (`_oahd` is 441), and an update could land one on the vault's uid, the same principal to the kernel; **the service refuses at every start a uid any other account shares**, by name. It reads the accounts with `getpwent` as the vault's user; `dscl` was measured under the owner's `sudo` (§12.1 item 1), and the read as the vault's user was measured by §12.4's gate on 2026-12-17: the service started under launchd, which it does only after that read lists `root` and `nobody` and finds the uid unshared. A read that ends in an error, or does not list `root` and `nobody`, is not the whole directory, and is refused by name, since a check over part of it would pass by reading nothing. Those two are in the flat `/etc/passwd`, which on this Mac (macOS 27.2.1) also holds the accounts Apple ships (132 entries measured, `_oahd` among them), so they do not show the directory was read. What does is the third refusal, which is by name: at its own socket the service's uid must be `_mechavault`'s and no other account's (#1125, `accounts::uid_is_only`), and the client asks the same of a vault uid it reads at that socket. `_mechavault` was made by `dscl` and is in the directory only (measured: not in `/etc/passwd`), so a read served from the flat file, or one the directory declined, does not find it and the start is refused; the service finds itself by name or does not start. A count would not do: an account Apple shipped onto the vault's uid, read from the flat file while the directory answered nothing, is one account at the uid and is not the vault. The refusal lasts until the uid is the vault's alone again, so an update that lands an account there stops the vault at its next start and it stays stopped, unattended or not. That is kept, unlike V22's warning, because a shared uid is the same principal to the kernel and reads the key, which FileVault off does not let any local account do. **Getting back is not built and not measured**: the refusal names the accounts, `mecha doctor` does not yet name it, and no command moves the vault's id. By hand, as root, it is the daemon booted out, `_mechavault`'s `UniqueID` and its group's `PrimaryGroupID` changed with `dscl` to a free id in 400 to 499, `/var/db/mecha-vault` given to the new id with `chown -R`, and the installer run again; the key and the store are files in that directory and move with it. It is open, with the Seatbelt profile below. The check is on the uid alone: nothing the vault holds gives its group a bit (state `0700`, key `0600`, the socket's group bits `0`), so an account sharing the gid gains nothing; the installer avoids a used gid only so the group stays the vault's own |
+| the next step `mecha features` prints | `sudo scripts/vault/install.sh …` | `sudo scripts/vault/install-macos.sh …`: the `invoices` feature's install hint is one value per system, as the socket's path is, or a Mac is told to run Linux's installer |
+| its state | `StateDirectory=` `0700` | `/var/db/mecha-vault`, `0700`, the vault's |
+| the service | a system unit | a LaunchDaemon in `/Library/LaunchDaemons`, root's, `0644`, `UserName` the vault's user |
+| the socket | `mecha-vault.socket`, `/run/mecha-vault/vault.sock` | the daemon's `Sockets` entry, `/var/run/mecha-vault.sock`, where the probe measured it; the service takes it from `launch_activate_socket` where Linux takes `LISTEN_FDS`. A Mac has no `/run`, so `relay::SOCKET`, documented today as the path "on every machine", becomes one value per system, and so does the mode of a socket the service binds for itself when no unit hands one over (`bind`, `0660` on Linux; on a Mac `0600`, and only where the user that binds is the owner it answers, V13's same-user case: a socket the service binds is its own user's, so one the vault's user bound would answer nobody, and that start, the daemon's user run by hand with launchd handing nothing over, is refused by name, #1125, `a_vault_binding_for_another_user_is_refused_on_a_mac`). On both systems the socket's own owner, group and mode are its gate (Linux's directory is `0755`); a Mac's is flat in `/var/run`, which macOS empties at boot, and launchd makes it again at each. **The owner's group is not the Linux one's**: there `useradd` gives each user a private group, and on a Mac every standard account's is `staff`, so `0660` to the owner's group would let any local account connect. A Mac's socket is the owner's, the vault's group, `0600` (`SockPathMode` 384): only the owner can connect, and root, which approves. The service's uid check (§12.1 item 3) is unchanged; this is the layer before it. **It is not Linux's gate**: the owner's own processes can `chmod` a socket the owner owns, where on Linux it is the vault user's. What that buys them is other accounts reaching the parser, which the uid check then refuses; the owner's processes are already the ones it answers. A group of the vault's own with the owner its only member would keep Linux's shape, and is not taken: the kernel learns that membership from the directory service at each connect, one more part on the path every fetch uses, against a widening only the owner's processes could make |
+| the binaries | `/usr/local/bin`, root's | the same, root's (`/usr/local/bin` is `root:wheel` `0755` on a Mac); `install.sh`'s check that only root can write the directory reads a Mac's access lists with `ls -le`, as Linux's reads `getfacl` |
+| the key | `LoadCredentialEncrypted=` | a file only the vault's user reads, kept out of Time Machine (V21, §12.3) |
+| the definitions | `/etc/mecha-vault-vendors`, root's | the same path, which is `/private/etc` |
+| approval | `sudo mecha-vault approve`, `timestamp_timeout=0` | the same drop-in in `/private/etc/sudoers.d` |
+
+The installer is a Mac sibling of `scripts/vault/install.sh` with the same
+checks and the same refusals: the owner neither root nor nobody, a binary
+only root can replace, the drop-in parsed by `visudo -c` before it is put
+in place, the measured state said at the end. §3's costs
+hold on a Mac: `sudo` at setup and at every update of the vault's binary,
+secrets that belong to this machine, and nothing the owner can open. **Three
+more are a Mac's own**, each named and not built:
+
+- **A copied disk is closed by FileVault alone.** Under (b) the key is a
+  plain file, so the only thing between a copied or removed disk and the
+  key is FileVault being on and locked; Linux's host credential does not
+  lean on disk encryption for that row (§3). §12.1 measured with FileVault
+  on. Ruled as V22: the installer refuses with FileVault
+  off (`fdesetup status`, which answers without root, measured as the
+  owner on 2026-12-17), unless `--allow-no-filevault` takes the risk;
+  afterwards the vault's start warns on its log and `mecha doctor` names
+  it, and neither refuses. At the start only an answer that begins
+  "FileVault is On" is silent: any other answer, the empty one of a
+  command that failed, and a command that did not run each warn, by a
+  unit test (#1125, `filevault_warning_for`). So the log of a start as
+  the vault's user that held no warning, read on 2026-12-17 with FileVault
+  on, shows `fdesetup status` answered that user "On". The warning itself
+  was not seen on the Mac, which would take a start with FileVault off.
+
+- **No systemd hardening.** Linux's unit gives the service
+  `ProtectSystem=strict`, `ProtectHome=yes`, private `/tmp` and devices, no
+  capabilities, `NoNewPrivileges` and a closed set of address families,
+  and the service parses vendor bytes in-process (`Service::fetch_bounded`),
+  so those bound a parser bug to the vault's own state. A LaunchDaemon has
+  none of them: on a Mac the same bug reads what the vault's user can,
+  which is everything world-readable, the owner's home included. The plist
+  sets `Umask` 0077. The Mac form of the rest would be a Seatbelt profile on
+  the daemon (no home, no write outside its own directory, the network
+  allowed for fetches, and the `mach-lookup` of opendirectoryd that the
+  start's account read needs: `seatbelt::worker_profile`'s note records
+  that a `(deny default)` profile denies it, and without it every
+  confined start would refuse on an account read that returned nothing),
+  measured as §12.1 measured the others; it is open.
+- **The socket's directory is not the vault's.** On Linux
+  `/run/mecha-vault` is root's, made by the socket unit, so only root can
+  unlink the name. On a Mac the socket is flat in `/var/run`, measured on
+  2026-12-16 as `root:daemon` `0775` with no access list, the group holding
+  root and the `daemon` account only. A process of that account could
+  replace the socket with a listener of its own between starts, which the
+  service's uid check cannot see, since it is not the service; the owner's
+  processes cannot. What such a listener would be handed is the worst
+  thing here: `Client::add` writes the secret onto the connection, in the
+  clear, as the owner types it into `mecha-vault add`, and Linux's client
+  makes no peer check because there the name is proof. So on a Mac the
+  client makes one: at the vault's own path it reads the other end's uid
+  (`getpeereid`, measured on the service's side by §12.1 item 3) and sends
+  nothing unless it is root's or the vault's, refused by name (#1125,
+  `client::peer_is_the_vault`). Root is what it reads when launchd made the
+  socket: launchd calls `listen`, and a unix socket's peer credentials are
+  the listener's, not the accepting process's (inferred from XNU, and
+  measured from the client's side by §12.4's gate on 2026-12-17: the
+  owner's client was answered at the vault's path, which it is only after
+  reading root or the vault's uid there). Only root can be read that
+  way. The vault's uid is taken only while no other account holds it,
+  from the same account read the service's start makes, since an account
+  sharing it is the same principal to the kernel (the uid row above) and
+  would pass a check on the uid alone. That holds wherever the socket
+  sits. A
+  directory of the vault's own would close the substitution itself, not
+  only its effect; it needs launchd to bind in a directory that survives
+  boot, and launchd's handling of that (an existing file at the path, a
+  missing directory) is not measured. With the client's check it is no
+  longer needed for the secret, and it stays open.
+
+### 12.3 The key
+
+Two places a Mac can keep it, by what a copy of the vault's files is
+worth. The System keychain is not weighed as a third, and that is an
+inference, **not measured**: its items are gated by securityd's per-item
+access list, not the file's mode, and whether a LaunchDaemon running as
+the vault's user (not root, V13) can add and read its own item there was
+not probed. V21 is ruled without it; were it ever weighed, one `SecItemAdd`
+and `SecItemCopyMatching` from such a daemon settles it:
+
+| | A copied disk or backup | The owner's processes | Root |
+|---|---|---|---|
+| (a) Sealed to the Secure Enclave by the vault's user | nothing: the token opens on this Mac only (§12.1 item 5) | nothing: refused even with the file in hand | can become the vault's user |
+| (b) **A plain file the vault's user can read, excluded from Time Machine** (ruled, V21) | a disk: nothing while FileVault is locked; a backup: the key is not in it (§12.1 item 6), while the sealed store is, as `/var/db` is backed up, and is useless without the key, as Linux's is off its machine | nothing, by the file's mode | reads it |
+
+(b) is the simplest that holds: the installer makes 32 random bytes as
+root into the vault's home, `0600`, the vault's, and excludes the file from
+Time Machine; the service reads it at start, with no one at the Mac, after
+any restart. The owner ruled it (V21) for two needs: the agent uses the
+vault with no one at the Mac, and it works reliably. **Its start refuses,
+by name, a key file that is missing, the wrong length, readable by anyone
+but the vault's user by its mode, carrying any access list (which grants
+past the mode, so `0600` alone shows nothing), or not excluded from Time
+Machine**; the installer
+makes the key and the service never does, so "no key" is never "first
+start".
+
+(a) is not built. It is the row closest to Linux's host credential, and
+stronger in one way: the file alone opens nothing even to root. Built, it
+would work so: the service, not the installer, makes 32 random bytes and a
+Secure Enclave key and seals the first to the second, since only the user
+that made a Secure Enclave key can open it; it keeps the token and the
+sealed key in its home (`0600`, which the probe showed it must set itself,
+since launchd's default left them `0644`), and at every start opens the key
+that way and nothing else, refusing by name a start that cannot, which
+answers `toid` being undocumented. It would make them only into a store
+that holds no entry, and refuse to start over one that holds entries with
+the token or sealed key gone, so a lost key is a refusal at the start and
+not an entry that will not open at a fetch.
+
+The cost of (a) is the cost of §3's first row, sharper: a lost token or a
+changed Secure Enclave (a logic board) loses the secrets, which the owner
+types in again from their password manager.
+
+### 12.4 Build steps on a Mac
+
+Step 1 on a Mac is §9's step 1 with this layout, and its gate is §9's,
+plus:
+
+- the service refuses to start, by name, with its key file missing, of
+  the wrong length, readable by anyone but the vault's user by its mode,
+  carrying an access list, or not excluded from Time Machine, and starts
+  with its own (V21); after a
+  restart that nobody logs in after, a fetch is served;
+- the socket is the owner's, the vault's group, `0600`, and another
+  account, with its default primary group `staff` as the owner's, is
+  refused at `connect`;
+- `approve` asks for the password seconds after another `sudo`;
+- V22's three parts, each by a unit test and none on the Mac, which has
+  FileVault on: the installer refuses with FileVault off or its state
+  unreadable, and only `--allow-no-filevault` lets it go on
+  (`filevault_off_refuses_the_install_unless_the_flag_takes_the_risk`);
+  the start warns for every answer but "On" (`filevault_warning_for`);
+  `mecha doctor` names FileVault off, or unreadable, where the vault's
+  daemon is installed and nowhere else
+  (`filevault_off_is_a_finding_only_where_the_vault_is_installed`).
+  **Not built:** the install records nowhere that the flag was given, so
+  the warning and `doctor` say the same of a Mac installed with the flag
+  and of one whose FileVault was turned off afterwards;
+- the service starts under launchd as the vault's user, which it does only
+  after its account read lists `root`, `nobody` and its own account, alone
+  at its uid (§12.2's uid row);
+- the owner's client is answered at the vault's own path, which it is only
+  after reading root's or the vault's uid at the other end (§12.2's socket
+  bullet); a listener of any other uid is refused before a byte is
+  written, by a unit test (#1125, `only_the_expected_uid_is_spoken_to`),
+  since planting one at the vault's path takes root or `daemon`;
+- a child confined by the profile mecha builds for documents fails to
+  connect to the socket, beside the same call with the network open that
+  connects. No config gives a Seatbelt surface the network (each denies
+  it by a literal in `mecha-core`), so the refusal for one that does is
+  shown by unit tests that build each profile with the network open, not
+  on the Mac (#1125, `vault_reach_tests`). A profile that cannot be built
+  refuses the start by that name and is never read as one that denies,
+  by a unit test on the build's error
+  (`a_profile_that_cannot_be_built_is_a_refusal_not_a_denial`).
+
+The installer needs root and `launchd`'s system domain, which a
+GitHub-hosted runner does not give a test to use, so the gate runs on the
+owner's Mac, as the open
+browser's does (its step 7, which #1101 adds), and the installer's own
+checks say what they found there.
+
+Run on the owner's Mac on 2026-12-17 (the Mac of §12.1, macOS 27.2.1, FileVault on), and what
+each found; these are a day later than §12.1's, which that section's date
+does not cover:
+
+- the installer made `_mechavault` at uid and gid 499, the key and its
+  directory, and the daemon; the service started under launchd and
+  answered the owner, so its account read and its key checks (mode, Time
+  Machine, no access list) passed as the vault's user;
+- `launchctl kill TERM` ended it and the next call started it again, with
+  a new pid and exit status 0;
+- the socket is `srw-------`, owner the owner, group `_mechavault`, with
+  no access list (`ls -led /var/run/mecha-vault.sock`), which is the
+  layout's row as launchd made it from `SockPathMode` 384;
+- `nobody` was refused at `connect`. `nobody`'s group is `nobody`, not
+  `staff`, so this shows the socket gives nothing to other accounts, and
+  not the case the bullet above names;
+- `sudo mecha-vault list` asked for the password straight after `sudo
+  true` had;
+- the owner's client was answered at the vault's path, where the other end
+  reads as root, launchd having called `listen`;
+- the start's log held no FileVault warning (§12.2).
+
+Not run: a restart that nobody logs in after, then a fetch, which needs a
+vendor entry; a start with FileVault off; and a `connect` by a second
+standard account, whose group is `staff` as the owner's is, which this
+Mac does not have. The mode above gives the group and others no bit, and
+the group is the vault's and not `staff`, so the kernel refuses that
+account as it refused `nobody`; it is reasoned from the measured mode,
+not measured.
+
 ## Sources
 
 Read 2026-12-12.
@@ -1168,3 +1502,11 @@ Read 2026-12-12.
 - Google Cloud, getting an invoice: <https://docs.cloud.google.com/billing/docs/how-to/get-invoice>
 - OpenAI, API billing and invoices: <https://help.openai.com/en/articles/6640792-api-billing-and-invoice-timing>
 - Anthropic, Console sign-in: <https://support.claude.com/en/articles/13371040-log-in-to-your-console-account>
+
+For §12, read 2026-12-16, beside what was measured on the owner's Mac:
+
+- `launchd.plist(5)`, the `Sockets` keys (`SockPathOwner`, `SockPathGroup`, `SockPathMode` and its decimal note), on this Mac's `man`.
+- `launch_activate_socket`, as declared in this Mac's SDK (`launch.h`).
+- Apple's Security framework documentation: `SecKeyCreateRandomKey`, `kSecAttrTokenIDSecureEnclave`, `SecKeyCopyAttributes`, `SecKeyCreateWithData` (whose `toid` attribute it does not document).
+- Apple's CryptoKit documentation: `SecureEnclave.P256.KeyAgreement.PrivateKey` and its `dataRepresentation`.
+- `tmutil(8)`, `addexclusion` and `isexcluded`, on this Mac's `man`.
