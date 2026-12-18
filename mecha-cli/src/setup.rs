@@ -1299,7 +1299,6 @@ fn browse_off(opts: &GlobalOpts, cfg: &mecha_core::config::Config) -> bool {
     opts.no_browse
         || !cfg!(any(target_os = "linux", target_os = "macos"))
         || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Browser)
-        || !browse_registered(cfg)
 }
 
 /// What a chat on a long-lived surface (`mecha serve`) is told when the
@@ -1327,7 +1326,9 @@ pub(crate) fn browse_missing_notice(
         let _ = agent;
         false
     };
-    if has_browse || browse_off(opts, cfg) || browse_left_out(opts) {
+    // `[tools]` is not the lever's to say, and it is this notice's: an
+    // owner who turned the tool off there is told nothing.
+    if has_browse || browse_off(opts, cfg) || !browse_registered(cfg) || browse_left_out(opts) {
         return None;
     }
     browse_image_notice()
@@ -4567,6 +4568,14 @@ mod tests {
         assert_eq!(
             super::browse_off(&opts, &cfg),
             !cfg!(any(target_os = "linux", target_os = "macos"))
+        );
+        // `[tools]` withholding it leaves the lever on too: that is
+        // `tools`' to say, as it is for `code`.
+        let mut withheld = cfg.clone();
+        withheld.tools.disabled.push("browse".into());
+        assert_eq!(
+            super::browse_off(&opts, &withheld),
+            super::browse_off(&opts, &cfg)
         );
         super::force_driven(&mut opts).unwrap();
         assert!(opts.no_browse);

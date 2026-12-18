@@ -230,7 +230,14 @@ impl Tool for BrowserTool {
         };
         let mut live = self.live.lock().await;
         if live.is_none() {
-            if let Err(why) = self.launcher.preflight() {
+            // Off the runtime's threads: on a Mac the preflight is the
+            // sweep, which runs `container` and waits for each VM it
+            // deletes to stop.
+            let launcher = self.launcher.clone();
+            let preflight = tokio::task::spawn_blocking(move || launcher.preflight())
+                .await
+                .unwrap_or_else(|e| Err(format!("its preflight did not finish: {e}")));
+            if let Err(why) = preflight {
                 return Ok(ToolOutput::err(format!("the browser cannot start: {why}")));
             }
             let chrome =

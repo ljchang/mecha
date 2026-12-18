@@ -502,7 +502,14 @@ impl Chrome {
     ) -> Result<Chrome> {
         let stop = stop.child_token();
         let proxy = Arc::new(Proxy::new(policy, stop.clone()));
-        let (mut command, vm) = launcher.wall(scratch)?;
+        // Off the runtime's threads: a Mac's wall sweeps first, which runs
+        // `container` and waits for each VM it deletes to stop.
+        let (mut command, vm) = {
+            let (launcher, scratch) = (launcher.clone(), scratch.to_path_buf());
+            tokio::task::spawn_blocking(move || launcher.wall(&scratch))
+                .await
+                .context("the browser's wall was not built")??
+        };
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
