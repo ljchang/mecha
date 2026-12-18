@@ -277,6 +277,63 @@ export function placeDays(events, dates, zone) {
   return { days, allDay, unplaced };
 }
 
+/**
+ * One day's rows for the narrow agenda, from what `placeDays` drew for it:
+ * the all-day bars first, then the timed events in order.
+ *
+ * The same event held on two calendars (a shared calendar and its copy) is
+ * one row carrying both layers, so the day is not read twice. Two rows are
+ * the same only when title, times, status and both "runs past this day"
+ * marks agree and neither is mecha's own (a task, a job, a staged draft):
+ * an untitled event is never folded into another.
+ *
+ * `nowMinutes` is the minute of this day it is now, or null on any other
+ * day. With it each timed row is `past`, `current` or neither, and `nowAt`
+ * is the index of the first row that has not started (rows.length when all
+ * have), which is where the agenda draws its "now" line.
+ */
+export function agendaRows(timed, bars, nowMinutes = null) {
+  const rows = [];
+  const seen = new Map();
+  const add = (key, row) => {
+    const e = row.event;
+    const foldable = !e.kind && !!e.title;
+    const had = foldable ? seen.get(key) : undefined;
+    if (had) {
+      if (!had.layers.includes(e.layer)) had.layers.push(e.layer);
+      return;
+    }
+    row.layers = [e.layer];
+    if (foldable) seen.set(key, row);
+    rows.push(row);
+  };
+  for (const b of bars) {
+    const e = b.event;
+    add(`a|${e.title}|${e.status ?? ''}|${e.start_time}|${e.end_time}`, { event: e, allDay: true, past: false, current: false });
+  }
+  const ordered = [...timed].sort((a, b) => a.start - b.start || a.end - b.end);
+  for (const s of ordered) {
+    const e = s.event;
+    const live = nowMinutes !== null;
+    add(`t|${e.title}|${e.status ?? ''}|${s.start}|${s.end}|${s.continued}|${s.continues}`, {
+      event: e,
+      allDay: false,
+      start: s.start,
+      end: s.end,
+      continued: s.continued,
+      continues: s.continues,
+      past: live && s.end <= nowMinutes,
+      current: live && s.start <= nowMinutes && nowMinutes < s.end,
+    });
+  }
+  let nowAt = null;
+  if (nowMinutes !== null) {
+    nowAt = rows.findIndex((r) => !r.allDay && r.start > nowMinutes);
+    if (nowAt < 0) nowAt = rows.length;
+  }
+  return { rows, nowAt };
+}
+
 /** The views, in the order the header offers them. The page opens on `week`
  *  on a wide screen and `day` on a phone, until the owner picks one. */
 export const VIEWS = ['day', 'week', 'month'];

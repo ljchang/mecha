@@ -540,3 +540,59 @@ assert.equal(layerHues(null).size, 0);
 }
 
 console.log('ok   calendar');
+
+// The narrow agenda: an event held on two calendars is one row with both
+// layers, mecha's own rows and untitled ones are never folded, and "now"
+// marks what is over, what is running and where the line goes.
+{
+  const { agendaRows } = await import('../src/lib/calendar.js');
+  const ev = (key, title, layer, more = {}) => ({ key, title, layer, ...more });
+  const at = (event, start, end, more = {}) => ({ event, start, end, continued: false, continues: false, ...more });
+  const timed = [
+    at(ev('c', 'Lab meeting', 'work'), 720, 780),
+    at(ev('a', 'Drop off', 'home'), 495, 525),
+    at(ev('b', 'Drop off', 'shared'), 495, 525),
+    at(ev('d', 'Lab meeting', 'shared'), 720, 780),
+    at(ev('e', 'Lab meeting', 'work'), 780, 840),
+    at(ev('f', '', 'home'), 495, 525),
+    at(ev('g', '', 'shared'), 495, 525),
+    at(ev('h', 'Drop off', 'tasks', { kind: 'task' }), 495, 525),
+    at(ev('i', 'Drop off', 'home', { status: 'cancelled' }), 495, 525),
+  ];
+  const bars = [
+    { event: ev('x', 'Conference', 'work', { start_time: '2031-05-05', end_time: '2031-05-07' }) },
+    { event: ev('y', 'Conference', 'shared', { start_time: '2031-05-05', end_time: '2031-05-07' }) },
+    { event: ev('z', 'Conference', 'home', { start_time: '2031-05-06', end_time: '2031-05-07' }) },
+  ];
+  const { rows, nowAt } = agendaRows(timed, bars, null);
+  assert.equal(nowAt, null);
+  assert.deepEqual(rows.map((r) => r.event.key), ['x', 'z', 'a', 'f', 'g', 'h', 'i', 'c', 'e']);
+  assert.deepEqual(rows[0].layers, ['work', 'shared']);
+  assert.deepEqual(rows[2].layers, ['home', 'shared']);
+  assert.deepEqual(rows[7].layers, ['work', 'shared']);
+  assert.ok(rows.every((r) => !r.past && !r.current));
+  assert.equal(rows[0].allDay, true);
+
+  // 12:30: the morning is over, the noon meeting is running, and the line
+  // sits above the first row that has not started.
+  const live = agendaRows(timed, bars, 750);
+  const by = Object.fromEntries(live.rows.map((r) => [r.event.key, r]));
+  assert.equal(by.a.past, true);
+  assert.equal(by.c.current, true);
+  assert.equal(by.e.past || by.e.current, false);
+  assert.equal(by.x.past, false);
+  assert.equal(live.rows[live.nowAt].event.key, 'e');
+  // After the last one starts, the line goes below everything.
+  assert.equal(agendaRows(timed, bars, 1000).nowAt, live.rows.length);
+  // Before the first, above the first timed row and below the all-day ones.
+  assert.equal(agendaRows(timed, bars, 60).nowAt, 2);
+  // The same layer twice is listed once.
+  assert.deepEqual(agendaRows([at(ev('p', 'Twice', 'work'), 60, 120), at(ev('q', 'Twice', 'work'), 60, 120)], [], null).rows[0].layers, ['work']);
+  // A zero-length event (a reminder) is over once its minute has come, and is never "running".
+  {
+    const [r] = agendaRows([at(ev('r', 'Reminder', 'work'), 420, 420)], [], 750).rows;
+    assert.equal(r.past, true);
+    assert.equal(r.current, false);
+    assert.equal(agendaRows([at(ev('r', 'Reminder', 'work'), 420, 420)], [], 400).rows[0].past, false);
+  }
+}
