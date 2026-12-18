@@ -1,8 +1,10 @@
 # The work manager: capture, a manager, and one list of asks
 
-Design of 2026-12-17. **Nothing here is built and nothing in §12 is
-ruled.** It is the owner's direction from one long conversation that day,
-written down so it can be ruled on.
+Design of 2026-12-17. It is the owner's direction from one long
+conversation that day, written down so it can be ruled on. **§12 says
+which decisions are ruled, and §13 which steps are built.** Since
+2026-12-18 this design and `AUTOPILOT-DESIGN.md` are built as one
+sequence, on the owner's word; §13 is that sequence.
 
 It follows three web research passes (what AI assistants call a project,
 the evidence on tags against folders, and thirty years of systems that
@@ -145,7 +147,11 @@ no design changes what an unattended run may do. This one does not.
 - **A failed attempt is quiet.** The task returns to Yours with one line
   saying what was found. The run's `Conclusion` is still recorded and still
   shows on Autopilot; it does not ring, because the owner did not start
-  the run and loses nothing by it.
+  the run and loses nothing by it. The bell cannot tell such a run apart
+  today: a notification's source is a task, a follow-up or a schedule,
+  and a failed task run rings whoever started it. So a run records who
+  started it (the owner, the manager, a schedule, a follow-up) before
+  the manager starts any (§13, step 5).
 - **Work yields to the owner.** Manager runs take a background seat
   (`permit.rs`) and wait while a chat or a call holds the model.
 - **One task, one conversation.** §2.5 of `TASK-AGENT-DESIGN.md` refused
@@ -182,14 +188,17 @@ An **ask** is one thing only the owner can give. Four kinds, a closed set:
   as the contract: the call, the pick, what it changes, the evidence.
 - **Ordered by what it blocks**, then by date.
 - **A budget.** The manager prefers an assumption it writes down to a
-  question, batches what can wait, and rings only for an ask with a date
-  (W5). Reviewers of hosted assistants forgave too many questions and did
+  question and batches what can wait. Every ask rings as it arises (W5,
+  ruled), so the notification layer's active hours
+  (`AUTOPILOT-DESIGN.md` §6) are built before the manager asks anything
+  (§13, step 5). Reviewers of hosted assistants forgave too many questions and did
   not forgive silence; a manager can still fail in the first direction.
 - **Unanswered asks are counted** (§10), because an ask nobody answers is
   either a bad ask or a task that should be dropped.
 
-This rules D5 and D6 of `AUTOPILOT-DESIGN.md` if adopted: the board stays
-its own tab, and Needs you holds what unattended work produces.
+This rules D5 and D6 of `AUTOPILOT-DESIGN.md`, adopted with the owner's
+word to combine the two designs (2026-12-18): the board stays its own
+tab, and Needs you holds what unattended work produces.
 
 ## 6. The card
 
@@ -490,30 +499,44 @@ only the owner authors the charter, a project or a rank.
 
 ## 13. Build order
 
-Each step is a small pull request and is useful without the next.
+One sequence for this design and for what is left of
+`AUTOPILOT-DESIGN.md` §8, since 2026-12-18. Each step is a small pull
+request and is useful without the next. Where a step is also a step of
+that design, it says so, and it is built once.
 
-1. **The state log**, written by every path that changes a task, and the
-   kind and reply events on a thread. No page reads them yet.
-2. **Task fields**: notes, working-on, and whatever W2 rules.
+1. **Built.** The state log, written by every path that changes a task,
+   and the reading and reply events on a thread (`mail_events.rs`). No
+   page reads them yet.
+2. **Task fields**: notes, working-on, and the "now" flag (W2, W3).
 3. **The card**: notes, activity, the comment box over the three routes
-   that exist.
+   that exist. With step 7 this is step 5 of the Autopilot design
+   (actions on the card).
 4. **The item view**: filter, order, list and board, over the owner's
    tasks and mecha's runs. Autopilot's read-only page is this view with
-   one filter, which is step 4 of that design.
+   one filter, which is step 4 of that design; the Schedules view is
+   beside it.
 5. **The capture reading and lanes**, for `list-item` and `look-up`
-   first, offering only.
+   first, offering only. Two things come before it, because the manager
+   changes how often runs start and how often the bell rings: a run
+   records who started it (§4), and the bell keeps active hours (step 7
+   of the Autopilot design, moved up).
 6. **Steps and the plan**, then `reach-someone` and
    `assemble-and-draft`.
-7. **Asks as one list**, and the digest.
+7. **Asks as one list**, and the digest. This is the Needs you section
+   of the Autopilot design's step 5, and Pause all.
 8. **Reply owed.**
 9. **Projects**: create, rank, label by structure, the project's view,
    the checklist layout.
 10. **The dashboard**, once the log holds some weeks.
 11. **Discovery**, and manager changes through the gate.
-12. **Retire the old Tasks sub-tabs.**
+12. **Retire the old Tasks sub-tabs**, which is step 8 of the Autopilot
+    design.
 
-Step 3b of `AUTOPILOT-DESIGN.md` (the backlog learning follow-ups,
-proposed schedules and unseen results) is unchanged and comes first.
+Three pieces of the Autopilot design have no step here and are built
+beside these, since they touch other files: `Conclusion` reading the
+call records, the quiet token with the no-model pre-check for schedules
+(its step 6), and other senders joining the bell (the rest of its step
+7).
 
 ## 14. Not in this design
 

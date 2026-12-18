@@ -252,18 +252,32 @@ Each step is a small pull request and is useful without the next.
    follow-ups and proposed schedules were already rows there. None of the
    three is on `backlog::Backlog`, which is recorded on every run; its
    module doc says why.
-4. **The page, read-only**, beside the old tabs.
-5. **Actions and Needs you** on the page; Pause all.
-6. **Quiet token and a no-model pre-check** for schedules.
-7. **Active hours** on notifications; other senders join the layer (mail,
-   calendar, the outbox) if the owner wants them.
-8. **Retire the old panes** and split `Tasks.svelte`.
+
+From here the steps are built in one sequence with
+`WORK-MANAGER-DESIGN.md` §13, on the owner's word of 2026-12-18. That
+design redraws the same screen, so a step the two share is built once,
+there.
+
+4. **The page, read-only**, beside the old tabs. Built as that design's
+   item view (its step 4) with one filter, and the Schedules view.
+5. **Actions and Needs you** on the page; Pause all. Built as that
+   design's card (its step 3) and its one list of asks (its step 7).
+6. **Quiet token and a no-model pre-check** for schedules. This
+   design's alone.
+7. **Active hours** on notifications, built before that design's step 5,
+   because every ask rings (W5 there); other senders join the layer
+   (mail, calendar, the outbox) if the owner wants them.
+8. **Retire the old panes** and split `Tasks.svelte`. That design's
+   step 12.
 9. Later: the browser live view on a run card; wall-clock limit and queueing
    for task runs; a daemon that does not let one long run delay the rest.
 
 ## 9. Decisions for the owner
 
-Each has a recommendation; none is settled.
+Each has a recommendation. D1 and D4 are ruled. D5, D6, D7 and D9 were
+settled on 2026-12-18, when the owner chose to build this design and
+`WORK-MANAGER-DESIGN.md` as one: that design's §5 and §6 answer them. D2
+and D3 are open. D8 no longer applies.
 
 **D1. What is the page called?** RULED 2026-12-14: **Autopilot**. The
 individual item is still a "run", in the code and on the cards.
@@ -286,27 +300,35 @@ The current ruling is no: a failed slot is consumed.
 system for the web UI that works on whatever page is open, and does not
 break out to the browser or operating system (§6).
 
-**D5. Where does the To do board live?**
+**D5. Where does the To do board live?** SETTLED 2026-12-18: the board
+stays its own tab and its runs show on the page (`WORK-MANAGER-DESIGN.md`
+§5).
 The 12-14 system ruling moves the agent's task queue into agent memory.
 - The board stays its own tab and its runs show on the new page
   (recommended).
 - The board becomes a third view of the new page.
 
-**D6. How much goes in Needs you?**
+**D6. How much goes in Needs you?** SETTLED 2026-12-18: only what
+unattended work produces, as one list of asks (`WORK-MANAGER-DESIGN.md`
+§5).
 - Only what unattended runs produce: questions, approvals, blocks, failures
   (recommended). Mail triage and graph review keep their own queues.
 - Everything waiting on you, in one list. This is the "periodic review"
   idea in the system design (§9 there), and is better designed with it.
 
 **D7. Confirm the change to B1** (§7): acting from the card you are watching.
+SETTLED 2026-12-18: the act is on the card (`WORK-MANAGER-DESIGN.md` §6).
 
-**D9. Does Needs you follow the catch-up contract in §5.1?**
+**D9. Does Needs you follow the catch-up contract in §5.1?** SETTLED
+2026-12-18: adopted as the contract for an ask (`WORK-MANAGER-DESIGN.md`
+§5).
 - Adopt it as the rule for the section, built when the page is (step 5),
   with the harness-sourced pick and evidence as its own later piece
   (recommended).
 - Keep the simpler card (the question, answered in place) and revisit.
 
-**D8. Sequencing against open work.** PR #1066 and #1068 edit `Home.svelte`,
+**D8. Sequencing against open work.** No longer applies: the pull
+requests it names have merged. As written: PR #1066 and #1068 edit `Home.svelte`,
 `work-tabs.js` and `backlog.rs`; #1058 is about drafts. Steps 1 and 2 touch
 none of them and can start now. Step 3 should wait for #1066 to merge.
 
