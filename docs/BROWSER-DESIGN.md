@@ -735,8 +735,14 @@ what narrow the first step; nothing here removes the second.
   passed, and the VM's own probe (§12.3's condition 6), finding no user
   namespaces, refuses the call rather than dropping the layer, because
   there the layer was measured to work. So three things differ by wall:
-  this rule, the browser build (Google's Chrome on Linux; Chrome for
-  Testing in the VM, BRM3, which Linux may follow), and the wall itself: `bwrap
+  this rule, the browser build (on Linux whichever full Chrome or Chromium the host
+  provides, the first of `chrome::BROWSERS` found, never installed by mecha,
+  so on a host whose build is Debian's Chromium the manifest request of
+  §12.2 item 8 applies, unconfirmed there and the Linux side's to check; Chrome for
+  Testing in the VM, BRM3, which Linux may follow; `BROWSERS`' two
+  `/Applications` paths are dead on a Mac, whose launcher never calls
+  `find_browser` and runs only the image's browser, so the owner's own
+  Chrome that §12.1 refused is never started), and the wall itself: `bwrap
   --unshare-all` on Linux, a VM with `--network none` on a Mac. Two things
   ride with the build and are the Mac's alone: the spellcheck dictionary
   seeded into the profile before the launch (`Inside.dictionaries`, set
@@ -845,7 +851,12 @@ what narrow the first step; nothing here removes the second.
   this process's next browse or its exit, and a `serve` that never
   browses again holds it until it stops. Only the failed delete's log line says so
   meanwhile: `mecha doctor` names a VM whose owner is gone or unreadable,
-  and this one's owner is alive. Names cannot collide, a call's with the one
+  and this one's owner is alive. A call that ended well is never reaped a
+  second time: its own delete, once it succeeds, leaves nothing listed
+  (measured 2026-12-18 on 1.7.1: gone from `list --all` at once; the 20 s
+  of §12.4 is `--rm`'s alone), and when `--rm` got there first that
+  delete answers `notFound`, which is read as done and not as a VM left
+  (`vm::already_gone`). Names cannot collide, a call's with the one
   before it in the same run included (whose VM stays listed for up to
   20 s, §12.4): each call's VM is `mecha-browser-` and a fresh UUID. The sweep finds VMs by their name or their labels
   in `container list --all --format json` (stopped ones too, which a
