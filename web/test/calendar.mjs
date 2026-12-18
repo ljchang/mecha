@@ -739,4 +739,18 @@ assert.equal(layerHues(null).size, 0);
   assert.equal(rows(seg('a', 'Group meeting', 'work'), seg('b', 'Group seminar', 'home')).length, 2);
 }
 
+// An event over a hold is marked, so the page leaves the band a strip; and
+// all-day copies fold when one provider leaves a one-day end unsaid.
+{
+  const { pack, agendaRows } = await import('../src/lib/calendar.js');
+  const seg = (key, start, end) => ({ event: { key, title: key, layer: 'work' }, start, end, continued: false, continues: false });
+  const placed = pack([seg('hold', 1080, 1260), seg('a', 1080, 1140), seg('b', 1200, 1245), seg('after', 1260, 1290), seg('before', 1000, 1060)]);
+  const by = Object.fromEntries(placed.map((s) => [s.event.key, s]));
+  assert.equal(by.hold.hold, true);
+  assert.deepEqual([by.a.banded, by.b.banded, by.after.banded, by.before.banded, by.hold.banded], [true, true, false, false, false]);
+  const bar = (key, layer, end_time) => ({ event: { key, title: 'Away', layer, start_time: '2031-05-05', end_time } });
+  assert.equal(agendaRows([], [bar('x', 'work', null), bar('y', 'home', '2031-05-06')], null).rows.length, 1);
+  assert.equal(agendaRows([], [bar('x', 'work', null), bar('y', 'home', '2031-05-07')], null).rows.length, 2);
+}
+
 console.log('ok   calendar');

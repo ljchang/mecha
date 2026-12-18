@@ -132,6 +132,8 @@ events count towards a hold. Overlapping holds share their own columns
 behind the other buttons. Each is a faint band, opened by its label
 and in time order for the keyboard. To avoid moving a band by mistake,
 it has no drag or resize gesture. Its detail still offers the usual edits.
+An event drawn over a band stops short of the column's right edge, so a
+strip of the band always shows and opens it.
 In the grid only a band's label takes the pointer, so a click elsewhere
 on it still makes an event.
 

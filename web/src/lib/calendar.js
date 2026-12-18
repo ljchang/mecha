@@ -302,7 +302,7 @@ function foldCopies(items, writable) {
     }
     const foldable = !e.kind && !!e.title?.trim();
     const times = item.start === undefined
-      ? [e.start_time, e.end_time]
+      ? [e.start_time, lastDay(e)]
       : [item.start, item.end, item.continued, item.continues];
     // The same meeting reads a little differently on each calendar: one
     // provider says `confirmed` where another says `tentative`, and a
@@ -451,8 +451,14 @@ export function pack(segments) {
   const placed = segments.map((s) => ({ ...s }));
   markHolds(placed);
   placed.sort((a, b) => a.start - b.start || b.end - a.end);
-  packColumns(placed.filter((s) => s.hold));
+  const holds = placed.filter((s) => s.hold);
+  packColumns(holds);
   packColumns(placed.filter((s) => !s.hold));
+  // An event drawn over a hold leaves the band a strip at its edge, so the
+  // band can always be reached with a pointer.
+  for (const s of placed) {
+    s.banded = !s.hold && holds.some((h) => s.start < h.end && Math.max(s.end, s.start + MIN_DRAWN) > h.start);
+  }
   return placed;
 }
 

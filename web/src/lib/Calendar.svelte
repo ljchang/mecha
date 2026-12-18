@@ -538,8 +538,10 @@
 
   const hues = $derived(layerHues(answer));
   const tint = (layer) => `--h: ${MECHA_HUES[layer] ?? hues.get(layer) ?? 258}`;
+  // What an event over a hold leaves showing of the band, at the right.
+  const BAND_STRIP = 12;
   const span = (s) =>
-    `top: ${(s.start / 60) * HOUR}px; height: ${(Math.max(s.end - s.start, MIN_DRAWN) / 60) * HOUR - 2}px; left: calc(${(s.col / s.cols) * 100}% + 1px); width: calc(${(s.wide / s.cols) * 100}% - 1px);`;
+    `top: ${(s.start / 60) * HOUR}px; height: ${(Math.max(s.end - s.start, MIN_DRAWN) / 60) * HOUR - 2}px; left: calc(${(s.col / s.cols) * 100}% + 1px); width: calc(${(s.wide / s.cols) * 100}% - ${s.banded && s.col + s.wide === s.cols ? BAND_STRIP + 1 : 1}px);`;
   const stale = (e) => groups.some((g) => g.calendars.some((c) => c.key === e.layer && c.stale_since));
   // The two states worth a word in the detail. The field is Google's event
   // status on one provider and Graph's show-as on the other, so naming what
@@ -1071,6 +1073,9 @@
      to make an event. */
   .ev.hold { z-index: 0; background: hsl(var(--h) 45% 48% / 0.2); pointer-events: none; }
   .ev.hold .et, .ev.hold .ew { pointer-events: auto; }
+  /* The strip an event over the band leaves showing takes the pointer too,
+     so a band whose label is covered can still be opened. */
+  .ev.hold::after { content: ''; position: absolute; top: 0; bottom: 0; right: 0; width: 12px; pointer-events: auto; }
   .ev.hold:hover, .ev.hold.on { background: hsl(var(--h) 45% 48% / 0.32); }
   .ev.hold:focus-visible { outline: 2px solid hsl(var(--h) 60% 75%); }
   .ev.hold .et { font-size: 10px; color: hsl(var(--h) 40% 80%); }
@@ -1090,9 +1095,8 @@
   .fold.above { padding: 0 var(--gutter); }
   .grid.phone { margin: 0 var(--gutter) 10px; }
   .grid.phone .gutter { width: 44px; }
-  .grid.phone .ev { padding: 4px 6px; }
+  .grid.phone .ev { padding: 4px calc(6px + var(--extras, 0) * 10px) 4px 6px; }
   .grid.phone .ev .et { font-size: 13.5px; font-weight: 500; }
-  .grid.phone .ev.hold .et { font-size: 11px; font-weight: 400; }
   .grid.phone .ev.short { padding-top: 1px; padding-bottom: 1px; }
   .grid.phone .ev.short .et { font-size: 12px; }
   .fold { font-size: 13px; }
