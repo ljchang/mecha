@@ -18,3 +18,5 @@ pub mod proxy;
 pub mod relay;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod vm;
+#[cfg(all(test, target_os = "macos", feature = "macos-vm-tests"))]
+mod vm_tests;

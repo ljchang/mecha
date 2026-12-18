@@ -5,9 +5,17 @@
 //! a failure rather than a skip. The image must be built first
 //! (`mecha features enable browser`).
 //!
+//! Unit tests of this crate, not a target under `tests/`: they load pages
+//! a fixture serves on the Mac's loopback, which takes the proxy's test
+//! waiver (`Policy::for_tests`), and that exists only under `cfg(test)`.
+//! An integration target is another crate and would need the waiver
+//! compiled into a build that is not a test build.
+//!
+//!     MECHA_TEST_REQUIRE_BACKENDS=1 cargo test -p mecha-core --lib \
+//!         --features macos-vm-tests browser::vm_tests
+//!
 //! Every check that a wall holds has its control beside it where one is
 //! possible: the same probe through a VM given what the wall withholds.
-#![cfg(target_os = "macos")]
 
 use std::net::SocketAddr;
 use std::process::{Command, Stdio};
@@ -15,10 +23,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use mecha_core::browser::chrome::{Chrome, Launcher};
-use mecha_core::browser::inside::Inside;
-use mecha_core::browser::proxy::Policy;
-use mecha_core::browser::vm::{self, Owner, Vm};
+use crate::browser::chrome::{Chrome, Launcher};
+use crate::browser::inside::Inside;
+use crate::browser::proxy::Policy;
+use crate::browser::vm::{self, Owner, Vm};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
@@ -564,9 +572,9 @@ fn a_vm_with_a_network_device_is_refused_by_the_inside_program() {
         let mut args = probe_args(vm, &name(), edit, &[vm::INSIDE_PROGRAM]);
         let at = args
             .iter()
-            .position(|a| a.starts_with(&format!("{}=", mecha_core::browser::inside::INSIDE_ENV)))
+            .position(|a| a.starts_with(&format!("{}=", crate::browser::inside::INSIDE_ENV)))
             .unwrap();
-        args[at] = format!("{}={told}", mecha_core::browser::inside::INSIDE_ENV);
+        args[at] = format!("{}={told}", crate::browser::inside::INSIDE_ENV);
         let mut child = container(vm)
             .args(args)
             .stdin(Stdio::piped())

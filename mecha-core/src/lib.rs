@@ -60,12 +60,6 @@ pub mod boredom;
 pub mod brief;
 pub mod browser;
 
-// `macos-vm-tests` lets a test's proxy admit a fixture on loopback
-// (`browser::proxy::Policy::for_tests`), which nothing else may do. It is for
-// the debug build of the Mac's VM tests; a release build that turns it on is
-// refused here, so no installed binary can hold the waiver (review of #1123).
-#[cfg(all(feature = "macos-vm-tests", not(debug_assertions)))]
-compile_error!("`macos-vm-tests` is for the Mac's VM tests, never a release build");
 pub mod build_source;
 pub mod cache_lens;
 pub mod camera;

@@ -1126,10 +1126,10 @@ mod mac_tests {
         path
     }
 
-    /// The VM tests are a target Cargo leaves out without `macos-vm-tests`,
-    /// so a run that asked for every backend and forgot the feature would
-    /// build none of them and pass. This test is in the set that always
-    /// builds, and makes that run fail by name.
+    /// The VM tests (`browser::vm_tests`) are compiled only with
+    /// `macos-vm-tests`, so a run that asked for every backend and forgot
+    /// the feature would build none of them and pass. This test is built
+    /// exactly then, and makes that run fail by name.
     #[test]
     #[cfg(not(feature = "macos-vm-tests"))]
     fn requiring_every_backend_on_a_mac_requires_the_vm_tests() {

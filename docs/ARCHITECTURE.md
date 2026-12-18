@@ -5464,8 +5464,10 @@ The open browser, signed in nowhere, on Linux and on a Mac (step 7).
   filter; a user namespace opens) and refuses by name; 1 to 3 and 7 are
   asked once per process on the Mac. A start whose VM never answers ends at
   `vm::BOOT_TIMEOUT` by name (`apple/container#1884`). Its tests need
-  `container`, which no CI runner has: they are `tests/browser_macos_vm.rs`
-  behind `macos-vm-tests`, built in CI and run on the owner's Mac.
+  `container`, which no CI runner has: they are `browser::vm_tests`, unit tests of `mecha-core`
+  behind `macos-vm-tests`, built in CI and run on the owner's Mac. Unit
+  tests, so the proxy's loopback waiver they load fixtures through stays
+  `cfg(test)` and no other build can spell it.
 - **The relay multiplexes bytes. Only the proxy may dial a host.** In
   `browser/relay.rs`, HELLO on stream 0 checks the protocol and version.
   Stream 1 carries CDP. Only the inside may open further streams, one per

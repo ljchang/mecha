@@ -526,7 +526,7 @@ jobs:
       # body is type-checked, so a compile break is found before merge.
       - name: Build the browser's Mac VM tests (run on the owner's Mac only)
         timeout-minutes: 30
-        run: cargo test -p mecha-core --locked --features macos-vm-tests --no-run --test browser_macos_vm
+        run: cargo test -p mecha-core --locked --lib --features macos-vm-tests --no-run
       # The browser's platform-split unit tests: the Mac arms of
       # `chrome::args_tests` (a VM's inside is told to probe) and
       # `vm::mac_tests` (conditions 1, 2 and 7, and BRM4's split). The

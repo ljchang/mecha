@@ -11,7 +11,7 @@ async fn main() {
     // `--report` starts no browser and opens nothing: it says what the
     // vsock and io_uring probes find before and after the filter, for the
     // test that holds condition 5 against its control
-    // (`tests/browser_macos_vm.rs`).
+    // (`browser::vm_tests`).
     if std::env::args().nth(1).as_deref() == Some("--report") {
         report();
         return;

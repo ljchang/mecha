@@ -62,13 +62,11 @@ memory-prototype = ["rusqlite/bundled-sqlcipher-vendored-openssl", "dep:getrando
 # The monty backend for code mode, and the worker pool it drives.
 monty = ["dep:monty-pool", "dep:monty-types"]
 # The open browser's tests on a Mac, which need Apple's `container` and run
-# on the owner's Mac only (`BROWSER-DESIGN.md` §10 step 7). Never in a
-# release build: it also lets a test's proxy reach a fixture on loopback.
+# on the owner's Mac only (`BROWSER-DESIGN.md` §10 step 7). It turns on
+# nothing outside `cfg(test)`: the tests are unit tests of this crate
+# (`browser::vm_tests`), so the proxy's test waiver they use stays one no
+# other build can spell.
 macos-vm-tests = []
-
-[[test]]
-name = "browser_macos_vm"
-required-features = ["macos-vm-tests"]
 
 [[example]]
 name = "memory_task_plan_inspect"
