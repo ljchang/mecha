@@ -586,6 +586,9 @@ console.log('ok   calendar');
   assert.equal(agendaRows(timed, bars, 1000).nowAt, live.rows.length);
   // Before the first, above the first timed row and below the all-day ones.
   assert.equal(agendaRows(timed, bars, 60).nowAt, 2);
+  // A day of all-day events only has no line: it would point at nothing.
+  assert.equal(agendaRows([], bars, 750).nowAt, null);
+  assert.equal(agendaRows([], [], 750).nowAt, null);
   // The same layer twice is listed once.
   assert.deepEqual(agendaRows([at(ev('p', 'Twice', 'work'), 60, 120), at(ev('q', 'Twice', 'work'), 60, 120)], [], null).rows[0].layers, ['work']);
   // A zero-length event (a reminder) is over once its minute has come, and is never "running".

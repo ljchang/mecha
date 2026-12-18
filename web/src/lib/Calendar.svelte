@@ -1071,6 +1071,7 @@
   .lrow.allday { min-height: 32px; padding-top: 5px; padding-bottom: 5px; align-items: center; }
   .lrow.cur { background: hsl(var(--h) 40% 34%); box-shadow: inset 0 0 0 1px hsl(var(--h) 55% 66%); }
   .lrow.past { opacity: 0.6; }
+  .lrow.past.faint { opacity: 0.35; }
   .lrow.pend { background: hsl(var(--h) 30% 20% / 0.55); outline: 1px dashed hsl(var(--h) 50% 62%); outline-offset: -1px; }
   .lw { flex: 0 0 60px; display: flex; flex-direction: column; gap: 1px; font-family: var(--mono); white-space: nowrap; padding-top: 1px; }
   .ls { font-size: 12.5px; color: var(--text); }
@@ -1114,9 +1115,9 @@
   /* A phone's header in three short rows: the pager with the date, the
      views with the two actions, then when it was read. The tab bar already
      says "calendar". */
-  @media (max-width: 899px) {
+  @media (max-width: 899.98px) {
     .head { gap: 8px; padding-top: 10px; padding-bottom: 6px; }
-    .title, .grow { display: none; }
+    .head .title, .head .grow { display: none; }
     .range { order: 1; flex: 1 1 120px; min-width: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .views { order: 2; margin-right: auto; }
     .act { order: 3; }

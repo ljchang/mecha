@@ -290,7 +290,8 @@ export function placeDays(events, dates, zone) {
  * `nowMinutes` is the minute of this day it is now, or null on any other
  * day. With it each timed row is `past`, `current` or neither, and `nowAt`
  * is the index of the first row that has not started (rows.length when all
- * have), which is where the agenda draws its "now" line.
+ * have, null on a day with no timed event), which is where the agenda draws
+ * its "now" line.
  */
 export function agendaRows(timed, bars, nowMinutes = null) {
   const rows = [];
@@ -329,7 +330,9 @@ export function agendaRows(timed, bars, nowMinutes = null) {
   let nowAt = null;
   if (nowMinutes !== null) {
     nowAt = rows.findIndex((r) => !r.allDay && r.start > nowMinutes);
-    if (nowAt < 0) nowAt = rows.length;
+    // Below everything once the last has started; nowhere on a day with
+    // no timed event, where a line would point at nothing.
+    if (nowAt < 0) nowAt = rows.some((r) => !r.allDay) ? rows.length : null;
   }
   return { rows, nowAt };
 }
