@@ -38,7 +38,7 @@ options and a recommendation. The owner's words are quoted.
 | BR5 | **Unattended runs may browse**: the open browser for owner-written schedules, site sessions read-only, writes wait (§8). "go with recs". Refined 2026-12-15, "go with your recs": a schedule that carries its last answer may not browse, and the owner is told when it is written or edited (§8 item 2); step 6 later lets a browse-only schedule carry. |
 | BR6 | **The open browser's live view needs no passkey**; a site session's keeps it (V16). "go with recs". |
 
-The rulings from the macOS work, BRM1 to BRM4 (2026-12-15 and 16), are in
+The rulings from the macOS work, BRM1 to BRM7 (2026-12-15 to 17), are in
 §12, beside the measurements they rest on.
 
 ## 1. What changes, and what must not
@@ -525,7 +525,7 @@ write waits in Needs you, and the run ends `needs-you`.
 ## 9. Decisions
 
 All six are ruled, as recommended: §0, BR1 to BR6. The macOS rulings,
-BRM1 to BRM4, keep what they were weighed against in §12. What each was weighed
+BRM1 to BRM7, keep what they were weighed against in §12. What each was weighed
 against is kept here because the refused options are the ones a later
 change will propose again.
 
@@ -570,7 +570,7 @@ A new feature starts at `ARCHITECTURE.md` §Features, *Adding a feature*.
 ## 12. macOS: the open browser in a Linux VM
 
 **2026-12-15.** Measured on a Mac (Apple silicon, macOS 27.2.1). The owner
-ruled the same day on the two ways that were measured, and on the browser build and a stale image the next day (BRM3, BRM4):
+ruled the same day on the two ways that were measured, on the browser build and a stale image the next day (BRM3, BRM4), and on three things step 7's review raised the day after (BRM5 to BRM7):
 
 | # | Ruling |
 |---|---|
@@ -578,6 +578,9 @@ ruled the same day on the two ways that were measured, and on the browser build 
 | BRM2 | **Linux moves onto the same pipe**, so one inside program runs behind either wall (§12.3). "yes to making linux and mac work the same way. then lets open PR", said to the Linux lane, asked whether to unify before or after step 1's stack merges. Built now, at step 1, as its own pull request on step 1's stack, which merges unchanged; its gate is step 1's Linux gate run over the pipe (§12.3). |
 | BRM3 | **The browser is Chrome for Testing, the full build, pinned** (2026-12-16; Google's build, redistributed for Linux arm64 by Playwright's CDN, Google publishing none, and pinned by sha256), not Debian's Chromium, whose on-device model manifest no setting stops (§12.2 item 8, §12.4). "we want full browser, but can use headless when possible", then "Ok let's go with the one you recommend". Headless by default; the headless-only shell is not the browser. Measured quiet with its own policy path, `--disable-features=AutofillServerCommunication` and the spellcheck dictionary seeded into the profile (§12.4). Moving Linux's step 1 onto the same build is the Linux side's change. |
 | BRM4 | **An image not built yet skips `browse` with a warning, not the start** (2026-12-16). The image's tag is a hash of mecha's own sources, so an upgrade, even a dependency bump, names an image not built yet; refusing every `run`, `chat` and `tui` until a rebuild was put to the owner beside dropping only `browse`, and the owner's answer was "Skip browser with a warning when image is out of date". Only the image: anything else a start needs from the wall (Apple silicon, the pinned CLI, its service, the pinned kernel, the reaper's query) still refuses the start, and the VM's own conditions refuse the call, §3's rule. |
+| BRM5 | **A stale image leaves the `Browse` lever on** (2026-12-17). BRM4's skip could be recorded as the lever off, which reads the same as `--no-browse`, or as the lever on with `browse` absent from the run's `tools`, as `CompactTool` records a tool the machine could not supply. Recommended the second, so the two are told apart in the record; the owner's answer was "yes". |
+| BRM6 | **The sweep also reaps a VM of its own process whose call has ended** (2026-12-17). A delete that fails at a call's end leaves a VM whose owner, this mecha, is alive, so the sweep would keep it for as long as a `serve` runs, its `--memory` held. Refused: leaving it to the next start, which is what the sweep did. Each VM is marked in use until its delete has been tried (`vm::finished_here`). "yes". |
+| BRM7 | **`serve` keeps chat only for BRM4's image, and says so in the chat; a wall that fails still leaves it dashboard-only** (2026-12-17). Put to the owner: keep chat without `browse` whenever the browser cannot start, or only for the image. Recommended the image only, since a wall whose state is not known must not look like a working chat, and code mode never drops its tool to keep one; with the notice in the chat, a `serve` log being read by nobody. The owner's answer was "Do it". |
 
 **The runtimes not chosen**, kept because a later change will propose them
 again (§9). **Colima** (Lima VMs, Docker's CLI): by its own documentation,
@@ -733,7 +736,7 @@ what narrow the first step; nothing here removes the second.
   seeded into the profile before the launch (`Inside.dictionaries`, set
   only for the VM), and the path the same policy sits at
   (`/etc/opt/chrome_for_testing/policies/managed` in the image, not one of
-  `chrome.rs`'s `POLICY_PATHS`). One flag the build needs is passed on
+  `chrome.rs`'s `POLICY_DIRS`). One flag the build needs is passed on
   both walls, `--disable-features=AutofillServerCommunication`
   (`browser_args`, step 7): a flag that turns a request off, harmless
   where the request is not made, by that function's own note. Whether it
@@ -822,15 +825,22 @@ what narrow the first step; nothing here removes the second.
   the call ends, on a thread of its own; a delete that fails is logged): the second leaks for as
   long as that mecha lives, since its pid stays alive, and a long `serve`
   would keep its `--memory` held. So the sweep also reaps a VM of its own
-  process whose call has ended (ruled by the owner, 2026-12-17): each VM is
+  process whose call has ended (BRM6): each VM is
   marked in use from before it exists until its delete has been tried, and
   one of this process's that is not marked is reaped
   (`vm::finished_here`). Names cannot collide, a call's with the one
   before it in the same run included (whose VM stays listed for up to
-  20 s, §12.4): each call's VM is `mecha-browser-` and a fresh UUID. The sweep finds VMs by their labels
+  20 s, §12.4): each call's VM is `mecha-browser-` and a fresh UUID. The sweep finds VMs by their name or their labels
   in `container list --all --format json` (stopped ones too, which a
-  killed client leaves undeleted), which rests on M-C15 (labels
-  queryable there, research §3). A reaper that cannot run (the label query
+  killed client leaves undeleted). Whose they are rests on M-C15 (labels
+  queryable there, research §3), and finding them does not: a VM named
+  `mecha-browser-` whose labels are missing or unreadable is left running
+  and reported, by the start's log and `doctor`, never passed over
+  (`vm::fate`). So a `container` that dropped `run --label`, or changed
+  the list's shape for labels, makes every sweep say so by each VM's
+  name; a list the reaper cannot parse at all refuses the start
+  (`parse_list`). What that case does not do is reap, since the owner's
+  pid is what says a VM may be stopped. A reaper that cannot run (the label query
   fails) refuses the start, never leaks VMs (research §3's rule), and
   because the sweep runs before each browse, a query that fails then
   refuses that browse, not just mecha's first start.
@@ -864,7 +874,7 @@ what narrow the first step; nothing here removes the second.
   refuses the start of `run`, `chat` or `tui`, and of `serve`'s chat: the
   agent builder is one (`setup::build`), and `serve` comes up
   dashboard-only when it fails, as on any build failure
-  (`ChatState::build`). The owner ruled on 2026-12-17 that it stays so:
+  (`ChatState::build`). BRM7 keeps it so:
   a wall whose state is not known must not look like a working chat, as
   code mode never drops its tool to keep one. BRM4's image is the one
   case `serve` keeps chat for, through the same builder, and since nobody
@@ -885,7 +895,9 @@ what narrow the first step; nothing here removes the second.
   2. its service is running, and its image list answers; an image that
      list says it does not hold is BRM4's one case, which starts without
      `browse` instead of refusing;
-  3. the label query the reaper uses answers (M-C15);
+  3. the label query the reaper uses answers (M-C15) and parses; an
+     answer without labels is not a clean sweep, as the reaper's bullet
+     above says;
   4. a VM started with the run's flags reports no device but `lo`;
   5. in that VM, behind the inside program's seccomp filter, a vsock
      socket and an io_uring both fail to open (the flags alone deny
@@ -918,7 +930,7 @@ what narrow the first step; nothing here removes the second.
 - **A scheduled run without `browse`.** BRM4's skip is said on the start's
   log and by `doctor`. The `Browse` lever stays on, and the run's `tools`
   show `browse` absent, as `CompactTool` records a tool the machine could
-  not supply (ruled by the owner, 2026-12-17), so a stale image and
+  not supply (BRM5), so a stale image and
   `--no-browse` (the lever off) are told apart in the record; a trigger's
   run should also leave a notification (`notification.rs`), so a schedule
   that answered without the page is a finding and not a quiet pass. **Not
