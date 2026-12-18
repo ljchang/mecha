@@ -839,7 +839,11 @@ what narrow the first step; nothing here removes the second.
   process whose call has ended (BRM6): each VM is
   marked in use from before it exists until its delete has been tried, and
   one of this process's that is not marked is reaped
-  (`vm::finished_here`). Names cannot collide, a call's with the one
+  (`vm::finished_here`). This narrows the hold and does not end it: the
+  sweep runs at a start and before a browse, so such a VM is held until
+  this process's next browse or its exit, and a `serve` that never
+  browses again holds it until it stops; `mecha doctor` names it
+  meanwhile. Names cannot collide, a call's with the one
   before it in the same run included (whose VM stays listed for up to
   20 s, §12.4): each call's VM is `mecha-browser-` and a fresh UUID. The sweep finds VMs by their name or their labels
   in `container list --all --format json` (stopped ones too, which a
@@ -942,11 +946,10 @@ what narrow the first step; nothing here removes the second.
   client's fate, and any VM left by a call that died is stopped when mecha
   starts.
 - **Concurrent starts**: research M-C2 and `apple/container#1884` (hangs).
-  Measured on 1.7.1 with the browser image: one start-and-exit takes 0.65 s;
-  8 at once all succeed, the last at 4.8 s; 16 at once, twice, all 32
-  succeed, the last at 9.1 s. Boots serialize, at about 0.55 s each, and
-  none hung. Step 7's gate still requires the named timeout, set from these
-  figures with margin. Also measured: `run --rm` returns before its VM is
+  Measured on 1.7.1 with the browser image (research §8, M-C2, which is
+  the reference and holds the readings): boots serialize, 16 at once all
+  succeed with the last at 9.1 s, and none hung. Step 7's gate still
+  requires the named timeout, set from that figure with margin. Also measured: `run --rm` returns before its VM is
   deleted, which stays listed for up to 20 s, so the reaper treats a VM
   whose owner is gone but whose delete is under way as no error.
 - **A scheduled run without `browse`.** BRM4's skip is said on the start's
@@ -963,9 +966,12 @@ what narrow the first step; nothing here removes the second.
   line: `Notification::of_trigger_run` rings only for a conclusion that
   interrupts, and this run concludes done, so the notification needs a
   reason beside the conclusion. The owner is told of it with step 7's
-  merge. The update skill rebuilds the image with the upgrade
-  (`mecha features enable browser --yes`), which is what keeps the case
-  rare meanwhile. That line works only with step 7: before it,
+  merge. What keeps the case rare meanwhile is a line step 7 adds to the
+  update skill and main does not have before #1123 merges: on a Mac with
+  the browser on, rebuild the image after installing
+  (`mecha features enable browser --yes`, `.claude/skills/update/SKILL.md`).
+  It helps only an upgrade done by that skill; one done another way still
+  meets the quiet pass. The line also needs step 7's code: before it,
   `features::execute` handed `enable` a fixed "no" whatever the global
   `--yes` said, so with no terminal it declined; #1123 passes the flag
   through (`the_update_skills_enable_carries_the_global_yes`), and with a
