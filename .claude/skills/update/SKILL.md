@@ -272,6 +272,19 @@ mecha features --json | jq -r '.[] | select(.id == "browser") | .state'   # on?
 mecha features enable browser --yes
 ```
 
+**The browser in that image is pinned, and the pin does not move by
+itself.** A Chrome for Testing build is never patched in place, so the
+pinned one falls behind with every stable Chrome release. Compare the pin
+with the stable channel, and if they differ tell the owner: moving it is a
+change to mecha (a new version and sha256 in
+`mecha-core/src/browser/image/Containerfile`, then the VM tests on a Mac),
+not a step of this update.
+
+```bash
+grep -o 'chrome-for-testing-public/[0-9.]*' mecha-core/src/browser/image/Containerfile
+curl -s https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json | jq -r '.channels.Stable.version'
+```
+
 ### 1b. The web app's assets
 
 `mecha serve` serves the UI from `[web] assets` in the live config, which

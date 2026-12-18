@@ -885,7 +885,8 @@ what narrow the first step; nothing here removes the second.
   settle.
 - **The image is built locally, at setup, with every download pinned by
   sha256** (`browser/image/Containerfile`): Debian `trixie-slim` and the
-  Rust builder by digest; Chrome for Testing 160.0.8195.19 for Linux arm64
+  Rust builder by digest; Chrome for Testing 159.0.8154.112 (stable when
+  pinned, §12.4's *Image upkeep*) for Linux arm64
   from Google's bucket
   (`storage.googleapis.com/chrome-for-testing-public/…/linux-arm64/chrome-linux-arm64.zip`,
   BRM3); and the spellcheck
@@ -1012,23 +1013,27 @@ what narrow the first step; nothing here removes the second.
   `--yes` said, so with no terminal it declined; #1123 passes the flag
   through (`the_update_skills_enable_carries_the_global_yes`), and with a
   current image the command builds nothing and asks nothing.
-- **Image upkeep, and two pins that are behind on security today.** Both
-  are owed, neither is in step 7, and the owner is told of both with its
-  merge.
-  - *The browser.* 160.0.8195.19 is not a stable-channel build: read
-    2026-12-18, Chrome for Testing's stable is 159.0.8154.112, beta
-    161.0.8219.4, and the pin is a milestone-160 snapshot, the one
-    Playwright 1.66 happened to carry when the build was chosen (BRM3). A
-    Chrome for Testing build is never patched in place, and milestone 160
-    is not the line stable's fixes land on, so the browser that renders
-    hostile pages here has whatever was fixed by that snapshot and nothing
-    since. Owed: move the pin to a stable-channel build for Linux arm64
-    and keep it moving with Chrome's release train, which is a new pin
-    and a new hash each time, not mecha's own source hash; §12.4's
-    requests are measured again on each. It bears on §12.2 item 7 and
-    condition 6, which count Chromium's own sandbox as a layer. The
-    `update` skill rebuilds the image an upgrade names; it does not move
-    the pin.
+- **Image upkeep, and two pins that were behind on security when step 7
+  merged.** The browser's is moved; `container`'s is owed.
+  - *The browser.* **Moved to stable on 2026-12-18.** Step 7 shipped
+    160.0.8195.19, a milestone-160 snapshot and not a stable-channel
+    build (the one Playwright 1.66 carried when the build was chosen,
+    BRM3); a Chrome for Testing build is never patched in place, and
+    milestone 160 was not the line stable's fixes landed on. The pin is
+    now 159.0.8154.112, the stable channel's Linux arm64 build read that
+    day from Google's `last-known-good-versions` listing, fetched from
+    Google's bucket and pinned by sha256 (`browser/image/Containerfile`).
+    Run again on it, on the owner's Mac: step 7's whole gate, 14 of 14,
+    which holds that with the policy the browser asks for nothing the
+    page did not (`a_page_loads_through_the_vm_and_reaches_nothing_on_the_mac`)
+    against its control. **Not run again:** the two minutes across five
+    sites below, which stand as measured on 160. The pin goes stale
+    again with every stable release, and nothing moves it by itself: the
+    `update` skill rebuilds the image a new mecha names and also says to
+    check the pin against the stable channel, and moving it is a new
+    version and hash in the Containerfile with the gate run again. It
+    bears on §12.2 item 7 and condition 6, which count Chromium's own
+    sandbox as a layer.
   - *`container`.* 1.8.0 (2026-12-15) opens with nine security
     advisories (research §1's release row), several in host-side EXT4
     parsing of data a guest can write, which is the kind of step §12.3
