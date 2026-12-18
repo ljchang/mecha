@@ -67,7 +67,7 @@
     {#if live && (row.kind === 'trigger' || row.task)}
       <button disabled={busy || !!note} onclick={() => act('stop')}>Stop</button>
     {:else if !live && row.kind === 'trigger'}
-      <button disabled={busy} onclick={() => act('run')}>Run again</button>
+      <button disabled={busy || !!note} onclick={() => act('run')}>Run again</button>
     {/if}
     {#if row.conclusion === 'needs-you' && !row.question && !row.questions.length}
       <button disabled={busy} onclick={() => act('drafts')}>Drafts</button>

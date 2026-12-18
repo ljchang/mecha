@@ -130,7 +130,9 @@ export function runsOf(body, questions, listing, boardOn = true) {
         } else if (r.state === 'waiting' && questions) {
           gaps.push('A waiting run has no question to show.');
         }
-        finished.push(r);
+        // With the question store unread, a waiting run may still be
+        // waiting. It stays where the owner looks for what needs them.
+        (r.state === 'waiting' && !questions ? needs : finished).push(r);
       } else if (interrupts.has(r.conclusion) && r.notice?.read === false) {
         needs.push(r);
       } else {
@@ -167,6 +169,8 @@ export function lastOutcome(job, triggers) {
   const run = triggers?.rows?.find((r) => r.name === job.name && r.state !== 'running' &&
     (last.session ? r.session === last.session : (r.finished_at ?? r.started_at) === last.at));
   if (run) return runBadge(run).word;
-  if (last.status?.startsWith('skipped')) return last.status;
-  return last.status === 'finished' ? 'outcome unknown' : last.status;
+  // No matching run: it is older than the feed's window, or the feed could
+  // not be read. The ledger's own word is what Jobs shows and is all that
+  // is known. It accounts for the slot and says nothing of how it went.
+  return last.status;
 }

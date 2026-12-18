@@ -72,6 +72,9 @@ test('unknown and future outcomes cannot pass for done in history or on a schedu
     assert.match(runBadge(old).word, /unknown/);
     assert.match(resultLine(old), /unknown/);
     assert.match(lastOutcome({ name: 'sweep', last: { at: r.finished_at } }, { rows: [r] }), /unknown/);
+    // Outside the feed's window, or with the feed unread, the ledger's word stands.
+    assert.equal(lastOutcome({ name: 'sweep', last: { at: at(999), status: 'finished' } }, { rows: [r] }), 'finished');
+    assert.equal(lastOutcome({ name: 'sweep', last: { at: at(999), status: 'finished' } }, undefined), 'finished');
   }
 });
 
@@ -133,6 +136,13 @@ test('each section sorts newest first, including two running rows with starts', 
   assert.deepEqual(out.running.map((r) => r.started_at), [at(5), at(2)]);
   assert.deepEqual(out.finished.map((r) => r.started_at), [at(4), at(1)]);
   assert.equal(resultLine({ ...out.running[0], turn: 4, tool: 'fs_read' }), 'Turn 4 · fs_read');
+});
+
+test('a waiting run stays in Needs you when the question store cannot be read', () => {
+  const out = runsOf(feed([parked]), null, bell());
+  assert.equal(out.needs.length, 1);
+  assert.equal(out.finished.length, 0);
+  assert.ok(out.gaps.some((g) => g.includes('Questions')));
 });
 
 test('a scheduled run seen as both a marker and a ledger row is one card, and its next run is another', () => {
