@@ -589,6 +589,7 @@ async fn answer_and_resume(
             guard.run_id(),
             &q.session_id,
             unattended,
+            &convo,
             &outcome,
             asker.parked().into_iter().next(),
         );

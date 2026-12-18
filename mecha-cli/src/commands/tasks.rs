@@ -2309,6 +2309,7 @@ pub(super) fn notify_task_run(
     run_id: &str,
     session: &str,
     unattended: bool,
+    convo: &mecha_core::agent::Conversation,
     outcome: &Result<mecha_core::agent::RunOutcome>,
     question: Option<String>,
 ) {
@@ -2316,8 +2317,12 @@ pub(super) fn notify_task_run(
         .as_ref()
         .ok()
         .map(mecha_core::session::RunStats::from);
-    let conclusion =
-        mecha_core::conclusion::of_turn(stats.as_ref(), outcome.is_err(), question.is_some());
+    let conclusion = mecha_core::conclusion::of_live_turn(
+        convo,
+        stats.as_ref(),
+        outcome.is_err(),
+        question.is_some(),
+    );
     if let Some(note) = mecha_core::notification::Notification::of_task_run(
         task, run_id, session, unattended, conclusion, question,
     ) {
@@ -3286,6 +3291,7 @@ async fn work(
         _workflow_run.run_id(),
         &session.meta.id,
         unattended,
+        &convo,
         &outcome,
         asker.parked().into_iter().next(),
     );
@@ -4165,13 +4171,22 @@ mod tests {
         use mecha_core::notification::{NotificationStore, Source};
         let home = crate::testenv::HomeGuard::new("task-bell");
         let store = NotificationStore::at(NotificationStore::root_under(&home.dir));
+        let convo = mecha_core::agent::Conversation::new();
         let failed = Err(anyhow::anyhow!("private diagnostic"));
-        notify_task_run("task-a", "foreground", "chat", false, &failed, None);
+        notify_task_run("task-a", "foreground", "chat", false, &convo, &failed, None);
         assert_eq!(store.list(10).unwrap().posted, 0);
         for _ in 0..2 {
-            notify_task_run("task-a", "one", "chat", true, &failed, None);
+            notify_task_run("task-a", "one", "chat", true, &convo, &failed, None);
         }
-        notify_task_run("task-a", "two", "chat", true, &failed, Some("q1".into()));
+        notify_task_run(
+            "task-a",
+            "two",
+            "chat",
+            true,
+            &convo,
+            &failed,
+            Some("q1".into()),
+        );
         let listing = store.list(10).unwrap();
         assert_eq!(listing.unread, 2);
         assert!(!serde_json::to_string(&listing)

@@ -322,6 +322,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`mecha trigger runs` names the guard that blocked a run.** Scheduled
+  runs, delegated tasks and follow-ups now use the run's recorded calls
+  to decide whether it was blocked. `/api/background` includes
+  `blocked_by` when the guard is known. Older runs without call records
+  still use their counts.
 - Runs are no longer told when they repeat themselves. Mecha still
   counts the repeats and reports them in `mecha sessions health`.
 - **`http_fetch` and `web_open` refuse two more kinds of address.** With

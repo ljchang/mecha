@@ -9,7 +9,7 @@
 //! the model chose to write last.
 //!
 //! [`Conclusion`] is the one answer, and it is **a pure function of the
-//! record**. The ledger stores the facts, so a row written
+//! record**. The ledger keeps counts for runs without call rows, so a row written
 //! before this module existed has one too, and what a run says about its own
 //! work never enters it (`CLAUDE.md`, "everything a model says about its own
 //! work is hearsay").
@@ -26,10 +26,15 @@
 //! "cut short", because [`StopCause::cut_short`] already means the narrower
 //! one.
 
+use std::io::BufRead;
+use std::path::Path;
+
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::agent::StopCause;
-use crate::session::RunStats;
+use crate::agent::{Conversation, StopCause, Taint};
+use crate::session::call::{BlockedBy, Call, Disposition};
+use crate::session::{Record, RunStats, Session};
 use crate::trigger::{RunRecord, RunStatus};
 
 /// Derived from the run record. The notification log carries the word the
@@ -116,7 +121,7 @@ pub struct Facts {
     /// Calls a policy, a hook or an approver refused. `None` on a record
     /// from before the count was kept: unknown, never zero.
     pub refused: Option<u32>,
-    /// Sends the leak guard or the interlock refused.
+    /// Sends refused outright or on escalation.
     pub blocked_sends: u32,
     /// Calls the outbox staged for the owner.
     pub staged: u32,
@@ -194,54 +199,226 @@ impl From<&RunRecord> for Facts {
     }
 }
 
+/// The guard belongs only to a block. A question or a partial answer
+/// takes precedence even when a send was refused along the way.
+#[derive(Debug, Clone, Copy)]
+pub struct Ending {
+    pub conclusion: Conclusion,
+    pub blocked_by: Option<BlockedBy>,
+    pub blocked_sends: u32,
+}
+
+#[derive(Default)]
+struct Calls {
+    total: u32,
+    refused: u32,
+    sends: u32,
+    guard: Option<BlockedBy>,
+}
+
+impl Calls {
+    fn count(&mut self, call: &Call) {
+        self.total += 1;
+        // Both set ToolCallTrace::denied. A human denial names no guard.
+        if matches!(call.disposition, Disposition::Denied | Disposition::Blocked) {
+            self.refused += 1;
+        }
+        if let Some(guard) = call.blocked_by.filter(|g| *g != BlockedBy::Unknown) {
+            if matches!(
+                guard,
+                BlockedBy::Interlock | BlockedBy::LeakGuard | BlockedBy::EscalatedForbid
+            ) {
+                self.sends += 1;
+            }
+            // Fixed declaration order puts the three send guards first.
+            if self.guard.is_none_or(|old| (guard as u8) < old as u8) {
+                self.guard = Some(guard);
+            }
+        }
+    }
+
+    fn ending(&self, mut facts: Facts) -> Ending {
+        // Replace the denominator too. Mixing sources can make a partial
+        // refusal look like every call was refused.
+        if self.total > 0 {
+            facts.tool_calls = self.total;
+            facts.refused = Some(self.refused);
+            facts.blocked_sends = self.sends;
+        }
+        let conclusion = facts.conclusion();
+        Ending {
+            conclusion,
+            blocked_by: self.guard.filter(|_| conclusion == Conclusion::Blocked),
+            blocked_sends: facts.blocked_sends,
+        }
+    }
+}
+
+/// A single outcome and its calls. Taint belongs to the whole conversation.
+#[derive(Default)]
+pub struct Turn {
+    pub stats: Option<RunStats>,
+    pub taint: Option<Taint>,
+    calls: Calls,
+}
+
+type Window = (DateTime<Utc>, DateTime<Utc>);
+
+impl Turn {
+    /// Same selection as Session::outcome_and_taint. The workflow can
+    /// finish before the owner continues in the very same transcript.
+    pub fn read(path: &Path, during: Option<Window>) -> anyhow::Result<Self> {
+        Self::scan(path, during, false)
+    }
+
+    fn scan(path: &Path, during: Option<Window>, first: bool) -> anyhow::Result<Self> {
+        // This runs on a poll. Skip message bodies and future record types
+        // without decoding them as messages or mistaking prose for a call.
+        #[derive(Deserialize)]
+        struct Tag {
+            record: String,
+        }
+        let mut turn = Self::default();
+        let mut calls = Calls::default();
+        let mut run = None;
+        let file = std::fs::File::open(path)?;
+        for line in std::io::BufReader::new(file).lines() {
+            let line = line?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let tag: Tag = serde_json::from_str(&line)?;
+            match tag.record.as_str() {
+                "call" | "outcome" | "taint" => {}
+                "run_error" if first => break,
+                "run_error" | "message" | "rewrite" | "extend" | "config" => {
+                    calls = Calls::default();
+                    run = None;
+                    continue;
+                }
+                _ => continue,
+            }
+            match serde_json::from_str::<Record>(&line)? {
+                Record::Call { session_id, call } => {
+                    anyhow::ensure!(
+                        path.file_stem().and_then(|s| s.to_str()) == Some(session_id.as_str())
+                            && !call.run_id.is_empty(),
+                        "invalid call identity"
+                    );
+                    // A failed run may have left calls without an outcome.
+                    if run.as_ref() != Some(&call.run_id) {
+                        calls = Calls::default();
+                        run = Some(call.run_id.clone());
+                    }
+                    calls.count(&call);
+                }
+                Record::Outcome(stats) => {
+                    if first {
+                        break;
+                    }
+                    if during.is_none_or(|(start, end)| {
+                        turn.stats.is_none()
+                            && stats.ended_at.is_some_and(|at| start <= at && at <= end)
+                    }) {
+                        turn.stats = Some(stats);
+                        turn.calls = calls;
+                    }
+                    calls = Calls::default();
+                    run = None;
+                }
+                Record::Taint(t) => turn.taint.get_or_insert_default().merge(t),
+                _ => {}
+            }
+        }
+        if first {
+            turn.calls = calls;
+        }
+        Ok(turn)
+    }
+
+    pub fn ending(&self, errored: bool, asked: bool) -> Ending {
+        self.calls
+            .ending(turn_facts(self.stats.as_ref(), errored, asked))
+    }
+}
+
 impl RunRecord {
-    /// How this fire ended. A row that only accounts for a slot is
-    /// `Skipped`, and a status this build cannot name is `Unknown`.
-    pub fn conclusion(&self) -> Conclusion {
+    /// A trigger starts its own session. Any resumed turn belongs to the
+    /// person who opened it, even if it answered the trigger's question.
+    pub fn ending_in(&self, sessions: Option<&Path>) -> Ending {
+        let facts = Facts::from(self);
+        let mut ending = Calls::default().ending(facts);
         match self.status {
-            RunStatus::SkippedOverlap | RunStatus::SkippedStale => Conclusion::Skipped,
-            RunStatus::Unknown => Conclusion::Unknown,
-            RunStatus::Ok | RunStatus::Error | RunStatus::Waiting => Facts::from(self).conclusion(),
+            RunStatus::SkippedOverlap | RunStatus::SkippedStale => {
+                ending.conclusion = Conclusion::Skipped
+            }
+            RunStatus::Unknown => ending.conclusion = Conclusion::Unknown,
+            RunStatus::Ok if self.session_id.is_some() => {
+                let turn = sessions
+                    .zip(self.session_id.as_deref())
+                    .and_then(|(dir, id)| {
+                        let name = format!("{id}.jsonl");
+                        if Path::new(&name).file_name()? != name.as_str() {
+                            return None;
+                        }
+                        Turn::scan(&dir.join(name), None, true).ok()
+                    });
+                if let Some(turn) = turn {
+                    ending = turn.calls.ending(facts);
+                } else if ending.conclusion == Conclusion::Done {
+                    ending.conclusion = Conclusion::Unknown;
+                }
+            }
+            _ => {}
         }
+        ending
+    }
+
+    pub fn conclusion(&self) -> Conclusion {
+        self.ending_in(Session::default_dir().ok().as_deref())
+            .conclusion
     }
 }
 
-/// From a transcript's outcome record, for a run with no ledger row (a task
-/// run, a woken follow-up). The record cannot say two things, so the caller
-/// does: `errored`, because a run that failed may have written no outcome at
-/// all, and `asked`, which the question store knows.
-///
-/// One place this is weaker than a ledger row: `RunStats::tool_denied` is a
-/// plain count that defaults to zero, so a transcript from before it was
-/// kept reads "refused nothing" where the truth is unknown. Such a run can
-/// conclude `Done` where it was `Blocked`, never the reverse.
-pub fn of_stats(stats: &RunStats, errored: bool, asked: bool) -> Conclusion {
-    Facts {
+fn turn_facts(stats: Option<&RunStats>, errored: bool, asked: bool) -> Facts {
+    let mut facts = Facts {
         errored,
-        delivery_failed: false,
         asked,
-        stop_cause: stats.stop_cause,
-        tool_calls: stats.tool_calls,
-        refused: Some(stats.tool_denied),
-        blocked_sends: stats.blocked_sends,
-        staged: stats.tool_staged,
+        ..Facts::default()
+    };
+    if let Some(stats) = stats {
+        facts.stop_cause = stats.stop_cause;
+        facts.tool_calls = stats.tool_calls;
+        facts.refused = Some(stats.tool_denied);
+        facts.blocked_sends = stats.blocked_sends;
+        facts.staged = stats.tool_staged;
     }
-    .conclusion()
+    facts
 }
 
-/// A failed run may leave no outcome. The workflow still records its
-/// failure and a parked question takes precedence over it. Without any
-/// of those facts, there is no evidence of completion.
-pub fn of_turn(stats: Option<&RunStats>, errored: bool, asked: bool) -> Conclusion {
-    match stats {
-        Some(stats) => of_stats(stats, errored, asked),
-        None => Facts {
-            errored,
-            asked,
-            ..Facts::default()
-        }
-        .conclusion(),
+/// A live task has its own buffer, even if writing the outcome failed.
+/// Reading the last outcome on disk could ring for the preceding turn.
+pub fn of_live_turn(
+    convo: &Conversation,
+    stats: Option<&RunStats>,
+    errored: bool,
+    asked: bool,
+) -> Conclusion {
+    let mut calls = Calls::default();
+    for call in convo.calls.iter() {
+        calls.count(call);
     }
+    calls.ending(turn_facts(stats, errored, asked)).conclusion
+}
+
+/// For a caller with only the outcome, as on older builds.
+pub fn of_stats(stats: &RunStats, errored: bool, asked: bool) -> Conclusion {
+    of_turn(Some(stats), errored, asked)
+}
+
+/// A failed run may leave no outcome. A parked question still takes precedence.
+pub fn of_turn(stats: Option<&RunStats>, errored: bool, asked: bool) -> Conclusion {
+    turn_facts(stats, errored, asked).conclusion()
 }
 
 #[cfg(test)]
@@ -448,5 +625,112 @@ mod tests {
             serde_json::to_string(&Conclusion::NeedsYou).unwrap(),
             "\"needs-you\""
         );
+    }
+    fn call(disposition: &str, guard: Option<&str>, ordinal: usize) -> serde_json::Value {
+        serde_json::json!({
+            "record":"call", "session_id":"test", "version":1, "run_id":"a",
+            "batch":0, "ordinal":ordinal, "tool_use_id":"reused", "name":"fixture",
+            "effect":"read", "harness":false, "disposition":disposition, "blocked_by":guard,
+            "is_error":true, "not_dispatched":false, "input_sha256":"fixture",
+            "input_bytes":1, "completion_order":ordinal
+        })
+    }
+
+    #[test]
+    fn the_scheduled_runs_calls_override_both_ledger_counts_in_either_direction() {
+        let _home = crate::work::tests::HomeGuard::new();
+        let dir = crate::session::Session::default_dir().unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut row = RunRecord::started("check", None, false);
+        row.status = RunStatus::Ok;
+        row.session_id = Some("test".into());
+        let path = dir.join("test.jsonl");
+        let outcome = serde_json::json!({"record":"outcome"});
+        let send = call("blocked", Some("leak_guard"), 0);
+        let ran = call("ran", None, 0);
+        std::fs::write(&path, format!("{send}\n{outcome}\n{ran}\n{outcome}\n")).unwrap();
+        assert_eq!(row.conclusion(), Conclusion::Blocked);
+        row.blocked_sends = 1;
+        row.tool_calls = 2;
+        row.tool_denied = Some(2);
+        std::fs::write(&path, format!("{ran}\n{outcome}\n{send}\n{outcome}\n")).unwrap();
+        assert_eq!(row.conclusion(), Conclusion::Done);
+        std::fs::write(&path, format!("{outcome}\n{send}\n{outcome}\n")).unwrap();
+        assert_eq!(row.conclusion(), Conclusion::Blocked);
+    }
+
+    #[test]
+    fn an_unreadable_session_cannot_certify_a_clean_finish() {
+        let _home = crate::work::tests::HomeGuard::new();
+        let mut row = RunRecord::started("check", None, false);
+        row.status = RunStatus::Ok;
+        assert_eq!(row.conclusion(), Conclusion::Done);
+        row.session_id = Some("test".into());
+        assert_eq!(row.conclusion(), Conclusion::Unknown);
+        let dir = crate::session::Session::default_dir().unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("test.jsonl"), r#"{"record":"call","#).unwrap();
+        assert_eq!(row.conclusion(), Conclusion::Unknown);
+        row.stop_cause = Some(StopCause::Shutdown);
+        assert_eq!(row.conclusion(), Conclusion::Incomplete);
+    }
+    #[test]
+    fn only_denied_and_blocked_are_refusals_and_only_guards_have_names() {
+        let dir = crate::testdir::TestDir::new("refusals");
+        let path = dir.join("test.jsonl");
+        let outcome = serde_json::json!({"record":"outcome","stop_cause":"completed",
+            "tool_calls":8, "tool_denied":0});
+        let denied = call("denied", None, 0);
+        let read = |second| {
+            std::fs::write(&path, format!("{denied}\n{second}\n{outcome}")).unwrap();
+            Turn::read(&path, None).unwrap().ending(false, false)
+        };
+        let human = read(call("denied", None, 1));
+        assert_eq!(human.conclusion, Conclusion::Blocked);
+        assert_eq!(human.blocked_by, None);
+        let mixed = read(call("blocked", Some("hook"), 1));
+        assert_eq!(mixed.conclusion, Conclusion::Blocked);
+        assert_eq!(mixed.blocked_by, Some(BlockedBy::Hook));
+        for other in [
+            "ran",
+            "staged",
+            "malformed_input",
+            "unknown_tool",
+            "staging_failed",
+            "not_dispatched",
+            "discarded",
+            "pending",
+            "unsettled",
+        ] {
+            assert_eq!(
+                read(call(other, None, 1)).conclusion,
+                Conclusion::Done,
+                "{other}"
+            );
+        }
+    }
+
+    #[test]
+    fn guard_priority_is_independent_of_call_order_and_hidden_on_a_higher_conclusion() {
+        let dir = crate::testdir::TestDir::new("guards");
+        let path = dir.join("test.jsonl");
+        for guards in [
+            ["policy", "escalated_forbid", "leak_guard", "interlock"],
+            ["interlock", "leak_guard", "escalated_forbid", "policy"],
+        ] {
+            let mut log = String::new();
+            for (i, guard) in guards.into_iter().enumerate() {
+                log.push_str(&format!("{}\n", call("blocked", Some(guard), i)));
+            }
+            log.push_str(r#"{"record":"outcome","stop_cause":"completed"}"#);
+            std::fs::write(&path, log).unwrap();
+            let turn = Turn::read(&path, None).unwrap();
+            let ending = turn.ending(false, false);
+            assert_eq!(ending.blocked_sends, 3);
+            assert_eq!(ending.blocked_by, Some(BlockedBy::Interlock));
+            let asked = turn.ending(true, true);
+            assert_eq!(asked.conclusion, Conclusion::NeedsYou);
+            assert_eq!(asked.blocked_by, None);
+        }
     }
 }

@@ -9984,10 +9984,11 @@ directly. A prefix search per missing transcript would scan the session
 directory once per missing row. Live and waiting tasks stay visible.
 An undated run stays only on an open task. A dead marker is unknown.
 A workflow can record failure even where the transcript has no outcome.
-`Session::outcome_and_taint` takes the first outcome between the workflow
-claim and finish. Writers record the outcome before finishing the
-workflow. Looking at the last outcome would give a follow-up the
-conclusion of the owner's next turn.
+`conclusion::Turn::read` takes the first outcome between the workflow
+claim and finish, as `Session::outcome_and_taint` does, and the calls
+that precede that outcome. Writers record the outcome before finishing
+the workflow. Looking at the last outcome would give a follow-up the
+conclusion of the owner's next turn. Taint still spans the conversation.
 Answers stay in Review, stops on the board card and dismissals on the
 workflow card.
 
@@ -10162,7 +10163,9 @@ the app's shell.
   once, so its workflow id identifies the run. Use the task key and a
   short follow-up key on the bell. A captured task name can repeat a
   mail subject and both the follow-up title and expectation quote model
-  text. `conclusion::of_turn` serves both the feed and these writers.
+  text. The feed and the writers use the same refusal rule. A live
+  task uses its own call buffer because a failed append can leave the
+  previous turn last on disk.
   `Conclusion::interrupts` includes needs you, blocked, failed, incomplete
   and delivery failed. A run that would otherwise be done concludes
   `DeliveryFailed` when `RunRecord::notify_error` is set. The slot stays
@@ -10216,6 +10219,15 @@ briefing used to record `ok` and go out as the answer; `settle` now puts
 the ending ahead of what the run left, in the delivery and in the summary.
 The rule for a new reader: show `conclusion()`, never `status`, as the
 outcome.
+
+**Use the calls of the run being shown.** `RunRecord::ending_in` reads
+only the trigger's first run, since the owner can continue the chat.
+The call rows supply both the refused count and its denominator, and
+`blocked_by` identifies refused sends (§Per-call execution records).
+Mixing rows with the ledger's total can turn a partial refusal into a
+block. A run with no call rows or no session uses the recorded counts.
+If a named transcript cannot be read, an otherwise clean finish is
+`unknown`. A higher-priority conclusion keeps its place.
 
 Five decisions, each of which is a bug if undone:
 

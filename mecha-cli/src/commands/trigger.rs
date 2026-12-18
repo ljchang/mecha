@@ -527,17 +527,22 @@ fn print_run(r: &RunRecord) {
     if r.staged > 0 {
         line.push_str(&format!(" · {} staged", r.staged));
     }
-    if r.blocked_sends > 0 {
-        line.push_str(&format!(" · {} blocked", r.blocked_sends));
+    let ending = r.ending_in(Session::default_dir().ok().as_deref());
+    if ending.blocked_sends > 0 {
+        line.push_str(&format!(" · {} blocked", ending.blocked_sends));
     }
     if let Some(cause) = r.stop_cause {
         line.push_str(&format!(" · {}", cause.describe()));
     }
     // Only where it says something the status column does not: a row whose
     // status is `ok` and whose run was cut off or refused.
-    let conclusion = r.conclusion();
-    if r.status == RunStatus::Ok && conclusion.interrupts() {
+    let conclusion = ending.conclusion;
+    if r.status == RunStatus::Ok && (conclusion.interrupts() || conclusion == Conclusion::Unknown) {
         line.push_str(&format!(" · {conclusion}"));
+        if let Some(guard) = ending.blocked_by {
+            line.push_str(": ");
+            line.push_str(&mecha_core::appraisal::enum_name(&guard).replace('_', " "));
+        }
     }
     if let Some(c) = r.cost_usd {
         line.push_str(&format!(" · ${c:.3}"));
@@ -1120,9 +1125,10 @@ fn settle(
 /// The ledger summary prefix and the delivery's opening line, both from
 /// the record's [`Conclusion`]. A staged draft is the outbox's to show.
 fn ending_notice(t: &Trigger, record: &RunRecord, has_text: bool) -> Option<(String, String)> {
-    let note = match record.conclusion() {
+    let ending = record.ending_in(Session::default_dir().ok().as_deref());
+    let note = match ending.conclusion {
         Conclusion::Blocked => {
-            let reason = match record.blocked_sends {
+            let reason = match ending.blocked_sends {
                 0 => "every call it made was refused".to_string(),
                 1 => "1 send was refused".to_string(),
                 n => format!("{n} sends were refused"),

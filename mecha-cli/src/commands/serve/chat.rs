@@ -1357,17 +1357,17 @@ impl ChatState {
         }
         let finished = chrono::Utc::now();
         let failed = !matches!(ended, Ok(Ok(_)));
-        let stats = if failed || asked.is_some() {
-            None
+        let turn = if failed || asked.is_some() {
+            Default::default()
         } else {
-            Session::outcome_and_taint(&path, Some((claimed_at, finished)))
-                .unwrap_or_else(|e| {
+            mecha_core::conclusion::Turn::read(&path, Some((claimed_at, finished))).unwrap_or_else(
+                |e| {
                     tracing::warn!("could not read the follow-up outcome: {e:#}");
-                    (None, None)
-                })
-                .0
+                    Default::default()
+                },
+            )
         };
-        let conclusion = mecha_core::conclusion::of_turn(stats.as_ref(), failed, asked.is_some());
+        let conclusion = turn.ending(failed, asked.is_some()).conclusion;
         let note = mecha_core::notification::Notification::of_follow_up(
             &w.id,
             &session_id,
