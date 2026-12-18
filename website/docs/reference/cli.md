@@ -2251,7 +2251,7 @@ mecha features disable <id>...
 | Feature | Requirement and next step |
 |---|---|
 | `mail_rules` | Requires `mail`; `mecha features enable mail mail_rules`. Install the sibling mail binary and [five-minute timer](#mail-rule). Defaults off. |
-| `invoices` | Needs the vault and its relay, which root installs: `sudo scripts/vault/install.sh --binary target/release/mecha-vault --relay target/release/mecha-vault-relay`, then `mecha features enable invoices` writes the `[[mcp]]` entry. mecha builds and fetches nothing for it. Defaults off. |
+| `invoices` | Needs the vault and its relay, which root installs: `sudo scripts/vault/install.sh --binary target/release/mecha-vault --relay target/release/mecha-vault-relay` (on a Mac, `scripts/vault/install-macos.sh` with the same arguments), then `mecha features enable invoices` writes the `[[mcp]]` entry. mecha builds and fetches nothing for it. Defaults off. |
 | `browser` | Linux only. Install Chrome or Chromium and `bubblewrap`, then run `mecha features enable browser`. Defaults off. |
 | `github` | Needs the GitHub CLI on `PATH`, logged in (`gh auth login`), and `~/.mecha/github/repos.toml`; install `scripts/mecha-github-collect.{service,timer}` to [collect](#github) on a schedule. Defaults off. |
 

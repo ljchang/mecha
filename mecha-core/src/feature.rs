@@ -1496,8 +1496,11 @@ pub fn mcp_wiring(f: Feature) -> Option<McpWiring> {
         Feature::Invoices => McpWiring {
             name: "vault",
             program: crate::tool::effect::VAULT_RELAY,
-            install:
-                "sudo scripts/vault/install.sh --binary <mecha-vault> --relay <mecha-vault-relay>",
+            install: if cfg!(target_os = "macos") {
+                "sudo scripts/vault/install-macos.sh --binary <mecha-vault> --relay <mecha-vault-relay>"
+            } else {
+                "sudo scripts/vault/install.sh --binary <mecha-vault> --relay <mecha-vault-relay>"
+            },
             prefix_tools: true,
             // Nothing is staged: the tool's one argument is a month, and
             // what it sends is that month, to vendors the owner's statement

@@ -696,6 +696,20 @@ impl McpClient {
         sandbox: &Sandbox,
         workspace: &Path,
     ) -> Result<Arc<Self>> {
+        // The same predicate that decided to spawn it (`server_feature`),
+        // whoever's entry it is: for a refusal, believing the config's claim
+        // about the program is the fail-closed direction.
+        if crate::feature::server_feature(cfg) == Some(crate::feature::Feature::Invoices) {
+            // `[documents]` is the owner's alone (a project layer's is
+            // ignored), so the global config is the one that confines the
+            // parser and the layout worker.
+            let documents = crate::config::Config::load_global()
+                .map(|c| c.documents.unwrap_or_default())
+                .map_err(|e| format!("{e:#}"));
+            if let Some(why) = vault_reach_refusal(sandbox, documents.as_ref()) {
+                anyhow::bail!("{why}");
+            }
+        }
         let command = Self::build_command(cfg, sandbox, workspace)?;
         Self::connect_command(cfg, sandbox, workspace, command, false).await
     }
@@ -1917,6 +1931,106 @@ pub async fn connect_all(
     (tools, clients, errors)
 }
 
+/// Why the vault's relay must not start beside this sandbox, or `None`.
+///
+/// The vault answers whoever reaches its socket as the owner, so what keeps
+/// a confined tool from using an entry is that it cannot reach the socket
+/// (`VAULT-DESIGN.md` §3). `landlock` has no mount namespace and cannot say
+/// that. Nor can Seatbelt with the network allowed: on a Mac it is
+/// `(deny network*)` alone that refuses a unix-socket connect (§12.1, item
+/// 8). Seatbelt confines no `shell` and no MCP server, so the surfaces it
+/// does confine are asked, each as it is built, not from a list kept here:
+/// document rendering, the layout worker and code mode's worker.
+///
+/// `[documents] confine` is a backend of its own, beside `[sandbox]`, and on
+/// Linux it accepts `landlock` too: it is asked as well, and a
+/// `[documents]` that could not be read is refused, not taken as the
+/// default.
+pub fn vault_reach_refusal(
+    sandbox: &Sandbox,
+    documents: Result<&crate::document::DocumentsConfig, &String>,
+) -> Option<String> {
+    let refused = |why: String| {
+        Some(format!(
+            "the invoices feature does not start: {why}, and nothing would keep a confined tool from the vault's socket (docs/VAULT-DESIGN.md §3, §12.1)"
+        ))
+    };
+    if sandbox.backend() == Backend::Landlock {
+        return refused("the sandbox is landlock, which has no mount namespace".into());
+    }
+    // `[sandbox] kind = "seatbelt"` is refused at load today
+    // (`SEATBELT_IS_DOCUMENTS_ONLY`); this arm is the tripwire for the day
+    // that refusal is loosened, not a case a config can reach now.
+    if sandbox.backend() == Backend::Seatbelt && sandbox.network_setting() {
+        return refused("the configured Seatbelt sandbox allows the network".into());
+    }
+    let documents = match documents {
+        Ok(documents) => documents,
+        Err(why) => return refused(format!("`[documents]` could not be read ({why})")),
+    };
+    if documents.confine == Backend::Landlock {
+        return refused("`[documents] confine` is landlock, which has no mount namespace".into());
+    }
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let worker = match worker_profile_allows_network(crate::sandbox::seatbelt::worker_profile(
+        Path::new("/w"),
+    )) {
+        Ok(allows) => allows,
+        Err(why) => return refused(why),
+    };
+    let surfaces = [
+        (
+            "document rendering",
+            crate::document::Renderer::new(documents)
+                .sandbox()
+                .network_setting(),
+        ),
+        (
+            "the layout worker",
+            crate::layout::LayoutModel::worker_sandbox(documents.confine, Vec::new()).network,
+        ),
+        ("code mode's worker", worker),
+    ];
+    surfaces
+        .into_iter()
+        .find(|(_, network)| *network)
+        .and_then(|(name, _)| refused(format!("Seatbelt confines {name} with the network allowed")))
+}
+
+/// Whether code mode's worker profile allows the network, given the build
+/// of it. A profile that cannot be built is not one shown to deny: that is
+/// the refusal's reason, never "no network allowed here".
+fn worker_profile_allows_network(built: Result<String>) -> std::result::Result<bool, String> {
+    match built {
+        Ok(profile) => Ok(seatbelt_profile_allows_network(&profile)),
+        Err(e) => Err(format!(
+            "code mode's Seatbelt profile could not be built to be read ({e:#})"
+        )),
+    }
+}
+
+/// Whether a Seatbelt profile's text allows any network operation: a rule
+/// `(allow network…`, or `(allow default`, which allows it with the rest.
+/// Unreadable is allowed: a profile this cannot read is not one shown to
+/// deny.
+fn seatbelt_profile_allows_network(profile: &str) -> bool {
+    // Every operation an `allow` clause names counts, not only its first:
+    // the operations run from `allow` to the first filter's `(` or the
+    // clause's `)`, across line breaks.
+    profile.is_empty()
+        || profile.split('(').any(|rule| {
+            let mut words = rule
+                .split(')')
+                .next()
+                .unwrap_or_default()
+                .split_whitespace();
+            words.next() == Some("allow")
+                && words.any(|op| op == "default" || op.starts_with("network"))
+        })
+}
+
 /// The `_meta` key a server sets when it refused a call before any request.
 /// `docs/PROVENANCE-DESIGN.md` §3 is the convention; mecha-mail spells the
 /// same key, and a test on each side pins the literal.
@@ -1936,6 +2050,146 @@ fn result_claims_not_dispatched(result: &Value, trusted: bool, is_error: bool) -
             .get("_meta")
             .and_then(|m| m.get(DISPATCHED_KEY))
             .is_some_and(|v| v == &Value::Bool(false))
+}
+
+#[cfg(test)]
+mod vault_reach_tests {
+    use super::*;
+    use crate::sandbox::SandboxConfig;
+
+    fn sandbox(kind: Backend, network: bool) -> Sandbox {
+        Sandbox::new(SandboxConfig {
+            kind,
+            network,
+            ..SandboxConfig::default()
+        })
+    }
+
+    /// A profile that could not be built refuses by that name; it is never
+    /// read as one that denies the network.
+    #[test]
+    fn a_profile_that_cannot_be_built_is_a_refusal_not_a_denial() {
+        let why = worker_profile_allows_network(Err(anyhow::anyhow!("no HOME"))).unwrap_err();
+        assert!(why.contains("could not be built"), "{why}");
+        assert!(why.contains("no HOME"), "{why}");
+        assert_eq!(
+            worker_profile_allows_network(Ok("(deny default)\n(deny network*)".into())),
+            Ok(false)
+        );
+        assert_eq!(
+            worker_profile_allows_network(Ok("(allow network*)".into())),
+            Ok(true)
+        );
+    }
+
+    #[test]
+    fn landlock_and_a_networked_seatbelt_keep_the_vault_off_and_say_why() {
+        let docs = crate::document::DocumentsConfig::default();
+        let ok: Result<&crate::document::DocumentsConfig, &String> = Ok(&docs);
+        let why = vault_reach_refusal(&sandbox(Backend::Landlock, false), ok).unwrap();
+        assert!(why.contains("landlock"), "{why}");
+        let why = vault_reach_refusal(&sandbox(Backend::Seatbelt, true), ok).unwrap();
+        assert!(why.contains("Seatbelt"), "{why}");
+        // What the vault starts beside: no sandbox (setup says so in words),
+        // bwrap and docker (no socket mounted), with or without network.
+        for kind in [Backend::None, Backend::Bwrap, Backend::Docker] {
+            for network in [false, true] {
+                assert_eq!(
+                    vault_reach_refusal(&sandbox(kind, network), ok),
+                    None,
+                    "{kind:?}"
+                );
+            }
+        }
+        // `[documents] confine` is its own backend: landlock there keeps
+        // the vault off whatever `[sandbox]` says, and a `[documents]` that
+        // could not be read is not the default.
+        let landlocked = crate::document::DocumentsConfig {
+            confine: Backend::Landlock,
+            ..Default::default()
+        };
+        let why = vault_reach_refusal(&sandbox(Backend::Bwrap, false), Ok(&landlocked)).unwrap();
+        assert!(why.contains("[documents] confine"), "{why}");
+        let unread = "a parse error".to_string();
+        let why = vault_reach_refusal(&sandbox(Backend::Bwrap, false), Err(&unread)).unwrap();
+        assert!(why.contains("could not be read"), "{why}");
+    }
+
+    /// Read from the profiles as built: the worker's deny reads as a deny,
+    /// the documents profile's allow as an allow, and nothing is not proof.
+    #[test]
+    fn a_profile_that_allows_the_network_is_seen_and_one_that_denies_it_is_not() {
+        let worker = crate::sandbox::seatbelt::worker_profile(Path::new("/w")).unwrap();
+        assert!(worker.contains("(deny network*)"));
+        assert!(!seatbelt_profile_allows_network(&worker));
+        let policy = |network| crate::sandbox::seatbelt::Policy {
+            exec: vec!["/bin/cat".into()],
+            write_trees: vec!["/private/tmp/scratch".into()],
+            network,
+            ..Default::default()
+        };
+        let open = crate::sandbox::seatbelt::profile(&policy(true)).unwrap();
+        assert!(seatbelt_profile_allows_network(&open));
+        let shut = crate::sandbox::seatbelt::profile(&policy(false)).unwrap();
+        assert!(!seatbelt_profile_allows_network(&shut));
+        assert!(seatbelt_profile_allows_network(""));
+        assert!(seatbelt_profile_allows_network(
+            "( allow network-outbound (remote unix))"
+        ));
+        assert!(seatbelt_profile_allows_network(
+            "(version 1)\n(allow default)\n"
+        ));
+        // A network operation anywhere in a clause counts, not only first.
+        assert!(seatbelt_profile_allows_network(
+            "(version 1)\n(deny default)\n(allow file-read* network*)\n"
+        ));
+        assert!(seatbelt_profile_allows_network(
+            "(version 1)\n(deny default)\n(allow\n  network-outbound)\n"
+        ));
+        // A filter naming network is not an operation.
+        assert!(!seatbelt_profile_allows_network(
+            "(version 1)\n(deny default)\n(allow file-read* (subpath \"/network\"))\n"
+        ));
+    }
+
+    /// The relay is refused at its connect, before any process starts.
+    #[tokio::test]
+    async fn the_relay_does_not_connect_under_landlock() {
+        let cfg = McpServerConfig {
+            name: "invoices".into(),
+            command: crate::tool::effect::VAULT_RELAY.into(),
+            from_operator: true,
+            ..Default::default()
+        };
+        let err = McpClient::connect(
+            &cfg,
+            &sandbox(Backend::Landlock, false),
+            // Refused before anything is started, so no directory is used.
+            Path::new("/"),
+        )
+        .await
+        .err()
+        .expect("refused")
+        .to_string();
+        assert!(err.contains("invoices feature does not start"), "{err}");
+        // A project layer's entry naming the relay is spawned all the same
+        // (`server_feature`), so it is refused all the same.
+        let project = McpServerConfig {
+            from_operator: false,
+            ..cfg
+        };
+        let err = McpClient::connect(
+            &project,
+            &sandbox(Backend::Landlock, false),
+            // Refused before anything is started, so no directory is used.
+            Path::new("/"),
+        )
+        .await
+        .err()
+        .expect("refused")
+        .to_string();
+        assert!(err.contains("invoices feature does not start"), "{err}");
+    }
 }
 
 #[cfg(test)]

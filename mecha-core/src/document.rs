@@ -735,6 +735,12 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    /// The sandbox a page is rendered in, as `new` builds it: what the
+    /// vault's start check reads (`mcp::vault_reach_refusal`).
+    pub(crate) fn sandbox(&self) -> &Sandbox {
+        &self.sandbox
+    }
+
     pub fn new(cfg: &DocumentsConfig) -> Self {
         Renderer {
             sandbox: Sandbox::new(SandboxConfig {

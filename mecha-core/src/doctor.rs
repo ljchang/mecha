@@ -810,7 +810,17 @@ impl MailStores {
 /// Best-effort throughout: each check appends what it found, a failed check
 /// appends a finding about the failure, and no check can stop another.
 pub fn examine(home: &Path, now: DateTime<Utc>) -> Vec<Finding> {
-    examine_with(home, &MailStores::of_owner(), now)
+    #[allow(unused_mut)]
+    let mut findings = examine_with(home, &MailStores::of_owner(), now);
+    // The one check that reads the machine and not a store, so here and
+    // not in `examine_with`: a test's empty home must stay healthy on a
+    // Mac whose own vault is installed with FileVault off.
+    #[cfg(target_os = "macos")]
+    findings.extend(check_filevault(
+        Path::new(VAULT_DAEMON_PLIST).exists(),
+        filevault_status,
+    ));
+    findings
 }
 
 /// [`examine`], with the mail crate's stores given rather than located.
@@ -1695,6 +1705,58 @@ fn check_job_proposals(root: &Path) -> Vec<Finding> {
         )),
     }
     out
+}
+
+/// Where the Mac vault's installer puts its daemon: its presence is what
+/// says the vault is installed here.
+#[cfg(target_os = "macos")]
+const VAULT_DAEMON_PLIST: &str = "/Library/LaunchDaemons/mecha.vault.plist";
+
+/// What `fdesetup status` says, or why it could not be asked.
+#[cfg(target_os = "macos")]
+fn filevault_status() -> Result<String, String> {
+    let out = std::process::Command::new("/usr/bin/fdesetup")
+        .arg("status")
+        .output()
+        .map_err(|e| format!("`fdesetup status` could not be run: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "`fdesetup status` failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// On a Mac the vault's key is a plain file that only FileVault keeps from
+/// a copied disk (`VAULT-DESIGN.md` §12.2, owner's ruling 2026-12-17: the
+/// installer refuses without it, and afterwards it is warned of, never a
+/// refused start). Asked only where the vault is installed.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn check_filevault(
+    vault_installed: bool,
+    status: impl FnOnce() -> Result<String, String>,
+) -> Vec<Finding> {
+    if !vault_installed {
+        return Vec::new();
+    }
+    let said = match status() {
+        Ok(said) if said.starts_with("FileVault is On") => return Vec::new(),
+        Ok(said) => said,
+        Err(why) => return vec![Finding::unreadable("invoices", "FileVault's state", why)],
+    };
+    vec![Finding {
+        component: "invoices".into(),
+        severity: Severity::Broken,
+        summary: "FileVault is not on, so the vault's key file is readable from a copied disk"
+            .into(),
+        detail: format!(
+            "`fdesetup status` says: {said}. On a Mac the vault's key is a file only its user \
+             reads, and with the disk unencrypted anyone holding the disk reads it, and with it \
+             every secret in the vault."
+        ),
+        remedy: None,
+    }]
 }
 
 /// The owner's marks of card statements (`statement::Marks`): only whether
@@ -3733,6 +3795,28 @@ mod tests {
             .summary
             .contains("1 proposed job record could not be read"));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// FileVault off is a finding where the Mac's vault is installed, and
+    /// nowhere else; a state that could not be read is one too.
+    #[test]
+    fn filevault_off_is_a_finding_only_where_the_vault_is_installed() {
+        let on = || Ok::<_, String>("FileVault is On.".to_string());
+        let off = || Ok::<_, String>("FileVault is Off.".to_string());
+        assert!(check_filevault(true, on).is_empty());
+        assert!(check_filevault(false, off).is_empty());
+        let found = check_filevault(true, off);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].severity, Severity::Broken);
+        assert!(
+            found[0].detail.contains("FileVault is Off."),
+            "{:?}",
+            found[0]
+        );
+        // Unreadable is a finding, never a pass.
+        let found = check_filevault(true, || Err("no fdesetup".to_string()));
+        assert_eq!(found.len(), 1);
+        assert!(found[0].detail.contains("no fdesetup"), "{:?}", found[0]);
     }
 
     /// No marks is no finding, and neither is a month that reads; a month
