@@ -714,6 +714,48 @@ fn the_vm_reads_no_file_of_the_mac() {
     );
 }
 
+/// Nothing of the client's environment is in the VM's: a variable set on
+/// the `container` client itself, uncleared, is not in the guest's `env`,
+/// and the same variable handed over with `-e` is (the control). The
+/// launcher clears the client's environment besides (`Launcher::wall`), so
+/// nothing `container` might forward by itself is there to forward.
+#[test]
+fn the_vm_has_nothing_of_the_clients_environment() {
+    let Some(launcher) = launcher() else { return };
+    let vm = &launcher.vm;
+    let env = |hand_over: bool| {
+        let out = Command::new(&vm.container)
+            .env("MECHA_TEST_CANARY", "the-owners")
+            .env("SSH_AUTH_SOCK", "/tmp/the-owners.sock")
+            .args(probe_args(
+                vm,
+                &name(),
+                |a| {
+                    if hand_over {
+                        let at = a.iter().position(|x| x == "--read-only").unwrap();
+                        a.insert(at, "MECHA_TEST_CANARY=the-owners".into());
+                        a.insert(at, "-e".into());
+                    }
+                },
+                &["env"],
+            ))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let inherited = env(false);
+    assert!(
+        inherited.contains("PATH="),
+        "env printed nothing: {inherited:?}"
+    );
+    assert!(!inherited.contains("the-owners"), "{inherited}");
+    assert!(
+        env(true).contains("the-owners"),
+        "the control showed nothing"
+    );
+}
+
 /// Condition 5 against its control: behind the inside program's filter a
 /// vsock socket and an io_uring are refused; the same probes in the same
 /// VM before the filter is installed succeed, so the check can fail.
