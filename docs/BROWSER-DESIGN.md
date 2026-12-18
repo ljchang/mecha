@@ -957,7 +957,11 @@ what narrow the first step; nothing here removes the second.
   reason beside the conclusion. The owner is told of it with step 7's
   merge. The update skill rebuilds the image with the upgrade
   (`mecha features enable browser --yes`), which is what keeps the case
-  rare meanwhile.
+  rare meanwhile. That line works only with step 7: before it,
+  `features::execute` handed `enable` a fixed "no" whatever the global
+  `--yes` said, so with no terminal it declined; #1123 passes the flag
+  through (`the_update_skills_enable_carries_the_global_yes`), and with a
+  current image the command builds nothing and asks nothing.
 - **Image upkeep.** The pinned Chrome for Testing needs moving forward for
   security fixes, by a new pin; the `update` skill says to rebuild.
 - **CPU**: M-C6 (the `--cpus` ceiling holds); §12.3 sets `--cpus` from it.
