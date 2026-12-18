@@ -52,9 +52,11 @@ the first message: opening, outcome, opening, outcome. Then:
 | Anything else before the end: two openings with no outcome between, or an outcome with no opening of its own before it (a follow-up's wake is the harness's message and carries none of the owner's words, so the run it starts has no opening; so does a session whose first message is not one) | The session is left out, under a reason code of its own. This is caution and not an unreadable record: the runs before the break are well formed, and a later version may keep them. Counted, so the cost is known |
 | A `Record::Rewrite` or `Record::GoalContextClear` anywhere | The session is left out, as in version 1. Which runs a rewrite touched is not rebuilt |
 
-The four cases are disjoint and every admitted session falls in one:
-all runs read, the last stretch dropped, left out by a break, left out
-by a rewrite.
+The split takes check 5's place in version 1's order, where a session
+is counted under the first check it fails. So a session with both a
+break and a rewrite is counted under the break, and the four cases are
+disjoint: all runs read, the last stretch dropped, left out by a break,
+left out by a rewrite.
 
 Where each of version 1's thirteen checks now sits:
 
@@ -63,7 +65,7 @@ Where each of version 1's thirteen checks now sits:
 | 1 `too_large`, 2 `torn`, 3 `kind_unknown`, 8 `owed`, 11 `live`, 13 `grew_while_read` | The session, unchanged |
 | 4 `no_outcome` | The session: no `Record::Outcome` at all |
 | 5 `several_runs` | Replaced by the table above |
-| 6 `rewritten` | The session, unchanged |
+| 6 `rewritten` | The session, unchanged, asked after the split |
 | 7 `parked` | Both. The session is left out when its **last** outcome's stop cause is `StopCause::Parked` or a question naming it is open. An earlier run that parked is left out alone: it did not finish, and the run that resumed it is its own run |
 | 9 `uncovered` | The run: a taint checkpoint covers the run's last message |
 | 10 `untimed`, 12 `quiet_period` | The session's **last** outcome. The quiet period asks whether the file is still being written, which is one question per file (§5 changes check 10) |
@@ -117,10 +119,34 @@ independent of each other. The rule that keeps the test exact:
   before any outcome of that side is read. The draw is over positions,
   which the record's structure gives; it never reads how a batch went.
 
-So the test side is again one independent point per unit, the exact
-binomial test of contract §4 holds as written, and the store's rule of
-one point per origin for a concept version (`Memory::write_predictions`)
-is already the right one.
+So the test side is again one independent point per unit, and the
+exact binomial test of contract §4 holds as written.
+
+**Prediction records are for validation and test only.** Contract §3
+asks for a record for every point of a side, and the store keeps one
+per origin for a concept version on every side, train included
+(`Memory::write_predictions`). Both stay true of validation and test,
+where the record is what proves the forecast came before the outcome.
+Train is different: mining reads train outcomes by design, the folds
+are computed in memory by the search, and several points of one unit
+cannot be written under one origin. So this version writes no train
+prediction records. That is a change to contract §3's wording and none
+to the store.
+
+**The shadow reader takes a unit's first match.** The shadow rate
+(contract §6) is the one gate that admits a concept, and its unit is
+also one point per origin group. A shadow group is dealt on sight and
+not at a cut, and a live run does not know how many batches it will
+have, so no uniform draw can be fixed in advance. The rule that needs
+no choice after the fact: for a concept, a unit's shadow point is the
+first batch boundary at which the frozen concept matches, in the first
+run of that unit the reader sees, recorded there before the next batch
+exists. Later matches in the same unit are logged and are not valid
+matches. This is a different mix of points from the test side's
+uniform draw (early in a run, and matched by construction), and the
+gate's claim is about that mix: at the first place the concept
+applies, it is less wrong than the baseline. The three looks and their
+level are unchanged.
 
 **Every floor counts units, and every rate is fitted on points.**
 Under version 1 a point was a unit, so the code counts points
@@ -138,7 +164,16 @@ batches of one. So, in units:
 | Test: 30, with 5 of each outcome; held-out matches: 8 | Unchanged: the test side is one point per unit |
 
 The baseline and a concept's matched rate are still the smoothed rates
-over the train points themselves, capped per unit as above.
+over the train points themselves, capped per unit as above. So the
+train side is described twice, and the two are kept apart: unit counts
+for the three train floors, point counts for the rates and for the
+reading that asks whether every train match had one outcome (contract
+§7), which stays a statement about points.
+
+The floor likeliest to bind first is not the 30: this forecast's base
+rate should sit well above one half, so the test side's five points
+with a failed next batch may be the last to arrive. Census version 3
+prints both.
 
 ## 4. A scheduled firing is its own unit (author's proposal)
 
@@ -193,9 +228,12 @@ here, whatever else is true of it.
 
 Proposed: where `ended_at` is absent, the quiet period is asked of the
 file: its modification time is at least 24 hours before the census
-started. A file nobody has written for a day has no writer; a time
-that is wrong can only be newer than the truth (a copy, a restore),
-which fails toward leaving the session out.
+started. The time is evidence about writes to this file: a run
+appending to it would move it. It can be wrong in both directions. A
+copy makes it newer, which leaves the session out. A restore that
+keeps times leaves it old, and that is still a file nobody is
+appending to; a run in flight is checks 11 and 13's to catch, and they
+stay.
 
 Ruling 13 said the eligibility checks stay as they are and no kind is
 inferred for an old session. This infers no kind and recovers no
@@ -229,8 +267,9 @@ rate, or inconclusive.
 | `census::measure` | Enumerate points; the draws of §3; units, and the trigger each firing belongs to |
 | `census::origins` | Yield units with their points; the trigger rule of §4 |
 | `concept_search` | Its train floor and its two filters count distinct groups, not points (§3). The folds and the scoring are unchanged |
-| `concept_eval` | No arithmetic changes. The train `Side` it is handed for the floors holds unit counts, and the constants' comments say so |
-| `memory::concept_manifest`, `concept_score` | None to the split or the order of writes. A result gains the trigger scope of §4 as a field, beside the one-tool reading it keeps |
+| `concept_eval` | No arithmetic changes. `TestFacts` takes the train side twice, units for the floors and points for the one-outcome reading (§3); one `Side` holding both would fail its own validity check |
+| `memory::concept_manifest`, `concept_score` | None to the split, the order of writes or the one-record-per-origin rule; train records are simply not written (§3). A point on validation or test is named by its session and its batch position, so `Forecast` and `Outcome` gain the position. A result gains the trigger scope of §4 as a field, beside the one-tool reading it keeps |
+| The shadow reader (design step 7) | Not built; it is built to §3's first-match rule |
 | The driver (design step 6, second half) | Built to this text; it does not exist yet |
 
 ## 8. Open for the owner
@@ -238,7 +277,9 @@ rate, or inconclusive.
 - §4: whether a firing is its own unit, and whether a concept
   proven on one trigger may be delivered to that trigger's runs.
 - §5: whether an old outcome may use the file's time.
-- The cap of 20 train points per unit.
+- The cap of 20 train points per unit, and the floor of five test
+  points of each outcome, which §3 expects to bind first.
+- The shadow reader's first-match rule (§3).
 - Whether sessions another agent drove (`SessionKind::Driven`) may
   train. They are hidden from the census today and this text leaves
   them out.
