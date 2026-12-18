@@ -45,17 +45,43 @@ pub fn uid_is_only(uid: u32, name: &str) -> Result<(), String> {
     }
 }
 
+/// One reader of the accounts at a time. `setpwent`, `getpwent` and
+/// `endpwent` share one cursor and one static entry across the process
+/// (Darwin has no `getpwent_r`), and `getpwnam` writes the same entry: two
+/// walks at once would cut each other short, or lose a name between its
+/// uid being compared and its name being read, which is the check passing
+/// by a race.
+fn directory() -> &'static std::sync::Mutex<()> {
+    static DIRECTORY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    &DIRECTORY
+}
+
+/// The uid of the account called `name`, if there is one.
+pub fn uid_of(name: &str) -> Option<u32> {
+    let name = std::ffi::CString::new(name).ok()?;
+    let _one = directory().lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: getpwnam returns a pointer into static storage or null; the
+    // uid is read at once, under the lock every reader here takes.
+    unsafe {
+        let pw = libc::getpwnam(name.as_ptr());
+        (!pw.is_null()).then(|| (*pw).pw_uid)
+    }
+}
+
 /// Every account the directory lists with `uid`, by name. A read that
 /// ends in an error, or that does not list `root` and `nobody`, is not the
 /// whole directory, and a check over part of it would pass by reading
 /// nothing: refused, by name.
 pub fn accounts_with_uid(uid: u32) -> Result<Vec<String>, String> {
+    let _one = directory().lock().unwrap_or_else(|e| e.into_inner());
     let mut names = Vec::new();
     let (mut root, mut nobody) = (false, false);
     let mut failed = None;
-    // SAFETY: the enumeration is this thread's alone (the start runs
-    // before any other thread), each entry is read before the next call,
-    // and the enumeration is closed after. errno is this thread's.
+    // SAFETY: the enumeration is one thread's at a time, by the lock
+    // above, which every reader of the accounts in this crate takes (the
+    // relay answers several messages at once, each connecting): each entry
+    // is read before the next call, and the enumeration is closed after.
+    // errno is this thread's.
     unsafe {
         libc::setpwent();
         loop {
@@ -123,5 +149,29 @@ mod tests {
         );
         let err = uid_is_only(4_000_000_000, "_mechavault").unwrap_err();
         assert!(err.contains("no account"), "{err}");
+        assert_eq!(uid_of("root"), Some(0));
+        assert_eq!(uid_of("no-such-account-of-mecha"), None);
+    }
+
+    /// Many walks at once each read the whole directory. This does not
+    /// show the race the lock is for: on this Mac (macOS 27.2.1) it also
+    /// passed with the lock taken out, 160 walks over 8 threads, so this
+    /// libinfo seems to keep a walk per thread. The lock stays, since
+    /// nothing documents that, and this holds that walks at once agree.
+    #[test]
+    fn walks_at_once_each_read_the_whole_directory() {
+        let walks: Vec<_> = (0..8)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    for _ in 0..20 {
+                        assert_eq!(accounts_with_uid(0), Ok(vec!["root".to_string()]));
+                        assert_eq!(uid_of("root"), Some(0));
+                    }
+                })
+            })
+            .collect();
+        for walk in walks {
+            walk.join().unwrap();
+        }
     }
 }

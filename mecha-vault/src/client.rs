@@ -92,14 +92,7 @@ fn peer_is_the_vault(socket: &Path, stream: &UnixStream) -> Result<(), Refused> 
         kind: RefusalKind::Protocol,
         message,
     };
-    let name = std::ffi::CString::new(MAC_VAULT_USER).expect("no NUL");
-    // SAFETY: getpwnam returns a pointer into static storage or null; the
-    // uid is read at once.
-    let want = unsafe {
-        let pw = libc::getpwnam(name.as_ptr());
-        (!pw.is_null()).then(|| (*pw).pw_uid)
-    }
-    .ok_or_else(|| {
+    let want = crate::accounts::uid_of(MAC_VAULT_USER).ok_or_else(|| {
         refused(format!(
             "there is no `{MAC_VAULT_USER}` account, so whatever answers at {} \
              cannot be shown to be the vault; nothing was sent",
