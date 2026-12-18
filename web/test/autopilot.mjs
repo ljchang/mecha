@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runBadge } from '../src/lib/background.js';
-import { lastOutcome, resultLine, runKey, runsOf, runTitle } from '../src/lib/autopilot.js';
+import { lastOutcome, resultLine, runKey, runListUnread, runsOf, runTitle } from '../src/lib/autopilot.js';
 import { draftRoute, questionActions, questionState, scheduleAction, stopTask } from '../src/lib/run-actions.js';
 import { bounceFor, featureOf } from '../src/lib/features.js';
 import { runVerb } from '../src/lib/keymap.js';
@@ -260,4 +260,12 @@ test('only a pending draft belonging to the selected run opens directly', async 
   assert.equal(await draftRoute({ kind: 'trigger', session: 's' }), 'drafts/d');
   assert.equal(await draftRoute({ kind: 'trigger', session: 'other' }), 'drafts');
   assert.equal(await draftRoute({ kind: 'task', session: 's', task: 't' }), 'drafts/d');
+});
+
+test('a schedules section that answered an error is said, as a failed fetch is', () => {
+  assert.equal(runListUnread(null), false);
+  assert.equal(runListUnread({}), true);
+  assert.equal(runListUnread({ triggers: { error: 'the ledger could not be read' } }), true);
+  assert.equal(runListUnread({ triggers: { unavailable: 'off' } }), true);
+  assert.equal(runListUnread({ triggers: { rows: [] } }), false);
 });

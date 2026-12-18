@@ -4,7 +4,7 @@
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { runVerb } from './keymap.js';
-  import { RECENT, runsOf } from './autopilot.js';
+  import { RECENT, runListUnread, runsOf } from './autopilot.js';
   import { openChatHref } from './background.js';
   import { questionActions, questionState, readQuestions } from './run-actions.js';
   import { chatHref } from './question-resume.js';
@@ -15,7 +15,6 @@
   const schedules = $derived(sub === 'schedules');
   const boardOn = $derived(isShown(features.rows, 'tasks'));
   let body = $state(null);
-  let feedFailed = $state(false);
   let questions = $state();
   let now = $state(Date.now());
   let error = $state('');
@@ -59,10 +58,8 @@
       const res = await fetch('/api/background');
       if (!res.ok) throw new Error();
       body = (await res.json()) ?? {};
-      feedFailed = false;
     } catch {
       body = {};
-      feedFailed = true;
     } finally {
       reading = false;
       now = Date.now();
@@ -160,7 +157,7 @@
 </header>
 <main bind:this={page}>
   {#if schedules}
-    {#if feedFailed}<p class="warn">The run list could not be read, so a schedule's last outcome shows only what its ledger recorded.</p>{/if}
+    {#if runListUnread(body)}<p class="warn">The run list could not be read, so a schedule's last outcome shows only what its ledger recorded.</p>{/if}
     <Jobs autopilot triggers={body?.triggers} {navigate} />
   {:else if body === null || questions === undefined}
     <p>Reading the runs…</p>

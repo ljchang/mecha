@@ -178,3 +178,10 @@ export function lastOutcome(job, triggers) {
   // is known. It accounts for the slot and says nothing of how it went.
   return last.status;
 }
+
+// Whether the Schedules tab is showing each schedule's ledger word alone.
+// The section's own answer is asked, not the fetch: an unreadable ledger
+// or marker directory arrives as HTTP 200 with an error in the section.
+export function runListUnread(body) {
+  return !!body && !Array.isArray(body.triggers?.rows);
+}
