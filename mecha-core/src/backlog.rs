@@ -34,6 +34,15 @@
 //! **The graph's queues are deliberately absent.** Reaching them needs a
 //! `mecha-graph` subprocess, which is fine once a night and far too expensive
 //! in the path of every run. `mecha review` adds them on top for its own view.
+//!
+//! **So is unattended work: proposed follow-ups, proposed schedules and the
+//! results of finished runs.** `mecha review queues` counts all three beside
+//! this walk and they are kept off [`Backlog`] on purpose. `Backlog` is
+//! recorded on every run, and a new store on it moves what every older row
+//! is compared against (the reason `requests_on_owner` sits beside it). A
+//! result is also a join of the trigger ledger, the run markers, the
+//! questions and the owner's verdicts, which is too much to read at both ends
+//! of every run.
 
 use crate::frontdoor::{self, Frontdoor};
 use crate::learning::LearningStore;

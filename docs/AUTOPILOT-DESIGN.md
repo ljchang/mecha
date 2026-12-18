@@ -1,8 +1,8 @@
 # Autopilot: one page for unattended work
 
-Design of 2026-12-14. **Steps 1, 2 and 3a are built.** The
-server lists all three sources of runs and all three can ring the bell.
-The backlog changes in step 3 and the later steps remain open. Decisions
+Design of 2026-12-14. **Steps 1, 2 and 3 are built.** The
+server lists all three sources of runs, all three can ring the bell, and
+the review queues count unread results. Step 4 on remains open. Decisions
 D1 and D4 are ruled; the rest of §9 is open and is the owner's.
 
 It follows a read of mecha's own unattended paths and web app at `main`
@@ -243,8 +243,15 @@ Each step is a small pull request and is useful without the next.
 3. **Built in 3a.** One server feed (`/api/background`) lists scheduled
    runs, delegated tasks and woken follow-ups. The last two now post to
    the bell too. The notification log has a cut and a doctor reading.
-   **Still open in 3b.** Teach `backlog.rs` about follow-ups, proposed
-   schedules and unseen results.
+   **3b, built narrower than first written.** The step read "teach
+   `backlog.rs` about follow-ups, proposed schedules and unseen
+   results". That part is declined, for the owner to ratify: the reason
+   is below. What was built: `mecha review queues` (and so `/queues`, the Slack
+   rollup and the web's summary) counts the results of finished runs as
+   one row, `run results`, from the Results pane's own read. Proposed
+   follow-ups and proposed schedules were already rows there. None of the
+   three is on `backlog::Backlog`, which is recorded on every run; its
+   module doc says why.
 4. **The page, read-only**, beside the old tabs.
 5. **Actions and Needs you** on the page; Pause all.
 6. **Quiet token and a no-model pre-check** for schedules.

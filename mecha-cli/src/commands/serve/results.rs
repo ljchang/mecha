@@ -196,6 +196,68 @@ fn read_cards() -> Result<Read, String> {
     })
 }
 
+/// The Results pane as one row of `mecha review queues`: how many cards
+/// wait, a line of detail, and when the oldest card's run ended.
+pub(crate) struct Waiting {
+    /// `None` when the count cannot be claimed: a store could not be read,
+    /// or a line in one could not. An unreadable verdict may hide a card
+    /// the owner already judged and an unreadable run may hide a card, so
+    /// neither direction is a floor.
+    pub depth: Option<usize>,
+    pub detail: String,
+    /// A card is its trigger's newest unjudged run, so this is the oldest
+    /// card, never the oldest run riding on one.
+    pub oldest: Option<DateTime<Utc>>,
+}
+
+/// What waits in Results, from the read the pane itself makes, so the queue
+/// row and the pane cannot count differently.
+pub(crate) fn waiting() -> Waiting {
+    waiting_of(read_cards())
+}
+
+fn waiting_of(read: Result<Read, String>) -> Waiting {
+    let read = match read {
+        Ok(read) => read,
+        Err(error) => {
+            return Waiting {
+                depth: None,
+                detail: error,
+                oldest: None,
+            }
+        }
+    };
+    if read.unreadable > 0 {
+        // No age beside a count that is not claimed, as the other rows do.
+        return Waiting {
+            depth: None,
+            detail: format!("{} line(s) could not be read", read.unreadable),
+            oldest: None,
+        };
+    }
+    let oldest = read.cards.iter().filter_map(|c| c.finished_at).min();
+    let failed = read
+        .cards
+        .iter()
+        .filter(|c| c.state == RunState::Failed)
+        .count();
+    let mut detail = match (read.cards.len(), failed) {
+        (0, _) => "nothing finished and unread in the past seven days".to_string(),
+        (_, 0) => "finished runs to mark in the web app's Results".to_string(),
+        (n, failed) => {
+            format!("{failed} of {n} failed; finished runs to mark in the web app's Results")
+        }
+    };
+    if read.truncated {
+        detail.push_str("; older runs exist past the ledger's row cap");
+    }
+    Waiting {
+        depth: Some(read.cards.len()),
+        detail,
+        oldest,
+    }
+}
+
 fn rows_or_err(what: &str, s: Section<RunRow>) -> Result<(Vec<RunRow>, usize, bool), String> {
     match s {
         Section::Rows {
@@ -422,6 +484,51 @@ mod tests {
             r.workflow = Some(format!("wf-{session}"));
         }
         r
+    }
+
+    fn read_of(cards: Vec<Card>, unreadable: usize, truncated: bool) -> Result<Read, String> {
+        Ok(Read {
+            cards,
+            unreadable,
+            truncated,
+        })
+    }
+
+    /// The queue row counts cards, as the pane does, and ages the oldest
+    /// card. A failed run is named, because it is the one worth opening.
+    #[test]
+    fn the_queue_row_counts_cards_and_names_the_failed_ones() {
+        let triggers = vec![
+            row(Kind::Trigger, "morning", RunState::Done, "m2", 10),
+            row(Kind::Trigger, "morning", RunState::Done, "m1", 1440),
+            row(Kind::Trigger, "inbox", RunState::Failed, "i1", 300),
+        ];
+        let cards = cards(&triggers, &[], &HashMap::new());
+        let oldest = cards.iter().filter_map(|c| c.finished_at).min();
+        let w = waiting_of(read_of(cards, 0, false));
+        assert_eq!(w.depth, Some(2), "two cards, not three runs");
+        assert!(w.detail.starts_with("1 of 2 failed"), "{}", w.detail);
+        assert_eq!(w.oldest, oldest);
+
+        let none = waiting_of(read_of(Vec::new(), 0, true));
+        assert_eq!(none.depth, Some(0));
+        assert!(none.oldest.is_none());
+        assert!(none.detail.contains("row cap"), "{}", none.detail);
+    }
+
+    /// A store or a line that cannot be read is a dash with its reason, never
+    /// a zero and never a count that might be short or long.
+    #[test]
+    fn the_queue_row_claims_no_count_it_cannot_read() {
+        let w = waiting_of(Err("scheduled runs: the ledger is torn".into()));
+        assert_eq!(w.depth, None);
+        assert_eq!(w.detail, "scheduled runs: the ledger is torn");
+
+        let triggers = vec![row(Kind::Trigger, "morning", RunState::Done, "m1", 10)];
+        let w = waiting_of(read_of(cards(&triggers, &[], &HashMap::new()), 2, false));
+        assert_eq!(w.depth, None);
+        assert_eq!(w.detail, "2 line(s) could not be read");
+        assert!(w.oldest.is_none(), "no age beside an unclaimed count");
     }
 
     /// A week away comes back as one card per trigger, not seven: the

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`mecha review` counts unread run results.** A new `run results` row
+  shows how many scheduled runs and woken follow-ups finished and wait
+  for your mark, and how long the oldest has waited. `/queues` and the
+  Slack rollup show it too.
 - **`mecha sessions calls`** shows tool call outcomes by issuer and effect,
   plan forecast misses and which signals preceded each run ending, with
   `--json` for the same counts and denominators. A result that arrived

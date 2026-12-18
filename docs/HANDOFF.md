@@ -26,9 +26,10 @@ maps which document holds what.
 §8 are merged and installed (`4ac27f2e1`): a run's conclusion, the
 notification bell, and `/api/background` as the one feed of scheduled
 runs, task runs and follow-ups. HISTORY has the entry. Open work:
-- **Step 3b is next and is not started.** `backlog.rs` still knows
-  nothing of follow-ups, proposed schedules or unseen results. Then
-  step 4, the read-only page.
+- **Step 3b is built and not installed**: `mecha review queues` has a
+  `run results` row. Step 4, the read-only page, is next in that
+  design, and waits on the owner's rulings in `WORK-MANAGER-DESIGN.md`
+  (a draft, not yet in the tree), which redraws the same screen.
 - **Nothing has been seen working by a person.** No real run has rung
   the bell since the install, and neither the bell nor the feed has
   been opened in a browser. Do that before building on them.
