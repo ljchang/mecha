@@ -90,11 +90,14 @@ Rules that carry it:
   outside its allowlist as a matter of course, and that is the harness
   working. A block is a refused send, or a run in which nothing it called
   was let through, given at least two calls. Both `denied` and `blocked`
-  count as refusals. Only a block can name a guard. The three send guards
-  are `interlock`, `leak_guard` and `escalated_forbid`. With several guards,
-  the first in `BlockedBy` declaration order wins, with those three first.
-  A run without call rows uses its recorded counts. An unreadable
-  transcript cannot establish a clean finish.
+  count as refusals. Only the model's own calls count. Harness checks and
+  recalls cannot cause or hide a block or supply its guard. Only a block
+  can name a guard. `conclusion::guard_priority` ranks the three send
+  guards first, in order of `interlock`, `leak_guard`, then `escalated_forbid`.
+  A run without model call rows uses its recorded counts. The board keeps
+  the outcome and taint around a torn line. A schedule that needs its
+  transcript to establish a clean finish reads `unknown` if that read
+  fails or skips a damaged row.
 - **`incomplete` is wider than `StopCause::cut_short`**, which leaves a
   shutdown out because it grades the work. This asks whether the owner got
   the whole answer, and has its own name so the two are never confused.

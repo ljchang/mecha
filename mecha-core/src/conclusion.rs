@@ -221,22 +221,45 @@ struct Calls {
     guard: Option<BlockedBy>,
 }
 
+/// Lower ranks win. Keep the send flag in step with `Checked::blocked_send`.
+fn guard_priority(guard: BlockedBy) -> (u8, bool) {
+    match guard {
+        BlockedBy::Interlock => (0, true),
+        BlockedBy::LeakGuard => (1, true),
+        BlockedBy::EscalatedForbid => (2, true),
+        BlockedBy::Policy => (3, false),
+        BlockedBy::AccessEscalation => (4, false),
+        BlockedBy::Hook => (5, false),
+        BlockedBy::PhaseGate => (6, false),
+        BlockedBy::Restriction => (7, false),
+        BlockedBy::TaskBatch => (8, false),
+        BlockedBy::SandboxChanged => (9, false),
+        BlockedBy::PictureAlreadyStarted => (10, false),
+        BlockedBy::QueueBusy => (11, false),
+        BlockedBy::StoppedWhileWaiting => (12, false),
+        BlockedBy::ToolFlag => (13, false),
+        BlockedBy::Unknown => (u8::MAX, false),
+    }
+}
+
 impl Calls {
     fn count(&mut self, call: &Call) {
+        // RunStats::of_run and the trigger ledger both exclude checks and recalls.
+        if call.harness {
+            return;
+        }
         self.total += 1;
         // Both set ToolCallTrace::denied. A human denial names no guard.
         if matches!(call.disposition, Disposition::Denied | Disposition::Blocked) {
             self.refused += 1;
         }
         if let Some(guard) = call.blocked_by.filter(|g| *g != BlockedBy::Unknown) {
-            if matches!(
-                guard,
-                BlockedBy::Interlock | BlockedBy::LeakGuard | BlockedBy::EscalatedForbid
-            ) {
-                self.sends += 1;
-            }
-            // Fixed declaration order puts the three send guards first.
-            if self.guard.is_none_or(|old| (guard as u8) < old as u8) {
+            let (priority, send) = guard_priority(guard);
+            self.sends += u32::from(send);
+            if self
+                .guard
+                .is_none_or(|old| priority < guard_priority(old).0)
+            {
                 self.guard = Some(guard);
             }
         }
@@ -265,6 +288,7 @@ pub struct Turn {
     pub stats: Option<RunStats>,
     pub taint: Option<Taint>,
     calls: Calls,
+    skipped: bool,
 }
 
 type Window = (DateTime<Utc>, DateTime<Utc>);
@@ -291,19 +315,29 @@ impl Turn {
         let mut calls = Calls::default();
         let mut run = None;
         let file = std::fs::File::open(path)?;
-        for line in std::io::BufReader::new(file).lines() {
-            let line = line?;
+        for bytes in std::io::BufReader::new(file).split(b'\n') {
+            // A killed writer can leave even a UTF-8 character unfinished.
+            let bytes = bytes?;
+            let Ok(line) = std::str::from_utf8(&bytes) else {
+                turn.skipped = true;
+                continue;
+            };
             if line.trim().is_empty() {
                 continue;
             }
             let parsed;
             let kind = match line
                 .strip_prefix(FRONT)
+                .filter(|_| line.trim_end().ends_with('}'))
                 .and_then(|rest| rest.split_once('"'))
             {
                 Some((kind, _)) => kind,
                 None => {
-                    parsed = serde_json::from_str::<Tag>(&line)?.record;
+                    let Ok(tag) = serde_json::from_str::<Tag>(line) else {
+                        turn.skipped = true;
+                        continue;
+                    };
+                    parsed = tag.record;
                     parsed.as_str()
                 }
             };
@@ -317,13 +351,14 @@ impl Turn {
                 }
                 _ => continue,
             }
-            match serde_json::from_str::<Record>(&line)? {
-                Record::Call { session_id, call } => {
-                    anyhow::ensure!(
-                        path.file_stem().and_then(|s| s.to_str()) == Some(session_id.as_str())
-                            && !call.run_id.is_empty(),
-                        "invalid call identity"
-                    );
+            match serde_json::from_str::<Record>(line) {
+                Ok(Record::Call { session_id, call }) => {
+                    if path.file_stem().and_then(|s| s.to_str()) != Some(session_id.as_str())
+                        || call.run_id.is_empty()
+                    {
+                        turn.skipped = true;
+                        continue;
+                    }
                     // A failed run may have left calls without an outcome.
                     if run.as_ref() != Some(&call.run_id) {
                         calls = Calls::default();
@@ -331,7 +366,7 @@ impl Turn {
                     }
                     calls.count(&call);
                 }
-                Record::Outcome(stats) => {
+                Ok(Record::Outcome(stats)) => {
                     if first {
                         break;
                     }
@@ -345,8 +380,9 @@ impl Turn {
                     calls = Calls::default();
                     run = None;
                 }
-                Record::Taint(t) => turn.taint.get_or_insert_default().merge(t),
-                _ => {}
+                Ok(Record::Taint(t)) => turn.taint.get_or_insert_default().merge(t),
+                Err(_) => turn.skipped = true,
+                Ok(_) => {}
             }
         }
         if first {
@@ -389,7 +425,9 @@ impl RunRecord {
                         }
                         Turn::scan(&dir.join(name), None, true).ok()
                     });
-                if let Some(turn) = turn {
+                // The board can show surviving checkpoints. Partial call
+                // counts cannot overrule the ledger or prove a clean finish.
+                if let Some(turn) = turn.filter(|t| !t.skipped) {
                     ending = turn.calls.ending(facts);
                 } else if ending.conclusion == Conclusion::Done {
                     ending.conclusion = Conclusion::Unknown;
@@ -435,16 +473,6 @@ pub fn of_live_turn(
         calls.count(call);
     }
     calls.ending(turn_facts(stats, errored, asked)).conclusion
-}
-
-/// For a caller with only the outcome, as on older builds.
-pub fn of_stats(stats: &RunStats, errored: bool, asked: bool) -> Conclusion {
-    of_turn(Some(stats), errored, asked)
-}
-
-/// A failed run may leave no outcome. A parked question still takes precedence.
-pub fn of_turn(stats: Option<&RunStats>, errored: bool, asked: bool) -> Conclusion {
-    turn_facts(stats, errored, asked).conclusion()
 }
 
 #[cfg(test)]
@@ -518,7 +546,10 @@ mod tests {
     #[test]
     fn an_unrecorded_or_unattributed_stop_is_unknown_and_never_done() {
         let stats = RunStats::default();
-        assert_eq!(of_stats(&stats, false, false), Conclusion::Unknown);
+        assert_eq!(
+            of_live_turn(&Conversation::new(), Some(&stats), false, false),
+            Conclusion::Unknown
+        );
         let facts = Facts {
             stop_cause: Some(StopCause::Interrupted),
             ..completed()
@@ -663,6 +694,65 @@ mod tests {
     }
 
     #[test]
+    fn a_successful_harness_check_cannot_hide_two_denied_model_calls() {
+        let dir = crate::testdir::TestDir::new("check");
+        let path = dir.join("test.jsonl");
+        let first = call("denied", None, 0);
+        let second = call("denied", None, 1);
+        let mut check = call("ran", None, 0);
+        check["batch"] = 1.into();
+        check["harness"] = true.into();
+        check["is_error"] = false.into();
+        let outcome = serde_json::json!({"record":"outcome", "stop_cause":"completed",
+            "tool_calls":2, "tool_denied":2});
+        std::fs::write(&path, format!("{first}\n{second}\n{check}\n{outcome}\n")).unwrap();
+        let mut row = RunRecord::started("check", None, false);
+        row.status = RunStatus::Ok;
+        row.session_id = Some("test".into());
+        row.tool_calls = 2;
+        row.tool_denied = Some(2);
+        assert_eq!(row.ending_in(Some(&dir)).conclusion, Conclusion::Blocked);
+        let turn = Turn::read(&path, None).unwrap();
+        assert_eq!(turn.ending(false, false).conclusion, Conclusion::Blocked);
+    }
+
+    #[test]
+    fn an_interlocked_harness_check_neither_blocks_nor_names_a_guard() {
+        let mut convo = Conversation::new();
+        let rows = convo
+            .calls
+            .issue([("a", "check", &serde_json::json!({}))], true, &[], |_| {
+                crate::tool::effect::EffectClass::Read
+            });
+        rows[0]
+            .as_mut()
+            .unwrap()
+            .blocked(0, BlockedBy::Interlock, "blocked");
+        let stats = RunStats {
+            stop_cause: Some(StopCause::Completed),
+            ..RunStats::default()
+        };
+        assert_eq!(
+            of_live_turn(&convo, Some(&stats), false, false),
+            Conclusion::Done
+        );
+
+        let dir = crate::testdir::TestDir::new("interlocked-check");
+        let path = dir.join("test.jsonl");
+        let check = Record::Call {
+            session_id: "test".into(),
+            call: convo.calls.iter().next().unwrap().clone(),
+        };
+        let mut log = crate::session::encode_record_line(&check).unwrap();
+        log.extend(crate::session::encode_record_line(&Record::Outcome(stats)).unwrap());
+        std::fs::write(&path, log).unwrap();
+        let ending = Turn::read(&path, None).unwrap().ending(false, false);
+        assert_eq!(ending.conclusion, Conclusion::Done);
+        assert_eq!(ending.blocked_sends, 0);
+        assert_eq!(ending.blocked_by, None);
+    }
+
+    #[test]
     fn the_scheduled_runs_calls_override_both_ledger_counts_in_either_direction() {
         let _home = crate::work::tests::HomeGuard::new();
         let dir = crate::session::Session::default_dir().unwrap();
@@ -683,6 +773,31 @@ mod tests {
         assert_eq!(row.conclusion(), Conclusion::Done);
         std::fs::write(&path, format!("{outcome}\n{send}\n{outcome}\n")).unwrap();
         assert_eq!(row.conclusion(), Conclusion::Blocked);
+    }
+
+    #[test]
+    fn a_bad_row_keeps_the_surrounding_evidence_but_cannot_clear_a_trigger() {
+        let dir = crate::testdir::TestDir::new("bad-row");
+        let path = dir.join("test.jsonl");
+        let mut row = RunRecord::started("check", None, false);
+        row.status = RunStatus::Ok;
+        row.session_id = Some("test".into());
+        let mut foreign = call("blocked", Some("interlock"), 1);
+        foreign["session_id"] = "other".into();
+        let ran = call("ran", None, 0);
+        let outcome = serde_json::json!({"record":"outcome","stop_cause":"completed"});
+        for bad in [
+            r#"{"record":"ca"#,
+            r#"{"record":"call"}"#,
+            r#"{"record":"message","text":"torn"#,
+            &foreign.to_string(),
+        ] {
+            std::fs::write(&path, format!("{ran}\n{bad}\n{outcome}\n")).unwrap();
+            let turn = Turn::read(&path, None).unwrap();
+            assert_eq!(turn.calls.total, 1);
+            assert_eq!(turn.ending(false, false).conclusion, Conclusion::Done);
+            assert_eq!(row.ending_in(Some(&dir)).conclusion, Conclusion::Unknown);
+        }
     }
 
     #[test]

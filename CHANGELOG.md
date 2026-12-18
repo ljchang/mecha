@@ -491,6 +491,10 @@ Records these wrote still load.
 
 ### Fixed
 
+- **Only the model's own calls count toward a blocked run.** A successful
+  automatic check could hide a block, and a refused check could trigger
+  a false alert. The task board also keeps the run's outcome, counts and
+  taint badge when another line in the transcript is damaged.
 - Scheduled jobs only get `browse` if you wrote them or accepted the
   proposal yourself. Jobs carrying their last answer run without it.
   With browsing on, saving a carrying job requires a nonempty `tools`

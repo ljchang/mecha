@@ -10234,14 +10234,15 @@ the ending ahead of what the run left, in the delivery and in the summary.
 The rule for a new reader: show `conclusion()`, never `status`, as the
 outcome.
 
-**Use the calls of the run being shown.** `RunRecord::ending_in` reads
-only the trigger's first run, since the owner can continue the chat.
-The call rows supply both the refused count and its denominator, and
-`blocked_by` identifies refused sends (§Per-call execution records).
-Mixing rows with the ledger's total can turn a partial refusal into a
-block. A run with no call rows or no session uses the recorded counts.
-If a named transcript cannot be read, an otherwise clean finish is
-`unknown`. A higher-priority conclusion keeps its place.
+**Use the model's calls from the run being shown.** `RunRecord::ending_in`
+skips the transcript when the ledger records zero refusals and no blocked
+sends. When it needs the transcript it reads only the trigger's first run,
+since the owner can continue the chat. The model's rows supply both the
+refused count and its denominator (§Per-call execution records). Mixing
+rows with the ledger's total can turn a partial refusal into a block.
+A run with no model rows or no session uses the recorded counts.
+If the required read fails or skips a damaged row, the ledger keeps its
+verdict except that an otherwise clean finish is `unknown`.
 
 Five decisions, each of which is a bug if undone:
 
@@ -10662,6 +10663,9 @@ IDs can repeat or be empty. `RunCalls::issue` allocates zero-based positions
 before the loop can discard a call or clip its arguments. Each run with
 calls gets a fresh UUID because a failed run may have no outcome to count.
 Harness checks and recalls have their own batches and carry `harness`.
+Like `RunStats::of_run`, `conclusion::Calls::count` excludes them. A check
+that ran could otherwise hide a run denied every call, and a refused
+check could name a guard that never stopped the model.
 The writer supplies the session ID. A button press outside the loop has
 no run, and a job accepted for later delivery has no final result here.
 
@@ -10687,6 +10691,12 @@ several times, and a rollback cannot undo a call. `Record::Call` carries
 no message, taint checkpoint or capture authority. Resume starts with
 an empty buffer. Keeping the rows in the transcript alone gives them
 the session's lifetime and leaves the request prefix unchanged.
+
+**Keep the readable rows around a torn line.** `conclusion::Turn::read`
+keeps the selected outcome and merges taint across the conversation even
+when the writer died partway through the last line. A call with the wrong
+session or no run ID is skipped too. The trigger reader needs to know
+when this happened because partial counts cannot establish a clean finish.
 
 ### Request history and replay
 
