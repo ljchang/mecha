@@ -43,9 +43,10 @@ Nothing ran on a Mac in the research pass. §8 lists what must, and since
   *Measured* or *Measured in part*, with their date. All ran on one Mac
   (Apple silicon, macOS 27.2.1) with `container` 1.7.1 from Homebrew.
   Each block's heading says what else it used, and no more than that: a
-  block that names no kernel ran on `container`'s default (6.18.56), and
-  none ran on the kernel the browser pins, which is why
-  `BROWSER-DESIGN.md` step 7's gate runs its own again under the pin. The
+  block that names no kernel ran on `container`'s default (6.18.56),
+  which is the kernel the browser pins, though none of these runs took
+  its hash, which is why `BROWSER-DESIGN.md` step 7's gate runs its own
+  again where the hash is proven first. The
   CPU brand string §8's preamble asks for was not recorded.
 - **[M3]** Measured by a third party and published. The method is stated
   where the source states it. Not reproduced here.
