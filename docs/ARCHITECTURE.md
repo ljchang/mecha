@@ -10893,7 +10893,9 @@ observational. No model, prompt, ranking or scheduling decision reads it.
   conversation reads it. The call report counts it in
   `CallReport::run_errors`, with or without call rows, and
   `RunTable::errored` is the part of the no-outcome row that has one. A
-  rolled-back turn has no call rows and so no row in the run table. A
+  run that made no call has no row in the run table. A rollback removes
+  the turn's messages and never its call rows (`record_run` writes what
+  ran), so a rolled-back run that called a tool is in both counts. A
   new host that can end a run in `Err` adds the call. A reader with a
   closed list of records that carry no content names this one
   (`tool::spans`, the memory recorders), or an errored turn changes how

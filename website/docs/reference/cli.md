@@ -626,9 +626,11 @@ command reads local files, prints no conversation content and takes no action.
 Below the table the report counts runs that ended in an error, by kind of
 failure (`run_errors` in JSON): rate limit, overloaded, server error,
 authentication, billing, context overflow, invalid request, transport, a
-local-only refusal, or other. It includes runs that made no tool call, and
-runs whose failed turn a chat dropped from the conversation, neither of
-which has a row in the table. Sessions recorded before this count existed
+local-only refusal, or other. It includes runs that made no tool call,
+which have no row in the table. It also says how many had their failed
+turn dropped from the conversation by a chat. Such a run that made a tool
+call first is in the table's error row too, so the two counts overlap.
+Sessions recorded before this count existed
 hold none, so a zero does not mean no run failed.
 
 `census` counts completed single-run sessions at least 24 hours old and

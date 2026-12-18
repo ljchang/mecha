@@ -654,7 +654,8 @@ pub enum Record {
         class: RunErrorClass,
         /// Whether the host dropped the failed turn from the conversation
         /// (`Conversation::roll_back_failed_turn`) before it recorded the
-        /// run. When true the turn's messages and call rows are not on file.
+        /// run. When true the turn's messages are not on file. Its call rows
+        /// are: `record_run` writes what ran whatever the rollback removed.
         #[serde(default)]
         rolled_back: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]

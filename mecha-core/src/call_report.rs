@@ -37,9 +37,9 @@ pub struct CallReport {
 #[derive(Default, Serialize)]
 pub struct RunErrors {
     pub recorded: usize,
-    /// The part whose failed turn the host dropped before recording: its
-    /// messages and call rows are not on file, so it is in no row of
-    /// [`RunTable`].
+    /// The part whose failed turn the host dropped before recording. Only
+    /// the messages go: a rolled-back run that made a call keeps its call
+    /// rows and is in [`RunTable::errored`] as well.
     pub rolled_back: usize,
     pub by_class: BTreeMap<&'static str, usize>,
 }
@@ -389,9 +389,10 @@ impl CallReport {
                     }
                 }
                 // Written where the outcome would have been, so it closes
-                // the same block of calls. A run with no call rows, or one
-                // whose turn was rolled back, is counted here and nowhere in
-                // the run table.
+                // the same block of calls. A run that made no call is counted
+                // here and nowhere in the run table. A rollback removes
+                // messages and never call rows, so a rolled-back run that
+                // called a tool is in both.
                 Ok(Record::RunError {
                     class, rolled_back, ..
                 }) => {
@@ -839,6 +840,14 @@ mod tests {
                 json!({"record":"run_error","class":"a_later_word"}),
                 // A run that simply has no outcome is not an errored one.
                 call("silent", 0, "ran"),
+                // Rolled back after a call, in the order a host writes it:
+                // the rewrite, the call that ran, the metadata, the error.
+                json!({"record":"rewrite","messages":[]}),
+                call("undone", 0, "ran"),
+                json!({"record":"grants","grants":[]}),
+                json!({"record":"goal_anchor","goal":null}),
+                json!({"record":"run_error","class":"rate_limit","rolled_back":true}),
+                json!({"record":"taint","private":false,"untrusted":false}),
                 // And an error never closes a run that did finish.
                 call("done", 0, "ran"),
                 json!({"record":"outcome","stop_cause":"completed"}),
@@ -847,10 +856,15 @@ mod tests {
         );
         let report = home.report();
         let e = &report.run_errors;
-        assert_eq!((e.recorded, e.rolled_back), (4, 2));
+        assert_eq!((e.recorded, e.rolled_back), (5, 3));
         assert_eq!(
             e.by_class,
-            BTreeMap::from([("auth", 1), ("other", 1), ("transport", 2)])
+            BTreeMap::from([
+                ("auth", 1),
+                ("other", 1),
+                ("rate_limit", 1),
+                ("transport", 2)
+            ])
         );
         let runs = &report.runs;
         assert_eq!(
@@ -860,7 +874,7 @@ mod tests {
                 runs.errored.runs,
                 runs.with_outcome.runs
             ),
-            (3, 2, 1, 1)
+            (4, 3, 2, 1)
         );
     }
 
