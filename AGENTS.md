@@ -39,19 +39,25 @@ the same change that introduces it.
 ## Before you start
 
 ```bash
-cargo build --workspace --all-targets
-cargo test --workspace
+CARGO_BUILD_JOBS=4 cargo build --workspace --all-targets
+CARGO_BUILD_JOBS=4 cargo test --workspace
 ```
 
 Both should pass on a clean checkout. If they do not, fix that before making
 changes — you cannot tell your breakage from pre-existing breakage otherwise.
 
+**Every build above is capped at four jobs, and on a shared machine run one
+at a time.** The maintainers' machine runs its model servers in the same
+memory a build uses, and one uncapped workspace build there OOM-killed the
+model server (`docs/HISTORY.md`, 2026-10-03). While iterating, prefer
+`-p <crate>` with a test filter; the brief you were given names the rest.
+
 ## Before you finish
 
 ```bash
 cargo fmt --all
-cargo clippy --all-targets --all-features
-cargo test --workspace
+CARGO_BUILD_JOBS=4 cargo clippy --all-targets --all-features
+CARGO_BUILD_JOBS=4 cargo test --workspace
 ```
 
 CI treats warnings as errors, so a clippy warning will fail the build.
