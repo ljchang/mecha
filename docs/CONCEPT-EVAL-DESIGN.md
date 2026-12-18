@@ -6,6 +6,11 @@ arithmetic (`concept_eval`), the split manifest
 `HISTORY.md` has the entry ("The concept graph, steps 0 to 5"). No
 miner exists and nothing has been scored.
 
+**Addendum, 2026-12-18.** `CONCEPT-POINT-DESIGN.md` is the proposed
+text of the next version of this contract: a new forecast and unit
+(§1 here, and §8's bullet on per-run episodes), with one drawn point
+per unit on every side. Nothing below is edited for it.
+
 Step 5 of `CONCEPT-GRAPH-DESIGN.md` (§13). That design's §8 says what a
 test of a concept must be; this document fixes the numbers and the
 rules §8 item 4 says are declared in advance, and the details §7.2

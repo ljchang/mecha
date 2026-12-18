@@ -32,8 +32,10 @@ The counts are not written here; `mecha sessions census --json` prints
 them, and census version 3 (§6) will print the ones this text needs.
 
 Census version 2 (§10 there) was written and never frozen or run. This
-text takes its four changes as they stand and is the next version to
-be built; there is no separate version 2 run.
+text takes its first three changes as they stand (the independent
+unit, arrangement support, entities) and reverses the fourth, which
+left the episode unit unchanged: §2 is that change. It is the next
+version to be built; there is no separate version 2 run.
 
 What does not change: how the search refines and scores, the
 arithmetic (`concept_eval`), the manifest and the order of its writes
@@ -66,6 +68,11 @@ is counted under the first check it fails. So a session with both a
 break and a rewrite is counted under the break, and the cases are
 disjoint: all runs read, a run dropped (the last stretch, or one that
 ended in an error), left out by a break, left out by a rewrite.
+
+Two of the checks below also drop a single run after the split: an
+earlier run that parked (check 7) and a run no taint checkpoint covers
+(check 9). They are not cases of the split, and §6 counts them beside
+it so that their cost is known too.
 
 Where each of version 1's thirteen checks now sits:
 
@@ -134,46 +141,76 @@ Every batch of a run that another settled batch follows is now a
 point, so a run of several batches has several, and they are not
 independent of each other. The rule that keeps the test exact:
 
-- **Train uses every point**, on folds dealt by whole unit
-  (`concept_search` already takes a group number per point). One unit
-  supplies at most **20** train points, drawn by a seeded uniform draw
-  (`sample.rs`) from its points in order, so one long-running unit
-  cannot be most of what a rate is fitted on.
-- **Validation and test use one point per unit**: a seeded uniform
-  draw among the unit's points, fixed when the generation is cut and
-  before any outcome of that side is read. The draw is over positions,
-  which the record's structure gives; it never reads how a batch went.
+- **Every unit has one drawn point, on every side**: a seeded uniform
+  draw (`sample.rs`) among the unit's points, fixed when the generation
+  is cut and, for validation and test, before any outcome of that side
+  is read. The draw is over positions, which the record's structure
+  gives; it never reads how a batch went.
+- **The contract's numbers are over drawn points.** Validation and
+  test are their units' drawn points and nothing else. So are the
+  frozen baseline, a concept's frozen matched rate and the train
+  floors: each is computed over the train units' drawn points.
+- **The search alone reads every train point**, on folds dealt by
+  whole unit (`concept_search` already takes a group number per
+  point). One unit supplies it at most **20**, the drawn point and a
+  seeded uniform draw from the rest in order, so one long-running unit
+  cannot be most of what a ranking is made from. What the search fits
+  on them ranks candidates and is not what a prediction record freezes.
 
-So the test side is again one independent point per unit, and the
-exact binomial test of contract §4 holds as written.
+So each side is again one independent point per unit, the baseline is
+fitted on the population the test side is drawn from, and the exact
+binomial test of contract §4 holds as written.
+
+**Why the baseline is not fitted on every point.** A rate over every
+train point weights a unit by how many batches it has; the test side
+weights every unit once. The two agree only where a unit's rate has
+nothing to do with its length, and for this forecast it plausibly
+does: a run that goes on past many batches may be one that is
+struggling. Where they differ, the paired difference of contract §4
+would pay a concept for the baseline's error (one that merely matches
+in short units would show a gain), and the exact test cannot see it,
+because it is exact given the frozen rates. Fitting on the drawn
+points removes the mismatch and costs precision: a matched rate rests
+on as few as eight points, as it did under version 1. §6 prints the
+base rate both ways, so the size of what was avoided is read.
 
 **Prediction records are for validation and test only.** Contract §3
-asks for a record for every point of a side, and the store keeps one
-per origin for a concept version on every side, train included
+asks for a record for every point of a side, and the store keeps one per
+origin for a concept version on every side, train included
 (`Memory::write_predictions`). Both stay true of validation and test,
 where the record is what proves the forecast came before the outcome.
-Train is different: mining reads train outcomes by design, the folds
-are computed in memory by the search, and several points of one unit
-cannot be written under one origin. So this version writes no train
-prediction records. That is a change to contract §3's wording and none
-to the store. Contract §7's void reading (a prediction missing for a
-point whose outcome was read) is about the test side, as the store
-enforces it, and is unchanged there.
+Train is different: mining reads train outcomes by design, the folds are
+computed in memory by the search, and several points of one unit cannot
+be written under one origin. A unit's drawn train point could be written
+and is not: a record made after mining has read the outcome proves
+nothing. So this version writes no train prediction records. That is a
+change to contract §3's wording and none to the store. Contract §7's
+void reading (a prediction missing for a point whose outcome was read)
+is about the test side, as the store enforces it, and is unchanged
+there.
 
-**The shadow reader takes a unit's first match.** The shadow rate
+**The shadow reader takes a unit's earliest valid match.** The shadow rate
 (contract §6) is the one gate that admits a concept, and its unit is
 also one point per origin group. A shadow group is dealt on sight and
 not at a cut, and a live run does not know how many batches it will
 have, so no uniform draw can be fixed in advance. The rule that needs
-no choice after the fact: for a concept, a unit's shadow point is the
-first batch boundary at which the frozen concept matches, in the first
-run of that unit the reader sees, recorded there before the next batch
-exists. Every match is logged; the valid one is the earliest in a run
-that turns out eligible and at a batch another settled batch
-follows (a match at a run's last batch has no outcome to read and is
-never the unit's point), since validity is settled after the fact
-(contract §6) and a first run that a later rewrite makes ineligible
-must not cost the unit its point. Which match that is follows from
+no choice after the fact: every batch boundary at which the frozen
+concept matches is logged, there and before the next batch exists, and
+for a concept a unit's shadow point is the earliest logged match that
+is valid. A match is valid when its run turns out eligible and another
+settled batch follows it (a match at a run's last batch has no outcome
+to read and is never the unit's point). Validity is settled after the
+fact (contract §6), so a first run that a later rewrite makes
+ineligible does not cost the unit its point: the point is then a match
+in a later run. Validity also arrives late, since the census's checks
+include a live writer and the quiet period, and that must not let a
+point be replaced: a later match stands as the unit's point only once
+every earlier logged match of that unit has its final verdict (valid,
+or never valid: its run ended ineligible or no settled batch followed
+it). Until then the unit supplies no point, and a point a look has
+counted is never taken back or exchanged. So the matches a look counts
+are a superset of the last look's, which is what dividing the level
+over nested looks needs. Which match that is follows from
 the order of the log and the eligibility checks, never from how a
 batch went. This is a different mix of points from the test side's
 uniform draw (early in a run, and matched by construction), and the
@@ -181,27 +218,32 @@ gate's claim is about that mix: at the first place the concept
 applies, it is less wrong than the baseline. The three looks and their
 level are unchanged.
 
-**Every floor counts units, and every rate is fitted on points.**
-Under version 1 a point was a unit, so the code counts points
-(`concept_eval::MIN_TRAIN_POINTS`, `MIN_TRAIN_MATCHES`, the coverage
-check; `concept_search`'s floor and its two filters). Left as they
-are, each would stop binding without anything failing: ninety train
-points could be five long runs, and eight matches could be eight
-batches of one. So, in units:
+**Every floor counts units.** Under version 1 a point was a unit, so
+the code counts points (`concept_eval::MIN_TRAIN_POINTS`,
+`MIN_TRAIN_MATCHES`, the coverage check; `concept_search`'s floor and
+its two filters). Over drawn points the contract's counts are counts
+of units again, with nothing changed:
 
 | Floor | Counts |
 |---|---|
-| Train: 90 | Distinct train units with at least one point |
-| Train support: 8 | Distinct train units with at least one matched point. The row's second half is unchanged: three **floor groups** where any support is tainted, counted as `CONCEPT-GRAPH-DESIGN.md` §11 defines them. A unit is not a floor group (§4) |
-| Coverage: a tenth | Train units with a matched point, over train units |
+| Train: 90 | Train units with a drawn point, which is every train unit with a point |
+| Train support: 8 | Train units whose drawn point the concept matches. The row's second half is unchanged: three **floor groups** where any support is tainted, counted as `CONCEPT-GRAPH-DESIGN.md` §11 defines them over those same units. A unit is not a floor group (§4) |
+| Coverage: a tenth | Train units whose drawn point matches, over train units with a drawn point |
 | Test: 30, with 5 of each outcome; held-out matches: 8 | Unchanged: the test side is one point per unit |
 
-The baseline and a concept's matched rate are still the smoothed rates
-over the train points themselves, capped per unit as above. So the
-train side is described twice, and the two are kept apart: unit counts
-for the three train floors, point counts for the rates and for the
+This is stricter than counting a unit that matches anywhere: a concept
+that matches at one batch in ten of a long unit is supported by about
+a tenth of such units. That is the same thing the test side will ask
+of it, where a held-out match is a unit whose drawn point matches. The
 reading that asks whether every train match had one outcome (contract
-§7), which stays a statement about points.
+§7) is over the drawn points too.
+
+The search's own floor and filters are a different matter, since it
+reads every point: left as they are, ninety train points could be five
+long runs, and eight matches eight batches of one. They count distinct
+units (§7). A candidate the search ranks first may still miss a train
+floor on the drawn points; it is then not predicted, and that is
+reported as below the floor.
 
 The floor likeliest to bind first is not the 30: this forecast's base
 rate should sit well above one half, so the test side's five points
@@ -225,25 +267,40 @@ task re-delegated, a thread, and the same request typed twice are one
 unit as before.
 
 **This reverses a rule that carries a taint argument, and keeps the
-argument.** `CONCEPT-GRAPH-DESIGN.md` §11 holds a trigger's runs to one
-origin group because counting each day's run as independent "would let
-one sender who writes daily stand in for several origins, which is the
-lever the floor exists to bound", and census §10 lists it under what
-stays. That lever is bounded by the floor groups, and they do not
-change. A floor group is keyed on the recorded source (§11): one
-sender who writes daily is one source and so one floor group, however
-many firings read them. Where no source is recorded, outside content
-counts once per tool, which today makes every mail session one floor
-group with every other; from step 6 a mail sender is recorded and the
-floor reads that. So a concept whose tainted support all comes from
-one sender has one floor group and is not scored, with or without this
-section.
+part of the argument that names a sender.** `CONCEPT-GRAPH-DESIGN.md`
+§11 holds a trigger's runs to one origin group because counting each
+day's run as independent "would let one sender who writes daily stand
+in for several origins, which is the lever the floor exists to bound",
+and census §10 lists it under what stays. The definition of a floor
+group is not changed, and that named lever stays bounded by it: a
+floor group is keyed on the recorded source (§11), so one sender who
+writes daily is one source and one floor group, however many firings
+read them. Where no source is recorded, outside content counts once
+per tool, which today makes every mail session one floor group with
+every other; from step 6 a mail sender is recorded and the floor reads
+that. So a concept whose tainted support all comes from one sender has
+one floor group and is not scored, with or without this section.
 
-What this section does change, stated plainly: the count the split and
-the statistical test use; and, once senders are recorded, one trigger
-that reads several distinct sources supplies several units and can
-clear three floor groups by itself, where under version 1 it supplied
-one unit. It does not make one daily sender into several origins for
+**A firing is not a session with no origin key.** §11 and census §5
+put every session of one kind that has no goal reference, thread or
+hand-over into a single floor group. A firing still has its goal
+reference; this section stops that key from *joining* firings into one
+unit and takes nothing away from the session. So the rule for keyless
+sessions does not reach a firing, and firings of one trigger are not
+one floor group by that rule. Their floor groups come from what they
+read, by §11's other rules: a recorded source, or once per tool.
+
+**What this section does change in what the floor bounds.** Under
+version 1 every firing of one trigger was one origin group, so at most
+one floor group: a concept whose tainted support came only from one
+trigger could never reach three and was never scored. Under this
+section it can, when that trigger's firings read three separately
+recorded sources. Today that means three hosts fetched while the
+conversation held no outside content; from step 6 it also means three
+mail senders. A trigger that reads mail with no recorded sender is one
+floor group as before, by the once-per-tool rule. The count the split
+and the statistical test use changes as well: one trigger supplies as
+many units as it has firings. One daily sender is still one origin for
 admission.
 
 **What else it trades.** The firings of one prompt share a procedure, so
@@ -264,6 +321,22 @@ family. Every other unit is a whole version 1 origin group already.
 Eight held-out matches are eight units; where those units are firings
 of one trigger they are eight days of one procedure and not eight
 origins, which is what the scope below records.
+
+**What the test counts, so that it stays exact.** Firings of one
+trigger are not independent draws of the owner's work, and §3's
+argument for the exact test needs independent units. So the test side
+is counted in one of two ways, by which units a concept matches, and
+the choice is made from the matches before any outcome is read:
+
+- **Every test match is a firing of one trigger.** The test runs over
+  those firings, one point each. Its claim is about that trigger's
+  work alone, where the days are the population, and the result is
+  scoped as below.
+- **Otherwise** a trigger counts once. Of a trigger's matched test
+  units only the earliest in the cut's order is a held-out match, and
+  only its paired difference enters the test and the interval. The
+  eight held-out matches are then eight units no two of which are
+  firings of one trigger, as under version 1.
 
 A concept whose test matches all come from firings of one trigger is
 Tested **for that trigger** and its result records the trigger's
@@ -308,6 +381,8 @@ adds, beside every version 2 line:
 - the base rate of §3's forecast over all points and over one drawn
   point per unit, and beside it the points in a run whose outcome
   counts a gate's refusal (§3);
+- runs dropped after the split by check 7 (an earlier run that
+  parked) and by check 9 (a run no checkpoint covers);
 - for each side, units and floor groups, so the gap between the two is
   read and not assumed;
 - units by side under the 60/20/20 cut, with the test side's count of
@@ -326,10 +401,10 @@ rate, or inconclusive.
 | `census::read` | Split a session into runs; the reason codes of §2; §5's check |
 | `census::measure` | Enumerate points; the draws of §3; units, and the trigger each firing belongs to |
 | `census::origins` | Yield units with their points; the trigger rule of §4 |
-| `concept_search` | Its train floor and its two filters count distinct groups, not points (§3). `Folds::score` keeps one count today that feeds both the filters and the fitted rate, so it tracks two: matched groups for the filters, matched points for the rate. How folds are dealt and how a candidate is scored are unchanged |
-| `concept_eval` | No arithmetic changes. `TestFacts` takes the train side twice, units for the floors and points for the one-outcome reading (§3); one `Side` holding both would fail its own validity check |
+| `concept_search` | Its train floor and its two filters count distinct groups, not points (§3). `Folds::score` keeps one count today that feeds both the filters and the fitted rate, so it tracks two: matched groups for the filters, matched points for the rate it ranks by. How folds are dealt and how a candidate is scored are unchanged. What it returns is a ranking; the frozen rates are fitted by the driver on the drawn points |
+| `concept_eval` | None. `TestFacts` takes the train side as one `Side` over the drawn points, which is version 1's shape |
 | `memory::concept_manifest`, `concept_score` | None to the split, the order of writes or the one-record-per-origin rule; train records are simply not written (§3). A point on validation or test is named by its session and its batch position, so `Forecast` and `Outcome` gain the position. A result gains the trigger scope of §4 as a field, beside the one-tool reading it keeps |
-| The shadow reader (design step 7) | Not built; it is built to §3's first-match rule |
+| The shadow reader (design step 7) | Not built; it is built to §3's earliest-valid-match rule |
 | The driver (design step 6, second half) | Built to this text; it does not exist yet |
 
 ## 8. Open for the owner
@@ -339,9 +414,18 @@ rate, or inconclusive.
   reverses a rule the design and the census both state, and keeps that
   rule's floor.
 - §5: whether an old outcome may use the file's time.
-- The cap of 20 train points per unit, and the floor of five test
-  points of each outcome, which §3 expects to bind first.
-- The shadow reader's first-match rule (§3).
+- §4 also changes what the three-group floor bounds: one trigger
+  whose firings read three separately recorded sources can clear it
+  alone. And a test scoped to one trigger treats its firings as
+  independent days of that work; an unscoped test counts a trigger
+  once.
+- The frozen rates and the train floors are over one drawn point per
+  unit (§3). The other choice is a rate over every point with each
+  unit weighted once, which is as unbiased and less noisy, and changes
+  the arithmetic to fractional counts.
+- The cap of 20 points per unit that the search reads, and the floor
+  of five test points of each outcome, which §3 expects to bind first.
+- The shadow reader's earliest-valid-match rule (§3).
 - Whether sessions another agent drove (`SessionKind::Driven`) may
   train. They are hidden from the census today and this text leaves
   them out.

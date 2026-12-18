@@ -2045,8 +2045,9 @@ fn browser_state(facts: &Facts) -> State {
     #[cfg(target_os = "macos")]
     let (wall, fix) = (
         "in a Linux VM",
-        "install Apple's `container` 1.7.1 and start it (`container system start`), \
-         then `mecha features enable browser` builds the browser's image",
+        "`mecha features enable browser` builds the browser's image; if it is \
+         `container` that is missing, stopped or another version, install Apple's \
+         `container` 1.7.1 and start it (`container system start`) first",
     );
     match &facts.browser {
         Some(Ok(path)) => on(format!("`browse`, with {} {wall}", path.display())),
