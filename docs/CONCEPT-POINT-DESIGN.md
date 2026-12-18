@@ -175,18 +175,19 @@ on as few as eight points, as it did under version 1. §6 prints the
 base rate both ways, so the size of what was avoided is read.
 
 **Prediction records are for validation and test only.** Contract §3
-asks for a record for every point of a side, and the store keeps one
-per origin for a concept version on every side, train included
+asks for a record for every point of a side, and the store keeps one per
+origin for a concept version on every side, train included
 (`Memory::write_predictions`). Both stay true of validation and test,
 where the record is what proves the forecast came before the outcome.
-Train is different: mining reads train outcomes by design, the folds
-are computed in memory by the search, and several points of one unit
-cannot be written under one origin. A unit's drawn train point could
-be written and is not: a record made after mining has read the outcome
-proves nothing. So this version writes no train prediction records. That is a change to contract §3's wording and none
-to the store. Contract §7's void reading (a prediction missing for a
-point whose outcome was read) is about the test side, as the store
-enforces it, and is unchanged there.
+Train is different: mining reads train outcomes by design, the folds are
+computed in memory by the search, and several points of one unit cannot
+be written under one origin. A unit's drawn train point could be written
+and is not: a record made after mining has read the outcome proves
+nothing. So this version writes no train prediction records. That is a
+change to contract §3's wording and none to the store. Contract §7's
+void reading (a prediction missing for a point whose outcome was read)
+is about the test side, as the store enforces it, and is unchanged
+there.
 
 **The shadow reader takes a unit's earliest valid match.** The shadow rate
 (contract §6) is the one gate that admits a concept, and its unit is
@@ -201,7 +202,15 @@ settled batch follows it (a match at a run's last batch has no outcome
 to read and is never the unit's point). Validity is settled after the
 fact (contract §6), so a first run that a later rewrite makes
 ineligible does not cost the unit its point: the point is then a match
-in a later run. Which match that is follows from
+in a later run. Validity also arrives late, since the census's checks
+include a live writer and the quiet period, and that must not let a
+point be replaced: a later match stands as the unit's point only once
+every earlier logged match of that unit has its final verdict (valid,
+or never valid: its run ended ineligible or no settled batch followed
+it). Until then the unit supplies no point, and a point a look has
+counted is never taken back or exchanged. So the matches a look counts
+are a superset of the last look's, which is what dividing the level
+over nested looks needs. Which match that is follows from
 the order of the log and the eligibility checks, never from how a
 batch went. This is a different mix of points from the test side's
 uniform draw (early in a run, and matched by construction), and the
@@ -219,7 +228,7 @@ of units again, with nothing changed:
 |---|---|
 | Train: 90 | Train units with a drawn point, which is every train unit with a point |
 | Train support: 8 | Train units whose drawn point the concept matches. The row's second half is unchanged: three **floor groups** where any support is tainted, counted as `CONCEPT-GRAPH-DESIGN.md` §11 defines them over those same units. A unit is not a floor group (§4) |
-| Coverage: a tenth | Train units whose drawn point matches, over train units |
+| Coverage: a tenth | Train units whose drawn point matches, over train units with a drawn point |
 | Test: 30, with 5 of each outcome; held-out matches: 8 | Unchanged: the test side is one point per unit |
 
 This is stricter than counting a unit that matches anywhere: a concept
@@ -313,6 +322,22 @@ Eight held-out matches are eight units; where those units are firings
 of one trigger they are eight days of one procedure and not eight
 origins, which is what the scope below records.
 
+**What the test counts, so that it stays exact.** Firings of one
+trigger are not independent draws of the owner's work, and §3's
+argument for the exact test needs independent units. So the test side
+is counted in one of two ways, by which units a concept matches, and
+the choice is made from the matches before any outcome is read:
+
+- **Every test match is a firing of one trigger.** The test runs over
+  those firings, one point each. Its claim is about that trigger's
+  work alone, where the days are the population, and the result is
+  scoped as below.
+- **Otherwise** a trigger counts once. Of a trigger's matched test
+  units only the earliest in the cut's order is a held-out match, and
+  only its paired difference enters the test and the interval. The
+  eight held-out matches are then eight units no two of which are
+  firings of one trigger, as under version 1.
+
 A concept whose test matches all come from firings of one trigger is
 Tested **for that trigger** and its result records the trigger's
 identifier. Step 8 may deliver it only to a run that trigger started,
@@ -391,7 +416,9 @@ rate, or inconclusive.
 - §5: whether an old outcome may use the file's time.
 - §4 also changes what the three-group floor bounds: one trigger
   whose firings read three separately recorded sources can clear it
-  alone.
+  alone. And a test scoped to one trigger treats its firings as
+  independent days of that work; an unscoped test counts a trigger
+  once.
 - The frozen rates and the train floors are over one drawn point per
   unit (§3). The other choice is a rate over every point with each
   unit weighted once, which is as unbiased and less noisy, and changes

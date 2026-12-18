@@ -65,8 +65,8 @@ requests; none of the evaluation code has a caller. Open work:
   more than one turn holds several runs and is excluded
   (`excluded.several_runs`). The levers are the forecast and the unit;
   `CONCEPT-POINT-DESIGN.md` is the proposed text, and the bullet on it
-  below says what the owner has ruled. Run `mecha sessions census --json` for the
-  current counts; they are not written here.
+  below says what the owner has ruled. Run `mecha sessions census
+  --json` for the current counts; they are not written here.
 - **Step 6, the miner, is half built.** Its search is merged
   (`concept_search::search`, #1137): a pure function over points handed
   to it, with no caller. Its driver, which reads sessions and takes the
