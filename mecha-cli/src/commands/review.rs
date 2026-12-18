@@ -1070,7 +1070,7 @@ fn collect_queues() -> Vec<Queue> {
         name: "run results",
         depth: results.depth,
         detail: results.detail,
-        opens: "mecha trigger runs (marking one is on the web: Tasks, Review, Results)",
+        opens: "mecha trigger runs",
         oldest: age_of(oldest.as_deref()),
     });
 
@@ -1948,6 +1948,21 @@ mod tests {
                 "Home.svelte's queueCards names {queue:?}, which no longer exists — \
                  its large card would read \"could not be read\" and the renamed \
                  queue would come back as a small card below it."
+            );
+        }
+
+        // The queues Home shows as a line of its own and keeps out of the
+        // small cards: a renamed queue would come back as a second card.
+        let lines = js_string_array(
+            include_str!("../../../web/src/lib/Home.svelte"),
+            "const queueLines =",
+        );
+        assert!(!lines.is_empty(), "queueLines parsed as empty");
+        for queue in &lines {
+            assert!(
+                names.contains(&queue.as_str()),
+                "Home.svelte's queueLines names {queue:?}, which no longer exists — \
+                 the renamed queue would show as a small card beside its own line."
             );
         }
 

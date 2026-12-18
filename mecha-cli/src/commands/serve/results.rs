@@ -227,14 +227,15 @@ fn waiting_of(read: Result<Read, String>) -> Waiting {
             }
         }
     };
-    let oldest = read.cards.iter().filter_map(|c| c.finished_at).min();
     if read.unreadable > 0 {
+        // No age beside a count that is not claimed, as the other rows do.
         return Waiting {
             depth: None,
             detail: format!("{} line(s) could not be read", read.unreadable),
-            oldest,
+            oldest: None,
         };
     }
+    let oldest = read.cards.iter().filter_map(|c| c.finished_at).min();
     let failed = read
         .cards
         .iter()
@@ -242,8 +243,10 @@ fn waiting_of(read: Result<Read, String>) -> Waiting {
         .count();
     let mut detail = match (read.cards.len(), failed) {
         (0, _) => "nothing finished and unread in the past seven days".to_string(),
-        (_, 0) => "finished runs you have not marked".to_string(),
-        (n, failed) => format!("{failed} of {n} failed; finished runs you have not marked"),
+        (_, 0) => "finished runs to mark in the web app's Results".to_string(),
+        (n, failed) => {
+            format!("{failed} of {n} failed; finished runs to mark in the web app's Results")
+        }
     };
     if read.truncated {
         detail.push_str("; older runs exist past the ledger's row cap");
@@ -525,6 +528,7 @@ mod tests {
         let w = waiting_of(read_of(cards(&triggers, &[], &HashMap::new()), 2, false));
         assert_eq!(w.depth, None);
         assert_eq!(w.detail, "2 line(s) could not be read");
+        assert!(w.oldest.is_none(), "no age beside an unclaimed count");
     }
 
     /// A week away comes back as one card per trigger, not seven: the

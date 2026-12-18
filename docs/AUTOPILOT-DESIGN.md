@@ -243,7 +243,10 @@ Each step is a small pull request and is useful without the next.
 3. **Built in 3a.** One server feed (`/api/background`) lists scheduled
    runs, delegated tasks and woken follow-ups. The last two now post to
    the bell too. The notification log has a cut and a doctor reading.
-   **Built in 3b.** `mecha review queues` (and so `/queues`, the Slack
+   **3b, built narrower than first written.** The step read "teach
+   `backlog.rs` about follow-ups, proposed schedules and unseen
+   results". That part is declined, for the owner to ratify: the reason
+   is below. What was built: `mecha review queues` (and so `/queues`, the Slack
    rollup and the web's summary) counts the results of finished runs as
    one row, `run results`, from the Results pane's own read. Proposed
    follow-ups and proposed schedules were already rows there. None of the
