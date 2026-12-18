@@ -61,3 +61,12 @@ export const ACTS = new Set(['primary', 'done', 'remove', 'edit']);
 
 /** Whether this keydown is a repeat of an acting key, to be swallowed. */
 export const isHeldRepeat = (e) => !!e?.repeat && ACTS.has(verbOf(e));
+
+// Autopilot leaves keys on a question or a focused action to that control.
+export function runVerb(e) {
+  if (e.target?.closest?.('input, textarea, select, [contenteditable]')) return null;
+  const verb = verbOf(e);
+  if (verb === 'next' || verb === 'prev') return verb;
+  if (verb === 'primary' && !e.target?.closest?.('button, a') && !isHeldRepeat(e)) return verb;
+  return null;
+}

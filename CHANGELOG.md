@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **List and Board in Tasks → To do.** Move a card between To do,
+  Working on and Done, mark it **Now**, or filter by who has it. Save
+  notes for yourself. A separate comment steers a run, answers its
+  question or starts work in the background.
+- **Autopilot in the web app.** See what needs you, what is running
+  and what finished. The bell takes you to the run. Answer a parked
+  question, open the chat, stop a task or scheduled run, run a schedule
+  again or follow a link to Drafts. **Schedules** lets you change what
+  runs and when. The existing Tasks and Jobs panes stay available.
 - **`mecha sessions census`** now also counts completed runs in longer
   sessions and reports how often the next batch of calls finished without
   a failure. The `version3` section includes a separate reading based on

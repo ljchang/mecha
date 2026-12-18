@@ -80,15 +80,15 @@ function stable(items, cmp) {
  * decides. Ties — the same day, or no date — go by the owner's dragged order,
  * so a manual order shows through the default view too.
  */
-export function byDue(items) {
-  return stable(items, ([a], [b]) => {
-    const da = a.due_at ? a.due_at.slice(0, 10) : null;
-    const db = b.due_at ? b.due_at.slice(0, 10) : null;
-    if (da && db && da !== db) return da < db ? -1 : 1;
-    if (!!da !== !!db) return da ? -1 : 1;
-    return 0;
-  });
+export function compareDue(a, b) {
+  const da = a.due_at ? a.due_at.slice(0, 10) : null;
+  const db = b.due_at ? b.due_at.slice(0, 10) : null;
+  if (da && db && da !== db) return da < db ? -1 : 1;
+  if (!!da !== !!db) return da ? -1 : 1;
+  return 0;
 }
+
+export const byDue = (items) => stable(items, ([a], [b]) => compareDue(a, b));
 
 /** Newest captured first (`created_at`); a task without one goes last. */
 export function byAdded(items) {
@@ -107,12 +107,6 @@ export function byAdded(items) {
 
 /** The owner's own order: placed tasks by place, then the rest as the board has them. */
 export const byMine = (items) => stable(items, () => 0);
-
-export const SORTS = [
-  ['due', 'Due date', byDue],
-  ['added', 'Added', byAdded],
-  ['mine', 'My order', byMine],
-];
 
 /**
  * The positions that put `list` in this order after moving `id` to `to`

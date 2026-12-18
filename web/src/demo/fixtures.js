@@ -876,29 +876,30 @@ export const tasks = {
     {
       id: 'tsk-3301',
       created_at: '2026-11-20 09:00:00',
-      name: 'Answer Tomas about the JAC review',
+      name: 'Confirm the review deadline',
+      notes: 'Check the calendar before agreeing.', now: true,
       status: 'next',
       project: 'service',
       context: '@desk',
       due_at: '2026-09-04',
       overdue: false,
       waiting_on: null,
-      captured_from: 'mail thr-8812',
+      captured_from: { kind: 'mail', id: 'thr-8812' },
       session: null,
       run: null,
     },
     {
       id: 'tsk-3302',
       created_at: '2026-11-17 09:00:00',
-      name: 'Write the Ostrander nomination for Priya',
+      name: 'Prepare the award nomination',
+      notes: null, now: false,
       status: 'waiting',
       project: 'service',
       context: '@writing',
       due_at: '2026-09-01',
       overdue: false,
-      // The agent is the one holding it: a delegated run is in flight.
-      waiting_on: 'mecha',
-      captured_from: 'note-1181',
+      waiting_on: 'owner',
+      captured_from: null,
       session: '20260829T074002-a91c',
       run: {
         recorded: true,
@@ -908,28 +909,30 @@ export const tasks = {
         tool_errors: 0,
         tool_denied: 0,
         tool_staged: 1,
-        stop_cause: null,
+        stop_cause: 'parked', conclusion: 'needs-you',
         ended_on_failed_call: false,
       },
     },
     {
       id: 'tsk-3303',
       created_at: '2026-11-14 09:00:00',
-      name: 'Pick Thursday or Friday for the Cape Town seminar',
+      name: 'Pick a seminar date',
+      notes: null, now: false,
       status: 'next',
       project: 'travel',
       context: '@anywhere',
       due_at: null,
       overdue: false,
       waiting_on: null,
-      captured_from: 'mail thr-8804',
+      captured_from: { kind: 'mail', id: 'thr-8804' },
       session: null,
       run: null,
     },
     {
       id: 'tsk-3298',
       created_at: '2026-11-11 09:00:00',
-      name: 'Read Wen’s chapter 2 properly',
+      name: 'Read the second chapter',
+      notes: null, now: false,
       status: 'scheduled',
       project: 'students',
       context: '@reading',
@@ -943,13 +946,14 @@ export const tasks = {
     {
       id: 'tsk-3290',
       created_at: '2026-11-08 09:00:00',
-      name: 'Book the Cape Town flights',
+      name: 'Book the train tickets',
+      notes: null, now: false,
       status: 'waiting',
       project: 'travel',
       context: '@admin',
       due_at: null,
       overdue: false,
-      waiting_on: 'Amara Osei',
+      waiting_on: 'travel office',
       captured_from: null,
       session: null,
       run: null,
@@ -957,7 +961,8 @@ export const tasks = {
     {
       id: 'tsk-3277',
       created_at: '2026-11-05 09:00:00',
-      name: 'Send the revised budget to Hollis',
+      name: 'File the revised budget',
+      notes: null, now: false,
       status: 'done',
       project: 'admin',
       context: '@desk',
@@ -968,68 +973,89 @@ export const tasks = {
       session: null,
       run: null,
     },
+    {
+      id: 'tsk-3400', name: 'Draw the workshop floor plan', status: 'working',
+      notes: 'Leave room for a second table.', now: true, session: null, waiting_on: null,
+    },
+    {
+      id: 'tsk-3401', name: 'Index the files', status: 'waiting',
+      notes: null, now: true, waiting_on: 'mecha', session: 'demo-index',
+      run: { recorded: false, transcript: true },
+    },
   ],
 };
+
+// A schedule's start time identifies its alert across every poll.
+const runTime = Date.now();
+const minutesAgo = (n) => new Date(runTime - n * 60000).toISOString();
 
 export const questions = {
   items: [
     {
-      id: 'q-77',
-      qid: 'q-77',
-      task: 'tsk-3302',
-      question:
-        'The nomination asks for a named seconder. Priya’s co-author on the replication is Wen Li, but Wen is a student — should I put Amara Osei instead?',
-      options: ['Amara Osei', 'Wen Li', 'leave it blank'],
-      handle: '20260829T074002-a91c',
-      session: '20260829T074002-a91c',
-      tainted: false,
+      id: 'q-81', handle: 'q-81', resume: 'chat', task: null, tainted: true,
+      session: '20260829T070000-b7e1', asked_at: minutesAgo(186),
+      question: 'Which room should I use for the Thursday review?',
+      options: ['The workshop', 'The reading room'],
+    },
+    {
+      id: 'q-77', handle: 'q-77', resume: 'background', task: tasks.items[1].id,
+      session: tasks.items[1].session, asked_at: minutesAgo(205), tainted: false,
+      question: 'Should the supporting notes go in a separate file?',
+      options: ['Separate file', 'Keep them together'],
+    },
+    {
+      id: 'q-82', handle: 'q-82', resume: 'chat', task: null, tainted: false,
+      session: 'demo-review', asked_at: minutesAgo(230),
+      question: 'Which week should I check next?', options: [],
     },
   ],
 };
 
-// Tasks → Background (`GET /api/background`). Times are relative to the
-// moment the demo answers, so the rows stay inside the view's seven days.
-export function background(now = Date.now()) {
+export function background(now = runTime) {
   const ago = (mins) => new Date(now - mins * 60000).toISOString();
   const ahead = (mins) => new Date(now + mins * 60000).toISOString();
+  const outside = { private: true, untrusted: true };
+  const clean = { private: false, untrusted: false };
+  const schedule = (name, conclusion, mins, extra = {}) => ({
+    kind: 'trigger', name, state: conclusion === 'failed' ? 'failed' : 'done', conclusion,
+    started_at: ago(mins + 4), finished_at: ago(mins), session: 'sweep-' + mins, taint: clean, ...extra,
+  });
   return {
     tasks: {
-      rows: [{
-        kind: 'task', name: tasks.items[1].name, task: tasks.items[1].id,
-        state: 'waiting', conclusion: 'needs-you', question: 'q-77',
-        session: tasks.items[1].session, started_at: null, finished_at: null,
-        taint: null, summary: null, detail: null, workflow: null,
-      }],
+      rows: [
+        { kind: 'task', task: tasks.items[1].id, name: tasks.items[1].name, session: tasks.items[1].session,
+          state: 'waiting', conclusion: 'needs-you', question: 'q-77', taint: clean },
+        { kind: 'task', task: 'tsk-3401', name: 'Index the files', state: 'running', session: 'demo-index' },
+        { kind: 'task', task: 'tsk-3402', name: 'Sort the files', state: 'failed', conclusion: 'incomplete',
+          session: 'demo-sort', finished_at: ago(145), taint: clean },
+        { kind: 'task', task: 'tsk-3403', name: 'Check totals', state: 'unknown', conclusion: 'unknown', session: 'demo-totals' },
+      ],
     },
     triggers: {
       rows: [
-        {
-          kind: 'trigger', name: 'morning', state: 'waiting', conclusion: 'needs-you', task: null,
-          started_at: ago(190), finished_at: ago(186),
-          session: '20260829T070000-b7e1', question: 'q-81',
-          taint: { private: true, untrusted: true },
-          summary: 'Asked which room the Thursday review is in.',
-          detail: null, workflow: null,
-        },
-        {
-          kind: 'trigger', name: 'morning', state: 'done', conclusion: 'done', task: null,
-          started_at: ago(1630), finished_at: ago(1626),
-          session: '20260828T070000-a3c2', question: null,
-          taint: { private: true, untrusted: true },
-          summary: 'Two meetings today; the grant report is due Friday.',
-          detail: null, workflow: null,
-        },
+        { kind: 'trigger', name: 'friday-sweep', state: 'running', session: 'demo-sweep', started_at: ago(2) },
+        schedule('morning', 'needs-you', 20, { session: 'demo-draft', taint: outside }),
+        schedule('morning', 'needs-you', 186, {
+          state: 'waiting', question: 'q-81', session: '20260829T070000-b7e1', taint: outside,
+        }),
+        schedule('morning', 'delivery-failed', 500),
+        schedule('friday-sweep', 'failed', 850),
+        schedule('morning', 'done', 1626, { session: '20260828T070000-a3c2', taint: outside }),
+        schedule('morning', 'stopped', 3000),
+        schedule('morning', 'done', 4500),
+        schedule('morning', 'failed', 6000),
       ],
     },
     follow_ups: {
       rows: [
-        {
-          kind: 'follow_up', name: 'check the nightly build', state: 'done', conclusion: 'done', task: null,
-          started_at: ago(400), finished_at: ago(398),
-          session: '20260827T160000-c9d4', question: null,
-          taint: { private: true, untrusted: false },
-          summary: null, detail: null, workflow: 'followup-nightly',
-        },
+        { kind: 'follow_up', workflow: 'followup-35ac', name: 'Check the export', state: 'running',
+          session: 'demo-export', started_at: ago(4) },
+        { kind: 'follow_up', workflow: 'followup-442a', name: 'Check the archive', state: 'done',
+          conclusion: 'blocked', session: 'demo-archive', started_at: ago(63), finished_at: ago(60), taint: outside },
+        { kind: 'follow_up', workflow: 'followup-66ca', name: 'Check the schedule', state: 'waiting',
+          conclusion: 'needs-you', question: 'q-82', session: 'demo-review', finished_at: ago(230), taint: clean },
+        { kind: 'follow_up', workflow: 'followup-nightly', name: 'Check the nightly build', state: 'done',
+          conclusion: 'done', session: '20260827T160000-c9d4', started_at: ago(400), finished_at: ago(398), taint: clean },
       ],
     },
     jobs: {
@@ -1043,21 +1069,37 @@ export function background(now = Date.now()) {
   };
 }
 
+export function notifications() {
+  const { triggers, tasks, follow_ups } = background();
+  const items = [...triggers.rows, ...tasks.rows, ...follow_ups.rows]
+    .filter((r) => ['failed', 'incomplete', 'delivery-failed', 'blocked', 'needs-you'].includes(r.conclusion))
+    .map((r) => {
+      const at = r.finished_at ?? questions.items.find((q) => q.id === r.question).asked_at;
+      const id = r.task ? 'task:run-' + r.task : r.workflow ? 'follow-up:' + r.workflow :
+        `schedule:${r.name}:${Date.parse(r.started_at)}`;
+      return {
+        id, at, source: id.split(':')[0], session: r.session, question: r.question,
+        name: r.task ?? r.workflow ?? r.name, conclusion: r.conclusion, read: at < minutesAgo(1000),
+      };
+    }).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  return { items, unread: items.filter((n) => !n.read).length, posted: items.length, unreadable: 0 };
+}
+
 // Review → Results (`GET /api/results`): the 07:00 briefing's
 // newest unjudged run, with yesterday's riding on it. Invented content.
-export function results(now = Date.now()) {
+export function results(now = runTime) {
   const ago = (mins) => new Date(now - mins * 60000).toISOString();
   return {
     unreadable: 0,
     cards: [
       {
-        id: '20260829T070000-b7e1', kind: 'trigger', job: 'morning', name: 'morning', state: 'done',
-        finished_at: ago(186), session: '20260829T070000-b7e1', resumed: false, drafts_error: null,
+        id: 'demo-draft', kind: 'trigger', job: 'morning', name: 'morning', state: 'done',
+        finished_at: ago(20), session: 'demo-draft', resumed: false, drafts_error: null,
         taint: { private: true, untrusted: true }, detail: null,
         earlier: ['20260828T070000-a3c2'],
         answer: '**Calendar**\n- 10:00–10:30 — Lab meeting\n- 14:00–15:00 — Thesis committee, Room 312\n\n**Mail that needs you**\n- **Priya Raghavan** — asks for comments on the methods draft by Friday.\n\n**Task board**\nOverdue: "send the IRB amendment" (08/27).',
         answer_cut: false,
-        drafts: [{ id: 'd-41', tool: 'mail__mail_reply', summary: 'Reply to Priya Raghavan: comments by Thursday', status: 'pending' }],
+        drafts: [{ id: 'ob-4417', tool: 'mail__mail_reply', summary: 'Reply about the Thursday review', status: 'pending' }],
       },
     ],
   };
@@ -2850,8 +2892,8 @@ export const mailRulesLedger = {
 };
 
 // Jobs → Scheduled (`GET /api/jobs`): the morning briefing as it runs, and
-// a paused Friday sweep that has never run. Invented content.
-export function jobs(now = Date.now()) {
+// a paused Friday sweep running by hand. Invented content.
+export function jobs(now = runTime) {
   const ago = (mins) => new Date(now - mins * 60000).toISOString();
   const ahead = (mins) => new Date(now + mins * 60000).toISOString();
   const none = { useful: 0, not_useful: 0, dismissed: 0, superseded: 0, unknown: 0, unjudged: 0 };
@@ -2869,7 +2911,7 @@ export function jobs(now = Date.now()) {
         schedule: '0 7 * * *', timezone: 'America/New_York', enabled: true, carry_last_answer: false,
         permission: 'read_only', tools: ['mail__mail_recent', 'mail__calendar_list_events', 'kg_task_list'],
         tool_profile: null, kept: ['timeout 10m', 'works in ~/.mecha/work/morning'], next: ahead(20 * 60), running: null, running_unknown: null,
-        last: { status: 'finished', at: ago(186), manual: false, session: '20260829T070000-b7e1', detail: null },
+        last: { status: 'finished', at: ago(20), manual: false, session: 'demo-draft', detail: null },
         readout: { ...none, useful: 9, not_useful: 2, dismissed: 1, superseded: 12, unjudged: 1 },
         version: '1203-1',
       },
@@ -2877,7 +2919,8 @@ export function jobs(now = Date.now()) {
         name: 'friday-sweep', description: 'what is overdue or due next week',
         prompt: 'Go through my task board. List anything overdue, then anything due next week, with its date.',
         schedule: '0 15 * * 5', timezone: 'America/New_York', enabled: false, carry_last_answer: false,
-        permission: 'read_only', tools: [], tool_profile: null, kept: ['works in ~/.mecha/work/friday-sweep'], next: null, running: null, running_unknown: null, last: null,
+        permission: 'read_only', tools: [], tool_profile: null, kept: ['works in ~/.mecha/work/friday-sweep'], next: null, running: { started_at: ago(2), manual: true, session: 'demo-sweep' }, running_unknown: null,
+        last: { status: 'failed', at: ago(850), manual: false, session: 'sweep-850' },
         readout: none, version: '220-2',
       },
     ],

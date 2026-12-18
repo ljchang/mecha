@@ -7,8 +7,6 @@
 // sentence is built here from closed words, so nothing a model wrote is read
 // at a glance on the bell.
 
-import { chatHref } from './question-resume.js';
-
 // A conclusion the server names, or `unknown` — never `done` for a word a
 // newer build wrote. `Object.hasOwn`, so an inherited name is not a word.
 const SAYS = {
@@ -33,14 +31,9 @@ export function sentence(item) {
   return `${name} ${SAYS[conclusionOf(item?.conclusion)]}`;
 }
 
-// Where a notification opens. A parked question is answered where questions
-// are answered, whatever started the run: the run has ended, so its chat
-// has no card for it. Anything else opens the run as its chat; with
-// neither pointer, the list of runs.
+// Several runs can share a chat. The bell names the run itself.
 export function hrefOf(item) {
-  const session = typeof item?.session === 'string' ? item.session.trim() : '';
-  if (typeof item?.question === 'string' && item.question.trim()) return '#tasks/jobs';
-  return session ? chatHref(session) : '#tasks/background';
+  return item?.id ? `#autopilot/${encodeURIComponent(item.id)}` : '#autopilot';
 }
 
 // What the shell holds: the last listing, or that it could not be read.

@@ -568,6 +568,11 @@ carry the badge for the same run); the hand-off buttons (step 3).
 
 ### Step 3: the hand-off buttons
 
+> **Web card amendment, 2026-12-17.** Chat is in Activity. Run in
+> background is in Comment and takes the instruction typed there.
+> The same task stays visible in Board under Working on when the
+> filter includes mecha. See `TASK-AGENT-DESIGN.md` for the layouts.
+
 Two ways to hand work over from where the owner already is: a task card
 starts a run nobody watches, and a chat request becomes a job.
 

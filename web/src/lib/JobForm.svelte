@@ -12,7 +12,7 @@
   // `draft` is what a chat handed over (`{prompt, description}`, step 3): a
   // New job opens holding it instead of blank, and nothing is saved until
   // the owner saves.
-  let { job = null, draft = null, defaultTimezone = 'UTC', onclose = () => {}, onsaved = () => {} } = $props();
+  let { noun = 'job', job = null, draft = null, defaultTimezone = 'UTC', onclose = () => {}, onsaved = () => {} } = $props();
 
   // The form is seeded once from the job it opened on; the parent keys it
   // by job, so a different job is a fresh form, never a re-seed under edits.
@@ -107,9 +107,9 @@
   }
 </script>
 
-<section class="form" aria-label={editing ? `Edit ${job.name}` : 'New job'}>
+<section class="form" aria-label={editing ? `Edit ${job.name}` : `New ${noun}`}>
   <div class="top">
-    <h2>{editing ? `Edit “${job.name}”` : 'New job'}</h2>
+    <h2>{editing ? `Edit “${job.name}”` : `New ${noun}`}</h2>
     <span class="grow"></span>
     <button class="plain" onclick={onclose}>Cancel</button>
   </div>
@@ -192,12 +192,12 @@
     <p>It {permissionWords(job?.permission ?? 'read_only')}.</p>
     {#if job?.tools?.length}<p>Limited to these tools (set in its file): {job.tools.join(', ')}.</p>{:else if !job?.tool_profile}<p>It has the tools a read-only chat has.</p>{/if}
     {#if job?.kept?.length}<p>Also set in its file, and kept as it is: {job.kept.join(' · ')}.</p>{/if}
-    <p>What it comes back with lands in Review → Results.</p>
+    <p>{noun === 'schedule' ? 'See what happened in Runs.' : 'What it comes back with lands in Review → Results.'}</p>
   </div>
 
   {#if error}<div class="err" role="alert">{error}</div>{/if}
   <div class="actions">
-    <button class="primary" disabled={!ready} onclick={save}>{saving ? 'Saving…' : editing ? 'Save' : 'Create job'}</button>
+    <button class="primary" disabled={!ready} onclick={save}>{saving ? 'Saving…' : editing ? 'Save' : `Create ${noun}`}</button>
     <button onclick={onclose}>Cancel</button>
   </div>
 </section>

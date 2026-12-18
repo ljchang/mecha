@@ -25,9 +25,9 @@ for (const word of words) {
 }
 for (const source of ['task', 'follow-up']) {
   assert.equal(kindOf(source), source);
-  // A parked question is answered in Review whatever started the run.
-  assert.equal(hrefOf({ source, session: 's-2', question: 'q-2' }), '#tasks/jobs');
-  assert.equal(hrefOf({ source, session: 's-2' }), '#chat/s-2');
+  const item = { id: source + ':run-2', source, session: 's-2' };
+  assert.equal(hrefOf({ ...item, question: 'q-2' }), `#autopilot/${source}%3Arun-2`);
+  assert.equal(hrefOf(item), `#autopilot/${source}%3Arun-2`);
 }
 
 // Conclusions: a known word, or unknown — never done for a newer build's.
@@ -52,10 +52,10 @@ assert.equal(
   'no other field of the record reaches the bell',
 );
 
-// Where it opens: the question, else the chat, else the list of runs.
-assert.equal(hrefOf({ question: 'q-1', session: 's-1' }), '#tasks/jobs');
-assert.equal(hrefOf({ session: 's 1' }), '#chat/s%201');
-assert.equal(hrefOf({}), '#tasks/background');
+// A notification still identifies a run after its chat was forgotten.
+assert.equal(hrefOf({ id: 'schedule:brief:10' }), '#autopilot/schedule%3Abrief%3A10');
+assert.equal(hrefOf({ id: 'task:a/b' }), '#autopilot/task%3Aa%2Fb');
+assert.equal(hrefOf({}), '#autopilot');
 
 // Before the first event there is no count; an unreadable log is an error
 // and never "nothing waiting".

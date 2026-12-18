@@ -6912,7 +6912,8 @@ creep back in.
 
 **On the web, the board and the review queues share one tab with
 To do, Review and Jobs** (`web/src/lib/Work.svelte`). The split is by who
-acts next. *To do* is the owner's own tasks. *Review* is what mecha needs
+acts next. *To do* opens on the owner's Next list and can include delegated
+tasks. *Review* is what mecha needs
 a verdict on — results, run questions, the graph queue, the front door and
 proposals. *Jobs* holds scheduled jobs, runs in flight and workflows.
 D4 (2026-12-14, `DRAFTS-HOME-DESIGN.md` §3.4) reverses the Outbox part of
@@ -6934,8 +6935,9 @@ Drafts has its own nav entry at `#drafts`, whatever the board setting.
 The tab uses the shared keymap
 (`web/src/lib/keymap.js`): ↵ and `a` mark done, ⌫ drops, every change held
 `HOLD_MS` with `z` to undo, the circle going through the same hold. To do
-orders by due date across the view (`byDue`), not status-first as the board
-returns it. **The owner's manual order is theirs alone:** a drag (or ⌥↑/⌥↓, or an open card's *move up* / *move down*, the touch
+orders open tasks by due date across the view by default (`compareDue`).
+**The owner's manual order is theirs alone.** A drag (or ⌥↑/⌥↓, or an
+open card's *move up* / *move down*, the touch
 route — HTML5 drag fires nothing for a finger) writes `position` through `/api/tasks/order` → `mecha-graph task-position`,
 the owner's lane, which is deliberately not a `kg_task_update` field, so no
 model can rearrange the list. The first move places every task on screen
@@ -6947,10 +6949,25 @@ read the numbers as one board order. A task that changes status carries its
 old view's number into the new one — a `scheduled` task placed at 1 surfaces
 as `next` tied with the owner's own first — and the tie falls back to the
 board's order until the next drag in that view renumbers it; known, and
-self-healing, rather than rewritten on every status change. The sort
-choice lives for the page's life only (the page stores nothing on the
-device), so a reload starts on due date — the dragged order also breaks
-due-date ties, so it shows through the default view.
+self-healing, rather than rewritten on every status change.
+
+**List and Board share one card and one hold.** `taskView` reads only
+closed choices from the hash so a reload restores the view without
+writing task text to browser storage. `orderTasks` compares positions
+within each list. Only the full owner list writes positions. Renumbering
+a filtered subset would collide with the tasks it hid. A board drag
+uses pointer capture on a grip so a finger elsewhere can still scroll.
+It changes status through `holdStatus`, as does the card's Move control.
+`working` means the owner started work. A live `waiting_on` marker takes
+precedence over every status in `columnOf` and blocks moves. A stale
+marker (`stalled`) must leave the owner free to move the task.
+
+**Saving notes starts nothing.** `writeTask` sends `notes` or `now` to
+the board. Only a comment can supply the singular `note` to `startTask`.
+`commentAction` routes live input to steering and a parked answer to
+`RunQuestion`. An unread question store cannot authorize a fresh start.
+Drafts stay in memory by task or question id across polls and layout
+changes, including after a refusal.
 
 The modal drives the CLI, on the `/triggers` rule, so nothing it can do is
 missing from a script. Three decisions on top of that:
@@ -6984,8 +7001,8 @@ in it would be worse than not offering one.
 
 **A delegated run's seed points at context; it never pastes it.** The prompt
 is built by code from the board record (D4) — name, project, context, dates,
-`defer_until`, the owner's note — plus `captured_from`, the pointer saying
-what asked for the task. What the run may look up is *named*: the mail-thread
+`defer_until`, the owner's instruction for this run — plus `captured_from`, the
+pointer saying what asked for the task. What the run may look up is *named*: the mail-thread
 reader when the capture is mail, and whichever of `kg_search` / `kg_entity` /
 `kg_related` / `kg_timeline` this surface holds. Three rules on it, each a bug
 if undone. **The pointer, never the prose** — `captured_from` can point at
@@ -9974,9 +9991,10 @@ child (`chat::answer_in_chat`): the conversation is resumed `by_owner`, and
 the owner's turn is begun through `begin_turn` — the page's approver at the
 chat's own mode, `owner_input`, never unattended — under the question store's
 lock (`QuestionStore::answer_with`), so two racing answers start one turn and a
-turn that cannot begin leaves the question open. The page stays on Tasks: the
-reply carries the chat's key for an *Open chat* there, and nothing navigates
-by itself. The resumed chat keeps its recorded taint and the card keeps its
+turn that cannot begin leaves the question open. The page stays on Tasks
+or Autopilot. The reply carries the session id for *Open chat*
+(`answeredChat`). The chat route looks up a session, so passing the live
+key there would 404. The resumed chat keeps its recorded taint and the card keeps its
 pre-answer taint warning; `mecha questions answer` refuses a `chat` question
 without consuming it. A question never expires (A3).
 
@@ -10004,8 +10022,17 @@ A workflow can record failure even where the transcript has no outcome.
 claim and finish. Writers record the outcome before finishing the
 workflow. Looking at the last outcome would give a follow-up the
 conclusion of the owner's next turn.
-Answers stay in Review, stops on the board card and dismissals on the
-workflow card.
+Running now still links to Review for answers. Workflow dismissals stay
+on the workflow card.
+
+**Autopilot shares the actions as well as the feed** (`AUTOPILOT-DESIGN.md`
+§8). `runsOf` joins the open questions to the run rows and the shell's
+notification listing. Reading an alert never closes a question, and a
+stale alert cannot reopen one. Questions outlive the seven-day window.
+`RunQuestion.svelte` and `questionActions` keep the warning, the typed
+answer and the detached child's startup grace together on both pages.
+`stopTask` and `scheduleAction` also serve the original panes. Drafts
+owns review. `draftRoute` looks up a pending id only on a tap.
 
 **What the owner did about a woken answer is a sensor nothing reads**
 (`followup::measure`, `mecha followups measure`, design §Step 4): replied,
@@ -10171,7 +10198,17 @@ the app's shell.
   bell is built in `notifications.js` from closed words. A run's answer or
   summary never rides in one: it is read at a glance, out of the context
   that marks prose as a model's, and a run that read outside content would
-  otherwise choose the words.
+  otherwise choose the words. Autopilot follows the same rule for
+  `resultLine`. `runTitle` is the run's own name, as the Running now pane
+  draws it, and for a follow-up that name is the model's proposal, which
+  is why the bell carries only the key. Only the answer controls show the parked
+  question and its options, with the same warning as the board.
+- **A bell link names a run.** `hrefOf` carries its encoded notification
+  id. Two follow-ups can wake in the same chat. `runKey` uses the
+  workflow for those and the start in milliseconds for a schedule.
+  `RunRow` lacks the task run id, so `noticeFor` checks the newest post
+  for that task and session, including read posts. Searching only unread
+  posts could attach an earlier delegation's alert to a later one.
 - **Only an unattended run whose conclusion interrupts is posted.**
   Task starts and question resumes use their explicit `--unattended`
   flag. The workflow run id changes on each resume. A follow-up wakes
@@ -14833,7 +14870,9 @@ in five different ways. The design and its open steps are
   `featureOf` gives the list no Mail banner, and `draftsRoute` resolves
   its address before the bounce check. The reply recipient lookup still
   needs Mail. With Mail off the card explains that limit and keeps the
-  same rule for Send (§The outbox). An unready view
+  same rule for Send (§The outbox).
+  Autopilot is core too. Only its task rows follow the board switch.
+  Open questions remain answerable with the board off. An unready view
   keeps its tab, with a mark, and a banner naming the first switched-on need
   that is not ready. Settings → Features lists every
   row with its command and runs none of them (design §8). No route changed
