@@ -160,7 +160,6 @@
     'graph entities': 'review/entities',
     'follow-ups': 'review/followups',
     'proposed jobs': 'review/proposedjobs',
-    'run results': 'tasks/jobs',
     'image candidates': 'library/candidates',
   };
 </script>
