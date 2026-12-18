@@ -88,8 +88,16 @@ fn the_daemon_is_for_this_owner_and_its_socket_is_where_the_binary_looks() {
         .unwrap()
         .success());
 
-    assert_eq!(plist(&file, "UserName"), "_mechavault");
-    assert_eq!(plist(&file, "GroupName"), "_mechavault");
+    // The const, not its spelling: the service refuses to start at the
+    // vault's path unless its account is this name's.
+    assert_eq!(
+        plist(&file, "UserName"),
+        mecha_vault::client::MAC_VAULT_USER
+    );
+    assert_eq!(
+        plist(&file, "GroupName"),
+        mecha_vault::client::MAC_VAULT_USER
+    );
     assert_eq!(plist(&file, "Umask"), "63", "0077");
     // launchd keeps nothing a daemon says unless told where: the vault's
     // own refusals at start land in its own directory.
@@ -175,6 +183,20 @@ fn a_sudo_that_refuses_for_another_reason_is_not_a_sudo_that_asked() {
             want,
             "{status} {text:?}"
         );
+    }
+}
+
+/// V22: with FileVault off, or its state unreadable, the install is
+/// refused and the refusal names the flag; only the flag lets it go on,
+/// and "On" needs none.
+#[test]
+fn filevault_off_refuses_the_install_unless_the_flag_takes_the_risk() {
+    let refusal = |said: &str, allow: &str| function("filevault_refusal", &[said, allow]);
+    assert_eq!(refusal("FileVault is On.", ""), "");
+    for said in ["FileVault is Off.", "unreadable: no fdesetup", ""] {
+        let why = refusal(said, "");
+        assert!(why.contains("--allow-no-filevault"), "{said:?}: {why:?}");
+        assert_eq!(refusal(said, "yes"), "", "{said:?}");
     }
 }
 

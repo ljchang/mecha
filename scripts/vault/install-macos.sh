@@ -162,6 +162,20 @@ free_system_id() {
   done
 }
 
+# Why an install is refused for what `fdesetup status` said ($1), or
+# nothing. Only an answer that begins "FileVault is On" passes by itself:
+# off, and an answer that could not be read, refuse unless
+# --allow-no-filevault was given ($2 is `yes`).
+filevault_refusal() {
+  case "$1" in
+    "FileVault is On"*) ;;
+    *)
+      [ "$2" = yes ] \
+        || echo "FileVault is not on ($1): the vault's key would be readable from a copied disk. Turn FileVault on, or pass --allow-no-filevault to take that risk"
+      ;;
+  esac
+}
+
 # Sourced, this file gives its functions and does nothing: that is how they
 # are tested. Run, it goes on.
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
@@ -310,15 +324,11 @@ done
 # (VAULT-DESIGN.md §12.2; the owner's ruling, 2026-12-17): no install
 # without it, unless the owner says by flag that they take that risk.
 filevault=$(/usr/bin/fdesetup status 2>&1) || filevault="unreadable: $filevault"
+why=$(filevault_refusal "$filevault" "$allow_no_filevault")
+[ -z "$why" ] || die "$why"
 case "$filevault" in
   "FileVault is On"*) ;;
-  *)
-    if [ "$allow_no_filevault" = yes ]; then
-      echo "warning: FileVault is not on ($filevault); the vault's key can be read from a copied disk" >&2
-    else
-      die "FileVault is not on ($filevault): the vault's key would be readable from a copied disk. Turn FileVault on, or pass --allow-no-filevault to take that risk"
-    fi
-    ;;
+  *) echo "warning: FileVault is not on ($filevault); the vault's key can be read from a copied disk" >&2 ;;
 esac
 
 # A clean Mac may lack `/usr/local/bin`, or `/usr/local` itself: whatever
@@ -370,7 +380,10 @@ if ! dscl . -read "/Users/$VAULT_USER" >/dev/null 2>&1; then
 fi
 vault_uid=$(id -u "$VAULT_USER")
 vault_gid=$(id -g "$VAULT_USER")
-[ "$vault_uid" -lt 500 ] || die "$VAULT_USER has id $vault_uid, which is not a system account's"
+# One range, the one the id is picked from: an account already there is
+# kept only inside it.
+{ [ "$vault_uid" -ge 400 ] && [ "$vault_uid" -le 499 ]; } \
+  || die "$VAULT_USER has id $vault_uid, which is not between 400 and 499, where the vault's account is made"
 
 write_files "$staging" "$vault_gid"
 plutil -lint "$staging/$LABEL.plist" >/dev/null || die "the daemon's file does not parse; nothing more was changed"
