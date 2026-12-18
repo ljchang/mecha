@@ -536,7 +536,8 @@ jobs:
       # on the browser alone. Linux's `sandbox backends` job runs the Linux
       # arms. They stand in for `container` and never ask the real one.
       - name: The browser's macOS unit tests
-        run: cargo test -p mecha-core --locked --lib -- browser::
+        run: |
+          cargo test -p mecha-core --locked --lib -- browser::
 
       # Code mode's interpreter on a Mac: the pinned macOS worker under its
       # own Seatbelt profile, the same tests as `sandbox backends` runs under
