@@ -2950,10 +2950,15 @@ fn browse_launcher(
         eprintln!("mecha: warning: {BROWSE} is off for this start: {why}");
         // No `browse`, so no call's sweep follows: a VM a killed client
         // of the build before left is reaped here or not until the image
-        // is built. A sweep that fails stops nothing; no VM starts.
-        if let Err(why) = mecha_core::browser::vm::Vm::sweep_without_the_image() {
-            eprintln!("mecha: warning: the browser's left VMs were not swept: {why}");
-        }
+        // is built. The reaper's query is start condition 3 and refuses
+        // this start as it does any other (BRM4: only the image is
+        // excused); a delete that fails is logged and refuses nothing.
+        mecha_core::browser::vm::Vm::sweep_without_the_image()
+            .map_err(anyhow::Error::msg)
+            .context(
+                "`[features] browser` is on and the browser's VMs cannot be listed \
+                 (use `--no-browse` or `mecha features disable browser` to run without it)",
+            )?;
         return Ok(None);
     }
     Launcher::find()
