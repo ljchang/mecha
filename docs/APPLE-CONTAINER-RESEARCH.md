@@ -39,9 +39,14 @@ Nothing ran on a Mac in the research pass. §8 lists what must, and since
 **Marks.** Each claim carries one:
 - **[V]** Verified here: read in source at the named commit, read from an
   API, or read from a CI log.
-- **[M]** Measured here, on the owner's Mac, by the browser's lane: §8's
-  blocks headed *Measured* and their date, each naming its `container`
-  version, kernel and image.
+- **[M]** Measured here, by the browser's lane: §8's blocks headed
+  *Measured* or *Measured in part*, with their date. All ran on one Mac
+  (Apple silicon, macOS 27.2.1) with `container` 1.7.1 from Homebrew.
+  Each block's heading says what else it used, and no more than that: a
+  block that names no kernel ran on `container`'s default (6.18.56), and
+  none ran on the kernel the browser pins, which is why
+  `BROWSER-DESIGN.md` step 7's gate runs its own again under the pin. The
+  CPU brand string §8's preamble asks for was not recorded.
 - **[M3]** Measured by a third party and published. The method is stated
   where the source states it. Not reproduced here.
 - **[C]** A vendor claim: Apple's own words, unmeasured.
@@ -89,7 +94,7 @@ So the recommendation is the third option in the brief:
 
 | | Finding | Mark |
 |---|---|---|
-| Latest release | **1.7.1, 2026-11-06** (the releases page), which the measurements added 2026-12-15 (M-C4 in part, M-C7, M-C8, M-C9 in part) and M-C2's on 2026-12-16 ran on, from Homebrew (`container --version`). This was written against 1.6.1, 2026-10-23; 1.6.0 was 2026-10-20 and 1.5.0 2026-09-29 | [V] releases API, for 1.6.1 |
+| Latest release | **1.7.1, 2026-11-06** (the releases page), which the measurements added 2026-12-15 (M-C4 in part, M-C7, M-C8, M-C9 in part) and M-C2's on 2026-12-16 ran on, from Homebrew (`container --version`). This was written against 1.6.1, 2026-10-23; 1.6.0 was 2026-10-20 and 1.5.0 2026-09-29 | [V] releases API, for 1.6.1 and earlier; [M] for 1.7.1, `container --version` on the Mac the measurements ran on |
 | First 1.0 | **1.0.0, 2026-06-09**, a year after 0.1.0 (2025-06-09). 0.12.3 (2026-04-30) was the last 0.x | [V] |
 | Versioning | "Its release versions are product versions, not semantic versions." The CLI "generally" keeps compatibility within a major release, but "breaking changes may occur occasionally". `cluster` is experimental | [V] README at 1.6.1 |
 | Breaking changes since 1.0 | ⌨️ CLI breaks in 1.3.0 (`--scheme auto` removed) and 1.5.0 (`k8s start` removed). 👩‍💻 API breaks in 1.4.1 (`system status` shape; JSON no longer escapes `/`). 1.0.0 itself reshaped the `ls`/`inspect` JSON of containers, images, networks and volumes | [V] release notes |
@@ -644,7 +649,7 @@ container run $F --read-only mecha-monty:1.4.0 -c 'print(21 * 2)'; echo "exit=$?
 container run $F --read-only --memory 64M --cpus 1 mecha-monty:1.4.0 -c 'print(1)'; echo "exit=$?"   # the smallest VM that boots
 ```
 
-*Measured in part, 2026-12-15* (container 1.7.1, default kernel, for
+**[M]** *Measured in part, 2026-12-15* (container 1.7.1, default kernel, for
 `BROWSER-DESIGN.md` §12.2 item 6): not the scratch monty image, but a
 Debian image with Chromium, under `$F --read-only --tmpfs /tmp`, booted
 and ran. That image has `/etc` in it; the scratch image's case, #1737's,
@@ -722,7 +727,7 @@ container exec -i ac-host /w/monty -c 'while True: pass' & p=$!
 sleep 5; kill -9 $p; sleep 10; container exec ac-host ps -o pid,stat,time,args
 ```
 
-*Measured in part, 2026-12-15* (container 1.7.1, for `BROWSER-DESIGN.md`
+**[M]** *Measured in part, 2026-12-15* (container 1.7.1, for `BROWSER-DESIGN.md`
 §12), in a shape between (a) and (b): `container run -i --rm --network none
 alpine:3 sleep 300` with stdin from `/dev/null`, the client SIGKILLed after
 4 s. **The VM was still running 5 s and 25 s later**, so a killed client
