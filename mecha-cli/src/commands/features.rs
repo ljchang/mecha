@@ -694,7 +694,10 @@ pub(super) async fn enable_unwired(
     // that fails switches nothing on. `--no-install` builds nothing and
     // writes the switch where only the image is missing, which is what the
     // flag says and what BRM4 allows (the next start goes without `browse`
-    // and warns); a wall that cannot be built still switches nothing on.
+    // and warns); a wall that cannot be built still switches nothing on,
+    // and neither does a `container` of another version (BRM8 lets a start
+    // go on without `browse`; it does not turn the feature on where no
+    // image can be built).
     #[cfg(target_os = "macos")]
     if features.contains(&Feature::Browser) {
         if no_install {

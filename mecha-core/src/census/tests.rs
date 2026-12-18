@@ -1297,3 +1297,5 @@ fn a_session_that_received_another_agents_message_is_no_independent_origin() {
     assert_eq!(m.received_delivery, 1);
     assert_eq!(m.independence_upper_bound.unwrap().origin_groups.total, 1);
 }
+
+mod version3;

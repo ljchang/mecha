@@ -793,8 +793,9 @@ pub fn check_browser_image() -> Vec<Finding> {
     browser_image_findings(crate::browser::vm::Vm::find_why().err())
 }
 
-/// [`check_browser_image`] given the answer: only `Image` is a finding
-/// here; a wall that cannot be built refuses every start and says so there.
+/// [`check_browser_image`] given the answer: the two reasons a start goes
+/// on without `browse` (BRM4, BRM8) are findings here; a wall that cannot
+/// be built refuses every start and says so there.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn browser_image_findings(unready: Option<crate::browser::vm::Unready>) -> Vec<Finding> {
     match unready {
@@ -811,6 +812,15 @@ pub fn browser_image_findings(unready: Option<crate::browser::vm::Unready>) -> V
                     .to_vec(),
                 needs_terminal: false,
             }),
+        }],
+        Some(crate::browser::vm::Unready::Version(why)) => vec![Finding {
+            component: "browser".to_string(),
+            severity: Severity::Attention,
+            summary: "`container` is not the version the browser is pinned to, so every \
+                      start goes without `browse`"
+                .to_string(),
+            detail: why,
+            remedy: None,
         }],
         _ => Vec::new(),
     }
@@ -3885,6 +3895,10 @@ mod browser_image_tests {
             ["mecha", "features", "enable", "browser"]
         );
         assert!(browser_image_findings(Some(Unready::Wall("no kernel".into()))).is_empty());
+        let other = browser_image_findings(Some(Unready::Version("it says 1.8.0".into())));
+        assert_eq!(other.len(), 1);
+        assert!(other[0].summary.contains("goes without `browse`"));
+        assert!(other[0].remedy.is_none());
         assert!(browser_image_findings(None).is_empty());
     }
 }
