@@ -85,30 +85,38 @@ export function questionActions(state, { load, watch, report, resolved = () => {
 
 // RunRow has no draft ids. Resolve on the tap, never once per card on
 // every poll. Results knows a schedule's drafts, workflows know their own.
+//
+// Three answers, kept apart: one draft (`drafts/<id>`); the Drafts list
+// (`drafts`) when this run could not be looked up, since neither source
+// is a full index and "not covered" is not "nothing waits"; and null only
+// when the run was found, read whole, and has no draft pending.
 export async function draftRoute(row) {
+  const to = (id) => (id ? `drafts/${encodeURIComponent(id)}` : null);
   if (!row.session) return 'drafts';
   if (row.kind === 'trigger') {
     const res = await fetch('/api/results');
     if (!res.ok) throw new Error('Could not read run results.');
     const body = await res.json();
+    // Results holds a card only for a schedule's newest unjudged run.
     const card = body.cards?.find((c) => c.kind === 'trigger' && c.session === row.session);
     if (body.error || card?.drafts_error) throw new Error('Could not read staged drafts.');
-    const id = pendingDraft(card?.drafts);
-    return id ? `drafts/${encodeURIComponent(id)}` : 'drafts';
+    if (!card || body.unreadable || body.truncated || !Array.isArray(card.drafts)) return 'drafts';
+    return to(pendingDraft(card.drafts));
   }
   const res = await fetch('/api/today');
   if (!res.ok) throw new Error('Could not read workflow drafts.');
   const flow = (await res.json()).items?.find((w) => w.workflow && w.session_id === row.session &&
     (row.task ? w.task_id === row.task : w.id === row.workflow));
-  if (!flow?.outbox?.length) return 'drafts';
+  if (!flow || !Array.isArray(flow.outbox)) return 'drafts';
+  if (!flow.outbox.length) return null;
   const list = await fetch('/api/outbox');
   if (!list.ok) throw new Error('Could not read staged drafts.');
+  const pending = (await list.json()).pending;
+  if (!Array.isArray(pending)) return 'drafts';
   // A workflow may span many turns. A draft outside this run's window
   // cannot be attributed to it just because the chat is the same.
-  const id = pendingDraft((await list.json()).pending?.filter((d) =>
+  return to(pendingDraft(pending.filter((d) =>
     flow.outbox.includes(d.id) &&
     (!row.started_at || Date.parse(d.created_at) >= Date.parse(row.started_at)) &&
-    (!row.finished_at || Date.parse(d.created_at) <= Date.parse(row.finished_at))));
-
-  return id ? `drafts/${encodeURIComponent(id)}` : 'drafts';
+    (!row.finished_at || Date.parse(d.created_at) <= Date.parse(row.finished_at)))));
 }

@@ -41,8 +41,9 @@ export function runTitle(r) {
 export function resultLine(r) {
   if (r.questions.length) return r.questions.length === 1 ? 'One question is open.' : `${r.questions.length} questions are open.`;
   if (r.state === 'running') {
-    const turn = r.turn ?? r.turns;
-    return [Number.isInteger(turn) ? `Turn ${turn}` : '', r.current_tool ?? r.tool].filter(Boolean).join(' · ') || 'In progress';
+    // The feed carries no turn or tool for a live run yet; when it does,
+    // they are said here.
+    return 'In progress';
   }
   if (r.state === 'waiting') return 'Could not confirm whether the question is still open.';
   if (r.state === 'unknown') return 'How the run ended is unknown.';

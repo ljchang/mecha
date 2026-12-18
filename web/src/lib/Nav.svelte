@@ -90,14 +90,13 @@
     /* With every feature on, let the bar scroll before labels collide. */
     flex: 1 0 40px;
     min-width: max-content;
-    padding-inline: 5px;
     min-height: 44px;
     /* The frame the unready mark sits against. */
     position: relative;
     color: var(--text-muted);
     background: none;
     border: none;
-    padding: 0;
+    padding: 0 5px;
     cursor: pointer;
     font: inherit;
   }

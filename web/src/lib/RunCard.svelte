@@ -27,9 +27,10 @@
       if (action === 'drafts') {
         const route = await draftRoute(row);
         seen();
-        // No draft matched: the run may have ended on a question since
-        // closed. Say so here; an empty list would say nothing.
-        if (route === 'drafts') note = 'No draft from this run is waiting. Open the run to see what it asked.';
+        // Null is "read, and nothing pending": say so here, where an
+        // empty list would say nothing. A run that could not be looked
+        // up goes to the whole list.
+        if (route === null) note = 'No draft from this run is waiting. Open the run to see what it asked.';
         else navigate(route);
         return;
       }

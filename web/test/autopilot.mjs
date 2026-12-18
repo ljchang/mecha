@@ -135,7 +135,7 @@ test('each section sorts newest first, including two running rows with starts', 
   assert.deepEqual(out.needs.map((r) => r.started_at), [at(9), at(3)]);
   assert.deepEqual(out.running.map((r) => r.started_at), [at(5), at(2)]);
   assert.deepEqual(out.finished.map((r) => r.started_at), [at(4), at(1)]);
-  assert.equal(resultLine({ ...out.running[0], turn: 4, tool: 'fs_read' }), 'Turn 4 · fs_read');
+  assert.equal(resultLine(out.running[0]), 'In progress');
 });
 
 test('a waiting run with no question recorded stays in Needs you, and says so', () => {
@@ -258,8 +258,25 @@ test('only a pending draft belonging to the selected run opens directly', async 
     '/api/outbox': { pending: drafts.slice(1) },
   }[path]));
   assert.equal(await draftRoute({ kind: 'trigger', session: 's' }), 'drafts/d');
+  // A run Results does not hold a card for is not covered, which is not
+  // "nothing waits": it goes to the whole list.
   assert.equal(await draftRoute({ kind: 'trigger', session: 'other' }), 'drafts');
   assert.equal(await draftRoute({ kind: 'task', session: 's', task: 't' }), 'drafts/d');
+  assert.equal(await draftRoute({ kind: 'task', session: 'other', task: 't' }), 'drafts');
+});
+
+test('nothing waiting is said only for a run that was found and read whole', async (t) => {
+  let results = { cards: [{ kind: 'trigger', session: 's', drafts: [{ id: 'old', status: 'released' }] }] };
+  t.mock.method(globalThis, 'fetch', async (path) => Response.json({
+    '/api/results': results,
+    '/api/today': { items: [{ workflow: true, session_id: 's', task_id: 't', outbox: [] }] },
+  }[path]));
+  assert.equal(await draftRoute({ kind: 'trigger', session: 's' }), null);
+  assert.equal(await draftRoute({ kind: 'task', session: 's', task: 't' }), null);
+  results = { ...results, unreadable: 1 };
+  assert.equal(await draftRoute({ kind: 'trigger', session: 's' }), 'drafts');
+  results = { cards: results.cards, truncated: true };
+  assert.equal(await draftRoute({ kind: 'trigger', session: 's' }), 'drafts');
 });
 
 test('a schedules section that answered an error is said, as a failed fetch is', () => {
