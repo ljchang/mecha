@@ -701,11 +701,18 @@ pub(super) async fn enable_unwired(
             mecha_core::browser::vm::Vm::all_but_the_image().map_err(|why| {
                 anyhow::anyhow!("the browser cannot start here ({why}); nothing was switched on")
             })?;
-            if let Err(why) = mecha_core::browser::vm::Vm::find_now() {
-                println!(
+            // Only an image not built is excused (BRM4). A list that
+            // could not be asked is the wall's, and every later start
+            // would refuse on it, so it switches nothing on.
+            match mecha_core::browser::vm::Vm::find_why_now() {
+                Ok(_) => {}
+                Err(mecha_core::browser::vm::Unready::Image(why)) => println!(
                     "The browser's image is not built ({why}); until it is, every start \
                      goes without `browse` and says so."
-                );
+                ),
+                Err(why) => {
+                    anyhow::bail!("the browser cannot start here ({why}); nothing was switched on")
+                }
             }
         } else {
             // What the image cannot fix is asked first, so a Mac without

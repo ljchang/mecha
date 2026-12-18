@@ -363,8 +363,9 @@ impl Drop for Run {
         // Off this thread, which may be the runtime's: a delete waits for
         // the VM to stop. A process that exits first leaves it to the next
         // start's sweep.
-        // A delete that fails leaves a VM this process's sweep will not
-        // reap (its owner is alive), so it is said, never dropped.
+        // A delete that fails leaves a VM running until this process's
+        // next sweep (before its next browse) reaps it as one whose call
+        // has ended, or the next start's does; it is said, never dropped.
         std::thread::spawn(move || {
             let deleted = std::process::Command::new(container)
                 .args(["delete", "--force", &name])
@@ -383,11 +384,11 @@ impl Drop for Run {
                 Ok((_, true)) => {}
                 Ok((status, false)) => tracing::warn!(
                     "browser VM {name} was not deleted at the end of its call ({status}); \
-                     it runs until this mecha exits and the next start's sweep"
+                     it runs until this mecha's next browse or the next start sweeps it"
                 ),
                 Err(e) => tracing::warn!(
                     "browser VM {name} was not deleted at the end of its call ({e}); \
-                     it runs until this mecha exits and the next start's sweep"
+                     it runs until this mecha's next browse or the next start sweeps it"
                 ),
             }
         });
@@ -717,7 +718,8 @@ mod mac {
             Self::find_why_now().map_err(|why| why.to_string())
         }
 
-        fn find_why_now() -> std::result::Result<Vm, Unready> {
+        /// [`Vm::find_now`], saying whether the image is all that is missing.
+        pub fn find_why_now() -> std::result::Result<Vm, Unready> {
             let (container, kernel) = Self::all_but_the_image().map_err(Unready::Wall)?;
             Self::with_this_build(container, kernel)
         }
@@ -761,12 +763,14 @@ mod mac {
                 match fate {
                     Fate::NotOurs | Fate::Live => {}
                     Fate::Reap => {
+                        // A delete that finds none is one another sweep
+                        // or `--rm` beat between the list and here: gone,
+                        // which is all a reap asks.
                         let deleted = command(container)
                             .args(["delete", "--force", &vm.id])
                             .stdout(Stdio::null())
-                            .stderr(Stdio::null())
-                            .status()
-                            .is_ok_and(|s| s.success());
+                            .output()
+                            .is_ok_and(|out| out.status.success() || already_gone(&out.stderr));
                         if deleted {
                             swept.reaped.push(vm.id.clone());
                         } else {
