@@ -170,6 +170,35 @@ pub fn check_corrections(home: &Path) -> Vec<Finding> {
     }
 }
 
+/// The mail events log (`mail_events`): a file that cannot be read, or a
+/// line that cannot, is an arrival or a reply missing from every time
+/// read off it later, and the log cannot be rebuilt. A file that is not
+/// there is a home that has classified no mail yet.
+pub fn check_mail_events(home: &Path) -> Vec<Finding> {
+    let store = crate::mail_events::Store::in_home(home);
+    match store.load() {
+        Err(e) => vec![Finding::unreadable(
+            "mail-events",
+            "the mail events log",
+            format!("{e:#}"),
+        )],
+        Ok(kept) if kept.unreadable > 0 => vec![Finding {
+            component: "mail-events".to_string(),
+            severity: Severity::Attention,
+            summary: format!(
+                "{} line(s) of the mail events log could not be read",
+                kept.unreadable
+            ),
+            detail: format!(
+                "{}: each is a thread's arrival or a reply that no count or time will include.",
+                store.path().display()
+            ),
+            remedy: None,
+        }],
+        Ok(_) => Vec::new(),
+    }
+}
+
 /// The image-learning store (`IMAGE-LEARNING-DESIGN.md` §5): whether it
 /// reads whole, and what of it cannot be scored — a pin the budget refused,
 /// and a pinned picture gone since. Neither is ever a neutral, so each is
@@ -848,6 +877,7 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
     ));
     findings.extend(check_charter(&home.join("charter.toml")));
     findings.extend(check_corrections(home));
+    findings.extend(check_mail_events(home));
     findings.extend(check_image_learning(home));
     findings.extend(check_runs(&home.join("sessions"), charter));
     findings.extend(check_unfinished_forgets(&home.join("sessions")));
@@ -3852,6 +3882,34 @@ mod tests {
             found[0].summary
         );
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// The mail events log, the same three states: no file is silent, a
+    /// line that cannot be read is a finding, and so is a file that cannot.
+    #[test]
+    fn an_unreadable_mail_events_line_or_file_is_a_finding_and_no_file_is_none() {
+        let home = crate::testdir::TestDir::new("doctor-mail-events");
+        assert!(check_mail_events(&home).is_empty());
+        let store = crate::mail_events::Store::in_home(&home);
+        store
+            .append(&[crate::mail_events::Line::classified(
+                "a", "t", "", "notify", "now",
+            )])
+            .unwrap();
+        assert!(check_mail_events(&home).is_empty(), "a whole log is silent");
+        let mut text = std::fs::read_to_string(store.path()).unwrap();
+        text.push_str("not json\n");
+        std::fs::write(store.path(), text).unwrap();
+        let found = check_mail_events(&home);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].summary.starts_with("1 line(s)"), "{found:?}");
+        std::fs::remove_file(store.path()).unwrap();
+        std::fs::create_dir_all(store.path()).unwrap();
+        let found = check_mail_events(&home);
+        assert!(
+            found[0].summary.starts_with("store unreadable"),
+            "{found:?}"
+        );
     }
 
     /// Image learning on over a record that could name its model's picture

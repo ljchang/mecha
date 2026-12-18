@@ -367,6 +367,17 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Count the mail events log: threads classified, by bucket, and
+    /// replies sent through mecha, by who wrote the draft.
+    ///
+    /// Counts only. A reply sent from another mail client is not in this
+    /// log, so it holds no reply rate; `mecha mail score` measures that
+    /// against a corpus.
+    Events {
+        /// Machine output.
+        #[arg(long)]
+        json: bool,
+    },
     /// Grade the classifier against a corpus of mail whose outcome is known.
     ///
     /// **The ground truth is one-sided and the output says so.** A thread the
@@ -584,6 +595,7 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             min_age_hours,
             json,
         } => score(&measured_account(account)?, min_age_hours, json),
+        Cmd::Events { json } => events(json),
         Cmd::Eval {
             account,
             sample,
@@ -1420,6 +1432,9 @@ async fn classify(
 
     let (mut ok, mut failed, mut escalated) = (0u32, 0u32, 0u32);
     let mut prefiltered = 0u32;
+    // Threads classified this sweep whose line on the mail events log
+    // could not be written. Said once at the end; never stops the sweep.
+    let mut unlogged = 0u32;
     // Model calls the description rules added, reported apart so neither
     // `prefiltered` ("disposed without a model") nor `escalated` (triage's own
     // second pass) is made false by them.
@@ -1558,6 +1573,7 @@ async fn classify(
                 write_error.get_or_insert(e);
             } else {
                 prefiltered += 1;
+                log_classified(&store, &rec, Some(rule.as_str()), &mut unlogged);
                 if global.verbose {
                     println!(
                         "  · {} — {} ({})",
@@ -1736,7 +1752,15 @@ async fn classify(
         };
         if let Err(err) = store.put(&rec) {
             write_error.get_or_insert(err);
+        } else {
+            log_classified(&store, &rec, None, &mut unlogged);
         }
+    }
+    if unlogged > 0 {
+        eprintln!(
+            "  ! {unlogged} classified thread(s) were not written to the mail events log; \
+             their arrival will be missing from any time read off it"
+        );
     }
     // Several failures may be the server's or several threads' own — two
     // stuck threads look exactly like an outage by their counts, and the
@@ -2137,6 +2161,43 @@ fn row_to_input(row: &Value) -> ThreadInput {
 /// failures advance it, an outage's do not (`Record::carry_failure`,
 /// `mail_triage::retry_after`). A function so the wiring is testable: drop
 /// the carry and the backoff is decorative, with nothing else to say so.
+/// A thread just classified, on the mail events log
+/// (`mecha_core::mail_events`): its arrival and what it was read as, in the
+/// verdict's closed words (bucket, request type, tags) and the prefilter
+/// rule's when one decided it.
+/// The triage record is already written, so a log line that cannot be is
+/// counted for the sweep's closing line and stops nothing.
+fn log_classified(store: &TriageStore, rec: &Record, rule: Option<&str>, unlogged: &mut u32) {
+    use mecha_core::mail_events::{Line, Store};
+    let Some(verdict) = rec.verdict.as_ref() else {
+        return;
+    };
+    let line = Line {
+        rule: rule.map(str::to_string),
+        request_type: verdict.request_type.clone(),
+        proposed: Some(verdict.proposed.as_str().to_string()),
+        tags: verdict.tags.clone(),
+        ..Line::classified(
+            &rec.account,
+            &rec.thread_id,
+            &rec.date,
+            verdict.bucket.as_str(),
+            &chrono::Utc::now().to_rfc3339(),
+        )
+    };
+    let written = (|| {
+        Store::for_writer(
+            store.root(),
+            &TriageStore::default_root()?,
+            &mecha_core::work::mecha_home()?,
+        )
+        .append(&[line])
+    })();
+    if written.is_err() {
+        *unlogged += 1;
+    }
+}
+
 fn failed_record(
     t: &ThreadInput,
     prev: Option<&Record>,
@@ -2742,6 +2803,60 @@ fn account_from_store(store: &TriageStore, thread_id: &str) -> Result<Option<Str
 /// `triage` rule should ultimately be judged on. It is reported separately
 /// rather than folded in, because merging a hundred behavioural samples with
 /// three explicit corrections would let volume drown the better evidence.
+/// `mecha mail events`: the log's counts, and where the log is.
+fn events(json_out: bool) -> Result<()> {
+    let store = mecha_core::mail_events::Store::in_home(&mecha_core::work::mecha_home()?);
+    let counts = store.load()?.counts();
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&counts)?);
+        return Ok(());
+    }
+    print!("{}", events_text(&counts));
+    println!("\n{}", store.path().display());
+    Ok(())
+}
+
+/// The counts as lines. Says what the log cannot know, every time.
+fn events_text(c: &mecha_core::mail_events::Counts) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let total: usize = c.classified.values().sum();
+    let _ = writeln!(out, "classified  {total}");
+    for (bucket, n) in &c.classified {
+        let _ = writeln!(out, "  {bucket:<12} {n}");
+    }
+    for (title, counts) in [
+        ("decided by a rule, no model", &c.by_rule),
+        ("recognised requests", &c.by_request_type),
+        ("proposed", &c.by_proposed),
+        ("topics", &c.by_tag),
+    ] {
+        if !counts.is_empty() {
+            let _ = writeln!(out, "{title}");
+            for (word, n) in counts {
+                let _ = writeln!(out, "  {word:<18} {n}");
+            }
+        }
+    }
+    let sent: usize = c.replied.values().sum();
+    let _ = writeln!(out, "replies sent through mecha  {sent}");
+    for (who, n) in &c.replied {
+        let _ = writeln!(out, "  {who:<12} {n}");
+    }
+    if c.unknown_events > 0 {
+        let _ = writeln!(
+            out,
+            "{} line(s) of a kind this build does not know",
+            c.unknown_events
+        );
+    }
+    if c.unreadable > 0 {
+        let _ = writeln!(out, "{} line(s) could not be read", c.unreadable);
+    }
+    out.push_str("a reply sent from another mail client is not in this log\n");
+    out
+}
+
 fn score(account: &str, min_age_hours: i64, json_out: bool) -> Result<()> {
     let store = TriageStore::open(TriageStore::default_root()?)?;
     let records: Vec<Record> = store
@@ -4619,6 +4734,98 @@ mod draft_prompt_tests {
             "thread_id": "t1", "account": "campus", "state": "classified"
         }))
         .unwrap()
+    }
+
+    /// A classified thread is one line on the mail events log, with its
+    /// arrival and bucket; a record with no verdict (a failure) writes
+    /// none. A scratch triage store logs inside itself.
+    #[test]
+    fn a_classified_thread_is_logged_with_its_arrival_and_bucket() {
+        use crate::commands::mail::{events_text, log_classified};
+        use mecha_core::mail_triage::TriageStore;
+        let root = mecha_core::testdir::TestDir::new("mail-log");
+        let store = TriageStore::open(root.as_path()).unwrap();
+        let mut unlogged = 0;
+        let mut read: Record = serde_json::from_value(serde_json::json!({
+            "thread_id": "t1", "account": "campus", "state": "classified",
+            "date": "2026-03-02T09:00:00Z",
+            "verdict": {"bucket": "respond", "urgency": "week", "proposed": "reply",
+                        "request_type": "letter", "tags": ["rec-letter"]}
+        }))
+        .unwrap();
+        log_classified(&store, &read, None, &mut unlogged);
+        read.thread_id = "t2".into();
+        read.verdict.as_mut().unwrap().bucket = mecha_core::mail_triage::Bucket::Ignore;
+        log_classified(&store, &read, Some("automated-sender"), &mut unlogged);
+        log_classified(&store, &rec(), None, &mut unlogged);
+        assert_eq!(unlogged, 0);
+
+        let log = mecha_core::mail_events::Store::in_dir(&root.join("mail-events"));
+        let lines = log.load().unwrap().lines;
+        let told: Vec<_> = lines
+            .iter()
+            .map(|l| {
+                (
+                    l.event.as_str(),
+                    l.thread_id.as_str(),
+                    l.arrived_at.as_deref(),
+                    l.bucket.as_deref(),
+                    l.rule.as_deref(),
+                    l.request_type.as_deref(),
+                    l.tags.len(),
+                )
+            })
+            .collect();
+        let at = Some("2026-03-02T09:00:00Z");
+        assert_eq!(
+            told,
+            vec![
+                (
+                    "classified",
+                    "t1",
+                    at,
+                    Some("respond"),
+                    None,
+                    Some("letter"),
+                    1
+                ),
+                (
+                    "classified",
+                    "t2",
+                    at,
+                    Some("ignore"),
+                    Some("automated-sender"),
+                    Some("letter"),
+                    1
+                ),
+            ]
+        );
+        // The triage store still lists its own records with the log inside it.
+        assert!(store.list().unwrap().is_empty());
+
+        // A log that cannot be written is counted, and nothing else happens.
+        std::fs::remove_file(log.path()).unwrap();
+        std::fs::create_dir_all(log.path()).unwrap();
+        log_classified(&store, &read, None, &mut unlogged);
+        assert_eq!(unlogged, 1);
+
+        let text = events_text(
+            &mecha_core::mail_events::Kept {
+                lines,
+                unreadable: 2,
+            }
+            .counts(),
+        );
+        assert!(text.starts_with("classified  2\n"), "{text}");
+        assert!(
+            text.contains("decided by a rule, no model\n  automated-sender"),
+            "{text}"
+        );
+        assert!(text.contains("recognised requests\n  letter"), "{text}");
+        assert!(text.contains("topics\n  rec-letter"), "{text}");
+        assert!(text.contains("replies sent through mecha  0"), "{text}");
+        assert!(text.contains("2 line(s) could not be read"), "{text}");
+        assert!(text.ends_with("not in this log\n"), "{text}");
     }
 
     /// 2026-09-23: "add to calendar" on a faculty-meeting save-the-date

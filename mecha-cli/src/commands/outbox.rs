@@ -1424,8 +1424,43 @@ impl Surface {
         // lookup, so a page-sized answer must not ride every sent item.
         let kept: String = output.content.chars().take(16_384).collect();
         store.resolve_with_output(&item.id, "sent", None, Some(kept), by)?;
+        log_reply(store, item);
         Ok(output.content.trim().to_string())
     }
+}
+
+/// A released reply, on the mail events log (`mecha_core::mail_events`):
+/// the thread, who wrote the draft, and whether it changed before it went.
+/// Every other tool's release writes nothing. The mail is already sent
+/// when this runs, so a log that cannot be written is said and the
+/// release still succeeds; `mecha doctor` reads the log's own distress.
+fn log_reply(store: &OutboxStore, item: &OutboxItem) {
+    use mecha_core::mail_events::{reply_target, Line};
+    let Some((account, thread)) = reply_target(&item.tool, &item.args) else {
+        return;
+    };
+    let line = Line::replied(
+        account,
+        thread,
+        item.author().as_str(),
+        item.edited(),
+        &item.id,
+        &chrono::Utc::now().to_rfc3339(),
+    );
+    let written = reply_log(store).and_then(|log| log.append(&[line]));
+    if let Err(e) = written {
+        eprintln!("mecha: the reply was sent, and the mail events log was not written: {e:#}");
+    }
+}
+
+/// The mail events log a release from `store` writes
+/// (`mail_events::Store::for_writer`).
+fn reply_log(store: &OutboxStore) -> Result<mecha_core::mail_events::Store> {
+    Ok(mecha_core::mail_events::Store::for_writer(
+        store.root(),
+        &OutboxStore::default_root()?,
+        &mecha_core::work::mecha_home()?,
+    ))
 }
 
 /// The argument a held release adds to a reply ([`held_args`]).
@@ -2607,6 +2642,107 @@ mod tests {
         assert_eq!(
             unheld_args(&json!("text"), &["expect_recipients"]),
             json!("text")
+        );
+    }
+
+    /// A released reply is one line on the mail events log: the thread,
+    /// who wrote the draft and whether it changed first. A reply that
+    /// fails writes none, and neither does a release of anything else.
+    #[tokio::test]
+    async fn a_released_reply_is_logged_and_a_failed_one_is_not() {
+        let store = temp_store();
+        let stage = |tool: &str, args: Value| {
+            store
+                .stage(
+                    tool,
+                    OutboxKind::Message,
+                    args,
+                    Default::default(),
+                    mecha_core::outbox::Provenance {
+                        anticipation: None,
+                        filled_defaults: Vec::new(),
+                        session_id: None,
+                        workspace: None,
+                        call_id: None,
+                    },
+                )
+                .unwrap()
+        };
+        let as_written = stage(
+            "mail__mail_reply",
+            json!({"thread_id": "t1", "account": "campus", "body": "Thanks."}),
+        );
+        let changed = stage(
+            "mail__mail_reply",
+            json!({"thread_id": "t2", "body": "Yes."}),
+        );
+        let changed = store
+            .update_args(
+                &changed.id,
+                json!({"thread_id": "t2", "body": "Yes, Tuesday."}),
+                Actor::Owner,
+            )
+            .unwrap();
+
+        let mut surface = empty_surface();
+        surface.tools.registry.insert(Arc::new(Reply {
+            declares: true,
+            got: Arc::new(Mutex::new(Vec::new())),
+        }));
+        let _lock = store.lock().unwrap();
+        for item in [&as_written, &changed] {
+            surface
+                .release(&store, item, Actor::Owner, None)
+                .await
+                .unwrap();
+        }
+        // A tool that is not there: the release fails before any send.
+        let lost = stage("mail__mail_gone", json!({"thread_id": "t3"}));
+        assert!(surface
+            .release(&store, &lost, Actor::Owner, None)
+            .await
+            .is_err());
+
+        let log = reply_log(&store).unwrap();
+        assert!(
+            log.path().starts_with(store.root()),
+            "a scratch outbox logs inside itself: {}",
+            log.path().display()
+        );
+        let lines = log.load().unwrap().lines;
+        let told: Vec<_> = lines
+            .iter()
+            .map(|l| {
+                (
+                    l.event.as_str(),
+                    l.thread_id.as_str(),
+                    l.account.as_deref(),
+                    l.author.as_deref(),
+                    l.edited,
+                    l.outbox_item.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            told,
+            vec![
+                (
+                    "replied",
+                    "t1",
+                    Some("campus"),
+                    Some("model"),
+                    false,
+                    Some(as_written.id.as_str())
+                ),
+                (
+                    "replied",
+                    "t2",
+                    None,
+                    Some("model"),
+                    true,
+                    Some(changed.id.as_str())
+                ),
+            ]
         );
     }
 

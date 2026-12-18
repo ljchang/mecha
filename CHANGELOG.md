@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A log of mail events.** Each thread mecha classifies, and each
+  reply released from the outbox, is appended to
+  `~/.mecha/mail-events/events.jsonl` with its time: the first data for
+  measuring how long replies take. `mecha mail events` prints the
+  counts. A reply sent from another mail client is not in the log.
 - **`mecha review` counts unread run results.** A new `run results` row
   shows how many scheduled runs and woken follow-ups finished and wait
   for your mark, and how long the oldest has waited. `/queues` and the
