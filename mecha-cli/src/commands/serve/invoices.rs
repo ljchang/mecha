@@ -866,20 +866,27 @@ for line in sys.stdin:
         std::fs::write(w.dir.path().join("slow"), "").unwrap();
         let first = marking("t-1", &hash, &["acme-cloud"]);
         let second = marking("t-other", &hash, &["acme-cloud", "other-co"]);
-        let one = mark_at(&w.mail, &w.config, &w.marks, &first, now());
+        // The first says when it has ended, so the second's wait ends on
+        // that and not on a clock: a first mark that ends with nothing on
+        // record would otherwise leave the wait spinning for ever (a CI
+        // job hung 2 h 20 min on it), and a clock short enough to notice
+        // would fail a first mark that is only slow behind the other
+        // tests' turns at `TELLING`.
+        let ended = std::sync::atomic::AtomicBool::new(false);
+        let one = async {
+            let result = mark_at(&w.mail, &w.config, &w.marks, &first, now()).await;
+            ended.store(true, std::sync::atomic::Ordering::SeqCst);
+            result
+        };
         let two = async {
             // Started once the first is on record, while its slow call
-            // to the vault is still out. Bounded: a first mark that ends
-            // or stalls before it is on record would leave this waiting
-            // for ever (a CI job hung 2 h 20 min on it), so it fails by
-            // name, and the first's own result is shown with it.
-            tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                while w.marks.read(december).unwrap().marks.is_empty() {
-                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            // to the vault is still out.
+            while w.marks.read(december).unwrap().marks.is_empty() {
+                if ended.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err("the first mark ended with nothing on record".to_string());
                 }
-            })
-            .await
-            .map_err(|_| "the first mark was not on record within 10 s")?;
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
             mark_at(&w.mail, &w.config, &w.marks, &second, now())
                 .await
                 .map_err(|e| format!("the second mark: {e:?}"))
@@ -887,7 +894,8 @@ for line in sys.stdin:
         // A backstop only: every call in `mark_at` has a deadline of its
         // own (`mail_program_at` 90 s, `McpClient` 120 s), which names the
         // call that stalled, so this sits above them and speaks only if
-        // one of them is lost. `join!` waits for both sides.
+        // one of them is lost. `join!` waits for both sides, and the
+        // second's wait ends when the first does.
         let one = tokio::time::timeout(std::time::Duration::from_secs(300), one);
         let (one, two) = tokio::join!(one, two);
         let one = one.unwrap_or_else(|_| {
