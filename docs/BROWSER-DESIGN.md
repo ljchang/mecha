@@ -847,9 +847,15 @@ what narrow the first step; nothing here removes the second.
   refuses the start of `run`, `chat` or `tui`, and of `serve`'s chat: the
   agent builder is one (`setup::build`), and `serve` comes up
   dashboard-only when it fails, as on any build failure
-  (`ChatState::build`). Whether `serve` should instead drop `browse` and
-  keep chat, as code mode's `serve` path does, is the owner's to rule; BRM4
-  ruled only the image; condition 3, the reaper's
+  (`ChatState::build`). The owner ruled on 2026-12-17 that it stays so:
+  a wall whose state is not known must not look like a working chat, as
+  code mode never drops its tool to keep one. BRM4's image is the one
+  case `serve` keeps chat for, through the same builder, and since nobody
+  reads its log each chat is told once, on its first turn a page is there
+  to read, why `browse` is missing and that a restart picks the built
+  image up (`setup::browse_missing_notice`). An image not built is the
+  one answer not kept for the process: it is asked again, so an agent
+  rebuilt after `mecha features enable browser` has the tool. Condition 3, the reaper's
   query, is asked again by the sweep before each browse, where a failure
   refuses that call. 4 to 7 are checked in each
   run's own VM before Chromium starts, so the probe adds no boot of its own
