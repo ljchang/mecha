@@ -28,6 +28,20 @@ pub struct CallReport {
     pub harness: Calls,
     pub plan: PlanSteps,
     pub runs: RunTable,
+    pub run_errors: RunErrors,
+}
+
+/// Runs a host recorded as having come back as an error
+/// (`Record::RunError`), whether or not they left call rows. A session from
+/// before the record has none, so a zero here is not "no run errored".
+#[derive(Default, Serialize)]
+pub struct RunErrors {
+    pub recorded: usize,
+    /// The part whose failed turn the host dropped before recording: its
+    /// messages and call rows are not on file, so it is in no row of
+    /// [`RunTable`].
+    pub rolled_back: usize,
+    pub by_class: BTreeMap<&'static str, usize>,
 }
 
 #[derive(Default, Serialize)]
@@ -147,6 +161,8 @@ pub struct RunTable {
     pub all: Signals,
     pub with_outcome: Signals,
     pub no_outcome: Signals,
+    /// The part of `no_outcome` with an error on record.
+    pub errored: Signals,
     pub by_stop: BTreeMap<String, Signals>,
     pub ended_on_failed_call: Signals,
     pub no_output: Signals,
@@ -193,6 +209,7 @@ struct Run {
     failures: BTreeMap<(usize, usize), bool>,
     blocked: bool,
     outcome: Option<RunStats>,
+    errored: bool,
 }
 
 impl RunTable {
@@ -223,6 +240,9 @@ impl RunTable {
         add(&mut self.all);
         let Some(stats) = &run.outcome else {
             add(&mut self.no_outcome);
+            if run.errored {
+                add(&mut self.errored);
+            }
             return;
         };
         add(&mut self.with_outcome);
@@ -366,6 +386,20 @@ impl CallReport {
                 Ok(Record::Outcome(stats)) => {
                     if let Some(run) = pending.take().and_then(|id| runs.get_mut(&id)) {
                         run.outcome = Some(stats);
+                    }
+                }
+                // Written where the outcome would have been, so it closes
+                // the same block of calls. A run with no call rows, or one
+                // whose turn was rolled back, is counted here and nowhere in
+                // the run table.
+                Ok(Record::RunError {
+                    class, rolled_back, ..
+                }) => {
+                    self.run_errors.recorded += 1;
+                    self.run_errors.rolled_back += usize::from(rolled_back);
+                    *self.run_errors.by_class.entry(class.as_str()).or_default() += 1;
+                    if let Some(run) = pending.take().and_then(|id| runs.get_mut(&id)) {
+                        run.errored = true;
                     }
                 }
                 Ok(
@@ -785,6 +819,49 @@ mod tests {
             (1, 2, 3, 0, 0)
         );
         assert_eq!(report.runs.all.failed.count, 0);
+    }
+
+    #[test]
+    fn a_recorded_error_is_counted_with_or_without_call_rows() {
+        let home = Home::new();
+        home.write(
+            "a",
+            "chat",
+            vec![
+                // Kept: the failed turn's calls are on file, then the error
+                // where the outcome would have been, then the taint.
+                call("kept", 0, "ran"),
+                json!({"record":"run_error","class":"transport","rolled_back":false}),
+                json!({"record":"taint","private":false,"untrusted":false}),
+                // Rolled back: nothing of the turn is left but the record.
+                json!({"record":"run_error","class":"auth","rolled_back":true}),
+                // A word from a later build still counts as an error.
+                json!({"record":"run_error","class":"a_later_word"}),
+                // A run that simply has no outcome is not an errored one.
+                call("silent", 0, "ran"),
+                // And an error never closes a run that did finish.
+                call("done", 0, "ran"),
+                json!({"record":"outcome","stop_cause":"completed"}),
+                json!({"record":"run_error","class":"transport","rolled_back":true}),
+            ],
+        );
+        let report = home.report();
+        let e = &report.run_errors;
+        assert_eq!((e.recorded, e.rolled_back), (4, 2));
+        assert_eq!(
+            e.by_class,
+            BTreeMap::from([("auth", 1), ("other", 1), ("transport", 2)])
+        );
+        let runs = &report.runs;
+        assert_eq!(
+            (
+                runs.all.runs,
+                runs.no_outcome.runs,
+                runs.errored.runs,
+                runs.with_outcome.runs
+            ),
+            (3, 2, 1, 1)
+        );
     }
 
     #[test]

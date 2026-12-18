@@ -10880,6 +10880,26 @@ observational. No model, prompt, ranking or scheduling decision reads it.
   a late failure on its own settles one too, which is what is left when a
   compaction cut the call's message. A late success whose message was
   cut leaves no record, and that call stays pending.
+- **A run that came back as an error writes `Record::RunError`, before
+  the taint.** A host's error path calls `Session::record_run_error`
+  after `Session::record_run` and before it appends `Record::Taint`. The
+  record holds a `RunErrorClass`, whether the host rolled the failed
+  turn back, and a time. It never holds the error's text, which can
+  carry a server's body: the writer takes the class, so no host can hand
+  it the text. Before the taint, because the memory recorder reads a
+  turn as settled only when the taint is its last record. The record is
+  diagnostic. It is not an outcome, so `Session::outcomes`, the corpus
+  and appraisal do not count it, and nothing that rebuilds a
+  conversation reads it. The call report counts it in
+  `CallReport::run_errors`, with or without call rows, and
+  `RunTable::errored` is the part of the no-outcome row that has one. A
+  rolled-back turn has no call rows and so no row in the run table. A
+  new host that can end a run in `Err` adds the call. A reader with a
+  closed list of records that carry no content names this one
+  (`tool::spans`, the memory recorders), or an errored turn changes how
+  its session is classified. Not written: a chat task turn recorded
+  through `task_record_final`, the memory trial workflows in core, and
+  work with no session.
 
 The design decisions, each of which is a bug if undone:
 

@@ -3206,9 +3206,18 @@ async fn work(
     // early return between here and the restore below leaves the board saying
     // somebody has the ball with no run in flight — the queue growing for a
     // reason nobody can see, which is what the restore exists to prevent.
-    let recording = session
-        .record_run(&recorded, &convo)
-        .and_then(|()| session.append(&mecha_core::session::Record::Taint(convo.taint)));
+    let recording = session.record_run(&recorded, &convo).and_then(|()| {
+        // When there is no outcome, that there is none: the board restores
+        // the status it found, so the session is where a reader learns the
+        // run broke.
+        if let Err(e) = &outcome {
+            let _ = session.record_run_error(
+                mecha_core::session::RunErrorClass::of(e),
+                mecha_core::session::FailedTurn::Kept,
+            );
+        }
+        session.append(&mecha_core::session::Record::Taint(convo.taint))
+    });
     if let Err(e) = &recording {
         eprintln!("warning: this run was not fully recorded: {e:#}");
     }

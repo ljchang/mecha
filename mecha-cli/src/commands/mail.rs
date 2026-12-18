@@ -3955,6 +3955,12 @@ async fn draft(
     )
     .await;
     session.record_run(&recorded, &convo)?;
+    if let Err(e) = &outcome {
+        let _ = session.record_run_error(
+            mecha_core::session::RunErrorClass::of(e),
+            mecha_core::session::FailedTurn::Kept,
+        );
+    }
     session.append(&mecha_core::session::Record::Taint(convo.taint))?;
 
     // Counted before the failure exit, not after: a hold is made, not

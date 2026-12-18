@@ -204,7 +204,8 @@ fn capture_impl(
                     intake.ambient();
                 }
             }
-            Record::Summary { .. } | Record::Call { .. } => {}
+            // A failed turn's class is a closed word and carries nothing in.
+            Record::Summary { .. } | Record::Call { .. } | Record::RunError { .. } => {}
             Record::Taint(recorded) => {
                 ensure!(recorded.private, "ordinary private recall taint missing");
                 ensure!(
@@ -873,8 +874,8 @@ fn capture_open(
             }
             // However the turn stopped, and whether it recorded that at
             // all: a turn the provider failed has no outcome and is still
-            // what happened.
-            Record::Outcome(_) => {}
+            // what happened. Its error record is a closed word.
+            Record::Outcome(_) | Record::RunError { .. } => {}
             _ => walk.intake.unplaced(),
         }
     }

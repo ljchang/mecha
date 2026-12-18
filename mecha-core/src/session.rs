@@ -637,6 +637,112 @@ pub enum Record {
     Program {
         calls: Vec<crate::tool::code::record::ProgramCall>,
     },
+    /// A run that came back as an error and so wrote no [`Record::Outcome`]:
+    /// a provider failure past its retries, a second context overflow, a
+    /// failed goal binding. Before this record the file said nothing, and a
+    /// reader could not tell an errored run from one still going
+    /// (`APPRAISAL-INVENTORY-RESEARCH.md` §11).
+    ///
+    /// **Diagnostic.** Nothing that rebuilds a conversation reads it, no
+    /// corpus reader counts it as a run, and no appraiser signs it yet. It
+    /// carries the failure's class and never its text, which can hold a
+    /// server's body. Written by the host's error path
+    /// ([`Session::record_run_error`]) after the run's messages and before
+    /// the taint, which stays the turn's last record. A build from before this record skips the line as one it cannot parse.
+    RunError {
+        #[serde(default)]
+        class: RunErrorClass,
+        /// Whether the host dropped the failed turn from the conversation
+        /// (`Conversation::roll_back_failed_turn`) before it recorded the
+        /// run. When true the turn's messages and call rows are not on file.
+        #[serde(default)]
+        rolled_back: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ended_at: Option<DateTime<Utc>>,
+    },
+}
+
+/// Why a run came back as an error, as closed words: a
+/// [`ProviderError`](crate::provider::retry::ProviderError)'s class with its
+/// detail dropped, or one of the few other typed failures.
+///
+/// A wire format: a word this build does not know reads as `Other`, and a
+/// new class is added here before a host writes it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunErrorClass {
+    RateLimit,
+    Overloaded,
+    ServerError,
+    Auth,
+    Billing,
+    ContextOverflow,
+    /// The provider rejected the request; the reason it gave is not kept.
+    Invalid,
+    Transport,
+    /// A provider that is not this machine's model was refused a local-only
+    /// request.
+    LocalOnly,
+    /// Anything with no typed class in its chain: a failure mid-stream, a
+    /// failed goal binding, a hook or store that could not be reached.
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+impl RunErrorClass {
+    /// The class of the error a run returned. Walks the whole chain, since a
+    /// host may have added context around the provider's error.
+    pub fn of(error: &anyhow::Error) -> Self {
+        use crate::provider::retry::ProviderError;
+        let typed = error.chain().find_map(|cause| {
+            if cause.is::<crate::provider::LocalOnlyRefused>() {
+                return Some(Self::LocalOnly);
+            }
+            Some(match cause.downcast_ref::<ProviderError>()? {
+                ProviderError::RateLimit { .. } => Self::RateLimit,
+                ProviderError::Overloaded => Self::Overloaded,
+                ProviderError::ServerError => Self::ServerError,
+                ProviderError::Auth => Self::Auth,
+                ProviderError::Billing => Self::Billing,
+                ProviderError::ContextOverflow => Self::ContextOverflow,
+                ProviderError::Invalid(_) => Self::Invalid,
+                ProviderError::Transport => Self::Transport,
+            })
+        });
+        match typed {
+            Some(class) => class,
+            // The loop's own test, which also reads the text: no backend
+            // gives an overflow a usable code.
+            None if crate::agent::is_context_overflow(error) => Self::ContextOverflow,
+            None => Self::Other,
+        }
+    }
+
+    /// The word the record holds.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RateLimit => "rate_limit",
+            Self::Overloaded => "overloaded",
+            Self::ServerError => "server_error",
+            Self::Auth => "auth",
+            Self::Billing => "billing",
+            Self::ContextOverflow => "context_overflow",
+            Self::Invalid => "invalid",
+            Self::Transport => "transport",
+            Self::LocalOnly => "local_only",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// Whether the host kept the failed turn or dropped it before recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailedTurn {
+    /// `Session::record_run` ran on the conversation as the run left it.
+    Kept,
+    /// `Conversation::roll_back_failed_turn` ran first.
+    RolledBack,
 }
 
 /// A late failure's extra tool error, in the one place every outcome reader
@@ -2427,6 +2533,23 @@ impl Session {
         self.append(&outcome_record(outcome))
     }
 
+    /// Record that the run came back as an error: its class, and whether the
+    /// failed turn is on file. The host's error path calls this after
+    /// [`record_run`] and before it appends the taint: the memory recorder
+    /// reads a turn as settled only when the taint is its last record.
+    ///
+    /// Takes the class ([`RunErrorClass::of`]) and never the error, so no
+    /// host can hand it the text. That stays on the surface that showed it.
+    ///
+    /// [`record_run`]: Session::record_run
+    pub fn record_run_error(&self, class: RunErrorClass, turn: FailedTurn) -> Result<()> {
+        self.append(&Record::RunError {
+            class,
+            rolled_back: turn == FailedTurn::RolledBack,
+            ended_at: Some(Utc::now()),
+        })
+    }
+
     /// Every outcome recorded in a transcript, in order, with the model and
     /// provider that were in effect when it was written.
     ///
@@ -2980,6 +3103,9 @@ impl Session {
                 // this rebuilds, so never in a model's context. Its reader is
                 // `Session::programs_ever`.
                 Ok(Record::Program { .. }) => {}
+                // Diagnostic: the errored run's messages, if the host kept
+                // them, are already above as messages.
+                Ok(Record::RunError { .. }) => {}
                 Ok(Record::GoalAnchor { goal }) => {
                     anchors.push((Some(messages.len()), goal.clone()));
                     anchored_since_outcome = true;
@@ -5463,6 +5589,92 @@ mod tests {
         assert_eq!(peeked.model, loaded.model);
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_run_error_is_recorded_as_a_closed_word_and_never_as_an_outcome() {
+        use crate::provider::retry::ProviderError;
+
+        let dir = tmpdir();
+        let session = Session::create(&dir, meta_with_id("20260101T000000-errored")).unwrap();
+        session.append_messages(&[Message::user("go")]).unwrap();
+
+        // A host's context around the provider's error: the class is still
+        // found, and the server's words are not kept.
+        let error = anyhow::Error::new(ProviderError::Invalid("the quay ledger body".into()))
+            .context("asking the model");
+        let class = RunErrorClass::of(&error);
+        assert_eq!(class, RunErrorClass::Invalid);
+        session
+            .record_run_error(class, FailedTurn::RolledBack)
+            .unwrap();
+
+        let text = std::fs::read_to_string(&session.path).unwrap();
+        let line = text.lines().last().unwrap();
+        assert!(!text.contains("quay ledger"), "{line}");
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(row["record"], "run_error");
+        assert_eq!(row["class"], "invalid");
+        assert_eq!(row["rolled_back"], true);
+        assert!(row["ended_at"].is_string());
+
+        // No reader takes it for a run that finished, and the conversation
+        // a resume rebuilds is what it was.
+        assert!(Session::outcomes(&session.path).unwrap().is_empty());
+        let read = Session::read(&session.path).unwrap();
+        assert_eq!(read.convo.messages.len(), 1);
+
+        // The other classes. An overflow that arrived as bare text is still
+        // an overflow, by the loop's own test.
+        let of = |e: anyhow::Error| RunErrorClass::of(&e);
+        assert_eq!(
+            of(ProviderError::Transport.into()),
+            RunErrorClass::Transport
+        );
+        assert_eq!(
+            of(ProviderError::RateLimit { retry_after: None }.into()),
+            RunErrorClass::RateLimit
+        );
+        assert_eq!(
+            of(anyhow::anyhow!("exceed_context_size_error")),
+            RunErrorClass::ContextOverflow
+        );
+        assert_eq!(
+            of(anyhow::anyhow!("the stream closed")),
+            RunErrorClass::Other
+        );
+        for class in [
+            RunErrorClass::RateLimit,
+            RunErrorClass::Overloaded,
+            RunErrorClass::ServerError,
+            RunErrorClass::Auth,
+            RunErrorClass::Billing,
+            RunErrorClass::ContextOverflow,
+            RunErrorClass::Invalid,
+            RunErrorClass::Transport,
+            RunErrorClass::LocalOnly,
+            RunErrorClass::Other,
+        ] {
+            assert_eq!(
+                serde_json::to_value(class).unwrap(),
+                class.as_str(),
+                "the word a reader prints is the word on file"
+            );
+        }
+
+        // A word from a later build, and a record with no class at all.
+        for line in [
+            r#"{"record":"run_error","class":"a_later_word","rolled_back":false}"#,
+            r#"{"record":"run_error"}"#,
+        ] {
+            let Record::RunError {
+                class, rolled_back, ..
+            } = serde_json::from_str(line).unwrap()
+            else {
+                panic!("not a run error: {line}");
+            };
+            assert_eq!((class, rolled_back), (RunErrorClass::Other, false));
+        }
     }
 
     #[test]

@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--json` for the same counts and denominators. A result that arrived
   after its run closed counts for its call, and the repeat column reads
   the count of repeats a run crossed.
+- **A run that ends in an error is recorded in its session.** The record
+  holds the kind of failure (rate limit, authentication, transport and so
+  on) and never the error text. `mecha sessions calls` counts these runs
+  by kind (`run_errors` in JSON). Sessions from before this change hold
+  none.
 - **Browse signed-out sites on Linux.** Set `browser = true` under
   `[features]` to offer `browse`. Each task gets a fresh browser profile.
   Browsing defaults off. Use `--no-browse` to skip it for one run.

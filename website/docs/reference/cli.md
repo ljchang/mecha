@@ -619,8 +619,17 @@ Only runs that recorded the crossing count enter that column
 (`repeats` in JSON). A ceiling is
 a turn, output-token or cost limit. Each cell gives the count and eligible
 runs, with `—` for a missing rate (`null` in JSON). A run without a matching
-outcome has its own row. These observations cannot establish cause. The
+outcome has its own row, and the row under it counts those that recorded
+an error. These observations cannot establish cause. The
 command reads local files, prints no conversation content and takes no action.
+
+Below the table the report counts runs that ended in an error, by kind of
+failure (`run_errors` in JSON): rate limit, overloaded, server error,
+authentication, billing, context overflow, invalid request, transport, a
+local-only refusal, or other. It includes runs that made no tool call, and
+runs whose failed turn a chat dropped from the conversation, neither of
+which has a row in the table. Sessions recorded before this count existed
+hold none, so a zero does not mean no run failed.
 
 `census` counts completed single-run sessions at least 24 hours old and
 estimates how often a failed tool succeeds in the next batch. It groups

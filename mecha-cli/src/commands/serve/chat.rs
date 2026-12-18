@@ -5681,7 +5681,7 @@ fn begin_turn(
             // exactly what memory holds. The rollback happens HERE rather
             // than in the hand-back below so there is one rolled-back state
             // and both readers of it (the file, the next request) agree.
-            Err(_) => {
+            Err(failure) => {
                 conversation.roll_back_failed_turn(before.to_vec());
                 // The one write whose failure reproduces the resume-time 400
                 // this arm exists to prevent — it must not fail silently.
@@ -5692,6 +5692,8 @@ fn begin_turn(
                              session will replay the failed turn: {e:#}"
                         );
                     }
+                    // The turn is gone from the file; that it failed is not.
+                    let _ = session.record_run_error(mecha_core::session::RunErrorClass::of(failure), mecha_core::session::FailedTurn::RolledBack);
                 }
             }
         }

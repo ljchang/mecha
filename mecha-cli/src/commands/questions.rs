@@ -567,9 +567,15 @@ async fn answer_and_resume(
     }
     // The workflow finish bounds this turn in the transcript. Even a
     // failed write must still let the workflow finish and the bell ring.
-    let recording = session
-        .record_run(&recorded, &convo)
-        .and_then(|()| session.append(&Record::Taint(convo.taint)));
+    let recording = session.record_run(&recorded, &convo).and_then(|()| {
+        if let Err(e) = &outcome {
+            let _ = session.record_run_error(
+                mecha_core::session::RunErrorClass::of(e),
+                mecha_core::session::FailedTurn::Kept,
+            );
+        }
+        session.append(&Record::Taint(convo.taint))
+    });
     if recording.is_ok() {
         if let Ok(o) = &outcome {
             if let Err(e) = session.record_outcome(o) {

@@ -1507,6 +1507,11 @@ fn finish_run(
                          will replay the failed turn: {e:#}"
                     )));
                 }
+                // The turn is gone from the file; that it failed is not.
+                let _ = s.record_run_error(
+                    mecha_core::session::RunErrorClass::of(&e),
+                    mecha_core::session::FailedTurn::RolledBack,
+                );
                 let _ = s.append(&Record::Taint(app.convo.taint));
             }
         }
