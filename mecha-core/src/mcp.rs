@@ -1974,15 +1974,11 @@ pub fn vault_reach_refusal(
     if !cfg!(target_os = "macos") {
         return None;
     }
-    // A profile that cannot be built is not one shown to deny: the start is
-    // refused, by that name.
-    let worker = match crate::sandbox::seatbelt::worker_profile(Path::new("/w")) {
-        Ok(profile) => profile,
-        Err(e) => {
-            return refused(format!(
-                "code mode's Seatbelt profile could not be built to be read ({e:#})"
-            ))
-        }
+    let worker = match worker_profile_allows_network(crate::sandbox::seatbelt::worker_profile(
+        Path::new("/w"),
+    )) {
+        Ok(allows) => allows,
+        Err(why) => return refused(why),
     };
     let surfaces = [
         (
@@ -1995,15 +1991,24 @@ pub fn vault_reach_refusal(
             "the layout worker",
             crate::layout::LayoutModel::worker_sandbox(documents.confine, Vec::new()).network,
         ),
-        (
-            "code mode's worker",
-            seatbelt_profile_allows_network(&worker),
-        ),
+        ("code mode's worker", worker),
     ];
     surfaces
         .into_iter()
         .find(|(_, network)| *network)
         .and_then(|(name, _)| refused(format!("Seatbelt confines {name} with the network allowed")))
+}
+
+/// Whether code mode's worker profile allows the network, given the build
+/// of it. A profile that cannot be built is not one shown to deny: that is
+/// the refusal's reason, never "no network allowed here".
+fn worker_profile_allows_network(built: Result<String>) -> std::result::Result<bool, String> {
+    match built {
+        Ok(profile) => Ok(seatbelt_profile_allows_network(&profile)),
+        Err(e) => Err(format!(
+            "code mode's Seatbelt profile could not be built to be read ({e:#})"
+        )),
+    }
 }
 
 /// Whether a Seatbelt profile's text allows any network operation: a rule
@@ -2058,6 +2063,23 @@ mod vault_reach_tests {
             network,
             ..SandboxConfig::default()
         })
+    }
+
+    /// A profile that could not be built refuses by that name; it is never
+    /// read as one that denies the network.
+    #[test]
+    fn a_profile_that_cannot_be_built_is_a_refusal_not_a_denial() {
+        let why = worker_profile_allows_network(Err(anyhow::anyhow!("no HOME"))).unwrap_err();
+        assert!(why.contains("could not be built"), "{why}");
+        assert!(why.contains("no HOME"), "{why}");
+        assert_eq!(
+            worker_profile_allows_network(Ok("(deny default)\n(deny network*)".into())),
+            Ok(false)
+        );
+        assert_eq!(
+            worker_profile_allows_network(Ok("(allow network*)".into())),
+            Ok(true)
+        );
     }
 
     #[test]
