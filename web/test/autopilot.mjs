@@ -138,6 +138,12 @@ test('each section sorts newest first, including two running rows with starts', 
   assert.equal(resultLine({ ...out.running[0], turn: 4, tool: 'fs_read' }), 'Turn 4 · fs_read');
 });
 
+test('a run that needs you with no question on its row does not claim a draft is waiting', () => {
+  const r = { ...schedule(1, 'needs-you'), questions: [] };
+  assert.match(resultLine(r), /question or staged a draft/);
+  assert.doesNotMatch(resultLine(r), /Check Drafts/);
+});
+
 test('a waiting run stays in Needs you when the question store cannot be read', () => {
   const out = runsOf(feed([parked]), null, bell());
   assert.equal(out.needs.length, 1);

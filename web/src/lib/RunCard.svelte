@@ -27,7 +27,10 @@
       if (action === 'drafts') {
         const route = await draftRoute(row);
         seen();
-        navigate(route);
+        // No draft matched: the run may have ended on a question since
+        // closed. Say so here; an empty list would say nothing.
+        if (route === 'drafts') note = 'No draft from this run is waiting. Open the run to see what it asked.';
+        else navigate(route);
         return;
       }
       if (row.kind === 'task') await stopTask(row.task);

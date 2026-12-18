@@ -48,7 +48,9 @@ export function resultLine(r) {
   if (r.state === 'unknown') return 'How the run ended is unknown.';
   if (r.question && r.state === 'done') return 'The question is closed.';
   return {
-    'needs-you': 'Check Drafts for work awaiting review.',
+    // Also how a run that parked a question ends, and the row drops the
+    // question once it is closed, so this cannot say which.
+    'needs-you': 'It asked a question or staged a draft for review.',
     blocked: 'The run could not carry out a requested action.',
     failed: 'The run failed to produce an answer.',
     'delivery-failed': 'The result did not reach its destination.',
@@ -99,7 +101,8 @@ export function runsOf(body, questions, listing, boardOn = true) {
     // A scheduled run that ends between the server's two reads is both a
     // live marker and a ledger row in one answer. The two stamp their own
     // starts, the marker a moment after the record, so they are matched by
-    // name and by starts that close together, never by key. A later run of
+    // name and by starts that close together, never by key. `fire` stamps
+    // the record before it marks the run, so the marker is the later one. A later run of
     // the same schedule starts well outside that window and is kept.
     const ended = key === 'triggers' ? section.rows?.filter((r) => r.state !== 'running') ?? [] : [];
     for (const raw of section.rows ?? []) {
