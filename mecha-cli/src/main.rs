@@ -66,7 +66,8 @@ pub struct GlobalOpts {
     pub workspace: Option<PathBuf>,
 
     /// Approve every tool call without asking. Required for unattended runs
-    /// that need to write or execute anything.
+    /// that need to write or execute anything. On `features enable` it
+    /// answers only whether to build the browser's image on a Mac.
     #[arg(long, short = 'y', global = true)]
     pub yes: bool,
 
@@ -1328,8 +1329,8 @@ mod tests {
 
     /// `mecha features enable browser --yes`, the update skill's line, is
     /// the global `--yes` on an `enable`: what `features::execute` is
-    /// handed as its answer to the install question, before or after the
-    /// subcommand.
+    /// handed as its answer to whether to build the browser's image (and
+    /// to no other install's question), before or after the subcommand.
     #[test]
     fn the_update_skills_enable_carries_the_global_yes() {
         for argv in [

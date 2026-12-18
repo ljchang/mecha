@@ -159,7 +159,7 @@ impl Policy {
             all(feature = "macos-vm-tests", target_os = "macos")
         )
     ))]
-    pub fn for_tests(
+    pub(crate) fn for_tests(
         resolve: impl Fn(String, u16) -> Vec<SocketAddr> + Send + Sync + 'static,
         waived: impl Fn(&str) -> bool + Send + Sync + 'static,
     ) -> Self {
@@ -177,7 +177,7 @@ impl Policy {
             all(feature = "macos-vm-tests", target_os = "macos")
         )
     ))]
-    pub fn for_tests_async<F>(
+    pub(crate) fn for_tests_async<F>(
         resolve: impl Fn(String, u16) -> F + Send + Sync + 'static,
         waived: impl Fn(&str) -> bool + Send + Sync + 'static,
     ) -> Self
