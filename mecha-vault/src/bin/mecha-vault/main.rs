@@ -736,7 +736,15 @@ fn serve_at(
     #[cfg(target_os = "macos")]
     {
         // SAFETY: getuid cannot fail.
-        mecha_vault::accounts::uid_is_one_account(unsafe { libc::getuid() })?;
+        let me = unsafe { libc::getuid() };
+        // At the vault's own socket the account is known by name, which
+        // is what shows the directory was read (`accounts::uid_is_only`);
+        // at a path a caller named (a test's) it is whoever runs it.
+        if socket == Path::new(mecha_vault::relay::SOCKET) {
+            mecha_vault::accounts::uid_is_only(me, mecha_vault::client::MAC_VAULT_USER)?;
+        } else {
+            mecha_vault::accounts::uid_is_one_account(me)?;
+        }
         key_file_is_held(&key_file)?;
         // Warned of, never refused (the owner's ruling, 2026-12-17): the
         // installer refused without FileVault, and a start that refused

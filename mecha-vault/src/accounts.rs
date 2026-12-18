@@ -27,6 +27,24 @@ pub fn uid_is_one_account(uid: u32) -> Result<(), String> {
     }
 }
 
+/// [`uid_is_one_account`], and that account is `name`. Asked where the
+/// name is known, the vault's own: an account Apple shipped onto the
+/// vault's uid, read from the flat file while the directory answered
+/// nothing, is one account at the uid and is not the vault, so the count
+/// alone would pass it. The vault's account is in the directory only, so
+/// finding it by name is what shows the directory was read.
+pub fn uid_is_only(uid: u32, name: &str) -> Result<(), String> {
+    let names = accounts_with_uid(uid)?;
+    match names.as_slice() {
+        [one] if one == name => Ok(()),
+        [] => Err(format!("no account has uid {uid}, `{name}`'s")),
+        _ => Err(format!(
+            "uid {uid} is held by {}, not by `{name}` alone; each could read the vault's key",
+            names.join(", ")
+        )),
+    }
+}
+
 /// Every account the directory lists with `uid`, by name. A read that
 /// ends in an error, or that does not list `root` and `nobody`, is not the
 /// whole directory, and a check over part of it would pass by reading
@@ -94,6 +112,16 @@ mod tests {
         assert_eq!(uid_is_one_account(me), Ok(()));
         assert_eq!(accounts_with_uid(0), Ok(vec!["root".to_string()]));
         let err = uid_is_one_account(4_000_000_000).unwrap_err();
+        assert!(err.contains("no account"), "{err}");
+        // By name: root's uid is root's, and one account under another
+        // name is refused, as is a uid nobody has.
+        assert_eq!(uid_is_only(0, "root"), Ok(()));
+        let err = uid_is_only(0, "_mechavault").unwrap_err();
+        assert!(
+            err.contains("held by root, not by `_mechavault` alone"),
+            "{err}"
+        );
+        let err = uid_is_only(4_000_000_000, "_mechavault").unwrap_err();
         assert!(err.contains("no account"), "{err}");
     }
 }

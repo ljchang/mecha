@@ -105,12 +105,18 @@ fn peer_is_the_vault(socket: &Path, stream: &UnixStream) -> Result<(), Refused> 
             socket.display()
         ))
     })?;
-    answered_by(socket, stream, want)
+    answered_by(socket, stream, want, MAC_VAULT_USER)
 }
 
-/// Whether the other end of `stream` is uid `want`, refused by name if not.
+/// Whether the other end of `stream` is root or uid `want`, the uid of the
+/// account `name` and of no other, refused by name if not.
 #[cfg(target_os = "macos")]
-fn answered_by(socket: &Path, stream: &UnixStream, want: libc::uid_t) -> Result<(), Refused> {
+fn answered_by(
+    socket: &Path,
+    stream: &UnixStream,
+    want: libc::uid_t,
+    name: &str,
+) -> Result<(), Refused> {
     use std::os::fd::AsRawFd;
     let refused = |message: String| Refused {
         kind: RefusalKind::Protocol,
@@ -141,7 +147,7 @@ fn answered_by(socket: &Path, stream: &UnixStream, want: libc::uid_t) -> Result<
             socket.display()
         )));
     }
-    crate::accounts::uid_is_one_account(uid).map_err(|why| {
+    crate::accounts::uid_is_only(uid, name).map_err(|why| {
         refused(format!(
             "what answers at {} is uid {uid}, and {why}; nothing was sent",
             socket.display()
@@ -178,9 +184,13 @@ mod peer_tests {
         let (_accepted, _) = listener.accept().unwrap();
         // SAFETY: getuid cannot fail.
         let me = unsafe { libc::getuid() };
-        // This user is one account's, so as the expected uid it passes.
-        assert_eq!(answered_by(&path, &stream, me), Ok(()));
-        let why = answered_by(&path, &stream, me + 1).unwrap_err();
+        let my_name = crate::accounts::accounts_with_uid(me).unwrap().remove(0);
+        // This user is one account's, so as the expected uid and name it
+        // passes; under another name the same uid is refused.
+        assert_eq!(answered_by(&path, &stream, me, &my_name), Ok(()));
+        let why = answered_by(&path, &stream, me, MAC_VAULT_USER).unwrap_err();
+        assert!(why.message.contains("nothing was sent"), "{why}");
+        let why = answered_by(&path, &stream, me + 1, &my_name).unwrap_err();
         assert!(why.message.contains("nothing was sent"), "{why}");
         assert!(why.message.contains(&format!("uid {me}")), "{why}");
         // Any path but the vault's own is the caller's to vouch for.
