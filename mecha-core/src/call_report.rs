@@ -568,8 +568,11 @@ impl CallReport {
                     // A broken final call need not orphan its siblings' outcome.
                     // Preserve an existing match only with both IDs intact.
                     if let Ok(row) = serde_json::from_str::<serde_json::Value>(line) {
-                        if row["record"] == "call" {
-                            self.unreadable_call_rows += 1;
+                        // A repeat row sits in the same slot, between the
+                        // call rows and the outcome, and the writer may
+                        // leave one half-written.
+                        if row["record"] == "call" || row["record"] == "repeat" {
+                            self.unreadable_call_rows += usize::from(row["record"] == "call");
                             if row["session_id"] == session
                                 && pending.as_ref().is_some_and(|id| row["run_id"] == *id)
                             {
@@ -714,6 +717,27 @@ mod tests {
             assert_eq!(e["by_emotion"].get(name), Some(&Value::Null));
         }
         assert_eq!(report.runs.all.failed.count, 1);
+    }
+
+    #[test]
+    fn a_damaged_repeat_row_keeps_its_run_s_outcome() {
+        let home = Home::new();
+        home.write(
+            "a",
+            "chat",
+            vec![
+                call("r", 0, "ran"),
+                json!({"record":"repeat","run_id":"r","batch":"zero",
+                    "rung":"change","tool":"fixture"}),
+                json!({"record":"outcome","boredom_rungs":{"count":1}}),
+            ],
+        );
+        let report = home.report();
+        assert_eq!(report.unreadable_rows, 1);
+        assert_eq!(report.unreadable_call_rows, 0);
+        assert_eq!(report.runs.with_outcome.runs, 1);
+        // One crossing reported and none readable: no measured rate.
+        assert_eq!(report.emotions.boredom_runs.denominator, 0);
     }
 
     #[test]
