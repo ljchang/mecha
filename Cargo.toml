@@ -40,7 +40,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "str
 # persona plus `shared.db`, opened only by mecha core and never `graph.db`.
 # Ordinary bundled SQLite includes FTS5 for plaintext stores. Enabling core
 # memory-prototype unifies this linkage with its SQLCipher-enabled backend.
-rusqlite = { version = "0.41.1", features = ["bundled", "hooks", "limits"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "hooks", "limits"] }
 serde = { version = "1", features = ["derive"] }
 # `preserve_order`: a tool schema reaches llama-server in the order it is
 # written. Its grammar fixes the order of optional properties, so sorted
@@ -59,8 +59,9 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 # ring one everything else uses, and rustls then refuses to pick a default.
 # Default features off: they would ask for aws-lc-rs again.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-# The roots tokio-tungstenite's own rustls path trusts, the same version.
-webpki-roots = "0.26"
+# The roots tokio-tungstenite's own rustls path trusts. Its 0.26.11 is a shim
+# whose only dependency is 1.0.9, so both paths trust the same bytes.
+webpki-roots = "1.0"
 toml = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -77,13 +78,13 @@ uuid = { version = "1", features = ["v4"] }
 # binding — the wrong direction for the one parser in this repository that
 # reads third-party-authored files.
 #
-# `serde-saphyr` is stable at 1.x, depends on `serde_core` and nothing else,
-# is explicitly designed not to panic on malformed input, carries configurable
-# budgets against resource exhaustion, and refuses tag-driven object
-# instantiation, which is the classic YAML remote-code-execution class. A
+# `serde-saphyr` is pure Rust (no C YAML library underneath; its parser is
+# `granit-parser`), is explicitly designed not to panic on malformed input,
+# carries configurable budgets against resource exhaustion, and refuses
+# tag-driven object instantiation, which is the classic YAML remote-code-execution class. A
 # panic here would take down every run at startup, since skills load before
 # the agent does.
-serde-saphyr = "1"
+serde-saphyr = "2"
 
 [profile.release]
 opt-level = 3
