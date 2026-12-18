@@ -763,4 +763,16 @@ assert.equal(layerHues(null).size, 0);
   assert.equal(by.E.inside, null);
 }
 
+// Copies fold across what providers spell differently: a status other than
+// cancelled, and a title's spacing and capitals.
+{
+  const { agendaRows } = await import('../src/lib/calendar.js');
+  const seg = (key, title, layer, more = {}) => ({ event: { key, title, layer, ...more }, start: 720, end: 780, continued: false, continues: false });
+  const rows = (...segs) => agendaRows(segs, [], null).rows;
+  assert.equal(rows(seg('a', 'Group meeting', 'work', { status: 'confirmed' }), seg('b', 'Group meeting', 'home', { status: 'tentative' })).length, 1);
+  assert.equal(rows(seg('a', 'Group meeting', 'work'), seg('b', 'Group  Meeting ', 'home', { location: 'Room 4' })).length, 1);
+  assert.equal(rows(seg('a', 'Group meeting', 'work'), seg('b', 'Group meeting', 'home', { status: 'cancelled' })).length, 2);
+  assert.equal(rows(seg('a', 'Group meeting', 'work'), seg('b', 'Group seminar', 'home')).length, 2);
+}
+
 console.log('ok   calendar');

@@ -300,11 +300,16 @@ function foldCopies(items, writable) {
       out.push({ ...item });
       continue;
     }
-    const foldable = !e.kind && !!e.title;
+    const foldable = !e.kind && !!e.title?.trim();
     const times = item.start === undefined
       ? [e.start_time, e.end_time]
       : [item.start, item.end, item.continued, item.continues];
-    const key = JSON.stringify([e.title, e.status ?? '', ...times]);
+    // The same meeting reads a little differently on each calendar: one
+    // provider says `confirmed` where another says `tentative`, and a
+    // copied title gains a space or a capital. Only what the page draws
+    // differently keeps copies apart: the words, the times, and cancelled.
+    const title = (e.title ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const key = JSON.stringify([title, e.status === 'cancelled', ...times]);
     const had = foldable && seen.get(key);
     if (had && !had.layers.includes(e.layer)) {
       had.layers.push(e.layer);
