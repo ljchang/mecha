@@ -11051,8 +11051,9 @@ observational. No model, prompt, ranking or scheduling decision reads it.
 - **Keep one `Record::Repeat` per silent crossing.** `RunCalls` captures
   the model batch before a harness check or recall can advance it.
   The shared session writer appends crossings after the call rows and
-  before the taint, even on rollback. The run id, batch, rung, optional
-  distinct target count and registered tool name suffice. An unregistered
+  before the taint, even on rollback. The session id, run id, batch, rung, optional
+  distinct target count and registered tool name suffice; a line whose
+  session id is not its file's is refused by the report, as a call row is. An unregistered
   name stays empty because the model can invent one. These records carry
   no content or capture authority and go with the transcript on forget.
   Older ordinary readers skip unknown lines. Strict memory and dynamic

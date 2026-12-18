@@ -479,12 +479,15 @@ impl CallReport {
                     pending = Some(call.run_id);
                 }
                 Ok(Record::Repeat {
+                    session_id,
                     run_id,
                     batch,
                     rung,
                     ..
                 }) => {
-                    if run_id.is_empty() {
+                    // The call row's guard: a line from another session's
+                    // file is no reading of this one.
+                    if session_id != session || run_id.is_empty() {
                         self.unreadable_rows += 1;
                         continue;
                     }
@@ -630,7 +633,9 @@ mod tests {
                 })
             );
             for mut row in rows {
-                if row["record"] == "call" {
+                if row["record"] == "call"
+                    || (row["record"] == "repeat" && row.get("session_id").is_none())
+                {
                     row["session_id"] = json!(session);
                 }
                 text.push_str(&format!("{row}\n"));
@@ -751,6 +756,9 @@ mod tests {
                 current("stalled"),
                 repeat("stalled", 0),
                 repeat("stalled", 1),
+                // Another session's line, copied into this file: no reading.
+                json!({"record":"repeat","session_id":"elsewhere","run_id":"stalled",
+                    "batch":2,"rung":"change","tool":"fixture"}),
                 outcome(2),
                 current("lost"),
                 outcome(1),

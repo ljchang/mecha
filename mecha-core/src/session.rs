@@ -115,7 +115,7 @@ pub(crate) fn record_run_messages_and_metadata<S>(
                 ordinal = call.ordinal, "could not append call record");
         }
     }
-    for repeat in convo.calls.repeats() {
+    for repeat in convo.calls.repeats(session_id) {
         if let Err(error) = append(sink, &repeat) {
             tracing::warn!(%error, "could not append repeat record");
         }
@@ -427,6 +427,10 @@ pub enum Record {
     /// readers skip the unknown line. Strict memory and dynamic-goal
     /// readers can refuse unknown records to protect their provenance.
     Repeat {
+        /// The session that wrote it, as a call row carries: a line that
+        /// reached another session's file is refused by its reader.
+        #[serde(default)]
+        session_id: String,
         run_id: String,
         batch: usize,
         rung: call::RepeatRung,

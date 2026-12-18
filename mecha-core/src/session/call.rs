@@ -246,13 +246,17 @@ impl RunCalls {
             .push((self.batches.saturating_sub(1), rung, tool.to_owned()));
     }
 
-    pub(super) fn repeats(&self) -> impl Iterator<Item = super::Record> + '_ {
+    pub(super) fn repeats<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> impl Iterator<Item = super::Record> + 'a {
         // A crossing is observed after a batch, so the run has its id. One
         // without is dropped: a diagnostic row never fails the writer.
         let id = self.id.as_ref();
         self.repeats.iter().filter_map(move |(batch, rung, tool)| {
             let (rung, targets) = RepeatRung::from_crossing(*rung);
             Some(super::Record::Repeat {
+                session_id: session_id.to_owned(),
                 run_id: id?.clone(),
                 batch: *batch,
                 rung,
@@ -287,7 +291,8 @@ mod tests {
                 EffectClass::Read
             });
             calls.repeat(rung, "read");
-            let value = serde_json::to_value(calls.repeats().last().unwrap()).unwrap();
+            let value = serde_json::to_value(calls.repeats("s").last().unwrap()).unwrap();
+            assert_eq!(value["session_id"], "s");
             assert_eq!(value["batch"], batch);
             assert_eq!(value["rung"], word);
             assert_eq!(value["targets"], serde_json::json!(count));

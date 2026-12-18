@@ -99,7 +99,8 @@ mod call_record {
                 assert_eq!(repeats[i], &rows[last + 1 + i]);
                 assert_eq!(
                     *repeats[i],
-                    json!({"record":"repeat", "run_id":call["run_id"],
+                    json!({"record":"repeat", "session_id":call["session_id"],
+                    "run_id":call["run_id"],
                     "batch":batch, "rung":rung, "tool":"echo"})
                 );
             }
