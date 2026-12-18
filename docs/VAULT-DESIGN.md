@@ -1381,12 +1381,22 @@ root into the vault's home, `0600`, the vault's, and excludes the file from
 Time Machine; the service reads it at start, with no one at the Mac, after
 any restart. The owner ruled it (V21) for two needs: the agent uses the
 vault with no one at the Mac, and it works reliably. **Its start refuses,
-by name, a key file that is missing, the wrong length, readable by anyone
+by name, a key file that is missing, not a plain file, the wrong length, readable by anyone
 but the vault's user by its mode, carrying any access list (which grants
 past the mode, so `0600` alone shows nothing), or not excluded from Time
 Machine**; the installer
 makes the key and the service never does, so "no key" is never "first
 start".
+
+**The installer refuses a symlink, or anything but a plain file, at the
+key's path** (`install-macos.sh`, `not_a_plain_key`), and asks for it to be
+removed. The vault's home is the vault user's, not root's, so that user can
+put a link there, and the installer runs as root: `chown`, `chmod` and a
+redirect all follow a link, so root would change, or write through to,
+whatever it names. Nothing at the path is not a refusal; the key is then
+made there. By a test (#1125,
+`a_link_where_the_key_goes_is_refused_before_root_touches_it`), not by
+an install on the Mac.
 
 (a) is not built. It is the row closest to Linux's host credential, and
 stronger in one way: the file alone opens nothing even to root. Built, it
