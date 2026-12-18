@@ -10166,7 +10166,9 @@ the app's shell.
   summary never rides in one: it is read at a glance, out of the context
   that marks prose as a model's, and a run that read outside content would
   otherwise choose the words. Autopilot follows the same rule for
-  `runTitle` and `resultLine`. Only the answer controls show the parked
+  `resultLine`. `runTitle` is the run's own name, as the Running now pane
+  draws it, and for a follow-up that name is the model's proposal, which
+  is why the bell carries only the key. Only the answer controls show the parked
   question and its options, with the same warning as the board.
 - **A bell link names a run.** `hrefOf` carries its encoded notification
   id. Two follow-ups can wake in the same chat. `runKey` uses the

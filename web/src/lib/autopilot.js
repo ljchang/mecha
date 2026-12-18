@@ -75,6 +75,12 @@ function time(r) {
   return Number.isFinite(at) ? at : -Infinity;
 }
 
+const MARKER_LAG_MS = 2000;
+function sameStart(record, marker) {
+  const lag = Date.parse(marker.started_at) - Date.parse(record.started_at);
+  return record.name === marker.name && lag >= 0 && lag < MARKER_LAG_MS;
+}
+
 export function runsOf(body, questions, listing, boardOn = true) {
   const { items, state, unread, atLeast } = shown(listing);
   const gaps = [];
@@ -90,10 +96,14 @@ export function runsOf(body, questions, listing, boardOn = true) {
     const section = sectionOf(body, key);
     if (!section.rows || section.unreadable) gaps.push(`${label} could not be read in full.`);
     if (section.truncated) gaps.push(`${label} were cut short.`);
-    // A marker may still be present when the same run reaches the ledger.
-    const ended = new Set(section.rows?.filter((r) => r.state !== 'running').map(runKey));
+    // A scheduled run that ends between the server's two reads is both a
+    // live marker and a ledger row in one answer. The two stamp their own
+    // starts, the marker a moment after the record, so they are matched by
+    // name and by starts that close together, never by key. A later run of
+    // the same schedule starts well outside that window and is kept.
+    const ended = key === 'triggers' ? section.rows?.filter((r) => r.state !== 'running') ?? [] : [];
     for (const raw of section.rows ?? []) {
-      if (raw.state === 'running' && ended.has(runKey(raw))) continue;
+      if (raw.state === 'running' && ended.some((e) => sameStart(e, raw))) continue;
       const r = { ...raw, state: runState(raw.state), questions: [] };
       r.notice = noticeFor(r, items);
       r.key = r.notice?.id ?? runKey(r);

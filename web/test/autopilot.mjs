@@ -133,6 +133,19 @@ test('each section sorts newest first, including two running rows with starts', 
   assert.equal(resultLine({ ...out.running[0], turn: 4, tool: 'fs_read' }), 'Turn 4 · fs_read');
 });
 
+test('a scheduled run seen as both a marker and a ledger row is one card, and its next run is another', () => {
+  const ended = schedule(1000);
+  const marker = { kind: 'trigger', state: 'running', name: 'sweep', started_at: at(1001) };
+  const one = runsOf(feed([marker, ended]), [], bell());
+  assert.equal(one.running.length, 0);
+  assert.equal(one.finished.length, 1);
+  const next = { ...marker, started_at: at(60_000) };
+  const two = runsOf(feed([next, ended]), [], bell());
+  assert.equal(two.running.length, 1);
+  const other = runsOf(feed([{ ...marker, name: 'brief' }, ended]), [], bell());
+  assert.equal(other.running.length, 1);
+});
+
 test('a run is headed by its own name, and what it wrote never supplies the heading or the result', () => {
   for (const kind of ['task', 'follow_up']) {
     const r = { kind, workflow: 'demo-42', task: 't', state: 'done', conclusion: 'done', questions: [],
