@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **List and Board in Tasks → To do.** Move a card between To do,
+  Working on and Done, mark it **Now**, or filter by who has it. Save
+  notes for yourself. A separate comment steers a run, answers its
+  question or starts work in the background.
 - **Autopilot in the web app.** See what needs you, what is running
   and what finished. The bell takes you to the run. Answer a parked
   question, open the chat, stop a task or scheduled run, run a schedule

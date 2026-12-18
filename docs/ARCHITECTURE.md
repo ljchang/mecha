@@ -6896,7 +6896,8 @@ creep back in.
 
 **On the web, the board and the review queues share one tab with
 To do, Review and Jobs** (`web/src/lib/Work.svelte`). The split is by who
-acts next. *To do* is the owner's own tasks. *Review* is what mecha needs
+acts next. *To do* opens on the owner's Next list and can include delegated
+tasks. *Review* is what mecha needs
 a verdict on — results, run questions, the graph queue, the front door and
 proposals. *Jobs* holds scheduled jobs, runs in flight and workflows.
 D4 (2026-12-14, `DRAFTS-HOME-DESIGN.md` §3.4) reverses the Outbox part of
@@ -6918,8 +6919,9 @@ Drafts has its own nav entry at `#drafts`, whatever the board setting.
 The tab uses the shared keymap
 (`web/src/lib/keymap.js`): ↵ and `a` mark done, ⌫ drops, every change held
 `HOLD_MS` with `z` to undo, the circle going through the same hold. To do
-orders by due date across the view (`byDue`), not status-first as the board
-returns it. **The owner's manual order is theirs alone:** a drag (or ⌥↑/⌥↓, or an open card's *move up* / *move down*, the touch
+orders open tasks by due date across the view by default (`compareDue`).
+**The owner's manual order is theirs alone.** A drag (or ⌥↑/⌥↓, or an
+open card's *move up* / *move down*, the touch
 route — HTML5 drag fires nothing for a finger) writes `position` through `/api/tasks/order` → `mecha-graph task-position`,
 the owner's lane, which is deliberately not a `kg_task_update` field, so no
 model can rearrange the list. The first move places every task on screen
@@ -6931,10 +6933,25 @@ read the numbers as one board order. A task that changes status carries its
 old view's number into the new one — a `scheduled` task placed at 1 surfaces
 as `next` tied with the owner's own first — and the tie falls back to the
 board's order until the next drag in that view renumbers it; known, and
-self-healing, rather than rewritten on every status change. The sort
-choice lives for the page's life only (the page stores nothing on the
-device), so a reload starts on due date — the dragged order also breaks
-due-date ties, so it shows through the default view.
+self-healing, rather than rewritten on every status change.
+
+**List and Board share one card and one hold.** `taskView` reads only
+closed choices from the hash so a reload restores the view without
+writing task text to browser storage. `orderTasks` compares positions
+within each list. Only the full owner list writes positions. Renumbering
+a filtered subset would collide with the tasks it hid. A board drag
+uses pointer capture on a grip so a finger elsewhere can still scroll.
+It changes status through `holdStatus`, as does the card's Move control.
+`working` means the owner started work. A live `waiting_on` marker takes
+precedence over every status in `columnOf` and blocks moves. A stale
+marker (`stalled`) must leave the owner free to move the task.
+
+**Saving notes starts nothing.** `writeTask` sends `notes` or `now` to
+the board. Only a comment can supply the singular `note` to `startTask`.
+`commentAction` routes live input to steering and a parked answer to
+`RunQuestion`. An unread question store cannot authorize a fresh start.
+Drafts stay in memory by task or question id across polls and layout
+changes, including after a refusal.
 
 The modal drives the CLI, on the `/triggers` rule, so nothing it can do is
 missing from a script. Three decisions on top of that:
@@ -6968,8 +6985,8 @@ in it would be worse than not offering one.
 
 **A delegated run's seed points at context; it never pastes it.** The prompt
 is built by code from the board record (D4) — name, project, context, dates,
-`defer_until`, the owner's note — plus `captured_from`, the pointer saying
-what asked for the task. What the run may look up is *named*: the mail-thread
+`defer_until`, the owner's instruction for this run — plus `captured_from`, the
+pointer saying what asked for the task. What the run may look up is *named*: the mail-thread
 reader when the capture is mail, and whichever of `kg_search` / `kg_entity` /
 `kg_related` / `kg_timeline` this surface holds. Three rules on it, each a bug
 if undone. **The pointer, never the prose** — `captured_from` can point at

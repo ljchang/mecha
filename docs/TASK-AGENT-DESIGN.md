@@ -10,6 +10,14 @@
 > first draft left is resolved by D12; Part 3 records a refusal, because the
 > KV-offload idea below has now been proposed twice.
 
+> **Web board amendment, 2026-12-17 (B1, B3, D16).** List and Board
+> show the same tasks. The seventh status, `working`, records the owner's
+> move. Mecha's live run also puts a card in Working on. Only the owner
+> sets the single priority flag, `now`. Notes stay on the task. A separate
+> comment steers, answers a parked question or starts a background run.
+> The card names the effect before sending. Asking for options before
+> work starts remains server work. See the task board in `ARCHITECTURE.md`.
+
 Two asks, and they turn out to be one design:
 
 > *"I don't like the horizontal filters on the top… I don't really get what

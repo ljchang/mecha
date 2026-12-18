@@ -272,6 +272,22 @@ export const ROUTES = [
   ],
 
   ['GET', /^\/api\/tasks$/, () => fx.tasks],
+  // Like the bell, edits last until reload. Runs still stop at the demo boundary.
+  ['POST', /^\/api\/tasks\/set$/, (_url, _, init) => {
+    const { task, notes, now, status } = JSON.parse(init.body);
+    const row = fx.tasks.items.find((t) => t.id === task);
+    if (!row) return new Response('No such task.', { status: 404 });
+    if (typeof notes === 'string') row.notes = notes || null;
+    if (typeof now === 'boolean') row.now = now;
+    if (status) row.status = status;
+    return { ok: true, closure: null };
+  }],
+  ['POST', /^\/api\/tasks\/plan$/, (_url, _, init) => ({
+    todo: JSON.parse(init.body).session === 'demo-index' ? [
+      { status: 'completed', content: 'List the folders' },
+      { status: 'in_progress', content: 'Build the index' },
+    ] : [],
+  })],
   ['GET', /^\/api\/questions$/, () => fx.questions],
   ['GET', /^\/api\/background$/, () => fx.background()],
   ['GET', /^\/api\/results$/, (url) => (url.searchParams.get('count') ? { count: fx.results().cards.length, unreadable: 0 } : fx.results())],

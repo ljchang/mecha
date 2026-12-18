@@ -2,9 +2,10 @@ import { apiFetch as fetch } from './api.js';
 import { pendingDraft } from './results.js';
 import { answeredChat } from './question-resume.js';
 
-async function post(path, body) {
+async function post(path, body, keepalive = false) {
   const res = await fetch(path, {
     method: 'POST',
+    keepalive,
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
@@ -12,6 +13,11 @@ async function post(path, body) {
   return res.json().catch(() => null);
 }
 
+// Only the comment goes into the run's singular note. Task notes live
+// on the board and must never be copied into the instruction.
+export const startTask = (task, note) => post('/api/tasks/work', { task, note });
+export const steerTask = (task, text) => post('/api/tasks/steer', { task, text });
+export const writeTask = (task, fields, keepalive) => post('/api/tasks/set', { task, ...fields }, keepalive);
 export const stopTask = (task) => post('/api/tasks/stop', { task });
 export const scheduleAction = (job, action, extra = {}) =>
   post(`/api/jobs/${action}`, { name: job.name, version: job.version, ...extra });
@@ -41,7 +47,7 @@ export function questionActions(state, { load, watch, report, resolved = () => {
         resolved(id);
       } else if (++state.resuming[id] > RESUME_GRACE_POLLS) {
         delete state.resuming[id];
-        report('That answer did not start a run — the outbox route or the graph server is the usual reason. Your words are still in the box. Try again, or run it from a terminal.');
+        report('That answer did not start a run — the outbox route or the graph server is the usual reason. Your words are still in the box. Try again, or run it from a terminal.', questions.find((q) => q.id === id));
       }
     }
   }
@@ -56,7 +62,7 @@ export function questionActions(state, { load, watch, report, resolved = () => {
       const reply = abandon
         ? await post('/api/questions/abandon', { question: id })
         : await post('/api/questions/answer', { question: id, answer });
-      report(null);
+      report(null, q);
       const session = answeredChat(reply);
       if (abandon || session) {
         if (session) {
@@ -70,7 +76,7 @@ export function questionActions(state, { load, watch, report, resolved = () => {
       await load();
       if (!session && !abandon) watch?.();
     } catch (e) {
-      report(String(e?.message ?? e));
+      report(String(e?.message ?? e), q);
     } finally {
       delete state.sending[id];
     }
