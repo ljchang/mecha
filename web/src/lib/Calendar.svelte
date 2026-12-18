@@ -1111,7 +1111,6 @@
   .lrow { display: flex; align-items: flex-start; gap: 10px; min-height: 46px; box-sizing: border-box; background: hsl(var(--h) 35% 26%); border: none; border-radius: 6px; color: var(--text); font: inherit; text-align: left; padding: 7px 10px 8px; cursor: pointer; }
   .lrow.allday { min-height: 44px; padding-top: 5px; padding-bottom: 5px; align-items: center; }
   .lrow.cur { background: hsl(var(--h) 40% 34%); box-shadow: inset 0 0 0 1px hsl(var(--h) 55% 66%); }
-  /* Leave room for the now line when it falls between two members. */
   .lw { flex: 0 0 60px; display: flex; flex-direction: column; gap: 1px; font-family: var(--mono); white-space: nowrap; padding-top: 1px; }
   .ls { font-size: 12.5px; color: var(--text); }
   .le { font-size: 11px; color: hsl(var(--h) 40% 80%); }

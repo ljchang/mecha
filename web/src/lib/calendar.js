@@ -345,42 +345,22 @@ function markHolds(segments) {
 }
 
 /**
- * All-day bars first, then timed rows in start order. A hold precedes
- * events starting with it. `inside` names the most recently started hold
- * still running, by event key. The ends of a clash group and its peak
- * simultaneous count are on each member's `clash`.
- *
- * `nowMinutes` is the minute of this day it is now, or null on any other
- * day. With it each timed row is `past`, `current` or neither, and `nowAt`
- * is the index of the first row that has not started (rows.length when all
- * have, null on a day with no timed event).
+ * The phone week shows folded all-day bars first, then timed rows by
+ * start and end. For today, `current` marks running events and `nowAt`
+ * puts the line before the first event yet to start (rows.length once
+ * all have started, null with no timed events or on another day).
  */
 export function agendaRows(timed, bars, nowMinutes = null, writable = () => false) {
   const rows = foldCopies(bars, writable).map(({ event, layers }) => ({
-    event, layers, allDay: true, past: false, current: false, hold: false, inside: null,
+    event, layers, allDay: true, start: null, end: null, continued: false, continues: false, current: false,
   }));
   const ordered = foldCopies(timed, writable);
-  if (ordered.some((s) => s.hold === undefined)) markHolds(ordered);
-  ordered.sort((a, b) => a.start - b.start || Number(b.hold) - Number(a.hold) || a.end - b.end);
-  const holds = [];
-  for (const s of ordered) {
-    if (s.hold) holds.push(s);
-    const parent = s.hold ? null : holds.findLast((h) => s.start < h.end);
+  ordered.sort((a, b) => a.start - b.start || a.end - b.end);
+  for (const { event, layers, start, end, continued, continues } of ordered) {
     rows.push({
-      ...s, allDay: false, inside: parent?.event.key ?? null,
-      past: nowMinutes !== null && s.end <= nowMinutes,
-      current: nowMinutes !== null && s.start <= nowMinutes && nowMinutes < s.end,
+      event, layers, allDay: false, start, end, continued, continues,
+      current: nowMinutes !== null && start <= nowMinutes && nowMinutes < end,
     });
-  }
-  markClashes(rows);
-  // A joined group is drawn at one indent: its first member's, since that
-  // is where the group began, even when a later member starts after the
-  // hold has ended.
-  let lead = null;
-  for (const r of rows) {
-    if (r.clash?.first) lead = r;
-    else if (r.clash && lead) r.inside = lead.inside;
-    if (!r.clash || r.clash.last) lead = null;
   }
   let nowAt = null;
   if (nowMinutes !== null) {
@@ -390,47 +370,6 @@ export function agendaRows(timed, bars, nowMinutes = null, writable = () => fals
     if (nowAt < 0) nowAt = rows.some((r) => !r.allDay) ? rows.length : null;
   }
   return { rows, nowAt };
-}
-
-// At each start, count only intervals still running. A chain stays
-// together while any member is active, even if the first has finished.
-function markClashes(rows) {
-  let group = [];
-  let ends = [];
-  let atOnce = 0;
-  const close = () => {
-    if (atOnce > 1) {
-      group.forEach((r, i) => {
-        r.clash = { first: i === 0, last: i === group.length - 1, atOnce };
-      });
-    }
-    group = [];
-    ends = [];
-    atOnce = 0;
-  };
-  // A mark (zero length, or one of mecha's own rows) is no clash and ends
-  // none: it waits, and joins the group only if a member follows it while
-  // the group is still running, so the group stays one run of rows.
-  let marks = [];
-  for (const r of rows) {
-    if (r.allDay || r.hold) {
-      close();
-      marks = [];
-      continue;
-    }
-    if (r.start === r.end || r.event?.kind) {
-      marks.push(r);
-      continue;
-    }
-    ends = ends.filter((end) => end > r.start);
-    if (!ends.length) close();
-    else group.push(...marks);
-    marks = [];
-    group.push(r);
-    ends.push(r.end);
-    atOnce = Math.max(atOnce, ends.length);
-  }
-  close();
 }
 
 /** The views, in the order the header offers them. The page opens on `week`

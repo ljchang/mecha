@@ -613,7 +613,7 @@ assert.equal(layerHues(null).size, 0);
 
 // The narrow agenda: an event held on two calendars is one row with both
 // layers, mecha's own rows and untitled ones are never folded, and "now"
-// marks what is over, what is running and where the line goes.
+// marks what is running and where the line goes.
 {
   const { agendaRows } = await import('../src/lib/calendar.js');
   const ev = (key, title, layer, more = {}) => ({ key, title, layer, ...more });
@@ -640,17 +640,17 @@ assert.equal(layerHues(null).size, 0);
   assert.deepEqual(rows[0].layers, ['work', 'shared']);
   assert.deepEqual(rows[2].layers, ['home', 'shared']);
   assert.deepEqual(rows[7].layers, ['work', 'shared']);
-  assert.ok(rows.every((r) => !r.past && !r.current));
+  assert.ok(rows.every((r) => !r.current));
   assert.equal(rows[0].allDay, true);
 
   // 12:30: the morning is over, the noon meeting is running, and the line
   // sits above the first row that has not started.
   const live = agendaRows(timed, bars, 750);
   const by = Object.fromEntries(live.rows.map((r) => [r.event.key, r]));
-  assert.equal(by.a.past, true);
+  assert.equal(by.a.current, false);
   assert.equal(by.c.current, true);
-  assert.equal(by.e.past || by.e.current, false);
-  assert.equal(by.x.past, false);
+  assert.equal(by.e.current, false);
+  assert.equal(by.x.current, false);
   assert.equal(live.rows[live.nowAt].event.key, 'e');
   // After the last one starts, the line goes below everything.
   assert.equal(agendaRows(timed, bars, 1000).nowAt, live.rows.length);
@@ -673,43 +673,27 @@ assert.equal(layerHues(null).size, 0);
     assert.equal(agendaRows(pair, [], null).rows[0].event.key, 'ro');
     assert.equal(agendaRows(pair, [], null, () => true).rows[0].event.key, 'ro');
   }
-  // A zero-length event (a reminder) is over once its minute has come, and is never "running".
+  // A zero-length reminder is never running, even at its start.
   {
-    const [r] = agendaRows([at(ev('r', 'Reminder', 'work'), 420, 420)], [], 750).rows;
-    assert.equal(r.past, true);
-    assert.equal(r.current, false);
-    assert.equal(agendaRows([at(ev('r', 'Reminder', 'work'), 420, 420)], [], 400).rows[0].past, false);
+    const reminder = at(ev('r', 'Reminder', 'work'), 420, 420);
+    for (const now of [400, 420, 750]) {
+      assert.equal(agendaRows([reminder], [], now).rows[0].current, false);
+    }
   }
+  // When two events start together, the earlier end comes first, even
+  // when the grid has already placed the longer event behind the others.
   {
     const item = (key, start, end) => at(ev(key, key, 'work'), start, end);
-    const agenda = (...items) => agendaRows(items, []).rows;
-    const touching = agenda(item('a', 0, 5), item('b', 5, 10), item('c', 6, 6));
-    assert.ok(touching.every((r) => !r.clash));
-    const chain = agenda(item('a', 0, 60), item('b', 30, 90), item('c', 60, 120));
-    assert.deepEqual(chain.map((r) => r.clash), [
-      { first: true, last: false, atOnce: 2 },
-      { first: false, last: false, atOnce: 2 },
-      { first: false, last: true, atOnce: 2 },
-    ]);
-    const triple = agenda(item('a', 0, 60), item('b', 30, 90), item('c', 45, 120));
-    assert.equal(triple[0].clash.atOnce, 3);
-    // The first event bridges two bookings that do not touch one another.
-    const bridge = agenda(item('a', 0, 120), item('b', 30, 60), item('c', 90, 120));
-    assert.ok(bridge.every((r) => r.clash.atOnce === 2));
-    assert.ok(agendaRows([], bars).rows.every((r) => !r.clash && !r.hold && !r.inside));
-    const { rows, nowAt } = agendaRows([
-      item('a', 0, 60), item('band', 0, 180), item('b', 30, 90),
+    const items = [
+      item('band', 0, 180), item('a', 0, 60), item('b', 30, 90),
       item('out', 150, 200), item('next', 180, 210),
-    ], [], 15);
-    assert.equal(rows[0].event.key, 'band');
-    assert.ok(rows[0].hold && !rows[0].clash && rows[0].current);
-    // `next` starts as the band ends, but is joined to `out`, which began inside it.
-    assert.deepEqual(rows.map((r) => r.inside), [null, 'band', 'band', 'band', 'band']);
-    assert.equal(rows[1].clash.atOnce, 2);
-    assert.equal(nowAt, 2);
-    // The later hold ends first. The earlier one still covers the next start.
-    const nested = agenda(item('outer', 0, 300), item('inner', 30, 210), item('a', 60, 90), item('b', 120, 150), item('c', 210, 240));
-    assert.deepEqual(nested.map((r) => r.inside), [null, null, 'inner', 'inner', 'outer']);
+    ];
+    for (const timed of [items, pack(items)]) {
+      const { rows, nowAt } = agendaRows(timed, [], 15);
+      assert.deepEqual(rows.map((r) => r.event.key), ['a', 'band', 'b', 'out', 'next']);
+      assert.deepEqual(rows.map((r) => r.current), [true, true, false, false, false]);
+      assert.equal(nowAt, 2);
+    }
   }
 }
 
@@ -722,7 +706,7 @@ assert.equal(layerHues(null).size, 0);
   assert.equal(agendaRows([seg('a', 'work', { continues: true }), seg('b', 'home', { continues: true })], [], null).rows.length, 1);
 }
 
-// Mecha's own rows and zero-length marks neither make a hold nor end a clash.
+// Mecha's own rows and zero-length marks do not count towards a grid hold.
 {
   const { agendaRows, pack } = await import('../src/lib/calendar.js');
   const seg = (key, start, end, more = {}) => ({ event: { key, title: key, layer: 'work', ...more }, start, end, continued: false, continues: false });
@@ -738,29 +722,9 @@ assert.equal(layerHues(null).size, 0);
   // With two inside, both are.
   assert.deepEqual(pack([seg('offsite', 0, 240), seg('workshop', 0, 240), seg('talk', 30, 60), seg('lunch', 120, 150)]).filter((s) => s.hold).map((s) => s.event.key).sort(), ['offsite', 'workshop']);
 
-  // A job's fire between two overlapping meetings: the clash stands, the
-  // fire sits in the run of rows and is not counted.
+  // A job between overlapping meetings keeps its place in time order.
   const { rows } = agendaRows([seg('standup', 540, 600), seg('digest', 555, 555, { kind: 'job' }), seg('review', 570, 630)], [], null);
   assert.deepEqual(rows.map((r) => r.event.key), ['standup', 'digest', 'review']);
-  assert.deepEqual(rows.map((r) => r.clash?.atOnce), [2, 2, 2]);
-  assert.deepEqual(rows.map((r) => [r.clash.first, r.clash.last]), [[true, false], [false, false], [false, true]]);
-  // A mark after the last member, or between events that do not overlap, joins nothing.
-  const after = agendaRows([seg('standup', 540, 600), seg('review', 570, 630), seg('digest', 620, 620, { kind: 'job' }), seg('later', 700, 730)], [], null).rows;
-  assert.deepEqual(after.map((r) => r.clash?.atOnce ?? null), [2, 2, null, null]);
-  assert.deepEqual(agendaRows([seg('one', 540, 600), seg('digest', 610, 610, { kind: 'job' }), seg('two', 620, 680)], [], null).rows.map((r) => r.clash ?? null), [null, null, null]);
-}
-
-// A clash group that runs past a hold's end is drawn at one indent.
-{
-  const { agendaRows } = await import('../src/lib/calendar.js');
-  const seg = (key, start, end) => ({ event: { key, title: key, layer: 'work' }, start, end, continued: false, continues: false });
-  const { rows } = agendaRows([seg('H', 540, 720), seg('A', 570, 600), seg('B', 630, 660), seg('C', 700, 760), seg('D', 740, 800), seg('E', 900, 930)], [], null);
-  const by = Object.fromEntries(rows.map((r) => [r.event.key, r]));
-  assert.equal(by.H.hold, true);
-  assert.equal(by.C.inside, 'H');
-  assert.equal(by.D.inside, 'H');
-  assert.equal(by.D.clash.last, true);
-  assert.equal(by.E.inside, null);
 }
 
 // Copies fold across what providers spell differently: a status other than
