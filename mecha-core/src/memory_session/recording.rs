@@ -904,11 +904,12 @@ pub(super) fn capture(
             }
             // Nothing here is content the model read that a message or a
             // result does not also carry: what a run cost, a title, the
-            // audit of a recall decision.
+            // audit of a recall decision, the class of a failed run.
             Record::Summary { .. }
             | Record::Title { .. }
             | Record::Call { .. }
             | Record::ChatMemory { .. }
+            | Record::RunError { .. }
             | Record::GoalContextDecision { .. } => {}
             // A rewrite that lists nothing carries nothing to read.
             Record::Rewrite { messages } if messages.is_empty() => {}

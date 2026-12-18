@@ -1666,6 +1666,13 @@ async fn run_agent(
         asker.stamp_taint(convo.taint);
     }
     session.record_run(&recorded, &convo)?;
+    // The ledger row says a run errored; the session says so too.
+    if let Err(e) = &outcome {
+        let _ = session.record_run_error(
+            mecha_core::session::RunErrorClass::of(e),
+            mecha_core::session::FailedTurn::Kept,
+        );
+    }
     session.append(&Record::Taint(convo.taint))?;
     if let Some(mb) = &prepared.mailbox {
         mb.detach(&session.meta.id);

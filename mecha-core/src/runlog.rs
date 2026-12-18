@@ -902,6 +902,9 @@ fn exhaustive(record: &Record) {
         // Not ignored: `Session::outcomes_attributed`, which the scan reads,
         // adds it to its run's tool errors.
         Record::LateFailure { .. } => {}
+        // Ignored on purpose: an errored run is not an outcome, so it is in
+        // no rate here. Its reader is the call report.
+        Record::RunError { .. } => {}
     }
 }
 

@@ -892,7 +892,13 @@ async fn run_turn(
             let completed = outcome.stop_cause == mecha_core::agent::StopCause::Completed;
             (completed, Some(format!("{:?}", outcome.stop_cause)))
         }
-        Err(_) => (false, None),
+        Err(e) => {
+            let _ = runtime.session.record_run_error(
+                mecha_core::session::RunErrorClass::of(&e),
+                mecha_core::session::FailedTurn::Kept,
+            );
+            (false, None)
+        }
     };
     recorded &= runtime
         .session

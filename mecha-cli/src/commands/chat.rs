@@ -797,6 +797,10 @@ pub async fn execute(
                     if let Err(error) = s.record_run(&recorded, &convo) {
                         eprintln!("chat recording failed: {error:#}");
                     }
+                    let _ = s.record_run_error(
+                        mecha_core::session::RunErrorClass::of(&e),
+                        mecha_core::session::FailedTurn::Kept,
+                    );
                     let _ = s.append(&Record::Taint(convo.taint));
                     report_memory(&memory.finish_turn(turn));
                     break;
@@ -825,6 +829,11 @@ pub async fn execute(
                              this session will replay the failed turn: {e:#}"
                         );
                     }
+                    // The turn is gone from the file; that it failed is not.
+                    let _ = s.record_run_error(
+                        mecha_core::session::RunErrorClass::of(&e),
+                        mecha_core::session::FailedTurn::RolledBack,
+                    );
                     let _ = s.append(&Record::Taint(convo.taint));
                 }
                 // An ordinary chat's failed turn is rolled back like any

@@ -298,7 +298,10 @@ pub fn held_outside_content(transcript: &str) -> bool {
             // written in again: in the first real index, 195 passages of
             // nine chats that nothing from outside had entered.
             | Record::PendingNote { .. }
-            | Record::LateFailure { .. } => {}
+            | Record::LateFailure { .. }
+            // A host's error path writes this beside the run's checkpoint:
+            // one closed word and a flag, never the error's text.
+            | Record::RunError { .. } => {}
             // And anything else leaves the session uncovered: a record kind
             // added later has to be named above to count as carrying
             // nothing, and one that carries content (a late result does)
@@ -2085,6 +2088,12 @@ mod tests {
                 Record::LateFailure {
                     run: 0,
                     tool_use_id: "o9".into(),
+                },
+                // And what a host writes when a run comes back as an error.
+                Record::RunError {
+                    class: crate::session::RunErrorClass::Transport,
+                    rolled_back: true,
+                    ended_at: None,
                 },
             ] {
                 writeln!(file, "{}", serde_json::to_string(&late).unwrap()).unwrap();

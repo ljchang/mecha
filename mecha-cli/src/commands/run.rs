@@ -1031,6 +1031,17 @@ pub async fn execute(
         // read a hostile page hands the model that page with the interlock
         // disarmed — the exact hole that was closed for the other two
         // front-ends and left open here.
+        //
+        // Before it, when the run came back as an error, the record that
+        // says so: the file had nothing where the outcome would have been.
+        // Ahead of the taint so the checkpoint stays the turn's last record,
+        // and never worth failing the exit for.
+        if let Err(e) = &result {
+            let _ = s.record_run_error(
+                mecha_core::session::RunErrorClass::of(e),
+                mecha_core::session::FailedTurn::Kept,
+            );
+        }
         s.append(&Record::Taint(convo.taint))?;
     }
 

@@ -783,6 +783,12 @@ async fn triage(
         )
         .await;
         session.record_run(&recorded, &convo)?;
+        if let Err(e) = &outcome {
+            let _ = session.record_run_error(
+                mecha_core::session::RunErrorClass::of(e),
+                mecha_core::session::FailedTurn::Kept,
+            );
+        }
         // Taint too, like every other front-end that writes a session. It
         // cannot be recovered by reading the transcript back, because it keys
         // off *provenance* and the transcript stores only content — so without

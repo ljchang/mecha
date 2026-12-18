@@ -5627,11 +5627,12 @@ impl PersonaChats {
                 }
                 // The record agrees with the rollback, or a resume replays
                 // the failed turn (the assistant's rule, `chat::begin_turn`).
-                Err(_) => {
+                Err(failure) => {
                     conversation.roll_back_failed_turn(before.to_vec());
                     if let Err(e) = session.record_run(&before, &conversation) {
                         tracing::warn!("a persona chat's rollback was not recorded: {e:#}");
                     }
+                    let _ = session.record_run_error(mecha_core::session::RunErrorClass::of(failure), mecha_core::session::FailedTurn::RolledBack);
                 }
             }
             let _ = session.append(&Record::Taint(conversation.taint));
