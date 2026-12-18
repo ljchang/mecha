@@ -321,7 +321,8 @@ fn in_use() -> &'static std::sync::Mutex<std::collections::BTreeSet<String>> {
 /// in use, for the life of the process: the Mac tests, which start VMs
 /// under this process's labels themselves. Unmarked, the sweep of any
 /// launch beside them would take such a VM for one whose call has ended.
-pub fn mark_in_use(name: &str) {
+#[cfg(all(test, target_os = "macos", feature = "macos-vm-tests"))]
+pub(crate) fn mark_in_use(name: &str) {
     in_use()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -637,12 +638,10 @@ mod mac {
         /// [`Vm::find`], saying whether the image is all that is missing.
         pub fn find_why() -> std::result::Result<Vm, Unready> {
             static FOUND: OnceLock<std::result::Result<Vm, Unready>> = OnceLock::new();
-            static WALL: OnceLock<std::result::Result<(PathBuf, PathBuf), String>> =
-                OnceLock::new();
             if let Some(kept) = FOUND.get() {
                 return kept.clone();
             }
-            let answer = match WALL.get_or_init(Self::all_but_the_image).clone() {
+            let answer = match Self::wall_kept() {
                 Ok((container, kernel)) => Self::with_this_build(container, kernel),
                 Err(why) => Err(Unready::Wall(why)),
             };
@@ -650,6 +649,25 @@ mod mac {
                 Err(Unready::Image(why)) => Err(Unready::Image(why)),
                 answer => FOUND.get_or_init(|| answer).clone(),
             }
+        }
+
+        /// [`Vm::all_but_the_image`], asked once per process and kept.
+        fn wall_kept() -> std::result::Result<(PathBuf, PathBuf), String> {
+            static WALL: OnceLock<std::result::Result<(PathBuf, PathBuf), String>> =
+                OnceLock::new();
+            WALL.get_or_init(Self::all_but_the_image).clone()
+        }
+
+        /// The sweep for a start whose image is not built (BRM4). That
+        /// start registers no `browse`, so no call's sweep would follow,
+        /// and it is the start right after an upgrade, when a VM left by
+        /// a killed client of the build before is likeliest; unswept, it
+        /// holds its memory until the image is built and a page is asked
+        /// for. The sweep needs `container` and its service, never the
+        /// image.
+        pub fn sweep_without_the_image() -> std::result::Result<Swept, String> {
+            let (container, _) = Self::wall_kept()?;
+            sweep_with(&container)
         }
 
         /// Whether `container` holds the image this build of mecha names.
@@ -691,7 +709,14 @@ mod mac {
         /// browser VM whose owner is gone deleted. A query that fails is
         /// an error, which refuses the start.
         pub fn sweep(&self) -> std::result::Result<Swept, String> {
-            let out = command(&self.container)
+            sweep_with(&self.container)
+        }
+    }
+
+    /// [`Vm::sweep`], with the `container` to ask.
+    pub(super) fn sweep_with(container: &Path) -> std::result::Result<Swept, String> {
+        {
+            let out = command(container)
                 .args(["list", "--all", "--format", "json"])
                 .output()
                 .map_err(|e| format!("the reaper's query could not be run: {e}"))?;
@@ -719,7 +744,7 @@ mod mac {
                 match fate {
                     Fate::NotOurs | Fate::Live => {}
                     Fate::Reap => {
-                        let deleted = command(&self.container)
+                        let deleted = command(container)
                             .args(["delete", "--force", &vm.id])
                             .stdout(Stdio::null())
                             .stderr(Stdio::null())
@@ -739,7 +764,9 @@ mod mac {
             }
             Ok(swept)
         }
+    }
 
+    impl Vm {
         /// This run's arguments, and the guard that deletes its VM.
         pub fn run_args(&self, inside: &Inside) -> Result<(Vec<String>, Run)> {
             let name = format!("{NAME_PREFIX}{}", uuid::Uuid::new_v4().simple());
@@ -1146,6 +1173,29 @@ mod mac_tests {
             std::env::var_os("MECHA_TEST_REQUIRE_BACKENDS").is_none(),
             "MECHA_TEST_REQUIRE_BACKENDS is set and the browser's VM tests were left out: \
              run with --features macos-vm-tests"
+        );
+    }
+
+    /// The sweep asks `container` alone, so a start whose image is not
+    /// built can run it: a VM whose owner is gone is deleted by name, and
+    /// one that is not the browser's is left.
+    #[test]
+    fn the_sweep_needs_only_container_and_deletes_a_vm_whose_owner_is_gone() {
+        let dir = TestDir::new("browser-vm");
+        let deleted = dir.join("deleted");
+        let body = format!(
+            r#"case "$1" in
+list) echo '[{{"id":"mecha-browser-gone","status":{{"state":"running"}},"configuration":{{"id":"mecha-browser-gone","labels":{{"mecha.browser.pid":"2147483646","mecha.browser.started":"2.000000"}}}}}},{{"id":"buildkit","status":{{}},"configuration":{{"labels":{{}}}}}}]' ;;
+delete) echo "$3" >> '{}' ;;
+esac"#,
+            deleted.display()
+        );
+        let swept = super::mac::sweep_with(&script(&dir, "container", &body)).unwrap();
+        assert_eq!(swept.reaped, ["mecha-browser-gone"]);
+        assert!(swept.left.is_empty(), "{:?}", swept.left);
+        assert_eq!(
+            std::fs::read_to_string(&deleted).unwrap().trim(),
+            "mecha-browser-gone"
         );
     }
 

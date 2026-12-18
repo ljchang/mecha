@@ -277,6 +277,9 @@ impl Launcher {
     /// The command that boots this run's VM, named for the run and
     /// labelled with its owner, and the guard that deletes it.
     fn wall(&self, _scratch: &Path) -> Result<(tokio::process::Command, Option<super::vm::Run>)> {
+        // Swept here too, though `browse` has just swept in its preflight:
+        // this is the one place every launch passes, and a launcher taken
+        // without that preflight must still not boot beside a left VM.
         self.vm.sweep().map_err(anyhow::Error::msg)?;
         let (args, run) = self.vm.run_args(&self.inside())?;
         let mut command = tokio::process::Command::new(&self.vm.container);

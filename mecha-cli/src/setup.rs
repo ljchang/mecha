@@ -2948,6 +2948,12 @@ fn browse_launcher(
         mecha_core::browser::vm::Vm::find_why()
     {
         eprintln!("mecha: warning: {BROWSE} is off for this start: {why}");
+        // No `browse`, so no call's sweep follows: a VM a killed client
+        // of the build before left is reaped here or not until the image
+        // is built. A sweep that fails stops nothing; no VM starts.
+        if let Err(why) = mecha_core::browser::vm::Vm::sweep_without_the_image() {
+            eprintln!("mecha: warning: the browser's left VMs were not swept: {why}");
+        }
         return Ok(None);
     }
     Launcher::find()
