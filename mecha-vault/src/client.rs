@@ -137,7 +137,7 @@ fn answered_by(
     if uid != want {
         return Err(refused(format!(
             "what answers at {} is uid {uid}, not root's or the vault's \
-             (`{MAC_VAULT_USER}`, uid {want}); nothing was sent",
+             (`{name}`, uid {want}); nothing was sent",
             socket.display()
         )));
     }
