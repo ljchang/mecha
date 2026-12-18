@@ -88,7 +88,7 @@ fn error_and_unfinished_tail_cost_only_their_own_runs() {
 }
 
 #[test]
-fn all_adjacent_settled_pairs_need_a_finished_next_call() {
+fn settled_pairs_need_a_finished_next_call_and_a_whole_prefix() {
     let f = Fixture::new();
     let mut rs = session("pairs");
     let good = ("a", "x", json!({}), Some(("ok", false)));
@@ -111,6 +111,9 @@ fn all_adjacent_settled_pairs_need_a_finished_next_call() {
     );
     batch(&mut rs, std::slice::from_ref(&good));
     batch(&mut rs, &[good.clone(), ("f", "u", json!({}), None)]);
+    // After a batch with a missing result the prefix has a hole, so
+    // the two settled batches that follow make no point between them.
+    batch(&mut rs, std::slice::from_ref(&good));
     batch(&mut rs, &[good]);
     f.save(&rs);
     let v = report(&f);

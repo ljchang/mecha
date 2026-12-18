@@ -53,12 +53,16 @@ pub(super) fn boundaries(
     out: &mut Vec<bool>,
 ) {
     let (_, batches, _) = calls(messages, None, gates);
-    for pair in batches.windows(2) {
+    // The prefix is whole or there is no point (CONCEPT-POINT-DESIGN §3).
+    // A call with no result leaves a hole in what a pattern is matched
+    // against, so nothing from the first unsettled batch on is a point.
+    let whole = batches
+        .iter()
+        .position(|b| b.outstanding != 0)
+        .unwrap_or(batches.len());
+    for pair in batches[..whole].windows(2) {
         let next = &pair[1];
-        if pair[0].outstanding == 0
-            && next.outstanding == 0
-            && !(next.failed.is_empty() && next.passed.is_empty())
-        {
+        if !(next.failed.is_empty() && next.passed.is_empty()) {
             out.push(next.failed.is_empty());
         }
     }
