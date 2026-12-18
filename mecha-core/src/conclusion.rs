@@ -394,13 +394,12 @@ impl Turn {
 
     pub fn ending(&self, errored: bool, asked: bool) -> Ending {
         let facts = turn_facts(self.stats.as_ref(), errored, asked);
-        if !self.skipped {
+        // A failed append can leave no line to skip. Compare blocked sends
+        // alone: RunStats also counts host calls inside a code program.
+        if !self.skipped && self.calls.sends >= facts.blocked_sends {
             return self.calls.ending(facts);
         }
-        // A line could not be read, so the rows are a partial set and must
-        // not overrule the outcome's own counts: the unread line may be
-        // the refused send. The counts conclude; the rows that were read
-        // may still name the guard of a block the counts found.
+        // Partial rows can still name the guard of a block the outcome found.
         let mut ending = Calls::default().ending(facts);
         if ending.conclusion == Conclusion::Blocked {
             ending.blocked_by = self.calls.guard;
@@ -831,6 +830,22 @@ mod tests {
         let torn = Turn::read(&path, None).unwrap().ending(false, false);
         assert_eq!(torn.conclusion, Conclusion::Blocked);
         assert_eq!(torn.blocked_by, None);
+    }
+
+    #[test]
+    fn a_missing_call_row_cannot_erase_a_blocked_send() {
+        let dir = crate::testdir::TestDir::new("missing-send");
+        let path = dir.join("test.jsonl");
+        let ran = call("ran", None, 0);
+        let outcome = serde_json::json!({"record":"outcome","stop_cause":"completed",
+            "tool_calls":2, "tool_denied":1, "blocked_sends":1});
+        std::fs::write(&path, format!("{ran}\n{outcome}\n")).unwrap();
+        let turn = Turn::read(&path, None).unwrap();
+        assert!(!turn.skipped);
+        let ending = turn.ending(false, false);
+        assert_eq!(ending.conclusion, Conclusion::Blocked);
+        assert_eq!(ending.blocked_sends, 1);
+        assert_eq!(ending.blocked_by, None);
     }
 
     #[test]
