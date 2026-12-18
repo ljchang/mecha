@@ -2,9 +2,15 @@
 
 2026-12-18. A proposed change to two frozen contracts:
 `CONCEPT-CENSUS-DESIGN.md` (it would be census version 3) and
-`CONCEPT-EVAL-DESIGN.md` (contract version 2). Nothing here is built.
-Neither contract is edited: each says a change makes a new version, and
-this document is that version's text until it is built and run.
+`CONCEPT-EVAL-DESIGN.md` (contract version 2). Neither contract is
+edited: each says a change makes a new version, and this document is
+that version's text.
+
+**What is built.** The census half, §2 to §6, is `census::version3`,
+printed beside version 1 by `mecha sessions census`. Not built: floor
+groups and census version 2's entity counts, and everything in §7
+below the census rows (`concept_search`, the manifest and scoring
+changes, the driver, the shadow reader).
 
 **What is ruled and what is not.** On 2026-12-18 the owner ruled the
 direction of §2 and §3: change the forecast to one every run can
