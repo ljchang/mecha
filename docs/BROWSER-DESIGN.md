@@ -1006,8 +1006,32 @@ what narrow the first step; nothing here removes the second.
   `--yes` said, so with no terminal it declined; #1123 passes the flag
   through (`the_update_skills_enable_carries_the_global_yes`), and with a
   current image the command builds nothing and asks nothing.
-- **Image upkeep.** The pinned Chrome for Testing needs moving forward for
-  security fixes, by a new pin; the `update` skill says to rebuild.
+- **Image upkeep, and two pins that are behind on security today.** Both
+  are owed, neither is in step 7, and the owner is told of both with its
+  merge.
+  - *The browser.* 160.0.8195.19 is not a stable-channel build: read
+    2026-12-18, Chrome for Testing's stable is 159.0.8154.112, beta
+    161.0.8219.4, and the pin is a milestone-160 snapshot, the one
+    Playwright 1.66 happened to carry when the build was chosen (BRM3). A
+    Chrome for Testing build is never patched in place, and milestone 160
+    is not the line stable's fixes land on, so the browser that renders
+    hostile pages here has whatever was fixed by that snapshot and nothing
+    since. Owed: move the pin to a stable-channel build for Linux arm64
+    and keep it moving with Chrome's release train, which is a new pin
+    and a new hash each time, not mecha's own source hash; §12.4's
+    requests are measured again on each. It bears on §12.2 item 7 and
+    condition 6, which count Chromium's own sandbox as a layer. The
+    `update` skill rebuilds the image an upgrade names; it does not move
+    the pin.
+  - *`container`.* 1.8.0 (2026-12-15) opens with nine security
+    advisories (research §1's release row), several in host-side EXT4
+    parsing of data a guest can write, which is the kind of step §12.3
+    names as what remains between the guest's root and the Mac. Condition
+    1 refuses 1.8.0, so the pin holds mecha on the version without those
+    fixes. What of them a browser VM can reach, with `--read-only`, no
+    `-v` and no published socket, is not assessed. Owed: move the pin to
+    1.8.0 (CLI version, kernel hash, `vminit` digest) and run step 7's
+    gate and §12.2's items again on it.
 - **CPU**: M-C6 (the `--cpus` ceiling holds); §12.3 sets `--cpus` from it.
 - **Memory per run**: M-C5 (whether the guest's OOM killer enforces
   `--memory`) and M-C13 (host memory per VM, idle and at peak). Measured
