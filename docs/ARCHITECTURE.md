@@ -4437,8 +4437,10 @@ since a uid check over part of the directory passes by reading nothing.
 `daemon_profile`), a Mac's form of the Linux unit's `Protect*` lines,
 since the service parses vendors' bytes in its own process: its own
 directory, the definitions read only, TCP out and the resolver, and the
-socket's path inbound, which launchd needs before it hands the socket
-over. **The vault serves launchd's socket only where the kernel says it
+socket's path inbound and its directory's own path for `file-write-create`
+(nothing in it), both of which launchd asks before it hands the socket
+over: without either, `launch_activate_socket` fails with 159 and the
+vault never serves (the first install under the profile, 2026-12-18). **The vault serves launchd's socket only where the kernel says it
 is confined** (`sandbox_check`, `confinement_refusal`), so a plist that
 lost the wrapper refuses the start rather than serving open.
 
