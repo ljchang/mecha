@@ -713,9 +713,16 @@
             {@render monthGridView()}
           </div>
         {/if}
-      {:else if wide}
-        <aside class="layers">{@render layerList()}</aside>
-        <div class="grid">
+      {:else if wide || view === 'day'}
+        {#if wide}
+          <aside class="layers">{@render layerList()}</aside>
+        {:else}
+          <details class="fold above">
+            <summary><span class="tri" aria-hidden="true">▸</span> Calendars{#if hiddenCount} · {hiddenCount} hidden{/if}</summary>
+            {@render layerList()}
+          </details>
+        {/if}
+        <div class="grid" class:phone={!wide}>
           <div class="dayhead">
             <div class="gutter"></div>
             {#each dates as d (d)}
@@ -807,15 +814,9 @@
               <div class="lhead">{dayLabel(day.date)}</div>
               {#each agenda.rows as r, n (r.event.key + day.date)}
                 {#if agenda.nowAt === n}<div class="lnow"><span class="sr">Now, </span><span>{clock(now.minutes)}</span></div>{/if}
-                {#if r.clash?.first}<div class="clash">{r.clash.atOnce} at once</div>{/if}
                 <button
                   class="lrow"
                   class:allday={r.allDay}
-                  class:hold={r.hold}
-                  class:inside={r.inside !== null}
-                  class:joinPrev={r.clash && !r.clash.first}
-                  class:joinNext={r.clash && !r.clash.last}
-                  class:past={r.past}
                   class:cur={r.current}
                   class:pend={r.event.kind === 'pending'}
                   class:faint={r.event.status === 'cancelled'}
@@ -1083,6 +1084,17 @@
   .stale { outline: 1px dashed hsl(var(--h) 45% 60%); outline-offset: -1px; background: hsl(var(--h) 25% 20%); }
 
   .list { flex: 1; overflow-y: auto; padding: 0 var(--gutter) 24px; display: flex; flex-direction: column; gap: 12px; }
+  /* A phone's day is the same hour grid as a wide screen's, one column
+     wide: a block's height is its length, and events at once sit side by
+     side, narrower. */
+  .fold.above { padding: 0 var(--gutter); }
+  .grid.phone { margin: 0 var(--gutter) 10px; }
+  .grid.phone .gutter { width: 44px; }
+  .grid.phone .ev { padding: 4px 6px; }
+  .grid.phone .ev .et { font-size: 13.5px; font-weight: 500; }
+  .grid.phone .ev.hold .et { font-size: 11px; font-weight: 400; }
+  .grid.phone .ev.short { padding-top: 1px; padding-bottom: 1px; }
+  .grid.phone .ev.short .et { font-size: 12px; }
   .fold { font-size: 13px; }
   .fold summary { cursor: pointer; color: var(--text-muted); min-height: 32px; display: flex; align-items: center; gap: 6px; list-style: none; }
   .fold summary::-webkit-details-marker { display: none; }
@@ -1099,16 +1111,7 @@
   .lrow { display: flex; align-items: flex-start; gap: 10px; min-height: 46px; box-sizing: border-box; background: hsl(var(--h) 35% 26%); border: none; border-radius: 6px; color: var(--text); font: inherit; text-align: left; padding: 7px 10px 8px; cursor: pointer; }
   .lrow.allday { min-height: 44px; padding-top: 5px; padding-bottom: 5px; align-items: center; }
   .lrow.cur { background: hsl(var(--h) 40% 34%); box-shadow: inset 0 0 0 1px hsl(var(--h) 55% 66%); }
-  .lrow.past { opacity: 0.6; }
-  .lrow.past.faint { opacity: 0.35; }
-  .lrow.hold { background: transparent; box-shadow: inset 0 0 0 1px hsl(var(--h) 45% 55%); }
-  .lrow.hold.cur { box-shadow: inset 0 0 0 2px hsl(var(--h) 55% 66%); }
-  .lrow.inside { margin-left: 14px; }
-  .clash { text-align: right; font: 11px var(--mono); color: var(--text-muted); }
-  .lrow.joinPrev { border-top-left-radius: 0; border-top-right-radius: 0; }
-  .lrow.joinNext { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
   /* Leave room for the now line when it falls between two members. */
-  .lrow + .lrow.joinPrev { margin-top: -4px; }
   .lw { flex: 0 0 60px; display: flex; flex-direction: column; gap: 1px; font-family: var(--mono); white-space: nowrap; padding-top: 1px; }
   .ls { font-size: 12.5px; color: var(--text); }
   .le { font-size: 11px; color: hsl(var(--h) 40% 80%); }
