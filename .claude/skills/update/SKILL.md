@@ -261,7 +261,10 @@ The image's tag is a hash of mecha's own browser sources, so a new binary
 that changed any of them names an image that is not built yet. Every
 `run`, `chat`, `tui` and `serve` then starts **without `browse`** and warns
 `browse is off for this start` (the owner's ruling, 2026-12-16), so a
-stale image is quiet but not silent. `mecha features enable browser`
+stale image is quiet but not silent. **A scheduled run that was given
+`browse` does not start at all** until the image is built (2026-12-18),
+and a trigger with no `tools` list is given every tool, so skipping this
+step stops those schedules. `mecha features enable browser`
 builds it (minutes, the browser's one step with a network) and is a no-op
 when the image is current. Without a terminal it asks nothing and refuses,
 so a session running this update passes `--yes`: the owner asking for the

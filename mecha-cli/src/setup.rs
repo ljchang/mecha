@@ -1363,6 +1363,7 @@ fn image_notice(found: Result<(), mecha_core::browser::vm::Unready>) -> Option<S
             "browse is off in this server: {why}. A running `mecha serve` picks up the \
              built image when it restarts."
         )),
+        Err(Unready::Version(why)) => Some(format!("browse is off in this server: {why}.")),
         Ok(()) => Some(
             "browse is off in this server: the browser's image was built after \
              `mecha serve` started; restart it to use browse."
@@ -2940,26 +2941,39 @@ fn browse_launcher(
     if opts.no_browse || !(opts.tools.is_empty() || named) || !cfg.tools.registers(BROWSE) {
         return Ok(None);
     }
-    // An image not built yet (an upgrade changed it) is the one reason the
-    // start goes on, without `browse`, and says so; the owner ruled it on
-    // 2026-12-16. A wall that cannot be built still refuses the start.
+    // Two reasons let the start go on, without `browse`, and say so: an
+    // image not built yet (an upgrade changed it; the owner's ruling of
+    // 2026-12-16, BRM4) and a `container` of another version than the pin
+    // (2026-12-18, BRM8). A wall that cannot be built still refuses the
+    // start.
     #[cfg(target_os = "macos")]
-    if let Err(mecha_core::browser::vm::Unready::Image(why)) =
-        mecha_core::browser::vm::Vm::find_why()
-    {
-        eprintln!("mecha: warning: {BROWSE} is off for this start: {why}");
-        // No `browse`, so no call's sweep follows: a VM a killed client
-        // of the build before left is reaped here or not until the image
-        // is built. The reaper's query is start condition 3 and refuses
-        // this start as it does any other (BRM4: only the image is
-        // excused); a delete that fails is logged and refuses nothing.
-        mecha_core::browser::vm::Vm::sweep_without_the_image()
-            .map_err(anyhow::Error::msg)
-            .context(
-                "`[features] browser` is on and the browser's VMs cannot be listed \
-                 (use `--no-browse` or `mecha features disable browser` to run without it)",
-            )?;
-        return Ok(None);
+    if let Err(why) = mecha_core::browser::vm::Vm::find_why() {
+        use mecha_core::browser::vm::Unready;
+        let scheduled = opts.surface == Some(mecha_core::session::SessionKind::Trigger);
+        if let Some(warning) = browse_skipped(&why, scheduled)? {
+            eprintln!("mecha: warning: {warning}");
+        }
+        match why {
+            // No `browse`, so no call's sweep follows: a VM a killed
+            // client of the build before left is reaped here or not until
+            // the image is built. The reaper's query is start condition 3
+            // and refuses this start as it does any other (BRM4 excuses
+            // the image alone); a delete that fails is logged and refuses
+            // nothing.
+            Unready::Image(_) => {
+                mecha_core::browser::vm::Vm::sweep_without_the_image()
+                    .map_err(anyhow::Error::msg)
+                    .context(
+                        "`[features] browser` is on and the browser's VMs cannot be listed \
+                         (use `--no-browse` or `mecha features disable browser` to run without it)",
+                    )?;
+                return Ok(None);
+            }
+            // Nothing is swept: a `container` that is not the pin is run
+            // no further than its `--version`.
+            Unready::Version(_) => return Ok(None),
+            Unready::Wall(_) => {}
+        }
     }
     Launcher::find()
         .and_then(|launcher| {
@@ -2971,6 +2985,32 @@ fn browse_launcher(
             "`[features] browser` is on and the browser cannot start \
              (use `--no-browse` or `mecha features disable browser` to run without it)",
         )
+}
+
+/// What a start does with a browser that cannot start: the warning to
+/// say when it goes on without `browse` (BRM4, BRM8), `None` when the
+/// reason is the wall's and the start is refused further on, or, for a
+/// scheduled run, the refusal itself (BRM9). A scheduled run has nobody to
+/// read the warning and would conclude done having never browsed; it
+/// reaches here only if its trigger was given `browse` (an empty `tools`
+/// list gives every tool), so it is refused, and the refusal is its record.
+#[cfg(target_os = "macos")]
+fn browse_skipped(
+    why: &mecha_core::browser::vm::Unready,
+    scheduled: bool,
+) -> Result<Option<String>> {
+    use mecha_core::tool::browse::BROWSE;
+    let Some(reason) = why.skips_browse() else {
+        return Ok(None);
+    };
+    if scheduled {
+        anyhow::bail!(
+            "this scheduled run was given `{BROWSE}` and the browser cannot start: {reason}. \
+             It is refused rather than run without the page; a trigger whose `tools` list \
+             does not name `{BROWSE}` runs without it"
+        );
+    }
+    Ok(Some(format!("{BROWSE} is off for this start: {reason}")))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -5284,6 +5324,36 @@ mod tests {
             super::image_notice(Err(Unready::Wall("no service".into()))),
             None
         );
+        // BRM8: another `container` is said too.
+        let other = super::image_notice(Err(Unready::Version("it says 1.8.0".into())))
+            .expect("another version is said");
+        assert!(other.contains("it says 1.8.0"), "{other}");
+    }
+
+    /// BRM4, BRM8 and BRM9: a stale image and a `container` of another
+    /// version let a start someone watches go on, with a warning; the same
+    /// two refuse a scheduled run, which nobody watches; and the wall's own
+    /// reasons are neither, since the start refuses on them further on.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_missing_browser_warns_a_watched_start_and_refuses_a_scheduled_run() {
+        use mecha_core::browser::vm::Unready;
+        for why in [
+            Unready::Image("the image is not built".into()),
+            Unready::Version("it says 1.8.0".into()),
+        ] {
+            let warning = super::browse_skipped(&why, false)
+                .unwrap()
+                .expect("a watched start is warned");
+            assert!(warning.contains(&why.to_string()), "{warning}");
+            let refusal = format!("{:#}", super::browse_skipped(&why, true).unwrap_err());
+            assert!(refusal.contains(&why.to_string()), "{refusal}");
+            assert!(refusal.contains("refused rather than run"), "{refusal}");
+        }
+        let wall = Unready::Wall("no service".into());
+        for scheduled in [false, true] {
+            assert_eq!(super::browse_skipped(&wall, scheduled).unwrap(), None);
+        }
     }
 
     /// `BROWSER-DESIGN.md` §8.1: the driver's registry is held by this test,
