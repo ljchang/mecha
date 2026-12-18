@@ -1,4 +1,4 @@
-//! Version 1 of the concept census. Only counts cross the report boundary.
+//! Versions 1 and 3 of the concept census. Only counts cross the report boundary.
 //! Keys exist for the duration of the walk because a key on disk would be
 //! another trace for session deletion to find.
 
@@ -14,6 +14,8 @@ use std::path::PathBuf;
 
 mod measure;
 mod read;
+mod version3;
+pub use version3::Version3;
 #[cfg(test)]
 mod tests;
 
@@ -85,6 +87,7 @@ pub struct Report {
     pub measures: Option<Measures>,
     pub reading: Reading,
     pub new_clean_scoreable_per_month: Option<f64>,
+    pub version3: Version3,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -266,7 +269,7 @@ pub struct Side {
 }
 
 // Only the keys needed to compare two rows survive the transcript.
-struct Row {
+struct Row<T = Retry> {
     id: String,
     created: DateTime<Utc>,
     ended: DateTime<Utc>,
@@ -274,6 +277,10 @@ struct Row {
     thread: Option<String>,
     prompt: Option<[u8; 32]>,
     delivery: bool,
+    data: T,
+}
+
+struct Retry {
     clean: bool,
     point: Option<Point>,
     arrangement: Option<Arrangement>,
@@ -313,6 +320,7 @@ pub fn count(paths: &Paths, now: DateTime<Utc>) -> Report {
         measures: None,
         reading: Reading::Inconclusive,
         new_clean_scoreable_per_month: None,
+        version3: Version3::default(),
     };
     let stores = read::Stores::load(paths, &mut report.unavailable);
     let Some((mut listed, skipped)) = read::listing(paths) else {
@@ -354,8 +362,9 @@ pub fn count(paths: &Paths, now: DateTime<Utc>) -> Report {
     let Some(stores) = stores else { return report };
     let mut measures = stores.measures();
     let mut rows = Vec::new();
+    let mut walk = version3::Walk::default();
     for (meta, path) in listed {
-        match read::session(&meta, &path, now, &stores, &mut measures) {
+        match read::session(&meta, &path, now, &stores, &mut measures, Some(&mut walk)) {
             Ok(Some(row)) => rows.push(row),
             Ok(None) => (),
             Err(store) => {
@@ -370,6 +379,7 @@ pub fn count(paths: &Paths, now: DateTime<Utc>) -> Report {
     if report.reading == Reading::ThinRecordMoreFirst {
         report.new_clean_scoreable_per_month = Some(recent as f64 / 3.);
     }
+    report.version3 = walk.finish(&measures, &stores, now, report.reading);
     report.measures = Some(measures);
     report
 }
@@ -481,7 +491,7 @@ pub(crate) mod origins {
                 continue;
             }
             ensure!(ids.insert(meta.id.clone()), "ambiguous session identity");
-            if let Some(row) = read::session(&meta, &path, now, &stores, &mut measures)
+            if let Some(row) = read::session(&meta, &path, now, &stores, &mut measures, None)
                 .map_err(|_| anyhow::anyhow!("incomplete session walk"))?
             {
                 rows.push(row);
@@ -493,7 +503,8 @@ pub(crate) mod origins {
                 // Eval §1 also rules out missing earlier results. The v1
                 // census counts those separately but can still score them.
                 point: group.iter().position(|row| {
-                    row.point
+                    row.data
+                        .point
                         .as_ref()
                         .is_some_and(|p| p.scoreable() && !p.unsettled_first)
                 }),

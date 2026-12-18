@@ -1941,6 +1941,13 @@ mod tests {
 
         let mut t = Trigger::new("daily", "@daily".parse().unwrap(), "Read the title");
         check(&t, false);
+        // BRM9 refuses a scheduled run whose browser cannot start by this
+        // mark alone (`setup::browse_skipped`); without it the run reads as
+        // one someone watches, and would go on without the page.
+        assert_eq!(
+            run_options(&global, &t).surface,
+            Some(mecha_core::session::SessionKind::Trigger)
+        );
         let off = GlobalOpts {
             no_browse: true,
             ..GlobalOpts::default()

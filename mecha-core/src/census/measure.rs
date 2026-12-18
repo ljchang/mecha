@@ -1,5 +1,5 @@
-//! A point belongs to the batch that issued the failed call. Result order
-//! decides the pairing, never which batch came next.
+//! Use result order for pairing and issue order for batch boundaries.
+//! Concurrent calls can finish in a different order.
 
 use super::read::{Stores, Trace};
 use super::*;
@@ -45,9 +45,34 @@ struct Traffic {
     draft: bool,
 }
 
-type Walked = (Traffic, Option<Point>, crate::tool::episodes::Refused);
+type Walked<'a> = (Traffic, Vec<Batch<'a>>, crate::tool::episodes::Refused);
 
-fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> Walked {
+pub(super) fn boundaries(
+    messages: &[Message],
+    gates: &BTreeSet<(usize, usize)>,
+    out: &mut Vec<bool>,
+) {
+    let (_, batches, _) = calls(messages, None, gates);
+    // The prefix is whole or there is no point (CONCEPT-POINT-DESIGN §3).
+    // A call with no result leaves a hole in what a pattern is matched
+    // against, so nothing from the first unsettled batch on is a point.
+    let whole = batches
+        .iter()
+        .position(|b| b.outstanding != 0)
+        .unwrap_or(batches.len());
+    for pair in batches[..whole].windows(2) {
+        let next = &pair[1];
+        if !(next.failed.is_empty() && next.passed.is_empty()) {
+            out.push(next.failed.is_empty());
+        }
+    }
+}
+
+fn calls<'a>(
+    messages: &'a [Message],
+    drafts: Option<&BTreeSet<String>>,
+    gates: &BTreeSet<(usize, usize)>,
+) -> Walked<'a> {
     let mut staged = crate::tool::episodes::Refused::new();
     let mut batches = Vec::<Batch>::new();
     let mut pending = BTreeMap::new();
@@ -58,9 +83,12 @@ fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> Walked {
     // its verification, never the run's work or its recovery.
     let mut own = BTreeMap::new();
     let mut memory = BTreeSet::new();
-    for m in messages {
+    for (index, m) in messages.iter().enumerate() {
+        let mut ordinal = 0;
         let mut batch = None;
         for block in &m.content {
+            let position = (index, ordinal);
+            ordinal += usize::from(matches!(block, Block::ToolUse { .. }));
             match block {
                 Block::ToolUse { id, name, input } if m.role == Role::Assistant && m.harness => {
                     own.insert(id, (name, input));
@@ -81,7 +109,7 @@ fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> Walked {
                     });
                     batches[at].issued.insert(name);
                     batches[at].outstanding += 1;
-                    pending.insert(id, (at, name.as_str(), input));
+                    pending.insert(id, (at, name.as_str(), input, position));
                     if drafts.is_some_and(|ids| ids.contains(id)) {
                         *matching.entry(id).or_insert(0usize) += 1;
                     }
@@ -100,12 +128,13 @@ fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> Walked {
                         continue;
                     }
                     traffic.missing_origin |= !m.tool_provenance.contains_key(tool_use_id);
-                    let Some((at, name, input)) = pending.remove(tool_use_id) else {
+                    let Some((at, name, input, position)) = pending.remove(tool_use_id) else {
                         continue;
                     };
                     let batch = &mut batches[at];
                     batch.outstanding -= 1;
-                    if content.starts_with("Blocked by")
+                    if gates.contains(&position)
+                        || content.starts_with("Blocked by")
                         || content.starts_with("Denied by the user")
                     {
                         continue;
@@ -132,7 +161,7 @@ fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> Walked {
     traffic.services = services.len();
     // A provider can reuse an id. The outbox cannot locate one call then.
     traffic.draft = matching.values().any(|&n| n == 1);
-    (traffic, point(&batches), staged)
+    (traffic, batches, staged)
 }
 
 fn shapes(stores: &Stores<'_>, hash: Option<&str>) -> Option<Vec<ToolShape>> {
@@ -158,53 +187,10 @@ fn shapes(stores: &Stores<'_>, hash: Option<&str>) -> Option<Vec<ToolShape>> {
     )
 }
 
-pub(super) struct Sample {
-    row: Row,
-    traffic: Traffic,
-    shapes: bool,
-    /// The surface names at least one tool as a server's (`server__tool`).
-    /// A surface records no server flag, so a server whose tools keep
-    /// their raw names cannot be told from the harness, and a run on
-    /// such a surface was not asked about arrangements at all.
-    askable: bool,
-    verdict: bool,
-    closure: bool,
-    planning: bool,
-}
-
-impl Sample {
-    pub fn new(
-        meta: &SessionMeta,
-        ended: DateTime<Utc>,
-        t: &Trace,
-        taint: Taint,
-        stores: &Stores<'_>,
-    ) -> Self {
-        let drafts = stores.drafts.as_ref().and_then(|d| d.calls.get(&meta.id));
-        let (traffic, mut point, staged) = calls(&t.messages, drafts);
-        if let Some(p) = &mut point {
-            p.refused_run = t.refusals;
-        }
-        let shapes = shapes(stores, t.hash.as_deref());
-        let arrangement = shapes.as_ref().and_then(|shapes| {
-            let p = pattern::extract(&meta.id, &t.messages, shapes, &staged)?;
-            let services = [Some(&p.change), Some(&p.enabler), p.closer.as_ref()]
-                .into_iter()
-                .flatten()
-                .filter_map(|s| s.name.split_once("__"))
-                .map(|(server, _)| server.to_owned())
-                .collect();
-            Some(Arrangement {
-                kind: p.kind,
-                key: p.key(),
-                services,
-            })
-        });
+impl<T> Row<T> {
+    pub(super) fn new(meta: &SessionMeta, ended: DateTime<Utc>, t: &Trace, data: T) -> Self {
         let goal = t
-            .anchor
-            .as_ref()
-            .unwrap_or(&t.rules_goal)
-            .as_ref()
+            .goal()
             .filter(|g| {
                 matches!(
                     g,
@@ -235,20 +221,74 @@ impl Sample {
                 },
             )
         });
+        Self {
+            id: meta.id.clone(),
+            created: meta.created_at,
+            ended,
+            goal,
+            thread,
+            prompt: t.prompt,
+            delivery,
+            data,
+        }
+    }
+}
+
+pub(super) struct Sample {
+    row: Row,
+    traffic: Traffic,
+    shapes: bool,
+    /// The surface names at least one tool as a server's (`server__tool`).
+    /// A surface records no server flag, so a server whose tools keep
+    /// their raw names cannot be told from the harness, and a run on
+    /// such a surface was not asked about arrangements at all.
+    askable: bool,
+    verdict: bool,
+    closure: bool,
+    planning: bool,
+}
+
+impl Sample {
+    pub fn new(
+        meta: &SessionMeta,
+        ended: DateTime<Utc>,
+        t: &Trace,
+        taint: Taint,
+        stores: &Stores<'_>,
+    ) -> Self {
+        let drafts = stores.drafts.as_ref().and_then(|d| d.calls.get(&meta.id));
+        let (traffic, batches, staged) = calls(&t.messages, drafts, &BTreeSet::new());
+        let mut point = point(&batches);
+        if let Some(p) = &mut point {
+            p.refused_run = t.refusals;
+        }
+        let shapes = shapes(stores, t.hash.as_deref());
+        let arrangement = shapes.as_ref().and_then(|shapes| {
+            let p = pattern::extract(&meta.id, &t.messages, shapes, &staged)?;
+            let services = [Some(&p.change), Some(&p.enabler), p.closer.as_ref()]
+                .into_iter()
+                .flatten()
+                .filter_map(|s| s.name.split_once("__"))
+                .map(|(server, _)| server.to_owned())
+                .collect();
+            Some(Arrangement {
+                kind: p.kind,
+                key: p.key(),
+                services,
+            })
+        });
         let clean = crate::learning::classify_origin(Some(taint)) == crate::learning::Origin::Clean;
         Self {
-            row: Row {
-                id: meta.id.clone(),
-                created: meta.created_at,
+            row: Row::new(
+                meta,
                 ended,
-                goal,
-                thread,
-                prompt: t.prompt,
-                delivery,
-                clean,
-                point,
-                arrangement,
-            },
+                t,
+                Retry {
+                    clean,
+                    point,
+                    arrangement,
+                },
+            ),
             traffic,
             shapes: shapes.is_some(),
             askable: shapes.as_ref().is_some_and(|s| !s.is_empty()),
@@ -287,7 +327,7 @@ impl Sample {
         }
         m.result_origin_recorded += usize::from(!self.traffic.missing_origin);
         m.received_delivery += usize::from(row.delivery);
-        let support = if row.clean {
+        let support = if row.data.clean {
             &mut m.clean
         } else {
             &mut m.untrusted
@@ -308,12 +348,13 @@ impl Sample {
             _ => calls.three_or_more_services += 1,
         }
         calls.any_failed += usize::from(self.traffic.failed);
-        m.predictions.add(row.point.as_ref());
-        m.arrangements.add(self.askable, row.arrangement.as_ref());
-        if row.clean {
-            m.clean_predictions.add(row.point.as_ref());
+        m.predictions.add(row.data.point.as_ref());
+        m.arrangements
+            .add(self.askable, row.data.arrangement.as_ref());
+        if row.data.clean {
+            m.clean_predictions.add(row.data.point.as_ref());
             m.clean_arrangements
-                .add(self.askable, row.arrangement.as_ref());
+                .add(self.askable, row.data.arrangement.as_ref());
         }
         let o = &mut m.outcomes;
         o.ending += usize::from(t.stop.is_some());
@@ -395,10 +436,10 @@ enum OriginKey<'a> {
 
 // A delivery can connect two otherwise separate origins. Keep the edge
 // but remove the recipient before choosing representatives or cutting.
-pub(super) fn components<'a>(
-    rows: &'a [Row],
+pub(super) fn components<'a, T>(
+    rows: &'a [Row<T>],
     carries: &'a BTreeMap<String, Vec<String>>,
-) -> Vec<Vec<&'a Row>> {
+) -> Vec<Vec<&'a Row<T>>> {
     let mut first = BTreeMap::new();
     let mut links = vec![Vec::new(); rows.len()];
     for (i, row) in rows.iter().enumerate() {
@@ -458,8 +499,8 @@ fn keys(groups: &[Vec<&Row>], clean_only: bool) -> Keys {
     for (i, group) in groups.iter().enumerate() {
         for a in group
             .iter()
-            .filter(|r| !clean_only || r.clean)
-            .filter_map(|r| r.arrangement.as_ref())
+            .filter(|r| !clean_only || r.data.clean)
+            .filter_map(|r| r.data.arrangement.as_ref())
         {
             support
                 .entry(&a.key)
@@ -477,6 +518,22 @@ fn keys(groups: &[Vec<&Row>], clean_only: bool) -> Keys {
         }
     }
     out
+}
+
+pub(super) enum SideOfCut {
+    Train,
+    Validation,
+    Test,
+}
+
+pub(super) fn side_of_cut(i: usize, total: usize) -> SideOfCut {
+    if i < total * 3 / 5 {
+        SideOfCut::Train
+    } else if i < total * 4 / 5 {
+        SideOfCut::Validation
+    } else {
+        SideOfCut::Test
+    }
 }
 
 pub(super) fn groups(
@@ -497,20 +554,18 @@ pub(super) fn groups(
     let mut recent = 0;
     for (i, group) in groups.iter().enumerate() {
         out.origin_groups.add(group.len());
-        let (side, keys) = if i < groups.len() * 3 / 5 {
-            (&mut out.train, Some(&mut train))
-        } else if i < groups.len() * 4 / 5 {
-            (&mut out.validation, None)
-        } else {
-            (&mut out.test, Some(&mut test))
+        let (side, keys) = match side_of_cut(i, groups.len()) {
+            SideOfCut::Train => (&mut out.train, Some(&mut train)),
+            SideOfCut::Validation => (&mut out.validation, None),
+            SideOfCut::Test => (&mut out.test, Some(&mut test)),
         };
         side.groups += 1;
         if let Some(keys) = keys {
             keys.extend(
                 group
                     .iter()
-                    .filter(|r| r.clean)
-                    .filter_map(|r| r.arrangement.as_ref().map(|a| &a.key)),
+                    .filter(|r| r.data.clean)
+                    .filter_map(|r| r.data.arrangement.as_ref().map(|a| &a.key)),
             );
         }
         // One point per origin: the earliest clean session whose point can
@@ -518,18 +573,20 @@ pub(super) fn groups(
         // a next batch to read, never on how the retry went.
         let Some(first) = group
             .iter()
-            .find(|r| r.clean && r.point.as_ref().is_some_and(Point::scoreable))
-            .or_else(|| group.iter().find(|r| r.clean && r.point.is_some()))
+            .find(|r| r.data.clean && r.data.point.as_ref().is_some_and(Point::scoreable))
+            .or_else(|| {
+                group
+                    .iter()
+                    .find(|r| r.data.clean && r.data.point.is_some())
+            })
         else {
             continue;
         };
-        out.clean_predictions.add(first.point.as_ref());
-        if let Some(point) = first.point.as_ref().filter(|p| p.scoreable()) {
+        out.clean_predictions.add(first.data.point.as_ref());
+        if let Some(point) = first.data.point.as_ref().filter(|p| p.scoreable()) {
             side.clean_scoreable += 1;
             side.succeeded += usize::from(point.succeeded);
-            let months = (now.year() - first.ended.year()) * 12 + now.month() as i32
-                - first.ended.month() as i32;
-            recent += usize::from((1..=3).contains(&months));
+            recent += usize::from(recent_month(now, first.ended));
         }
     }
     if stores.surfaces.is_some() {
@@ -538,6 +595,15 @@ pub(super) fn groups(
         out.clean_keys_on_train_and_test = Some(train.intersection(&test).count());
     }
     (Some(out), recent)
+}
+
+pub(super) fn recent_month(now: DateTime<Utc>, ended: DateTime<Utc>) -> bool {
+    let months = (now.year() - ended.year()) * 12 + now.month() as i32 - ended.month() as i32;
+    (1..=3).contains(&months)
+}
+
+pub(super) fn enough(train: usize, test: usize, successes: usize) -> bool {
+    train >= 90 && test >= 30 && successes >= 5 && test.saturating_sub(successes) >= 5
 }
 
 /// `skipped` of `total` files found had no readable header. Tornness is
@@ -549,11 +615,11 @@ pub(super) fn reading(m: &Measures, skipped: usize, total: usize, admitted: usiz
     let test = &support.test;
     if skipped > total / 10 || m.excluded.torn > admitted / 10 || m.outcomes.any.is_none() {
         Reading::Inconclusive
-    } else if support.train.clean_scoreable >= 90
-        && test.clean_scoreable >= 30
-        && test.succeeded >= 5
-        && test.clean_scoreable.saturating_sub(test.succeeded) >= 5
-    {
+    } else if enough(
+        support.train.clean_scoreable,
+        test.clean_scoreable,
+        test.succeeded,
+    ) {
         Reading::EnoughToBuildTheMiner
     } else {
         Reading::ThinRecordMoreFirst

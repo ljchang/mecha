@@ -1282,7 +1282,7 @@ The same parts as §3's first row, each in its Mac form:
 
 | | Linux | Mac |
 |---|---|---|
-| the vault's user | `useradd --system`, which picks a free uid | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*`. `dscl` picks no id, so the installer does: the first id from 499 down to 400 that is neither a user's nor a group's, and none free is a refusal; a `_mechavault` already there is kept only if its id is in that same range, 400 to 499. Apple ships system accounts in that range too (`_oahd` is 441), and an update could land one on the vault's uid, the same principal to the kernel; **the service refuses at every start a uid any other account shares**, by name. It reads the accounts with `getpwent` as the vault's user; `dscl` was measured under the owner's `sudo` (§12.1 item 1), and the read as the vault's user was measured by §12.4's gate on 2026-12-17: the service started under launchd, which it does only after that read lists `root` and `nobody` and finds the uid unshared. A read that ends in an error, or does not list `root` and `nobody`, is not the whole directory, and is refused by name, since a check over part of it would pass by reading nothing. Those two are in the flat `/etc/passwd`, which on this Mac (macOS 27.2.1) also holds the accounts Apple ships (132 entries measured, `_oahd` among them), so they do not show the directory was read. What does is the third refusal, which is by name: at its own socket the service's uid must be `_mechavault`'s and no other account's (#1125, `accounts::uid_is_only`), and the client asks the same of a vault uid it reads at that socket. `_mechavault` was made by `dscl` and is in the directory only (measured: not in `/etc/passwd`), so a read served from the flat file, or one the directory declined, does not find it and the start is refused; the service finds itself by name or does not start. A count would not do: an account Apple shipped onto the vault's uid, read from the flat file while the directory answered nothing, is one account at the uid and is not the vault. The refusal lasts until the uid is the vault's alone again, so an update that lands an account there stops the vault at its next start and it stays stopped, unattended or not. That is kept, unlike V22's warning, because a shared uid is the same principal to the kernel and reads the key, which FileVault off does not let any local account do. **Getting back is not built and not measured**: the refusal names the accounts, `mecha doctor` does not yet name it, and no command moves the vault's id. By hand, as root, it is the daemon booted out, `_mechavault`'s `UniqueID` and its group's `PrimaryGroupID` changed with `dscl` to a free id in 400 to 499, `/var/db/mecha-vault` given to the new id with `chown -R`, and the installer run again; the key and the store are files in that directory and move with it. It is open, with the Seatbelt profile below. The check is on the uid alone: nothing the vault holds gives its group a bit (state `0700`, key `0600`, the socket's group bits `0`), so an account sharing the gid gains nothing; the installer avoids a used gid only so the group stays the vault's own |
+| the vault's user | `useradd --system`, which picks a free uid | `dscl`: a hidden user, `_mechavault`, its own group, shell `/usr/bin/false`, password `*`. `dscl` picks no id, so the installer does: the first id from 499 down to 400 that is neither a user's nor a group's, and none free is a refusal; a `_mechavault` already there is kept only if its id is in that same range, 400 to 499. Apple ships system accounts in that range too (`_oahd` is 441), and an update could land one on the vault's uid, the same principal to the kernel; **the service refuses at every start a uid any other account shares**, by name. It reads the accounts with `getpwent` as the vault's user; `dscl` was measured under the owner's `sudo` (§12.1 item 1), and the read as the vault's user was measured by §12.4's gate on 2026-12-17: the service started under launchd, which it does only after that read lists `root` and `nobody` and finds the uid unshared. A read that ends in an error, or does not list `root` and `nobody`, is not the whole directory, and is refused by name, since a check over part of it would pass by reading nothing. Those two are in the flat `/etc/passwd`, which on this Mac (macOS 27.2.1) also holds the accounts Apple ships (132 entries measured, `_oahd` among them), so they do not show the directory was read. What does is the third refusal, which is by name: at its own socket the service's uid must be `_mechavault`'s and no other account's (#1125, `accounts::uid_is_only`), and the client asks the same of a vault uid it reads at that socket. `_mechavault` was made by `dscl` and is in the directory only (measured: not in `/etc/passwd`), so a read served from the flat file, or one the directory declined, does not find it and the start is refused; the service finds itself by name or does not start. A count would not do: an account Apple shipped onto the vault's uid, read from the flat file while the directory answered nothing, is one account at the uid and is not the vault. The refusal lasts until the uid is the vault's alone again, so an update that lands an account there stops the vault at its next start and it stays stopped, unattended or not. That is kept, unlike V22's warning, because a shared uid is the same principal to the kernel and reads the key, which FileVault off does not let any local account do. **Getting back is not built and not measured**: the refusal names the accounts, `mecha doctor` does not yet name it, and no command moves the vault's id. By hand, as root, it is the daemon booted out, `_mechavault`'s `UniqueID` and its group's `PrimaryGroupID` changed with `dscl` to a free id in 400 to 499, `/var/db/mecha-vault` given to the new id with `chown -R`, and the installer run again; the key and the store are files in that directory and move with it. It is open. The check is on the uid alone: nothing the vault holds gives its group a bit (state `0700`, key `0600`, the socket's group bits `0`), so an account sharing the gid gains nothing; the installer avoids a used gid only so the group stays the vault's own |
 | the next step `mecha features` prints | `sudo scripts/vault/install.sh …` | `sudo scripts/vault/install-macos.sh …`: the `invoices` feature's install hint is one value per system, as the socket's path is, or a Mac is told to run Linux's installer |
 | its state | `StateDirectory=` `0700` | `/var/db/mecha-vault`, `0700`, the vault's |
 | the service | a system unit | a LaunchDaemon in `/Library/LaunchDaemons`, root's, `0644`, `UserName` the vault's user |
@@ -1298,7 +1298,7 @@ only root can replace, the drop-in parsed by `visudo -c` before it is put
 in place, the measured state said at the end. §3's costs
 hold on a Mac: `sudo` at setup and at every update of the vault's binary,
 secrets that belong to this machine, and nothing the owner can open. **Three
-more are a Mac's own**, each named and not built:
+more are a Mac's own**, each named with what is built against it:
 
 - **A copied disk is closed by FileVault alone.** Under (b) the key is a
   plain file, so the only thing between a copied or removed disk and the
@@ -1316,20 +1316,49 @@ more are a Mac's own**, each named and not built:
   on, shows `fdesetup status` answered that user "On". The warning itself
   was not seen on the Mac, which would take a start with FileVault off.
 
-- **No systemd hardening.** Linux's unit gives the service
-  `ProtectSystem=strict`, `ProtectHome=yes`, private `/tmp` and devices, no
-  capabilities, `NoNewPrivileges` and a closed set of address families,
-  and the service parses vendor bytes in-process (`Service::fetch_bounded`),
-  so those bound a parser bug to the vault's own state. A LaunchDaemon has
-  none of them: on a Mac the same bug reads what the vault's user can,
-  which is everything world-readable, the owner's home included. The plist
-  sets `Umask` 0077. The Mac form of the rest would be a Seatbelt profile on
-  the daemon (no home, no write outside its own directory, the network
-  allowed for fetches, and the `mach-lookup` of opendirectoryd that the
-  start's account read needs: `seatbelt::worker_profile`'s note records
-  that a `(deny default)` profile denies it, and without it every
-  confined start would refuse on an account read that returned nothing),
-  measured as §12.1 measured the others; it is open.
+- **No systemd hardening, and a Seatbelt profile in its place.** Linux's
+  unit gives the service `ProtectSystem=strict`, `ProtectHome=yes`, private
+  `/tmp` and devices, no capabilities, `NoNewPrivileges` and a closed set
+  of address families, and the service parses vendor bytes in-process
+  (`Service::fetch_bounded`), so those bound a parser bug to the vault's
+  own state. A LaunchDaemon has none of them; without more, on a Mac the
+  same bug reads what the vault's user can, which is everything
+  world-readable, the owner's home included. The plist sets `Umask` 0077,
+  and **the daemon runs under a Seatbelt profile**: launchd starts
+  `/usr/bin/sandbox-exec -p <profile> /usr/local/bin/mecha-vault serve …`,
+  and `sandbox-exec` applies the profile and execs the vault in the same
+  process, so launchd's job is the vault's pid (measured, §12.4). The
+  profile (`install-macos.sh`, `daemon_profile`) is `(deny default)` over
+  Apple's `system.sb`, whose grants include the account services the
+  start's account read uses (opendirectoryd's `libinfo`, so the
+  `mach-lookup` `seatbelt::worker_profile`'s note found missing under a
+  bare `(deny default)` is there), and then only what was measured to be
+  needed: running the vault and `fdesetup`, and forking to start it;
+  `fdesetup`'s own needs (diskarbitrationd, the APFS user client, file
+  metadata); the system's read-only trees and the devices; the vault's
+  own directory read and written; the definitions read; TCP out and
+  mDNSResponder's socket, for fetches; `network-inbound` on the
+  socket's path; and `file-write-create` on the socket's directory, the
+  directory itself and nothing in it, which launchd also asks before it
+  hands the socket over (§12.4). Nothing else is read or written: no home's contents, not
+  `/private/etc` beyond the definitions, and nothing outside the vault's
+  directory. Metadata is readable everywhere (a name, a size, `stat` of
+  any path), as in the documents profile, since path resolution needs it
+  along every ancestor; a directory's listing and a file's bytes are not.
+  TCP out is not narrowed to 443, since an entry's origin may name its
+  own port (`entry::Origin`). Where a fetch may go is still the vault's own check
+  (`attach.rs`, `mecha-netguard`), as on Linux, whose address families do
+  not narrow it either. **It fails closed twice**: a profile that does not
+  apply stops `sandbox-exec` before the vault runs, and the vault serves
+  launchd's socket only where the kernel says it is confined
+  (`sandbox_check`, `confinement_refusal`), so a plist without the wrapper
+  refuses the start by name; a socket the vault binds itself (a start by
+  hand, a test's) is not asked. The installer runs the new binary under
+  the profile before it replaces the old one, and the installed one again
+  before launchd is given it, so a profile that does not apply changes
+  nothing. **A missing grant
+  of `fdesetup`'s is never a silent pass**: without one it answers "Off"
+  or nothing, and V22's warning says so.
 - **The socket's directory is not the vault's.** On Linux
   `/run/mecha-vault` is root's, made by the socket unit, so only root can
   unlink the name. On a Mac the socket is flat in `/var/run`, measured on
@@ -1381,12 +1410,22 @@ root into the vault's home, `0600`, the vault's, and excludes the file from
 Time Machine; the service reads it at start, with no one at the Mac, after
 any restart. The owner ruled it (V21) for two needs: the agent uses the
 vault with no one at the Mac, and it works reliably. **Its start refuses,
-by name, a key file that is missing, the wrong length, readable by anyone
+by name, a key file that is missing, not a plain file, the wrong length, readable by anyone
 but the vault's user by its mode, carrying any access list (which grants
 past the mode, so `0600` alone shows nothing), or not excluded from Time
 Machine**; the installer
 makes the key and the service never does, so "no key" is never "first
 start".
+
+**The installer refuses a symlink, or anything but a plain file, at the
+key's path** (`install-macos.sh`, `not_a_plain_key`), and asks for it to be
+removed. The vault's home is the vault user's, not root's, so that user can
+put a link there, and the installer runs as root: `chown`, `chmod` and a
+redirect all follow a link, so root would change, or write through to,
+whatever it names. Nothing at the path is not a refusal; the key is then
+made there. By a test (#1125,
+`a_link_where_the_key_goes_is_refused_before_root_touches_it`), not by
+an install on the Mac.
 
 (a) is not built. It is the row closest to Linux's host credential, and
 stronger in one way: the file alone opens nothing even to root. Built, it
@@ -1448,6 +1487,11 @@ plus:
   by a unit test on the build's error
   (`a_profile_that_cannot_be_built_is_a_refusal_not_a_denial`).
 
+- the daemon runs under its Seatbelt profile: launchd's job is the
+  vault's own pid with `sandbox-exec` gone from it; the vault answers on
+  launchd's socket, so its kernel reading said confined; and a start
+  without the wrapper is refused by name (§12.2's hardening bullet).
+
 The installer needs root and `launchd`'s system domain, which a
 GitHub-hosted runner does not give a test to use, so the gate runs on the
 owner's Mac, as the open
@@ -1475,6 +1519,78 @@ does not cover:
 - the owner's client was answered at the vault's path, where the other end
   reads as root, launchd having called `listen`;
 - the start's log held no FileVault warning (§12.2).
+
+The Seatbelt profile was measured on the same Mac on 2026-12-18 (macOS
+27.2.1), as the owner and with no `sudo`, so as a launchd agent in the
+owner's own domain and a service by hand, not as the daemon; the profile
+was `daemon_profile`'s for paths of the probe's own:
+
+- the vault served under it with a socket launchd handed over: `list`
+  and `vendors` answered, and `launchctl kill TERM` ended it and the next
+  call started it again. Started by hand under it (binding its own socket,
+  the one grant added), `list` and `check` answered and an entry was added
+  at a terminal.
+  launchd's job pid was the vault's, `sandbox-exec` having exec'd it. The
+  start logged no FileVault warning, so `fdesetup` answered "On" under the
+  profile. The system log held no denial of the vault's;
+- the same agent with no wrapper was refused at its start, by name, and
+  one whose profile did not parse never ran the vault;
+- each grant was removed in turn: without the fork, `fdesetup` could not
+  be run and the start warned; without diskarbitrationd, the APFS user
+  client or metadata, `fdesetup` answered nothing or "Off" and the start
+  warned; without `network-inbound` on the socket's path,
+  `launch_activate_socket` failed with 159, "Sandbox restriction"; without
+  mDNSResponder's socket a name did not resolve, and without TCP out a
+  connect to port 443 failed (both with `nc` under the profile, which
+  resolves and connects as the vault does; a vault fetch needs an approved
+  entry, and so `sudo`). A `system-socket`, `sysctl-read` or
+  `signal` grant changed nothing and none is given;
+- under the same file rules, `ls` of the owner's home, a read of a file in
+  it and of `/private/etc/hosts`, and a `touch` beside the vault's
+  directory were each refused, where the same commands unconfined
+  succeeded; a `touch` in the vault's directory succeeded. A test repeats
+  the start and the refusals on every macOS CI run
+  (`the_vault_serves_under_its_daemons_profile_and_the_profile_holds_the_rest`).
+
+**What that measurement missed, and the first install found.** The
+probe's socket was in the vault's own directory, which the profile lets
+the vault write, so it said nothing of a socket elsewhere. The daemon's is
+in `/private/var/run`, and the first install under the profile (espeon,
+2026-12-18, #1149's) never answered: launchd ran the vault every ten
+seconds and each start ended with `launch_activate_socket` failing with
+159, the sandbox's report naming `deny(1) file-write-create
+/private/var/run`, the socket's directory. Reproduced the same day without
+`sudo`, as a job of the owner's with its socket in a directory the profile
+grants nothing in and no socket file at the path when it was loaded, as
+the installer leaves it:
+
+- under `(allow default)` the socket was handed over; denying
+  `network-inbound` or `file-write-create` failed it with 159, and no
+  other of the ten file and network operations denied one at a time
+  did;
+- `file-write-create` on the socket's path, on any name in its directory,
+  or on `/private/var/run`'s subtree did not let it through; on the
+  directory's own path, as a literal, it did. So it is that grant the
+  profile adds, and only it;
+- under the profile with it, a `touch` and a `mkdir` in the socket's
+  directory were refused, where the same `touch` unconfined made the
+  file: the grant names the directory, and a create is checked against
+  the new entry's path, so nothing can be made there.
+
+**It is macOS 27's ask.** CI's runner, on macOS 26.7.3, handed the
+socket over without the grant, so macOS 26 does not check it; the grant
+changes nothing there and is given on every version. A test repeats the
+hand-over on every macOS CI run, as a launchd job of the runner's with no
+socket file at the path; its control, the same job without the
+directory's grant, must fail with 159 on macOS 27 and later and is not
+asked before
+(`launchd_hands_its_socket_to_the_vault_under_the_daemons_profile`). CI's
+runner is on 26, so CI shows the grant is enough, and only a Mac on 27
+shows it is needed.
+
+**Not run with the profile:** the daemon itself with the grant, as
+`_mechavault` under launchd's system domain from the installer, which
+needs the owner's `sudo`, and a real fetch, which needs an approved entry.
 
 Not run: a restart that nobody logs in after, then a fetch, which needs a
 vendor entry; a start with FileVault off; and a `connect` by a second
