@@ -717,17 +717,20 @@ what narrow the first step; nothing here removes the second.
   stalled stream not stalling CDP or another stream, and the pipe's death.
 - **One inside program for both systems (BRM2).** The inside program and
   its policy are the same on both, and so are Chromium's flags but one,
-  `--no-sandbox`, which a probe at start decides, by a rule that differs
-  by wall. Chromium's namespace sandbox needs a user namespace nested in
-  the jail's. On a Linux host whose `bwrap` runs but whose AppArmor
-  refuses a nested namespace (the case step 1 met, `chrome.rs`'s module
-  note), the probe finds none and Chromium gets `--no-sandbox`. A host
+  `--no-sandbox`, which the wall decides. Chromium's namespace sandbox
+  needs a user namespace nested in the jail's. Under `bwrap` Chromium
+  always gets `--no-sandbox`: the case step 1 met is a host whose `bwrap`
+  runs but whose AppArmor refuses a nested namespace, and the jail is the
+  boundary there (`chrome.rs`'s module note). A Linux host that would
+  allow nesting is not probed for it, and keeping Chromium's sandbox on
+  such a host is not built; it would be a probe and a gate line of the
+  Linux side's. A host
   with `kernel.apparmor_restrict_unprivileged_userns=1` and no profile for
   `bwrap` cannot build the jail at all (`SANDBOX-RESEARCH.md`,
   `sandbox::diagnose`) and refuses the start by §3's rule, so it never
-  reaches this choice. A host that allows nesting, and the Mac's VM (§12.2
-  item 7), runs Chromium's sandbox. On a Mac a probe that finds no user
-  namespaces refuses the call rather than dropping the layer, because
+  reaches this choice. In the Mac's VM (§12.2 item 7) the flag is never
+  passed, and the VM's own probe (§12.3's condition 6), finding no user
+  namespaces, refuses the call rather than dropping the layer, because
   there the layer was measured to work. So three things differ by wall:
   this rule, the browser build (Google's Chrome on Linux; Chrome for
   Testing in the VM, BRM3, which Linux may follow), and the wall itself: `bwrap
@@ -742,7 +745,7 @@ what narrow the first step; nothing here removes the second.
   where the request is not made, by that function's own note. Whether it
   changes anything step 1 measured on Linux is the Linux side's to
   confirm, and it is told of the flag with BRM3. `--no-sandbox` is `browser_args`' one argument that the
-  wall decides, by step 7's code: passed under `bwrap`, never in the VM. It is
+  wall decides (`only_bwrap_drops_chromiums_sandbox`). It is
   built in `browser::relay`, and the frame layout is that module's to
   state.
   - **Stream 0 is control.** A version handshake, then download offers.
