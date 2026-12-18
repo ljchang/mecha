@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runBadge } from '../src/lib/background.js';
-import { lastOutcome, resultLine, runKey, runsOf, runTitle } from '../src/lib/autopilot.js';
+import { lastOutcome, resultLine, runKey, runListUnread, runsOf, runTitle } from '../src/lib/autopilot.js';
 import { draftRoute, questionActions, questionState, scheduleAction, stopTask } from '../src/lib/run-actions.js';
 import { bounceFor, featureOf } from '../src/lib/features.js';
 import { runVerb } from '../src/lib/keymap.js';
@@ -72,6 +72,9 @@ test('unknown and future outcomes cannot pass for done in history or on a schedu
     assert.match(runBadge(old).word, /unknown/);
     assert.match(resultLine(old), /unknown/);
     assert.match(lastOutcome({ name: 'sweep', last: { at: r.finished_at } }, { rows: [r] }), /unknown/);
+    // Outside the feed's window, or with the feed unread, the ledger's word stands.
+    assert.equal(lastOutcome({ name: 'sweep', last: { at: at(999), status: 'finished' } }, { rows: [r] }), 'finished');
+    assert.equal(lastOutcome({ name: 'sweep', last: { at: at(999), status: 'finished' } }, undefined), 'finished');
   }
 });
 
@@ -133,6 +136,26 @@ test('each section sorts newest first, including two running rows with starts', 
   assert.deepEqual(out.running.map((r) => r.started_at), [at(5), at(2)]);
   assert.deepEqual(out.finished.map((r) => r.started_at), [at(4), at(1)]);
   assert.equal(resultLine({ ...out.running[0], turn: 4, tool: 'fs_read' }), 'Turn 4 · fs_read');
+});
+
+test('a waiting run with no question recorded stays in Needs you, and says so', () => {
+  const out = runsOf(feed([{ ...schedule(5, 'needs-you'), state: 'waiting' }]), [], bell());
+  assert.equal(out.needs.length, 1);
+  assert.equal(out.finished.length, 0);
+  assert.ok(out.gaps.some((g) => g.includes('no question')));
+});
+
+test('a run that needs you with no question on its row does not claim a draft is waiting', () => {
+  const r = { ...schedule(1, 'needs-you'), questions: [] };
+  assert.match(resultLine(r), /question or staged a draft/);
+  assert.doesNotMatch(resultLine(r), /Check Drafts/);
+});
+
+test('a waiting run stays in Needs you when the question store cannot be read', () => {
+  const out = runsOf(feed([parked]), null, bell());
+  assert.equal(out.needs.length, 1);
+  assert.equal(out.finished.length, 0);
+  assert.ok(out.gaps.some((g) => g.includes('Questions')));
 });
 
 test('a scheduled run seen as both a marker and a ledger row is one card, and its next run is another', () => {
@@ -237,4 +260,12 @@ test('only a pending draft belonging to the selected run opens directly', async 
   assert.equal(await draftRoute({ kind: 'trigger', session: 's' }), 'drafts/d');
   assert.equal(await draftRoute({ kind: 'trigger', session: 'other' }), 'drafts');
   assert.equal(await draftRoute({ kind: 'task', session: 's', task: 't' }), 'drafts/d');
+});
+
+test('a schedules section that answered an error is said, as a failed fetch is', () => {
+  assert.equal(runListUnread(null), false);
+  assert.equal(runListUnread({}), true);
+  assert.equal(runListUnread({ triggers: { error: 'the ledger could not be read' } }), true);
+  assert.equal(runListUnread({ triggers: { unavailable: 'off' } }), true);
+  assert.equal(runListUnread({ triggers: { rows: [] } }), false);
 });

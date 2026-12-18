@@ -10,12 +10,14 @@ WORKDIR /src
 COPY inside/ ./
 RUN cargo build --release --locked && cp target/release/mecha-browser-inside /mecha-browser-inside
 
-# Chrome for Testing 160.0.8195.19 for Linux arm64, from Google's own
+# Chrome for Testing 159.0.8154.112 for Linux arm64, the stable channel's
+# build when pinned (2026-12-18; a build is never patched in place, so the
+# pin moves with the stable channel), from Google's own
 # bucket, where its `known-good-versions` listing points, and the English
 # spellcheck dictionary it would otherwise download at every run (§12.4).
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS fetch
 RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf /var/lib/apt/lists/*
-ADD --checksum=sha256:ec3473850f295bdb38f8452a9e98d2e0ec270f2344791545d8e3ad9228248b30 https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.19/linux-arm64/chrome-linux-arm64.zip /chrome.zip
+ADD --checksum=sha256:e843c235a8544e90d5db31d8113d49b3cffc40e57e3701280791a455c2994b5d https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux-arm64/chrome-linux-arm64.zip /chrome.zip
 ADD --checksum=sha256:b0d80e6b6c5491879365e176ecbd98074602a663429bcfcfb0a5a8375c051f13 https://redirector.gvt1.com/edgedl/chrome/dict/en-us-10-2.bdic /opt/dictionaries/en-US-10-2.bdic
 RUN unzip -q /chrome.zip -d /opt && mv /opt/chrome-linux-arm64 /opt/chrome && chmod 0644 /opt/dictionaries/en-US-10-2.bdic
 

@@ -4433,6 +4433,14 @@ refused at load today; the check's arm for it is a tripwire for the day
 that is loosened, not a case a config reaches.) The vault's start also
 refuses an account read that errs or does not list `root` and `nobody`,
 since a uid check over part of the directory passes by reading nothing.
+**The daemon runs under a Seatbelt profile** (`install-macos.sh`,
+`daemon_profile`), a Mac's form of the Linux unit's `Protect*` lines,
+since the service parses vendors' bytes in its own process: its own
+directory, the definitions read only, TCP out and the resolver, and the
+socket's path inbound, which launchd needs before it hands the socket
+over. **The vault serves launchd's socket only where the kernel says it
+is confined** (`sandbox_check`, `confinement_refusal`), so a plist that
+lost the wrapper refuses the start rather than serving open.
 
 **Everything stored has one spelling and refuses what it does not
 understand.** An origin is `https` to a host by name, never an address:
@@ -5466,12 +5474,18 @@ The open browser, signed in nowhere, on Linux and on a Mac (step 7).
   holds them equal). The image's tag is a hash of its whole build context,
   so a change to the inside program is a new image, never a stale one.
   `mecha features enable browser` builds it; that is the only step with a
-  network. **An image not built yet is the one thing that does not refuse
-  the start**: an upgrade that changed it is the usual cause, so the start
-  goes on without `browse` and warns (`vm::Unready::Image`, the owner's
-  ruling of 2026-12-16). Anything else missing from the wall (Apple
-  silicon, the pinned CLI, its service, the pinned kernel, the reaper's
-  query) refuses the start, as on Linux.
+  network. **Two things do not refuse the start**, each a pin of
+  mecha's that stopped matching the machine: an image not built yet (an
+  upgrade that changed it is the usual cause; `vm::Unready::Image`, the
+  owner's ruling of 2026-12-16) and a `container` of another version than
+  the pin (`vm::Unready::Version`, 2026-12-18), which is run no further
+  than its `--version`. The start goes on without `browse` and warns
+  (`Unready::skips_browse`). **A scheduled run given `browse` is refused
+  instead** (`setup::browse_skipped`, 2026-12-18): nobody reads its
+  warning, and it would conclude done having never browsed. Anything else
+  missing from the wall (Apple silicon, a CLI that is missing or names no
+  version, its service, the pinned kernel, the reaper's query) refuses the
+  start, as on Linux.
 - **A VM is deleted only when its owner is provably gone.** Each carries
   its owner's pid and kernel start time as labels; the sweep (at start and
   before each browse) deletes one whose pid is dead or reused, leaves and
@@ -11225,6 +11239,14 @@ can share a prompt with one session and a task with another. Cutting by
 session would put evidence from the same work on both sides. Even grouped
 counts are upper bounds because paraphrases and quoted results can hide
 a shared source. Missing outcome stores make the reading inconclusive.
+
+Keep version 3 batch pairs inside one run and draw by position alone
+(`census::version3`, `CONCEPT-POINT-DESIGN.md` §§2 to 4). Crossing an
+opening would score the next request as a continuation of the last.
+Use the same connected components for both readings, dropping only the
+trigger goal and prompt links for scheduled firings in version 3.
+Carry edges and delivery exclusions still apply. A count of independent
+units cannot establish how many distinct sources supplied the evidence.
 
 A store that is there and is not readable is unknown, and an unknown
 outcome store makes the reading inconclusive. A torn row inside a

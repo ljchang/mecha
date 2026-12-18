@@ -439,13 +439,18 @@ pub(super) struct Trace {
     pub stop: Option<StopCause>,
     pub prompt: Option<[u8; 32]>,
     outcomes: usize,
-    ended: Option<DateTime<Utc>>,
-    rewritten: bool,
+    pub ended: Option<DateTime<Utc>>,
+    pub rewritten: bool,
     pending: bool,
-    coverage: Option<Taint>,
+    pub timeline: TaintTimeline,
+    pub events: Vec<version3::Event>,
 }
 
-fn opens(m: &Message) -> bool {
+pub(super) fn refusals(o: &crate::session::RunStats) -> bool {
+    o.tool_denied > 0 || o.malformed_tool_args > 0 || o.blocked_sends > 0
+}
+
+pub(super) fn opens(m: &Message) -> bool {
     m.role == Role::User
         && !m
             .content
@@ -454,7 +459,11 @@ fn opens(m: &Message) -> bool {
 }
 
 impl Trace {
-    fn parse(text: &str, meta: &SessionMeta) -> Option<Self> {
+    pub fn goal(&self) -> Option<&crate::goal::GoalRef> {
+        self.anchor.as_ref().unwrap_or(&self.rules_goal).as_ref()
+    }
+
+    fn parse(text: &str, meta: &SessionMeta, split: bool) -> Option<Self> {
         use sha2::{Digest, Sha256};
         if !text.ends_with('\n') {
             return None;
@@ -466,6 +475,10 @@ impl Trace {
                 valid = false;
                 return None;
             };
+            if split {
+                t.events
+                    .extend(version3::Event::read(&record, t.messages.len(), meta));
+            }
             t.call_records |= has_call_record(VERSION, &record);
             match &mut record {
                 Record::Meta(header) => valid &= n == 0 && header.id == meta.id,
@@ -474,7 +487,7 @@ impl Trace {
                     t.ended = o.ended_at;
                     t.stop = o.stop_cause;
                     t.compactions = o.compactions > 0;
-                    t.refusals = o.tool_denied + o.malformed_tool_args + o.blocked_sends > 0;
+                    t.refusals = refusals(o);
                     t.pending = false;
                 }
                 Record::Message(m) => {
@@ -528,12 +541,7 @@ impl Trace {
             }
             Some(record)
         });
-        let timeline = TaintTimeline::from_records(records);
-        t.coverage = t
-            .messages
-            .len()
-            .checked_sub(1)
-            .and_then(|i| timeline.covering(i));
+        t.timeline = TaintTimeline::from_records(records);
         valid.then_some(t)
     }
 }
@@ -549,6 +557,7 @@ pub(super) fn session(
     now: DateTime<Utc>,
     stores: &Stores<'_>,
     measures: &mut Measures,
+    mut walk: Option<&mut version3::Walk>,
 ) -> Result<Option<Row>, Store> {
     let e = &mut measures.excluded;
     let unreadable = |bucket: &mut usize| {
@@ -578,7 +587,7 @@ pub(super) fn session(
     if text.len() as u64 > MAX {
         return unreadable(&mut e.too_large);
     }
-    let Some(trace) = Trace::parse(&text, meta) else {
+    let Some(trace) = Trace::parse(&text, meta, walk.is_some()) else {
         return unreadable(&mut e.torn);
     };
     drop(text);
@@ -588,6 +597,79 @@ pub(super) fn session(
     if trace.outcomes == 0 {
         return reject(&mut e.no_outcome);
     }
+    let making = trace.messages.iter().flat_map(|m| &m.content).any(|b| {
+        matches!(b, Block::ToolResult { content, .. } if content.starts_with(crate::imagegen::BEING_MADE))
+    });
+    let checks = Checks {
+        now,
+        modified: before.modified().ok().map(Into::into),
+        parked: trace.stop == Some(StopCause::Parked) || stores.open.contains(&meta.id),
+        owed: trace.pending || making,
+        live: stores.writing_at_start.contains(&meta.id),
+    };
+    let untimed = e.untimed;
+    let single = single(&trace, &checks, e);
+    let runs = walk
+        .as_deref_mut()
+        .and_then(|w| w.prepare(meta, &trace, &checks));
+    if single.is_none() && runs.is_none() {
+        return Ok(None);
+    }
+    let sample = single.map(|(taint, ended)| {
+        (
+            measure::Sample::new(meta, ended, &trace, taint, stores),
+            taint,
+        )
+    });
+    // Confirm both candidates against the same writer and length checks.
+    let tasks = writers(&stores.paths.task_markers).map_err(|_| Store::TaskMarkers)?;
+    let triggers = writers(&stores.paths.trigger_markers).map_err(|_| Store::TriggerMarkers)?;
+    if tasks.contains(&meta.id) || triggers.contains(&meta.id) {
+        if let Some(w) = walk {
+            w.counts.excluded.live += usize::from(runs.is_some());
+        }
+        e.live += usize::from(sample.is_some());
+        return Ok(None);
+    }
+    if !path
+        .symlink_metadata()
+        .is_ok_and(|after| after.is_file() && after.len() == before.len())
+    {
+        if let Some(w) = walk {
+            w.counts.excluded.grew_while_read += usize::from(runs.is_some());
+        }
+        return if sample.is_some() {
+            unreadable(&mut e.grew_while_read)
+        } else {
+            Ok(None)
+        };
+    }
+    if let Some(w) = walk {
+        if let Some(runs) = runs {
+            w.counts.recovered_from_v1_untimed += e.untimed - untimed;
+            w.record(runs, trace.ended.is_none());
+        } else {
+            w.counts.lost_from_version1 += 1;
+        }
+    }
+    Ok(sample.map(|(s, taint)| s.record(trace, taint, measures)))
+}
+
+pub(super) struct Checks {
+    now: DateTime<Utc>,
+    pub modified: Option<DateTime<Utc>>,
+    pub parked: bool,
+    pub owed: bool,
+    pub live: bool,
+}
+
+impl Checks {
+    pub fn recent(&self, ended: DateTime<Utc>) -> bool {
+        self.now - ended < chrono::Duration::hours(24)
+    }
+}
+
+fn single(trace: &Trace, checks: &Checks, e: &mut Exclusions) -> Option<(Taint, DateTime<Utc>)> {
     if trace.outcomes != 1
         || !trace.messages.first().is_some_and(opens)
         // A later opening is the owner speaking again. The harness's own
@@ -598,44 +680,36 @@ pub(super) fn session(
             .skip(1)
             .any(|m| opens(m) && !crate::agent::owner_text(m).is_empty())
     {
-        return reject(&mut e.several_runs);
+        e.several_runs += 1;
+        return None;
     }
     if trace.rewritten {
-        return reject(&mut e.rewritten);
+        e.rewritten += 1;
+        return None;
     }
-    if trace.stop == Some(StopCause::Parked) || stores.open.contains(&meta.id) {
-        return reject(&mut e.parked);
+    if checks.parked {
+        e.parked += 1;
+        return None;
     }
-    let making = trace.messages.iter().flat_map(|m| &m.content).any(|b| {
-        matches!(b, Block::ToolResult { content, .. } if content.starts_with(crate::imagegen::BEING_MADE))
-    });
-    if trace.pending || making {
-        return reject(&mut e.owed);
+    if checks.owed {
+        e.owed += 1;
+        return None;
     }
-    let Some(taint) = trace.coverage else {
-        return reject(&mut e.uncovered);
+    let Some(taint) = trace.timeline.covering(trace.messages.len() - 1) else {
+        e.uncovered += 1;
+        return None;
     };
     let Some(ended) = trace.ended else {
-        return reject(&mut e.untimed);
+        e.untimed += 1;
+        return None;
     };
-    if stores.writing_at_start.contains(&meta.id) {
-        return reject(&mut e.live);
+    if checks.live {
+        e.live += 1;
+        return None;
     }
-    if now - ended < chrono::Duration::hours(24) {
-        return reject(&mut e.quiet_period);
+    if checks.recent(ended) {
+        e.quiet_period += 1;
+        return None;
     }
-    let sample = measure::Sample::new(meta, ended, &trace, taint, stores);
-    // No counter changes until the whole row, including matching, is done.
-    let tasks = writers(&stores.paths.task_markers).map_err(|_| Store::TaskMarkers)?;
-    let triggers = writers(&stores.paths.trigger_markers).map_err(|_| Store::TriggerMarkers)?;
-    if tasks.contains(&meta.id) || triggers.contains(&meta.id) {
-        return reject(&mut e.live);
-    }
-    let Ok(after) = path.symlink_metadata() else {
-        return unreadable(&mut e.grew_while_read);
-    };
-    if !after.is_file() || after.len() != before.len() {
-        return unreadable(&mut e.grew_while_read);
-    }
-    Ok(Some(sample.record(trace, taint, measures)))
+    Some((taint, ended))
 }
