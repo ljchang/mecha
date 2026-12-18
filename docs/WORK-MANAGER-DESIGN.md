@@ -173,7 +173,7 @@ no design changes what an unattended run may do. This one does not.
   `Tool::narrows_surface_to` enforces today; and it adds a second way
   for a task to close under `GOAL-SYSTEM-DESIGN.md` §5.4, which reads a
   close as the owner's act. A shape's observed close is built with the
-  shape (§13: step 5 for a list item, step 8 for a reply sent), and
+  shape (§13: step 8 for a reply sent, step 9 for a list item), and
   nothing changes before then. §5.4 counts the owner's close as
   acceptance because only the owner could close, and a close nobody made
   is not that. Two records name who closed, and they differ. The task
@@ -212,7 +212,8 @@ An **ask** is one thing only the owner can give. Four kinds, a closed set:
   as the contract: the call, the pick, what it changes, the evidence.
 - **Ordered by what it blocks**, then by date.
 - **A budget.** The manager prefers an assumption it writes down to a
-  question and batches what can wait. Every ask rings as it arises (W5,
+  question, and holds a question that can wait until it has the others
+  for that task, so it raises fewer. Every ask rings as it arises (W5,
   ruled), so the notification layer's active hours
   (`AUTOPILOT-DESIGN.md` §6) are built before the manager asks anything
   (§13, step 5). Reviewers of hosted assistants forgave too many questions and did
@@ -546,7 +547,8 @@ that design, it says so, and it is built once.
    §10 and §11 read is logged by the step that introduces it, in that
    step's own pull request and never later, because the log cannot be
    rebuilt: the "now" flag and a notes edit in step 2, a lane move in
-   step 5, a plan edit in step 6, an ask raised and answered in step 7.
+   step 5, a plan edit in step 6, an ask raised and answered in step 7,
+   a project label applied and corrected in step 9.
    Each of those is a new event in mecha-graph's task log
    (`gtd::TaskEvent`), so each such step has a pull request in that
    repository as well as here.
@@ -559,8 +561,10 @@ that design, it says so, and it is built once.
    tasks and mecha's runs. Autopilot's read-only page is this view with
    one filter, which is step 4 of that design; the Schedules view is
    beside it.
-5. **The capture reading and lanes**, for `list-item` and `look-up`
-   first, offering only. Two things come before it, because the manager
+5. **The capture reading and lanes**, for `look-up` first, offering
+   only. `list-item` waits for step 9: a list is a project drawn as a
+   checklist (§8), so before projects there is nothing to add the item
+   to and nothing to observe its close by. Two things come before it, because the manager
    changes how often runs start and how often the bell rings: a run
    records who started it (§4), and the bell keeps active hours (step 7
    of the Autopilot design, moved up).
@@ -572,7 +576,8 @@ that design, it says so, and it is built once.
    of the Autopilot design's step 5, and Pause all.
 8. **Reply owed.**
 9. **Projects**: create, rank, label by structure, the project's view,
-   the checklist layout.
+   the checklist layout. With them, the `list-item` shape, and the log
+   lines for a label applied and corrected.
 10. **The dashboard**, once the log holds some weeks.
 11. **Discovery**, and manager changes through the gate.
 12. **Retire the old Tasks sub-tabs**, which is step 8 of the Autopilot
