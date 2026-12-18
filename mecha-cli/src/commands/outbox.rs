@@ -1378,7 +1378,7 @@ impl Surface {
             store.record_error(&item.id, &msg)?;
             bail!("{msg}");
         };
-        let args = match release_args(item, by, held, tool.release_only_arg()) {
+        let mut args = match release_args(item, by, held, tool.release_only_arg()) {
             Ok(args) => args,
             Err(why) => {
                 let msg = format!("`{}` {why}", item.tool);
@@ -1386,6 +1386,9 @@ impl Surface {
                 bail!("{msg}");
             }
         };
+        // A routed task call never went through the model-facing wrapper,
+        // so the task log's words on it are the model's own until here.
+        crate::closure_guard::relabel_released(&item.tool, &mut args);
         // Durable before dispatch. A crash, timeout or lost acknowledgement
         // must leave uncertainty, never a pending draft that retries blindly.
         store.begin_delivery(&item.id)?;

@@ -8299,7 +8299,10 @@ door (`closure::LogWords`, put on by `tasks::stamp`).
   from either. So `closure_guard` wraps `kg_task_create` as well as
   `kg_task_update` on every model-facing registry and writes `model` /
   `tool-call` over whatever the call carried; `closure_guard::verify`
-  fails the start if either tool is there unwrapped. The harness's own
+  fails the start if either tool is there unwrapped. A task tool routed
+  to the outbox is staged in place of the call, so the wrapper never
+  sees it; its release writes `model` / `outbox` instead
+  (`closure_guard::relabel_released`). The harness's own
   calls go through a registry that was never wrapped, or through
   `Tool::unguarded`, and keep their words.
 - **Every status move goes through `mecha tasks set` or the harness's

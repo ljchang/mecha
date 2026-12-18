@@ -92,10 +92,27 @@ pub struct ClosedStatusGuard {
 /// this wrapper is a model's (the harness reaches the inner tool, or a
 /// registry that was never wrapped), so it is labelled as one.
 fn relabel(input: &mut Value) {
+    relabel_as(input, mecha_core::closure::LogWords::model());
+}
+
+fn relabel_as(input: &mut Value, words: mecha_core::closure::LogWords) {
     if let Some(args) = input.as_object_mut() {
-        let words = mecha_core::closure::LogWords::model();
         args.insert("actor".into(), Value::String(words.actor.into()));
         args.insert("surface".into(), Value::String(words.surface.into()));
+    }
+}
+
+/// The same rule for a task call released from the outbox. A routed call
+/// is staged in place of [`Tool::call`], so the wrapper never saw it, and
+/// its release dispatches from a registry that was never wrapped: the
+/// draft's arguments are the model's. The release writes `model` /
+/// `outbox` over them. Any other tool's arguments are left alone.
+pub fn relabel_released(tool: &str, args: &mut Value) {
+    if is_tool(tool, "kg_task_create") || is_tool(tool, "kg_task_update") {
+        relabel_as(
+            args,
+            mecha_core::closure::LogWords::model().through("outbox"),
+        );
     }
 }
 
@@ -557,6 +574,22 @@ mod tests {
             "the create tool keeps its own description"
         );
         assert!(create.guards_closures(), "and is wrapped for the log");
+    }
+
+    /// A task call the owner releases from the outbox was written by a
+    /// model, and is logged as one whatever the draft claimed. Another
+    /// tool's `actor` argument is its own business.
+    #[test]
+    fn a_released_task_call_is_logged_as_a_model_s_draft() {
+        for tool in ["kg_task_create", "graph__kg_task_update"] {
+            let mut args = serde_json::json!({"name": "n", "actor": "owner", "surface": "web"});
+            relabel_released(tool, &mut args);
+            assert_eq!(args["actor"], "model", "{tool}");
+            assert_eq!(args["surface"], "outbox", "{tool}");
+        }
+        let mut other = serde_json::json!({"actor": "owner"});
+        relabel_released("mail__send", &mut other);
+        assert_eq!(other, serde_json::json!({"actor": "owner"}));
     }
 
     /// A model cannot name itself on the task log: whatever `actor` and
