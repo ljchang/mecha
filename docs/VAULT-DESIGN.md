@@ -1338,9 +1338,13 @@ more are a Mac's own**, each named with what is built against it:
   metadata); the system's read-only trees and the devices; the vault's
   own directory read and written; the definitions read; TCP out and
   mDNSResponder's socket, for fetches; and `network-inbound` on the
-  socket's path. Nothing else is read or written: no home, not
+  socket's path. Nothing else is read or written: no home's contents, not
   `/private/etc` beyond the definitions, and nothing outside the vault's
-  directory. Where a fetch may go is still the vault's own check
+  directory. Metadata is readable everywhere (a name, a size, `stat` of
+  any path), as in the documents profile, since path resolution needs it
+  along every ancestor; a directory's listing and a file's bytes are not.
+  TCP out is not narrowed to 443, since an entry's origin may name its
+  own port (`entry::Origin`). Where a fetch may go is still the vault's own check
   (`attach.rs`, `mecha-netguard`), as on Linux, whose address families do
   not narrow it either. **It fails closed twice**: a profile that does not
   apply stops `sandbox-exec` before the vault runs, and the vault serves

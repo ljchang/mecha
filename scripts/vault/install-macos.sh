@@ -210,7 +210,9 @@ filevault_refusal() {
 #   - the system's read-only trees and the devices every program opens;
 #   - its own directory, read and written, the key's attribute that
 #     keeps it out of Time Machine included; and the vendors' definitions,
-#     read only. Nothing else is written, and no home is readable;
+#     read only. Nothing else is written, and no home's contents are
+#     readable: metadata (a name, a size) is, everywhere, as path
+#     resolution needs it, and the documents profile allows it too;
 #   - the network for fetches: outbound TCP, and mDNSResponder's socket,
 #     which is how a name resolves. Where a fetch may go is still the
 #     vault's own check (`attach.rs`, mecha-netguard), as on Linux, where
@@ -518,7 +520,7 @@ tmutil addexclusion "$KEY" \
 # binary's own path, since the profile names what it may run by path.
 binary_at=$(cd "$(dirname "$binary")" && pwd -P)/$(basename "$binary")
 sandbox-exec -p "$(daemon_profile "$binary_at" "/private$HOME_DIR" "/private$VENDORS" "/private$SOCKET")" "$binary_at" --help >/dev/null \
-  || die "$binary does not run under the vault's Seatbelt profile; nothing more was changed"
+  || die "$binary does not run under the vault's Seatbelt profile; the installed binary and the daemon are not changed"
 
 install -o root -g wheel -m 0755 "$binary" "$BIN.new"
 mv -f "$BIN.new" "$BIN"
