@@ -705,10 +705,10 @@ fn a_capture_from_an_unattended_shell_is_logged_as_a_run_s() {
     assert_eq!((lines[0].4.as_str(), lines[0].5.as_str()), ("run", "run"));
 }
 
-fn set_board_status(f: &Fixture, status: &str) {
+fn set_board_status(f: &Fixture, status: impl Into<Value>) {
     let path = f.root.join("board/board.json");
     let mut board: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    board["tasks"][0]["status"] = json!(status);
+    board["tasks"][0]["status"] = status.into();
     std::fs::write(&path, board.to_string()).unwrap();
 }
 
@@ -862,6 +862,23 @@ fn an_older_board_defaults_owner_fields_and_refuses_a_mixed_edit_before_closing(
         assert!(!String::from_utf8_lossy(&out.stderr).contains("private marker"));
         assert_eq!(f.status(), "next");
         assert!(records(&f.root).is_empty());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_delegated_shell_cannot_move_a_task_with_an_unreadable_status() {
+    let Some(f) = Fixture::new("") else { return };
+    let _shell = f.under_shell(Some(RunPosture::Delegated));
+    for status in [Value::Null, json!(false), json!("future")] {
+        set_board_status(&f, status);
+        refused(
+            &f.command(
+                &["tasks", "set", "task-1", "--status", "next"],
+                Some("delegated"),
+            ),
+            "Blocked by policy:",
+        );
     }
 }
 

@@ -1265,6 +1265,7 @@ pub fn levers_off(opts: &GlobalOpts, cfg: &Config) -> Vec<Lever> {
             // The appraiser lives in the memory build; a record must not
             // say it was on in a build that cannot make one.
             Lever::InRunAppraisal => !agent.in_run_appraisal || !cfg!(feature = "memory-prototype"),
+            Lever::ControlCall => !agent.control_call || !cfg!(feature = "memory-prototype"),
             Lever::SystemRead => {
                 opts.no_system_read
                     || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::System)
@@ -1427,6 +1428,7 @@ pub fn switch_off(opts: &mut GlobalOpts, lever: Lever) {
         // Removed levers have no switch left to throw: always off.
         Lever::PastAppraisals | Lever::SuccessExamples => {}
         Lever::InRunAppraisal => opts.no_in_run_appraisal = true,
+        Lever::ControlCall => opts.no_control_call = true,
     }
 }
 
@@ -1615,6 +1617,7 @@ pub(crate) fn fold_agent_switches(agent: &mut mecha_core::config::AgentConfig, o
     agent.carried_state = agent.carried_state && !opts.no_carried_state;
     agent.situation_brief = agent.situation_brief && !opts.no_situation_brief;
     agent.in_run_appraisal = agent.in_run_appraisal && !opts.no_in_run_appraisal;
+    agent.control_call = agent.control_call && !opts.no_control_call;
 }
 
 /// The `ToolCtx` shape `compact_requested` already established: presence is

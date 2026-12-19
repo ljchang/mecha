@@ -2324,6 +2324,7 @@ fn config_switch(lever: Lever) -> Option<fn(&mut crate::config::Config, bool)> {
         Lever::CarriedState => Some(|c, on| c.agent.carried_state = on),
         Lever::SituationBrief => Some(|c, on| c.agent.situation_brief = on),
         Lever::InRunAppraisal => Some(|c, on| c.agent.in_run_appraisal = on),
+        Lever::ControlCall => Some(|c, on| c.agent.control_call = on),
         Lever::Messages => Some(|c, on| c.messages.enabled = Some(on)),
         Lever::Mcp
         | Lever::LearnedRules
@@ -3774,6 +3775,7 @@ pub fn child_invocation(
             // Removed levers: nothing to switch, off in every run.
             Lever::PastAppraisals | Lever::SuccessExamples => {}
             Lever::InRunAppraisal => config.agent.in_run_appraisal = false,
+            Lever::ControlCall => config.agent.control_call = false,
             Lever::Messages => {
                 config.messages.enabled = Some(false);
                 flags.push("--no-messages".into());
@@ -5031,6 +5033,7 @@ rationale = "r"
         real.agent.carried_state = false;
         real.agent.situation_brief = false;
         real.agent.in_run_appraisal = false;
+        real.agent.control_call = false;
         real.messages.enabled = Some(false);
         let names = [
             "step_escalation",
@@ -5042,6 +5045,7 @@ rationale = "r"
             "carried_state",
             "situation_brief",
             "in_run_appraisal",
+            "control_call",
             "messages",
         ];
         let arm = Arm {
@@ -5059,6 +5063,7 @@ rationale = "r"
         assert!(c.agent.carried_state);
         assert!(c.agent.situation_brief);
         assert!(c.agent.in_run_appraisal);
+        assert!(c.agent.control_call);
         assert_eq!(c.messages.enabled, Some(true));
 
         // Unnamed switches still inherit the operator's value.

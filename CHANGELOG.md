@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   out of the cached prompt. Listing them with `helpers()` or calling one
   marks the program result as outside content.
 
+- **Optional local control calls** record what a model recommends after
+  failures, repeats and adverse plan surprises. Enable `[agent] control_call`
+  in a memory build. `mecha sessions calls` reports choices and wait times,
+  and `sessions appraise <session>` shows the reasons. Nothing is applied.
+
 - **`mecha sessions calls` shows emotion readings.** The report derives
   surprise, disappointment, guilt and boredom from recorded conditions.
   Sessions now keep the batch and tool for each repeat threshold crossed.
@@ -360,6 +365,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Tasks → To do.** The **Order by** control replaced the **Added**
+  sort. Choose **Due date**, **My order** or **Now first**.
 - **`mecha trigger runs` names the guard that blocked a run.** Scheduled
   runs, delegated tasks and follow-ups now use the run's recorded calls
   to decide whether it was blocked. `/api/background` includes
@@ -529,9 +536,21 @@ Records these wrote still load.
 
 ### Fixed
 
+- **Autopilot flags cut-off answers as incomplete.** When the model
+  hits the output cap on its final answer, mecha keeps the text and
+  records `truncated`. Previously the run appeared complete and the
+  bell stayed silent.
+- **Autopilot** now looks beyond the first 30 alerts during quiet hours
+  and warns when the longer list still leaves unread alerts out.
+  A missing call record can no longer hide a blocked send recorded in
+  the run's outcome.
+- **Tasks.** Only the owner can move a task whose prior status is
+  unreadable. A blocked draft now directs you to `mecha tasks set` for
+  protected edits.
 - **Only the model's own calls count toward a blocked run.** A successful
   automatic check could hide a block, and a refused check could trigger
-  a false alert. The task board also keeps the run's outcome, counts and
+  a false alert. A refused automatic recall also stays out of the model's
+  `blocked_sends` count. The task board keeps the run's outcome, counts and
   taint badge when another line in the transcript is damaged.
 - **Tasks.** In `/tasks`, Space reopens a closed task to `inbox` and
   moves `waiting` or `working` to `next`. Only `W` selects `working`.

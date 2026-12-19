@@ -137,8 +137,9 @@ of 20 runs before any rate is reported:
 
 The thresholds are deliberately **high**. Rule-based evaluators are measured to
 under-report success, and a doctor that cries wolf stops being read.
-"Cut short" is `max_turns`, an output-token or cost budget, the loop guard, or
-a run that produced no output at all. `interrupted` is deliberately **not** in
+"Cut short" includes `max_turns`, an output-token or cost budget, the loop guard,
+a run that produced no output, and a final answer that hit the provider's
+output cap (`truncated`). `interrupted` is deliberately **not** in
 that set: a person pressing Ctrl-C is the system working, and counting it would
 make an attentive user look like a problem. The remedy on each is `mecha sessions health --days 30` — reading, not
 fixing, because what to change is in the transcript and doctor never decides

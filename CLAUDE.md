@@ -224,6 +224,8 @@ attempts.rs  what the assistant tried in real use and what the owner made of
 appraisal.rs signed goal errors with evidence pointers, agency and provenance
 appraisal_run.rs the appraiser a run's starter may give it: told each decision
              point, never waited on; a quarantined pass, the live taint, its own ledger
+control.rs   a run waits for a local control decision at a failure, repeat or plan miss.
+             Only the owner ledger and cost counters receive it.
 expectation.rs an in-run appraisal's expectation against what the run received
              next: the harness finds the evidence, a verdict is closed words and a pointer
 reappraisal.rs a kept appraisal read again under a charter line the owner added or

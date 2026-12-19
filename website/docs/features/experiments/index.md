@@ -192,6 +192,7 @@ value.
 | `situation_brief` | The situation brief is recorded but not put into the run's first message. Ships off, so an arm measuring it names it in `levers_on`. |
 | `past_appraisals`, `success_examples` | Removed on 2026-12-14; both are off in every run. A manifest that names one in `levers_off` still loads and its rows compare as before. A manifest that names one in `levers_on` still loads and reports, and is refused when asked to run, because the arm would be a treatment that did nothing. |
 | `in_run_appraisal` | No appraiser is made for the run. Ships off, so an arm measuring it names it in `levers_on`; it then still needs a local model serving two or more slots. It changes nothing the model sees, so what an arm can measure is its cost in time. |
+| `control_call` | No wait for a control decision. Ships off. Put it in `levers_on` to measure the wait on a local model in a build with memory. One slot suffices. The decision stays in the trial home's appraisal ledger. |
 | `approval_rules` | *Refused in a manifest.* Your `forbid` list stands. |
 
 Every lever except `approval_rules` corresponds to a `--no-…` flag on

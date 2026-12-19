@@ -1441,6 +1441,7 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
     // Which rows came from the in-run ledger: the ledger says, never the
     // row's `point`, which a build that cannot read it loads as none.
     let mut in_run_ids = std::collections::BTreeSet::<String>::new();
+    let mut controls = Vec::new();
     // What became of each in-run record's expectation (`expectation.rs`).
     let mut verdicts = Vec::<mecha_core::expectation::Verdict>::new();
     let rows = match AppraisalStore::open_existing_default() {
@@ -1461,6 +1462,18 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
             let (in_run, unread) = store
                 .in_run_for_owner()
                 .context("the in-run appraisal ledger could not be read")?;
+            if let Some(prefix) = session {
+                let (records, unread) = store
+                    .controls_for_owner()
+                    .context("the control ledger could not be read")?;
+                controls = records
+                    .into_iter()
+                    .filter(|r| r.session_id.starts_with(prefix))
+                    .collect();
+                if unread > 0 {
+                    eprintln!("mecha: {unread} unreadable control line(s) skipped");
+                }
+            }
             in_run_ids = in_run.iter().map(|r| r.id.clone()).collect();
             rows.extend(in_run);
             skipped += unread;
@@ -1476,8 +1489,11 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
                 .into_iter()
                 .filter(|r| !r.session_id.is_empty() && r.session_id.starts_with(prefix))
                 .collect();
-            let sessions: std::collections::BTreeSet<&str> =
-                hits.iter().map(|r| r.session_id.as_str()).collect();
+            let sessions: std::collections::BTreeSet<&str> = hits
+                .iter()
+                .map(|r| r.session_id.as_str())
+                .chain(controls.iter().map(|r| r.session_id.as_str()))
+                .collect();
             if sessions.len() > 1 {
                 anyhow::bail!(
                     "{prefix:?} names {} appraised sessions; give more of the id",
@@ -1509,11 +1525,12 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
                 }
                 v
             })
+            .chain(controls.iter().map(|row| serde_json::json!(row)))
             .collect();
         println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
     }
-    if rows.is_empty() {
+    if rows.is_empty() && controls.is_empty() {
         match session {
             Some(prefix) => println!("no text appraisal is on record for session {prefix:?}"),
             None => println!("no text appraisal is on record"),
@@ -1527,6 +1544,32 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
         print!("{}", render_text_appraisal(r, in_run_ids.contains(&r.id)));
         if let Some(v) = verdicts.iter().find(|v| v.appraisal_id == r.id) {
             print!("{}", render_verdict(v));
+        }
+    }
+    for row in controls {
+        use crate::logs::strip_ansi_and_controls as clean;
+        use mecha_core::appraisal::enum_name;
+        let conditions = row.conditions.into_iter().collect::<Vec<_>>().join(", ");
+        println!(
+            "Control · {} · run {} batch {} · {} · {} · {} · {} ms · {}",
+            clean(&row.session_id),
+            clean(&row.run_id),
+            row.batch,
+            clean(&conditions),
+            enum_name(&row.outcome),
+            row.control
+                .as_ref()
+                .map(enum_name)
+                .unwrap_or_else(|| "—".into()),
+            row.wall_ms,
+            if row.taint.untrusted {
+                "untrusted"
+            } else {
+                "clean"
+            }
+        );
+        if let Some(reason) = row.reason {
+            println!("  {}", clean(&reason));
         }
     }
     Ok(())

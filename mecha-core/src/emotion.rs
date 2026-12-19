@@ -70,6 +70,16 @@ pub struct Reading {
 }
 
 impl Reading {
+    /// Only a live adverse surprise or a repeat warrants a wait. A run
+    /// error is observed after the loop has already given up its turn.
+    pub fn warrants_control(&self) -> bool {
+        match self.condition {
+            Condition::RunError(_) => false,
+            Condition::Repeat(_) => true,
+            _ => self.sign == Some(Sign::Worse),
+        }
+    }
+
     /// Surprise is prediction error in either direction. Disappointment is
     /// the negative part. Guilt requires letting someone down, evidenced
     /// here only by a person's denial. Boredom is stalled progress.

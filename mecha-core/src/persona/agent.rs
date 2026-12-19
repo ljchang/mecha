@@ -433,6 +433,7 @@ pub fn levers_off(
             // Removed levers: off in every record, a persona's included.
             Lever::PastAppraisals | Lever::SuccessExamples => true,
             Lever::InRunAppraisal => !cfg.in_run_appraisal,
+            Lever::ControlCall => !cfg.control_call,
             Lever::Mcp | Lever::CompactTool => install_off.contains(lever),
         })
         .collect()
@@ -471,6 +472,7 @@ pub fn agent_config(base: &AgentConfig, system: String) -> AgentConfig {
         sensors_in_brief: _,
         situation_brief: _,
         in_run_appraisal: _,
+        control_call: _,
     } = base.clone();
     AgentConfig {
         system_prompt: Some(system),
@@ -508,6 +510,7 @@ pub fn agent_config(base: &AgentConfig, system: String) -> AgentConfig {
         // An appraisal quotes what the run read, into the assistant's
         // ledger: never a persona chat's words.
         in_run_appraisal: false,
+        control_call: false,
     }
 }
 
@@ -1351,6 +1354,7 @@ mod tests {
             goal_guidance: true,
             situation_brief: true,
             in_run_appraisal: true,
+            control_call: true,
             boredom: true,
             step_checks: true,
             step_escalation: true,
@@ -1367,6 +1371,7 @@ mod tests {
             Lever::PastAppraisals,
             Lever::SuccessExamples,
             Lever::InRunAppraisal,
+            Lever::ControlCall,
             Lever::StepChecks,
             Lever::StepEscalation,
             Lever::Charter,

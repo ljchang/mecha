@@ -83,15 +83,23 @@ function sameStart(record, marker) {
   return record.name === marker.name && lag >= 0 && lag < MARKER_LAG_MS;
 }
 
+// Quiet hours move unread alerts into waiting. Both belong on the page.
+export function hasMoreUnread(listing) {
+  if (!Array.isArray(listing?.items)) return false;
+  const total = (listing.unread ?? 0) + (listing.waiting ?? 0);
+  return total > listing.items.filter((n) => !n.read).length;
+}
+
 export function runsOf(body, questions, listing, boardOn = true) {
-  const { items, state, unread, atLeast } = shown(listing);
+  const notices = shown(listing);
+  const { items, state, unread, atLeast } = notices;
   const gaps = [];
   const needs = [], running = [], finished = [];
   const remaining = new Map((questions ?? []).map((q) => [q.id, q]));
   if (!questions) gaps.push('Questions could not be read.');
   if (state === 'pending') gaps.push('Checking notifications…');
   else if (state === 'error' || unread === null) gaps.push('Notifications could not be read.');
-  else if (atLeast || unread > items.filter((i) => !i.read).length) gaps.push('Only some notifications could be read.');
+  else if (atLeast || hasMoreUnread(notices)) gaps.push('Only some notifications could be read.');
 
   for (const [key, label] of Object.entries(sources)) {
     if (key === 'tasks' && !boardOn) continue;
