@@ -56,8 +56,9 @@ order for both designs from here. Open work:
   the lines it cannot name last (`Fold`'s `other`), so a later build
   that adds a line whose place in the log matters would find it moved.
 - **Do not downgrade across #1164 either.** A build from before it
-  skips a schedule-log row whose stop cause is `truncated`, so the
-  trigger's slot for that row is lost to it (`trigger::RunRecord`).
+  skips a schedule-log row whose stop cause is `truncated`, so it
+  takes an older slot as the last one run and fires that schedule
+  again (`trigger::RunRecord`, `TriggerStore::last_slots`).
 - **Small:** the board-off check is made twice in `Background.svelte`;
   the refusal in `serve/results.rs` runs after the verdict store is
   opened; `TASK_ROWS` assumes the board's order; a release refusal in
@@ -120,7 +121,8 @@ HISTORY has that entry too. Installed (`6b389877b`, 2026-12-19): all
 of it, the repeat record and the readings (#1150) included. Open work:
 - **Nothing acts on the call report or the readings yet.** They are
   observational by design. The next step is the control call that
-  records and delivers nothing (#1162, in review, off by default), then
+  records and delivers nothing (#1162, merged 2026-12-19 and not yet
+  installed, off by default), then
   the first delivered control, recall, as a paired experiment.
 - **#1150 must reach both machines together**: a build without it
   refuses a memory-marked chat whose file holds a repeat line.
