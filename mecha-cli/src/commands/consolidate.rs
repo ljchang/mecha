@@ -291,8 +291,13 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
         for offer in &offers {
             memory.retain_library_offer(offer)?;
         }
-        for shown in &round.shown {
-            memory.retain_shown(shown)?;
+        // What a proposer was shown is kept for the functions that stand
+        // on it. A round that admitted none has nothing to hold it for,
+        // and keeping it would add a revision of each record every round.
+        if !round.functions.is_empty() {
+            for shown in &round.shown {
+                memory.retain_shown(shown)?;
+            }
         }
         for support in &round.supports {
             memory.retain_support(support)?;
@@ -318,6 +323,7 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
                 "corpus": corpus.len(),
                 "clean": clean,
                 "shown": r.shown,
+                "available": r.available,
                 "tiers": tier_counts(r),
                 "proposed": r.proposed,
                 "refused": r.refused.iter().map(|(n, why)| serde_json::json!({"name": n, "why": format!("{why:?}")})).collect::<Vec<_>>(),
@@ -340,7 +346,15 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
         );
         return Ok(());
     }
-    for line in tier_lines(r) {
+    let passes = tier_lines(r);
+    if passes.is_empty() {
+        // Nothing happened is said, and told from nothing admitted.
+        println!(
+            "no proposal pass ran: {} programs to show, and a pass needs {}",
+            r.available, limits.programs
+        );
+    }
+    for line in passes {
         println!("{line}");
     }
     for (name, why) in &r.refused {

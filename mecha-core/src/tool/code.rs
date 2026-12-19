@@ -1838,7 +1838,10 @@ impl Run {
             .find(|n| **n == call.name)
             .copied()
             .unwrap_or("?");
-        self.external |= f == "helpers";
+        // An empty answer from a library with no outside function is the
+        // harness's own, and marking it would label our words as someone
+        // else's for a reader that has only the mark to go by.
+        self.external |= f == "helpers" && offering.is_some_and(|o| o.has_outside());
         self.spend_op()?;
         let a = Args { call, f };
         match f {

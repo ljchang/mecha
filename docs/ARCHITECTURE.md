@@ -15979,7 +15979,11 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   they are all kept and any of them is not. A missing record or a wrong id
   refuses it, and unknown is never clean. The stored `Function` carries no
   tier, so an older build's `fold`, which asks for clean, drops what it
-  cannot prove. The owner ruled the outside tier on 2026-12-19: every
+  cannot prove. A function is clean only if everything it calls is: one
+  with clean evidence that calls an outside function is outside too, since
+  a clean proposer can write a call to a name it was never shown and a
+  listing must not name as clean a function whose use arms the
+  conversation. The owner ruled the outside tier on 2026-12-19: every
   program real work had recorded was written after mail or web content
   arrived, so a clean-only library learned nothing.
 - **An outside function's words never enter the cached prefix, and its
@@ -15987,7 +15991,9 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   functions only. Any outside function adds one fixed sentence to `code`'s
   description, the same bytes whichever functions they are, and makes
   `CodeTool::capabilities` declare `untrusted_input`. `helpers()` returns
-  the outside signatures and glosses and marks the result external.
+  the outside signatures and glosses and marks the result external; with no
+  outside function its empty list is the harness's own answer and is not
+  marked.
   `Offering::prelude_for` defines the outside functions only ahead of a
   program that names one, directly or through a clean function that calls
   it (`Offering::reaches_outside`, by name as a word and not by call), and

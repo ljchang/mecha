@@ -4535,21 +4535,22 @@ async fn tier_arms_the_conversation_only_on_outside_use() {
 }
 
 #[tokio::test]
-async fn tier_helpers_lists_only_outside_and_marks_even_an_empty_answer() {
+async fn tier_helpers_lists_only_outside_and_marks_only_an_outside_library() {
     let mut agent = agent_over(
         registry_of(vec![Arc::new(crate::tool::builtin::FsRead)]),
         vec![],
     );
     agent.enable_code(Arc::new(Script::new(vec![|_| calls("helpers")])));
     let (empty, _) = run(&agent, "helpers()").await;
-    assert!(empty.external && !empty.is_error, "{}", empty.content);
+    // With no outside function the empty list is the harness's own answer.
+    assert!(!empty.external && !empty.is_error, "{}", empty.content);
     assert_eq!(unwrapped(&empty.content), "[]");
     agent.offer_library(tier_library().offering().unwrap());
     let (answer, taint) = run(&agent, "helpers()").await;
     assert!(answer.external && taint.untrusted && !answer.is_error);
     assert_eq!(
         unwrapped(&answer.content),
-        r#"["alpha(x)","zebra(x): Outside words."]"#
+        r#"["alpha(x)","via(x): Indirect.","zebra(x): Outside words."]"#
     );
     assert!(host_calls(&answer.trace).is_empty());
 }
@@ -4573,6 +4574,29 @@ async fn tier_marks_interpreter_errors_before_execution() {
     // the same: the mark reads the name, and errs towards marking.
     let (answer, _) = run(&agent, "def zebra(x):\n    return x\nzebra(1)").await;
     assert!(answer.external);
+}
+
+/// A function is clean only if everything it calls is. `via` has clean
+/// evidence and calls `zebra`, which has not: it is outside too, so the
+/// description does not list as clean a function whose use arms the
+/// conversation.
+#[test]
+fn tier_a_clean_function_that_calls_an_outside_one_is_outside() {
+    use crate::tool::library::Tier;
+    let library = tier_library();
+    let tier = |name: &str| {
+        let e = library
+            .entries
+            .iter()
+            .find(|e| e.function.source.contains(&format!("def {name}(")))
+            .unwrap();
+        e.tier
+    };
+    assert_eq!(tier("twice"), Tier::Clean);
+    assert_eq!(tier("zebra"), Tier::Outside);
+    assert_eq!(tier("via"), Tier::Outside);
+    let listing = library.offering().unwrap().listing();
+    assert!(listing.contains("twice(") && !listing.contains("via("));
 }
 
 /// An outside function exists only in a program that names one, which is a
@@ -4649,7 +4673,7 @@ async fn tier_real_programs_replay_the_listing_and_outside_calls() {
     agent.offer_library(library.offering().unwrap());
     let carried = agent.library_carried().unwrap();
     for (source, text) in [
-        ("print(helpers()[1])", "zebra(x): Outside words."),
+        ("print(helpers()[2])", "zebra(x): Outside words."),
         ("print(via(7))", "8"),
     ] {
         let (answer, taint) = run(&agent, source).await;

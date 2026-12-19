@@ -338,6 +338,10 @@ pub struct Counts {
 /// What a round did, for whoever reads it afterwards.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Report {
+    /// Programs in the corpus the round was given, whether or not a pass
+    /// ran: with both passes skipped this is the one number that says
+    /// nothing happened, as against nothing being admitted.
+    pub available: usize,
     /// A skipped pass has no counts.
     pub clean: Option<Counts>,
     pub outside: Option<Counts>,
@@ -447,6 +451,7 @@ pub async fn round(
     let mut out = Round::default();
     let on_offer = library.on_offer();
     let turn = library.snapshot.as_ref().map_or(0, |s| s.n as usize);
+    out.report.available = corpus.len();
     let clean = sample(corpus, limits.shown, turn, true);
     let outside = outside_sample(corpus, limits.shown, turn);
     let mut taken: BTreeSet<String> = on_offer

@@ -528,6 +528,10 @@ impl Offering {
     }
 
     /// The definitions, as the text that runs ahead of a program.
+    /// Every definition, both tiers, unmarked: a test's view. A run takes
+    /// [`Offering::prelude_for`], which is the one that keeps an outside
+    /// function out of a program that is not marked.
+    #[cfg(test)]
     pub fn prelude(&self) -> String {
         definitions(self.functions.iter().map(|f| f.source.as_str()))
     }
@@ -664,6 +668,7 @@ impl Carried {
     /// The definitions a run carried, from the functions still kept, in
     /// the order the run had them. `None` when one is gone: its programs
     /// cannot be run again as they ran.
+    #[cfg(test)]
     pub fn prelude(&self, kept: &[Function]) -> Option<String> {
         let mut found = Vec::new();
         for id in &self.offered {
@@ -787,6 +792,29 @@ pub fn fold(kept: Kept) -> Library {
             held: 0,
             failed: 0,
         });
+    }
+    // A function is clean only if everything it calls is. A clean
+    // proposer is never shown an outside definition, but it can write a
+    // call to a name an outside function holds, and a function listed as
+    // clean whose use arms the conversation would be a listing that lies.
+    loop {
+        let outside: BTreeSet<String> = library
+            .entries
+            .iter()
+            .filter(|e| e.tier == Tier::Outside)
+            .map(|e| e.function.id.clone())
+            .collect();
+        let mut moved = false;
+        for entry in &mut library.entries {
+            if entry.tier == Tier::Clean && entry.function.calls.iter().any(|c| outside.contains(c))
+            {
+                entry.tier = Tier::Outside;
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
     }
     let mut latest: Vec<Offer> = Vec::new();
     for offer in kept.offers {
