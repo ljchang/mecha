@@ -1412,6 +1412,7 @@ mod tests {
             context_overflows: None,
             boredom_notices: None,
             boredom_rungs: None,
+            control: None,
             step_escalations_attempted: None,
             step_escalations_revised: None,
             step_nulls: None,

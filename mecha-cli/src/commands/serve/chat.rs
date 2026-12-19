@@ -5323,6 +5323,17 @@ fn begin_turn(
         // lives on, so nothing waits for the last appraisal.
         #[cfg(feature = "memory-prototype")]
         if let (Some(kept), false) = (session.kept(), spoken_turn) {
+            match mecha_core::control::Controller::for_run(
+                &agent,
+                Some(kept.as_ref()),
+                conversation.goal_anchor.as_ref(),
+                cx.brief.as_deref(),
+                local_server.as_ref(),
+                bound_for_task.todo.clone(),
+            ) {
+                Ok(controller) => cx.controller = controller,
+                Err(why) => tracing::warn!(chat = %kept.meta.id, "control call is on and not armed: {why}"),
+            }
             match crate::setup::in_run_appraiser(
                 &agent,
                 Some(kept.as_ref()),

@@ -247,6 +247,12 @@ impl RunCalls {
             .push((self.batches.saturating_sub(1), rung, tool.to_owned()));
     }
 
+    #[cfg(feature = "memory-prototype")]
+    pub(crate) fn crossing(&self, batch: usize) -> Option<(RepeatRung, &str)> {
+        let (at, rung, tool) = self.repeats.last()?;
+        (*at == batch).then(|| (RepeatRung::from_crossing(*rung).0, tool.as_str()))
+    }
+
     pub(super) fn repeats<'a>(
         &'a self,
         session_id: &'a str,

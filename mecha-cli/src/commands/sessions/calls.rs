@@ -6,7 +6,8 @@ use mecha_core::call_report::{CallCounts, CallReport, Cell, Signals};
 use std::path::Path;
 
 pub(super) fn show(dir: &Path, args: CorpusArgs) -> Result<()> {
-    let report = CallReport::scan(dir, &args.scan()?)?;
+    let store = mecha_core::appraisal_store::AppraisalStore::open_existing_default();
+    let report = CallReport::scan_with_store(dir, &args.scan()?, store.as_ref())?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -106,6 +107,35 @@ fn print_report(r: &CallReport) {
     println!("Readings by condition");
     for (condition, n) in &readings.by_condition {
         println!("  {} {n}", condition.replace('_', " "));
+    }
+    let control = &r.control;
+    println!("\nControl calls");
+    for (condition, group) in &control.by_condition {
+        print!(
+            "  {} · {} eligible",
+            crate::logs::strip_ansi_and_controls(condition),
+            group.eligible
+        );
+        for (outcome, n) in &group.outcomes {
+            print!(" · {} {n}", mecha_core::appraisal::enum_name(outcome));
+        }
+        for (choice, n) in &group.controls {
+            print!(" · {} {n}", mecha_core::appraisal::enum_name(choice));
+        }
+        println!();
+    }
+    match (control.median_wall_ms, control.max_wall_ms) {
+        (Some(median), Some(max)) => {
+            println!("  Answered wait · median {median} ms · maximum {max} ms")
+        }
+        _ => println!("  Answered wait · no answers"),
+    }
+    println!(
+        "  Runs with call records and at least one pass {}",
+        fraction(&control.runs_with_pass)
+    );
+    if control.unreadable_rows > 0 {
+        println!("  Unreadable control rows {}", control.unreadable_rows);
     }
 }
 

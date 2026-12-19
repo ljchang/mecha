@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Optional local control calls** record what a model recommends after
+  failures, repeats and adverse plan surprises. Enable `[agent] control_call`
+  in a memory build. `mecha sessions calls` reports choices and wait times,
+  and `sessions appraise <session>` shows the reasons. Nothing is applied.
+
 - **`mecha sessions calls` shows emotion readings.** The report derives
   surprise, disappointment, guilt and boredom from recorded conditions.
   Sessions now keep the batch and tool for each repeat threshold crossed.

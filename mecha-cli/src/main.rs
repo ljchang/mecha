@@ -284,6 +284,10 @@ pub struct GlobalOpts {
     #[arg(long, global = true)]
     pub no_in_run_appraisal: bool,
 
+    /// Skip control calls even when [agent] control_call is enabled.
+    #[arg(long, global = true)]
+    pub no_control_call: bool,
+
     /// Don't route any tools through the outbox — configured [outbox] tools
     /// execute directly under the usual gates instead of being staged.
     #[arg(long, global = true)]
