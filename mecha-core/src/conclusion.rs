@@ -58,9 +58,9 @@ pub enum Conclusion {
     Failed,
     /// The answer was ready, but the schedule's delivery command failed.
     DeliveryFailed,
-    /// The harness or the process ended it before the model was done, so
-    /// what it left is partial: a turn or budget ceiling, a loop, a
-    /// shutdown, a trigger's wall clock. **Wider than
+    /// The run ended before the model was done. This includes a turn or
+    /// budget ceiling, the provider's output cap, a loop, a shutdown or
+    /// a trigger's wall clock. **Wider than
     /// [`StopCause::cut_short`]**, which leaves `Shutdown` out because it
     /// grades the work; this grades whether the owner got the whole answer.
     Incomplete,
@@ -156,6 +156,7 @@ impl Facts {
             Some(
                 StopCause::Shutdown
                 | StopCause::MaxTurns
+                | StopCause::Truncated
                 | StopCause::OutputTokenBudget
                 | StopCause::CostBudget
                 | StopCause::Loop,
@@ -532,6 +533,7 @@ mod tests {
     fn every_ceiling_and_the_loop_guard_leave_a_partial_answer() {
         for cause in [
             StopCause::MaxTurns,
+            StopCause::Truncated,
             StopCause::OutputTokenBudget,
             StopCause::CostBudget,
             StopCause::Loop,
@@ -542,6 +544,7 @@ mod tests {
                 ..completed()
             };
             assert_eq!(facts.conclusion(), Conclusion::Incomplete, "{cause:?}");
+            assert!(facts.conclusion().interrupts(), "{cause:?}");
         }
     }
 

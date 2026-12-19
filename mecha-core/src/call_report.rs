@@ -328,9 +328,12 @@ impl RunTable {
         }
         match stats.stop_cause {
             Some(StopCause::NoOutput) => add(&mut self.no_output),
-            Some(StopCause::MaxTurns | StopCause::OutputTokenBudget | StopCause::CostBudget) => {
-                add(&mut self.ceiling)
-            }
+            Some(
+                StopCause::MaxTurns
+                | StopCause::Truncated
+                | StopCause::OutputTokenBudget
+                | StopCause::CostBudget,
+            ) => add(&mut self.ceiling),
             _ => {}
         }
     }

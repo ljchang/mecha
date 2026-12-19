@@ -299,6 +299,7 @@ pub enum RunEnd {
     Shutdown,
     Loop,
     NoOutput,
+    Truncated,
     /// An outcome was recorded, with no cause on it.
     NoCause,
     /// No outcome was recorded: a run that errored, or one still going.
@@ -329,6 +330,7 @@ impl RunEnd {
             Some(S::Shutdown) => RunEnd::Shutdown,
             Some(S::Loop) => RunEnd::Loop,
             Some(S::NoOutput) => RunEnd::NoOutput,
+            Some(S::Truncated) => RunEnd::Truncated,
         }
     }
 
@@ -344,6 +346,7 @@ impl RunEnd {
             RunEnd::Shutdown => "it was shut down",
             RunEnd::Loop => "it repeated an identical tool call and got the same result each time",
             RunEnd::NoOutput => "it produced no answer and did not recover when asked",
+            RunEnd::Truncated => "it hit the output cap on its final answer",
             RunEnd::NoCause => "an outcome was recorded with no cause",
             RunEnd::NoOutcome => "no outcome was recorded (the run errored, or is still going)",
             RunEnd::Unknown => "the record names an end this build cannot read",
