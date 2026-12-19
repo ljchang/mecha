@@ -518,6 +518,10 @@ Records these wrote still load.
 
 ### Fixed
 
+- **Autopilot flags cut-off answers as incomplete.** When the model
+  hits the output cap on its final answer, mecha keeps the text and
+  records `truncated`. Previously the run appeared complete and the
+  bell stayed silent.
 - **Autopilot** now looks beyond the first 30 alerts during quiet hours
   and warns when the longer list still leaves unread alerts out.
   A missing call record can no longer hide a blocked send recorded in
@@ -527,7 +531,8 @@ Records these wrote still load.
   protected edits.
 - **Only the model's own calls count toward a blocked run.** A successful
   automatic check could hide a block, and a refused check could trigger
-  a false alert. The task board also keeps the run's outcome, counts and
+  a false alert. A refused automatic recall also stays out of the model's
+  `blocked_sends` count. The task board keeps the run's outcome, counts and
   taint badge when another line in the transcript is damaged.
 - **Tasks.** In `/tasks`, Space reopens a closed task to `inbox` and
   moves `waiting` or `working` to `next`. Only `W` selects `working`.

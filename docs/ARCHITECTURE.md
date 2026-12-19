@@ -10251,7 +10251,10 @@ the app's shell.
   task uses its own call buffer because a failed append can leave the
   previous turn last on disk.
   `Conclusion::interrupts` includes needs you, blocked, failed, incomplete
-  and delivery failed. A run that would otherwise be done concludes
+  and delivery failed. A final answer that hits the provider's output
+  cap records `StopCause::Truncated`. `Facts::conclusion` reads it as
+  `Incomplete`. Counting partial text as `Completed` left the bell silent.
+  A run that would otherwise be done concludes
   `DeliveryFailed` when `RunRecord::notify_error` is set. The slot stays
   `ok` and the diagnostic stays in the ledger. Otherwise an answer that
   never arrived would also leave the bell silent.
@@ -10745,6 +10748,9 @@ Harness checks and recalls have their own batches and carry `harness`.
 Like `RunStats::of_run`, `conclusion::Calls::count` excludes them. A check
 that ran could otherwise hide a run denied every call, and a refused
 check could name a guard that never stopped the model.
+Give each harness dispatch its own refused-send counter. `RunStats::of_run`
+copies `RunOutcome::blocked_sends` directly, so a shared counter can still
+make a refused recall look like a send the model attempted.
 The writer supplies the session ID. A button press outside the loop has
 no run, and a job accepted for later delivery has no final result here.
 
@@ -11104,6 +11110,12 @@ front-end, and `runlog.rs` reads them back across the whole session store.
 often a run finished over a failure — deliberately separate from `sessions
 stats`, which answers what runs *cost*: different question, different units,
 different audience.
+
+**Keep the two token limits separate.** `StopCause::OutputTokenBudget`
+means the harness reached its budget across the run. A final answer with
+text and `StopReason::MaxTokens` records `StopCause::Truncated` even when
+the run has budget left. A forced answer keeps the cause that stopped the
+run. Empty turns that exhaust the retries still record `StopCause::NoOutput`.
 
 `mecha sessions calls` measures how often a call missed the default
 expectation of success and which signals preceded each run ending. It is

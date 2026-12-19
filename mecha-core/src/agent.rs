@@ -2059,8 +2059,7 @@ impl CancelHandle {
     }
 }
 
-/// Why the loop stopped. `Completed` is the model deciding it was done;
-/// everything else is the harness cutting it short.
+/// Why the loop stopped. `Completed` is the model deciding it was done.
 ///
 /// `Ord` is derived so it can key a map — the declaration order carries no
 /// meaning beyond giving a histogram a stable print order.
@@ -2113,16 +2112,21 @@ pub enum StopCause {
     /// which is how it went unnoticed until it accounted for 15 of 28
     /// Terminal-Bench trials, every one of them scored as an ordinary failure.
     NoOutput,
+    /// The provider hit its output cap on the final response. The answer
+    /// may be cut off even though it has text. With `Completed` the model
+    /// chose to finish. `OutputTokenBudget` is the harness's limit across
+    /// the whole run.
+    Truncated,
 }
 
 impl StopCause {
-    /// True when the harness cut the run short, so the answer may be partial.
+    /// True when the run ended early, so the answer may be partial.
     pub fn is_early(self) -> bool {
         !matches!(self, StopCause::Completed)
     }
 
-    /// True when the *harness* ended the run, as distinct from the model
-    /// finishing or a person stopping it. Narrower than [`Self::is_early`].
+    /// True when the harness or provider ended the work. Narrower than
+    /// [`Self::is_early`], which includes a person stopping it.
     ///
     /// One definition because there were two, and they disagreed: doctor
     /// excluded `Interrupted` on the grounds that a person pressing Ctrl-C is
@@ -2143,6 +2147,7 @@ impl StopCause {
                 | StopCause::CostBudget
                 | StopCause::Loop
                 | StopCause::NoOutput
+                | StopCause::Truncated
         )
     }
 
@@ -2158,6 +2163,7 @@ impl StopCause {
             StopCause::Shutdown => "was shut down",
             StopCause::Loop => "repeated an identical tool call and got the same result",
             StopCause::NoOutput => "produced no answer, and did not recover when asked",
+            StopCause::Truncated => "hit the output cap on its final answer",
         }
     }
 }
@@ -2680,14 +2686,13 @@ pub struct RunOutcome {
     pub usage: Usage,
     pub turns: u32,
     pub refusal: Option<Refusal>,
-    /// True when the loop stopped because it hit `max_turns`, not because the
-    /// model was finished. The answer is probably incomplete.
+    /// True when the run ended early. The answer may be incomplete.
     pub exhausted: bool,
     /// Every tool call attempted, in order.
     pub tool_calls: Vec<ToolCallTrace>,
     /// Calls whose arguments did not parse as JSON.
     pub malformed_tool_args: u32,
-    /// Outbound calls refused because the trifecta was armed.
+    /// Refused sends initiated by the model. Harness checks and recalls are excluded.
     pub blocked_sends: u32,
     /// Taint state when the run ended.
     pub taint: Taint,
@@ -5092,6 +5097,8 @@ impl Agent {
                                         &request.tools,
                                         |name| self.call_effect(cx, name),
                                     );
+                                    // Keep the refusal on the harness call alone.
+                                    let mut recall_blocks = 0;
                                     let (blocks, _, reads, _) = self
                                         .dispatch(
                                             cx,
@@ -5100,7 +5107,7 @@ impl Agent {
                                             &events,
                                             &mut Vec::new(),
                                             &mut taint,
-                                            &mut blocked_sends,
+                                            &mut recall_blocks,
                                             &mut RunPictures::default(),
                                             cx.tools.output_budget_bytes,
                                             None,
@@ -5196,6 +5203,7 @@ impl Agent {
                                 |name| self.call_effect(cx, name),
                             );
                             let dispatched = {
+                                let mut recall_blocks = 0;
                                 let (mut denied, mut pictures) =
                                     (Vec::new(), RunPictures::default());
                                 // No events: this is the harness's search
@@ -5212,7 +5220,7 @@ impl Agent {
                                     &None,
                                     &mut denied,
                                     &mut taint,
-                                    &mut blocked_sends,
+                                    &mut recall_blocks,
                                     &mut pictures,
                                     cx.tools.output_budget_bytes,
                                     None,
@@ -5652,6 +5660,11 @@ impl Agent {
                     if produced_nothing {
                         outcome.stop_cause = StopCause::NoOutput;
                         outcome.exhausted = true;
+                    } else if stop_reason == StopReason::MaxTokens {
+                        outcome.stop_cause = StopCause::Truncated;
+                        outcome.exhausted = true;
+                        // The model did not choose to finish over a failure.
+                        outcome.ended_on_failed_call = false;
                     }
                     emit_done(
                         &events,
@@ -6329,13 +6342,6 @@ impl Agent {
             .rev()
             .find(|c| c.name != crate::step::CHECK_TRACE && !c.denied && !c.staged)
             .is_some_and(|c| c.is_error || c.unknown);
-        if ended_on_failed_call {
-            tracing::warn!(
-                "the run finished on a failed tool call; its answer may report \
-                 success over it"
-            );
-        }
-
         RunOutcome {
             duration_secs: None,
             text,
@@ -8919,6 +8925,12 @@ fn emit_done(
     step_escalations_revised: u32,
     sensors: Sensors,
 ) {
+    if outcome.ended_on_failed_call {
+        tracing::warn!(
+            "the run finished on a failed tool call; its answer may report \
+             success over it"
+        );
+    }
     outcome.context_overflows = context_overflows;
     outcome.boredom_rungs = boredom_rungs;
     outcome.step_escalations_attempted = step_escalations_attempted;
@@ -16277,6 +16289,97 @@ justification = "echo is off on this box"
     }
 
     #[tokio::test]
+    async fn a_final_answer_at_the_output_cap_keeps_its_text_but_is_cut_short() {
+        let (agent, _) = agent_with_tools(
+            vec![
+                failing_call("t0", "fs_edit"),
+                assistant(vec![Block::text("part-1")], StopReason::MaxTokens),
+            ],
+            vec![Arc::new(FailingTool)],
+            PermissionMode::Allow,
+        );
+        let outcome = agent
+            .run(&mut Conversation::user("fixture"), None)
+            .await
+            .unwrap();
+        assert_eq!(outcome.text, "part-1");
+        assert_eq!(outcome.stop_reason, StopReason::MaxTokens);
+        assert_eq!(outcome.stop_cause, StopCause::Truncated);
+        assert!(outcome.exhausted);
+        assert!(outcome.stop_cause.is_early());
+        assert!(outcome.stop_cause.cut_short());
+        assert!(!outcome.ended_on_failed_call);
+    }
+
+    #[tokio::test]
+    async fn a_final_answer_ending_normally_is_completed() {
+        let (agent, _) = agent_with(
+            vec![assistant(vec![Block::text("part-1")], StopReason::EndTurn)],
+            PermissionMode::Allow,
+        );
+        let outcome = agent
+            .run(&mut Conversation::user("fixture"), None)
+            .await
+            .unwrap();
+        assert_eq!(outcome.stop_cause, StopCause::Completed);
+        assert!(!outcome.exhausted);
+    }
+
+    #[tokio::test]
+    async fn a_capped_closing_reply_preserves_any_existing_run_ceiling() {
+        for forced in [false, true] {
+            let (agent, _) = agent_with(
+                vec![assistant(
+                    vec![Block::text("part-1")],
+                    StopReason::MaxTokens,
+                )],
+                PermissionMode::Allow,
+            );
+            let mut cx = RunContext::clone(agent.context());
+            let expected = if forced {
+                cx.budget = Budget::turns(0);
+                StopCause::MaxTurns
+            } else {
+                cx.close_with = Some(ON_ITS_WAY);
+                StopCause::Truncated
+            };
+            let outcome = agent
+                .run_in(&cx, &mut Conversation::user("fixture"), None)
+                .await
+                .unwrap();
+            assert_eq!(outcome.text, "part-1");
+            assert_eq!(outcome.stop_cause, expected);
+            assert!(outcome.exhausted);
+        }
+    }
+
+    #[test]
+    fn truncated_round_trips_as_a_stop_cause() {
+        let word = serde_json::to_value(StopCause::Truncated).unwrap();
+        assert_eq!(word, "truncated");
+        assert_eq!(
+            serde_json::from_value::<StopCause>(word).unwrap(),
+            StopCause::Truncated
+        );
+    }
+
+    #[tokio::test]
+    async fn an_empty_final_answer_at_the_output_cap_is_no_output_after_retries() {
+        let (agent, _) = agent_with(
+            (0..=EMPTY_TURN_RETRIES)
+                .map(|_| assistant(vec![], StopReason::MaxTokens))
+                .collect(),
+            PermissionMode::Allow,
+        );
+        let outcome = agent
+            .run(&mut Conversation::user("fixture"), None)
+            .await
+            .unwrap();
+        assert_eq!(outcome.stop_cause, StopCause::NoOutput);
+        assert!(outcome.exhausted);
+    }
+
+    #[tokio::test]
     async fn a_run_that_produces_nothing_says_so_instead_of_reporting_success() {
         // This test used to assert the opposite of its own name: one empty turn
         // ended the run as `Completed` with `exhausted: false`, on the reading
@@ -19970,6 +20073,61 @@ justification = "echo is off on this box"
             .tool_uses()
             .iter()
             .any(|(_, name, _)| *name == "remembers")));
+    }
+
+    #[tokio::test]
+    async fn refused_harness_recalls_leave_the_models_blocked_sends_at_zero() {
+        let turns = vec![
+            failing_call("t0", "fs_edit"),
+            echo_call("t1", "sample"),
+            assistant(vec![Block::text("result")], StopReason::EndTurn),
+        ];
+        let (mut agent, _) = agent_with_tools(
+            turns,
+            vec![
+                Arc::new(FailingTool),
+                Arc::new(EchoTool),
+                Arc::new(SendTool),
+            ],
+            PermissionMode::Allow,
+        );
+        agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
+        let mut cx = RunContext::clone(agent.context());
+        cx.recall_on_error = Some(ErrorRecall {
+            tool: "send".into(),
+            ..recall_on_error(1)
+        });
+        cx.recall_on_result = Some(ResultRecall {
+            tool: "send".into(),
+            input: Arc::new(|_, _, _| Some(json!({}))),
+            stem: RECALLED.into(),
+            nothing: "empty".into(),
+            failed_stem: NOT_SEARCHED.into(),
+            limit: 1,
+            deadline: None,
+            own_voice: false,
+        });
+        let mut convo = Conversation::user("fixture");
+        convo.taint = Taint {
+            private: true,
+            untrusted: true,
+        };
+        let outcome = agent.run_in(&cx, &mut convo, None).await.unwrap();
+
+        // Both recalls reached the guard. Their refusals stay in the call log.
+        let guards: Vec<_> = convo
+            .calls
+            .iter()
+            .filter(|c| c.harness)
+            .map(|c| c.blocked_by)
+            .collect();
+        assert_eq!(guards, [Some(BlockedBy::Interlock); 2]);
+        assert_eq!(outcome.blocked_sends, 0);
+        let stats = crate::session::RunStats::from(&outcome);
+        assert_eq!(
+            crate::conclusion::of_live_turn(&convo, Some(&stats), false, false),
+            crate::conclusion::Conclusion::Done
+        );
     }
 
     #[tokio::test]

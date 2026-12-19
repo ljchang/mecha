@@ -74,7 +74,7 @@ you"), so the page rarely needs the category's name.
 | `needs-you` | Parked a question or staged something for approval | Yes |
 | `blocked` | A send was refused, or every call it made was, when it made two or more (one refused call alone is not "blocked") | Yes |
 | `failed` | Provider error, sandbox failure, crash | Yes |
-| `incomplete` | Timeout, shutdown, turn or budget cap, loop guard | Yes |
+| `incomplete` | Timeout, shutdown, turn or run budget cap, final answer cut off at the provider's output cap (`truncated`), loop guard | Yes |
 | `stopped` | A person stopped it | No: their own act |
 | `skipped` | The slot did not run (downtime, catch-up rule, busy) | In the schedule's history |
 
