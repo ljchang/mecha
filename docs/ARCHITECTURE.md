@@ -7002,7 +7002,9 @@ missing from a script. Three decisions on top of that:
   reopen or a move out of `working`. Both create and update refuse
   `notes` and `now`, including clears, and creation also refuses `working`.
   `tasks set` checks the caller and prior status so even a run's approved
-  shell cannot make these owner-only edits. D6 still withholds the update
+  shell cannot make these owner-only edits. A missing or unrecognised
+  prior status cannot rule out a move from `working`, so it needs the
+  same owner check. D6 still withholds the update
   tool entirely on delegated runs.
 - **A reload re-finds the cursor by id.** Changing a status is also the thing
   that *reorders* the board — actionable first, then by due date — so an index
@@ -10268,7 +10270,9 @@ the app's shell.
   The bell checks `WorkflowStore::policy_if_set` and `AttentionPolicy::quiet`
   in the policy's zone. An unset policy leaves the bell active all day.
   Held items stay visible and can be marked read. Only ready items count
-  or enter the page's set of ids already seen for toasts.
+  or enter the page's set of ids already seen for toasts. Autopilot's
+  `hasMoreUnread` counts both ready and waiting items when fetching a
+  longer list or warning that some alerts are missing.
 - **The stream watches the file and the clock.** Other processes write to
   the log, so there is no channel to subscribe to.
   `GET /api/notifications/events` re-sends the folded listing when the
@@ -10773,6 +10777,10 @@ keeps the selected outcome and merges taint across the conversation even
 when the writer died partway through the last line. A call with the wrong
 session or no run ID is skipped too. The trigger reader needs to know
 when this happened because partial counts cannot establish a clean finish.
+A failed append can also leave a clean file short of a refused send.
+`Turn::ending` keeps the outcome's counts if the rows show fewer blocked
+sends. Total calls cannot tell us this. `Agent::serve_host_calls` adds
+traces inside a program without issuing separate model call rows.
 
 ### Request history and replay
 

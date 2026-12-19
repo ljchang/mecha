@@ -96,8 +96,18 @@ pub fn relabel_released(
                 }
             }
         }
-        if let Some(reason) = refusal(args, update) {
-            anyhow::bail!("Blocked by policy: {reason}");
+        if refusal(args, update).is_some() {
+            let field = if args.get("notes").is_some() {
+                "task notes"
+            } else if args.get("now").is_some() {
+                "the now flag"
+            } else {
+                "task status"
+            };
+            anyhow::bail!(
+                "Blocked by policy: This draft tries to set {field}. Remove that change from the \
+                 draft and use `mecha tasks set` instead."
+            );
         }
         relabel_as(
             args,
@@ -616,6 +626,10 @@ mod tests {
                     .unwrap_err()
                     .to_string();
                 assert!(reason.starts_with("Blocked by policy:"));
+                assert!(
+                    reason.contains("draft") && reason.contains("mecha tasks set"),
+                    "{reason}"
+                );
                 assert!(!reason.contains("private marker"));
             }
             assert_eq!(args["actor"], "model", "{tool}");

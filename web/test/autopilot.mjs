@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runBadge } from '../src/lib/background.js';
-import { lastOutcome, resultLine, runKey, runListUnread, runsOf, runTitle } from '../src/lib/autopilot.js';
+import { hasMoreUnread, lastOutcome, resultLine, runKey, runListUnread, runsOf, runTitle } from '../src/lib/autopilot.js';
 import { draftRoute, questionActions, questionState, scheduleAction, stopTask } from '../src/lib/run-actions.js';
 import { bounceFor, featureOf } from '../src/lib/features.js';
 import { runVerb } from '../src/lib/keymap.js';
@@ -115,6 +115,16 @@ test('a missing, unreadable or truncated source is named and never an all-clear'
   assert.doesNotMatch(runsOf(feed(), null, bell()).lead, /nothing/i);
   const partial = runsOf({ ...feed([parked]), tasks: { error: 'disk' } }, [{ id: 'q' }], bell());
   assert.equal(partial.needs.length, 1);
+});
+
+test('Autopilot asks for a longer list when unread alerts fall off the page, even in quiet hours', () => {
+  const items = [{ id: 'a', read: false, held: true }, { id: 'b', read: true }];
+  assert.equal(hasMoreUnread(null), false);
+  assert.equal(hasMoreUnread({ items, unread: 2 }), true);
+  assert.equal(hasMoreUnread({ items, unread: 0, waiting: 1 }), false);
+  const quiet = { items, unread: 0, waiting: 2 };
+  assert.equal(hasMoreUnread(quiet), true);
+  assert.match(runsOf(feed(), [], quiet).gaps.join(' '), /Only some notifications/);
 });
 
 test('an unread failure outside the run window cannot give an all-clear', () => {

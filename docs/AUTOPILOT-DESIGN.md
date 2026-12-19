@@ -1,10 +1,9 @@
 # Autopilot: one page for unattended work
 
-Design of 2026-12-14. **Steps 1, 2 and 3 are built.** The
-server lists all three sources of runs, all three can ring the bell, and
-the review queues count unread results. Active hours from step 7 are
-built too. The rest from step 4 on remains open. Decisions
-D1 and D4 are ruled; the rest of §9 is open and is the owner's.
+Design of 2026-12-14. **Steps 1 through 5 are built except for Pause all.**
+All three sources of runs can ring the bell, and the review queues count
+unread results. Active hours from step 7 are built too. D2 and D3 in §9
+remain open.
 
 It follows a read of mecha's own unattended paths and web app at `main`
 `7eccd66c6`, a source read of two open-source always-on harnesses (OpenClaw
@@ -95,10 +94,11 @@ Rules that carry it:
   recalls cannot cause or hide a block or supply its guard. Only a block
   can name a guard. `conclusion::guard_priority` ranks the three send
   guards first, in order of `interlock`, `leak_guard`, then `escalated_forbid`.
-  A run without model call rows uses its recorded counts. The board keeps
-  the outcome and taint around a torn line. A schedule that needs its
-  transcript to establish a clean finish reads `unknown` if that read
-  fails or skips a damaged row.
+  A run without model call rows uses its recorded counts. So does a turn
+  with a damaged line or fewer refused sends than its outcome recorded.
+  The board keeps the outcome and taint around a torn line. A schedule
+  that needs its transcript to establish a clean finish reads `unknown`
+  if that read fails or skips a damaged row.
 - **`incomplete` is wider than `StopCause::cut_short`**, which leaves a
   shutdown out because it grades the work. This asks whether the owner got
   the whole answer, and has its own name so the two are never confused.
@@ -192,6 +192,8 @@ needs the parked question to hold more.
   tab's title so a background tab shows it. Clicking a notification opens
   the run on Autopilot.
 - **Every ask rings.** A manager-started run rings only for `needs-you`.
+  `StartedBy::rings` enforces this rule, though nothing starts a run
+  as the manager yet.
   A failed attempt costs the owner nothing. The run feed and bell carry
   `started_by` separately from the kind of run. An unknown starter keeps
   the usual rule.
@@ -212,8 +214,10 @@ needs the parked question to hold more.
 - **Active hours apply to every interruption.** The bell uses the quiet
   hours and timezone set with `mecha workflow attention`. Without a policy
   it is always active. During quiet hours posts go straight to the log
-  and appear as waiting in the bell. When hours open the stream releases
-  unread items. They count again and each may toast once per open page.
+  and appear as waiting in the bell. Autopilot includes waiting alerts
+  when it checks for unread posts beyond the first page.
+  When hours open the stream releases unread items. They count again
+  and each may toast once per open page.
 - **A notification carries a title and outcome, never content**, so nothing
   private lands on a lock screen.
 - **The log retires read history.** At 256 KiB a writer keeps unread
@@ -245,7 +249,7 @@ Needs you links to a staged draft but does not own it.
 
 ## 8. Build order
 
-Each step is a small pull request and is useful without the next.
+Each step is useful without the next.
 
 1. **Built.** The outcome type in core, derived from the record for a
    scheduled run and a task run; the ledger keeps a refused-call count; a
@@ -275,10 +279,11 @@ From here the steps are built in one sequence with
 design redraws the same screen, so a step the two share is built once,
 there.
 
-4. **The page, read-only**, beside the old tabs. Built as that design's
-   item view (its step 4) with one filter, and the Schedules view.
-5. **Actions and Needs you** on the page; Pause all. Built as that
-   design's card (its step 3) and its one list of asks (its step 7).
+4. **Built in the combined change.** Autopilot has Runs and Schedules
+   beside the existing tabs. The bell links to the run.
+5. **Actions and Needs you built in the same change.** Answer a question,
+   open the chat, stop a task or scheduled run, run a schedule again
+   or open Drafts from a run card. **Pause all is not built.**
 6. **Quiet token and a no-model pre-check** for schedules. This
    design's alone.
 7. **Active hours on notifications are built**, before that design's

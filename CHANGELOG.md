@@ -347,6 +347,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Tasks → To do.** The **Order by** control replaced the **Added**
+  sort. Choose **Due date**, **My order** or **Now first**.
 - **`mecha trigger runs` names the guard that blocked a run.** Scheduled
   runs, delegated tasks and follow-ups now use the run's recorded calls
   to decide whether it was blocked. `/api/background` includes
@@ -516,6 +518,13 @@ Records these wrote still load.
 
 ### Fixed
 
+- **Autopilot** now looks beyond the first 30 alerts during quiet hours
+  and warns when the longer list still leaves unread alerts out.
+  A missing call record can no longer hide a blocked send recorded in
+  the run's outcome.
+- **Tasks.** Only the owner can move a task whose prior status is
+  unreadable. A blocked draft now directs you to `mecha tasks set` for
+  protected edits.
 - **Only the model's own calls count toward a blocked run.** A successful
   automatic check could hide a block, and a refused check could trigger
   a false alert. The task board also keeps the run's outcome, counts and
