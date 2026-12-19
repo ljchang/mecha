@@ -159,7 +159,7 @@ pub async fn execute(args: Args) -> Result<()> {
             serde_json::json!({"protocol":SESSION_MEMORY_PROTOCOL,"session":session_id,"status":"forgotten","records":done.records,"files":done.files})
         }
         Cmd::Library => {
-            use mecha_core::tool::library::{fold, Standing};
+            use mecha_core::tool::library::fold;
             let kept = SessionMemory::open_for_recovery(&request)?.library_kept()?;
             let unreadable = kept.unreadable;
             let library = fold(kept);
@@ -171,30 +171,7 @@ pub async fn execute(args: Args) -> Result<()> {
             let functions: Vec<serde_json::Value> = library
                 .entries
                 .iter()
-                .map(|e| {
-                    let standing = match e.standing() {
-                        Standing::Probation => "probation".to_string(),
-                        Standing::Established => "established".to_string(),
-                        Standing::Retired(why) => format!("retired: {why:?}"),
-                    };
-                    serde_json::json!({
-                        "id": e.function.id,
-                        "name": e.name.as_ref().map(|n| &n.name),
-                        "gloss": e.name.as_ref().map(|n| &n.gloss),
-                        "source": e.function.source,
-                        "calls": e.function.calls,
-                        "from_session": e.function.session,
-                        "proposer": e.function.proposer,
-                        "support": e.support.len(),
-                        "sessions": e.sessions(),
-                        "offered": e.offered,
-                        "called": e.called,
-                        "held": e.held,
-                        "failed": e.failed,
-                        "standing": standing,
-                        "on_offer": offered.contains(e.function.id.as_str()),
-                    })
-                })
+                .map(|e| library_row(e, offered.contains(e.function.id.as_str())))
                 .collect();
             serde_json::json!({"protocol":SESSION_MEMORY_PROTOCOL,"snapshot":library.snapshot,"functions":functions,"refused":library.refused,"unreadable":unreadable})
         }
@@ -373,4 +350,77 @@ pub async fn execute(args: Args) -> Result<()> {
         "the command reported a failure; the JSON report above says what"
     );
     Ok(())
+}
+
+/// One kept function as `memory-session library` shows it. The tier is
+/// here because it is what the owner forgets by: a clean function is named
+/// in the cached description, and an outside one arms the conversation
+/// when it is used.
+#[cfg(feature = "memory-prototype")]
+fn library_row(e: &mecha_core::tool::library::Entry, on_offer: bool) -> serde_json::Value {
+    use mecha_core::tool::library::Standing;
+    let standing = match e.standing() {
+        Standing::Probation => "probation".to_string(),
+        Standing::Established => "established".to_string(),
+        Standing::Retired(why) => format!("retired: {why:?}"),
+    };
+    serde_json::json!({
+        "id": e.function.id,
+        "name": e.name.as_ref().map(|n| &n.name),
+        "gloss": e.name.as_ref().map(|n| &n.gloss),
+        "source": e.function.source,
+        "calls": e.function.calls,
+        "from_session": e.function.session,
+        "proposer": e.function.proposer,
+        "support": e.support.len(),
+        "sessions": e.sessions(),
+        "offered": e.offered,
+        "called": e.called,
+        "held": e.held,
+        "failed": e.failed,
+        "standing": standing,
+        "tier": e.tier.word(),
+        "on_offer": on_offer,
+    })
+}
+
+#[cfg(all(test, feature = "memory-prototype"))]
+mod library_row_tests {
+    use super::library_row;
+    use mecha_core::learning::Origin;
+    use mecha_core::tool::library::{fold, Function, Kept, Support};
+
+    /// The readout says which tier a kept function is in, read off the
+    /// same fold a run reads: a function whose supplying program was
+    /// written after outside content is `outside`.
+    #[test]
+    fn the_library_readout_names_each_functions_tier() {
+        let mut kept = Kept::default();
+        for (source, origin) in [
+            ("def near(x):\n    y = x + 1\n    return y", Origin::Clean),
+            (
+                "def far(x):\n    y = x - 1\n    return y",
+                Origin::Untrusted,
+            ),
+        ] {
+            let mut support = Support {
+                session: "s1".into(),
+                call: format!("c{}", kept.functions.len()),
+                function: String::new(),
+                origin,
+            };
+            let function = Function::new(source, Default::default(), &support, "scripted");
+            support.function = function.id.clone();
+            kept.functions.push(function);
+            kept.supports.push(support);
+        }
+        let library = fold(kept);
+        let rows: Vec<_> = library
+            .entries
+            .iter()
+            .map(|e| library_row(e, true))
+            .collect();
+        assert_eq!(rows[0]["tier"], "clean");
+        assert_eq!(rows[1]["tier"], "outside");
+    }
 }

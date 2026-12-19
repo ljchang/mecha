@@ -287,6 +287,17 @@ pub enum Tier {
     Outside,
 }
 
+impl Tier {
+    /// The word a readout shows the owner: which helpers are named in the
+    /// cached description, and which arm the conversation when used.
+    pub fn word(self) -> &'static str {
+        match self {
+            Tier::Clean => "clean",
+            Tier::Outside => "outside",
+        }
+    }
+}
+
 /// One function with everything counted against it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -544,13 +555,21 @@ impl Offering {
     /// docstring, building a name from pieces) can bring an outside
     /// function's text into a result that is not marked.
     pub fn prelude_for(&self, program: &str) -> String {
+        self.ahead_of(program).1
+    }
+
+    /// Whether `program` reaches an outside function, and the definitions
+    /// that run ahead of it: one reading for the mark and the text, so the
+    /// two cannot disagree.
+    pub fn ahead_of(&self, program: &str) -> (bool, String) {
         let outside = self.reaches_outside(program);
-        definitions(
+        let text = definitions(
             self.functions
                 .iter()
                 .filter(|f| outside || f.tier == Tier::Clean)
                 .map(|f| f.source.as_str()),
-        )
+        );
+        (outside, text)
     }
 
     /// Only clean text may enter the cached tool description.

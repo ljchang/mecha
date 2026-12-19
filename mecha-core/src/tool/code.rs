@@ -848,10 +848,13 @@ impl CodeTool {
             .listing(self.admission.listings().map(str::to_string));
         // The library's definitions run first, in the same program: a
         // function of theirs reaches what the program reaches and no more.
-        if let Some(offering) = &self.offering {
-            state.external = offering.reaches_outside(source);
-        }
-        let prelude = self.offering.as_ref().map(|o| o.prelude_for(source));
+        // An outside function is defined only ahead of a program that
+        // names one, and that program is marked before it runs.
+        let prelude = self.offering.as_ref().map(|o| {
+            let (outside, text) = o.ahead_of(source);
+            state.external = outside;
+            text
+        });
         let ahead = prelude.as_ref().map_or(0, |p| p.lines().count());
         let whole = match &prelude {
             Some(prelude) => format!("{prelude}{program}"),

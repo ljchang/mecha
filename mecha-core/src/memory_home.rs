@@ -164,11 +164,6 @@ mod open {
         Ok(folded_library(home)?.offering())
     }
 
-    /// Every admissible definition, including retired ones.
-    pub fn library_functions(home: &Path) -> Result<Vec<crate::tool::library::Function>> {
-        Ok(folded_library(home)?.functions())
-    }
-
     /// Replay needs the derived tier and gloss even for retired functions.
     pub fn folded_library(home: &Path) -> Result<crate::tool::library::Library> {
         match super::store(home) {
@@ -262,7 +257,7 @@ mod open {
 }
 
 #[cfg(feature = "memory-prototype")]
-pub use open::{folded_library, forget_session, initialize, library, library_functions, request};
+pub use open::{folded_library, forget_session, initialize, library, request};
 
 #[cfg(test)]
 mod tests {

@@ -292,12 +292,12 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
             memory.retain_library_offer(offer)?;
         }
         // What a proposer was shown is kept for the functions that stand
-        // on it. A round that admitted none has nothing to hold it for,
-        // and keeping it would add a revision of each record every round.
-        if !round.functions.is_empty() {
-            for shown in &round.shown {
-                memory.retain_shown(shown)?;
-            }
+        // on it, and only those records: a pass that admitted nothing has
+        // nothing to hold its sample for, and keeping it would add a
+        // revision of each record every round.
+        let stood_on: BTreeSet<&String> = round.functions.iter().flat_map(|f| &f.shown).collect();
+        for shown in round.shown.iter().filter(|s| stood_on.contains(&s.key())) {
+            memory.retain_shown(shown)?;
         }
         for support in &round.supports {
             memory.retain_support(support)?;
@@ -313,6 +313,19 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
         }
     }
 
+    // Each admitted function's tier as a reader will derive it: the same
+    // fold, over what was kept and what this round adds.
+    let tiers: BTreeMap<String, &'static str> = {
+        let mut after = kept.clone();
+        after.shown.extend(round.shown.iter().cloned());
+        after.supports.extend(round.supports.iter().cloned());
+        after.functions.extend(round.functions.iter().cloned());
+        fold(after)
+            .entries
+            .iter()
+            .map(|e| (e.function.id.clone(), e.tier.word()))
+            .collect()
+    };
     let r = &round.report;
     if options.json {
         println!(
@@ -337,6 +350,7 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
                 "unsupported": r.unsupported,
                 "admitted": round.functions.iter().zip(&round.names).map(|(f, n)| serde_json::json!({
                     "id": f.id, "name": n.name, "gloss": n.gloss, "source": f.source, "tools": f.tools,
+                    "tier": tiers.get(&f.id),
                     "support": round.supports.iter().filter(|s| s.function == f.id).count(),
                 })).collect::<Vec<_>>(),
                 "snapshot": round.snapshot,
@@ -385,7 +399,8 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
             ),
         };
         println!(
-            "  admitted: {} ({} programs, {} sessions{reads}): {}",
+            "  admitted, {}: {} ({} programs, {} sessions{reads}): {}",
+            tiers.get(&function.id).copied().unwrap_or("tier unknown"),
             name.name,
             supports.len(),
             sessions.len(),

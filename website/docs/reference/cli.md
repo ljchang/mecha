@@ -720,8 +720,12 @@ With `--json`, a skipped pass is `null` under `tiers`. `--dry-run` reports
 the round without saving it. `--rewrites N` bounds the number of programs
 rewritten across both tiers (default 60). `--include-driven` and
 `--include-tests` widen the sessions read as for `programs`. A round also
-counts which functions each session was offered and called. Run
-`mecha memory-session library` to see what the memory store kept.
+counts which functions each session was offered and called. Each admitted
+helper is reported with its tier. `shown` counts each program once per pass
+that showed it, so a program in both samples counts twice. Run
+`mecha memory-session library` to see what the memory store kept; each
+function there carries its `tier`, which says whether using it arms the
+conversation.
 
 ## `replay`
 
