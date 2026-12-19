@@ -175,14 +175,11 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
         host.offered.extend(tools.iter().cloned());
         let reach = replay::reach(&reads, tools.iter().map(String::as_str));
         host.reads.extend(reach.iter().cloned());
-        // The session's last recorded taint stands for all of it: a program
-        // written before outside content arrived is counted as untrusted
-        // too, which costs text and never admits any.
-        let origin = classify_origin(
-            Session::last_outcome_and_taint(&path)
-                .ok()
-                .and_then(|r| r.1),
-        );
+        // Each program is judged by the run it was written in
+        // (`Session::taint_of_calls`): one written before outside content
+        // arrived was written by a model that had read none, and its text
+        // is as clean as a clean session's. Unknown is untrusted.
+        let written_under = Session::taint_of_calls(&transcript);
         let programs = replay::stored(&messages, &reads);
         // The session's offer, counted from what it carried and ran
         // (`library::offer_of`).
@@ -221,7 +218,7 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
             corpus.push(Program {
                 session: meta.id.clone(),
                 call: stored.call.clone(),
-                origin,
+                origin: classify_origin(written_under.get(&stored.call).copied().flatten()),
                 source: stored.source.clone(),
             });
             check.programs.insert(
@@ -237,7 +234,7 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
     let clean = corpus.iter().filter(|p| p.origin == Origin::Clean).count();
     let sessions: BTreeSet<&str> = corpus.iter().map(|p| p.session.as_str()).collect();
     eprintln!(
-        "{} programs recorded; {} ran and replay whole today, in {} sessions, {} of them from clean sessions",
+        "{} programs recorded; {} ran and replay whole today, in {} sessions, {} of them written in a clean run",
         seen,
         corpus.len(),
         sessions.len(),

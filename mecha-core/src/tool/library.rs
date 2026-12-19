@@ -11,10 +11,13 @@
 //!   source and the ids of the library functions it calls. A changed
 //!   function is another function; nothing that was checked against the
 //!   old one is checked against the new one by sharing a name.
-//! - **Text comes from clean sessions only.** A [`Function`] names the
-//!   [`Support`] whose session supplied its text, and [`fold`] drops a
-//!   function whose named support is missing or is not
-//!   [`Origin::Clean`](crate::learning::Origin). A session that is not
+//! - **Text comes only from a program written in a clean run.** A
+//!   [`Function`] names the [`Support`] whose program supplied its text,
+//!   and [`fold`] drops a function whose named support is missing or is
+//!   not [`Origin::Clean`](crate::learning::Origin). A program is judged
+//!   by the run it was written in, not by how its session ended
+//!   (`Session::taint_of_calls`): outside content that arrived in a later
+//!   run was never before the model that wrote it. A program that is not
 //!   clean counts as support and supplies no text.
 //! - **Counts are folded, never stored.** Offered, called, held and failed
 //!   are read off the [`Offer`] records every time; an entry holds none.
@@ -60,8 +63,8 @@ pub struct Support {
     /// The `tool_use` id of the `code` call.
     pub call: String,
     pub function: String,
-    /// The session's recorded taint, unknown as untrusted
-    /// (`learning::classify_origin`).
+    /// The taint recorded for the run the program was written in, unknown
+    /// as untrusted (`learning::classify_origin`).
     pub origin: Origin,
 }
 
@@ -74,7 +77,7 @@ impl Support {
 /// A program a proposer was shown when it wrote a function. A model that
 /// read a program may have carried any of it into what it wrote, so a
 /// function depends on every program its proposer was shown, and only a
-/// clean session's program is shown.
+/// program written in a clean run is shown.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Shown {
     pub session: String,
@@ -757,7 +760,7 @@ mod tests {
         assert_eq!(a.len(), 64);
     }
 
-    /// Text is taken only from a clean session: a function whose named
+    /// Text is taken only from a clean program: a function whose named
     /// support is untrusted, absent, or belongs to another function is
     /// refused, and so is one whose id is not its content. An untrusted
     /// session still counts as support for a function a clean one supplied.

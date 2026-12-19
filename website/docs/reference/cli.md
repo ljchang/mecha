@@ -700,8 +700,8 @@ recorded and the replayed result of each program that diverged. No model is
 called.
 
 `sessions consolidate` runs one round of the code library's consolidation, in a
-build with memory. A model reads programs from sessions that held no outside
-content and proposes helper functions; each stored program is then rewritten to
+build with memory. A model reads programs written before any outside content
+entered their conversation, counted run by run, and proposes helper functions; each stored program is then rewritten to
 call them, and a rewrite counts only if, replayed from the program's own
 record, it prints what the original printed. A helper is kept when that holds
 for two programs in two sessions. A helper may read files or call the other

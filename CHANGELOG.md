@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The code library judges each program by the run it was written in.**
+  `mecha sessions consolidate` took a session's last recorded taint for every
+  program in it, so one written before any outside content arrived supplied
+  no text. A program written in a run that ended clean now counts as clean.
+
 ### Added
 
 - **`mecha sessions calls` shows emotion readings.** The report derives

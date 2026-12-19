@@ -70,9 +70,9 @@ impl SessionMemory {
 
     /// Keep a definition, depending on the support that supplied its text
     /// and on every program its proposer was shown. Refused unless each of
-    /// those is kept and its session was clean, and unless the id is the
-    /// hash of what the definition holds: text from a session that held
-    /// outside content is never kept as a function.
+    /// those is kept and was written in a clean run, and unless the id is
+    /// the hash of what the definition holds: text written after outside
+    /// content arrived is never kept as a function.
     pub fn retain_function(&self, function: &Function) -> Result<()> {
         ensure!(
             function.id == function_id(&function.source, &function.calls),
@@ -84,7 +84,7 @@ impl SessionMemory {
         let support: Support = serde_json::from_str(&capture.text)?;
         ensure!(
             support.origin == Origin::Clean,
-            "a function's text must come from a clean session"
+            "a function's text must come from a program written in a clean run"
         );
         let mut inputs = vec![reference];
         let shown = self.memory()?.kept(&connector(SHOWN), &self.access())?;
