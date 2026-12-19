@@ -7,7 +7,7 @@
 Design of 2026-12-14. **Steps 1 through 5 are built except for Pause all.**
 All three sources of runs can ring the bell, and the review queues count
 unread results. Active hours from step 7 are built too. D2 and D3 in §9
-were ruled on 2026-12-19; D3 is built and D2 is not.
+were ruled on 2026-12-19; D2 and D3 are both built.
 
 It follows a read of mecha's own unattended paths and web app at `main`
 `7eccd66c6`, a source read of two open-source always-on harnesses (OpenClaw
@@ -303,7 +303,7 @@ there.
 Each has a recommendation. D1 and D4 are ruled. D5, D6, D7 and D9 were
 settled on 2026-12-18, when the owner chose to build this design and
 `WORK-MANAGER-DESIGN.md` as one: that design's §5 and §6 answer them. D2
-and D3 were ruled on 2026-12-19; D3 is built, D2 is not. D8 no longer applies.
+and D3 were ruled on 2026-12-19; both are built. D8 no longer applies.
 
 **D1. What is the page called?** RULED 2026-12-14: **Autopilot**. The
 individual item is still a "run", in the code and on the cards.

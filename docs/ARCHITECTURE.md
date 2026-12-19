@@ -10085,8 +10085,9 @@ before session creation. `draftRoute` requests a named schedule run so
 reading or judging it cannot hide a pending draft.
 `VerdictStore::mark_read` writes only to `read.jsonl`. A read alone leaves
 the run unjudged. Results, Home and the review queue share `read_cards`,
-which groups unread schedules and lists unread follow-ups. Acting on the
-newest run leaves earlier runs alone. The bell, task closure and workflow
+which groups unread schedules and lists unread follow-ups. Acting on a
+schedule's run marks that schedule's earlier unread runs read, never
+judged, and leaves newer runs alone. The bell, task closure and workflow
 acknowledgement have their own records.
 
 **What the owner did about a woken answer is a sensor nothing reads**

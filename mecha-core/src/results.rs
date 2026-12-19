@@ -70,6 +70,14 @@ pub struct VerdictStore {
     root: PathBuf,
 }
 
+/// One line of `read.jsonl`: the owner saw this run's result. A row with a
+/// time, like every other store here, so it can be windowed or widened.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ReadMark {
+    run: String,
+    at: DateTime<Utc>,
+}
+
 impl VerdictStore {
     /// `~/.mecha/results`.
     pub fn default_root() -> Result<PathBuf> {
@@ -104,13 +112,20 @@ impl VerdictStore {
     }
 
     /// Clearing an unread result never changes the latest verdict.
-    pub fn mark_read(&self, runs: &[String]) -> Result<()> {
-        self.append_lines(self.root.join("read.jsonl"), runs)
+    pub fn mark_read(&self, runs: &[String], at: DateTime<Utc>) -> Result<()> {
+        let marks: Vec<ReadMark> = runs
+            .iter()
+            .map(|run| ReadMark {
+                run: run.clone(),
+                at,
+            })
+            .collect();
+        self.append_lines(self.root.join("read.jsonl"), &marks)
     }
 
     pub fn read_ids(&self) -> Result<(HashSet<String>, usize)> {
-        let (ids, skipped) = self.lines::<String>(self.root.join("read.jsonl"))?;
-        Ok((ids.into_iter().collect(), skipped))
+        let (marks, skipped) = self.lines::<ReadMark>(self.root.join("read.jsonl"))?;
+        Ok((marks.into_iter().map(|m| m.run).collect(), skipped))
     }
 
     /// Append in one synced write under the store lock.
@@ -238,6 +253,24 @@ mod tests {
         let (latest, skipped) = store.latest().unwrap();
         assert_eq!(latest["a"], Verdict::Unknown);
         assert_eq!(skipped, 1);
+    }
+
+    #[test]
+    fn a_read_mark_is_a_timed_row_and_never_a_verdict() {
+        let dir = tempdir();
+        let root = dir.as_path().join("results");
+        let store = VerdictStore::open(root.clone()).unwrap();
+        let at: DateTime<Utc> = "2031-04-17T07:00:00Z".parse().unwrap();
+        store.mark_read(&["a".into(), "b".into()], at).unwrap();
+        store.mark_read(&["a".into()], at).unwrap();
+        let (ids, skipped) = store.read_ids().unwrap();
+        assert_eq!((ids.len(), skipped), (2, 0));
+        assert!(store.records().unwrap().0.is_empty());
+        let text = std::fs::read_to_string(root.join("read.jsonl")).unwrap();
+        assert_eq!(
+            text.lines().next().unwrap(),
+            r#"{"run":"a","at":"2031-04-17T07:00:00Z"}"#
+        );
     }
 
     #[test]

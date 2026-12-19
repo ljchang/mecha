@@ -2029,6 +2029,12 @@ echo '{"items":[{"id":"task-a","session":"gone"}],"truncated":true}'
         let home = crate::testenv::HomeGuard::new("run-verdicts");
         let now = Utc::now();
         let triggers = TriggerStore::open(TriggerStore::root_under(&home.dir)).unwrap();
+        let mut older = RunRecord::started("brief", None, false);
+        older.started_at = now - chrono::Duration::hours(24);
+        older.status = RunStatus::Ok;
+        older.finished_at = Some(older.started_at);
+        older.session_id = Some("older".into());
+        triggers.append_run(&older).unwrap();
         let mut scheduled = RunRecord::started("brief", None, false);
         scheduled.status = RunStatus::Ok;
         scheduled.finished_at = Some(now);
@@ -2105,6 +2111,9 @@ echo '{"items":[{"id":"task-a","session":"shared"}]}'
         assert_eq!(read.status(), StatusCode::OK);
         let store = VerdictStore::existing_at(&VerdictStore::default_root().unwrap()).unwrap();
         assert!(store.records().unwrap().0.is_empty());
+        // Reading the newest set the schedule's earlier unread run aside too.
+        let (read_ids, _) = store.read_ids().unwrap();
+        assert!(read_ids.contains("shared") && read_ids.contains("older"));
         assert_eq!(super::super::results::waiting().depth, Some(1));
         for (id, word) in [
             ("shared", "useful"),

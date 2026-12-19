@@ -517,10 +517,9 @@ async fn save(state: super::WebState, id: String, verdict: Option<Verdict>) -> R
             Kind::Trigger => earlier_unread(&rows, row, &history()?),
             _ => Vec::new(),
         };
+        // The owner's own act first: if the second write fails, the earlier
+        // runs stay unread and visible, and a retry marks them.
         let store = VerdictStore::open(VerdictStore::default_root()?)?;
-        if !earlier.is_empty() {
-            store.mark_read(&earlier)?;
-        }
         if let Some(verdict) = verdict {
             store.append(&[Record {
                 run: id,
@@ -530,7 +529,10 @@ async fn save(state: super::WebState, id: String, verdict: Option<Verdict>) -> R
                 at: Utc::now(),
             }])?;
         } else {
-            store.mark_read(&[id])?;
+            store.mark_read(&[id], Utc::now())?;
+        }
+        if !earlier.is_empty() {
+            store.mark_read(&earlier, Utc::now())?;
         }
         Ok(true)
     })
