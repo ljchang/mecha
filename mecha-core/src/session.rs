@@ -115,6 +115,11 @@ pub(crate) fn record_run_messages_and_metadata<S>(
                 ordinal = call.ordinal, "could not append call record");
         }
     }
+    for repeat in convo.calls.repeats(session_id) {
+        if let Err(error) = append(sink, &repeat) {
+            tracing::warn!(%error, "could not append repeat record");
+        }
+    }
     // The harness's notes the run sent — the calendar reference
     // (`Agent::now_notes`), which is no longer in the messages: what the
     // run read, kept beside what it said. After the messages, which
@@ -416,6 +421,23 @@ pub enum Record {
         session_id: String,
         #[serde(flatten)]
         call: call::Call,
+    },
+    /// One silent crossing after the named batch. Like call rows, these
+    /// survive rollback and never enter the conversation. Older ordinary
+    /// readers skip the unknown line. Strict memory and dynamic-goal
+    /// readers can refuse unknown records to protect their provenance.
+    Repeat {
+        /// The session that wrote it, as a call row carries: a line that
+        /// reached another session's file is refused by its reader.
+        #[serde(default)]
+        session_id: String,
+        run_id: String,
+        batch: usize,
+        rung: call::RepeatRung,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        targets: Option<usize>,
+        /// Registered name, empty for an unknown tool.
+        tool: String,
     },
     /// Written when a run finishes, so `sessions show` can report cost without
     /// replaying the whole transcript.
@@ -3116,7 +3138,7 @@ impl Session {
                 Ok(Record::Grants { grants: recorded }) => grants = recorded,
                 Ok(Record::Summary { .. }) => {}
                 // For the corpus, not the conversation: nothing to rebuild.
-                Ok(Record::SpokenDirection(_) | Record::Call { .. }) => {}
+                Ok(Record::SpokenDirection(_) | Record::Call { .. } | Record::Repeat { .. }) => {}
                 // A run's notes are never part of the conversation it rebuilds,
                 // but what they carried armed it, and the transcript is how a
                 // torn taint record is re-derived (`Taint::arm_for_content`'s
@@ -3266,7 +3288,7 @@ impl Session {
                         );
                     }
                 }
-                Ok(Record::Call { .. }) => {}
+                Ok(Record::Call { .. } | Record::Repeat { .. }) => {}
                 Ok(_) => {}
                 Err(e) => tracing::debug!(error = %e, "skipping malformed transcript line"),
             }

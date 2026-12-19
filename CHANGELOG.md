@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`mecha sessions calls` shows emotion readings.** The report derives
+  surprise, disappointment, guilt and boredom from recorded conditions.
+  Sessions now keep the batch and tool for each repeat threshold crossed.
 - **List and Board in Tasks → To do.** Move a card between To do,
   Working on and Done, mark it **Now**, or filter by who has it. Save
   notes for yourself. A separate comment steers a run, answers its

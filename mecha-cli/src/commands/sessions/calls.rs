@@ -81,6 +81,32 @@ fn print_report(r: &CallReport) {
         println!("  {class} {n}");
     }
     println!("Sessions from before this record hold none, so zero is not \"no run errored\".");
+
+    let readings = &r.emotions;
+    println!("\nEmotion readings from model calls, run errors, plan steps and repeats");
+    println!(
+        "  {:<18} {:>9} {:>8} {:>20}",
+        "Emotion", "readings", "runs", "without a run link"
+    );
+    for (emotion, counts) in &readings.by_emotion {
+        let name = mecha_core::appraisal::enum_name(emotion).replace('_', " ");
+        match counts {
+            Some(c) => println!(
+                "  {name:<18} {:>9} {:>8} {:>20}",
+                c.readings, c.runs, c.unattributed
+            ),
+            None => println!("  {name:<18} not detected"),
+        }
+    }
+    println!(
+        "  Boredom in runs with complete repeat records {}",
+        fraction(&readings.boredom_runs)
+    );
+    println!("  Unresolved model calls {}", readings.unresolved_calls);
+    println!("Readings by condition");
+    for (condition, n) in &readings.by_condition {
+        println!("  {} {n}", condition.replace('_', " "));
+    }
 }
 
 fn print_counts(label: &str, c: &CallCounts) {

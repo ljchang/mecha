@@ -5044,6 +5044,10 @@ impl Agent {
                         },
                     )) {
                         tracing::debug!(%tool, ?rung, "an approach has stopped moving");
+                        // An invented tool name may itself contain private input.
+                        convo
+                            .calls
+                            .repeat(rung, self.registry.get(&tool).map_or("", |t| t.name()));
                     }
 
                     // A failed call, and a host that asked to be searched

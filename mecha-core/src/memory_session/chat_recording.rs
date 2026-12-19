@@ -205,7 +205,10 @@ fn capture_impl(
                 }
             }
             // A failed turn's class is a closed word and carries nothing in.
-            Record::Summary { .. } | Record::Call { .. } | Record::RunError { .. } => {}
+            Record::Summary { .. }
+            | Record::Call { .. }
+            | Record::Repeat { .. }
+            | Record::RunError { .. } => {}
             Record::Taint(recorded) => {
                 ensure!(recorded.private, "ordinary private recall taint missing");
                 ensure!(
@@ -860,6 +863,7 @@ fn capture_open(
                 walk.intake.result(Some(external));
             }
             Record::Call { .. }
+            | Record::Repeat { .. }
             | Record::Summary { .. }
             | Record::Title { .. }
             | Record::GoalAnchor { .. } => {}
