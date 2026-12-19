@@ -1978,6 +1978,31 @@ mod tests {
     }
 
     #[test]
+    fn a_held_failure_still_rings_after_a_newer_row_lands_on_top_of_it() {
+        use crate::notification::Notification;
+        let (_dir, store, t) = retry_fixture();
+        let r = fail(&store, start(&store, &t, 0), 1);
+        assert!(Notification::of_trigger_run(&r).is_none());
+        // The owner's "Run now" holds the lock across the next slot.
+        let manual = store.try_claim(&t.name).unwrap().unwrap();
+        store.mark_running(&t.name, None).unwrap();
+        let latest = || store.last_scheduled().unwrap();
+        assert!(store.abandoned(&latest(), minute(60)).unwrap().is_empty());
+        assert!(plan(&store, &t, minute(60))
+            .claim(&store, &t, minute(60), None)
+            .unwrap()
+            .is_none());
+        assert_eq!(latest()[&t.name].status, RunStatus::SkippedOverlap);
+        store.clear_running(&t.name);
+        drop(manual);
+        let released = store.abandoned(&latest(), minute(61)).unwrap();
+        assert_eq!(released.len(), 1);
+        assert_eq!(released[0].slot, Some(minute(0)));
+        assert!(Notification::of_trigger_run(&released[0]).is_some());
+        assert!(store.abandoned(&latest(), minute(62)).unwrap().is_empty());
+    }
+
+    #[test]
     fn a_retry_stays_inside_the_window_catch_up_allows() {
         use crate::notification::Notification;
         for (catch_up, retries) in [

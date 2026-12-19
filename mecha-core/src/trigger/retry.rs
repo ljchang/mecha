@@ -247,16 +247,34 @@ impl TriggerStore {
         })
     }
 
-    /// A later edit, removal or missed retry window makes a held failure
-    /// final. Retire the same ticket under the same lock as a retry.
+    /// A later edit, removal, missed retry window or newer slot makes a held
+    /// failure final. Retire the same ticket under the same lock as a retry.
+    ///
+    /// The held row is found by its ticket, wherever it sits in the ledger:
+    /// a run that held the lock across a slot boundary leaves a newer row
+    /// on top of it, and a release that looked only at each trigger's
+    /// newest row would then never ring.
     pub fn abandoned(
         &self,
         latest: &BTreeMap<String, RunRecord>,
         now: DateTime<Utc>,
     ) -> Result<Vec<RunRecord>> {
+        let mut held = Vec::new();
+        self.scan_tail(false, |r, _| {
+            if r.awaiting_retry() && (self.armed(&r) || self.spent(&r)) {
+                held.push(r);
+            }
+            true
+        })?;
         let mut final_rows = Vec::new();
-        for r in latest.values().filter(|r| r.awaiting_retry()) {
-            if self.retry_at(r, now).is_some() || !(self.armed(r) || self.spent(r)) {
+        for r in held {
+            let pending = |r: &RunRecord| {
+                latest
+                    .get(&r.trigger)
+                    .is_some_and(|l| Self::ticket_key(l) == Self::ticket_key(r))
+                    && self.retry_at(r, now).is_some()
+            };
+            if pending(&r) {
                 continue;
             }
             // The run lock is free only when no attempt is in flight, so a
@@ -265,9 +283,9 @@ impl TriggerStore {
             let Some(_claim) = self.try_claim(&r.trigger)? else {
                 continue;
             };
-            if self.spent(r) || (self.armed(r) && self.retry_at(r, now).is_none()) {
+            if (self.spent(&r) || self.armed(&r)) && !pending(&r) {
                 fs::remove_file(self.ticket(&r.trigger))?;
-                let mut row = r.clone();
+                let mut row = r;
                 row.retry = None;
                 final_rows.push(row);
             }

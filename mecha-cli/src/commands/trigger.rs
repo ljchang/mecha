@@ -780,6 +780,12 @@ async fn tick(
                     continue;
                 }
                 let Some(attempt) = plan.claim(&store, t, Utc::now(), tz)? else {
+                    // The journal's half of "why did it not run": the
+                    // ledger row, where one belongs, is `claim`'s.
+                    eprintln!(
+                        "mecha: {} not started this tick: another run of it is going, or its schedule or log changed since it was read",
+                        t.name
+                    );
                     continue;
                 };
                 fire(global, &store, t, attempt, stop).await?;
