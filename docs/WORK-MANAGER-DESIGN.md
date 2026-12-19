@@ -410,12 +410,15 @@ rests on that pass it names the source.
   Opened it is the brief. While a job runs it is one line of status.
   The cost is reading height while it is open, so its height is the
   owner's to drag, and on a phone it is a full-screen tab (W20).
-- **It is the card.** §6's card and this row are one component with two
-  doors: opened from Mail it sits beside its thread, opened from
-  Autopilot beside its run. The row's chat is the card's comment box,
-  with the same four routes.
+- **It is the card §6 describes, once that is built.** The aim is one
+  component with two doors: opened from Mail it sits beside its thread,
+  opened from Autopilot beside its run, and the row's chat is §6's
+  comment box with the same four routes. Today there are two cards
+  (`TaskCard.svelte` for the board, `RunCard.svelte` for the run feed)
+  and neither has a comment box, so the row is where that box is first
+  built, and it is built to be the card's.
 - **One identity per thread.** The offer, the brief and the job are one
-  item keyed to the thread. Dismissing the offer drops the brief;
+  item keyed to the thread. Declining the offer drops the brief;
   dropping the task stops the run. Gmail's suggested to-dos work this
   way (AI Inbox, 2026): removing the to-do cancels the agent's task.
 
@@ -458,6 +461,9 @@ the next.
   one found people use a plan to state preferences and find plans too
   wordy (Magentic-UI, 2025, 12 people). Nothing compares editing a
   preview with editing a plan, so this is the part to measure first.
+- **A job the owner starts with Start is the owner's run**
+  (`StartedBy::Owner`), so a failure rings and the bell's active hours
+  apply. The manager's quiet rule (§4) is for work nobody asked for.
 - **Start is the agreement, and it fixes the brief.** Content that
   arrives later, such as another person's answer, fills a blank. It
   cannot add a step or a recipient. A change to either is an ask (§5).
@@ -508,12 +514,18 @@ that opens a message's link by its position could be argued as
   several references: the thread it came from, each outreach thread,
   the run, the staged drafts and the deliverable.
 - **A reply is matched by the harness, by thread**, from the reply
-  event `mail_events.rs` records, and it wakes the run as a follow-up
-  does (§4). It is outside content arriving in an armed run, which is
-  why the brief is fixed first.
+  event `mail_events.rs` records, and it wakes the work as a follow-up
+  does (§4). Each wake is its own run: its own row on Autopilot, its
+  own bell decision and its own optional verdict. So **the item groups
+  its runs**, and the feed does not. A reply is outside content
+  arriving in an armed conversation, which is why the brief is fixed
+  first.
 - **Waiting on a named person is its own state**, shown with the name
-  and since when, apart from waiting on the owner. No product the
-  research found draws the two apart.
+  and since when, apart from waiting on the owner. It is the item's
+  state, derived from the events on its outreach threads. It is not a
+  run's: the run that sent the request has ended, and `Conclusion`
+  gains no word for it. No product the research found draws the two
+  apart.
 - **A nudge is fixed wording** (W17).
 - **The reply to the sender is always the owner's release.** The person
   who wrote the message is the one recipient an injection wants.
@@ -536,11 +548,15 @@ that opens a message's link by its position could be argued as
   run's account of itself. A message typed to a live run steers it (§6).
 
 **The record.** From the first build, since the log cannot be made
-afterwards (§10): the offer and what became of it (taken, dismissed,
+afterwards (§10): the offer and what became of it (taken, declined,
 expired, never seen); the brief as proposed and as approved, by which
 fields changed; the deliverable as staged and as sent; each request
 sent, answered and nudged; each ask and how long it waited. Ids, closed
 words, counts and times, as `mail_events.rs` keeps, and never the text.
+Anything counted per job is counted by item and never by run row, since
+one job is several runs. "Declined" is the offer's word: "dismissed"
+was a run's verdict until D2 of `AUTOPILOT-DESIGN.md` retired it, and
+old lines still carry it.
 
 - **It makes kinds of work countable**: declining a review, booking an
   appointment, filing a fact, seeing a reference letter through.
@@ -846,7 +862,8 @@ nothing reading them; the row, showing an offer and a brief it cannot
 yet start; the planning conversation filling the brief; Start, with the
 brief as the run's prompt and the reply staged on the thread; requests
 to other people and the wait for their answers; the nudge, if W17 is
-ruled. The offer needs step 5's capture reading. The reply's return
+ruled. None of it starts before step 6, whose steps and plan the brief
+is made of. The offer needs step 5's capture reading. The reply's return
 is step 8.
 
 Four pieces of the Autopilot design have no step here and are built
