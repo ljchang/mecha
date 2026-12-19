@@ -173,6 +173,10 @@ tries due within 20 minutes of the slot run, and with `catch_up =
 "never"` there are none: a briefing that must not arrive late does not
 arrive late by retrying either.
 
+A failure that will not fix itself, such as a wrong key or an unpaid
+account, is tried again too, since no model answered: expect four rows
+for that slot, then the bell.
+
 Each retry has its own ledger row with the original slot and attempt
 number (2, 3 or 4). Running `mecha trigger run` by hand leaves this count
 alone and never schedules a retry.

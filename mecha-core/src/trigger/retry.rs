@@ -10,6 +10,7 @@ use std::sync::{
 };
 
 const RETRY_MINUTES: [i64; 3] = [5, 15, 30];
+const ARMED: &str = "armed:";
 const SPENT: &str = "spent:";
 
 pub(super) fn optional<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
@@ -167,9 +168,33 @@ impl TriggerStore {
         self.locks_dir().join(format!("{name}.retry"))
     }
 
+    /// What a ticket names: this trigger's attempt at this slot, started
+    /// then. Not the row's bytes: a later build that writes one more field
+    /// would stop matching, and a ticket that cannot be matched holds the
+    /// bell for good. `next_retry` checks everything else about the row.
+    fn ticket_key(r: &RunRecord) -> Option<String> {
+        Trigger::valid_name(&r.trigger).ok()?;
+        Some(format!(
+            "{} {} {}",
+            r.slot?.to_rfc3339(),
+            r.started_at.to_rfc3339(),
+            r.attempt.unwrap_or(1)
+        ))
+    }
+
+    fn ticket_is(&self, r: &RunRecord, prefix: &str) -> bool {
+        let (Some(key), Ok(ticket)) = (
+            Self::ticket_key(r),
+            fs::read_to_string(self.ticket(&r.trigger)),
+        ) else {
+            return false;
+        };
+        ticket.strip_prefix(prefix) == Some(key.as_str())
+    }
+
     fn arm(&self, r: &RunRecord) -> Result<()> {
-        let bytes = serde_json::to_vec(r)?;
-        fs::write(self.ticket(&r.trigger), crate::document::sha256_hex(&bytes))?;
+        let key = Self::ticket_key(r).context("a retry needs a named trigger and a slot")?;
+        fs::write(self.ticket(&r.trigger), format!("{ARMED}{key}"))?;
         Ok(())
     }
 
@@ -177,34 +202,17 @@ impl TriggerStore {
     /// dies before its own row is appended leaves `r` the latest row with
     /// its bell still held; the mark is how `abandoned` finds and releases it.
     fn spend(&self, r: &RunRecord) -> Result<()> {
-        let bytes = serde_json::to_vec(r)?;
-        fs::write(
-            self.ticket(&r.trigger),
-            format!("{SPENT}{}", crate::document::sha256_hex(&bytes)),
-        )?;
+        let key = Self::ticket_key(r).context("a retry needs a named trigger and a slot")?;
+        fs::write(self.ticket(&r.trigger), format!("{SPENT}{key}"))?;
         Ok(())
     }
 
     fn spent(&self, r: &RunRecord) -> bool {
-        if Trigger::valid_name(&r.trigger).is_err() {
-            return false;
-        }
-        let Ok(ticket) = fs::read_to_string(self.ticket(&r.trigger)) else {
-            return false;
-        };
-        serde_json::to_vec(r).is_ok_and(|b| {
-            ticket.strip_prefix(SPENT) == Some(crate::document::sha256_hex(&b).as_str())
-        })
+        self.ticket_is(r, SPENT)
     }
 
     fn armed(&self, r: &RunRecord) -> bool {
-        if !r.awaiting_retry() || Trigger::valid_name(&r.trigger).is_err() {
-            return false;
-        }
-        let Ok(ticket) = fs::read_to_string(self.ticket(&r.trigger)) else {
-            return false;
-        };
-        serde_json::to_vec(r).is_ok_and(|b| crate::document::sha256_hex(&b) == ticket)
+        r.awaiting_retry() && self.ticket_is(r, ARMED)
     }
 
     /// The same pending fact for the clock and the feed. A consumed

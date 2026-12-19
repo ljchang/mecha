@@ -569,12 +569,6 @@ impl Trigger {
         self.schedule.next_after(at, self.tz(fallback_tz))
     }
 
-    /// Is it due, and if not, when?
-    ///
-    /// `last_slot` is the most recent slot that has already been accounted for
-    /// — fired, or deliberately skipped. `None` means nothing has, in which
-    /// case `created_at` is the anchor: a trigger must not fire for a slot that
-    /// predates its own existence.
     /// The last moment `slot` is still worth running under `catch_up`, or
     /// `None` when it always is. One rule for a late first fire and for a
     /// retry: the owner's window bounds both.
@@ -588,6 +582,12 @@ impl Trigger {
         }
     }
 
+    /// Is it due, and if not, when?
+    ///
+    /// `last_slot` is the most recent slot that has already been accounted for
+    /// — fired, or deliberately skipped. `None` means nothing has, in which
+    /// case `created_at` is the anchor: a trigger must not fire for a slot that
+    /// predates its own existence.
     pub fn due(
         &self,
         last_slot: Option<DateTime<Utc>>,
@@ -1964,6 +1964,17 @@ mod tests {
         assert!(Notification::of_trigger_run(&released[0]).is_some());
         assert!(store.abandoned(&latest(), minute(8)).unwrap().is_empty());
         assert!(matches!(plan(&store, &t, minute(16)).due, Due::Not { .. }));
+    }
+
+    #[test]
+    fn a_pending_retry_survives_a_build_that_writes_the_row_differently() {
+        let (_dir, store, t) = retry_fixture();
+        let mut r = fail(&store, start(&store, &t, 0), 1);
+        // What a newer build's reader would hand back for the same row.
+        r.summary = "read by a build that fills this in".into();
+        r.error = Some("and this".into());
+        assert_eq!(store.retry_at(&r, minute(5)), Some(minute(6)));
+        assert_eq!(plan(&store, &t, minute(6)).attempt, 2);
     }
 
     #[test]
