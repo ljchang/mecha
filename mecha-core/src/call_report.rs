@@ -2,6 +2,7 @@
 //! strings, identifiers, digests or tool payloads leave this module.
 
 use crate::agent::StopCause;
+use crate::appraisal_store::{AppraisalStore, Control, ControlOutcome, ControlRow};
 use crate::emotion::{Emotion, Reading};
 use crate::planning::{Feedback, Verification};
 use crate::runlog::Scan;
@@ -31,6 +32,53 @@ pub struct CallReport {
     pub runs: RunTable,
     pub run_errors: RunErrors,
     pub emotions: Emotions,
+    pub control: ControlReport,
+}
+
+#[derive(Default, Serialize)]
+pub struct ControlReport {
+    pub by_condition: BTreeMap<String, ControlBatches>,
+    pub median_wall_ms: Option<f64>,
+    pub max_wall_ms: Option<u64>,
+    pub runs_with_pass: Cell,
+    pub unreadable_rows: usize,
+}
+
+#[derive(Default, Serialize)]
+pub struct ControlBatches {
+    pub eligible: usize,
+    pub outcomes: BTreeMap<ControlOutcome, usize>,
+    pub controls: BTreeMap<Control, usize>,
+}
+
+impl ControlReport {
+    fn add(&mut self, row: &ControlRow, waits: &mut Vec<u64>) {
+        let answered = row.outcome == ControlOutcome::Answered;
+        if answered {
+            waits.push(row.wall_ms);
+        }
+        for condition in &row.conditions {
+            let group = self.by_condition.entry(condition.clone()).or_default();
+            group.eligible += 1;
+            *group.outcomes.entry(row.outcome).or_default() += 1;
+            if answered {
+                *group
+                    .controls
+                    .entry(row.control.unwrap_or(Control::Unknown))
+                    .or_default() += 1;
+            }
+        }
+    }
+
+    fn waits(&mut self, mut waits: Vec<u64>) {
+        waits.sort_unstable();
+        self.max_wall_ms = waits.last().copied();
+        if !waits.is_empty() {
+            let mid = waits.len() / 2;
+            self.median_wall_ms =
+                Some((waits[(waits.len() - 1) / 2] as f64 + waits[mid] as f64) / 2.);
+        }
+    }
 }
 
 #[derive(Default, Serialize)]
@@ -340,7 +388,24 @@ impl CallReport {
     /// Walk the same population as `Corpus::scan`, including headers
     /// reclassified by the owner. Only a successful read spends the cap.
     pub fn scan(dir: &Path, scan: &Scan) -> Result<Self> {
+        Self::scan_with_store(dir, scan, None)
+    }
+
+    pub fn scan_with_store(
+        dir: &Path,
+        scan: &Scan,
+        store: Option<&AppraisalStore>,
+    ) -> Result<Self> {
         let (listed, unreadable_sessions) = Session::list_counting(dir)?;
+        let (controls, skipped) = store
+            .map(AppraisalStore::controls_for_owner)
+            .transpose()?
+            .unwrap_or_default();
+        let mut by_session = BTreeMap::<&str, Vec<&ControlRow>>::new();
+        for row in &controls {
+            by_session.entry(&row.session_id).or_default().push(row);
+        }
+        let mut waits = Vec::new();
         let mut report = Self {
             unreadable_sessions,
             ..Self::default()
@@ -360,8 +425,11 @@ impl CallReport {
                 continue;
             };
             report.sessions_read += 1;
-            report.session(&meta.id, &text);
+            let rows = by_session.remove(meta.id.as_str()).unwrap_or_default();
+            report.session(&meta.id, &text, &rows, &mut waits);
         }
+        report.control.unreadable_rows = skipped;
+        report.control.waits(waits);
         Ok(report)
     }
 
@@ -395,7 +463,13 @@ impl CallReport {
         true
     }
 
-    fn session(&mut self, session: &str, text: &str) {
+    fn session(
+        &mut self,
+        session: &str,
+        text: &str,
+        controls: &[&ControlRow],
+        waits: &mut Vec<u64>,
+    ) {
         let mut runs: BTreeMap<String, Run> = BTreeMap::new();
         let mut pending = None;
         let mut feedback = Vec::new();
@@ -603,7 +677,19 @@ impl CallReport {
                 }
             }
         }
-        for run in runs.into_values().filter(|r| !r.failures.is_empty()) {
+        // A run id is local to its session. Use the run table's population,
+        // including runs whose host recorded no outcome after a rollback.
+        let mut sent = BTreeSet::new();
+        for row in controls {
+            self.control.add(row, waits);
+            if row.sent {
+                sent.insert(row.run_id.as_str());
+            }
+        }
+        for (id, run) in runs.into_iter().filter(|(_, r)| !r.failures.is_empty()) {
+            self.control
+                .runs_with_pass
+                .observe(sent.contains(id.as_str()));
             if let Some(rungs) = run.outcome.as_ref().and_then(|o| o.boredom_rungs) {
                 if (run.repeat_records || run.repeats > 0) && run.repeats == rungs.count as usize {
                     self.emotions.boredom_runs.observe(run.repeats > 0);
@@ -666,6 +752,56 @@ mod tests {
             "disposition":disposition, "is_error":true, "not_dispatched":false,
             "input_sha256":"fixture","input_bytes":1,"completion_order":0
         })
+    }
+
+    #[test]
+    fn control_costs_count_each_batch_once_and_only_in_selected_sessions() {
+        let home = Home::new();
+        let store = AppraisalStore::open(home.0.join("appraisals")).unwrap();
+        let report = || {
+            CallReport::scan_with_store(&home.0, &Scan::for_experiment_home(false), Some(&store))
+                .unwrap()
+                .control
+        };
+        assert_eq!(report().runs_with_pass.rate, None);
+        home.write(
+            "s",
+            "chat",
+            vec![call("r", 0, "ran"), call("clean", 0, "ran")],
+        );
+        home.write("hidden", "test", vec![call("r", 0, "ran")]);
+        let row = |session, batch, outcome, ms| {
+            json!({
+            "id":format!("{session}-{batch}"), "session_id":session,"run_id":"r","batch":batch,
+            "turn":batch,"at":"2026-10-01T00:00:00Z","model":"fixture","taint":{},
+            "conditions":["call_failed","repeat","repeat"],"outcome":outcome,
+            "sent":outcome=="answered","control":"recall","wall_ms":ms,"reason":"private fixture"
+        }).to_string()
+        };
+        std::fs::write(
+            store.root().join("control.jsonl"),
+            [
+                row("s", 0, "answered", 4),
+                row("s", 1, "quiet", 0),
+                row("s", 2, "answered", 9),
+                row("hidden", 0, "answered", 50),
+                row("missing", 0, "answered", 90),
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        let got = report();
+        assert_eq!(got.runs_with_pass.rate, Some(0.5));
+        assert_eq!((got.median_wall_ms, got.max_wall_ms), (Some(6.5), Some(9)));
+        assert_eq!(got.by_condition.len(), 2);
+        for group in got.by_condition.values() {
+            assert_eq!(group.eligible, 3);
+            assert_eq!(group.controls[&Control::Recall], 2);
+            assert_eq!(group.outcomes[&ControlOutcome::Quiet], 1);
+        }
+        assert!(!serde_json::to_string(&got)
+            .unwrap()
+            .contains("private fixture"));
     }
 
     #[test]

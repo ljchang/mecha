@@ -480,6 +480,8 @@ pub struct RunContext {
     /// never inherited by a subagent, whose points are its parent's turn.
     #[cfg(feature = "memory-prototype")]
     pub appraiser: Option<Arc<crate::appraisal_run::InRunAppraiser>>,
+    #[cfg(feature = "memory-prototype")]
+    pub controller: Option<Arc<crate::control::Controller>>,
     /// After a turn in which a call worked, fold the lines the run's hosts
     /// hold for that moment into the message carrying the results, one
     /// block a host ([`SuccessCue`]). Empty everywhere but a run that asked
@@ -1129,6 +1131,8 @@ impl RunContext {
             recall_on_result: None,
             #[cfg(feature = "memory-prototype")]
             appraiser: None,
+            #[cfg(feature = "memory-prototype")]
+            controller: None,
             cue_on_success: Vec::new(),
         }
     }
@@ -2763,6 +2767,8 @@ pub struct RunOutcome {
     pub boredom_notices: u32,
     /// Crossings observed this run, absent when detection was disabled.
     pub boredom_rungs: Option<crate::boredom::Rungs>,
+    /// Observation costs never enter the acting run's budget.
+    pub control: Option<crate::session::ControlStats>,
     /// How many step-escalation candidates (`docs/GOAL-SYSTEM-DESIGN.md`
     /// §5.5) actually spent a quarantined call this run — `todo` may flag
     /// more, but `MAX_STEP_ESCALATIONS_PER_RUN` and `stopping_now` both
@@ -3724,6 +3730,10 @@ impl Agent {
                 convo.goal_anchor.as_ref(),
             );
         }
+        #[cfg(feature = "memory-prototype")]
+        if let Some(controller) = &cx.controller {
+            outcome.control = controller.stats();
+        }
         outcome.duration_secs = Some(started.elapsed().as_secs_f64());
         outcome.context_overflows = context_overflows;
         outcome.resume_cache = convo
@@ -4300,6 +4310,7 @@ impl Agent {
                     context_overflows: 0,
                     boredom_notices: 0,
                     boredom_rungs: None,
+                    control: None,
                     step_escalations_attempted: 0,
                     step_escalations_revised: 0,
                     step_nulls: 0,
@@ -4851,6 +4862,8 @@ impl Agent {
                             );
                         }
                     }
+                    #[cfg(feature = "memory-prototype")]
+                    let control_batch = cx.controller.as_ref().and_then(|c| c.begin(cx, records));
                     // Where this turn's traces begin: the guard's refusal
                     // streak skips the calls the harness refused.
                     let traced = trace.len();
@@ -5536,6 +5549,25 @@ impl Agent {
                                 last.planning = Some(observed);
                             }
                         }
+                    }
+                    #[cfg(feature = "memory-prototype")]
+                    if let (Some(controller), Some(batch)) = (&cx.controller, control_batch) {
+                        controller
+                            .at(
+                                self,
+                                cx,
+                                crate::control::Point {
+                                    batch,
+                                    calls: &convo.calls,
+                                    messages,
+                                    taint,
+                                    turns,
+                                    usage: &usage,
+                                    cost: self.cost(&usage),
+                                    repeats: boredom.rungs(),
+                                },
+                            )
+                            .await;
                     }
                     // `compact_requested`'s exact shape, one door over: `todo`
                     // cannot rewrite the transcript or reach a provider, so
@@ -6361,6 +6393,7 @@ impl Agent {
             context_overflows: 0,
             boredom_notices: 0,
             boredom_rungs: None,
+            control: None,
             step_escalations_attempted: 0,
             step_escalations_revised: 0,
             step_nulls: 0,
@@ -6513,6 +6546,7 @@ impl Agent {
             context_overflows: 0,
             boredom_notices: 0,
             boredom_rungs: None,
+            control: None,
             step_escalations_attempted: 0,
             step_escalations_revised: 0,
             step_nulls: 0,
@@ -8984,6 +9018,8 @@ fn emit(events: &Option<UnboundedSender<AgentEvent>>, event: AgentEvent) {
 mod tests {
     include!("agent_completion_tests.rs");
     include!("agent_call_tests.rs");
+    #[cfg(feature = "memory-prototype")]
+    include!("agent_control_tests.rs");
     include!("agent_budget_notice_tests.rs");
     use super::*;
     use crate::config::PermissionMode;
@@ -17261,6 +17297,7 @@ justification = "echo is off on this box"
             context_overflows: 0,
             boredom_notices: 0,
             boredom_rungs: None,
+            control: None,
             step_escalations_attempted: 0,
             step_escalations_revised: 0,
             step_nulls: 0,

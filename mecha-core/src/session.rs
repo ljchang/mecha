@@ -923,7 +923,7 @@ pub struct RunConfig {
     pub sandbox_network: bool,
 
     /// Which of the closed lever set ([`crate::harness::Lever`]) this run
-    /// carried **off** — the subsystems structurally absent from it, in
+    /// carried **off** (except control_call, recorded separately), in
     /// `Lever::ALL`'s order. `Some(vec![])` is a run with every lever on;
     /// `None` is a run that did not record the set (written before it
     /// existed, or a name this build does not know — see
@@ -940,6 +940,11 @@ pub struct RunConfig {
         deserialize_with = "lenient_levers"
     )]
     pub levers_off: Option<Vec<crate::harness::Lever>>,
+    /// This opt-in has positive polarity on the wire so old and disabled
+    /// sessions keep identical bytes, and pre-control readers still know
+    /// the entire levers_off list. It records the switch, before arming.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub control_call: bool,
 
     /// Which features this run had switched on, in `Feature::ALL` order: the
     /// switches as `feature::switched_on` reads them (a bool on whose
@@ -1159,6 +1164,7 @@ impl Default for RunConfig {
             sandbox: "none".into(),
             sandbox_network: false,
             levers_off: None,
+            control_call: false,
             features_on: None,
             experiment: None,
             driven: None,
@@ -1245,9 +1251,12 @@ impl RunConfig {
         levers_off: &[crate::harness::Lever],
         rules: Option<&crate::learning::RulesCarried>,
     ) -> Self {
+        let control_call = cfg!(feature = "memory-prototype")
+            && agent.config().control_call
+            && !levers_off.contains(&crate::harness::Lever::ControlCall);
         let levers_off = crate::harness::Lever::ALL
             .into_iter()
-            .filter(|l| levers_off.contains(l))
+            .filter(|l| *l != crate::harness::Lever::ControlCall && levers_off.contains(l))
             .collect();
         let cfg = agent.config();
         let known = rules.filter(|r| r.skipped.is_empty());
@@ -1295,6 +1304,7 @@ impl RunConfig {
             sandbox: config.sandbox.kind.as_str().to_string(),
             sandbox_network: config.sandbox.network,
             levers_off: Some(levers_off),
+            control_call,
             // The switches the run was built with: `[features]` is the global
             // file's (stripped from project layers) or a trial home's own.
             features_on: Some(crate::feature::switches_on(config)),
@@ -1403,6 +1413,9 @@ pub struct RunStats {
     /// disabled, distinct from an observed run with no crossings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boredom_rungs: Option<crate::boredom::Rungs>,
+    /// Separate from the acting run's usage, including in a fold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<ControlStats>,
     /// How many step-escalation candidates (`GOAL-SYSTEM-DESIGN.md` §5.5)
     /// actually spent a quarantined call this run. `boredom_rungs`'s own
     /// reason: the pre-filter's thresholds are argued, not measured, and a
@@ -1573,6 +1586,34 @@ pub struct RunStats {
     pub ended_at: Option<DateTime<Utc>>,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ControlStats {
+    pub calls: usize,
+    pub answered: usize,
+    pub wall_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+}
+
+impl ControlStats {
+    pub(crate) fn merge(&mut self, other: Self) {
+        // A missing measurement on any sent pass leaves the total unknown.
+        let sum = |a: Option<u64>, b: Option<u64>| match (self.calls, other.calls) {
+            (0, _) => b,
+            (_, 0) => a,
+            _ => a.zip(b).map(|(a, b)| a.saturating_add(b)),
+        };
+        self.input_tokens = sum(self.input_tokens, other.input_tokens);
+        self.output_tokens = sum(self.output_tokens, other.output_tokens);
+        self.calls += other.calls;
+        self.answered += other.answered;
+        self.wall_ms = self.wall_ms.saturating_add(other.wall_ms);
+    }
+}
+
 impl RunStats {
     /// Fold another run's outcome in.
     ///
@@ -1707,6 +1748,9 @@ impl RunStats {
             (Some(a), Some(b)) => Some(a + b),
             (a, b) => a.or(b),
         };
+        if let Some(cost) = other.control {
+            self.control.get_or_insert_default().merge(cost);
+        }
         // Keep historical notices separate even in a mixed episode.
         if let Some(rungs) = other.boredom_rungs {
             let total = self.boredom_rungs.get_or_insert_default();
@@ -1858,6 +1902,7 @@ impl RunStats {
             context_overflows: Some(o.context_overflows),
             boredom_notices: Some(o.boredom_notices),
             boredom_rungs: o.boredom_rungs,
+            control: o.control,
             step_escalations_attempted: Some(o.step_escalations_attempted),
             step_escalations_revised: Some(o.step_escalations_revised),
             step_nulls: Some(o.step_nulls),
@@ -3903,6 +3948,7 @@ mod homeostat_record_tests {
             context_overflows: 0,
             boredom_notices: 0,
             boredom_rungs: None,
+            control: None,
             step_escalations_attempted: 0,
             step_escalations_revised: 0,
             step_nulls: 0,
@@ -5730,6 +5776,7 @@ mod tests {
             context_overflows: 0,
             boredom_notices: 0,
             boredom_rungs: None,
+            control: None,
             step_escalations_attempted: 0,
             step_escalations_revised: 0,
             step_nulls: 0,
@@ -5830,6 +5877,7 @@ mod tests {
                 context_overflows: 0,
                 boredom_notices: 0,
                 boredom_rungs: None,
+                control: None,
                 step_escalations_attempted: 0,
                 step_escalations_revised: 0,
                 step_nulls: 0,
@@ -6009,6 +6057,7 @@ mod tests {
             context_overflows: 0,
             boredom_notices: 0,
             boredom_rungs: None,
+            control: None,
             step_escalations_attempted: 0,
             step_escalations_revised: 0,
             step_nulls: 0,
@@ -6594,6 +6643,7 @@ mod tests {
             context_overflows: 0,
             boredom_notices: 0,
             boredom_rungs: None,
+            control: None,
             step_escalations_attempted: 0,
             step_escalations_revised: 0,
             step_nulls: 0,

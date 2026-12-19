@@ -53,6 +53,7 @@ every trial runs with (see [`exp`](#exp)).
 | `--no-step-checks` | Do not execute declared plan checks. |
 | `--no-goal-guidance` | Disable goal and charter planning guidance. |
 | `--no-boredom` | Disable detection of repeated outcomes and failures. |
+| `--no-control-call` | Skip control calls for this invocation even when `[agent] control_call = true`. The default is off. |
 | `--no-compact-validate` | Skip omission checks on compaction summaries. |
 | `--no-predictive-compaction` | Trigger on reported context size only; output budgeting and headroom forecasts remain active. |
 | `--no-carried-state` | Do not carry tool-owned plan state across compaction. |
@@ -654,6 +655,18 @@ crossing count that matches the records. New call rows mark that ability
 even at zero. Older totals still inform the run table above. An empty
 denominator gives `—` (`null` in JSON). Emotion names are computed for
 the report and never saved in sessions.
+
+**Control calls** (`control` in JSON) groups eligible batches by condition,
+then counts outcomes and answered choices. A batch can appear under several
+conditions. Each answer contributes once to the median and maximum wait in
+milliseconds. The share of runs with a pass uses all runs with call records
+in the selected sessions. With no such runs the share is unknown.
+
+`mecha sessions appraise <session>` also shows that session's control rows,
+including the proposed choice, reason and whether outside content was present.
+A recommendation never enters the conversation or stops a run. The wait adds
+elapsed time. The pass uses none of the acting run's token, cost or turn
+budget. Step 5 will revisit that accounting decision.
 
 `census` counts completed single-run sessions at least 24 hours old and
 estimates how often a failed tool succeeds in the next batch. It groups

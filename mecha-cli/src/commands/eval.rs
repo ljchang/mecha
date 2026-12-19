@@ -1667,6 +1667,7 @@ mod tests {
             // And the in-run appraiser: a second request on the model under
             // test, which a machine's config.toml could turn on.
             ("in-run appraisal", opts.no_in_run_appraisal),
+            ("control call", opts.no_control_call),
         ] {
             assert!(
                 on,
@@ -2001,7 +2002,8 @@ mod tests {
                 Lever::Browse,
                 Lever::CodeTool,
                 Lever::CodeLibrary,
-                Lever::InRunAppraisal
+                Lever::InRunAppraisal,
+                Lever::ControlCall
             ],
             "messaging, step escalation, goal guidance, the brief's delivery, system_read, \
              browse and code (their feature switches) ship off, the code library with code, and \

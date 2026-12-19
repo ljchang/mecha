@@ -87,6 +87,7 @@ impl MemoryHostProfile {
             no_compact_tool: true,
             no_situation_brief: true,
             no_in_run_appraisal: true,
+            no_control_call: true,
             ..GlobalOpts::default()
         };
         anyhow::ensure!(

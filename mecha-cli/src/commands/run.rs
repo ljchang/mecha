@@ -979,18 +979,31 @@ pub async fn execute(
     // the brief just assembled, and said by name when it is on and cannot
     // be (SITUATED-APPRAISAL-DESIGN §6 step 1).
     #[cfg(feature = "memory-prototype")]
+    let local_server = setup::local_server_for_brief(
+        &prepared.config,
+        &prepared.provider_name,
+        prepared.agent.model(),
+    );
+    #[cfg(feature = "memory-prototype")]
+    match mecha_core::control::Controller::for_run(
+        &prepared.agent,
+        session.as_ref(),
+        convo.goal_anchor.as_ref(),
+        cx.brief.as_deref(),
+        local_server.as_ref(),
+        prepared.todo.clone(),
+    ) {
+        Ok(controller) => cx.controller = controller,
+        Err(why) => eprintln!("mecha: control call is on and not armed: {why}"),
+    }
+    #[cfg(feature = "memory-prototype")]
     let appraiser = match setup::in_run_appraiser(
         &prepared.agent,
         session.as_ref(),
         convo.goal_anchor.as_ref(),
         cx.brief.as_deref(),
         // The server the brief's slot reading was taken from.
-        setup::local_server_for_brief(
-            &prepared.config,
-            &prepared.provider_name,
-            prepared.agent.model(),
-        )
-        .as_ref(),
+        local_server.as_ref(),
     ) {
         None => None,
         Some(Ok(appraiser)) => {
@@ -1057,7 +1070,7 @@ pub async fn execute(
     // flight before the process goes, as the end of this function does.
     #[cfg(feature = "memory-prototype")]
     if result.is_err() {
-        settle_appraiser(appraiser.as_deref(), quiet).await;
+        settle_appraiser(appraiser.as_deref(), cx.controller.as_deref(), quiet).await;
     }
     let outcome = result?;
     if let Some(s) = &session {
@@ -1194,7 +1207,7 @@ pub async fn execute(
     // The appraisal in flight, and the end-of-run one queued behind it:
     // waited for here, after the answer is out, since nothing else will.
     #[cfg(feature = "memory-prototype")]
-    settle_appraiser(appraiser.as_deref(), quiet).await;
+    settle_appraiser(appraiser.as_deref(), cx.controller.as_deref(), quiet).await;
 
     // `process::exit` skips destructors. Finish recording and session hooks
     // first, then release the agent registry and its retained MCP clients so
@@ -1490,6 +1503,7 @@ mod tests {
             context_overflows: 0,
             boredom_notices: 0,
             boredom_rungs: None,
+            control: None,
             step_escalations_attempted: 0,
             step_escalations_revised: 0,
             step_nulls: 0,
@@ -1587,8 +1601,12 @@ mod criterion_recording_tests {
 #[cfg(feature = "memory-prototype")]
 async fn settle_appraiser(
     appraiser: Option<&mecha_core::appraisal_run::InRunAppraiser>,
+    controller: Option<&mecha_core::control::Controller>,
     quiet: bool,
 ) {
+    if let (Some(line), false) = (controller.and_then(|c| c.line()), quiet) {
+        eprintln!("mecha: {line}");
+    }
     let Some(appraiser) = appraiser else {
         return;
     };

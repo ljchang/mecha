@@ -13493,6 +13493,49 @@ typed turn of the web chat make one, behind `Lever::InRunAppraisal`
   `appraisals-backfill` writes both ledgers across.
 - **A subagent has none.** Its points are its parent's turn.
 
+**A control call delivers nothing** (`control`, step 4, built with
+`memory-prototype`). The acting run waits only to measure the time
+and the decision. Even `end_run` goes solely into the ledger.
+
+- **Borrow the run's admission.** A recorded `mecha run` and a kept
+  typed web turn may arm `Controller::for_run`. The switch ships off.
+  `Lever::ControlCall` participates in eval and experiment arms. The
+  session config records only the on switch as `control_call`, keeping
+  older readers' `levers_off` list and the off bytes intact. Require
+  local service and an idle voice reading. One slot suffices and no
+  background seat is taken
+  (`arming_requires_local_recording_and_idle_voice_but_one_slot_suffices`).
+- **Hold only the resident model.** Share `Served::enter` with the
+  in-run appraiser. Yield to a pending switch or uncertain residency.
+  Even a local fallback could load another model under the wrong hold
+  (`a_pending_switch_yields_before_sending`,
+  `a_held_request_never_falls_back_even_locally`).
+- **Ask once after settlement.** Keep the original batch and entering
+  step across harness calls. Use `Reading::warrants_control` on model
+  calls, the current crossing and completed steps after verification
+  (`forecast_direction_and_declared_check_come_from_the_settled_step`,
+  `only_the_crossing_of_a_successful_repeat_waits`). After six passes
+  record `capped`. Otherwise the next batch with the same set of
+  conditions immediately after a pass is `quiet`
+  (`quiet_consumes_one_batch_and_only_sent_passes_spend_the_cap`).
+- **Return the slot on Stop or after 60 seconds.** Record `cancelled`
+  or `timed_out` and let the ordinary loop handle Stop and steering
+  (`a_stalled_pass_times_out_or_stops_immediately`). A provider error
+  is `failed`, an invalid reply is `malformed` with a reason word and
+  a point given up before sending is `yielded`
+  (`malformed_and_future_words_do_not_lose_the_point`).
+- **Only the owner reads the decision.** Append each eligible batch to
+  `control.jsonl` with live taint. Filter withdrawal on read. No memory
+  copy or prediction grading. A failed write warns and counts
+  (`an_unwritable_ledger_is_counted_and_the_run_continues`). The
+  outcome's optional `control` counters keep observation costs apart.
+  No tokens, money or turns are charged to the acting run because that
+  could change when it ends. Step 5 revisits this choice
+  (`an_answer_is_recorded_under_live_taint_and_delivers_nothing`).
+- **Count each answered wait once.** A batch contributes to each
+  distinct condition. The pass rate uses the call table's runs
+  (`control_costs_count_each_batch_once_and_only_in_selected_sessions`).
+
 **Its expectation is judged against what the run received next**
 (`expectation`, §6 step 2). Each record made during a run says what should
 be observable next; `mecha distill` finds what did arrive, asks a
