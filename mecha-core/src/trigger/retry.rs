@@ -11,7 +11,6 @@ use std::sync::{
 
 const RETRY_MINUTES: [i64; 3] = [5, 15, 30];
 const ARMED: &str = "armed:";
-const SPENT: &str = "spent:";
 
 pub(super) fn optional<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
     d: D,
@@ -59,6 +58,14 @@ impl RunRecord {
 
     pub(crate) fn awaiting_retry(&self) -> bool {
         self.next_retry().is_some()
+    }
+
+    /// A later attempt at a slot that failed again. The owner heard about
+    /// the slot when its first attempt failed, so this one is quiet: one
+    /// failure bell per slot, decided from the row alone, with nothing
+    /// held and so nothing to release.
+    pub(crate) fn repeats_a_failure(&self) -> bool {
+        self.attempt.is_some() && self.status == RunStatus::Error
     }
 }
 
@@ -202,38 +209,8 @@ impl TriggerStore {
         Ok(())
     }
 
-    /// Spend the ticket for `r` and leave a mark saying so. A retry that
-    /// dies before its own row is appended leaves `r` the latest row with
-    /// its bell still held; the mark is how `abandoned` finds and releases it.
-    fn spend(&self, r: &RunRecord) -> Result<()> {
-        let key = Self::ticket_key(r).context("a retry needs a named trigger and a slot")?;
-        fs::write(self.ticket(&r.trigger), format!("{SPENT}{key}"))?;
-        Ok(())
-    }
-
-    fn spent(&self, r: &RunRecord) -> bool {
-        self.ticket_is(r, SPENT)
-    }
-
     fn armed(&self, r: &RunRecord) -> bool {
         r.awaiting_retry() && self.ticket_is(r, ARMED)
-    }
-
-    /// Append an attempt's row, then retire the mark its claim left. The
-    /// mark exists for a retry that dies before this append; once the row
-    /// is down it would name a superseded failure, and `abandoned` would
-    /// ring for it. After, not before: killed in between, the mark is
-    /// still there to release the failure.
-    pub fn append_attempt(&self, attempt: &Attempt) -> Result<()> {
-        self.append_run(&attempt.record)?;
-        let r = &attempt.record;
-        if r.attempt.is_some() && r.retry.is_none() {
-            let ticket = self.ticket(&r.trigger);
-            if fs::read_to_string(&ticket).is_ok_and(|t| t.starts_with(SPENT)) {
-                let _ = fs::remove_file(ticket);
-            }
-        }
-        Ok(())
     }
 
     /// The same pending fact for the clock and the feed. A consumed
@@ -262,52 +239,6 @@ impl TriggerStore {
             };
             visit(r, at)
         })
-    }
-
-    /// A later edit, removal, missed retry window or newer slot makes a held
-    /// failure final. Retire the same ticket under the same lock as a retry.
-    ///
-    /// The held row is found by its ticket, wherever it sits in the ledger:
-    /// a run that held the lock across a slot boundary leaves a newer row
-    /// on top of it, and a release that looked only at each trigger's
-    /// newest row would then never ring.
-    pub fn abandoned(
-        &self,
-        latest: &BTreeMap<String, RunRecord>,
-        now: DateTime<Utc>,
-    ) -> Result<Vec<RunRecord>> {
-        let mut held = Vec::new();
-        self.scan_tail(false, |r, _| {
-            if r.awaiting_retry() && (self.armed(&r) || self.spent(&r)) {
-                held.push(r);
-            }
-            true
-        })?;
-        let mut final_rows = Vec::new();
-        for r in held {
-            let pending = |r: &RunRecord| {
-                latest
-                    .get(&r.trigger)
-                    .is_some_and(|l| Self::ticket_key(l) == Self::ticket_key(r))
-                    && self.retry_at(r, now).is_some()
-            };
-            if pending(&r) {
-                continue;
-            }
-            // The run lock is free only when no attempt is in flight, so a
-            // spent ticket seen under it belongs to a retry that died
-            // before it could append its row.
-            let Some(_claim) = self.try_claim(&r.trigger)? else {
-                continue;
-            };
-            if (self.spent(&r) || self.armed(&r)) && !pending(&r) {
-                fs::remove_file(self.ticket(&r.trigger))?;
-                let mut row = r;
-                row.retry = None;
-                final_rows.push(row);
-            }
-        }
-        Ok(final_rows)
     }
 
     /// The last row of the greatest scheduled slot wins. A damaged newer
@@ -406,9 +337,12 @@ impl Scheduled {
         record.started_at = now;
         let mut first_failed_at = None;
         if self.attempt > 1 {
-            let failed = last.context("missing retry evidence")?;
-            let pending = failed.retry.clone().context("missing retry evidence")?;
-            store.spend(&failed)?;
+            let pending = last
+                .and_then(|r| r.retry)
+                .context("missing retry evidence")?;
+            // Spent before the run, not after it: a daemon killed mid-run
+            // must not find the ticket still there.
+            fs::remove_file(store.ticket(&t.name))?;
             record.attempt = Some(self.attempt);
             first_failed_at = Some(pending.first_failed_at);
         }

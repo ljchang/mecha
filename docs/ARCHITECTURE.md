@@ -10338,9 +10338,14 @@ first fire obeys). `RETRY_MINUTES`
 counts from the first failure. `Scheduled::claim` rechecks the ledger
 under the run lock and consumes a single-use file matching the failed
 row before dispatch. A crash before the next append therefore cannot
-revive permission to run. `Notification::of_trigger_run` holds the bell
-while another attempt is planned. `TriggerStore::abandoned` releases a
-held failure if the schedule changes or the next slot wins.
+revive permission to run.
+
+**One failure bell per slot, read from the row alone.** The first
+failure rings as any failure does. A retry that fails again does not
+(`RunRecord::repeats_a_failure`), and one that works delivers as any
+success. Nothing is held, so nothing has to be released: an earlier
+shape that kept the bell until the last attempt needed a release step,
+and every crash window in it was a failure nobody heard about.
 
 **Use the model's calls from the run being shown.** `RunRecord::ending_in`
 skips the transcript when the ledger records zero refusals and no blocked

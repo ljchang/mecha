@@ -162,7 +162,8 @@ If a run fails before the model answers and no tool ran, mecha can try
 the same slot up to three more times. The clock starts when the first
 attempt fails. For a failure at 07:02, retries are due at 07:07, 07:17
 and 07:32. Each runs on the first available tick at or after its due
-time. Autopilot shows the next try. The bell waits for the final result.
+time. The bell rings once, when the run first fails. Autopilot shows when
+the next try is, and a try that fails again stays quiet.
 
 Even an empty model reply ends automatic retries. A stop, a skipped run or an uncertain record also
 rules them out. Editing, disabling or removing the schedule cancels
@@ -175,7 +176,7 @@ arrive late by retrying either.
 
 A failure that will not fix itself, such as a wrong key or an unpaid
 account, is tried again too, since no model answered: expect four rows
-for that slot, then the bell.
+for that slot and one bell, at the first.
 
 Each retry has its own ledger row with the original slot and attempt
 number (2, 3 or 4). Running `mecha trigger run` by hand leaves this count

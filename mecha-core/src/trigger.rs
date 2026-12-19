@@ -1876,18 +1876,21 @@ mod tests {
     fn fail(store: &TriggerStore, mut fire: Attempt, at: i64) -> RunRecord {
         fire.record.status = RunStatus::Error;
         fire.finish(store, minute(at));
-        store.append_attempt(&fire).unwrap();
+        store.append_run(&fire.record).unwrap();
         fire.record
     }
 
     #[test]
-    fn retry_times_share_the_first_failure_and_the_bell_rings_once() {
+    fn retry_times_share_the_first_failure_which_alone_rings() {
         use crate::notification::Notification;
         let (_dir, store, t) = retry_fixture();
         let mut r = fail(&store, start(&store, &t, 1), 3);
+        assert_eq!(
+            Notification::of_trigger_run(&r).unwrap().conclusion,
+            crate::conclusion::Conclusion::Failed
+        );
         for (attempt, at) in [(2, 8), (3, 18), (4, 33)] {
             assert_eq!(store.retry_at(&r, minute(at - 1)), Some(minute(at)));
-            assert!(Notification::of_trigger_run(&r).is_none());
             assert_eq!(store.last_slots().unwrap()[&t.name], minute(0));
             assert!(matches!(t.due(r.slot, minute(at), None), Due::Not { .. }));
             assert_eq!(
@@ -1901,16 +1904,11 @@ mod tests {
             assert_eq!(fire.record.slot, Some(minute(0)));
             assert_eq!(store.retry_at(&r, minute(at)), None);
             r = fail(&store, fire, at + 2);
+            // One failure bell per slot: a retry that fails again is quiet.
+            assert!(Notification::of_trigger_run(&r).is_none());
         }
-        assert_eq!(
-            Notification::of_trigger_run(&r).unwrap().conclusion,
-            crate::conclusion::Conclusion::Failed
-        );
         assert!(matches!(plan(&store, &t, minute(59)).due, Due::Not { .. }));
         assert_eq!(store.runs().unwrap().len(), 4);
-        // The last attempt rang for the slot; nothing older rings after it.
-        let latest = store.last_scheduled().unwrap();
-        assert!(store.abandoned(&latest, minute(36)).unwrap().is_empty());
     }
 
     #[test]
@@ -1927,11 +1925,8 @@ mod tests {
         let mut fire = start(&store, &t, 8);
         assert_eq!(fire.record.attempt, Some(2));
         fire.finish(&store, minute(9));
-        store.append_attempt(&fire).unwrap();
+        store.append_run(&fire.record).unwrap();
         assert!(crate::notification::Notification::of_trigger_run(&fire.record).is_none());
-        // A retry that worked leaves no failure to ring for.
-        let latest = store.last_scheduled().unwrap();
-        assert!(store.abandoned(&latest, minute(10)).unwrap().is_empty());
         assert!(matches!(plan(&store, &t, minute(59)).due, Due::Not { .. }));
     }
 
@@ -1950,67 +1945,7 @@ mod tests {
     }
 
     #[test]
-    fn a_retry_killed_before_its_row_is_appended_still_rings_once() {
-        use crate::notification::Notification;
-        let (_dir, store, t) = retry_fixture();
-        let r = fail(&store, start(&store, &t, 0), 1);
-        let latest = || store.last_scheduled().unwrap();
-        let dying = start(&store, &t, 6);
-        // In flight: the lock is held, so nothing is released yet.
-        assert!(store.abandoned(&latest(), minute(7)).unwrap().is_empty());
-        drop(dying);
-        assert!(Notification::of_trigger_run(&r).is_none());
-        assert_eq!(
-            store.retry_at(&r, minute(7)),
-            None,
-            "the retry is not offered twice"
-        );
-        let released = store.abandoned(&latest(), minute(7)).unwrap();
-        assert_eq!(released.len(), 1);
-        assert!(Notification::of_trigger_run(&released[0]).is_some());
-        assert!(store.abandoned(&latest(), minute(8)).unwrap().is_empty());
-        assert!(matches!(plan(&store, &t, minute(16)).due, Due::Not { .. }));
-    }
-
-    #[test]
-    fn a_pending_retry_survives_a_build_that_writes_the_row_differently() {
-        let (_dir, store, t) = retry_fixture();
-        let mut r = fail(&store, start(&store, &t, 0), 1);
-        // What a newer build's reader would hand back for the same row.
-        r.summary = "read by a build that fills this in".into();
-        r.error = Some("and this".into());
-        assert_eq!(store.retry_at(&r, minute(5)), Some(minute(6)));
-        assert_eq!(plan(&store, &t, minute(6)).attempt, 2);
-    }
-
-    #[test]
-    fn a_held_failure_still_rings_after_a_newer_row_lands_on_top_of_it() {
-        use crate::notification::Notification;
-        let (_dir, store, t) = retry_fixture();
-        let r = fail(&store, start(&store, &t, 0), 1);
-        assert!(Notification::of_trigger_run(&r).is_none());
-        // The owner's "Run now" holds the lock across the next slot.
-        let manual = store.try_claim(&t.name).unwrap().unwrap();
-        store.mark_running(&t.name, None).unwrap();
-        let latest = || store.last_scheduled().unwrap();
-        assert!(store.abandoned(&latest(), minute(60)).unwrap().is_empty());
-        assert!(plan(&store, &t, minute(60))
-            .claim(&store, &t, minute(60), None)
-            .unwrap()
-            .is_none());
-        assert_eq!(latest()[&t.name].status, RunStatus::SkippedOverlap);
-        store.clear_running(&t.name);
-        drop(manual);
-        let released = store.abandoned(&latest(), minute(61)).unwrap();
-        assert_eq!(released.len(), 1);
-        assert_eq!(released[0].slot, Some(minute(0)));
-        assert!(Notification::of_trigger_run(&released[0]).is_some());
-        assert!(store.abandoned(&latest(), minute(62)).unwrap().is_empty());
-    }
-
-    #[test]
     fn a_retry_stays_inside_the_window_catch_up_allows() {
-        use crate::notification::Notification;
         for (catch_up, retries) in [
             (CatchUp::Always, 3),
             (CatchUp::Within(chrono::Duration::minutes(20)), 2),
@@ -2029,8 +1964,6 @@ mod tests {
                 r = fail(&store, start(&store, &t, at), at);
             }
             assert_eq!(seen, retries, "{catch_up}");
-            // With no further attempt planned the failure is not held.
-            assert!(Notification::of_trigger_run(&r).is_some(), "{catch_up}");
         }
     }
 
@@ -2044,7 +1977,7 @@ mod tests {
         fire.progress.disqualify();
         let r = fail(&store, fire, 7);
         assert_eq!(r.attempt, Some(2));
-        assert!(crate::notification::Notification::of_trigger_run(&r).is_some());
+        assert!(crate::notification::Notification::of_trigger_run(&r).is_none());
         assert!(matches!(plan(&store, &t, minute(16)).due, Due::Not { .. }));
     }
 
@@ -2078,16 +2011,13 @@ mod tests {
             } else {
                 assert!(matches!(preview.due, Due::Not { .. } | Due::Disabled));
             }
-            let latest = store.last_scheduled().unwrap();
-            let final_rows = store.abandoned(&latest, now).unwrap();
-            assert_eq!(final_rows.len(), 1);
-            assert!(crate::notification::Notification::of_trigger_run(&final_rows[0]).is_some());
-            assert!(store.abandoned(&latest, now).unwrap().is_empty());
+            // The failure rang when it happened; a dropped retry owes nothing.
+            assert!(crate::notification::Notification::of_trigger_run(&r).is_some());
         }
     }
 
     #[test]
-    fn retry_never_holds_the_bell_past_the_next_slot_or_after_a_stop() {
+    fn retry_is_not_planned_past_the_next_slot_or_after_a_stop() {
         let (_dir, store, t) = retry_fixture();
         let r = fail(&store, start(&store, &t, 0), 55);
         assert!(crate::notification::Notification::of_trigger_run(&r).is_some());

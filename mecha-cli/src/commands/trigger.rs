@@ -755,14 +755,6 @@ async fn tick(
     }
     let tz = config_tz();
     let latest = store.last_scheduled()?;
-    if !dry_run {
-        // An observer, like `notify`: its failure must not stop the
-        // schedules this tick was about to examine.
-        match store.abandoned(&latest, Utc::now()) {
-            Ok(failed) => failed.iter().for_each(post_notification),
-            Err(e) => eprintln!("mecha: a held trigger failure could not be released: {e:#}"),
-        }
-    }
     let mut fired = 0;
 
     for t in &triggers {
@@ -1031,7 +1023,7 @@ async fn fire(
     }
     attempt.finish(store, Utc::now());
     store.clear_running(&t.name);
-    store.append_attempt(&attempt)?;
+    store.append_run(&attempt.record)?;
     post_notification(&attempt.record);
     Ok(())
 }

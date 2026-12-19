@@ -1103,7 +1103,7 @@ mod tests {
             assert!(feed().iter().all(|row| row.retry_at.is_none()));
             fire.record.status = RunStatus::Error;
             fire.finish(&store, at);
-            store.append_attempt(&fire).unwrap();
+            store.append_run(&fire.record).unwrap();
             let rows = feed();
             assert_eq!(rows[0].retry_at, Some(now + Duration::minutes(expected)));
             assert!(rows[1..].iter().all(|row| row.retry_at.is_none()));
