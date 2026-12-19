@@ -37,7 +37,7 @@ neither installed.
   that calls an outside one is outside, to a fixed point. An outside
   function needs replay in three sessions (`OUTSIDE_SESSIONS`, never
   below the clean limit). Its name and gloss stay out of the tool
-  description, which gains one fixed sentence; a program lists them with
+  description, which gains one fixed block; a program lists them with
   `helpers()`. `Offering::ahead_of` returns the mark and the definitions
   from one reading, so an outside definition exists only ahead of a
   program that names one, and that program's result is marked external
@@ -15243,14 +15243,21 @@ check the timestamp before re-running anything.**
 ### Environment
 
 **A shared target directory can run another worktree's test binary
-(2026-12-19).** With one `CARGO_TARGET_DIR` across worktrees, `cargo
-test` in one worktree printed `Finished` in under a second and ran a
-binary built from another: the list of tests held names that exist only
-in the other tree's sources. A failure was reported against code that
-was not there, and a pass would have been as wrong. Inside the build
-lock, touch the crate roots before the cargo command and look for the
-`Compiling` line that names this worktree. `Finished` says a binary
-exists, not which sources it was built from.
+(2026-12-19, and first met on the concept graph build of 2026-12-15 to
+12-17, whose entry above has the first hit).** With one
+`CARGO_TARGET_DIR` across worktrees, `cargo test` in one worktree
+printed `Finished` in under a second and ran a binary built from
+another: the list of tests held names that exist only in the other
+tree's sources. A failure was reported against code that was not there,
+and a pass would have been as wrong. In the same shell command as the
+cargo call, and with no other build running, touch the crate roots
+first and look for the `Compiling` line that names this worktree.
+`Finished` says a binary exists, not which sources it was built from.
+Two older entries in this section are the same family with other
+symptoms: *A shared `CARGO_TARGET_DIR` keeps test binaries that point
+into removed worktrees*, and *A git worktree sharing the main
+`CARGO_TARGET_DIR` poisons the cache with its own paths*. A target
+directory per worktree ends all three and costs the disk.
 
 **Durable dispatch checks belong after awaited authorization too (2026-11-06).**
 A reservation-time cancellation check could miss a second process cancelling while
