@@ -408,15 +408,18 @@ rests on that pass it names the source.
   side by side where a column stacks them and squeezes the chat.
 - **Three states, one place.** At rest it is one line holding an offer.
   Opened it is the brief. While a job runs it is one line of status.
-  The cost is reading height while it is open, so its height is the
-  owner's to drag, and on a phone it is a full-screen tab (W20).
+  The cost is reading height while it is open. The recommendation
+  (W20, open) is that its height is the owner's to drag, and that on a
+  phone it is a full-screen tab.
 - **It is the card §6 describes, once that is built.** The aim is one
   component with two doors: opened from Mail it sits beside its thread,
   opened from Autopilot beside its run, and the row's chat is §6's
-  comment box with the same four routes. Today there are two cards
-  (`TaskCard.svelte` for the board, `RunCard.svelte` for the run feed)
-  and neither has a comment box, so the row is where that box is first
-  built, and it is built to be the card's.
+  comment box with the same four routes. Today there are two cards.
+  `TaskCard.svelte`, the board's, has the box over the three routes
+  that exist (`commentAction` in `task-view.js`: steer, answer, and
+  start or reopen). `RunCard.svelte`, the run feed's, has none. So the
+  row reuses the board card's box and adds the fourth route, the
+  options a brief opens with.
 - **One identity per thread.** The offer, the brief and the job are one
   item keyed to the thread. Declining the offer drops the brief;
   dropping the task stops the run. Gmail's suggested to-dos work this
@@ -436,9 +439,10 @@ the next.
 - **Offers are rare and quiet** (W18). In one study of unasked
   suggestions about a third went unnoticed, and in another most people
   preferred proactive help until it came more often (Pu et al. and Chen
-  et al., CHI 2025; both on programming). So an offer shows only on a
-  thread triage read as `respond` or as carrying a request, it does not
-  ring, and it expires when the thread is acted on. **An offer nobody
+  et al., CHI 2025; both on programming). So the recommendation (W18,
+  open) is that an offer shows only on a thread triage read as
+  `respond` or as carrying a request, does not ring, and expires when
+  the thread is acted on. **An offer nobody
   saw is not a refusal**, and the log keeps the two apart.
 - **The plan and the preview are written only after the owner takes the
   offer.** No model time is spent planning for mail the owner would have
@@ -513,16 +517,24 @@ that opens a message's link by its position could be argued as
 - **One request per person, each on its own thread.** So the item holds
   several references: the thread it came from, each outreach thread,
   the run, the staged drafts and the deliverable.
-- **A reply is matched by the harness, by thread**, from the reply
-  event `mail_events.rs` records, and it wakes the work as a follow-up
-  does (§4). Each wake is its own run: its own row on Autopilot, its
+- **A reply is matched by the harness, by thread**, and it wakes the
+  work as a follow-up does (§4). **No record of this exists yet.**
+  `mail_events.rs` writes two words: `classified`, for a thread
+  arriving in the inbox, and `replied`, for mecha's own reply released
+  through the outbox. Neither is another person's answer arriving on a
+  thread mecha started. So the request step adds a third word to that
+  log, for an answer arriving on an outreach thread, written by the
+  harness from the thread's id and never from the message's text. The
+  log is built to take a new word: an older build counts it as
+  unknown. Each wake is its own run: its own row on Autopilot, its
   own bell decision and its own optional verdict. So **the item groups
   its runs**, and the feed does not. A reply is outside content
   arriving in an armed conversation, which is why the brief is fixed
   first.
 - **Waiting on a named person is its own state**, shown with the name
   and since when, apart from waiting on the owner. It is the item's
-  state, derived from the events on its outreach threads. It is not a
+  state, derived from the events on its outreach threads (the request
+  released, and the new word for an answer arriving). It is not a
   run's: the run that sent the request has ended, and `Conclusion`
   gains no word for it. No product the research found draws the two
   apart.
@@ -861,7 +873,9 @@ its own pull request: the brief's record and its log lines, with
 nothing reading them; the row, showing an offer and a brief it cannot
 yet start; the planning conversation filling the brief; Start, with the
 brief as the run's prompt and the reply staged on the thread; requests
-to other people and the wait for their answers; the nudge, if W17 is
+to other people and the wait for their answers, which begins with the
+event for an answer arriving on an outreach thread (`mail_events.rs`
+has none today); the nudge, if W17 is
 ruled. None of it starts before step 6, whose steps and plan the brief
 is made of. The offer needs step 5's capture reading. The reply's return
 is step 8.
