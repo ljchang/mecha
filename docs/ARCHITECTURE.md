@@ -15991,7 +15991,8 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   functions only. Any outside function adds one fixed sentence to `code`'s
   description, the same bytes whichever functions they are, and makes
   `CodeTool::capabilities` declare `untrusted_input`. `helpers()` returns
-  the outside signatures and glosses and marks the result external; with no
+  the outside signatures and glosses and marks the result external, and no
+  library function of either tier may call it (`consolidate::refuse`); with no
   outside function its empty list is the harness's own answer and is not
   marked.
   `Offering::prelude_for` defines the outside functions only ahead of a

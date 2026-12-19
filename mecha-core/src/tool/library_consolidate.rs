@@ -258,13 +258,17 @@ pub fn defines(text: &str, name: &str) -> bool {
 
 /// What a helper may not name: the ways a program prints, asks a model or
 /// runs text.
-const REACHES: [&str; 9] = [
+const REACHES: [&str; 10] = [
     "print",
     "input",
     "exec",
     "eval",
     "compile",
     "globals",
+    // A function that listed the outside functions would arm the
+    // conversation from a program that names none of them, and a clean
+    // one would be named in the description while doing it.
+    "helpers",
     "llm_query",
     "llm_map",
     "__import__",

@@ -150,6 +150,12 @@ fn a_helper_that_is_small_reaches_out_or_takes_a_name_is_not_tried() {
         ),
         Some(Refused::Reaches("llm_query".into()))
     );
+    // No library function lists the outside functions: its use would arm
+    // the conversation from a program that names none of them.
+    assert_eq!(
+        refused("def named(prefix):\n    found = [h for h in helpers() if h.startswith(prefix)]\n    return found"),
+        Some(Refused::Reaches("helpers".into()))
+    );
     // Where no session had the file read, `open` has nothing to answer it.
     let mut mail_only = host();
     mail_only.reads.remove("fs_read");
