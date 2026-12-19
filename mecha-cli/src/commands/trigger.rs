@@ -2698,6 +2698,41 @@ mod tests {
         assert!(created < named && named < asks, "named out of order");
     }
 
+    /// Every other test of the retry gate installs the observer by hand.
+    /// Without these three lines no fire would ever record a response, and
+    /// every failed scheduled run would be tried again, answered or not.
+    #[test]
+    fn a_fire_observes_its_run_and_settles_the_retry_from_what_it_saw() {
+        let src = include_str!("trigger.rs");
+        let body = &src[src.find("async fn run_agent(").unwrap()..];
+        let brief = body.find("setup::brief_run(").unwrap();
+        let observe = body
+            .find("progress.observe(&mut cx);")
+            .expect("run_agent installs the observer");
+        let run = body.find(".run_in(&cx, &mut convo, None)").unwrap();
+        let ended = body
+            .find("progress.ended(&cx, &convo);")
+            .expect("run_agent reads the run's ending into the observer");
+        let teardown = body[ended..].find("token.cancel()").map(|i| i + ended);
+        assert!(
+            brief < observe && observe < run && run < ended,
+            "out of order"
+        );
+        assert!(
+            teardown.is_some_and(|t| ended < t),
+            "read after the teardown"
+        );
+        let fire = &src[src.find("async fn fire(").unwrap()..];
+        let finish = fire
+            .find("attempt.finish(store, Utc::now());")
+            .expect("fire settles the retry");
+        let append = fire.find("store.append_run(&attempt.record)?;").unwrap();
+        assert!(
+            finish < append,
+            "the row is written before the retry is settled"
+        );
+    }
+
     #[test]
     fn gaps_read_the_way_a_person_would_say_them() {
         assert_eq!(human_gap(chrono::Duration::seconds(30)), "30s");
