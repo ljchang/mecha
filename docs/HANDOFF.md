@@ -116,8 +116,8 @@ detection kept, and `mecha sessions calls` reads the call rows; HISTORY
 has the entry. Since then (2026-12-19) a run that ends in an error
 records its class, each repeat crossing is a record, and the report
 derives emotion readings from the stored conditions (`emotion.rs`);
-HISTORY has that entry too. Installed (`161062284`): everything but the
-repeat record and the readings (#1150). Open work:
+HISTORY has that entry too. Installed (`6b389877b`, 2026-12-19): all
+of it, the repeat record and the readings (#1150) included. Open work:
 - **Nothing acts on the call report or the readings yet.** They are
   observational by design. The next step is the control call that
   records and delivers nothing (#1162, in review, off by default), then
