@@ -1370,7 +1370,10 @@ impl TriggerStore {
             if row.finished_at.unwrap_or(row.started_at) < stop {
                 return false;
             }
-            if row.started_at >= since && row.status == RunStatus::Error {
+            // A slot that failed counts once, however many attempts it took:
+            // the same rule the bell follows.
+            if row.started_at >= since && row.status == RunStatus::Error && !row.repeats_a_failure()
+            {
                 failed += 1;
             }
             // A run that ended on a question ran its slot as surely as one
@@ -1909,6 +1912,11 @@ mod tests {
         }
         assert!(matches!(plan(&store, &t, minute(59)).due, Due::Not { .. }));
         assert_eq!(store.runs().unwrap().len(), 4);
+        // Four rows, one failed slot: `triggers.failed` counts the slot.
+        let tally = store
+            .tally(minute(40), chrono::Duration::hours(1), None)
+            .unwrap();
+        assert_eq!(tally.failed, 1);
     }
 
     #[test]
