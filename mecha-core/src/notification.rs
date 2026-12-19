@@ -159,7 +159,7 @@ impl Notification {
     pub fn of_trigger_run(record: &RunRecord) -> Option<Self> {
         let conclusion = record.conclusion();
         let started_by = StartedBy::Schedule;
-        if record.manual || !started_by.rings(conclusion) {
+        if record.manual || record.awaiting_retry() || !started_by.rings(conclusion) {
             return None;
         }
         Some(Notification {

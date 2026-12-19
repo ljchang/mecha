@@ -55,6 +55,9 @@ use crate::config::PermissionMode;
 use crate::cron::Schedule;
 use crate::followup::Acceptance;
 
+mod retry;
+pub use retry::{Attempt, FireProgress, Scheduled};
+
 /// How long after a missed slot it is still worth running.
 ///
 /// Both extremes are legitimate and neither is a safe default for the other: a
@@ -566,6 +569,19 @@ impl Trigger {
         self.schedule.next_after(at, self.tz(fallback_tz))
     }
 
+    /// The last moment `slot` is still worth running under `catch_up`, or
+    /// `None` when it always is. One rule for a late first fire and for a
+    /// retry: the owner's window bounds both.
+    pub(crate) fn stale_at(&self, slot: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        match self.catch_up {
+            CatchUp::Always => None,
+            CatchUp::Never => Some(slot + TICK_GRACE),
+            // The grace applies here too, or `catch_up = "1m"` would be
+            // unfireable for the same reason `never` would be.
+            CatchUp::Within(d) => Some(slot + d.max(TICK_GRACE)),
+        }
+    }
+
     /// Is it due, and if not, when?
     ///
     /// `last_slot` is the most recent slot that has already been accounted for
@@ -595,14 +611,7 @@ impl Trigger {
         }
 
         let age = now - slot;
-        let fresh = match self.catch_up {
-            CatchUp::Always => true,
-            CatchUp::Never => age <= TICK_GRACE,
-            // The grace applies here too, or `catch_up = "1m"` would be
-            // unfireable for the same reason `never` would be.
-            CatchUp::Within(d) => age <= d.max(TICK_GRACE),
-        };
-        if fresh {
+        if self.stale_at(slot).is_none_or(|stale| now <= stale) {
             Due::Now { slot }
         } else {
             Due::Stale { slot, age }
@@ -781,6 +790,21 @@ pub struct RunRecord {
     /// written before a trigger could ask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question_id: Option<String>,
+    /// The original fire is attempt one, implicit on old and ordinary rows.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "retry::optional"
+    )]
+    pub attempt: Option<u8>,
+    /// Positive evidence for a further attempt. Bad metadata must never
+    /// cost the row its slot or turn an old zero counter into permission.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "retry::optional"
+    )]
+    retry: Option<retry::Pending>,
 }
 
 impl RunRecord {
@@ -809,6 +833,8 @@ impl RunRecord {
             carried_from: None,
             carry_error: None,
             question_id: None,
+            attempt: None,
+            retry: None,
         }
     }
 }
@@ -1181,9 +1207,24 @@ impl TriggerStore {
         let _lock = self.lock()?;
         let mut file = std::fs::OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .open(self.ledger_path())?;
-        writeln!(file, "{}", serde_json::to_string(record)?)?;
+        // A killed writer may have left an unterminated line. Joining it
+        // to this row would lose the slot and let the ordinary path replay it.
+        let mut line = Vec::new();
+        let len = file.metadata()?.len();
+        if len > 0 {
+            use std::os::unix::fs::FileExt;
+            let mut last = [0];
+            file.read_exact_at(&mut last, len - 1)?;
+            if last[0] != b'\n' {
+                line.push(b'\n');
+            }
+        }
+        serde_json::to_writer(&mut line, record)?;
+        line.push(b'\n');
+        file.write_all(&line)?;
         Ok(())
     }
 
@@ -1221,6 +1262,14 @@ impl TriggerStore {
     ///
     /// [`runs`]: TriggerStore::runs
     pub fn scan_runs_rev(&self, mut visit: impl FnMut(RunRecord) -> bool) -> Result<usize> {
+        self.scan_tail(false, |row, _| visit(row))
+    }
+
+    fn scan_tail(
+        &self,
+        require_utf8: bool,
+        mut visit: impl FnMut(RunRecord, usize) -> bool,
+    ) -> Result<usize> {
         let bytes = match std::fs::read(self.ledger_path()) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
@@ -1229,6 +1278,9 @@ impl TriggerStore {
         let mut skipped = 0;
         for line in bytes.split(|b| *b == b'\n').rev() {
             let Ok(line) = std::str::from_utf8(line) else {
+                // Keep the scheduler's full-read rule. A view can show a
+                // partial ledger, but a clock could repeat the missing slot.
+                anyhow::ensure!(!require_utf8, "invalid UTF-8 in the trigger ledger");
                 tracing::warn!("skipping an undecodable ledger row");
                 skipped += 1;
                 continue;
@@ -1238,7 +1290,7 @@ impl TriggerStore {
             }
             match serde_json::from_str::<RunRecord>(line) {
                 Ok(row) => {
-                    if !visit(row) {
+                    if !visit(row, skipped) {
                         break;
                     }
                 }
@@ -1255,19 +1307,11 @@ impl TriggerStore {
     /// whole tick. Manual runs carry no slot and so are invisible here, which
     /// is the point.
     pub fn last_slots(&self) -> Result<BTreeMap<String, DateTime<Utc>>> {
-        let mut out: BTreeMap<String, DateTime<Utc>> = BTreeMap::new();
-        for run in self.runs()? {
-            if let Some(slot) = run.slot {
-                out.entry(run.trigger)
-                    .and_modify(|s| {
-                        if slot > *s {
-                            *s = slot
-                        }
-                    })
-                    .or_insert(slot);
-            }
-        }
-        Ok(out)
+        Ok(self
+            .last_scheduled()?
+            .into_iter()
+            .filter_map(|(name, r)| r.slot.map(|slot| (name, slot)))
+            .collect())
     }
 
     /// What the schedule came to over the `window` before `now`
@@ -1804,6 +1848,280 @@ mod tests {
         r.started_at = utc(started);
         r.status = status;
         r
+    }
+
+    fn retry_fixture() -> (crate::testdir::TestDir, TriggerStore, Trigger) {
+        let dir = crate::testdir::TestDir::new("retry");
+        let store = TriggerStore::open(dir.as_path()).unwrap();
+        let t = hourly("sweep", "2031-04-17T06:30:00Z");
+        store.save(&t, false).unwrap();
+        (dir, store, t)
+    }
+
+    fn minute(n: i64) -> DateTime<Utc> {
+        utc("2031-04-17T07:00:00Z") + chrono::Duration::minutes(n)
+    }
+
+    fn plan(store: &TriggerStore, t: &Trigger, now: DateTime<Utc>) -> Scheduled {
+        store.scheduled(t, store.last_scheduled().unwrap().get(&t.name), now, None)
+    }
+
+    fn start(store: &TriggerStore, t: &Trigger, at: i64) -> Attempt {
+        plan(store, t, minute(at))
+            .claim(store, t, minute(at), None)
+            .unwrap()
+            .unwrap()
+    }
+
+    fn fail(store: &TriggerStore, mut fire: Attempt, at: i64) -> RunRecord {
+        fire.record.status = RunStatus::Error;
+        fire.finish(store, minute(at));
+        store.append_run(&fire.record).unwrap();
+        fire.record
+    }
+
+    #[test]
+    fn retry_times_share_the_first_failure_and_the_bell_rings_once() {
+        use crate::notification::Notification;
+        let (_dir, store, t) = retry_fixture();
+        let mut r = fail(&store, start(&store, &t, 1), 3);
+        for (attempt, at) in [(2, 8), (3, 18), (4, 33)] {
+            assert_eq!(store.retry_at(&r, minute(at - 1)), Some(minute(at)));
+            assert!(Notification::of_trigger_run(&r).is_none());
+            assert_eq!(store.last_slots().unwrap()[&t.name], minute(0));
+            assert!(matches!(t.due(r.slot, minute(at), None), Due::Not { .. }));
+            assert_eq!(
+                plan(&store, &t, minute(at) - chrono::Duration::seconds(1)).due,
+                Due::Not {
+                    next: Some(minute(at))
+                }
+            );
+            let fire = start(&store, &t, at);
+            assert_eq!(fire.record.attempt, Some(attempt));
+            assert_eq!(fire.record.slot, Some(minute(0)));
+            assert_eq!(store.retry_at(&r, minute(at)), None);
+            r = fail(&store, fire, at + 2);
+        }
+        assert_eq!(
+            Notification::of_trigger_run(&r).unwrap().conclusion,
+            crate::conclusion::Conclusion::Failed
+        );
+        assert!(matches!(plan(&store, &t, minute(59)).due, Due::Not { .. }));
+        assert_eq!(store.runs().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn retry_ignores_manual_runs_even_between_attempts_and_stops_on_success() {
+        let (_dir, store, t) = retry_fixture();
+        fail(&store, start(&store, &t, 0), 1);
+        let manual = Attempt::manual(&t.name, store.try_claim(&t.name).unwrap().unwrap());
+        assert!(plan(&store, &t, minute(6))
+            .claim(&store, &t, minute(6), None)
+            .unwrap()
+            .is_none());
+        let r = fail(&store, manual, 7);
+        assert!(r.manual && r.attempt.is_none() && !r.awaiting_retry());
+        let mut fire = start(&store, &t, 8);
+        assert_eq!(fire.record.attempt, Some(2));
+        fire.finish(&store, minute(9));
+        store.append_run(&fire.record).unwrap();
+        assert!(crate::notification::Notification::of_trigger_run(&fire.record).is_none());
+        assert!(matches!(plan(&store, &t, minute(59)).due, Due::Not { .. }));
+    }
+
+    #[test]
+    fn retry_is_single_use_even_with_a_stale_tick_or_a_crashed_writer() {
+        let (_dir, store, t) = retry_fixture();
+        fail(&store, start(&store, &t, 0), 1);
+        let stale = plan(&store, &t, minute(6));
+        let claim = || stale.claim(&store, &t, minute(6), None).unwrap();
+        let winner = claim().unwrap();
+        assert!(claim().is_none());
+        assert_eq!(store.runs().unwrap().len(), 1);
+        drop(winner);
+        assert!(claim().is_none(), "a crash does not restore permission");
+        assert!(matches!(plan(&store, &t, minute(59)).due, Due::Not { .. }));
+    }
+
+    #[test]
+    fn a_retry_killed_before_its_row_is_appended_still_rings_once() {
+        use crate::notification::Notification;
+        let (_dir, store, t) = retry_fixture();
+        let r = fail(&store, start(&store, &t, 0), 1);
+        let latest = || store.last_scheduled().unwrap();
+        let dying = start(&store, &t, 6);
+        // In flight: the lock is held, so nothing is released yet.
+        assert!(store.abandoned(&latest(), minute(7)).unwrap().is_empty());
+        drop(dying);
+        assert!(Notification::of_trigger_run(&r).is_none());
+        assert_eq!(
+            store.retry_at(&r, minute(7)),
+            None,
+            "the retry is not offered twice"
+        );
+        let released = store.abandoned(&latest(), minute(7)).unwrap();
+        assert_eq!(released.len(), 1);
+        assert!(Notification::of_trigger_run(&released[0]).is_some());
+        assert!(store.abandoned(&latest(), minute(8)).unwrap().is_empty());
+        assert!(matches!(plan(&store, &t, minute(16)).due, Due::Not { .. }));
+    }
+
+    #[test]
+    fn a_pending_retry_survives_a_build_that_writes_the_row_differently() {
+        let (_dir, store, t) = retry_fixture();
+        let mut r = fail(&store, start(&store, &t, 0), 1);
+        // What a newer build's reader would hand back for the same row.
+        r.summary = "read by a build that fills this in".into();
+        r.error = Some("and this".into());
+        assert_eq!(store.retry_at(&r, minute(5)), Some(minute(6)));
+        assert_eq!(plan(&store, &t, minute(6)).attempt, 2);
+    }
+
+    #[test]
+    fn a_retry_stays_inside_the_window_catch_up_allows() {
+        use crate::notification::Notification;
+        for (catch_up, retries) in [
+            (CatchUp::Always, 3),
+            (CatchUp::Within(chrono::Duration::minutes(20)), 2),
+            (CatchUp::Never, 0),
+        ] {
+            let (_dir, store, mut t) = retry_fixture();
+            t.catch_up = catch_up;
+            store.save(&t, false).unwrap();
+            let mut r = fail(&store, start(&store, &t, 0), 1);
+            let mut seen = 0;
+            for at in [6, 16, 31] {
+                if store.retry_at(&r, minute(at - 1)).is_none() {
+                    break;
+                }
+                seen += 1;
+                r = fail(&store, start(&store, &t, at), at);
+            }
+            assert_eq!(seen, retries, "{catch_up}");
+            // With no further attempt planned the failure is not held.
+            assert!(Notification::of_trigger_run(&r).is_some(), "{catch_up}");
+        }
+    }
+
+    #[test]
+    fn retry_rechecks_the_slot_after_a_hold_and_does_not_repeat_work() {
+        let (_dir, store, t) = retry_fixture();
+        fail(&store, start(&store, &t, 0), 1);
+        let fire = start(&store, &t, 6);
+        assert!(fire.check_retry(&store, minute(6)).is_ok());
+        assert!(fire.check_retry(&store, minute(60)).is_err());
+        fire.progress.disqualify();
+        let r = fail(&store, fire, 7);
+        assert_eq!(r.attempt, Some(2));
+        assert!(crate::notification::Notification::of_trigger_run(&r).is_some());
+        assert!(matches!(plan(&store, &t, minute(16)).due, Due::Not { .. }));
+    }
+
+    #[test]
+    fn retry_yields_to_a_new_slot_and_an_edit_disable_or_removal() {
+        for change in ["new slot", "edit", "disable", "remove"] {
+            let (_dir, store, mut t) = retry_fixture();
+            let r = fail(&store, start(&store, &t, 0), 1);
+            let now = match change {
+                "new slot" => minute(60),
+                "edit" => {
+                    t.prompt = "check the bin".into();
+                    store.save(&t, false).unwrap();
+                    minute(6)
+                }
+                "disable" => {
+                    t.enabled = false;
+                    store.save(&t, false).unwrap();
+                    minute(6)
+                }
+                _ => {
+                    store.remove(&t.name).unwrap();
+                    minute(6)
+                }
+            };
+            assert_eq!(store.retry_at(&r, now), None);
+            let preview = plan(&store, &t, now);
+            assert_eq!(preview.attempt, 1);
+            if change == "new slot" {
+                assert_eq!(preview.due, Due::Now { slot: now });
+            } else {
+                assert!(matches!(preview.due, Due::Not { .. } | Due::Disabled));
+            }
+            let latest = store.last_scheduled().unwrap();
+            let final_rows = store.abandoned(&latest, now).unwrap();
+            assert_eq!(final_rows.len(), 1);
+            assert!(crate::notification::Notification::of_trigger_run(&final_rows[0]).is_some());
+            assert!(store.abandoned(&latest, now).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn retry_never_holds_the_bell_past_the_next_slot_or_after_a_stop() {
+        let (_dir, store, t) = retry_fixture();
+        let r = fail(&store, start(&store, &t, 0), 55);
+        assert!(crate::notification::Notification::of_trigger_run(&r).is_some());
+        assert!(!r.awaiting_retry());
+        let fire = start(&store, &t, 60);
+        store.mark_running(&t.name, fire.record.slot).unwrap();
+        assert!(store.request_cancel(&t.name).unwrap());
+        let r = fail(&store, fire, 61);
+        assert!(!r.awaiting_retry());
+        assert!(matches!(plan(&store, &t, minute(66)).due, Due::Not { .. }));
+    }
+
+    #[test]
+    fn retry_only_on_positive_evidence_and_no_wire_change_otherwise() {
+        let (_dir, store, t) = retry_fixture();
+        let old = r#"{"trigger":"sweep","slot":"2031-04-17T07:00:00Z","started_at":"2031-04-17T07:00:00Z","finished_at":"2031-04-17T07:01:00Z","status":"error","turns":0,"blocked_sends":0,"staged":0,"taint":{"private":false,"untrusted":false},"tool_calls":0,"tool_errors":0,"ended_on_failed_call":false,"summary":""}"#;
+        let fire = start(&store, &t, 0);
+        fire.progress.disqualify();
+        assert_eq!(serde_json::to_string(&fail(&store, fire, 1)).unwrap(), old);
+        let r: RunRecord = serde_json::from_str(old).unwrap();
+        assert!(!r.awaiting_retry());
+        assert!(matches!(plan(&store, &t, minute(6)).due, Due::Not { .. }));
+        let mut damaged = serde_json::from_str::<serde_json::Value>(old).unwrap();
+        damaged["retry"] = serde_json::json!({"broken": true});
+        damaged["attempt"] = serde_json::json!("later");
+        let bad: RunRecord = serde_json::from_value(damaged).unwrap();
+        assert!(!bad.awaiting_retry());
+        assert_eq!(r.slot, bad.slot);
+    }
+
+    #[test]
+    fn retry_keeps_its_slot_after_a_torn_append_and_stops_on_invalid_utf8() {
+        let (_dir, store, t) = retry_fixture();
+        std::fs::write(store.ledger_path(), b"{").unwrap();
+        fail(&store, start(&store, &t, 0), 1);
+        assert_eq!(store.last_slots().unwrap()[&t.name], minute(0));
+        assert_eq!(plan(&store, &t, minute(6)).attempt, 2);
+        std::fs::write(store.ledger_path(), b"\xff").unwrap();
+        assert!(store.last_scheduled().is_err());
+        assert_eq!(store.scan_with_retries(minute(6), |_, _| true).unwrap(), 1);
+    }
+
+    #[test]
+    fn retry_feed_and_clock_do_not_look_past_an_unreadable_outcome() {
+        use std::io::Write;
+        let (_dir, store, t) = retry_fixture();
+        fail(&store, start(&store, &t, 0), 1);
+        let feed = || {
+            let mut pending = Vec::new();
+            store
+                .scan_with_retries(minute(6), |_, at| {
+                    pending.extend(at);
+                    true
+                })
+                .unwrap();
+            pending
+        };
+        assert_eq!(feed(), vec![minute(6)]);
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(store.ledger_path())
+            .unwrap();
+        writeln!(file, "{{").unwrap();
+        assert!(feed().is_empty());
+        assert!(matches!(plan(&store, &t, minute(6)).due, Due::Not { .. }));
     }
 
     /// `triggers.missed` and `triggers.failed`: a skipped slot and a slot

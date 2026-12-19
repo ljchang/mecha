@@ -46,9 +46,10 @@ order for both designs from here. Open work:
   starting runs). Nothing constructs `StartedBy::Manager` outside a
   test.
 - **Ruled 2026-12-19 and unbuilt:** D2 (one optional verdict, useful /
-  not useful, for every run) and D3 (retry a scheduled run only when no
-  model call completed, at 5, 15 and 30 minutes) in
-  `AUTOPILOT-DESIGN.md` §9. In `WORK-MANAGER-DESIGN.md` §12, W7 asks
+  not useful, for every run) in `AUTOPILOT-DESIGN.md` §9. D3 (retry a
+  scheduled run only when no model response came back, at 5, 15 and 30
+  minutes) is built (`trigger::retry`) and has not yet retried a real
+  failed run on this machine. In `WORK-MANAGER-DESIGN.md` §12, W7 asks
   for nothing to be built, and W6 puts the holding reply after the
   Reply owed lane (§13) has been used, so it is owed then. No decision
   in either design is open.

@@ -279,3 +279,11 @@ test('a schedules section that answered an error is said, as a failed fetch is',
   assert.equal(runListUnread({ triggers: { unavailable: 'off' } }), true);
   assert.equal(runListUnread({ triggers: { rows: [] } }), false);
 });
+
+test('a pending retry gives the local time on the card', () => {
+  const retry_at = at(300000);
+  const r = { ...schedule(0, 'failed'), state: 'failed', retry_at };
+  const { finished } = runsOf(feed([r]), [], bell(), false);
+  const time = new Date(retry_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  assert.equal(resultLine(finished[0]), `No model reply. Trying again at ${time}.`);
+});

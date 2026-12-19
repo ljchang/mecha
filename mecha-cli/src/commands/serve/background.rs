@@ -140,6 +140,8 @@ pub(super) struct RunRow {
     pub state: RunState,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_at: Option<DateTime<Utc>>,
     /// The session id *Open chat* resumes (`#chat/<id>`) — never a chat key,
     /// which that route would look up as a session and 404 (review of #904).
     pub session: Option<String>,
@@ -182,6 +184,7 @@ impl RunRow {
             state,
             started_at: None,
             finished_at: None,
+            retry_at: None,
             session: None,
             question: None,
             taint: None,
@@ -499,7 +502,7 @@ pub(super) fn trigger_rows(
     }
     let mut truncated = false;
     let mut ledger = Vec::new();
-    let skipped = store.scan_runs_rev(|r| {
+    let skipped = store.scan_with_retries(now, |r, retry_at| {
         if r.finished_at.unwrap_or(r.started_at) < cutoff {
             return false;
         }
@@ -513,7 +516,9 @@ pub(super) fn trigger_rows(
             truncated = true;
             return false;
         }
-        ledger.push(trigger_row(&r, sessions, questions));
+        let mut row = trigger_row(&r, sessions, questions);
+        row.retry_at = retry_at;
+        ledger.push(row);
         true
     });
     let skipped = match skipped {
@@ -1068,6 +1073,41 @@ mod tests {
         r.session_id = Some(format!("20261120T090000-{trigger}"));
         r.summary = format!("{trigger} summary line\nsecond line");
         r
+    }
+
+    #[test]
+    fn trigger_retry_time_belongs_only_to_the_pending_attempt() {
+        let dir = Scratch::new("trigger-retry");
+        let store = TriggerStore::open(dir.0.join("triggers")).unwrap();
+        let mut t = mecha_core::trigger::Trigger::new(
+            "sweep",
+            "0 * * * *".parse().unwrap(),
+            "check the bin",
+        );
+        let now: DateTime<Utc> = "2031-04-17T07:00:00Z".parse().unwrap();
+        t.created_at = Some(now - Duration::hours(1));
+        store.save(&t, false).unwrap();
+        let feed = || {
+            rows(&trigger_rows(
+                Some(&store),
+                None,
+                None,
+                now + Duration::minutes(6),
+            ))
+        };
+        for (minute, expected) in [(0, 5), (5, 15)] {
+            let at = now + Duration::minutes(minute);
+            let latest = store.last_scheduled().unwrap();
+            let plan = store.scheduled(&t, latest.get(&t.name), at, None);
+            let mut fire = plan.claim(&store, &t, at, None).unwrap().unwrap();
+            assert!(feed().iter().all(|row| row.retry_at.is_none()));
+            fire.record.status = RunStatus::Error;
+            fire.finish(&store, at);
+            store.append_run(&fire.record).unwrap();
+            let rows = feed();
+            assert_eq!(rows[0].retry_at, Some(now + Duration::minutes(expected)));
+            assert!(rows[1..].iter().all(|row| row.retry_at.is_none()));
+        }
     }
 
     /// A failed run's ledger row carries the taint field's default, not a
