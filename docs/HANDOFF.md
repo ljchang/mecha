@@ -23,19 +23,13 @@ maps which document holds what.
 ## Where the work is
 
 **Autopilot and the work manager (2026-12-18).** Steps 1 to 5 of
-`AUTOPILOT-DESIGN.md` §8 are merged (#1160, `161062284`) and installed,
-with the graph at schema 33 (mecha-graph #49): the Autopilot page, the
+`AUTOPILOT-DESIGN.md` §8 are merged (#1160, then #1161 and #1164) and
+installed at `6b389877b` on 2026-12-19, with the graph at schema 33
+(mecha-graph #49): the Autopilot page, the
 To do board and card, a task's notes and "now" mark, the bell's
 knowledge of who started a run, and a conclusion read from call rows.
 HISTORY has the entry. `WORK-MANAGER-DESIGN.md` §13 is the one build
 order for both designs from here. Open work:
-- **A final answer cut off at the output cap is recorded as
-  completed.** The loop's last arm sends every stop reason but a tool
-  call through `Agent::finish`, which records `StopCause::Completed`,
-  so the run concludes done and does not ring. Seen on the installed
-  build on 2026-12-18. A fix adds a word to `StopCause`, which is a
-  wire format the appraisal lane reads: the owner's call, and tell
-  that lane first.
 - **The writes from the web are unproven on real tasks.** Setting
   notes, the "now" mark and the working status was exercised on a
   scratch schema-33 graph only. The bell, the page and the board were

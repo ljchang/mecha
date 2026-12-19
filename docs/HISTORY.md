@@ -47,6 +47,20 @@ services restarted. The bell rang for the first time on a scheduled
 run cut off by its wall clock, and the page and the board were opened
 in a browser on the live server.
 
+**A final answer cut off at the output cap is recorded as truncated**
+(#1164, `6b389877b`, installed 14:26 UTC on 2026-12-19 with #1150 and
+#1161). The loop's last arm used to send every stop reason but a tool
+call through `Agent::finish`, so a reply the provider stopped at
+`max_tokens` concluded done and did not ring. `StopCause::Truncated`
+(wire word `truncated`) now marks it: `conclusion` reads it as
+incomplete, the bell rings, and `render` suggests a shorter answer or
+a higher `[agent] max_tokens`. The same change stopped a harness
+recall's refused send from being counted as the model's, and made the
+schedule log read a stop word it does not know as absent
+(`session::lenient_stop_cause` on `trigger::RunRecord`). A build from
+before #1164 skips a schedule-log row that says `truncated`, so do not
+install an older build over a log that holds one.
+
 Three traps.
 
 Five small pull requests against a moving `main` cost more than one
