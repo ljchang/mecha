@@ -44,6 +44,7 @@ export function resultLine(r) {
     const turn = r.turn ?? r.turns;
     return [Number.isInteger(turn) ? `Turn ${turn}` : '', r.current_tool ?? r.tool].filter(Boolean).join(' · ') || 'In progress';
   }
+  if (r.retry_at) return `No model reply. Trying again at ${new Date(r.retry_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`;
   if (r.state === 'waiting') return 'Could not confirm whether the question is still open.';
   if (r.state === 'unknown') return 'How the run ended is unknown.';
   if (r.question && r.state === 'done') return 'The question is closed.';

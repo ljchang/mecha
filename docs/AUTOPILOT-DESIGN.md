@@ -1,5 +1,7 @@
 # Autopilot: one page for unattended work
 
+**Addendum 2026-12-19.** D3 ruled and built. `TriggerStore::scheduled` retries a failed slot only with proof of no model response or tool activity, at 5, 15 and 30 minutes from the first failure.
+
 Design of 2026-12-14. **Steps 1 through 5 are built except for Pause all.**
 All three sources of runs can ring the bell, and the review queues count
 unread results. Active hours from step 7 are built too. D2 and D3 in §9

@@ -10316,6 +10316,26 @@ the ending ahead of what the run left, in the delivery and in the summary.
 The rule for a new reader: show `conclusion()`, never `status`, as the
 outcome.
 
+**A retry cannot duplicate work because nothing was done.** A failed
+request can leave `RunRecord::turns` and `tool_calls` at zero even after
+a tool ran. `FireProgress` observes `Agent::complete` across the whole
+run, including empty replies dropped before recording and compaction.
+Only setup failures or requests known to have failed before the response
+body qualify. A tool call by the model, cancellation, a failed hold or
+uncertain evidence rules out a retry. The situation brief's own board
+read does not: the harness makes it, it changes nothing, and every
+attempt repeats it.
+
+`Trigger::due` and `TriggerStore::last_slots` still consume the slot.
+`TriggerStore::scheduled` considers a separate retry only while the
+definition is unchanged and a new slot has yet to arrive. `RETRY_MINUTES`
+counts from the first failure. `Scheduled::claim` rechecks the ledger
+under the run lock and consumes a single-use file matching the failed
+row before dispatch. A crash before the next append therefore cannot
+revive permission to run. `Notification::of_trigger_run` holds the bell
+while another attempt is planned. `TriggerStore::abandoned` releases a
+held failure if the schedule changes or the next slot wins.
+
 **Use the model's calls from the run being shown.** `RunRecord::ending_in`
 skips the transcript when the ledger records zero refusals and no blocked
 sends. When it needs the transcript it reads only the trigger's first run,

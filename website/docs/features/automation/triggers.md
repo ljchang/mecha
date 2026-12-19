@@ -156,6 +156,22 @@ not immediately fire for this morning's unfired 07:00. A hand-written file
 with no `created_at` is anchored to its own mtime, rather than firing for
 every slot since the epoch.
 
+#### When a scheduled run tries again
+
+If a run fails before the model answers and no tool ran, mecha can try
+the same slot up to three more times. The clock starts when the first
+attempt fails. For a failure at 07:02, retries are due at 07:07, 07:17
+and 07:32. Each runs on the first available tick at or after its due
+time. Autopilot shows the next try. The bell waits for the final result.
+
+Even an empty model reply ends automatic retries. A stop, a skipped run or an uncertain record also
+rules them out. Editing, disabling or removing the schedule cancels
+pending retries. The next regular slot always wins, including a tie.
+
+Each retry has its own ledger row with the original slot and attempt
+number (2, 3 or 4). Running `mecha trigger run` by hand leaves this count
+alone and never schedules a retry.
+
 ### 2. Triggers live in `~/.mecha/triggers/`, never in the layered config
 
 `[[hook]]`, `[[mcp]]` and `[[subagent]]` are all declarable in a project's
