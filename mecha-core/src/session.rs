@@ -3399,9 +3399,16 @@ impl Session {
     /// arrived in a later run does not.
     ///
     /// `None` is unknown, and unknown is never clean: no checkpoint follows
-    /// the call, or a line that cannot be read sits between the two (it may
-    /// have been the checkpoint), or the id names calls whose answers
-    /// differ. An id that is absent was never seen and is unknown too.
+    /// the call before the file ends or the owner clears the conversation,
+    /// or a line that cannot be read sits between the two (it may have been
+    /// the checkpoint), or the id names calls whose answers differ. An id
+    /// that is absent was never seen and is unknown too.
+    ///
+    /// `Extend` and `LateResult` records are not read, where the timeline
+    /// drops the checkpoints they touch. The timeline is asked what a
+    /// message holds now; this is asked what the model had read when it
+    /// wrote the call, and content folded into an earlier message later
+    /// was not before it then.
     pub fn taint_of_calls(transcript: &str) -> std::collections::BTreeMap<String, Option<Taint>> {
         fn ids(m: &Message) -> impl Iterator<Item = &String> {
             m.content.iter().filter_map(|b| match b {
@@ -3436,7 +3443,16 @@ impl Session {
                         }
                     }
                 }
-                Ok(Record::GoalContextClear) => merged = Taint::default(),
+                // A call the clear found uncovered was written in a run
+                // whose checkpoint never landed, and what that run had
+                // read is what the clear discarded: the next epoch's
+                // taint cannot answer for it.
+                Ok(Record::GoalContextClear) => {
+                    for id in std::mem::take(&mut waiting) {
+                        covered.insert(id, None);
+                    }
+                    merged = Taint::default();
+                }
                 Ok(Record::Taint(t)) => {
                     merged.merge(t);
                     let answer = (!unreadable).then_some(merged);
@@ -5749,6 +5765,18 @@ mod tests {
         ]);
         let covered = Session::taint_of_calls(&text);
         assert_eq!(covered["armed"].map(|t| t.untrusted), Some(true));
+        assert_eq!(covered["fresh"].map(|t| t.untrusted), Some(false));
+
+        // A call whose run left no checkpoint before the clear is not
+        // answered by the conversation that began after it.
+        let text = lines(&[
+            calling("uncovered"),
+            Record::GoalContextClear,
+            calling("fresh"),
+            checkpoint(false),
+        ]);
+        let covered = Session::taint_of_calls(&text);
+        assert_eq!(covered["uncovered"], None);
         assert_eq!(covered["fresh"].map(|t| t.untrusted), Some(false));
     }
 
