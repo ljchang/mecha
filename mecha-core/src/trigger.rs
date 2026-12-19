@@ -1938,6 +1938,29 @@ mod tests {
     }
 
     #[test]
+    fn a_retry_killed_before_its_row_is_appended_still_rings_once() {
+        use crate::notification::Notification;
+        let (_dir, store, t) = retry_fixture();
+        let r = fail(&store, start(&store, &t, 0), 1);
+        let latest = || store.last_scheduled().unwrap();
+        let dying = start(&store, &t, 6);
+        // In flight: the lock is held, so nothing is released yet.
+        assert!(store.abandoned(&latest(), minute(7)).unwrap().is_empty());
+        drop(dying);
+        assert!(Notification::of_trigger_run(&r).is_none());
+        assert_eq!(
+            store.retry_at(&r, minute(7)),
+            None,
+            "the retry is not offered twice"
+        );
+        let released = store.abandoned(&latest(), minute(7)).unwrap();
+        assert_eq!(released.len(), 1);
+        assert!(Notification::of_trigger_run(&released[0]).is_some());
+        assert!(store.abandoned(&latest(), minute(8)).unwrap().is_empty());
+        assert!(matches!(plan(&store, &t, minute(16)).due, Due::Not { .. }));
+    }
+
+    #[test]
     fn retry_rechecks_the_slot_after_a_hold_and_does_not_repeat_work() {
         let (_dir, store, t) = retry_fixture();
         fail(&store, start(&store, &t, 0), 1);

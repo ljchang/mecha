@@ -10,6 +10,7 @@ use std::sync::{
 };
 
 const RETRY_MINUTES: [i64; 3] = [5, 15, 30];
+const SPENT: &str = "spent:";
 
 pub(super) fn optional<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
     d: D,
@@ -170,6 +171,27 @@ impl TriggerStore {
         Ok(())
     }
 
+    /// Spend the ticket for `r` and leave a mark saying so. A retry that
+    /// dies before its own row is appended leaves `r` the latest row with
+    /// its bell still held; the mark is how `abandoned` finds and releases it.
+    fn spend(&self, r: &RunRecord) -> Result<()> {
+        let bytes = serde_json::to_vec(r)?;
+        fs::write(
+            self.ticket(&r.trigger),
+            format!("{SPENT}{}", crate::document::sha256_hex(&bytes)),
+        )?;
+        Ok(())
+    }
+
+    fn spent(&self, r: &RunRecord) -> bool {
+        let Ok(ticket) = fs::read_to_string(self.ticket(&r.trigger)) else {
+            return false;
+        };
+        serde_json::to_vec(r).is_ok_and(|b| {
+            ticket.strip_prefix(SPENT) == Some(crate::document::sha256_hex(&b).as_str())
+        })
+    }
+
     fn armed(&self, r: &RunRecord) -> bool {
         if !r.awaiting_retry() || Trigger::valid_name(&r.trigger).is_err() {
             return false;
@@ -217,13 +239,16 @@ impl TriggerStore {
     ) -> Result<Vec<RunRecord>> {
         let mut final_rows = Vec::new();
         for r in latest.values().filter(|r| r.awaiting_retry()) {
-            if self.retry_at(r, now).is_some() || !self.armed(r) {
+            if self.retry_at(r, now).is_some() || !(self.armed(r) || self.spent(r)) {
                 continue;
             }
+            // The run lock is free only when no attempt is in flight, so a
+            // spent ticket seen under it belongs to a retry that died
+            // before it could append its row.
             let Some(_claim) = self.try_claim(&r.trigger)? else {
                 continue;
             };
-            if self.armed(r) && self.retry_at(r, now).is_none() {
+            if self.spent(r) || (self.armed(r) && self.retry_at(r, now).is_none()) {
                 fs::remove_file(self.ticket(&r.trigger))?;
                 let mut row = r.clone();
                 row.retry = None;
@@ -329,10 +354,9 @@ impl Scheduled {
         record.started_at = now;
         let mut first_failed_at = None;
         if self.attempt > 1 {
-            let pending = last
-                .and_then(|r| r.retry)
-                .context("missing retry evidence")?;
-            fs::remove_file(store.ticket(&t.name))?;
+            let failed = last.context("missing retry evidence")?;
+            let pending = failed.retry.clone().context("missing retry evidence")?;
+            store.spend(&failed)?;
             record.attempt = Some(self.attempt);
             first_failed_at = Some(pending.first_failed_at);
         }
