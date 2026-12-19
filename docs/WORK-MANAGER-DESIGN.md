@@ -6,7 +6,7 @@ which decisions are ruled, and §13 which steps are built.** Since
 2026-12-18 this design and `AUTOPILOT-DESIGN.md` are built as one
 sequence, on the owner's word; §13 is that sequence. §9.1, how work on
 a mail thread is agreed before it starts, was added on 2026-12-19 with
-decisions W10 to W20.
+decisions W10 to W21.
 
 It follows three web research passes (what AI assistants call a project,
 the evidence on tags against folders, and thirty years of systems that
@@ -192,7 +192,8 @@ no design changes what an unattended run may do. This one does not.
 
 What text reaches a manager run is unchanged. A run seeded from mail gets
 the typed extraction and a pointer, never the prose (`MAIL-UX-DESIGN.md`
-§0, D4 of `TASK-AGENT-DESIGN.md`). A task an automatic mail rule makes
+§0, D4 of `TASK-AGENT-DESIGN.md`). A job started from an agreed brief
+is the one exception, and §9.1 says why. A task an automatic mail rule makes
 is named by the harness from typed slots (`MAIL-RULES-DESIGN.md` §7).
 The manager changes how often runs start, so it changes how often these
 rules are exercised, and they are the reason it is safe to.
@@ -497,6 +498,14 @@ the next.
   (`Trigger::prompt_taint`). The owner read the brief, so this is
   stricter than the owner's own accept in `TRIFECTA.md`. It costs
   nothing: the job's first step reads the thread.
+- **This changes D4 of `TASK-AGENT-DESIGN.md` for these jobs only.** D4
+  says no model writes a run's seed, because a model-written seed is
+  an unreviewed instruction entering a privileged run. The brief is
+  written by a model that read the sender's words, so it is a
+  model-written seed. Neither half of D4's objection holds for it: the
+  owner reads the brief itself before Start, and the run it starts is
+  armed from its first turn, so it is not privileged. Every other run
+  keeps D4 as it stands.
 
 **What the job may do** is §4's, unchanged, and `TRIFECTA.md` holds the
 map. A job started from mail holds private data and outside content from
@@ -518,7 +527,8 @@ that opens a message's link by its position could be argued as
   several references: the thread it came from, each outreach thread,
   the run, the staged drafts and the deliverable.
 - **A reply is matched by the harness, by thread**, and it wakes the
-  work as a follow-up does (§4). **No record of this exists yet.**
+  work as a follow-up does (§4), in a run marked `StartedBy::FollowUp`. **No
+  record of this exists yet.**
   `mail_events.rs` writes two words: `classified`, for a thread
   arriving in the inbox, and `replied`, for mecha's own reply released
   through the outbox. Neither is another person's answer arriving on a
@@ -531,6 +541,12 @@ that opens a message's link by its position could be argued as
   its runs**, and the feed does not. A reply is outside content
   arriving in an armed conversation, which is why the brief is fixed
   first.
+- **Not every message on an outreach thread wakes the work.** The
+  match is by thread, so anyone who can reply on that thread could
+  start a run, and nothing would bound how many. The recommendation
+  (W21, open) is that only a message from the person asked wakes it,
+  once for each request, and that anything else on the thread becomes
+  one ask of the owner.
 - **Waiting on a named person is its own state**, shown with the name
   and since when, apart from waiting on the owner. It is the item's
   state, derived from the events on its outreach threads (the request
@@ -560,15 +576,28 @@ that opens a message's link by its position could be argued as
   run's account of itself. A message typed to a live run steers it (§6).
 
 **The record.** From the first build, since the log cannot be made
-afterwards (§10): the offer and what became of it (taken, declined,
-expired, never seen); the brief as proposed and as approved, by which
-fields changed; the deliverable as staged and as sent; each request
-sent, answered and nudged; each ask and how long it waited. Ids, closed
-words, counts and times, as `mail_events.rs` keeps, and never the text.
-Anything counted per job is counted by item and never by run row, since
-one job is several runs. "Declined" is the offer's word: "dismissed"
-was a run's verdict until D2 of `AUTOPILOT-DESIGN.md` retired it, and
-old lines still carry it.
+afterwards (§10): the offer and what became of it; the brief as
+proposed and as approved, by which fields changed; the deliverable as
+staged and as sent; each request sent, answered and nudged; each ask
+and how long it waited. Ids, closed words, counts and times, as
+`mail_events.rs` keeps, and never the text. Anything counted per job is
+counted by item and never by run row, since one job is several runs.
+
+- **Each of an offer's words has an act behind it.** *Shown* is
+  written when the row draws the offer with its thread open. *Taken*
+  and *declined* are the owner's two buttons. *Expired* is written
+  when the thread is acted on with the offer still open. An offer made
+  and never shown is exactly that: a line for the offer and no *shown*
+  line. A reader calls it not seen, and never counts it with the
+  refusals. Nothing is written for the owner not looking.
+- **Two stores, named per line.** What is about the item goes in the
+  item's state log, which is mecha-graph's task log (§10): the offer
+  and its words, the brief proposed and approved, each ask. What is
+  about a thread goes in `mail_events.rs`: each request sent, answered
+  and nudged, and the deliverable sent.
+- **"Declined" is the offer's word.** "Dismissed" is a run's verdict.
+  D2 of `AUTOPILOT-DESIGN.md` ruled it out on 2026-12-19; until that is
+  built the code still accepts it, and old lines carry it after.
 
 - **It makes kinds of work countable**: declining a review, booking an
   appointment, filing a fact, seeing a reference letter through.
@@ -676,7 +705,7 @@ corrected.
 ## 12. Decisions for the owner
 
 Each has a recommendation. W1 to W5, W8 and W9 were ruled by the owner on
-2026-12-18, and W6, W7 and W10 to W15 on 2026-12-19. W16 to W20 are
+2026-12-18, and W6, W7 and W10 to W15 on 2026-12-19. W16 to W21 are
 open.
 
 **W1. Does mecha start work on a capture without being asked?**
@@ -768,7 +797,16 @@ its choosing sent to that person in the owner's name.
 **W16. Does Start send the requests written into the brief?**
 - Yes. The owner has read each recipient and each literal message in
   the brief, and Start is the release of all of them (recommended).
-- No. Each request is staged and released by itself.
+- No. Each request is staged and released by itself, which is how
+  every other send here works.
+
+This is the open decision with the most security weight. The
+recipients in a brief are named by a model that read the sender's
+words, so Start would release, at once, several messages to
+destinations a tainted model chose. What makes yes defensible is that
+the owner reads each recipient and each message itself, and not a
+summary of them. The check on later drafts compares against that same
+list, which a model wrote and the owner approved.
 
 **W17. Does a nudge go without approval?**
 §14 refuses automatic sending of anything.
@@ -793,6 +831,12 @@ its choosing sent to that person in the owner's name.
   a job runs, and it is a full-screen tab on a phone (recommended).
 - A fixed height.
 
+**W21. What may wake a waiting job?**
+- Only a message from the person asked, once for each request.
+  Anything else on that thread becomes one ask of the owner
+  (recommended).
+- Any message on an outreach thread.
+
 **Earlier rulings this changes**, to be confirmed with the decisions
 above:
 
@@ -807,9 +851,10 @@ above:
 | J4, `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` | Jobs is a Tasks sub-tab | Autopilot takes it, as that design proposed |
 | D5, D6, `AUTOPILOT-DESIGN.md` | open | §5 |
 | §14, this design | no automatic sending of anything | W17, if ruled: a nudge in fixed wording |
+| D4, `TASK-AGENT-DESIGN.md` | no model writes a run's seed | W10: a job started from a brief is seeded by it; the owner approved the brief and the run carries its taint (§9.1). Unchanged for every other run |
 
 Unchanged, and relied on: the typed extraction (`MAIL-UX-DESIGN.md` §0),
-D3 to D5 and D11 of `TASK-AGENT-DESIGN.md`, R6 and §14 of
+D3, D5 and D11 of `TASK-AGENT-DESIGN.md`, D4 outside W10, R6 and §14 of
 `MAIL-RULES-DESIGN.md`, §6 of `LEARNING-AUTONOMY-DESIGN.md`, and that
 only the owner authors the charter, a project or a rank.
 
@@ -870,7 +915,9 @@ that design, it says so, and it is built once.
 
 §9.1 adds to steps 6 to 8 and is built with them, in this order, each
 its own pull request: the brief's record and its log lines, with
-nothing reading them; the row, showing an offer and a brief it cannot
+nothing reading them, which is also a pull request in mecha-graph
+since the item's lines are new events in its task log (step 1's
+rule); the row, showing an offer and a brief it cannot
 yet start; the planning conversation filling the brief; Start, with the
 brief as the run's prompt and the reply staged on the thread; requests
 to other people and the wait for their answers, which begins with the
