@@ -197,6 +197,17 @@ it rests on the record being right — a passage wrongly stored as local would
 come back unarmed — which is why unknown always reads as outside
 (`ARCHITECTURE.md` §Experimental memory prototype).
 
+**The code library can also return outside content.** Only clean helpers
+are listed in the cached description. When an outside helper is available,
+`CodeTool::capabilities` declares `untrusted_input`. Calling `helpers()` to
+list outside signatures and glosses, or naming an outside helper in a
+program, directly or through another helper, marks the program result
+external even on error. An outside helper is defined only in a program that
+names one (`Offering::prelude_for`), so an unmarked program has no outside
+text to print. `jobs::arm` uses both the declaration and the result to arm the
+conversation. Merely offering a helper leaves the conversation unchanged.
+There is no switch to trust outside helpers.
+
 ## Channel 4 — a subagent laundering the legs apart
 
 A child reads the mail and hands the parent "a summary" — is the summary

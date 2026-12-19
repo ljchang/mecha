@@ -6,21 +6,21 @@
 //! interpreter; [`Model`] and [`Check`] are the two things it asks of its
 //! caller.
 //!
-//! 1. **Propose.** The model is shown a sample of programs written in
-//!    clean runs and writes helper functions. Each is read out of the reply
-//!    as text and refused by [`refuse`] before anything runs: too small to
-//!    be worth a name, not a function of its arguments, or named like one
-//!    already on offer.
+//! 1. **Propose.** The clean pass reads only clean programs and clean
+//!    definitions. The outside pass samples all origins and must see at
+//!    least one outside program. Both passes share names. [`refuse`]
+//!    checks each helper before anything runs.
 //! 2. **Rewrite.** The model rewrites each stored program to call the
 //!    helpers. A rewrite stands only when [`Check::reproduces`] says the
 //!    program, run again from its record with the helpers defined, printed
 //!    what it printed before. In the prototype five of forty-nine rewrites
 //!    changed the answer, so this is the gate and nothing here is trusted
 //!    without it.
-//! 3. **Admit.** A helper is kept when rewrites that call it stood for
-//!    enough programs in enough sessions, one of them clean: that program
-//!    supplies its text ([`Function::session`]), and every program the
-//!    proposer was shown is recorded against it ([`Function::shown`]).
+//! 3. **Admit.** Clean proposals need a clean supplier. Outside proposals
+//!    need support in [`OUTSIDE_SESSIONS`] distinct sessions. Sessions
+//!    stand in for independent sources because source grouping is not
+//!    implemented. Each function depends on all the programs its own
+//!    proposer saw ([`Function::shown`]).
 //!
 //! What this reads of Python it reads as text, by line and by word: there
 //! is no parser here. A helper the reader gets wrong does not run as the
@@ -36,7 +36,7 @@
 //! A helper that names any other tool, or asks a model (`llm_query`,
 //! `llm_map`: replay cannot answer those), is refused.
 
-use super::{function_id, Function, Library, Name, Shown, Snapshot, Support};
+use super::{function_id, Function, Library, Name, Shown, Snapshot, Support, Tier};
 use crate::learning::Origin;
 use anyhow::Result;
 use async_trait::async_trait;
@@ -114,6 +114,9 @@ impl Default for Limits {
         }
     }
 }
+
+/// Distinct sessions required for a helper proposed from outside content.
+pub const OUTSIDE_SESSIONS: usize = 3;
 
 /// A helper's body must hold this many lines of code, its `def` line and
 /// docstring aside: a one-line idiom is not worth a name the model must
@@ -229,6 +232,12 @@ fn word(name: &str) -> Regex {
     Regex::new(&format!(r"\b{}\b", regex::escape(name))).expect("an escaped name")
 }
 
+/// Whether `text` holds `name` as a word at all: a call, or the name
+/// handed on to be called some other way.
+pub fn names(text: &str, name: &str) -> bool {
+    word(name).is_match(text)
+}
+
 /// Whether `text` calls `name`.
 pub fn calls(text: &str, name: &str) -> bool {
     Regex::new(&format!(r"\b{}\s*\(", regex::escape(name)))
@@ -249,13 +258,17 @@ pub fn defines(text: &str, name: &str) -> bool {
 
 /// What a helper may not name: the ways a program prints, asks a model or
 /// runs text.
-const REACHES: [&str; 9] = [
+const REACHES: [&str; 10] = [
     "print",
     "input",
     "exec",
     "eval",
     "compile",
     "globals",
+    // A function that listed the outside functions would arm the
+    // conversation from a program that names none of them, and a clean
+    // one would be named in the description while doing it.
+    "helpers",
     "llm_query",
     "llm_map",
     "__import__",
@@ -318,10 +331,25 @@ pub fn refuse(helper: &Helper, host: &Host, taken: &BTreeSet<String>) -> Option<
     (body(&helper.source).0 < BODY_FLOOR).then_some(Refused::Small)
 }
 
+/// Counts for a proposal pass that ran.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct Counts {
+    pub proposed: usize,
+    pub tried: usize,
+    pub admitted: usize,
+}
+
 /// What a round did, for whoever reads it afterwards.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Report {
-    /// Programs the proposer was shown.
+    /// Programs in the corpus the round was given, whether or not a pass
+    /// ran: with both passes skipped this is the one number that says
+    /// nothing happened, as against nothing being admitted.
+    pub available: usize,
+    /// A skipped pass has no counts.
+    pub clean: Option<Counts>,
+    pub outside: Option<Counts>,
+    /// Programs shown across the two prompts, counting each appearance.
     pub shown: usize,
     /// Helpers read out of the reply; those not tried, with why; and those
     /// tried, as written.
@@ -340,7 +368,7 @@ pub struct Report {
     pub no_call: usize,
     pub redefined: usize,
     /// Helpers tried and not admitted: too few programs or sessions, or
-    /// none of them clean.
+    /// no clean supplier for a clean proposal, or a missing callee.
     pub unsupported: Vec<String>,
     /// The names admitted.
     pub admitted: Vec<String>,
@@ -402,6 +430,19 @@ fn listing<'a>(sources: impl Iterator<Item = &'a str>) -> String {
     sources.collect::<Vec<_>>().join("\n\n")
 }
 
+/// Keep the sample bounded and make sure its evidence derives the outside
+/// tier even if the first sessions in this rotation are all clean.
+fn outside_sample(corpus: &[Program], limit: usize, turn: usize) -> Vec<&Program> {
+    let mut shown = sample(corpus, limit, turn, false);
+    if !shown.is_empty() && shown.iter().all(|p| p.origin == Origin::Clean) {
+        let Some(outside) = corpus.iter().find(|p| p.origin != Origin::Clean) else {
+            return Vec::new();
+        };
+        *shown.last_mut().unwrap() = outside;
+    }
+    shown
+}
+
 /// One round over `corpus` against `library` as it stands.
 pub async fn round(
     corpus: &[Program],
@@ -414,50 +455,75 @@ pub async fn round(
     let mut out = Round::default();
     let on_offer = library.on_offer();
     let turn = library.snapshot.as_ref().map_or(0, |s| s.n as usize);
-    let shown = sample(corpus, limits.shown, turn, true);
-    out.report.shown = shown.len();
-    if shown.len() < limits.programs {
-        return Ok(out);
-    }
-
-    // 1. Propose.
-    let mut asked = String::new();
-    if !on_offer.is_empty() {
-        asked.push_str("These helpers already exist. Do not write them again:\n\n```python\n");
-        asked.push_str(&listing(
-            on_offer.iter().map(|e| e.function.source.as_str()),
-        ));
-        asked.push_str("\n```\n\n");
-    }
-    for (at, program) in shown.iter().enumerate() {
-        asked.push_str(&format!("# --- program {}\n{}\n\n", at + 1, program.source));
-    }
-    let reply = model.ask(PROPOSE_SYSTEM, &asked).await?;
-    let proposed = fenced(&reply).map(helpers).unwrap_or_default();
-    out.report.proposed = proposed.len();
-    // A name on offer is taken, whatever the function under it is.
+    out.report.available = corpus.len();
+    let clean = sample(corpus, limits.shown, turn, true);
+    let outside = outside_sample(corpus, limits.shown, turn);
     let mut taken: BTreeSet<String> = on_offer
         .iter()
         .flat_map(|e| helpers(&e.function.source))
         .map(|h| h.name)
         .collect();
-    let mut tried: Vec<Helper> = Vec::new();
-    for helper in proposed {
-        match refuse(&helper, host, &taken) {
-            Some(why) => out.report.refused.push((helper.name, why)),
-            // The helpers are defined together ahead of every rewrite, so
-            // one that cannot be defined would fail them all, and read as
-            // every rewrite changing its answer. This module reads Python
-            // as text and can cut a `def` short; the interpreter says.
-            None if !check.starts(shown[0], &helper.source).await => out
-                .report
-                .refused
-                .push((helper.name, Refused::DoesNotStart)),
-            None => {
-                taken.insert(helper.name.clone());
-                tried.push(helper);
+    let mut tried = Vec::new();
+    let mut tiers = BTreeMap::new();
+
+    // 1. Propose separately. A clean proposer must never read an existing
+    // outside definition, even in the list of names to avoid.
+    for (tier, shown, counts) in [
+        (Tier::Clean, &clean, &mut out.report.clean),
+        (Tier::Outside, &outside, &mut out.report.outside),
+    ] {
+        if shown.len() < limits.programs.max(1) {
+            continue;
+        }
+        let mut asked = String::new();
+        let existing = listing(
+            on_offer
+                .iter()
+                .filter(|e| tier == Tier::Outside || e.tier == Tier::Clean)
+                .map(|e| e.function.source.as_str()),
+        );
+        if !existing.is_empty() {
+            asked.push_str("These helpers already exist. Do not write them again:\n\n```python\n");
+            asked.push_str(&existing);
+            asked.push_str("\n```\n\n");
+        }
+        for (at, program) in shown.iter().enumerate() {
+            asked.push_str(&format!("# --- program {}\n{}\n\n", at + 1, program.source));
+            let record = Shown {
+                session: program.session.clone(),
+                call: program.call.clone(),
+                origin: program.origin,
+            };
+            if !out.shown.contains(&record) {
+                out.shown.push(record);
             }
         }
+        let reply = model.ask(PROPOSE_SYSTEM, &asked).await?;
+        let proposed = fenced(&reply).map(helpers).unwrap_or_default();
+        out.report.shown += shown.len();
+        out.report.proposed += proposed.len();
+        *counts = Some(Counts {
+            proposed: proposed.len(),
+            ..Counts::default()
+        });
+        for helper in proposed {
+            match refuse(&helper, host, &taken) {
+                Some(why) => out.report.refused.push((helper.name, why)),
+                // A broken definition would fail every rewrite.
+                None if !check.starts(shown[0], &helper.source).await => out
+                    .report
+                    .refused
+                    .push((helper.name, Refused::DoesNotStart)),
+                None => {
+                    taken.insert(helper.name.clone());
+                    tiers.insert(helper.name.clone(), tier);
+                    tried.push(helper);
+                }
+            }
+        }
+    }
+    if out.report.clean.is_none() && out.report.outside.is_none() {
+        return Ok(out);
     }
 
     // What each function on the table calls, by name: the helpers tried
@@ -588,9 +654,21 @@ pub async fn round(
     let supported = |name: &str| -> Option<&Program> {
         let programs = uses.get(name)?;
         let sessions: BTreeSet<&str> = programs.iter().map(|p| p.session.as_str()).collect();
-        (programs.len() >= limits.programs && sessions.len() >= limits.sessions)
-            .then(|| programs.iter().find(|p| p.origin == Origin::Clean).copied())
-            .flatten()
+        if programs.len() < limits.programs {
+            return None;
+        }
+        match tiers[name] {
+            Tier::Clean if sessions.len() >= limits.sessions => {
+                programs.iter().find(|p| p.origin == Origin::Clean).copied()
+            }
+            // The rewrite sample is rotated by session. Restore corpus
+            // order when naming the supplier.
+            // Never laxer than the clean tier, whatever the limit is set to.
+            Tier::Outside if sessions.len() >= limits.sessions.max(OUTSIDE_SESSIONS) => {
+                corpus.iter().find(|p| programs.contains(p))
+            }
+            _ => None,
+        }
     };
     let mut admitted: BTreeMap<String, &Program> = tried
         .iter()
@@ -613,8 +691,13 @@ pub async fn round(
             admitted.remove(&name);
         }
     }
-    let shown_keys: Vec<String> = shown.iter().map(|p| p.key()).collect();
     for helper in &tried {
+        let (shown, counts) = match tiers[&helper.name] {
+            Tier::Clean => (&clean, &mut out.report.clean),
+            Tier::Outside => (&outside, &mut out.report.outside),
+        };
+        let counts = counts.as_mut().expect("a tried helper had a proposer");
+        counts.tried += 1;
         let Some(supplier) = admitted.get(&helper.name) else {
             out.report.unsupported.push(helper.name.clone());
             continue;
@@ -636,7 +719,7 @@ pub async fn round(
             .collect();
         out.functions.push(
             Function::new(helper.source.clone(), called, &support, model.name())
-                .shown(shown_keys.iter().cloned())
+                .shown(shown.iter().map(|p| p.key()))
                 .reading(tools),
         );
         out.names.push(Name {
@@ -644,6 +727,7 @@ pub async fn round(
             name: helper.name.clone(),
             gloss: body(&helper.source).1,
         });
+        counts.admitted += 1;
         out.report.admitted.push(helper.name.clone());
     }
     // Supports: for what was admitted, and for functions already on offer
@@ -662,14 +746,6 @@ pub async fn round(
         }
     }
     if !out.functions.is_empty() {
-        out.shown = shown
-            .iter()
-            .map(|p| Shown {
-                session: p.session.clone(),
-                call: p.call.clone(),
-                origin: p.origin,
-            })
-            .collect();
         let mut functions: BTreeSet<String> =
             on_offer.iter().map(|e| e.function.id.clone()).collect();
         functions.extend(out.functions.iter().map(|f| f.id.clone()));

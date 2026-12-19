@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The code library can learn helpers from programs written after outside
+  content arrived.** `mecha sessions consolidate` checks them by replay in
+  three sessions and reports both tiers separately. Their signatures stay
+  out of the cached prompt. Listing them with `helpers()` or calling one
+  marks the program result as outside content.
+
 - **Optional local control calls** record what a model recommends after
   failures, repeats and adverse plan surprises. Enable `[agent] control_call`
   in a memory build. `mecha sessions calls` reports choices and wait times,

@@ -727,7 +727,7 @@ fn call(name: &str, args: Vec<Value>) -> ExternalCall {
 }
 
 fn op(run: &mut Run, name: &str, args: Vec<Value>) -> std::result::Result<Value, String> {
-    run.op(&call(name, args)).map_err(|r| r.message)
+    run.op(&call(name, args), None).map_err(|r| r.message)
 }
 
 /// Offsets are characters, on text that is not ASCII too: `find` and
@@ -4422,7 +4422,7 @@ async fn a_program_that_raised_under_a_library_replays_as_it_ran() {
     let recorded = Stored {
         call: "c1".into(),
         source: source.into(),
-        prelude: library.prelude(),
+        library: Some(library.clone()),
         printed: d.content.clone(),
         is_error: true,
         reads: Vec::new(),
@@ -4434,9 +4434,261 @@ async fn a_program_that_raised_under_a_library_replays_as_it_ran() {
     // library's first, which is not what the run recorded.
     let folded = Stored {
         source: format!("{}{source}", library.prelude()),
-        prelude: String::new(),
+        library: None,
         ..recorded
     };
     let again = replay(&folded, &reach, interp).await;
     assert_eq!(again.verdict, Verdict::Diverged, "{}", again.printed);
+}
+
+fn tier_library() -> crate::tool::library::Library {
+    use crate::learning::Origin::{Clean, Untrusted};
+    use crate::tool::library::{fold, Function, Kept, Name, Snapshot, Support};
+    let mut kept = Kept::default();
+    for (source, origin, gloss) in [
+        (TWICE, Clean, "Repeat."),
+        (
+            "def zebra(x):\n    y = x + 1\n    return y",
+            Untrusted,
+            "Outside words.",
+        ),
+        ("def alpha(x):\n    y = x - 1\n    return y", Untrusted, ""),
+        (
+            "def via(x):\n    y = zebra(x)\n    return y",
+            Clean,
+            "Indirect.",
+        ),
+    ] {
+        let mut support = Support {
+            session: "sample".into(),
+            call: format!("c{}", kept.functions.len()),
+            function: String::new(),
+            origin,
+        };
+        let mut calls = std::collections::BTreeSet::new();
+        if source.starts_with("def via") {
+            calls.insert(kept.functions[1].id.clone());
+        }
+        let function = Function::new(source, calls, &support, "scripted");
+        support.function = function.id.clone();
+        kept.names.push(Name {
+            function: function.id.clone(),
+            name: String::new(),
+            gloss: gloss.into(),
+        });
+        kept.functions.push(function);
+        kept.supports.push(support);
+    }
+    kept.snapshots.push(Snapshot {
+        n: 1,
+        previous: None,
+        cause: "test".into(),
+        functions: kept.functions.iter().map(|f| f.id.clone()).collect(),
+    });
+    fold(kept)
+}
+
+#[test]
+fn tier_description_keeps_the_clean_bytes_and_only_announces_outside() {
+    let build = || CodeTool::over(&Registry::new(), |_| false, Arc::new(NoInterpreter));
+    let clean = offering_of(&[(TWICE, &[])]);
+    let expected = format!("{}\n\nThese functions, written from earlier programs, are already defined in every program. Call them where they fit, and do not define or import them:\n  twice(text): What it is for.\n", build().description());
+    assert_eq!(build().offering(&clean).description(), expected);
+    let mut mixed = tier_library().offering().unwrap();
+    mixed.functions.retain(|f| f.name != "via");
+    let first = build().offering(&mixed);
+    assert!(first.description().contains("helpers()"));
+    for hidden in ["alpha(", "zebra(", "Outside words."] {
+        assert!(!first.description().contains(hidden));
+    }
+    mixed.functions.retain(|f| f.name != "alpha");
+    assert_eq!(first.description(), build().offering(&mixed).description());
+    assert!(reserved("helpers"));
+    mixed.functions.retain(|f| f.name == "zebra");
+    let outside = build().offering(&mixed);
+    assert!(outside.description().contains("helpers()"));
+    assert!(!outside.description().contains("These functions,"));
+    for f in &mut mixed.functions {
+        f.tools.insert("unavailable".into());
+    }
+    let filtered = build().offering(&mixed);
+    assert_eq!(filtered.description(), build().description());
+    assert!(!filtered.capabilities().untrusted_input);
+}
+
+#[tokio::test]
+async fn tier_arms_the_conversation_only_on_outside_use() {
+    for (source, outside) in [("twice(1)", false), ("zebra(1)", true), ("via(1)", true)] {
+        let mut agent = agent_over(
+            registry_of(vec![Arc::new(crate::tool::builtin::FsRead)]),
+            vec![
+                tool_use("c1", NAME, json!({"program":source})),
+                said("done"),
+            ],
+        );
+        agent.enable_code(Arc::new(Script::new(vec![])));
+        agent.offer_library(tier_library().offering().unwrap());
+        let mut convo = crate::agent::Conversation::user("calculate");
+        agent.run(&mut convo, None).await.unwrap();
+        assert_eq!(convo.taint.untrusted, outside, "{source}");
+    }
+}
+
+#[tokio::test]
+async fn tier_helpers_lists_only_outside_and_marks_only_an_outside_library() {
+    let mut agent = agent_over(
+        registry_of(vec![Arc::new(crate::tool::builtin::FsRead)]),
+        vec![],
+    );
+    agent.enable_code(Arc::new(Script::new(vec![|_| calls("helpers")])));
+    let (empty, _) = run(&agent, "helpers()").await;
+    // With no outside function the empty list is the harness's own answer.
+    assert!(!empty.external && !empty.is_error, "{}", empty.content);
+    assert_eq!(unwrapped(&empty.content), "[]");
+    agent.offer_library(tier_library().offering().unwrap());
+    let (answer, taint) = run(&agent, "helpers()").await;
+    assert!(answer.external && taint.untrusted && !answer.is_error);
+    assert_eq!(
+        unwrapped(&answer.content),
+        r#"["alpha(x)","via(x): Indirect.","zebra(x): Outside words."]"#
+    );
+    assert!(host_calls(&answer.trace).is_empty());
+}
+
+#[tokio::test]
+async fn tier_marks_interpreter_errors_before_execution() {
+    let mut agent = agent_over(
+        registry_of(vec![Arc::new(crate::tool::builtin::FsRead)]),
+        vec![],
+    );
+    agent.enable_code(Arc::new(NoInterpreter));
+    agent.offer_library(tier_library().offering().unwrap());
+    let (answer, taint) = run(&agent, "via(1)").await;
+    assert!(answer.is_error && answer.external && taint.untrusted);
+    for source in ["twice(1)", "helpers()"] {
+        // The interpreter did not start. The host never received helpers().
+        let (answer, taint) = run(&agent, source).await;
+        assert!(answer.is_error && !answer.external && !taint.untrusted);
+    }
+    // A program that gives an outside name its own meaning is marked all
+    // the same: the mark reads the name, and errs towards marking.
+    let (answer, _) = run(&agent, "def zebra(x):\n    return x\nzebra(1)").await;
+    assert!(answer.external);
+}
+
+/// A function is clean only if everything it calls is. `via` has clean
+/// evidence and calls `zebra`, which has not: it is outside too, so the
+/// description does not list as clean a function whose use arms the
+/// conversation.
+#[test]
+fn tier_a_clean_function_that_calls_an_outside_one_is_outside() {
+    use crate::tool::library::Tier;
+    let library = tier_library();
+    let tier = |name: &str| {
+        let e = library
+            .entries
+            .iter()
+            .find(|e| e.function.source.contains(&format!("def {name}(")))
+            .unwrap();
+        e.tier
+    };
+    assert_eq!(tier("twice"), Tier::Clean);
+    assert_eq!(tier("zebra"), Tier::Outside);
+    assert_eq!(tier("via"), Tier::Outside);
+    let listing = library.offering().unwrap().listing();
+    assert!(listing.contains("twice(") && !listing.contains("via("));
+}
+
+/// An outside function exists only in a program that names one, which is a
+/// program already marked. Any other program is run after the clean
+/// definitions alone, so listing its globals or building a name from
+/// pieces finds no outside text. A name bound to another counts as naming
+/// it, and so does a clean function that calls an outside one.
+#[test]
+fn tier_outside_definitions_run_only_ahead_of_a_marked_program() {
+    let offering = tier_library().offering().unwrap();
+    for (program, marked) in [
+        ("print(twice(1))", false),
+        ("print(sorted(globals()))", false),
+        ("print(globals()['ze' + 'bra'](1))", false),
+        ("helpers()", false),
+        ("print(zebra(1))", true),
+        ("g = zebra\nprint(g(1))", true),
+        ("print(via(1))", true),
+    ] {
+        assert_eq!(offering.reaches_outside(program), marked, "{program}");
+        let ahead = offering.prelude_for(program);
+        assert!(ahead.contains("def twice("), "{program}");
+        assert_eq!(ahead.contains("def zebra("), marked, "{program}");
+        assert_eq!(ahead.contains("def alpha("), marked, "{program}");
+    }
+}
+
+#[tokio::test]
+async fn tier_replay_answers_helpers_from_the_carried_set() {
+    use super::replay::{replay, Stored, Verdict};
+    let library = tier_library();
+    let mut carried = library.offering().unwrap().carried();
+    carried.offered.retain(|id| {
+        library
+            .entries
+            .iter()
+            .any(|e| e.function.id == *id && !e.function.source.contains("zebra"))
+    });
+    let mut later = library;
+    later.snapshot = None;
+    let mut missing = carried.clone();
+    missing.offered.push("forgotten".into());
+    assert!(missing.offering(&later).is_none());
+    let restored = carried.offering(&later).unwrap();
+    assert!(restored.prelude().contains("def alpha("));
+    assert!(!restored.prelude().contains("def zebra("));
+    let program = Stored {
+        call: "c1".into(),
+        source: "helpers()".into(),
+        library: Some(restored),
+        printed: r#"["alpha(x)"]"#.into(),
+        is_error: false,
+        reads: vec![],
+    };
+    let interp = Arc::new(Script::new(vec![|_| calls("helpers")]));
+    let again = replay(&program, &Default::default(), interp).await;
+    assert_eq!(again.verdict, Verdict::Reproduced, "{}", again.printed);
+    assert_eq!((again.unrecorded, again.unused), (0, 0));
+}
+
+#[cfg(feature = "monty")]
+#[tokio::test]
+async fn tier_real_programs_replay_the_listing_and_outside_calls() {
+    use super::replay::{replay, Stored, Verdict};
+    let Some(interp) = monty().await else {
+        return;
+    };
+    let library = tier_library();
+    let mut agent = agent_over(
+        registry_of(vec![Arc::new(crate::tool::builtin::FsRead)]),
+        vec![],
+    );
+    agent.enable_code(interp.clone());
+    agent.offer_library(library.offering().unwrap());
+    let carried = agent.library_carried().unwrap();
+    for (source, text) in [
+        ("print(helpers()[2])", "zebra(x): Outside words."),
+        ("print(via(7))", "8"),
+    ] {
+        let (answer, taint) = run(&agent, source).await;
+        assert!(taint.untrusted && answer.external && !answer.is_error);
+        assert_eq!(unwrapped(&answer.content).trim(), text);
+        let stored = Stored {
+            call: answer.call_id,
+            source: source.into(),
+            library: carried.offering(&library),
+            printed: answer.content,
+            is_error: false,
+            reads: vec![],
+        };
+        let result = replay(&stored, &Default::default(), interp.clone()).await;
+        assert_eq!(result.verdict, Verdict::Reproduced, "{}", result.printed);
+        assert_eq!((result.unrecorded, result.unused), (0, 0));
+    }
 }

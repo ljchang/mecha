@@ -105,6 +105,23 @@ impl Check for Replayed {
     }
 }
 
+fn tier_lines(report: &consolidate::Report) -> Vec<String> {
+    [("clean", &report.clean), ("outside", &report.outside)]
+        .into_iter()
+        .filter_map(|(tier, counts)| {
+            let counts = counts.as_ref()?;
+            Some(format!(
+                "{tier} helpers proposed {}, tried {}, admitted {}",
+                counts.proposed, counts.tried, counts.admitted
+            ))
+        })
+        .collect()
+}
+
+fn tier_counts(report: &consolidate::Report) -> serde_json::Value {
+    serde_json::json!({"clean": report.clean, "outside": report.outside})
+}
+
 pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -> Result<()> {
     let cfg = mecha_core::config::Config::load_global()?;
     use mecha_core::feature::{self, Feature};
@@ -165,9 +182,9 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
         }
         // Its programs ran after the functions it carried; one that is
         // gone leaves them unable to run again as they ran.
-        let prelude = match &carried {
-            Some(c) => c.prelude(&functions),
-            None => Some(String::new()),
+        let offering = match &carried {
+            Some(c) => c.offering(&library),
+            None => Some(Default::default()),
         };
         let messages = Session::messages_ever(&transcript);
         let reads = mecha_core::tool::code::record::ever(&transcript, &meta.id);
@@ -203,13 +220,13 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
             if stored.is_error {
                 continue;
             }
-            let Some(prelude) = &prelude else {
+            let Some(offering) = &offering else {
                 not_replayed += 1;
                 continue;
             };
             // Carried on the record, so a rewrite of it is checked after
             // the same definitions.
-            stored.prelude = prelude.clone();
+            stored.library = Some(offering.clone());
             let own = replay::replay(&stored, &reach, interpreter.clone()).await;
             if own.verdict != Verdict::Reproduced || own.unrecorded != 0 {
                 not_replayed += 1;
@@ -274,7 +291,12 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
         for offer in &offers {
             memory.retain_library_offer(offer)?;
         }
-        for shown in &round.shown {
+        // What a proposer was shown is kept for the functions that stand
+        // on it, and only those records: a pass that admitted nothing has
+        // nothing to hold its sample for, and keeping it would add a
+        // revision of each record every round.
+        let stood_on: BTreeSet<&String> = round.functions.iter().flat_map(|f| &f.shown).collect();
+        for shown in round.shown.iter().filter(|s| stood_on.contains(&s.key())) {
             memory.retain_shown(shown)?;
         }
         for support in &round.supports {
@@ -291,6 +313,19 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
         }
     }
 
+    // Each admitted function's tier as a reader will derive it: the same
+    // fold, over what was kept and what this round adds.
+    let tiers: BTreeMap<String, &'static str> = {
+        let mut after = kept.clone();
+        after.shown.extend(round.shown.iter().cloned());
+        after.supports.extend(round.supports.iter().cloned());
+        after.functions.extend(round.functions.iter().cloned());
+        fold(after)
+            .entries
+            .iter()
+            .map(|e| (e.function.id.clone(), e.tier.word()))
+            .collect()
+    };
     let r = &round.report;
     if options.json {
         println!(
@@ -301,6 +336,8 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
                 "corpus": corpus.len(),
                 "clean": clean,
                 "shown": r.shown,
+                "available": r.available,
+                "tiers": tier_counts(r),
                 "proposed": r.proposed,
                 "refused": r.refused.iter().map(|(n, why)| serde_json::json!({"name": n, "why": format!("{why:?}")})).collect::<Vec<_>>(),
                 "rewrites": r.rewrites,
@@ -313,6 +350,7 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
                 "unsupported": r.unsupported,
                 "admitted": round.functions.iter().zip(&round.names).map(|(f, n)| serde_json::json!({
                     "id": f.id, "name": n.name, "gloss": n.gloss, "source": f.source, "tools": f.tools,
+                    "tier": tiers.get(&f.id),
                     "support": round.supports.iter().filter(|s| s.function == f.id).count(),
                 })).collect::<Vec<_>>(),
                 "snapshot": round.snapshot,
@@ -322,12 +360,17 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
         );
         return Ok(());
     }
-    println!(
-        "the proposer read {} programs and wrote {} helpers; {} were not tried",
-        r.shown,
-        r.proposed,
-        r.refused.len()
-    );
+    let passes = tier_lines(r);
+    if passes.is_empty() {
+        // Nothing happened is said, and told from nothing admitted.
+        println!(
+            "no proposal pass ran: {} programs to show, and a pass needs {}",
+            r.available, limits.programs
+        );
+    }
+    for line in passes {
+        println!("{line}");
+    }
     for (name, why) in &r.refused {
         println!("  not tried: {name} ({why:?})");
     }
@@ -356,7 +399,8 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
             ),
         };
         println!(
-            "  admitted: {} ({} programs, {} sessions{reads}): {}",
+            "  admitted, {}: {} ({} programs, {} sessions{reads}): {}",
+            tiers.get(&function.id).copied().unwrap_or("tier unknown"),
             name.name,
             supports.len(),
             sessions.len(),
@@ -364,7 +408,7 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
         );
     }
     for name in &r.unsupported {
-        println!("  not admitted: {name} (too few programs or sessions, or none clean)");
+        println!("  not admitted: {name} (insufficient support or a missing dependency)");
     }
     if !offers.is_empty() {
         println!(
@@ -383,4 +427,41 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
         (None, _) => println!("nothing admitted; the library is as it was"),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tier_reports_distinguish_a_skipped_pass_from_no_admissions() {
+        let mut report = consolidate::Report {
+            outside: Some(consolidate::Counts {
+                proposed: 3,
+                tried: 2,
+                admitted: 0,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            tier_lines(&report),
+            ["outside helpers proposed 3, tried 2, admitted 0"]
+        );
+        assert_eq!(
+            tier_counts(&report),
+            serde_json::json!({
+                "clean": null, "outside": {"proposed": 3, "tried": 2, "admitted": 0}
+            })
+        );
+        report.clean = Some(consolidate::Counts {
+            proposed: 2,
+            tried: 1,
+            admitted: 1,
+        });
+        assert_eq!(
+            tier_lines(&report)[0],
+            "clean helpers proposed 2, tried 1, admitted 1"
+        );
+        assert_eq!(tier_counts(&report)["clean"]["admitted"], 1);
+    }
 }

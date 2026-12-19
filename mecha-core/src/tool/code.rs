@@ -51,11 +51,12 @@
 //! - **The result is rendered once** (§7): what the program printed, then
 //!   its ending, as this call's own `tool_result`, which the dispatch caps,
 //!   spills and wraps like any other. It is `external` when any host call
-//!   returned external content.
+//!   returned external content, the program called `helpers()`, or it
+//!   reached an outside library function.
 //!
 //! `code` declares the union of its admitted reads' capabilities with egress
-//! `None` (§6), which is what `dispatch`'s precomputed turn taint reads
-//! before a program runs.
+//! `None` (§6), plus untrusted input for an outside offering. The dispatch uses
+//! that declaration for turn taint before a program runs.
 //!
 //! **Registered by the agent, last** (slice 3d): [`crate::agent::Agent::enable_code`]
 //! builds `code` over the agent's registry and builds it again after every
@@ -225,12 +226,13 @@ impl BytePool {
 
 /// The host functions every program has (§3, §4), beside its admitted
 /// tools. A tool whose name collides with one of these is not admitted.
-pub const HOST_FUNCTIONS: [&str; 13] = [
+pub const HOST_FUNCTIONS: [&str; 14] = [
     "budget",
     "chunks",
     "count",
     "find",
     "grep",
+    "helpers",
     "json_get",
     "lines",
     "llm_map",
@@ -715,9 +717,6 @@ pub struct CodeTool {
     /// The library functions defined ahead of every program
     /// ([`CodeTool::offering`]).
     offering: Option<super::library::Offering>,
-    /// The definitions a recorded run carried, as text, for a replay: they
-    /// run ahead of the program in place of an offering's.
-    carried: Option<String>,
 }
 
 impl CodeTool {
@@ -748,16 +747,13 @@ impl CodeTool {
             pool: BytePool::process(),
             description,
             offering: None,
-            carried: None,
         }
     }
 
     /// Offer `library`'s functions to this tool's programs: those whose
     /// tools are all admitted here and whose names neither a host function
-    /// nor an admitted tool has. They are named in the description and
-    /// defined ahead of each program. The description is part of the
-    /// cached prefix, so it changes only when the library's snapshot or
-    /// the run's tools do.
+    /// nor an admitted tool has. Both tiers run ahead of the program.
+    /// Only clean signatures and glosses enter the cached description.
     pub fn offering(mut self, library: &super::library::Offering) -> Self {
         let admission = &self.admission;
         self.offering = library.admitted(
@@ -773,11 +769,21 @@ impl CodeTool {
         );
         self.description = describe(&self.admission);
         if let Some(offering) = &self.offering {
-            self.description.push_str(
+            let listing = offering.listing();
+            if !listing.is_empty() {
+                self.description.push_str(
                 "\n\nThese functions, written from earlier programs, are already defined in every \
                  program. Call them where they fit, and do not define or import them:\n",
             );
-            self.description.push_str(&offering.listing());
+                self.description.push_str(&listing);
+            }
+            if offering.has_outside() {
+                self.description.push_str(
+                    "\n\nMore functions written from earlier programs are defined as well. Call \
+                     `helpers()` in a program to get their signatures. What it returns, and the \
+                     result of any program that calls one of them, is treated as content from outside.",
+                );
+            }
         }
         self
     }
@@ -842,10 +848,13 @@ impl CodeTool {
             .listing(self.admission.listings().map(str::to_string));
         // The library's definitions run first, in the same program: a
         // function of theirs reaches what the program reaches and no more.
-        let prelude = self
-            .carried
-            .clone()
-            .or_else(|| self.offering.as_ref().map(|o| o.prelude()));
+        // An outside function is defined only ahead of a program that
+        // names one, and that program is marked before it runs.
+        let prelude = self.offering.as_ref().map(|o| {
+            let (outside, text) = o.ahead_of(source);
+            state.external = outside;
+            text
+        });
         let ahead = prelude.as_ref().map_or(0, |p| p.lines().count());
         let whole = match &prelude {
             Some(prelude) => format!("{prelude}{program}"),
@@ -860,6 +869,7 @@ impl CodeTool {
             Err(e) => {
                 let mut out =
                     ToolOutput::err(format!("the interpreter could not run the program: {e:#}"));
+                out.external = state.external;
                 out.program = Some(Box::new(state.stats(None)));
                 return out;
             }
@@ -872,7 +882,7 @@ impl CodeTool {
             let answer = if SUBCALL_FUNCTIONS.contains(&call.name.as_str()) {
                 state.query(host, &call, &cancel).await
             } else if HOST_FUNCTIONS.contains(&call.name.as_str()) {
-                state.op(&call)
+                state.op(&call, self.offered())
             } else {
                 state.read(host, &call, &cancel).await
             };
@@ -1094,7 +1104,9 @@ impl Tool for CodeTool {
     }
 
     fn capabilities(&self) -> Capabilities {
-        self.admission.capabilities()
+        let mut caps = self.admission.capabilities();
+        caps.untrusted_input |= self.offered().is_some_and(|o| o.has_outside());
+        caps
     }
 
     fn effect(&self) -> Option<Effect> {
@@ -1275,7 +1287,7 @@ struct Run {
     usage: crate::message::Usage,
     /// A host limit raised `LimitError:` into the program at least once.
     limit_raised: bool,
-    /// Any host call returned external content. A text the program passes
+    /// Outside input from the library or a host call. A text the program passes
     /// back carries no label of its own, so a sub-call's answer takes this
     /// one: every external read so far (§4), never less.
     external: bool,
@@ -1819,15 +1831,30 @@ impl Run {
     }
 
     /// One host-function call (§3): counted, `budget()` included.
-    fn op(&mut self, call: &ExternalCall) -> Result<Value, HostRaise> {
+    fn op(
+        &mut self,
+        call: &ExternalCall,
+        offering: Option<&super::library::Offering>,
+    ) -> Result<Value, HostRaise> {
         let f: &'static str = HOST_FUNCTIONS
             .iter()
             .find(|n| **n == call.name)
             .copied()
             .unwrap_or("?");
+        // An empty answer from a library with no outside function is the
+        // harness's own, and marking it would label our words as someone
+        // else's for a reader that has only the mark to go by.
+        self.external |= f == "helpers" && offering.is_some_and(|o| o.has_outside());
         self.spend_op()?;
         let a = Args { call, f };
         match f {
+            "helpers" => {
+                let listing = offering.map(|o| o.outside_listing()).unwrap_or_default();
+                pieces(f, listing.len())?;
+                Ok(Value::Array(
+                    listing.into_iter().map(Value::String).collect(),
+                ))
+            }
             "budget" => Ok(self.budget()),
             "size" => Ok(Value::from(self.text(&a)?.chars)),
             "slice" => self.slice(&a),
