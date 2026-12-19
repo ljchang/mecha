@@ -1876,7 +1876,7 @@ mod tests {
     fn fail(store: &TriggerStore, mut fire: Attempt, at: i64) -> RunRecord {
         fire.record.status = RunStatus::Error;
         fire.finish(store, minute(at));
-        store.append_run(&fire.record).unwrap();
+        store.append_attempt(&fire).unwrap();
         fire.record
     }
 
@@ -1908,6 +1908,9 @@ mod tests {
         );
         assert!(matches!(plan(&store, &t, minute(59)).due, Due::Not { .. }));
         assert_eq!(store.runs().unwrap().len(), 4);
+        // The last attempt rang for the slot; nothing older rings after it.
+        let latest = store.last_scheduled().unwrap();
+        assert!(store.abandoned(&latest, minute(36)).unwrap().is_empty());
     }
 
     #[test]
@@ -1924,8 +1927,11 @@ mod tests {
         let mut fire = start(&store, &t, 8);
         assert_eq!(fire.record.attempt, Some(2));
         fire.finish(&store, minute(9));
-        store.append_run(&fire.record).unwrap();
+        store.append_attempt(&fire).unwrap();
         assert!(crate::notification::Notification::of_trigger_run(&fire.record).is_none());
+        // A retry that worked leaves no failure to ring for.
+        let latest = store.last_scheduled().unwrap();
+        assert!(store.abandoned(&latest, minute(10)).unwrap().is_empty());
         assert!(matches!(plan(&store, &t, minute(59)).due, Due::Not { .. }));
     }
 

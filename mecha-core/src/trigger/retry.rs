@@ -219,6 +219,23 @@ impl TriggerStore {
         r.awaiting_retry() && self.ticket_is(r, ARMED)
     }
 
+    /// Append an attempt's row, then retire the mark its claim left. The
+    /// mark exists for a retry that dies before this append; once the row
+    /// is down it would name a superseded failure, and `abandoned` would
+    /// ring for it. After, not before: killed in between, the mark is
+    /// still there to release the failure.
+    pub fn append_attempt(&self, attempt: &Attempt) -> Result<()> {
+        self.append_run(&attempt.record)?;
+        let r = &attempt.record;
+        if r.attempt.is_some() && r.retry.is_none() {
+            let ticket = self.ticket(&r.trigger);
+            if fs::read_to_string(&ticket).is_ok_and(|t| t.starts_with(SPENT)) {
+                let _ = fs::remove_file(ticket);
+            }
+        }
+        Ok(())
+    }
+
     /// The same pending fact for the clock and the feed. A consumed
     /// ticket also hides the preceding attempt as soon as a retry starts.
     pub fn retry_at(&self, r: &RunRecord, now: DateTime<Utc>) -> Option<DateTime<Utc>> {

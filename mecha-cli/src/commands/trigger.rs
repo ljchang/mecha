@@ -1031,7 +1031,7 @@ async fn fire(
     }
     attempt.finish(store, Utc::now());
     store.clear_running(&t.name);
-    store.append_run(&attempt.record)?;
+    store.append_attempt(&attempt)?;
     post_notification(&attempt.record);
     Ok(())
 }
