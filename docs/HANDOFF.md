@@ -8154,6 +8154,31 @@ increment did not reverify code-mode deployment, M1 measurements, budget rulings
 or the analyst profile; consult that design and the owning lane before treating
 those items as finished.
 
+- **The code library's outside tier is merged and has admitted nothing**
+  (#1165, #1166, 2026-12-19; HISTORY has what was built). Not installed.
+  Open, in the order they bite:
+  - No consolidation round has run on the new build. A real
+    `mecha sessions consolidate` on the owner's store needs the owner's
+    word each time.
+  - The first round that admits an outside function changes every run
+    with `code`: the tool then declares `untrusted_input` in every turn
+    (`CodeTool::capabilities`), so a `Chosen` send batched beside any
+    `code` call is refused in a run that holds private data. Nothing
+    asks the owner at that moment.
+  - Three sessions is not three sources. Source grouping is not built,
+    so one sender across three sessions can supply all the support.
+    What bounds a planted helper is delivery, which arms the
+    conversation. The number three is a proposal the owner has not
+    ruled on.
+  - Whether the local model calls `helpers()` without being told to is
+    unmeasured.
+  - `Offering::reaches_outside` reads a name as a bare word. An outside
+    function named for a common word would mark most programs. It errs
+    toward marking, and nothing warns.
+  - `Report::refused` and `Report::tried` carry no tier, and the
+    consolidate command's use of `Session::taint_of_calls` has no test
+    of its own.
+
 - **Post-training is not started, deliberately.** Step 0 (2026-10-30)
   found six owner denials, with the model-side failures being retry loops.
   Of the three harness fixes it named, #762 (in review) adds one and

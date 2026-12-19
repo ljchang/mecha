@@ -14,6 +14,49 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### The code library learns from programs written after outside content (2026-12-19)
+
+The code library admitted a helper only from clean evidence, and judged
+a program by how its whole session ended. Two changes, both merged and
+neither installed.
+
+- **#1165 (merged `a7eedabc6`)** judges each program by the run it was
+  written in. `Session::taint_of_calls` answers every tool call with the
+  merged taint at its own run's checkpoint; a call with no readable
+  checkpoint, one behind an unreadable line, one a goal-context clear
+  found uncovered, and an id two runs answered differently are all
+  unknown, which `classify_origin` reads as untrusted. On the owner's
+  store a dry run found no more clean programs than before: a program
+  from real work is written after the mail or the page it works on has
+  arrived. The change is there because the next one needs an origin per
+  program.
+- **#1166 (merged `44b5bfbb1`)** gives the library a second tier. A
+  function's `Tier` is derived in `fold` from the origin of every
+  support and of every program its proposer was shown, and is never
+  stored, so an older build drops what it cannot prove. A clean function
+  that calls an outside one is outside, to a fixed point. An outside
+  function needs replay in three sessions (`OUTSIDE_SESSIONS`, never
+  below the clean limit). Its name and gloss stay out of the tool
+  description, which gains one fixed sentence; a program lists them with
+  `helpers()`. `Offering::ahead_of` returns the mark and the definitions
+  from one reading, so an outside definition exists only ahead of a
+  program that names one, and that program's result is marked external
+  before it runs. `CodeTool::capabilities` declares `untrusted_input`
+  while any outside function is on offer. No library function may call
+  `helpers()` (`consolidate::REACHES`). `mecha memory-session library`
+  and the consolidate report name each function's tier.
+- #1165 also carries a fix to `website/scripts/sync-graph-docs.mjs`. A
+  graph page that linked a neighbour by bare name failed the docs build
+  on every pull request once mecha-graph #48 merged.
+
+Review found, and the branch fixed before merge: an outside definition
+present in every program, where an unmarked program could print it; a
+clean function listed in the description while calling an outside one;
+a clean function able to call `helpers()`; and the tier missing from
+both owner readouts. What is open is in HANDOFF → *Code mode and the RLM
+arc*. See *Traps already hit* → Environment for the shared target
+directory.
+
 ### Autopilot, steps 3b to 5: the page, the board, and a conclusion read from the call rows (2026-12-18)
 
 One pull request, #1160 (`161062284`), made from five that kept
@@ -15198,6 +15241,16 @@ check the timestamp before re-running anything.**
   skips, which is how they were caught rather than written into the docs.
 
 ### Environment
+
+**A shared target directory can run another worktree's test binary
+(2026-12-19).** With one `CARGO_TARGET_DIR` across worktrees, `cargo
+test` in one worktree printed `Finished` in under a second and ran a
+binary built from another: the list of tests held names that exist only
+in the other tree's sources. A failure was reported against code that
+was not there, and a pass would have been as wrong. Inside the build
+lock, touch the crate roots before the cargo command and look for the
+`Compiling` line that names this worktree. `Finished` says a binary
+exists, not which sources it was built from.
 
 **Durable dispatch checks belong after awaited authorization too (2026-11-06).**
 A reservation-time cancellation check could miss a second process cancelling while
