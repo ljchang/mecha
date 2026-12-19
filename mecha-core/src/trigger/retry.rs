@@ -88,6 +88,8 @@ pub struct Attempt {
     pub progress: FireProgress,
     first_failed_at: Option<DateTime<Utc>>,
     revision: Option<Revision>,
+    /// When retries for this slot end: the next regular slot, or sooner
+    /// when the trigger's `catch_up` says the slot has gone stale.
     next_slot: Option<DateTime<Utc>>,
     _claim: RunLock,
 }
@@ -184,6 +186,9 @@ impl TriggerStore {
     }
 
     fn spent(&self, r: &RunRecord) -> bool {
+        if Trigger::valid_name(&r.trigger).is_err() {
+            return false;
+        }
         let Ok(ticket) = fs::read_to_string(self.ticket(&r.trigger)) else {
             return false;
         };
@@ -365,7 +370,9 @@ impl Scheduled {
             progress: FireProgress::default(),
             first_failed_at,
             revision,
-            next_slot: t.next_fire(slot, tz),
+            next_slot: t
+                .next_fire(slot, tz)
+                .map(|next| t.stale_at(slot).map_or(next, |stale| next.min(stale))),
             _claim: claim,
         }))
     }

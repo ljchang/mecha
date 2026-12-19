@@ -10332,7 +10332,9 @@ attempt repeats it.
 
 `Trigger::due` and `TriggerStore::last_slots` still consume the slot.
 `TriggerStore::scheduled` considers a separate retry only while the
-definition is unchanged and a new slot has yet to arrive. `RETRY_MINUTES`
+definition is unchanged, a new slot has yet to arrive, and the slot is
+still fresh under `catch_up` (`Trigger::stale_at`, the same rule a late
+first fire obeys). `RETRY_MINUTES`
 counts from the first failure. `Scheduled::claim` rechecks the ledger
 under the run lock and consumes a single-use file matching the failed
 row before dispatch. A crash before the next append therefore cannot

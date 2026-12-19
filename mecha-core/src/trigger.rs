@@ -575,6 +575,19 @@ impl Trigger {
     /// — fired, or deliberately skipped. `None` means nothing has, in which
     /// case `created_at` is the anchor: a trigger must not fire for a slot that
     /// predates its own existence.
+    /// The last moment `slot` is still worth running under `catch_up`, or
+    /// `None` when it always is. One rule for a late first fire and for a
+    /// retry: the owner's window bounds both.
+    pub(crate) fn stale_at(&self, slot: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        match self.catch_up {
+            CatchUp::Always => None,
+            CatchUp::Never => Some(slot + TICK_GRACE),
+            // The grace applies here too, or `catch_up = "1m"` would be
+            // unfireable for the same reason `never` would be.
+            CatchUp::Within(d) => Some(slot + d.max(TICK_GRACE)),
+        }
+    }
+
     pub fn due(
         &self,
         last_slot: Option<DateTime<Utc>>,
@@ -598,14 +611,7 @@ impl Trigger {
         }
 
         let age = now - slot;
-        let fresh = match self.catch_up {
-            CatchUp::Always => true,
-            CatchUp::Never => age <= TICK_GRACE,
-            // The grace applies here too, or `catch_up = "1m"` would be
-            // unfireable for the same reason `never` would be.
-            CatchUp::Within(d) => age <= d.max(TICK_GRACE),
-        };
-        if fresh {
+        if self.stale_at(slot).is_none_or(|stale| now <= stale) {
             Due::Now { slot }
         } else {
             Due::Stale { slot, age }
@@ -1958,6 +1964,32 @@ mod tests {
         assert!(Notification::of_trigger_run(&released[0]).is_some());
         assert!(store.abandoned(&latest(), minute(8)).unwrap().is_empty());
         assert!(matches!(plan(&store, &t, minute(16)).due, Due::Not { .. }));
+    }
+
+    #[test]
+    fn a_retry_stays_inside_the_window_catch_up_allows() {
+        use crate::notification::Notification;
+        for (catch_up, retries) in [
+            (CatchUp::Always, 3),
+            (CatchUp::Within(chrono::Duration::minutes(20)), 2),
+            (CatchUp::Never, 0),
+        ] {
+            let (_dir, store, mut t) = retry_fixture();
+            t.catch_up = catch_up;
+            store.save(&t, false).unwrap();
+            let mut r = fail(&store, start(&store, &t, 0), 1);
+            let mut seen = 0;
+            for at in [6, 16, 31] {
+                if store.retry_at(&r, minute(at - 1)).is_none() {
+                    break;
+                }
+                seen += 1;
+                r = fail(&store, start(&store, &t, at), at);
+            }
+            assert_eq!(seen, retries, "{catch_up}");
+            // With no further attempt planned the failure is not held.
+            assert!(Notification::of_trigger_run(&r).is_some(), "{catch_up}");
+        }
     }
 
     #[test]

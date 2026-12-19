@@ -168,6 +168,11 @@ Even an empty model reply ends automatic retries. A stop, a skipped run or an un
 rules them out. Editing, disabling or removing the schedule cancels
 pending retries. The next regular slot always wins, including a tie.
 
+A retry also stays inside `catch_up`. With `catch_up = "20m"` only the
+tries due within 20 minutes of the slot run, and with `catch_up =
+"never"` there are none: a briefing that must not arrive late does not
+arrive late by retrying either.
+
 Each retry has its own ledger row with the original slot and attempt
 number (2, 3 or 4). Running `mecha trigger run` by hand leaves this count
 alone and never schedules a retry.
