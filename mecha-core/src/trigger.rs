@@ -1358,6 +1358,7 @@ impl TriggerStore {
             .collect();
         let mut ran: BTreeMap<String, std::collections::BTreeSet<DateTime<Utc>>> = BTreeMap::new();
         let mut failed = 0;
+        let mut failed_slots = std::collections::BTreeSet::new();
         // Rows are appended when a run ends, so the file is in end order,
         // and the scan stops on the end time: a run that ended before the
         // window started before it too, and can account for no slot inside
@@ -1370,9 +1371,15 @@ impl TriggerStore {
             if row.finished_at.unwrap_or(row.started_at) < stop {
                 return false;
             }
-            // A slot that failed counts once, however many attempts it took:
-            // the same rule the bell follows.
-            if row.started_at >= since && row.status == RunStatus::Error && !row.repeats_a_failure()
+            // A slot that failed counts once, however many attempts it took.
+            // Counted on whichever of its failed rows the window holds, not
+            // on the first one: that row leaves a sliding window before
+            // its retries do, and the slot would then read as healthy.
+            if row.started_at >= since
+                && row.status == RunStatus::Error
+                && row
+                    .slot
+                    .is_none_or(|slot| failed_slots.insert((row.trigger.clone(), slot)))
             {
                 failed += 1;
             }
@@ -1915,6 +1922,11 @@ mod tests {
         // Four rows, one failed slot: `triggers.failed` counts the slot.
         let tally = store
             .tally(minute(40), chrono::Duration::hours(1), None)
+            .unwrap();
+        assert_eq!(tally.failed, 1);
+        // Still one when the window holds only the slot's retries.
+        let tally = store
+            .tally(minute(40), chrono::Duration::minutes(30), None)
             .unwrap();
         assert_eq!(tally.failed, 1);
     }

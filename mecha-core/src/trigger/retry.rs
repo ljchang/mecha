@@ -342,7 +342,12 @@ impl Scheduled {
                 .context("missing retry evidence")?;
             // Spent before the run, not after it: a daemon killed mid-run
             // must not find the ticket still there.
-            fs::remove_file(store.ticket(&t.name))?;
+            // Already gone is fine. Any other failure stops this fire: a
+            // ticket that outlives a killed run would be honoured again.
+            match fs::remove_file(store.ticket(&t.name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
             record.attempt = Some(self.attempt);
             first_failed_at = Some(pending.first_failed_at);
         }
