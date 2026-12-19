@@ -1325,7 +1325,9 @@ impl TriggerStore {
     /// schedule is not charged for the old one's slots, and only once
     /// [`TICK_GRACE`] has passed; a slot whose run is in flight ran.
     ///
-    /// **Failed** is a run that ended in error, manual runs included.
+    /// **Failed** is a slot that ended in error, counted once however many
+    /// attempts it took, plus each manual run that did
+    /// (`SYSTEM-STATE-DESIGN.md` §2).
     ///
     /// A trigger file that does not load cannot be walked: it is counted in
     /// `unloadable`, and the missed count is then a floor. A ledger row that
@@ -1948,6 +1950,26 @@ mod tests {
         store.append_run(&fire.record).unwrap();
         assert!(crate::notification::Notification::of_trigger_run(&fire.record).is_none());
         assert!(matches!(plan(&store, &t, minute(59)).due, Due::Not { .. }));
+    }
+
+    #[test]
+    fn a_manual_run_that_worked_ends_the_retries_and_one_that_failed_does_not() {
+        for (status, retried) in [(RunStatus::Ok, false), (RunStatus::Error, true)] {
+            let (_dir, store, t) = retry_fixture();
+            let r = fail(&store, start(&store, &t, 0), 1);
+            let mut manual = Attempt::manual(&t.name, store.try_claim(&t.name).unwrap().unwrap());
+            manual.record.status = status;
+            manual.finish(&store, minute(3));
+            store.append_run(&manual.record).unwrap();
+            drop(manual);
+            assert_eq!(store.retry_at(&r, minute(4)).is_some(), retried);
+            assert_eq!(
+                plan(&store, &t, minute(6)).attempt,
+                if retried { 2 } else { 1 }
+            );
+            // The schedule is where it was: the slot stays consumed.
+            assert_eq!(store.last_slots().unwrap()[&t.name], minute(0));
+        }
     }
 
     #[test]

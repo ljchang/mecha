@@ -198,7 +198,7 @@ now.
 | `tasks.open` | open board tasks, from the graph store read-only | count | Scan, **hourly** | yes | `kg_task_list` |
 | `jobs.live` | background jobs running (`jobs.rs`), from each host queue's marker (§2.1, built in S2a) | count | Scan | yes | nothing |
 | `image.queue.running`, `image.queue.pending` | ComfyUI `GET /queue` | count | Loopback | yes | nothing |
-| `triggers.missed`, `triggers.failed` | the trigger files and ledger over 24 h: slots that did not run (skipped, collapsed by a catch-up, or never accounted), and runs that ended in error (§7.3) | count | Scan | yes | doctor |
+| `triggers.missed`, `triggers.failed` | the trigger files and ledger over 24 h: slots that did not run (skipped, collapsed by a catch-up, or never accounted), and failures: a slot that ended in error counts once however many times it was retried, and each manual run that ended in error counts (§7.3) | count | Scan | yes | doctor |
 | ~~`mail.drain.pending`~~ | dropped in S2a: the queue it names is on the factory box (§7.3) | | | | |
 | `messages.unread` | the inter-agent mailbox (`mailbox.rs`) | count | Scan | yes | nothing |
 

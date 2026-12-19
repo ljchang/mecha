@@ -180,7 +180,9 @@ for that slot and one bell, at the first.
 
 Each retry has its own ledger row with the original slot and attempt
 number (2, 3 or 4). Running `mecha trigger run` by hand leaves this count
-alone and never schedules a retry.
+alone and never schedules a retry. If that run works, the pending
+retries for the slot are dropped, so you do not get the same result
+twice.
 
 ### 2. Triggers live in `~/.mecha/triggers/`, never in the layered config
 

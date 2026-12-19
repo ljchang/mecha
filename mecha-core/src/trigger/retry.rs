@@ -138,6 +138,15 @@ impl Attempt {
     pub fn finish(&mut self, store: &TriggerStore, now: DateTime<Utc>) {
         let r = &mut self.record;
         r.finished_at = Some(now);
+        // The owner ran it by hand and it worked: the slot no longer needs
+        // another try, and a retry now would deliver the same thing twice.
+        // The schedule itself is untouched, as for any manual run. This
+        // attempt holds the run lock, so no retry is in flight.
+        if r.manual && matches!(r.status, RunStatus::Ok | RunStatus::Waiting) {
+            if let Ok(()) = Trigger::valid_name(&r.trigger) {
+                let _ = fs::remove_file(store.ticket(&r.trigger));
+            }
+        }
         let (Some(revision), Some(next_slot)) = (self.revision, self.next_slot) else {
             return;
         };

@@ -10340,6 +10340,10 @@ under the run lock and consumes a single-use file matching the failed
 row before dispatch. A crash before the next append therefore cannot
 revive permission to run.
 
+A manual run that works drops the slot's pending retry
+(`Attempt::finish`): the remedy the doctor gives for a failed fire is to
+run it by hand, and the retry would otherwise deliver it a second time.
+
 **One failure bell per slot, read from the row alone.** The first
 failure rings as any failure does. A retry that fails again does not
 (`RunRecord::repeats_a_failure`), and one that works delivers as any
