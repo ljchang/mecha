@@ -161,28 +161,21 @@ mod open {
     /// store that is there and cannot be opened is an error for the caller
     /// to say, because it may hold a library the run then goes without.
     pub fn library(home: &Path) -> Result<Option<crate::tool::library::Offering>> {
-        match super::store(home) {
-            Store::Absent => Ok(None),
-            Store::Whole => {
-                let memory = SessionMemory::open_for_recovery(&request(home)?)?;
-                Ok(crate::tool::library::fold(memory.library_kept()?).offering())
-            }
-            Store::Partial | Store::Unreadable => {
-                anyhow::bail!("the memory store is there and cannot be opened")
-            }
-        }
+        Ok(folded_library(home)?.offering())
     }
 
-    /// Every library function the home store keeps and `library::fold`
-    /// lets through, for running a recorded program again after the
-    /// functions its run carried. A home with no store keeps none; a
-    /// store that cannot be opened is an error.
+    /// Every admissible definition, including retired ones.
     pub fn library_functions(home: &Path) -> Result<Vec<crate::tool::library::Function>> {
+        Ok(folded_library(home)?.functions())
+    }
+
+    /// Replay needs the derived tier and gloss even for retired functions.
+    pub fn folded_library(home: &Path) -> Result<crate::tool::library::Library> {
         match super::store(home) {
-            Store::Absent => Ok(Vec::new()),
+            Store::Absent => Ok(Default::default()),
             Store::Whole => {
                 let memory = SessionMemory::open_for_recovery(&request(home)?)?;
-                Ok(crate::tool::library::fold(memory.library_kept()?).functions())
+                Ok(crate::tool::library::fold(memory.library_kept()?))
             }
             Store::Partial | Store::Unreadable => {
                 anyhow::bail!("the memory store is there and cannot be opened")
@@ -269,7 +262,7 @@ mod open {
 }
 
 #[cfg(feature = "memory-prototype")]
-pub use open::{forget_session, initialize, library, library_functions, request};
+pub use open::{folded_library, forget_session, initialize, library, library_functions, request};
 
 #[cfg(test)]
 mod tests {

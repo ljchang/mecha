@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The code library can learn helpers from programs written after outside
+  content arrived.** `mecha sessions consolidate` checks them by replay in
+  three sessions and reports both tiers separately. Their signatures stay
+  out of the cached prompt. Listing them with `helpers()` or calling one
+  marks the program result as outside content.
+
 - **`mecha sessions calls` shows emotion readings.** The report derives
   surprise, disappointment, guilt and boredom from recorded conditions.
   Sessions now keep the batch and tool for each repeat threshold crossed.

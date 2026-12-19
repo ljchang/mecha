@@ -699,20 +699,29 @@ result), diverged, or not replayable with the reason. `--show` prints the
 recorded and the replayed result of each program that diverged. No model is
 called.
 
-`sessions consolidate` runs one round of the code library's consolidation, in a
-build with memory. A model reads programs written before any outside content
-entered their conversation, counted run by run, and proposes helper functions; each stored program is then rewritten to
-call them, and a rewrite counts only if, replayed from the program's own
-record, it prints what the original printed. A helper is kept when that holds
-for two programs in two sessions. A helper may read files or call the other
-read-only tools a program can, and the library records which tools it needs; one
-that prints, asks a model or names any other tool is not tried. `--dry-run` reports the round and keeps
-nothing; `--rewrites N` bounds how many programs the model is asked to rewrite
-(60); `--include-driven` and `--include-tests` widen the sessions read, as for
-`programs`. What is kept goes to the memory store, where
-`mecha memory-session library` shows it. A round also counts, from the
-transcripts, which sessions were offered library functions and which they
-called.
+`sessions consolidate` asks a model to propose helpers from recorded
+programs in a build with memory. A rewrite counts only when replay from
+the program's own record reproduces the original result. Helpers may read
+through the same tools as a program. A helper that prints, asks a model
+or names another kind of tool is refused.
+
+- **Clean helpers** need matching rewrites in two sessions. The supplying
+  program and every program the proposer saw must come from runs recorded
+  as clean. The `code` description lists their signatures and summaries.
+- **Outside helpers** need matching rewrites in three sessions. A separate
+  proposal can draw on programs written after outside content arrived.
+  Call `helpers()` in a program to list their signatures and summaries.
+  One is defined only in a program that names it. Listing them or naming
+  one, even through another helper, marks the result as outside content. That arms the
+  conversation's untrusted input flag, even if the program fails.
+
+The report gives the numbers proposed, tried and admitted for each pass.
+With `--json`, a skipped pass is `null` under `tiers`. `--dry-run` reports
+the round without saving it. `--rewrites N` bounds the number of programs
+rewritten across both tiers (default 60). `--include-driven` and
+`--include-tests` widen the sessions read as for `programs`. A round also
+counts which functions each session was offered and called. Run
+`mecha memory-session library` to see what the memory store kept.
 
 ## `replay`
 

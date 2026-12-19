@@ -18,6 +18,7 @@ fn reply(helpers: &[&str]) -> String {
 /// back as it was.
 struct Scripted {
     proposal: String,
+    second: Option<String>,
     asked: Mutex<Vec<String>>,
 }
 
@@ -25,6 +26,7 @@ impl Scripted {
     fn proposing(helpers: &[&str]) -> Self {
         Scripted {
             proposal: reply(helpers),
+            second: None,
             asked: Mutex::new(Vec::new()),
         }
     }
@@ -37,7 +39,13 @@ impl Model for Scripted {
     }
     async fn ask(&self, system: &str, user: &str) -> Result<String> {
         if system == PROPOSE_SYSTEM {
-            self.asked.lock().unwrap().push(user.to_string());
+            let mut asked = self.asked.lock().unwrap();
+            asked.push(user.to_string());
+            if asked.len() == 2 {
+                if let Some(second) = &self.second {
+                    return Ok(second.clone());
+                }
+            }
             return Ok(self.proposal.clone());
         }
         let program = fenced(user).unwrap();
@@ -206,6 +214,8 @@ async fn a_helper_that_reads_is_admitted_with_the_tools_it_needs() {
     let model = Scripted::proposing(&[READS, PAIR]);
     let round = round_again(&corpus, &Library::default(), &model).await;
     assert_eq!(round.report.admitted, ["spans", "pair"]);
+    assert_eq!(round.report.outside, None);
+    assert_eq!(model.asked.lock().unwrap().len(), 1);
     let read: BTreeSet<String> = ["fs_read".to_string()].into();
     assert_eq!(round.functions[0].tools, read);
     assert_eq!(round.functions[1].tools, read);
@@ -299,20 +309,25 @@ async fn a_round_admits_what_replay_and_two_sessions_bear_out() {
     )
     .await
     .unwrap();
-    // The proposer read the clean programs and no other.
+    // The clean prompt is unchanged. Only the second pass sees all seven.
     let asked = model.asked.lock().unwrap().clone();
-    assert_eq!(asked.len(), 1);
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[1].matches("# --- program").count(), 7);
     assert_eq!(asked[0].matches("# --- program").count(), 6);
-    assert_eq!(round.report.shown, 6);
+    assert_eq!(round.report.shown, 13);
     assert_eq!(
         round.report.refused,
         vec![
+            ("tiny".to_string(), Refused::Small),
+            ("show".to_string(), Refused::Reaches("print".into())),
+            ("spans".to_string(), Refused::NameTaken),
+            ("pair".to_string(), Refused::NameTaken),
             ("tiny".to_string(), Refused::Small),
             ("show".to_string(), Refused::Reaches("print".into()))
         ]
     );
     let r = &round.report;
-    assert_eq!((r.proposed, r.rewrites, r.stood, r.changed), (4, 7, 3, 1));
+    assert_eq!((r.proposed, r.rewrites, r.stood, r.changed), (8, 7, 3, 1));
     assert_eq!((r.no_program, r.no_call, r.redefined), (1, 1, 1));
     assert_eq!(r.tried.len(), 2);
     // `pair` reproduced for one program: not enough. `spans` is reached by
@@ -328,7 +343,7 @@ async fn a_round_admits_what_replay_and_two_sessions_bear_out() {
     assert_eq!(spans.proposer, "scripted");
     assert_eq!(spans.shown.len(), 6);
     assert!(!spans.shown.contains("s0:c1"));
-    assert_eq!(round.shown.len(), 6);
+    assert_eq!(round.shown.len(), 7);
     let supported: Vec<(&str, Origin)> = round
         .supports
         .iter()
@@ -376,10 +391,14 @@ async fn a_round_admits_what_replay_and_two_sessions_bear_out() {
     let next = round_again(&corpus, &library, &again).await;
     assert_eq!(
         next.report.refused,
-        vec![("spans".to_string(), Refused::NameTaken)]
+        vec![
+            ("spans".to_string(), Refused::NameTaken),
+            ("spans".to_string(), Refused::NameTaken),
+            ("pair".to_string(), Refused::NameTaken)
+        ]
     );
     assert_eq!(next.report.unsupported, ["pair"]);
-    assert!(next.functions.is_empty() && next.snapshot.is_none() && next.shown.is_empty());
+    assert!(next.functions.is_empty() && next.snapshot.is_none());
     assert_eq!(next.supports.len(), 3);
     assert!(again.asked.lock().unwrap()[0].contains("These helpers already exist"));
 
@@ -411,11 +430,9 @@ async fn round_again(corpus: &[Program], library: &Library, model: &Scripted) ->
     .unwrap()
 }
 
-/// Two programs in one session, or programs none of which is clean, admit
-/// nothing; and with fewer clean programs than a helper needs, the model
-/// is not asked.
+/// Only a clean supplier can support a proposal from the clean pass.
 #[tokio::test]
-async fn one_session_or_no_clean_program_admits_nothing() {
+async fn the_clean_pass_still_needs_two_sessions_and_a_clean_supplier() {
     let model = Scripted::proposing(&[SPANS]);
     let one_session = vec![
         program("s1", "c1", Origin::Clean, "# spans"),
@@ -443,8 +460,9 @@ async fn one_session_or_no_clean_program_admits_nothing() {
         program("s3", "c1", Origin::Untrusted, "# spans"),
     ];
     let round = round_again(&lone, &Library::default(), &model).await;
-    assert_eq!((round.report.shown, round.report.rewrites), (1, 0));
-    assert_eq!(model.asked.lock().unwrap().len(), before);
+    assert_eq!((round.report.shown, round.report.rewrites), (2, 2));
+    assert!(round.report.clean.is_none() && round.functions.is_empty());
+    assert_eq!(model.asked.lock().unwrap().len(), before + 1);
 }
 
 /// Two helpers that call each other have no id and are not tried.
@@ -493,4 +511,123 @@ fn a_sample_takes_a_session_at_a_time_and_moves_with_the_turn() {
     assert_eq!(keys(99, 0).len(), 8);
     assert!(keys(99, 3).iter().all(|k| !k.starts_with("z:")));
     assert_eq!(sample(&corpus, 99, 0, false).len(), 9);
+}
+
+#[tokio::test]
+async fn tier_outside_needs_three_sessions_and_uses_corpus_order() {
+    let mut corpus = vec![
+        program("z", "c1", Origin::Untrusted, "# spans"),
+        program("a", "c1", Origin::Untrusted, "# spans"),
+        program("a", "c2", Origin::Untrusted, "# spans"),
+        program("b", "c1", Origin::Untrusted, "# spans # changes"),
+    ];
+    let model = Scripted::proposing(&[SPANS]);
+    let two = round_again(&corpus, &Library::default(), &model).await;
+    assert_eq!(model.asked.lock().unwrap().len(), 1);
+    assert!(two.functions.is_empty());
+    assert_eq!(two.report.clean, None);
+    assert_eq!(
+        two.report.outside,
+        Some(Counts {
+            proposed: 1,
+            tried: 1,
+            admitted: 0
+        })
+    );
+    corpus.push(program("b", "c2", Origin::Untrusted, "# spans"));
+    let three = round_again(&corpus, &Library::default(), &model).await;
+    assert_eq!(three.report.admitted, ["spans"]);
+    assert_eq!(three.functions[0].session, "z");
+    assert_eq!(three.functions[0].shown.len(), corpus.len());
+    assert!(three.shown.iter().all(|s| s.origin == Origin::Untrusted));
+    let limits = Limits {
+        programs: 5,
+        ..Default::default()
+    };
+    let short = round(
+        &corpus,
+        &Library::default(),
+        &model,
+        &Replayed,
+        &host(),
+        &limits,
+    )
+    .await
+    .unwrap();
+    assert_eq!((short.report.stood, short.report.changed), (4, 1));
+    assert!(short.functions.is_empty());
+}
+
+#[tokio::test]
+async fn tier_passes_share_names_and_replay_but_keep_their_own_evidence() {
+    let corpus = [
+        program("a", "c1", Origin::Clean, "# pair"),
+        program("b", "c1", Origin::Clean, "# pair"),
+        program("c", "c1", Origin::Untrusted, "# pair"),
+    ];
+    let mut model = Scripted::proposing(&[SPANS]);
+    model.second = Some(reply(&[SPANS, PAIR]));
+    let limits = Limits {
+        shown: 2,
+        ..Default::default()
+    };
+    let result = round(
+        &corpus,
+        &Library::default(),
+        &model,
+        &Replayed,
+        &host(),
+        &limits,
+    )
+    .await
+    .unwrap();
+    let report = result.report;
+    assert_eq!(
+        report.clean,
+        Some(Counts {
+            proposed: 1,
+            tried: 1,
+            admitted: 1
+        })
+    );
+    assert_eq!(
+        report.outside,
+        Some(Counts {
+            proposed: 2,
+            tried: 1,
+            admitted: 1
+        })
+    );
+    assert_eq!(report.refused, [("spans".to_string(), Refused::NameTaken)]);
+    assert_eq!(report.rewrites, 3);
+    assert_eq!(result.shown.len(), 3);
+    let library = fold(Kept {
+        shown: result.shown,
+        supports: result.supports,
+        functions: result.functions,
+        snapshots: vec![result.snapshot.unwrap()],
+        ..Default::default()
+    });
+    assert_eq!(library.on_offer().len(), 2);
+    let clean = &library.entries[0];
+    let outside = &library.entries[1];
+    assert_eq!(clean.tier, Tier::Clean);
+    assert_eq!(outside.tier, Tier::Outside);
+    assert_eq!(outside.function.session, "a");
+    assert!(!clean.function.shown.contains("c:c1"));
+    assert!(outside.function.shown.contains("c:c1"));
+    assert!(outside.function.calls.contains(&clean.function.id));
+    let again = Scripted::proposing(&[]);
+    round_again(&corpus, &library, &again).await;
+    let asked = again.asked.lock().unwrap();
+    assert!(asked[0].contains(SPANS) && !asked[0].contains(PAIR));
+    assert!(asked[1].contains(PAIR));
+}
+
+#[tokio::test]
+async fn tier_empty_passes_have_no_counts_or_model_calls() {
+    let model = Scripted::proposing(&[SPANS]);
+    let result = round_again(&[], &Library::default(), &model).await;
+    assert_eq!((result.report.clean, result.report.outside), (None, None));
+    assert!(model.asked.lock().unwrap().is_empty());
 }

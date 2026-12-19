@@ -11,14 +11,12 @@
 //!   source and the ids of the library functions it calls. A changed
 //!   function is another function; nothing that was checked against the
 //!   old one is checked against the new one by sharing a name.
-//! - **Text comes only from a program written in a clean run.** A
-//!   [`Function`] names the [`Support`] whose program supplied its text,
-//!   and [`fold`] drops a function whose named support is missing or is
-//!   not [`Origin::Clean`](crate::learning::Origin). A program is judged
-//!   by the run it was written in, not by how its session ended
-//!   (`Session::taint_of_calls`): outside content that arrived in a later
-//!   run was never before the model that wrote it. A program that is not
-//!   clean counts as support and supplies no text.
+//! - **The tier follows the evidence.** [`fold`] requires the named
+//!   support and every program shown to the proposer. Only when all were
+//!   written in clean runs may the signature and gloss enter a cached
+//!   prompt. Other functions are defined too, but listing or reaching
+//!   them marks the result as outside content.
+//!   [`crate::session::Session::taint_of_calls`] judges each run.
 //! - **Counts are folded, never stored.** Offered, called, held and failed
 //!   are read off the [`Offer`] records every time; an entry holds none.
 //! - **What runs are offered is a snapshot.** A consolidation writes a new
@@ -76,8 +74,7 @@ impl Support {
 
 /// A program a proposer was shown when it wrote a function. A model that
 /// read a program may have carried any of it into what it wrote, so a
-/// function depends on every program its proposer was shown, and only a
-/// program written in a clean run is shown.
+/// function depends on every program its proposer was shown.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Shown {
     pub session: String,
@@ -283,13 +280,21 @@ pub const ESTABLISHED_AFTER: usize = 2;
 /// called this many times.
 pub const JUDGED_AFTER: usize = 3;
 
+/// Derived from the records that supplied a function, never stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tier {
+    Clean,
+    Outside,
+}
+
 /// One function with everything counted against it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
+    pub tier: Tier,
     pub function: Function,
     pub name: Option<Name>,
-    /// The programs its rewrite was checked against, oldest first. Never
-    /// empty: the first is the one that supplied the text.
+    /// The programs its rewrite was checked against, oldest first.
+    /// The definition names the one that supplied the text.
     pub support: Vec<Support>,
     /// Runs that were offered it.
     pub offered: usize,
@@ -340,9 +345,7 @@ pub struct Library {
     pub entries: Vec<Entry>,
     /// The newest snapshot, if one was ever written.
     pub snapshot: Option<Snapshot>,
-    /// Function records dropped: no clean support supplied their text, a
-    /// program their proposer was shown is not kept as clean, or their id
-    /// is not the hash of what they hold.
+    /// Function records with missing evidence or a mismatched content id.
     pub refused: usize,
 }
 
@@ -455,6 +458,7 @@ pub fn unkept(counted: Vec<Offer>, kept: &[Offer]) -> Vec<Offer> {
 /// One function as a run is offered it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Offered {
+    pub tier: Tier,
     pub id: String,
     pub name: String,
     /// Its `def` line without the `def` and the colon.
@@ -463,6 +467,16 @@ pub struct Offered {
     pub source: String,
     pub calls: BTreeSet<String>,
     pub tools: BTreeSet<String>,
+}
+
+impl Offered {
+    fn line(&self) -> String {
+        if self.gloss.is_empty() {
+            self.signature.clone()
+        } else {
+            format!("{}: {}", self.signature, self.gloss)
+        }
+    }
 }
 
 /// What a run's programs may call beside the host's functions: a
@@ -515,24 +529,67 @@ impl Offering {
 
     /// The definitions, as the text that runs ahead of a program.
     pub fn prelude(&self) -> String {
-        let mut text = String::new();
-        for function in &self.functions {
-            text.push_str(function.source.trim_end());
-            text.push_str("\n\n");
-        }
-        text
+        definitions(self.functions.iter().map(|f| f.source.as_str()))
     }
 
-    /// A line a function, for the model: what it is called with and what
-    /// it is for.
+    /// The definitions that run ahead of `program`. An outside function is
+    /// defined only for a program that names one
+    /// ([`Offering::reaches_outside`]), which is a program whose result is
+    /// already marked as from outside. In any other program it does not
+    /// exist, so nothing the program does (listing its globals, reading a
+    /// docstring, building a name from pieces) can bring an outside
+    /// function's text into a result that is not marked.
+    pub fn prelude_for(&self, program: &str) -> String {
+        let outside = self.reaches_outside(program);
+        definitions(
+            self.functions
+                .iter()
+                .filter(|f| outside || f.tier == Tier::Clean)
+                .map(|f| f.source.as_str()),
+        )
+    }
+
+    /// Only clean text may enter the cached tool description.
     pub fn listing(&self) -> String {
         self.functions
             .iter()
-            .map(|f| match f.gloss.is_empty() {
-                true => format!("  {}\n", f.signature),
-                false => format!("  {}: {}\n", f.signature, f.gloss),
-            })
+            .filter(|f| f.tier == Tier::Clean)
+            .map(|f| format!("  {}\n", f.line()))
             .collect()
+    }
+
+    pub fn has_outside(&self) -> bool {
+        self.functions.iter().any(|f| f.tier == Tier::Outside)
+    }
+
+    /// The answer to `helpers()`, in the offering's name order.
+    pub fn outside_listing(&self) -> Vec<String> {
+        let mut outside: Vec<_> = self
+            .functions
+            .iter()
+            .filter(|f| f.tier == Tier::Outside)
+            .collect();
+        outside.sort_by(|a, b| a.name.cmp(&b.name));
+        outside.into_iter().map(Offered::line).collect()
+    }
+
+    /// Check the program before adding the definitions themselves.
+    pub fn reaches_outside(&self, program: &str) -> bool {
+        if !self.has_outside() {
+            return false;
+        }
+        // By name as a word, not by call: a name bound to another and
+        // called through it is reached all the same, and a program that
+        // gives the name its own meaning is only marked when it need not
+        // have been.
+        let reached = reached(
+            self.functions
+                .iter()
+                .map(|f| (&f.id, &f.calls, consolidate::names(program, &f.name))),
+        );
+        self.functions
+            .iter()
+            .any(|f| f.tier == Tier::Outside && reached.contains(&f.id))
     }
 
     pub fn carried(&self) -> Carried {
@@ -543,58 +600,94 @@ impl Offering {
     }
 }
 
+fn calls_library(program: &str, name: &str) -> bool {
+    consolidate::calls(program, name) && !consolidate::defines(program, name)
+}
+
+/// Offer counts and provenance follow the same calls, including indirect ones.
+fn reached<'a>(
+    functions: impl Iterator<Item = (&'a String, &'a BTreeSet<String>, bool)>,
+) -> BTreeSet<String> {
+    let mut edges = std::collections::BTreeMap::new();
+    let mut pending = Vec::new();
+    for (id, calls, direct) in functions {
+        edges.insert(id, calls);
+        if direct {
+            pending.push(id);
+        }
+    }
+    let mut seen = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if seen.insert(id.clone()) {
+            if let Some(calls) = edges.get(id) {
+                pending.extend(calls.iter());
+            }
+        }
+    }
+    seen
+}
+
 impl Carried {
     /// The offered functions `program` reaches: those it calls by name,
     /// read as text, and those they call in turn. A function used only
     /// through another is used all the same, as a round counts it.
     pub fn called(&self, program: &str, kept: &[Function]) -> BTreeSet<String> {
-        let mut called: BTreeSet<String> = kept
-            .iter()
-            .filter(|f| self.offered.contains(&f.id))
-            .filter(|f| {
-                // A program that gives the name its own meaning ran its own
-                // function, not the library's.
-                consolidate::helpers(&f.source).iter().any(|h| {
-                    consolidate::calls(program, &h.name) && !consolidate::defines(program, &h.name)
-                })
-            })
-            .map(|f| f.id.clone())
-            .collect();
-        loop {
-            let reached: BTreeSet<String> = kept
-                .iter()
-                .filter(|f| called.contains(&f.id))
-                .flat_map(|f| f.calls.iter().cloned())
-                .filter(|id| self.offered.contains(id) && !called.contains(id))
-                .collect();
-            if reached.is_empty() {
-                return called;
-            }
-            called.extend(reached);
+        let mut called = reached(
+            kept.iter()
+                .filter(|f| self.offered.contains(&f.id))
+                .map(|f| {
+                    let direct = consolidate::helpers(&f.source)
+                        .iter()
+                        .any(|h| calls_library(program, &h.name));
+                    (&f.id, &f.calls, direct)
+                }),
+        );
+        called.retain(|id| self.offered.contains(id));
+        called
+    }
+
+    /// Restore exactly the carried ids, including functions since retired.
+    /// A missing definition makes the whole program unreplayable.
+    pub fn offering(&self, library: &Library) -> Option<Offering> {
+        let mut functions = Vec::new();
+        for id in &self.offered {
+            let entry = library.entries.iter().find(|e| e.function.id == *id)?;
+            functions.push(offered(entry)?);
         }
+        functions.sort_by(|a, b| a.name.cmp(&b.name));
+        Some(Offering {
+            snapshot: self.snapshot,
+            functions,
+        })
     }
 
     /// The definitions a run carried, from the functions still kept, in
     /// the order the run had them. `None` when one is gone: its programs
     /// cannot be run again as they ran.
     pub fn prelude(&self, kept: &[Function]) -> Option<String> {
-        let mut found: Vec<Offered> = Vec::new();
+        let mut found = Vec::new();
         for id in &self.offered {
-            found.push(offered(kept.iter().find(|f| f.id == *id)?, None)?);
+            let f = kept.iter().find(|f| f.id == *id)?;
+            let helper = consolidate::helpers(&f.source).into_iter().next()?;
+            found.push((helper.name, f.source.as_str()));
         }
-        found.sort_by(|a, b| a.name.cmp(&b.name));
-        Some(
-            Offering {
-                snapshot: self.snapshot,
-                functions: found,
-            }
-            .prelude(),
-        )
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        Some(definitions(found.into_iter().map(|(_, source)| source)))
     }
 }
 
+fn definitions<'a>(sources: impl Iterator<Item = &'a str>) -> String {
+    let mut text = String::new();
+    for source in sources {
+        text.push_str(source.trim_end());
+        text.push_str("\n\n");
+    }
+    text
+}
+
 /// A function as it is offered. `None` when its text holds no `def`.
-fn offered(function: &Function, name: Option<&Name>) -> Option<Offered> {
+fn offered(entry: &Entry) -> Option<Offered> {
+    let function = &entry.function;
     let helper = consolidate::helpers(&function.source).into_iter().next()?;
     let first = function.source.lines().next()?.trim();
     let signature = first
@@ -604,10 +697,15 @@ fn offered(function: &Function, name: Option<&Name>) -> Option<Offered> {
         .trim()
         .to_string();
     Some(Offered {
+        tier: entry.tier,
         id: function.id.clone(),
         name: helper.name,
         signature,
-        gloss: name.map(|n| n.gloss.clone()).unwrap_or_default(),
+        gloss: entry
+            .name
+            .as_ref()
+            .map(|n| n.gloss.clone())
+            .unwrap_or_default(),
         source: function.source.clone(),
         calls: function.calls.clone(),
         tools: function.tools.clone(),
@@ -619,17 +717,36 @@ impl Library {
     /// ([`Offering::admitted`]). `None` when no snapshot was ever written.
     pub fn offering(&self) -> Option<Offering> {
         let snapshot = self.snapshot.as_ref()?.n;
-        let mut functions: Vec<Offered> = self
-            .on_offer()
-            .into_iter()
-            .filter_map(|e| offered(&e.function, e.name.as_ref()))
-            .collect();
+        let mut functions: Vec<Offered> = self.on_offer().into_iter().filter_map(offered).collect();
         functions.sort_by(|a, b| a.name.cmp(&b.name));
         Some(Offering {
             snapshot,
             functions,
         })
     }
+}
+
+fn tier_of(function: &Function, supports: &[Support], shown: &[Shown]) -> Option<Tier> {
+    if function.id != function_id(&function.source, &function.calls) {
+        return None;
+    }
+    let id = function.support_id();
+    // A matching clean record is exactly the old fold's proof. An
+    // empty set of matches must reject the definition in either tier.
+    let mut clean = supports
+        .iter()
+        .filter(|s| s.source_id() == id)
+        .map(|s| s.origin == Origin::Clean)
+        .max()?;
+    for key in &function.shown {
+        // Even an outside function needs every input to survive a forget.
+        clean &= shown
+            .iter()
+            .filter(|s| s.key() == *key)
+            .map(|s| s.origin == Origin::Clean)
+            .max()?;
+    }
+    Some(if clean { Tier::Clean } else { Tier::Outside })
 }
 
 /// Records in the order they were kept, to the library. The same function
@@ -641,19 +758,10 @@ pub fn fold(kept: Kept) -> Library {
         ..Library::default()
     };
     for function in kept.functions {
-        let supplied = kept
-            .supports
-            .iter()
-            .any(|s| s.source_id() == function.support_id() && s.origin == Origin::Clean);
-        let shown = function.shown.iter().all(|key| {
-            kept.shown
-                .iter()
-                .any(|s| s.key() == *key && s.origin == Origin::Clean)
-        });
-        if !supplied || !shown || function.id != function_id(&function.source, &function.calls) {
+        let Some(tier) = tier_of(&function, &kept.supports, &kept.shown) else {
             library.refused += 1;
             continue;
-        }
+        };
         if library.entries.iter().any(|e| e.function.id == function.id) {
             continue;
         }
@@ -670,6 +778,7 @@ pub fn fold(kept: Kept) -> Library {
             .find(|n| n.function == function.id)
             .cloned();
         library.entries.push(Entry {
+            tier,
             function,
             name,
             support,
@@ -760,12 +869,8 @@ mod tests {
         assert_eq!(a.len(), 64);
     }
 
-    /// Text is taken only from a clean program: a function whose named
-    /// support is untrusted, absent, or belongs to another function is
-    /// refused, and so is one whose id is not its content. An untrusted
-    /// session still counts as support for a function a clean one supplied.
     #[test]
-    fn only_a_clean_support_supplies_text() {
+    fn tier_follows_the_supplier_and_requires_a_valid_definition() {
         let (clean, good) = admitted("s1", "def f(): return 1", &[]);
         let (mut tainted, from_tainted) = admitted("s2", "def g(): return 2", &[]);
         tainted.origin = Origin::Untrusted;
@@ -778,15 +883,21 @@ mod tests {
             functions: vec![good.clone(), from_tainted, orphan, forged],
             ..Kept::default()
         });
-        assert_eq!(library.refused, 3);
-        assert_eq!(library.entries.len(), 1);
+        assert_eq!(library.refused, 2);
+        assert_eq!(library.entries.len(), 2);
+        assert_eq!(library.entries[0].tier, Tier::Clean);
+        assert_eq!(library.entries[1].tier, Tier::Outside);
         assert_eq!(library.entries[0].function, good);
+        assert!(serde_json::to_value(&library.entries[1].function)
+            .unwrap()
+            .get("tier")
+            .is_none());
         assert_eq!(library.entries[0].support.len(), 2);
         assert_eq!(library.entries[0].sessions(), 2);
     }
 
     /// A function written after reading other programs stands only while
-    /// each of them is kept, and kept as clean.
+    /// each of them is kept. Any outside input keeps it out of the prefix.
     #[test]
     fn a_function_stands_on_every_program_its_proposer_was_shown() {
         let (s, f) = admitted("s1", "def f(): return 1", &[]);
@@ -803,19 +914,20 @@ mod tests {
                 functions: vec![f.clone()],
                 ..Kept::default()
             })
-            .entries
-            .len()
         };
         let both = vec![
             shown("s1", "c1", Origin::Clean),
             shown("s2", "c7", Origin::Clean),
         ];
-        assert_eq!(entries(both.clone()), 1);
-        assert_eq!(entries(both[..1].to_vec()), 0);
+        assert_eq!(entries(both.clone()).entries[0].tier, Tier::Clean);
+        let outside = shown("s1", "c1", Origin::Untrusted);
         assert_eq!(
-            entries(vec![both[0].clone(), shown("s2", "c7", Origin::Untrusted)]),
-            0
+            entries(vec![outside.clone(), both[1].clone()]).entries[0].tier,
+            Tier::Outside
         );
+        let missing = entries(vec![outside]);
+        assert!(missing.entries.is_empty());
+        assert_eq!(missing.refused, 1);
     }
 
     /// The same text from two sessions is one entry, and the entry stays
@@ -866,6 +978,7 @@ mod tests {
     fn standing_follows_the_counts() {
         let (s, f) = admitted("s1", "def f(): return 1", &[]);
         let entry = |offered, called, held, failed| Entry {
+            tier: Tier::Clean,
             function: f.clone(),
             name: None,
             support: vec![s.clone()],

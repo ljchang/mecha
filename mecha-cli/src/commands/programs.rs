@@ -40,9 +40,9 @@ fn verdict_name(v: &Verdict) -> String {
 }
 
 #[cfg(feature = "memory-prototype")]
-fn kept_functions() -> Option<Vec<mecha_core::tool::library::Function>> {
+fn kept_library() -> Option<mecha_core::tool::library::Library> {
     let read = mecha_core::work::mecha_home()
-        .and_then(|home| mecha_core::memory_home::library_functions(&home));
+        .and_then(|home| mecha_core::memory_home::folded_library(&home));
     match read {
         Ok(functions) => Some(functions),
         Err(e) => {
@@ -56,7 +56,7 @@ fn kept_functions() -> Option<Vec<mecha_core::tool::library::Function>> {
 
 /// A build without memory holds no library, and no run it made carried one.
 #[cfg(not(feature = "memory-prototype"))]
-fn kept_functions() -> Option<Vec<mecha_core::tool::library::Function>> {
+fn kept_library() -> Option<mecha_core::tool::library::Library> {
     None
 }
 
@@ -133,8 +133,8 @@ pub async fn execute(
     };
     // Every kept library function, read once for a replay. A store that
     // cannot be read is said, and the programs that need it are not run.
-    let library: Option<Vec<mecha_core::tool::library::Function>> =
-        if do_replay { kept_functions() } else { None };
+    let library: Option<mecha_core::tool::library::Library> =
+        if do_replay { kept_library() } else { None };
 
     let scan = mecha_core::runlog::Scan {
         kind,
@@ -190,14 +190,14 @@ pub async fn execute(
         // does: a stored program names no run, so one written before a
         // resume under another snapshot runs after the later definitions
         // and may read as diverged.
-        let prelude = match Session::run_configs(&path)
+        let offering = match Session::run_configs(&path)
             .unwrap_or_default()
             .into_iter()
             .rev()
             .find_map(|c| c.library)
         {
-            None => Some(String::new()),
-            Some(carried) => library.as_ref().and_then(|kept| carried.prelude(kept)),
+            None => Some(Default::default()),
+            Some(carried) => library.as_ref().and_then(|kept| carried.offering(kept)),
         };
         for program in programs {
             let mut row = Row {
@@ -212,10 +212,10 @@ pub async fn execute(
                 unused: None,
             };
             if let Some(interpreter) = &interpreter {
-                let r = match &prelude {
-                    Some(prelude) => {
+                let r = match &offering {
+                    Some(offering) => {
                         let ran = replay::Stored {
-                            prelude: prelude.clone(),
+                            library: Some(offering.clone()),
                             ..program.clone()
                         };
                         replay::replay(&ran, &reach, interpreter.clone()).await

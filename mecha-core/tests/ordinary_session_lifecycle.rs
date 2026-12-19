@@ -8,17 +8,13 @@ use mecha_core::{
 };
 use std::{collections::BTreeSet, fs, path::PathBuf};
 struct Fixture {
-    root: PathBuf,
+    root: mecha_core::testdir::TestDir,
     request: SessionMemoryRequest,
     workspace: PathBuf,
 }
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("ordinary-lifecycle-{}", uuid::Uuid::new_v4()));
-        fs::create_dir(&root).unwrap();
+        let root = mecha_core::testdir::TestDir::new("ordinary-lifecycle");
         for p in ["db", "keys", "work", "sessions"] {
             mecha_core::create_private_dir(&root.join(p)).unwrap();
         }
@@ -121,11 +117,6 @@ impl Fixture {
         }))
         .unwrap();
         s.append(&Record::Outcome(outcome)).unwrap();
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 #[test]
@@ -282,7 +273,7 @@ fn forgetting_a_session_purges_its_records_and_its_sealed_files_and_no_others() 
     assert_eq!(listed(), after);
 }
 /// The library is kept in the store and read whole by its own reader. A
-/// function's text is taken only from a clean session's support; forgetting
+/// function needs the support that supplied it. Forgetting
 /// that session takes the function and its name, and leaves the support
 /// another session gave, the same function kept from another session, and
 /// the snapshot. None of it is found by the readers beside it.
@@ -315,10 +306,10 @@ fn the_library_is_kept_in_the_store_and_follows_its_sessions_forget() {
     };
     // No support kept: no text is taken.
     assert!(mem.retain_function(&function("first")).is_err());
-    // A session that held outside content supports and supplies nothing.
+    // A supporting program can also supply an outside definition below.
     mem.retain_support(&support("outside", Origin::Untrusted))
         .unwrap();
-    assert!(mem.retain_function(&function("outside")).is_err());
+
     // An id that is not the content is refused.
     mem.retain_support(&support("first", Origin::Clean))
         .unwrap();
@@ -416,10 +407,18 @@ fn the_library_is_kept_in_the_store_and_follows_its_sessions_forget() {
     recovery.retain_support(&other_support).unwrap();
     assert!(recovery.retain_function(&derived).is_err());
     recovery.retain_shown(&read(Origin::Untrusted)).unwrap();
-    assert!(recovery.retain_function(&derived).is_err());
-    recovery.retain_shown(&read(Origin::Clean)).unwrap();
     recovery.retain_function(&derived).unwrap();
-    assert_eq!(fold(recovery.library_kept().unwrap()).entries.len(), 2);
+    let library = fold(recovery.library_kept().unwrap());
+    assert_eq!(library.entries.len(), 2);
+    assert_eq!(
+        library
+            .entries
+            .iter()
+            .find(|e| e.function == derived)
+            .unwrap()
+            .tier,
+        mecha_core::tool::library::Tier::Outside
+    );
     assert_eq!(recovery.forget_session("read").unwrap().records, 2);
     let library = fold(recovery.library_kept().unwrap());
     assert_eq!((library.entries.len(), library.refused), (1, 0));
@@ -430,6 +429,12 @@ fn the_library_is_kept_in_the_store_and_follows_its_sessions_forget() {
     let library = fold(recovery.library_kept().unwrap());
     assert!(library.entries.is_empty() && library.on_offer().is_empty());
     assert_eq!(library.snapshot, Some(snapshot));
+    recovery.retain_function(&function("outside")).unwrap();
+    let library = fold(recovery.library_kept().unwrap());
+    assert_eq!(
+        library.entries[0].tier,
+        mecha_core::tool::library::Tier::Outside
+    );
 }
 
 #[test]
