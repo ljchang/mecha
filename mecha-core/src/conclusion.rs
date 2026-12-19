@@ -266,6 +266,22 @@ impl Calls {
         }
     }
 
+    /// The rows speak for the turn only where they are whole: no line was
+    /// skipped, and they account for every send the outcome counted as
+    /// refused. A failed append leaves no line to skip, and a host call
+    /// inside a code program is counted and never has a row. Otherwise the
+    /// outcome's counts stand, and partial rows only name the guard.
+    fn settle(&self, facts: Facts, skipped: bool) -> Ending {
+        if !skipped && self.sends >= facts.blocked_sends {
+            return self.ending(facts);
+        }
+        let mut ending = Calls::default().ending(facts);
+        if ending.conclusion == Conclusion::Blocked {
+            ending.blocked_by = self.guard;
+        }
+        ending
+    }
+
     fn ending(&self, mut facts: Facts) -> Ending {
         // Replace the denominator too. Mixing sources can make a partial
         // refusal look like every call was refused.
@@ -394,17 +410,7 @@ impl Turn {
 
     pub fn ending(&self, errored: bool, asked: bool) -> Ending {
         let facts = turn_facts(self.stats.as_ref(), errored, asked);
-        // A failed append can leave no line to skip. Compare blocked sends
-        // alone: RunStats also counts host calls inside a code program.
-        if !self.skipped && self.calls.sends >= facts.blocked_sends {
-            return self.calls.ending(facts);
-        }
-        // Partial rows can still name the guard of a block the outcome found.
-        let mut ending = Calls::default().ending(facts);
-        if ending.conclusion == Conclusion::Blocked {
-            ending.blocked_by = self.calls.guard;
-        }
-        ending
+        self.calls.settle(facts, self.skipped)
     }
 }
 
@@ -438,9 +444,11 @@ impl RunRecord {
                     });
                 // The board can show surviving checkpoints. Partial call
                 // counts cannot overrule the ledger or prove a clean finish.
-                if let Some(turn) = turn.filter(|t| !t.skipped) {
-                    ending = turn.calls.ending(facts);
-                } else if ending.conclusion == Conclusion::Done {
+                let whole = turn.as_ref().is_some_and(|t| !t.skipped);
+                if let Some(turn) = &turn {
+                    ending = turn.calls.settle(facts, turn.skipped);
+                }
+                if !whole && ending.conclusion == Conclusion::Done {
                     ending.conclusion = Conclusion::Unknown;
                 }
             }
@@ -483,7 +491,11 @@ pub fn of_live_turn(
     for call in convo.calls.iter() {
         calls.count(call);
     }
-    calls.ending(turn_facts(stats, errored, asked)).conclusion
+    // A host call inside a code program is counted in the stats and has
+    // no row here, so the rows may not lower the count of refused sends.
+    calls
+        .settle(turn_facts(stats, errored, asked), false)
+        .conclusion
 }
 
 #[cfg(test)]
@@ -727,6 +739,29 @@ mod tests {
         assert_eq!(turn.ending(false, false).conclusion, Conclusion::Blocked);
     }
 
+    /// A send refused inside a code program is counted in the run's stats
+    /// and has no call row of its own.
+    #[test]
+    fn a_send_refused_inside_a_program_is_not_cleared_by_the_programs_own_row() {
+        let mut convo = Conversation::new();
+        convo
+            .calls
+            .issue([("a", "code", &serde_json::json!({}))], false, &[], |_| {
+                crate::tool::effect::EffectClass::Read
+            });
+        let stats = RunStats {
+            stop_cause: Some(StopCause::Completed),
+            tool_calls: 2,
+            tool_denied: 1,
+            blocked_sends: 1,
+            ..RunStats::default()
+        };
+        assert_eq!(
+            of_live_turn(&convo, Some(&stats), false, false),
+            Conclusion::Blocked
+        );
+    }
+
     #[test]
     fn an_interlocked_harness_check_neither_blocks_nor_names_a_guard() {
         let mut convo = Conversation::new();
@@ -764,7 +799,7 @@ mod tests {
     }
 
     #[test]
-    fn the_scheduled_runs_calls_override_both_ledger_counts_in_either_direction() {
+    fn the_scheduled_runs_calls_raise_the_ledgers_counts_and_never_erase_a_refused_send() {
         let _home = crate::work::tests::HomeGuard::new();
         let dir = crate::session::Session::default_dir().unwrap();
         std::fs::create_dir_all(&dir).unwrap();
@@ -780,8 +815,10 @@ mod tests {
         row.blocked_sends = 1;
         row.tool_calls = 2;
         row.tool_denied = Some(2);
+        // The ledger counted a refused send the first turn's rows do not
+        // hold: a failed append. The rows cannot clear it.
         std::fs::write(&path, format!("{ran}\n{outcome}\n{send}\n{outcome}\n")).unwrap();
-        assert_eq!(row.conclusion(), Conclusion::Done);
+        assert_eq!(row.conclusion(), Conclusion::Blocked);
         std::fs::write(&path, format!("{outcome}\n{send}\n{outcome}\n")).unwrap();
         assert_eq!(row.conclusion(), Conclusion::Blocked);
     }
