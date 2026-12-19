@@ -633,6 +633,28 @@ call first is in the table's error row too, so the two counts overlap.
 Sessions recorded before this count existed
 hold none, so a zero does not mean no run failed.
 
+The **emotion readings** section (`emotions` in JSON) counts readings
+by condition and by emotion, and runs with each emotion. A single
+denial counts toward surprise, disappointment and guilt. A machine block
+counts toward the first two. A failed run or failed check also counts
+toward both. For these readings any measured difference from a step's
+call forecast counts as surprise, including fewer calls than expected.
+Only extra calls also count as disappointment. The plan table above
+keeps its threshold for large overruns.
+
+Only model calls contribute call readings. A late result counts for its
+original call. Unresolved calls are listed separately. Steps whose call
+ID cannot identify a single run count as readings without a run link
+(`unattributed`). Regret and goal drift are **not detected** (`null`).
+
+Each recorded crossing counts once toward boredom, even if the host
+rolled back the turn. The rate (`boredom_runs`) covers only runs whose
+writer could record individual crossings and whose outcome reports a
+crossing count that matches the records. New call rows mark that ability
+even at zero. Older totals still inform the run table above. An empty
+denominator gives `—` (`null` in JSON). Emotion names are computed for
+the report and never saved in sessions.
+
 `census` counts completed single-run sessions at least 24 hours old and
 estimates how often a failed tool succeeds in the next batch. It groups
 related sessions before estimating how much independent evidence is

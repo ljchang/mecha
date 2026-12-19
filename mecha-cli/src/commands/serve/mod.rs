@@ -6526,7 +6526,31 @@ mod boundary_tests {
         }
         // The first run ends; "second" gets its turn, "third" still waits.
         go.notify_one();
+        // Waited for on the page's own read, not on the count of requests alone:
+        // the first run's end also asks the model for the chat's name, and
+        // that request can be the second one while "second" is still on its
+        // way out of the line. On a slow runner the count then let the test
+        // through before the turn had started (the macOS job, 2026-12-18).
         in_flight(&asked, 2).await;
+        let mut started = false;
+        for _ in 0..500 {
+            let v = body(
+                app.clone()
+                    .oneshot(get(&format!("/api/chat/{key}")))
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            started = v["running"] == true
+                && v["waiting"]
+                    .as_array()
+                    .is_some_and(|w| w.iter().all(|m| m["request_id"] != "r-1"));
+            if started {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(started, "\"second\" never got its turn");
         let typed = body(app.clone().oneshot(send("fourth", "r-3")).await.unwrap()).await;
         assert_eq!(
             typed["waiting"], true,

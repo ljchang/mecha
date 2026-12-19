@@ -91,6 +91,7 @@ pub mod document;
 pub mod driven;
 pub mod embed;
 pub mod embedder;
+pub mod emotion;
 pub mod engine;
 pub mod engine_gate;
 pub mod eval;

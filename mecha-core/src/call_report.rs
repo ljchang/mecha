@@ -2,13 +2,14 @@
 //! strings, identifiers, digests or tool payloads leave this module.
 
 use crate::agent::StopCause;
+use crate::emotion::{Emotion, Reading};
 use crate::planning::{Feedback, Verification};
 use crate::runlog::Scan;
 use crate::session::call::{BlockedBy, Call, Disposition};
 use crate::session::{Record, RunStats, Session};
 use anyhow::Result;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[derive(Default, Serialize)]
@@ -29,6 +30,72 @@ pub struct CallReport {
     pub plan: PlanSteps,
     pub runs: RunTable,
     pub run_errors: RunErrors,
+    pub emotions: Emotions,
+}
+
+#[derive(Default, Serialize)]
+pub struct EmotionCounts {
+    pub readings: usize,
+    pub runs: usize,
+    /// Retained steps with no unambiguous link to a run contribute to
+    /// readings alone. A provider's call id can be empty or reused.
+    pub unattributed: usize,
+}
+
+#[derive(Serialize)]
+pub struct Emotions {
+    pub by_emotion: BTreeMap<Emotion, Option<EmotionCounts>>,
+    pub by_condition: BTreeMap<&'static str, usize>,
+    pub unresolved_calls: usize,
+    /// Only runs with a crossing-capable writer and a measured outcome
+    /// whose count agrees with the retained rows enter this rate. A
+    /// missing append cannot turn a stall into a measured zero. Raw
+    /// readings and runs above include repeats even after rollback.
+    pub boredom_runs: Cell,
+}
+
+impl Default for Emotions {
+    fn default() -> Self {
+        use Emotion::*;
+        Self {
+            by_emotion: BTreeMap::from([
+                (Surprise, Some(EmotionCounts::default())),
+                (Disappointment, Some(EmotionCounts::default())),
+                (Guilt, Some(EmotionCounts::default())),
+                (Regret, None),
+                (Boredom, Some(EmotionCounts::default())),
+                (GoalDrift, None),
+            ]),
+            by_condition: BTreeMap::new(),
+            unresolved_calls: 0,
+            boredom_runs: Cell::default(),
+        }
+    }
+}
+
+impl Emotions {
+    fn add(&mut self, reading: Reading, mut run: Option<&mut Run>) {
+        *self
+            .by_condition
+            .entry(reading.condition.name())
+            .or_default() += 1;
+        for &emotion in reading.emotions() {
+            let counts = self
+                .by_emotion
+                .entry(emotion)
+                .or_default()
+                .get_or_insert_default();
+            counts.readings += 1;
+            if let Some(run) = &mut run {
+                counts.runs += usize::from(run.emotions.insert(emotion));
+            } else if matches!(reading.condition, crate::emotion::Condition::RunError(_)) {
+                // An error closes one run even when there was no call.
+                counts.runs += 1;
+            } else {
+                counts.unattributed += 1;
+            }
+        }
+    }
 }
 
 /// Runs a host recorded as having come back as an error
@@ -201,6 +268,8 @@ impl Cell {
 struct Waiting {
     harness: bool,
     effect: &'static str,
+    run_id: String,
+    batch: usize,
 }
 
 #[derive(Default)]
@@ -210,6 +279,9 @@ struct Run {
     blocked: bool,
     outcome: Option<RunStats>,
     errored: bool,
+    emotions: BTreeSet<Emotion>,
+    repeat_records: bool,
+    repeats: usize,
 }
 
 impl RunTable {
@@ -293,11 +365,12 @@ impl CallReport {
         Ok(report)
     }
 
-    /// Call counts only. The run table says what came before a run's
+    /// Call counts and readings only. The run table says what came before a run's
     /// ending, and a late result came after it.
     fn settle_late(
         &mut self,
         waiting: &mut BTreeMap<String, Vec<Waiting>>,
+        runs: &mut BTreeMap<String, Run>,
         id: &str,
         is_error: bool,
     ) -> bool {
@@ -313,6 +386,12 @@ impl CallReport {
         if let Some(counts) = calls.by_effect.get_mut(call.effect) {
             counts.settle_late(is_error);
         }
+        if is_error && !call.harness {
+            self.emotions.add(
+                Reading::late_failure(&call.run_id, call.batch),
+                runs.get_mut(&call.run_id),
+            );
+        }
         true
     }
 
@@ -320,6 +399,9 @@ impl CallReport {
         let mut runs: BTreeMap<String, Run> = BTreeMap::new();
         let mut pending = None;
         let mut feedback = Vec::new();
+        // Rewrites retain step call ids, but can move or remove messages.
+        // Attribute a retained step only if its id names one model run.
+        let mut issuers: BTreeMap<String, Option<String>> = BTreeMap::new();
         // Oldest first under each id. A provider may reuse an id across runs.
         let mut waiting: BTreeMap<String, Vec<Waiting>> = BTreeMap::new();
         // The id an erroring late result just settled. The writer books the
@@ -354,6 +436,20 @@ impl CallReport {
                         continue;
                     };
                     slot.insert(failed);
+                    run.repeat_records |= call.repeat_records;
+                    if !call.harness && !call.tool_use_id.is_empty() {
+                        issuers
+                            .entry(call.tool_use_id.clone())
+                            .and_modify(|id| {
+                                if id.as_ref() != Some(&call.run_id) {
+                                    *id = None;
+                                }
+                            })
+                            .or_insert_with(|| Some(call.run_id.clone()));
+                    }
+                    if let Some(reading) = Reading::call(&call) {
+                        self.emotions.add(reading, Some(run));
+                    }
                     run.blocked |= matches!(call.disposition, Disposition::Blocked);
                     if matches!(call.disposition, Disposition::Pending)
                         && !call.tool_use_id.is_empty()
@@ -364,6 +460,8 @@ impl CallReport {
                             .push(Waiting {
                                 harness: call.harness,
                                 effect: call.effect.as_str(),
+                                run_id: call.run_id.clone(),
+                                batch: call.batch,
                             });
                     }
                     self.rows_read += 1;
@@ -379,6 +477,24 @@ impl CallReport {
                         .or_default()
                         .add(&call);
                     pending = Some(call.run_id);
+                }
+                Ok(Record::Repeat {
+                    session_id,
+                    run_id,
+                    batch,
+                    rung,
+                    ..
+                }) => {
+                    // The call row's guard: a line from another session's
+                    // file is no reading of this one.
+                    if session_id != session || run_id.is_empty() {
+                        self.unreadable_rows += 1;
+                        continue;
+                    }
+                    let run = runs.entry(run_id.clone()).or_default();
+                    run.repeats += 1;
+                    self.emotions
+                        .add(Reading::repeat(&run_id, batch, rung), Some(run));
                 }
                 // RunStats has no run_id. record_run writes one block of
                 // calls, then metadata, then the host may write an outcome.
@@ -399,9 +515,11 @@ impl CallReport {
                     self.run_errors.recorded += 1;
                     self.run_errors.rolled_back += usize::from(rolled_back);
                     *self.run_errors.by_class.entry(class.as_str()).or_default() += 1;
-                    if let Some(run) = pending.take().and_then(|id| runs.get_mut(&id)) {
-                        run.errored = true;
+                    let mut run = pending.take().and_then(|id| runs.get_mut(&id));
+                    if let Some(r) = &mut run {
+                        r.errored = true;
                     }
+                    self.emotions.add(Reading::run_error(class), run);
                 }
                 Ok(
                     Record::Notes { .. }
@@ -431,13 +549,13 @@ impl CallReport {
                     ..
                 }) => {
                     pending = None;
-                    let settled = self.settle_late(&mut waiting, &tool_use_id, is_error);
+                    let settled = self.settle_late(&mut waiting, &mut runs, &tool_use_id, is_error);
                     twin = (settled && is_error).then_some(tool_use_id);
                 }
                 Ok(Record::LateFailure { tool_use_id, .. }) => {
                     pending = None;
                     if paired.as_ref() != Some(&tool_use_id) {
-                        self.settle_late(&mut waiting, &tool_use_id, true);
+                        self.settle_late(&mut waiting, &mut runs, &tool_use_id, true);
                     }
                 }
                 Ok(Record::Rewrite { messages }) => {
@@ -450,8 +568,11 @@ impl CallReport {
                     // A broken final call need not orphan its siblings' outcome.
                     // Preserve an existing match only with both IDs intact.
                     if let Ok(row) = serde_json::from_str::<serde_json::Value>(line) {
-                        if row["record"] == "call" {
-                            self.unreadable_call_rows += 1;
+                        // A repeat row sits in the same slot, between the
+                        // call rows and the outcome, and the writer may
+                        // leave one half-written.
+                        if row["record"] == "call" || row["record"] == "repeat" {
+                            self.unreadable_call_rows += usize::from(row["record"] == "call");
                             if row["session_id"] == session
                                 && pending.as_ref().is_some_and(|id| row["run_id"] == *id)
                             {
@@ -464,14 +585,31 @@ impl CallReport {
             }
         }
         // A damaged record could itself be the only call.
-        if runs.is_empty() && before == self.unreadable_rows {
+        if runs.values().all(|run| run.failures.is_empty()) && before == self.unreadable_rows {
             self.sessions_without_call_records += 1;
         }
-        for run in runs.into_values() {
-            self.runs.add(run);
-        }
+        self.emotions.unresolved_calls = self.model.total.no_outcome;
         for f in feedback {
             self.plan.add(&f);
+            for step in &f.steps {
+                let issuer = step
+                    .call_id
+                    .as_ref()
+                    .and_then(|id| issuers.get(id))
+                    .and_then(Option::as_ref);
+                for reading in Reading::step(step) {
+                    self.emotions
+                        .add(reading, issuer.and_then(|id| runs.get_mut(id)));
+                }
+            }
+        }
+        for run in runs.into_values().filter(|r| !r.failures.is_empty()) {
+            if let Some(rungs) = run.outcome.as_ref().and_then(|o| o.boredom_rungs) {
+                if (run.repeat_records || run.repeats > 0) && run.repeats == rungs.count as usize {
+                    self.emotions.boredom_runs.observe(run.repeats > 0);
+                }
+            }
+            self.runs.add(run);
         }
     }
 }
@@ -498,7 +636,9 @@ mod tests {
                 })
             );
             for mut row in rows {
-                if row["record"] == "call" {
+                if row["record"] == "call"
+                    || (row["record"] == "repeat" && row.get("session_id").is_none())
+                {
                     row["session_id"] = json!(session);
                 }
                 text.push_str(&format!("{row}\n"));
@@ -526,6 +666,171 @@ mod tests {
             "disposition":disposition, "is_error":true, "not_dispatched":false,
             "input_sha256":"fixture","input_bytes":1,"completion_order":0
         })
+    }
+
+    #[test]
+    fn readings_follow_late_settlement_and_count_each_run_once() {
+        let home = Home::new();
+        let mut harness = waiting("h", 0, "job");
+        harness["harness"] = json!(true);
+        let mut met = call("r", 6, "ran");
+        met["is_error"] = json!(false);
+        home.write(
+            "a",
+            "chat",
+            vec![
+                waiting("old", 0, "job"),
+                harness,
+                late("job", true),
+                json!({"record":"late_failure","run":1,"tool_use_id":"job"}),
+                waiting("r", 0, "job"),
+                call("r", 1, "denied"),
+                call("r", 2, "blocked"),
+                call("r", 3, "unknown_tool"),
+                call("r", 4, "staged"),
+                call("r", 5, "not_dispatched"),
+                met,
+                call("r", 7, "future"),
+                call("r", 8, "unsettled"),
+                call("r", 9, "discarded"),
+                waiting("r", 10, "success"),
+                waiting("r", 11, "cut"),
+                json!({"record":"run_error","class":"transport"}),
+                json!({"record":"run_error","class":"other"}),
+                late("success", false),
+                late("job", true),
+                json!({"record":"taint","private":false,"untrusted":false}),
+                json!({"record":"late_failure","run":2,"tool_use_id":"job"}),
+                json!({"record":"late_failure","run":2,"tool_use_id":"cut"}),
+            ],
+        );
+        home.write("b", "chat", vec![call("r", 0, "ran")]);
+        let report = home.report();
+        let e = &serde_json::to_value(&report).unwrap()["emotions"];
+        assert_eq!(e["unresolved_calls"], 4);
+        assert_eq!(e["by_condition"]["call_failed"], 3);
+        assert_eq!(e["by_condition"]["run_error"], 2);
+        assert_eq!(e["by_emotion"]["surprise"]["readings"], 8);
+        assert_eq!(e["by_emotion"]["disappointment"]["runs"], 3);
+        assert_eq!(e["by_emotion"]["guilt"]["readings"], 1);
+        for name in ["regret", "goal_drift"] {
+            assert_eq!(e["by_emotion"].get(name), Some(&Value::Null));
+        }
+        assert_eq!(report.runs.all.failed.count, 1);
+    }
+
+    #[test]
+    fn a_damaged_repeat_row_keeps_its_run_s_outcome() {
+        let home = Home::new();
+        home.write(
+            "a",
+            "chat",
+            vec![
+                call("r", 0, "ran"),
+                json!({"record":"repeat","run_id":"r","batch":"zero",
+                    "rung":"change","tool":"fixture"}),
+                json!({"record":"outcome","boredom_rungs":{"count":1}}),
+            ],
+        );
+        let report = home.report();
+        assert_eq!(report.unreadable_rows, 1);
+        assert_eq!(report.unreadable_call_rows, 0);
+        assert_eq!(report.runs.with_outcome.runs, 1);
+        // One crossing reported and none readable: no measured rate.
+        assert_eq!(report.emotions.boredom_runs.denominator, 0);
+    }
+
+    #[test]
+    fn only_runs_with_observable_crossings_enter_the_boredom_rate() {
+        let home = Home::new();
+        let outcome = |count| json!({"record":"outcome","boredom_rungs":{"count":count}});
+        let repeat = |run, batch| {
+            json!({"record":"repeat","run_id":run,"batch":batch,
+            "rung":"future","tool":"fixture"})
+        };
+        let current = |run| {
+            let mut row = call(run, 0, "staged");
+            row["repeat_records"] = json!(true);
+            row
+        };
+        home.write(
+            "a",
+            "chat",
+            vec![
+                call("old", 0, "ran"),
+                outcome(1),
+                call("older", 0, "ran"),
+                outcome(0),
+                current("disabled"),
+                json!({"record":"outcome"}),
+            ],
+        );
+        let before = home.report();
+        assert_eq!(before.runs.all.repeats.denominator, 2);
+        assert_eq!(
+            serde_json::to_value(&before).unwrap()["emotions"]["boredom_runs"].get("rate"),
+            Some(&Value::Null)
+        );
+        home.write(
+            "b",
+            "chat",
+            vec![
+                current("quiet"),
+                outcome(0),
+                current("stalled"),
+                repeat("stalled", 0),
+                repeat("stalled", 1),
+                // Another session's line, copied into this file: no reading.
+                json!({"record":"repeat","session_id":"elsewhere","run_id":"stalled",
+                    "batch":2,"rung":"change","tool":"fixture"}),
+                outcome(2),
+                current("lost"),
+                outcome(1),
+                current("rollback"),
+                repeat("rollback", 0),
+                json!({"record":"run_error","rolled_back":true}),
+            ],
+        );
+        let report = home.report();
+        assert_eq!(report.runs.errored.runs, 1);
+        let e = &serde_json::to_value(&report).unwrap()["emotions"];
+        assert_eq!(e["by_condition"]["repeat"], 3);
+        assert_eq!(e["by_emotion"]["boredom"]["runs"], 2);
+        assert_eq!(
+            e["boredom_runs"],
+            json!({"count":1,"denominator":2,"rate":0.5})
+        );
+    }
+
+    #[test]
+    fn retained_step_readings_share_a_run_with_their_model_call() {
+        let home = Home::new();
+        let message = json!({"role":"user","content":[],"planning":{"steps":[
+            {"step":"a","call_id":"reused","expected_calls":2,"actual_calls":6,"verification":"failed"},
+            {"step":"b","call_id":"reused","expected_calls":8,"actual_calls":2,"verification":"refused"},
+            {"step":"c","expected_calls":2,"actual_calls":2,"verification":"skipped"},
+            {"step":"d","expected_calls":2,"verification":"not_declared"},
+            {"step":"e","verification":"failed","criterion":{"id":"test","artifact":"x","pointer":""}}
+        ]}});
+        let mut original = message.clone();
+        original["record"] = json!("message");
+        home.write(
+            "a",
+            "chat",
+            vec![
+                original,
+                call("r", 0, "ran"),
+                json!({"record":"rewrite","messages":[message]}),
+            ],
+        );
+        let report = home.report();
+        assert_eq!(report.plan.forecast_misses, 1);
+        let e = &serde_json::to_value(&report).unwrap()["emotions"];
+        assert_eq!(e["by_condition"]["forecast_miss"], 2);
+        assert_eq!(e["by_condition"]["check_failed"], 1);
+        assert_eq!(e["by_emotion"]["surprise"]["runs"], 1);
+        assert_eq!(e["by_emotion"]["surprise"]["readings"], 4);
+        assert_eq!(e["by_emotion"]["disappointment"]["readings"], 3);
     }
 
     #[test]

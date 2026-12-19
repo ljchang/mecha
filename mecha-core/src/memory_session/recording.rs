@@ -189,7 +189,7 @@ pub(super) fn records(bytes: &[u8]) -> Result<Vec<Record>> {
             // Execution metadata carries no capture authority. Preserve the
             // physical line for passage pointers even when a newer writer
             // adds fields or a disposition. Unique keys are still required.
-            if matches!(record, Record::Call { .. }) {
+            if matches!(record, Record::Call { .. } | Record::Repeat { .. }) {
                 return Ok(record);
             }
             // Compare with the encoding Session::append writes. Serializing
@@ -908,6 +908,7 @@ pub(super) fn capture(
             Record::Summary { .. }
             | Record::Title { .. }
             | Record::Call { .. }
+            | Record::Repeat { .. }
             | Record::ChatMemory { .. }
             | Record::RunError { .. }
             | Record::GoalContextDecision { .. } => {}
@@ -1014,6 +1015,20 @@ fn supported_note(
     let completed = calls.values().filter(|(_, _, complete)| *complete).count();
     super::inline_notes::supported(text, &observed, completed)
 }
+#[cfg(test)]
+#[test]
+fn future_repeat_words_preserve_the_physical_line() {
+    let line = br#"{"record":"repeat","run_id":"r","batch":1,"tool":"read","rung":"future"}
+"#;
+    assert!(matches!(
+        records(line).unwrap().as_slice(),
+        [Record::Repeat {
+            rung: crate::session::call::RepeatRung::Other,
+            ..
+        }]
+    ));
+}
+
 #[cfg(test)]
 mod run_kind_tests {
     use super::*;

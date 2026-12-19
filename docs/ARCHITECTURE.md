@@ -11160,6 +11160,47 @@ observational. No model, prompt, ranking or scheduling decision reads it.
   its session is classified. Not written: a chat task turn recorded
   through `task_record_final`, the memory trial workflows in core, and
   work with no session.
+- **Keep one `Record::Repeat` per silent crossing.** `RunCalls` captures
+  the model batch before a harness check or recall can advance it.
+  The shared session writer appends crossings after the call rows and
+  before the taint, even on rollback. The session id, run id, batch, rung, optional
+  distinct target count and registered tool name suffice; a line whose
+  session id is not its file's is refused by the report, as a call row is. An unregistered
+  name stays empty because the model can invent one. These records carry
+  no content or capture authority and go with the transcript on forget.
+  Older ordinary readers skip unknown lines. Strict memory and dynamic
+  context readers can refuse them.
+
+### Emotion readings
+
+**Store conditions and derive the words only when reading.**
+`emotion.rs` gives guilt only for a recorded act by a person. Regret
+and goal drift have no detector. `Reading::emotions` applies this mapping
+to model calls (including late settlements), run errors, retained plan
+steps without an artifact criterion and repeat records.
+
+| Condition | Expectation | Direction | Emotions |
+|---|---|---|---|
+| Failed, malformed, unknown-tool or blocked call, staging failure, run error | Success | Worse | Surprise, disappointment |
+| Owner denial | Success | Worse | Surprise, disappointment, guilt |
+| More calls than forecast or failed check | Plan step | Worse | Surprise, disappointment |
+| Fewer calls than forecast | Plan step | Better | Surprise |
+| Known forecast miss without a direction | Plan step | Unknown | Surprise |
+| Repeat crossing | None | None | Boredom |
+
+Any measured difference counts here. `StepFeedback::forecast_miss`
+still sets the plan table's threshold for a substantial overrun. A missing
+measurement leaves the forecast ungraded. Only a step whose `call_id` identifies
+one model run contributes to that run's count. Unresolved model calls
+stay separate. A recorded run error closes one run even without calls.
+
+Count every crossing, including one on a failed turn. For the boredom
+rate require a matching outcome with `boredom_rungs`, evidence of writer
+support (`Call::repeat_records` or an actual crossing record), and agreement
+between the outcome count and the retained crossings. This admits measured
+zeros without assuming old writers or missing appends were quiet.
+
+### Corpus design decisions
 
 The design decisions, each of which is a bug if undone:
 

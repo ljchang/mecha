@@ -9,6 +9,30 @@ use crate::tool::{effect::EffectClass, ToolFailureKind, ToolOutput};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// The session vocabulary is independent of the detector's payloads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepeatRung {
+    Change,
+    Delegate,
+    Guessing,
+    Rewording,
+    #[serde(other)]
+    Other,
+}
+
+impl RepeatRung {
+    fn from_crossing(rung: crate::boredom::Rung) -> (Self, Option<usize>) {
+        use crate::boredom::Rung;
+        match rung {
+            Rung::Change => (Self::Change, None),
+            Rung::Delegate => (Self::Delegate, None),
+            Rung::Guessing { arguments } => (Self::Guessing, Some(arguments)),
+            Rung::Rewording { arguments } => (Self::Rewording, Some(arguments)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Disposition {
@@ -61,6 +85,10 @@ pub enum BlockedBy {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Call {
     pub version: u32,
+    /// Writer capability, independent of whether detection was enabled.
+    /// A run with no crossings otherwise looks like an older writer's.
+    #[serde(default)]
+    pub repeat_records: bool,
     pub run_id: String,
     pub batch: usize,
     pub ordinal: usize,
@@ -160,6 +188,7 @@ pub(crate) struct RunCalls {
     id: Option<String>,
     batches: usize,
     rows: Vec<Option<Call>>,
+    repeats: Vec<(usize, crate::boredom::Rung, String)>,
 }
 
 impl RunCalls {
@@ -176,6 +205,7 @@ impl RunCalls {
             let spec = specs.iter().find(|s| s.name == name);
             self.rows.push(Some(Call {
                 version: 1,
+                repeat_records: true,
                 run_id: self
                     .id
                     .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
@@ -210,6 +240,32 @@ impl RunCalls {
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Call> {
         self.rows.iter().flatten()
     }
+
+    /// The loop observes the model batch before issuing any harness checks.
+    pub(crate) fn repeat(&mut self, rung: crate::boredom::Rung, tool: &str) {
+        self.repeats
+            .push((self.batches.saturating_sub(1), rung, tool.to_owned()));
+    }
+
+    pub(super) fn repeats<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> impl Iterator<Item = super::Record> + 'a {
+        // A crossing is observed after a batch, so the run has its id. One
+        // without is dropped: a diagnostic row never fails the writer.
+        let id = self.id.as_ref();
+        self.repeats.iter().filter_map(move |(batch, rung, tool)| {
+            let (rung, targets) = RepeatRung::from_crossing(*rung);
+            Some(super::Record::Repeat {
+                session_id: session_id.to_owned(),
+                run_id: id?.clone(),
+                batch: *batch,
+                rung,
+                targets,
+                tool: tool.clone(),
+            })
+        })
+    }
 }
 
 #[cfg(test)]
@@ -218,6 +274,31 @@ mod tests {
     use crate::agent::Conversation;
     use crate::session::{record_run_messages_and_metadata, Record};
     use crate::tool::effect::EffectClass;
+
+    #[test]
+    fn only_shape_crossings_carry_target_counts() {
+        use crate::boredom::Rung;
+        let mut calls = super::RunCalls::default();
+        for (batch, (rung, word, count)) in [
+            (Rung::Change, "change", None),
+            (Rung::Guessing { arguments: 4 }, "guessing", Some(4)),
+            (Rung::Rewording { arguments: 5 }, "rewording", Some(5)),
+            (Rung::Delegate, "delegate", None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            calls.issue([("id", "read", &serde_json::json!({}))], false, &[], |_| {
+                EffectClass::Read
+            });
+            calls.repeat(rung, "read");
+            let value = serde_json::to_value(calls.repeats("s").last().unwrap()).unwrap();
+            assert_eq!(value["session_id"], "s");
+            assert_eq!(value["batch"], batch);
+            assert_eq!(value["rung"], word);
+            assert_eq!(value["targets"], serde_json::json!(count));
+        }
+    }
 
     #[test]
     fn failed_call_record_does_not_abort_the_remaining_writes() {
