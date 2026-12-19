@@ -316,8 +316,9 @@ the "acted on" measure.
 **D3. Should a failed scheduled run be retried?**
 RULED 2026-12-19: not the recommendation. Retry only a run in which no
 model call completed, at 5, 15 and 30 minutes. Any other failed slot
-stays consumed.
-The current ruling is no: a failed slot is consumed.
+stays consumed. A run whose call record is missing or unreadable counts
+as one in which a call completed, and is not retried.
+Until this ruling the answer was no: a failed slot is consumed.
 - Keep the ruling; failures are now delivered, which was the real gap
   (recommended to start).
 - Retry only a run in which no model call completed, at 5, 15 and 30

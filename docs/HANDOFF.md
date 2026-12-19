@@ -48,9 +48,10 @@ order for both designs from here. Open work:
 - **Ruled 2026-12-19 and unbuilt:** D2 (one optional verdict, useful /
   not useful, for every run) and D3 (retry a scheduled run only when no
   model call completed, at 5, 15 and 30 minutes) in
-  `AUTOPILOT-DESIGN.md` §9. W6 and W7 in `WORK-MANAGER-DESIGN.md` §12
-  took their recommendations and ask for nothing to be built. No
-  decision in either design is open.
+  `AUTOPILOT-DESIGN.md` §9. In `WORK-MANAGER-DESIGN.md` §12, W7 asks
+  for nothing to be built, and W6 puts the holding reply after the
+  Reply owed lane (§13) has been used, so it is owed then. No decision
+  in either design is open.
 - **A task run recorded by a build before #1122 reads `unknown` in the
   feed**, for as long as it stays in the window the feed reads.
 - **A torn line in the notification log survives every cut**, and the
