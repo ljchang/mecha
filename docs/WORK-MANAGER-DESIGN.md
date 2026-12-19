@@ -472,8 +472,11 @@ the next.
 - **Start is the agreement, and it fixes the brief.** Content that
   arrives later, such as another person's answer, fills a blank. It
   cannot add a step or a recipient. A change to either is an ask (§5).
-- **A draft addressed outside the brief is flagged at release**, by
-  comparing its recipients with the brief's. No model takes part.
+- **A draft addressed outside the brief is refused when it is
+  staged**, by comparing its addresses with the brief's, and raised as
+  one `approve` ask. No model takes part. The release card marks any
+  such draft as well, as a second check and never the first: a mark is
+  what an injection hopes the owner clicks past.
 - **The end is checked against the blanks.** Each blank is either
   filled from a recorded source (a reply on an outreach thread, a tool
   result) or still shown as a blank in the staged draft. A blank is
@@ -851,6 +854,7 @@ above:
 | J4, `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` | Jobs is a Tasks sub-tab | Autopilot takes it, as that design proposed |
 | D5, D6, `AUTOPILOT-DESIGN.md` | open | §5 |
 | §14, this design | no automatic sending of anything | W17, if ruled: a nudge in fixed wording |
+| §6, this design | what mecha wrote in a run that held outside content sits behind a warning | §9.1: on a mail job one provenance mark a row; the warning is kept for text about to leave |
 | D4, `TASK-AGENT-DESIGN.md` | no model writes a run's seed | W10: a job started from a brief is seeded by it; the owner approved the brief and the run carries its taint (§9.1). Unchanged for every other run |
 
 Unchanged, and relied on: the typed extraction (`MAIL-UX-DESIGN.md` §0),
@@ -923,7 +927,11 @@ brief as the run's prompt and the reply staged on the thread; requests
 to other people and the wait for their answers, which begins with the
 event for an answer arriving on an outreach thread (`mail_events.rs`
 has none today); the nudge, if W17 is
-ruled. None of it starts before step 6, whose steps and plan the brief
+ruled. **Two of these steps are built to the safer answer until the
+owner rules otherwise.** Until W16 is ruled, Start stages each request
+and the owner releases each by itself. Until W21 is ruled, no message
+on an outreach thread wakes the work: each one is an ask of the owner.
+None of it starts before step 6, whose steps and plan the brief
 is made of. The offer needs step 5's capture reading. The reply's return
 is step 8.
 
