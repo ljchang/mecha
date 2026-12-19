@@ -8,7 +8,6 @@
 //! forgetting a session takes the text it supplied and what was written
 //! about that text, and leaves a support another session gave.
 use super::SessionMemory;
-use crate::learning::Origin;
 use crate::memory::{Capture, RevisionRef, SourceKey, HIDDEN_FROM_RECALL};
 use crate::tool::library::{function_id, Function, Kept, Name, Offer, Shown, Snapshot, Support};
 use anyhow::{ensure, Context, Result};
@@ -70,9 +69,8 @@ impl SessionMemory {
 
     /// Keep a definition, depending on the support that supplied its text
     /// and on every program its proposer was shown. Refused unless each of
-    /// those is kept and its session was clean, and unless the id is the
-    /// hash of what the definition holds: text from a session that held
-    /// outside content is never kept as a function.
+    /// those is kept and the id matches the definition. The reader derives
+    /// the tier from those records.
     pub fn retain_function(&self, function: &Function) -> Result<()> {
         ensure!(
             function.id == function_id(&function.source, &function.calls),
@@ -83,8 +81,8 @@ impl SessionMemory {
             .context("the support that supplied a function's text is not kept")?;
         let support: Support = serde_json::from_str(&capture.text)?;
         ensure!(
-            support.origin == Origin::Clean,
-            "a function's text must come from a clean session"
+            support.source_id() == function.support_id(),
+            "the kept support does not match the function"
         );
         let mut inputs = vec![reference];
         let shown = self.memory()?.kept(&connector(SHOWN), &self.access())?;
@@ -94,10 +92,9 @@ impl SessionMemory {
                 .iter()
                 .find_map(|(reference, capture)| {
                     let shown: Shown = serde_json::from_str(&capture.text).ok()?;
-                    (shown.key() == *key && shown.origin == Origin::Clean)
-                        .then(|| reference.clone())
+                    (shown.key() == *key).then(|| reference.clone())
                 })
-                .context("a program a function's proposer was shown is not kept as clean")?;
+                .context("a program a function's proposer was shown is not kept")?;
             inputs.push(reference);
         }
         let capture = self.library_capture(FUNCTION, function.source_id(), function)?;

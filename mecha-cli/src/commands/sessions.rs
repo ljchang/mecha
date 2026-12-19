@@ -227,12 +227,10 @@ pub enum Args {
         json: bool,
     },
 
-    /// One round of the code library's consolidation: a model reads programs
-    /// from clean sessions and proposes helper functions, each stored
-    /// program is rewritten to call them, and a helper is kept when the
-    /// rewrites that call it print what the originals printed, replayed
-    /// from their records, for two programs in two sessions. Kept in the
-    /// memory store; `mecha memory-session library` shows the result.
+    /// Propose clean and outside helpers from recorded programs. Rewrites
+    /// must reproduce from their records in two sessions for clean helpers
+    /// and three for outside helpers. Show the result with
+    /// `mecha memory-session library`.
     #[cfg(feature = "memory-prototype")]
     Consolidate {
         /// Only sessions of this kind.

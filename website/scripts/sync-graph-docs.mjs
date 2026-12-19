@@ -79,12 +79,17 @@ const FILES = [
 ];
 
 // Repo-relative links become section-relative ones; a link to the README
-// becomes a link to the repository, which is where the README lives.
+// becomes a link to the repository, which is where the README lives. A
+// page under docs/ links its neighbour by bare name, so each name is
+// rewritten with the prefix and then without it.
 function rewriteLinks(text) {
   return text
     .replaceAll('docs/ARCHITECTURE.md', './architecture')
     .replaceAll('docs/INTEGRATIONS.md', './integrations')
     .replaceAll('docs/PLAN.md', './self-improvement')
+    .replaceAll('ARCHITECTURE.md', './architecture')
+    .replaceAll('INTEGRATIONS.md', './integrations')
+    .replaceAll('PLAN.md', './self-improvement')
     .replaceAll('CLI.md', './cli')
     .replaceAll('TUI.md', './tui')
     .replaceAll('README.md', 'https://github.com/ljchang/mecha-graph');

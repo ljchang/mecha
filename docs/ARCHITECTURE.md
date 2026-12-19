@@ -4960,10 +4960,14 @@ The `Interpreter`/`Program` traits keep the backend swappable; `monty.rs`
   also drawn from one process-wide `BytePool`.
 - **Rendered once.** The program's printed output and ending are the `code`
   call's own `tool_result`, capped, spilled and wrapped by `dispatch` like
-  any result, and `external` when any host call's result was. A result past
+  any result, and `external` when any host call's result was, when the
+  program called `helpers()`, or when it names an outside library function
+  (below). A result past
   the call's share of the budget opens with how it ended, so the cut never
   takes the model's only feedback.
-- **`code` declares the union of its admitted reads** with egress `None`,
+- **`code` declares the union of its admitted reads** (and
+  `untrusted_input` whenever its library offering holds an outside
+  function) with egress `None`,
   which is what `dispatch`'s precomputed turn taint reads: a `Chosen` sender
   beside a `code` call that reads mail is refused before either runs.
 - **A sub-call is a `QuarantinedPass`** (`llm_query`, `llm_map`; slice 3c).
@@ -16031,9 +16035,7 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   search and recall leave out in their SQL: a function reaches a run through
   the library's reader and its replay check, never as recalled evidence,
   which would hand code over as untrusted text and arm the interlock on
-  every run that carried it. A function's text is taken only from a support
-  whose session was clean (`retain_function` refuses otherwise, and
-  `library::fold` drops one that got in some other way). A function and a
+  every run that carried it. A function and a
   name are keyed by the session that supplied them and carry the content
   hash inside: a forget suppresses a source key for good, so a function
   keyed by its hash alone could never be kept again from another session.
@@ -16042,7 +16044,7 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   it into what it wrote.
 - **A run's `code` is offered the library, read once at the start**
   (`memory_home::library`, `Agent::offer_library`, `CodeTool::offering`).
-  The newest snapshot's functions are named in `code`'s description and
+  The newest snapshot's clean functions are named in `code`'s description and
   defined ahead of every program, in the same program, so one reaches what
   the program reaches and no more. A function is left out where the run
   lacks a tool it reads through (`Function::tools`) or already gives its
@@ -16054,10 +16056,60 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   that cannot be read is said on stderr and the run goes without: the
   library is not a guard. `Lever::CodeLibrary` (`--no-code-library`) is the
   off position, forced by `mecha eval`; a subagent's `code` is offered none.
+- **A function has a tier, derived and never stored** (`library::fold`,
+  `library::Tier`). It is *clean* when its named support and every program
+  its proposer was shown are kept with `Origin::Clean`, and *outside* when
+  they are all kept and any of them is not. A missing record or a wrong id
+  refuses it, and unknown is never clean. The stored `Function` carries no
+  tier, so an older build's `fold`, which asks for clean, drops what it
+  cannot prove. A function is clean only if everything it calls is: one
+  with clean evidence that calls an outside function is outside too, since
+  a clean proposer can write a call to a name it was never shown and a
+  listing must not name as clean a function whose use arms the
+  conversation. The owner ruled the outside tier on 2026-12-19: every
+  program real work had recorded was written after mail or web content
+  arrived, so a clean-only library learned nothing.
+- **An outside function's words never enter the cached prefix, and its
+  text exists only in a marked program.** `Offering::listing` names clean
+  functions only. Any outside function adds one fixed sentence to `code`'s
+  description, the same bytes whichever functions they are, and makes
+  `CodeTool::capabilities` declare `untrusted_input`. `helpers()` returns
+  the outside signatures and glosses and marks the result external, and no
+  library function of either tier may call it (`consolidate::refuse`); with no
+  outside function its empty list is the harness's own answer and is not
+  marked.
+  `Offering::prelude_for` defines the outside functions only ahead of a
+  program that names one, directly or through a clean function that calls
+  it (`Offering::reaches_outside`, by name as a word and not by call), and
+  `CodeTool::run_until` marks that program external before it runs, so an
+  error or a traceback is covered. In any other program they are not
+  defined, so listing globals or building a name from pieces finds no
+  outside text to print into an unmarked result. Arming needs both the
+  declaration and the mark; with either missing the conversation stays as
+  it was, which the scripted run
+  `tier_arms_the_conversation_only_on_outside_use` pins. This is delivery
+  as outside content, not trust: nothing here is a switch.
 - **Consolidation asks a model and believes replay**
   (`tool::library::consolidate::round`, `mecha sessions consolidate`). The
-  model proposes helpers from clean sessions' programs and rewrites each
-  stored program to call them; a rewrite counts only when `code::replay`
+  model proposes helpers from programs written in clean runs and rewrites
+  each stored program to call them. Clean is asked of the program and not
+  of its session: `Session::taint_of_calls` gives each `code` call the
+  taint of the first checkpoint written after it, so a program is counted
+  against outside content that arrived in its own run and never against
+  what arrived in a later one, and a call with no checkpoint after it, or
+  with an unreadable line before that checkpoint, is unknown and so
+  untrusted. Until 2026-12-19 a session's last taint stood for every
+  program in it, and the one real round run under that rule found no
+  clean program to show. A second pass shows the proposer programs of any
+  origin, at least one of them not clean, and what it writes is outside
+  tier; the clean proposer is never shown an outside definition, even in
+  the list of names to avoid. An outside helper is admitted when its
+  rewrites stood in three distinct sessions (`OUTSIDE_SESSIONS`), with no
+  clean program asked for. Sessions stand in for independent sources,
+  which is weaker: grouping by source is a design
+  (`CONCEPT-GRAPH-DESIGN.md` §11) and is not built, so one sender across
+  three sessions can supply all three. What bounds that is delivery, not
+  admission. A rewrite counts only when `code::replay`
   reproduces the original's result from the original's record, with no call
   the record did not hold and the same calls left over. In the prototype
   five of forty-nine rewrites changed the answer. A helper may read through the

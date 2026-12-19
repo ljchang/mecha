@@ -3431,6 +3431,99 @@ impl Session {
         ))
     }
 
+    /// The taint each `tool_use` of a transcript was written under, by its
+    /// id: the conversation's merged taint at the first checkpoint written
+    /// after the message that holds the call, in the file's own order.
+    ///
+    /// [`TaintTimeline::covering`] answers by position in the message list a
+    /// load would rebuild, which a rewrite restarts. A reader of
+    /// [`Self::messages_ever`] holds messages a rewrite dropped and has no
+    /// such position, so this one walks the lines. It errs the same way: a
+    /// call is covered by its own run's checkpoint, so outside content that
+    /// arrived later in that run counts against it, and content that
+    /// arrived in a later run does not.
+    ///
+    /// `None` is unknown, and unknown is never clean: no checkpoint follows
+    /// the call before the file ends or the owner clears the conversation,
+    /// or a line that cannot be read sits between the two (it may have been
+    /// the checkpoint), or the id names calls whose answers differ. An id
+    /// that is absent was never seen and is unknown too.
+    ///
+    /// `Extend` and `LateResult` records are not read, where the timeline
+    /// drops the checkpoints they touch. The timeline is asked what a
+    /// message holds now; this is asked what the model had read when it
+    /// wrote the call, and content folded into an earlier message later
+    /// was not before it then.
+    pub fn taint_of_calls(transcript: &str) -> std::collections::BTreeMap<String, Option<Taint>> {
+        fn ids(m: &Message) -> impl Iterator<Item = &String> {
+            m.content.iter().filter_map(|b| match b {
+                crate::message::Block::ToolUse { id, .. } => Some(id),
+                _ => None,
+            })
+        }
+        let mut covered: std::collections::BTreeMap<String, Option<Taint>> =
+            std::collections::BTreeMap::new();
+        // Calls no checkpoint has followed yet.
+        let mut waiting: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        // Ids every message so far has held, so a rewrite that carries a
+        // call forward is told from a call written after it.
+        let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut merged = Taint::default();
+        let mut unreadable = false;
+        for line in transcript.lines().filter(|l| !l.trim().is_empty()) {
+            match serde_json::from_str::<Record>(line).or_else(|e| lenient_record(line).ok_or(e)) {
+                Ok(Record::Message(m)) => {
+                    for id in ids(&m) {
+                        seen.insert(id.clone());
+                        waiting.insert(id.clone());
+                    }
+                }
+                // A rewrite holds messages already on file, and a call it
+                // carries forward keeps the answer its own run gave it. One
+                // it holds that no message did waits like any other.
+                Ok(Record::Rewrite { messages }) => {
+                    for id in messages.iter().flat_map(ids) {
+                        if seen.insert(id.clone()) {
+                            waiting.insert(id.clone());
+                        }
+                    }
+                }
+                // A call the clear found uncovered was written in a run
+                // whose checkpoint never landed, and what that run had
+                // read is what the clear discarded: the next epoch's
+                // taint cannot answer for it.
+                Ok(Record::GoalContextClear) => {
+                    for id in std::mem::take(&mut waiting) {
+                        covered.insert(id, None);
+                    }
+                    merged = Taint::default();
+                }
+                Ok(Record::Taint(t)) => {
+                    merged.merge(t);
+                    let answer = (!unreadable).then_some(merged);
+                    for id in std::mem::take(&mut waiting) {
+                        covered
+                            .entry(id)
+                            .and_modify(|had| {
+                                if *had != answer {
+                                    *had = None;
+                                }
+                            })
+                            .or_insert(answer);
+                    }
+                }
+                Ok(_) => {}
+                // It may have been a checkpoint, and nothing after it can
+                // say what it held.
+                Err(_) => unreadable = true,
+            }
+        }
+        for id in waiting {
+            covered.insert(id, None);
+        }
+        covered
+    }
+
     /// Every run configuration of a transcript, read line by line without
     /// holding the file — the reader for a pass that reports on the whole
     /// store, where [`Self::run_configs`] slurps each transcript. A record
@@ -5609,6 +5702,128 @@ mod tests {
         }
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A transcript's lines, for a reader that takes the text.
+    fn lines(records: &[Record]) -> String {
+        records
+            .iter()
+            .map(|r| serde_json::to_string(r).unwrap() + "\n")
+            .collect()
+    }
+
+    fn calling(id: &str) -> Record {
+        Record::Message(Message::assistant(vec![Block::ToolUse {
+            id: id.into(),
+            name: "code".into(),
+            input: serde_json::json!({"program": "print(1)"}),
+        }]))
+    }
+
+    fn checkpoint(untrusted: bool) -> Record {
+        Record::Taint(Taint {
+            untrusted,
+            private: false,
+        })
+    }
+
+    /// The point of the reader: a call is answered by its own run's
+    /// checkpoint. Outside content in a later run leaves an earlier call
+    /// clean, where the session's last taint called both untrusted; outside
+    /// content later in the same run counts against the call; and taint
+    /// only grows, so a later run's clean record does not lighten it.
+    #[test]
+    fn a_call_is_covered_by_its_own_runs_checkpoint() {
+        let text = lines(&[
+            calling("before"),
+            checkpoint(false),
+            calling("same-run"),
+            Record::Message(Message::user("the page said this")),
+            checkpoint(true),
+            calling("after"),
+            checkpoint(false),
+        ]);
+        let covered = Session::taint_of_calls(&text);
+        assert_eq!(covered["before"].map(|t| t.untrusted), Some(false));
+        assert_eq!(covered["same-run"].map(|t| t.untrusted), Some(true));
+        assert_eq!(covered["after"].map(|t| t.untrusted), Some(true));
+        assert!(!covered.contains_key("never-written"));
+    }
+
+    /// Unknown is never clean: no checkpoint after the call, or a line that
+    /// cannot be read before the checkpoint that would have covered it
+    /// (it may have been the checkpoint that said otherwise). A call
+    /// covered before the damage keeps its answer.
+    #[test]
+    fn a_call_with_no_readable_checkpoint_is_unknown() {
+        let text = lines(&[calling("covered"), checkpoint(false), calling("torn")]);
+        let covered = Session::taint_of_calls(&text);
+        assert_eq!(covered["covered"].map(|t| t.untrusted), Some(false));
+        assert_eq!(covered["torn"], None);
+
+        let text = lines(&[calling("covered"), checkpoint(false), calling("damaged")])
+            + "{\"record\":\"taint\",\"untrusted\":\n"
+            + &lines(&[checkpoint(false), calling("later"), checkpoint(false)]);
+        let covered = Session::taint_of_calls(&text);
+        assert_eq!(covered["covered"].map(|t| t.untrusted), Some(false));
+        assert_eq!(covered["damaged"], None);
+        assert_eq!(covered["later"], None);
+    }
+
+    /// A rewrite that carries a call forward does not move it under a
+    /// later checkpoint; a call a rewrite holds that no message did waits
+    /// like any other; and an id two runs wrote under different taint
+    /// names neither, so it is unknown.
+    #[test]
+    fn a_rewrite_keeps_a_calls_answer_and_a_reused_id_has_none() {
+        let Record::Message(kept) = calling("early") else {
+            unreachable!()
+        };
+        let Record::Message(new) = calling("only-in-rewrite") else {
+            unreachable!()
+        };
+        let text = lines(&[
+            calling("early"),
+            calling("reused"),
+            checkpoint(false),
+            Record::Rewrite {
+                messages: vec![kept, new],
+            },
+            calling("reused"),
+            checkpoint(true),
+        ]);
+        let covered = Session::taint_of_calls(&text);
+        assert_eq!(covered["early"].map(|t| t.untrusted), Some(false));
+        assert_eq!(covered["only-in-rewrite"].map(|t| t.untrusted), Some(true));
+        assert_eq!(covered["reused"], None);
+    }
+
+    /// An owner's clear starts the conversation again, as it does for the
+    /// timeline: what was armed before it does not cover a call after it.
+    #[test]
+    fn a_clear_starts_the_merged_taint_again() {
+        let text = lines(&[
+            calling("armed"),
+            checkpoint(true),
+            Record::GoalContextClear,
+            calling("fresh"),
+            checkpoint(false),
+        ]);
+        let covered = Session::taint_of_calls(&text);
+        assert_eq!(covered["armed"].map(|t| t.untrusted), Some(true));
+        assert_eq!(covered["fresh"].map(|t| t.untrusted), Some(false));
+
+        // A call whose run left no checkpoint before the clear is not
+        // answered by the conversation that began after it.
+        let text = lines(&[
+            calling("uncovered"),
+            Record::GoalContextClear,
+            calling("fresh"),
+            checkpoint(false),
+        ]);
+        let covered = Session::taint_of_calls(&text);
+        assert_eq!(covered["uncovered"], None);
+        assert_eq!(covered["fresh"].map(|t| t.untrusted), Some(false));
     }
 
     #[test]

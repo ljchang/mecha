@@ -1757,7 +1757,7 @@ fn stored_program(
     mecha_core::tool::code::replay::Stored {
         call: "c1".into(),
         source: source.into(),
-        prelude: String::new(),
+        library: None,
         printed: printed.into(),
         is_error: false,
         reads,

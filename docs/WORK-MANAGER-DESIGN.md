@@ -473,7 +473,7 @@ corrected.
 ## 12. Decisions for the owner
 
 Each has a recommendation. W1 to W5, W8 and W9 were ruled by the owner on
-2026-12-18; W6 and W7 are open.
+2026-12-18, and W6 and W7 on 2026-12-19. None is open.
 
 **W1. Does mecha start work on a capture without being asked?**
 **Ruled 2026-12-18: the recommendation. Every capture is read; work starts unasked only for shapes the owner has turned to *do*, and every other shape offers.**
@@ -516,10 +516,12 @@ D6 and `GOAL-SYSTEM-DESIGN.md` §5.4 say only the owner closes.
 - The bell for every ask as it arises.
 
 **W6. Is a holding reply in the first version of Reply owed?**
+**Ruled 2026-12-19: the recommendation. Later, once the lane is used.**
 - Later, once the lane is used (recommended).
 - From the start.
 
 **W7. Does a project carry instructions or memory?**
+**Ruled 2026-12-19: the recommendation. No. A name and a rank.**
 - No. A name and a rank; revisit if the owner misses them (recommended).
 - Yes, standing instructions per project.
 

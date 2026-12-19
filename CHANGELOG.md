@@ -7,12 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The code library judges each program by the run it was written in.**
+  `mecha sessions consolidate` took a session's last recorded taint for every
+  program in it, so one written before any outside content arrived supplied
+  no text. A program written in a run that ended clean now counts as clean.
+
 ### Added
 
 - **Scheduled runs can try again** when the harness knows the model
   never answered and no tool ran. Retries are due 5, 15 and 30 minutes
   after the first failure. Autopilot shows the next try and the bell
   waits for the final outcome.
+- **The code library can learn helpers from programs written after outside
+  content arrived.** `mecha sessions consolidate` checks them by replay in
+  three sessions and reports both tiers separately. Their signatures stay
+  out of the cached prompt. Listing them with `helpers()` or calling one
+  marks the program result as outside content.
 
 - **Optional local control calls** record what a model recommends after
   failures, repeats and adverse plan surprises. Enable `[agent] control_call`
