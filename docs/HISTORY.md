@@ -66,6 +66,25 @@ never posts. Testing the bell takes a scheduled fire: stop
 daemon again. A test that exercises a neighbouring path proves the
 neighbour.
 
+**A final answer cut off at the output cap is recorded as truncated**
+(#1164, `6b389877b`, installed 14:26 UTC on 2026-12-19 with #1150 and
+#1161). The loop's last arm used to send every stop reason but a tool
+call through `Agent::finish`, so a reply the provider stopped at
+`max_tokens` concluded done and did not ring. `StopCause::Truncated`
+(wire word `truncated`) now marks it: `conclusion` reads it as
+incomplete, the bell rings for a run the owner or a schedule
+started, and `render` suggests a shorter answer or
+a higher `[agent] max_tokens`. The same change stopped a harness
+recall's refused send from being counted as the model's, and made the
+schedule log read a stop word it does not know as absent
+(`session::lenient_stop_cause` on `trigger::RunRecord`). A build from
+before #1164 skips a schedule-log row that says `truncated`, so do not
+install an older build over a log that holds one.
+
+The owner replaced the vault's root binary the same day
+(`scripts/vault/install.sh --binary`); the installed file's sha256
+equals the release build's and the service answers.
+
 ### Autopilot, steps 1 to 3a: how a run ended, a bell for the ones that need the owner, and one feed of every unattended run (2026-12-14 to 12-17)
 
 `AUTOPILOT-DESIGN.md` is the plan: one web page for unattended work,

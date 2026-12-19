@@ -23,19 +23,13 @@ maps which document holds what.
 ## Where the work is
 
 **Autopilot and the work manager (2026-12-18).** Steps 1 to 5 of
-`AUTOPILOT-DESIGN.md` §8 are merged (#1160, `161062284`) and installed,
-with the graph at schema 33 (mecha-graph #49): the Autopilot page, the
+`AUTOPILOT-DESIGN.md` §8 are merged (#1160, then #1161 and #1164) and
+installed at `6b389877b` on 2026-12-19, with the graph at schema 33
+(mecha-graph #49): the Autopilot page, the
 To do board and card, a task's notes and "now" mark, the bell's
 knowledge of who started a run, and a conclusion read from call rows.
 HISTORY has the entry. `WORK-MANAGER-DESIGN.md` §13 is the one build
 order for both designs from here. Open work:
-- **A final answer cut off at the output cap is recorded as
-  completed.** The loop's last arm sends every stop reason but a tool
-  call through `Agent::finish`, which records `StopCause::Completed`,
-  so the run concludes done and does not ring. Seen on the installed
-  build on 2026-12-18. A fix adds a word to `StopCause`, which is a
-  wire format the appraisal lane reads: the owner's call, and tell
-  that lane first.
 - **The writes from the web are unproven on real tasks.** Setting
   notes, the "now" mark and the working status was exercised on a
   scratch schema-33 graph only. The bell, the page and the board were
@@ -53,8 +47,6 @@ order for both designs from here. Open work:
   test.
 - **Open decisions:** D2 and D3 in `AUTOPILOT-DESIGN.md` §9, W6 and W7
   in `WORK-MANAGER-DESIGN.md` §12. The rest are ruled or settled.
-- **The vault's binary is the old build** until the owner runs
-  `sudo scripts/vault/install.sh --binary target/release/mecha-vault`.
 - **A task run recorded by a build before #1122 reads `unknown` in the
   feed**, for as long as it stays in the window the feed reads.
 - **A torn line in the notification log survives every cut**, and the
@@ -63,6 +55,10 @@ order for both designs from here. Open work:
   counts too few posts; do not downgrade across #1122. And a cut writes
   the lines it cannot name last (`Fold`'s `other`), so a later build
   that adds a line whose place in the log matters would find it moved.
+- **Do not downgrade across #1164 either.** A build from before it
+  skips a schedule-log row whose stop cause is `truncated`, so it
+  takes an older slot as the last one run and fires that schedule
+  again (`trigger::RunRecord`, `TriggerStore::last_slots`).
 - **Small:** the board-off check is made twice in `Background.svelte`;
   the refusal in `serve/results.rs` runs after the verdict store is
   opened; `TASK_ROWS` assumes the board's order; a release refusal in
@@ -121,11 +117,12 @@ detection kept, and `mecha sessions calls` reads the call rows; HISTORY
 has the entry. Since then (2026-12-19) a run that ends in an error
 records its class, each repeat crossing is a record, and the report
 derives emotion readings from the stored conditions (`emotion.rs`);
-HISTORY has that entry too. Installed (`161062284`): everything but the
-repeat record and the readings (#1150). Open work:
+HISTORY has that entry too. Installed (`6b389877b`, 2026-12-19): all
+of it, the repeat record and the readings (#1150) included. Open work:
 - **Nothing acts on the call report or the readings yet.** They are
   observational by design. The next step is the control call that
-  records and delivers nothing (#1162, in review, off by default), then
+  records and delivers nothing (#1162, merged 2026-12-19 and not yet
+  installed, off by default), then
   the first delivered control, recall, as a paired experiment.
 - **#1150 must reach both machines together**: a build without it
   refuses a memory-marked chat whose file holds a repeat line.
