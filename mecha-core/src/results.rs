@@ -1,12 +1,7 @@
-//! Optional owner verdicts on unattended runs (AUTOPILOT-DESIGN.md §9, D2).
-//!
-//! The last line for each run in `~/.mecha/results/verdicts.jsonl` wins.
-//! A session can hold several delegations and follow-ups. Only a schedule
-//! gets a fresh session every time. The other runs have their own ids.
-//!
+//! Read marks for unattended results (AUTOPILOT-DESIGN.md §9, D2).
+//! Only `read.jsonl` gets new lines. The old `verdicts.jsonl` is read-only.
 //! Both enums are wire formats. Even an unknown word keeps a result out of
-//! the unread queue. Reading without judging goes in a separate file so
-//! neither a current nor an older verdict reader mistakes it for a vote.
+//! the unread queue.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -16,7 +11,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// What the owner made of one run's result.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
     Useful,
@@ -25,36 +20,24 @@ pub enum Verdict {
     Dismissed,
     /// A later run of the same job was judged while this one was not.
     Superseded,
-    /// A word this build cannot name. Judged, never unjudged.
+    /// A word this build cannot name.
     #[serde(other)]
     Unknown,
 }
 
-impl Verdict {
-    /// The only two words a request can supply.
-    pub fn from_owner(word: &str) -> Option<Verdict> {
-        match word {
-            "useful" => Some(Verdict::Useful),
-            "not_useful" => Some(Verdict::NotUseful),
-            _ => None,
-        }
-    }
-}
-
 /// Which kind of unattended run a result came from. A wire enum like
 /// [`Verdict`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Trigger,
-    Task,
     FollowUp,
     #[serde(other)]
     Unknown,
 }
 
 /// One line of the store.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Record {
     /// Stable run id shared by all readers.
     pub run: String,
@@ -65,7 +48,7 @@ pub struct Record {
     pub at: DateTime<Utc>,
 }
 
-/// The append-only verdict store.
+/// Read marks and legacy verdicts for results.
 pub struct VerdictStore {
     root: PathBuf,
 }
@@ -107,32 +90,11 @@ impl VerdictStore {
         self.root.join("verdicts.jsonl")
     }
 
-    pub fn append(&self, records: &[Record]) -> Result<()> {
-        self.append_lines(self.ledger(), records)
-    }
-
-    /// Clearing an unread result never changes the latest verdict.
+    /// Append read marks in one synced write under the store lock.
     pub fn mark_read(&self, runs: &[String], at: DateTime<Utc>) -> Result<()> {
-        let marks: Vec<ReadMark> = runs
-            .iter()
-            .map(|run| ReadMark {
-                run: run.clone(),
-                at,
-            })
-            .collect();
-        self.append_lines(self.root.join("read.jsonl"), &marks)
-    }
-
-    pub fn read_ids(&self) -> Result<(HashSet<String>, usize)> {
-        let (marks, skipped) = self.lines::<ReadMark>(self.root.join("read.jsonl"))?;
-        Ok((marks.into_iter().map(|m| m.run).collect(), skipped))
-    }
-
-    /// Append in one synced write under the store lock.
-    fn append_lines(&self, path: PathBuf, records: &[impl Serialize]) -> Result<()> {
         use std::io::Write;
         use std::os::unix::io::AsRawFd;
-        if records.is_empty() {
+        if runs.is_empty() {
             return Ok(());
         }
         let lock = std::fs::OpenOptions::new()
@@ -142,13 +104,17 @@ impl VerdictStore {
             .open(self.root.join(".lock"))?;
         // SAFETY: flock on an fd we own, held open until this function returns.
         if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            return Err(std::io::Error::last_os_error()).context("locking the verdict store");
+            return Err(std::io::Error::last_os_error()).context("locking the results store");
         }
         let mut text = String::new();
-        for r in records {
-            text.push_str(&serde_json::to_string(r)?);
+        for run in runs {
+            text.push_str(&serde_json::to_string(&ReadMark {
+                run: run.clone(),
+                at,
+            })?);
             text.push('\n');
         }
+        let path = self.root.join("read.jsonl");
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -160,6 +126,11 @@ impl VerdictStore {
             .with_context(|| format!("syncing {}", path.display()))?;
         drop(lock);
         Ok(())
+    }
+
+    pub fn read_ids(&self) -> Result<(HashSet<String>, usize)> {
+        let (marks, skipped) = self.lines::<ReadMark>(self.root.join("read.jsonl"))?;
+        Ok((marks.into_iter().map(|m| m.run).collect(), skipped))
     }
 
     /// Every record, oldest first, and how many lines could not be read. A
@@ -214,28 +185,20 @@ mod tests {
         crate::testdir::TestDir::new("results")
     }
 
-    fn rec(run: &str, verdict: Verdict) -> Record {
-        Record {
-            run: run.into(),
-            kind: Kind::Trigger,
-            job: "morning".into(),
-            verdict,
-            at: Utc::now(),
-        }
-    }
-
     #[test]
-    fn the_latest_line_per_run_wins_and_appends_land_together() {
+    fn the_latest_legacy_line_per_run_wins_and_task_loads_as_unknown() {
         let dir = tempdir();
-        let store = VerdictStore::open(dir.as_path().join("results")).unwrap();
-        store
-            .append(&[rec("a", Verdict::NotUseful), rec("b", Verdict::Superseded)])
-            .unwrap();
-        store.append(&[rec("a", Verdict::Useful)]).unwrap();
+        let store = VerdictStore::open(dir.as_path()).unwrap();
+        let lines = r#"{"run":"a","kind":"trigger","job":"brief","verdict":"not_useful","at":"2031-04-17T07:00:00Z"}
+{"run":"b","kind":"task","job":"sort","verdict":"useful","at":"2031-04-17T07:01:00Z"}
+{"run":"a","kind":"trigger","job":"brief","verdict":"superseded","at":"2031-04-17T07:02:00Z"}
+"#;
+        std::fs::write(store.ledger(), lines).unwrap();
+        assert_eq!(store.records().unwrap().0[1].kind, Kind::Unknown);
         let (latest, skipped) = store.latest().unwrap();
         assert_eq!(skipped, 0);
-        assert_eq!(latest["a"], Verdict::Useful);
-        assert_eq!(latest["b"], Verdict::Superseded);
+        assert_eq!(latest["a"], Verdict::Superseded);
+        assert_eq!(latest["b"], Verdict::Useful);
     }
 
     #[test]
@@ -271,15 +234,6 @@ mod tests {
             text.lines().next().unwrap(),
             r#"{"run":"a","at":"2031-04-17T07:00:00Z"}"#
         );
-    }
-
-    #[test]
-    fn only_the_owners_two_words_are_accepted_from_a_request() {
-        assert_eq!(Verdict::from_owner("useful"), Some(Verdict::Useful));
-        assert_eq!(Verdict::from_owner("not_useful"), Some(Verdict::NotUseful));
-        assert_eq!(Verdict::from_owner("dismissed"), None);
-        assert_eq!(Verdict::from_owner("superseded"), None);
-        assert_eq!(Verdict::from_owner("unknown"), None);
     }
 
     #[test]

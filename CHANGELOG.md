@@ -9,10 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Autopilot** added optional **Useful** and **Not useful** buttons to
-  finished schedule, task and follow-up runs. You can change your choice
-  on the card. **Mark read** replaced **Dismiss** in Results and leaves
-  the run unjudged.
+- **Autopilot and Results** now mark a result read when you open its
+  chat or choose **Mark read**. This also clears earlier unread results
+  from the same schedule. Results no longer asks you to rate runs, and
+  schedule cards no longer show ratings.
 
 - **The code library judges each program by the run it was written in.**
   `mecha sessions consolidate` took a session's last recorded taint for every

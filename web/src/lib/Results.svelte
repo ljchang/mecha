@@ -1,16 +1,16 @@
 <script>
   import { apiFetch as fetch } from './api.js';
-  import { saveVerdict, markResultRead } from './run-actions.js';
+  import { markResultRead } from './run-actions.js';
   import ChatProse from './ChatProse.svelte';
   import { KIND_WORDS, RUN_STATES, openChatHref, runState, taintBadge, when } from './background.js';
-  import { HOLD_MS, VERDICTS, draftLine, earlierLine, heldWords, pendingDraft, visibleCards } from './results.js';
+  import { HOLD_MS, draftLine, earlierLine, pendingDraft, visibleCards } from './results.js';
   // Review → Results: what an unattended run came back with
-  // (ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Jobs from the web, step 1).
+  // (AUTOPILOT-DESIGN.md §9, D2).
   //
   // One card per scheduled trigger (its newest unread run) and per
   // woken follow-up. The answer goes through ChatProse, the renderer every
   // reply goes through — a run's answer can carry a page it read, so it is
-  // never markup. A verdict waits HOLD_MS here with Undo before it is
+  // never markup. A read mark waits HOLD_MS here with Undo before it is
   // written, so the store stays append-only and a mis-tap costs nothing.
   //
   // The parent can say nothing waits only after this list has answered.
@@ -46,7 +46,7 @@
     return () => {
       clearInterval(poll);
       document.removeEventListener('visibilitychange', onShow);
-      // Leaving the view is not an undo: a held verdict is written now.
+      // Write any pending read mark when leaving the view.
       if (held) commit(held);
     };
   });
@@ -56,12 +56,12 @@
     count = error || body === null ? null : cards.length + (held ? 1 : 0);
   });
 
-  function hold(card, action) {
+  function hold(card) {
     // A second tap while one is held writes the first at once: one hold at a
     // time, as the board keeps it.
     if (held) commit(held);
     failed = '';
-    held = { id: card.id, name: card.name, action };
+    held = { id: card.id, name: card.name };
     const mine = held;
     timer = setTimeout(() => held === mine && commit(mine), HOLD_MS);
   }
@@ -75,10 +75,9 @@
     clearTimeout(timer);
     if (held?.id === h.id) held = null;
     try {
-      if (h.action === 'read') await markResultRead(h.id);
-      else await saveVerdict(h.id, h.action);
+      await markResultRead(h.id);
     } catch (e) {
-      failed = `“${h.name}” was not ${heldWords(h.action)}: ${e?.message ?? e}`;
+      failed = `Could not mark “${h.name}” read. ${e?.message ?? e}`;
     }
     await load();
   }
@@ -97,8 +96,6 @@
   {#if error}<div class="err">finished runs could not be read: {error}</div>{/if}
   {#if failed}<div class="err" role="alert">{failed}</div>{/if}
   {#if body?.unreadable}
-    <!-- Either way round: a skipped run line may hide a result, and a
-         skipped verdict line may bring back one already judged. -->
     <div class="note">{body.unreadable} record{body.unreadable === 1 ? '' : 's'} could not be read. A result may be missing or already read.</div>
   {/if}
   {#if body?.truncated}
@@ -106,7 +103,7 @@
   {/if}
   {#if held}
     <div class="holding" role="status">
-      <span class="grow">“{held.name}” {heldWords(held.action)} in {HOLD_MS / 1000} s</span>
+      <span class="grow">Marking “{held.name}” read in {HOLD_MS / 1000} s</span>
       <button class="undo" onclick={undo}>Undo <kbd>z</kbd></button>
     </div>
   {/if}
@@ -150,15 +147,12 @@
       {/if}
       {#if earlier}<p class="note">{earlier}</p>{/if}
       <div class="actions">
-        {#each VERDICTS as [word, label] (word)}
-          <button class="verdict" onclick={() => hold(c, word)}>{label}</button>
-        {/each}
-        <button onclick={() => hold(c, 'read')}>Mark read</button>
+        <button onclick={() => hold(c)}>Mark read</button>
         <span class="grow"></span>
         {#if pendingDraft(c.drafts)}
           <button onclick={() => navigate('drafts')}>Drafts</button>
         {/if}
-        {#if href}<button onclick={() => { hold(c, 'read'); location.hash = href; }}>Open chat</button>{/if}
+        {#if href}<button onclick={() => { hold(c); location.hash = href; }}>Open chat</button>{/if}
       </div>
     </article>
   {/each}

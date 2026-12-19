@@ -18,7 +18,6 @@ async function post(path, body, keepalive = false) {
 export const startTask = (task, note) => post('/api/tasks/work', { task, note });
 export const steerTask = (task, text) => post('/api/tasks/steer', { task, text });
 export const writeTask = (task, fields, keepalive) => post('/api/tasks/set', { task, ...fields }, keepalive);
-export const saveVerdict = (id, verdict) => post('/api/results/verdict', { id, verdict });
 export const markResultRead = (id) => post('/api/results/read', { id });
 export const stopTask = (task) => post('/api/tasks/stop', { task });
 export const scheduleAction = (job, action, extra = {}) =>

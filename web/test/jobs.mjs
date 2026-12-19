@@ -1,6 +1,5 @@
 // Behaviour checks for Tasks → Jobs' helpers (src/lib/jobs.js).
-import { verdictStatus } from '../src/lib/results.js';
-import { presetOf, cronOf, scheduleWords, slugFrom, validName, readoutLine, nextWords, atIn, proposedWords, proposedChip, OUTSIDE_WORDS, STARTERS, KINDS } from '../src/lib/jobs.js';
+import { presetOf, cronOf, scheduleWords, slugFrom, validName, nextWords, atIn, proposedWords, proposedChip, OUTSIDE_WORDS, STARTERS, KINDS } from '../src/lib/jobs.js';
 
 let pass = 0;
 let fail = 0;
@@ -41,17 +40,6 @@ t('a slug is the first few words', slugFrom('Weekly look at what is overdue on t
 t('a slug of one long word is still a valid name', validName(slugFrom('x'.repeat(90))));
 t('names: upper case and paths refused', !validName('Brief') && !validName('../x') && !validName(''));
 
-t('no runs is no readout line', readoutLine({ useful: 0, not_useful: 0, dismissed: 0, superseded: 0, unknown: 0, unjudged: 0 }, 30) === null);
-t(
-  'the readout says each count and the total',
-  readoutLine({ useful: 3, not_useful: 1, dismissed: 0, superseded: 4, unknown: 0, unjudged: 1 }, 30) ===
-    'last 30 days, 9 runs: 3 useful · 1 not useful · 4 set aside unread · 1 not judged',
-);
-const historical = ['dismissed', 'superseded', 'unknown', null].map(verdictStatus);
-t('the card and the schedule keep historical words separate from missing verdicts',
-  historical.join(', ') === 'dismissed, set aside unread, judged by a newer version, not judged' &&
-  readoutLine({ dismissed: 1, superseded: 2, unknown: 3, unjudged: 4 }, 30) ===
-    'last 30 days, 10 runs: ' + historical.map((label, i) => `${i + 1} ${label}`).join(' · '));
 t('a paused job says so before any time', nextWords({ enabled: false, next: '2026-12-04T12:00:00Z' }).startsWith('paused'));
 t('a job with no next run says it never runs', nextWords({ enabled: true, next: null }) === 'this schedule never runs');
 t('a time is read in the job’s zone', atIn('2026-12-04T12:00:00Z', 'America/New_York') === 'Fri 4 Dec 07:00');

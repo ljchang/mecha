@@ -1,17 +1,9 @@
 import { runBadge, runState, sectionOf } from './background.js';
-import { VERDICTS } from './results.js';
 import { conclusionOf, shown } from './notifications.js';
 
 const interrupts = new Set(['needs-you', 'blocked', 'failed', 'delivery-failed', 'incomplete']);
 const sources = { triggers: 'Schedules', follow_ups: 'Follow-ups', tasks: 'Tasks' };
 export const RECENT = 5;
-
-// The server supplies the result id only for a finished run. The open
-// question list can still put it back in waiting between polls.
-export function verdictChoices(row) {
-  if (!row.result?.id || !['done', 'failed'].includes(row.state)) return [];
-  return VERDICTS.map(([word, label]) => ({ word, label, pressed: row.result.verdict === word }));
-}
 
 // A session can hold several follow-ups and several delegations of a task.
 export function runKey(r) {
@@ -105,7 +97,7 @@ export function runsOf(body, questions, listing, boardOn = true) {
   const gaps = [];
   const needs = [], running = [], finished = [];
   const remaining = new Map((questions ?? []).map((q) => [q.id, q]));
-  if (body?.results_error) gaps.push('Some verdicts or read marks could not be read.');
+  if (body?.results_error) gaps.push('Some results may have the wrong unread status.');
   if (!questions) gaps.push('Questions could not be read.');
   if (state === 'pending') gaps.push('Checking notifications…');
   else if (state === 'error' || unread === null) gaps.push('Notifications could not be read.');

@@ -7,8 +7,6 @@
 // form offers the four shapes people mean and keeps the cron line for
 // everything else, so no schedule a file can hold is ever unrepresentable.
 
-import { verdictStatus } from './results.js';
-
 /** Day-of-week numbers as cron reads them, Sunday first. */
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -117,22 +115,6 @@ export function nextWords(job) {
   if (!job?.enabled) return 'paused — runs only when you start it';
   if (!job.next) return 'this schedule never runs';
   return `next ${atIn(job.next, job.timezone)}`;
-}
-
-/** What you made of a job's results, or null when it has none in the window. */
-export function readoutLine(r, days) {
-  if (!r) return null;
-  const parts = [
-    [r.useful, 'useful'],
-    [r.not_useful, 'not useful'],
-    [r.dismissed, verdictStatus('dismissed')],
-    [r.superseded, verdictStatus('superseded')],
-    [r.unknown, verdictStatus('unknown')],
-    [r.unjudged, verdictStatus(null)],
-  ].filter(([n]) => n > 0);
-  if (!parts.length) return null;
-  const total = parts.reduce((s, [n]) => s + n, 0);
-  return `last ${days} days, ${total} run${total === 1 ? '' : 's'}: ${parts.map(([n, w]) => `${n} ${w}`).join(' · ')}`;
 }
 
 /**

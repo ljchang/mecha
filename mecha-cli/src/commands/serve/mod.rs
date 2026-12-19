@@ -1334,11 +1334,6 @@ fn api() -> gate::Owned {
         // the same runs.
         .at("/api/results", Owner::Core, get(results::list))
         .at(
-            "/api/results/verdict",
-            Owner::Core,
-            axum::routing::post(results::verdict),
-        )
-        .at(
             "/api/results/read",
             Owner::Core,
             axum::routing::post(results::mark_read),
@@ -2700,7 +2695,6 @@ mod tests {
             ("/api/notifications/read", Owner::Core),
             ("/api/notifications/events", Owner::Core),
             ("/api/results", Owner::Core),
-            ("/api/results/verdict", Owner::Core),
             ("/api/results/read", Owner::Core),
             ("/api/jobs", Owner::Core),
             ("/api/jobs/preview", Owner::Core),
@@ -5743,6 +5737,79 @@ mod boundary_tests {
             .header(TAILSCALE_LOGIN, "owner@example.com")
             .body(Body::empty())
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_owner_cannot_post_a_result_verdict() {
+        let _home = crate::testenv::HomeGuard::new("removed-verdict");
+        let response = app_with_optional_chat(None)
+            .oneshot(json_post(
+                "/api/results/verdict",
+                r#"{"id":"brief","verdict":"useful"}"#.into(),
+            ))
+            .await
+            .unwrap();
+        assert!(matches!(
+            response.status(),
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
+        ));
+    }
+
+    fn scheduled_results() -> mecha_core::results::VerdictStore {
+        use mecha_core::results::VerdictStore;
+        use mecha_core::trigger::{RunRecord, RunStatus, TriggerStore};
+        let triggers = TriggerStore::open(TriggerStore::default_root().unwrap()).unwrap();
+        for (name, session, minutes) in [
+            ("brief", "older", 30),
+            ("other", "other", 20),
+            ("brief", "current", 10),
+            ("brief", "newer", 5),
+        ] {
+            let mut run = RunRecord::started(name, None, false);
+            run.started_at = chrono::Utc::now() - chrono::Duration::minutes(minutes);
+            run.finished_at = Some(run.started_at);
+            run.status = RunStatus::Ok;
+            run.session_id = Some(session.into());
+            triggers.append_run(&run).unwrap();
+        }
+        VerdictStore::open(VerdictStore::default_root().unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn reading_a_run_clears_only_earlier_unread_runs_of_its_schedule() {
+        let _home = crate::testenv::HomeGuard::new("read-schedule");
+        let store = scheduled_results();
+        let app = app_with_optional_chat(None);
+        let response = app
+            .clone()
+            .oneshot(json_post("/api/results/read", r#"{"id":"current"}"#.into()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let ids = store.read_ids().unwrap().0;
+        assert_eq!(ids, ["current".into(), "older".into()].into());
+        assert!(!store.root().join("verdicts.jsonl").exists());
+        // A pending draft can still be found after the result leaves Review.
+        let response = app
+            .oneshot(get("/api/results?schedule_run=current"))
+            .await
+            .unwrap();
+        assert_eq!(body(response).await["cards"][0]["id"], "current");
+    }
+
+    #[tokio::test]
+    async fn reading_a_run_succeeds_even_when_the_earlier_runs_lookup_fails() {
+        let _home = crate::testenv::HomeGuard::new("read-broken-history");
+        let store = scheduled_results();
+        std::fs::create_dir(store.root().join("verdicts.jsonl")).unwrap();
+        assert!(results::history().is_err());
+        let response = app_with_optional_chat(None)
+            .oneshot(json_post("/api/results/read", r#"{"id":"current"}"#.into()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(body(response).await["ok"], true);
+        assert_eq!(store.read_ids().unwrap().0, ["current".into()].into());
     }
 
     /// Send `text` into `key` and wait for the answer to land.

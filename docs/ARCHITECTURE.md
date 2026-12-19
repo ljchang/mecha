@@ -6933,9 +6933,9 @@ a mixed edit can land in part on a server that ignores unknown fields.
 **On the web, the board and the review queues share one tab with
 To do, Review and Jobs** (`web/src/lib/Work.svelte`). The split is by who
 acts next. *To do* opens on the owner's Next list and can include delegated
-tasks. *Review* is what mecha needs
-a verdict on — results, run questions, the graph queue, the front door and
-proposals. *Jobs* holds scheduled jobs, runs in flight and workflows.
+tasks. *Review* holds unread results, run questions, the graph queue,
+the front door and proposals. *Jobs* holds scheduled jobs, runs in
+flight and workflows.
 D4 (2026-12-14, `DRAFTS-HOME-DESIGN.md` §3.4) reverses the Outbox part of
 the 2026-12-01 ruling. Drafts now lives in Mail, beside the inbox, because
 a separate trip through Tasks left ready drafts unseen. A
@@ -10066,29 +10066,24 @@ answer and the detached child's startup grace together on both pages.
 `stopTask` and `scheduleAction` also serve the original panes. Drafts
 owns review. `draftRoute` looks up a pending id only on a tap.
 
-**One optional verdict per finished run** (`AUTOPILOT-DESIGN.md` §9, D2).
-`results::run_id` supplies the same `Record::run` for the feed and the
-owner's write. A schedule creates a fresh session, so it keeps that id.
-A failure before session creation uses the schedule name and start time.
-A follow-up keeps `followup:<workflow id>`. A delegation uses
-`task:<Workflow::run_id>` or, for a legacy row without that id, the task,
-session and recorded end. Several follow-ups and successive delegations
-can share a chat. A session alone would let one overwrite another.
+**Read marks belong to a run** (`AUTOPILOT-DESIGN.md` §9, D2).
+`results::run_id` uses the session id for a finished schedule run and
+`followup:<workflow id>` for a woken follow-up. Several follow-ups can
+share a chat. Using the session alone would clear them all. Only runs
+with a chat can be unread. Task alerts belong to the bell.
 
-`results::verdict` checks the finished row again, including the board gate
-for a task. Only the owner can append `useful` or `not_useful`.
-`VerdictStore::latest` takes the last line per run. A previous `dismissed`,
-`superseded` or unknown word still clears the unread card and keeps its own
-bucket in `jobs::readout`. No button is pressed for those words.
-A schedule counts only the latest attempt per slot, including failures
-before session creation. `draftRoute` requests a named schedule run so
-reading or judging it cannot hide a pending draft.
-`VerdictStore::mark_read` writes only to `read.jsonl`. A read alone leaves
-the run unjudged. Results, Home and the review queue share `read_cards`,
-which groups unread schedules and lists unread follow-ups. Acting on a
-schedule's run marks that schedule's earlier unread runs read, never
-judged, and leaves newer runs alone. The bell, task closure and workflow
-acknowledgement have their own records.
+`VerdictStore::mark_read` appends only to `results/read.jsonl`.
+`results::history` also takes the run ids from `VerdictStore::latest`.
+Any old line in `results/verdicts.jsonl`, even one with an unknown word,
+keeps that run out of the unread queue. The file stays untouched.
+Results, Home and the review queue share `read_cards`. It groups unread
+runs by schedule and lists follow-ups separately. `draftRoute` can still
+request a specific schedule run after it leaves Results.
+
+`results::mark_read` writes the selected run first. Only then does it
+look up and mark `earlier_unread` runs of the same schedule. A failure
+in either later step is logged so an unreadable history cannot block
+the owner’s mark. Newer runs keep their own state.
 
 **What the owner did about a woken answer is a sensor nothing reads**
 (`followup::measure`, `mecha followups measure`, design §Step 4): replied,

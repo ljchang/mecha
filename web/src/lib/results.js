@@ -1,37 +1,16 @@
 // Review → Results: what an unattended run came back with
-// (ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Jobs from the web, step 1).
+// (AUTOPILOT-DESIGN.md §9, D2).
 //
 // Pure helpers for Results.svelte, tested in test/results.mjs.
 
-/** The owner's two verdicts, as [wire word, button label]. The server
- *  accepts exactly these (`Verdict::from_owner`). */
-export const VERDICTS = [
-  ['useful', 'Useful'],
-  ['not_useful', 'Not useful'],
-];
-
-// Values that have no pressed button. Keep the schedule readout's words.
-export function verdictStatus(word) {
-  if (word == null) return 'not judged';
-  if (word === 'dismissed') return 'dismissed';
-  if (word === 'superseded') return 'set aside unread';
-  if (VERDICTS.some(([choice]) => choice === word)) return null;
-  return 'judged by a newer version';
-}
-
-/** How long a verdict waits in the page, undoable, before it is written. */
+/** How long a read mark can be undone before it is written. */
 export const HOLD_MS = 5000;
-
-/** The words a held action is announced with. */
-export function heldWords(action) {
-  return { useful: 'marked useful', not_useful: 'marked not useful', read: 'marked read' }[action] ?? action;
-}
 
 /** The line under a card for a trigger's earlier unread runs, or null. */
 export function earlierLine(card) {
   const n = card?.earlier?.length ?? 0;
   if (!n) return null;
-  return `${n} earlier run${n === 1 ? '' : 's'} unread. Acting here marks ${n === 1 ? 'it' : 'them'} read too.`;
+  return `${n} earlier run${n === 1 ? '' : 's'} unread. Reading this result marks ${n === 1 ? 'it' : 'them'} read too.`;
 }
 
 /** One staged draft as a line: what it does and where it stands. */

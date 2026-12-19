@@ -28,7 +28,6 @@
 // answered, and fails the docs build when one is not.
 
 import * as fx from './fixtures.js';
-import { VERDICTS } from '../lib/results.js';
 
 // Who a staged reply goes to, as `mecha-mail reply-recipients` answers:
 // the newest sender, who wrote after the draft was staged.
@@ -80,15 +79,15 @@ function replay(userText, request_id) {
 
 const bell = fx.notifications();
 
-// Like the bell, demo read marks and choices last until reload.
+// Like the bell, demo read marks last until reload.
 const runResults = new Map();
 const feed = fx.background();
-const unread = new Set(fx.results().cards.map((card) => card.id));
-for (const section of [feed.triggers, feed.tasks, feed.follow_ups]) {
+const unread = new Set(fx.results().cards.flatMap((card) => [card.id, ...card.earlier]));
+for (const section of [feed.triggers, feed.follow_ups]) {
   for (const row of section.rows) {
     if (!['done', 'failed'].includes(row.state)) continue;
-    const id = row.task ? `task:run-${row.task}` : row.workflow ? `followup:${row.workflow}` : row.session;
-    row.result = { id, verdict: null, unread: unread.has(id) };
+    const id = row.workflow ? `followup:${row.workflow}` : row.session;
+    row.result = { id, unread: unread.has(id) };
     runResults.set(id, row.result);
   }
 }
@@ -308,17 +307,16 @@ export const ROUTES = [
     const body = fx.results();
     const run = url.searchParams.get('schedule_run');
     body.cards = body.cards.filter((c) => run ? c.id === run : runResults.get(c.id)?.unread);
+    for (const card of body.cards) card.earlier = card.earlier.filter((id) => runResults.get(id)?.unread);
     return url.searchParams.get('count') ? { count: body.cards.length, unreadable: 0 } : body;
   }],
-  ['POST', /^\/api\/results\/(read|verdict)$/, (url, _, init) => {
-    const { id, verdict } = JSON.parse(init.body);
+  ['POST', /^\/api\/results\/read$/, (_url, _, init) => {
+    const { id } = JSON.parse(init.body);
     const result = runResults.get(id);
     if (!result) return new Response('No finished run.', { status: 409 });
-    if (url.pathname.endsWith('/verdict')) {
-      if (!VERDICTS.some(([word]) => word === verdict)) return new Response('Unknown verdict.', { status: 400 });
-      result.verdict = verdict;
-    }
     result.unread = false;
+    const card = fx.results().cards.find((c) => c.id === id);
+    for (const earlier of card?.earlier ?? []) runResults.get(earlier).unread = false;
     return { ok: true };
   }],
   ['GET', /^\/api\/jobs$/, () => fx.jobs()],

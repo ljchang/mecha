@@ -1,24 +1,11 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { VERDICTS, draftLine, earlierLine, heldWords, homeLine, visibleCards } from '../src/lib/results.js';
-
-// The page offers exactly the words the server accepts: a button whose word
-// `Verdict::from_owner` refuses is a 400 on the one tap that matters.
-const here = path.dirname(fileURLToPath(import.meta.url));
-const rust = fs.readFileSync(path.join(here, '../../mecha-core/src/results.rs'), 'utf8');
-const body = rust.slice(rust.indexOf('pub fn from_owner'), rust.indexOf('_ => None'));
-const accepted = [...body.matchAll(/"([a-z_]+)" => Some/g)].map((m) => m[1]);
-assert.deepEqual(VERDICTS, [['useful', 'Useful'], ['not_useful', 'Not useful']]);
-assert.deepEqual(VERDICTS.map(([w]) => w).sort(), accepted.sort());
-for (const [w] of VERDICTS) assert.ok(heldWords(w) && !heldWords(w).includes('_'), `${w} reads as words`);
+import { draftLine, earlierLine, homeLine, visibleCards } from '../src/lib/results.js';
 
 // Earlier runs: said only when there are some, singular and plural.
 assert.equal(earlierLine({ earlier: [] }), null);
 assert.equal(earlierLine({}), null);
-assert.match(earlierLine({ earlier: ['a'] }), /^1 earlier run unread\. Acting here marks it read too\.$/);
-assert.match(earlierLine({ earlier: ['a', 'b', 'c'] }), /^3 earlier runs unread\. Acting here marks them read too\.$/);
+assert.match(earlierLine({ earlier: ['a'] }), /^1 earlier run unread\. Reading this result marks it read too\.$/);
+assert.match(earlierLine({ earlier: ['a', 'b', 'c'] }), /^3 earlier runs unread\. Reading this result marks them read too\.$/);
 
 // A draft line says what and where; a status the page does not know is said as itself.
 assert.equal(draftLine({ summary: 'send report', status: 'pending' }), 'send report · waiting in Drafts');
