@@ -118,12 +118,21 @@ requests; none of the evaluation code has a caller. Open work:
 **Appraisal refactor (2026-12-17).** The label, valence and lessons are
 gone, each tool call is recorded, the repeat notice is off with
 detection kept, and `mecha sessions calls` reads the call rows; HISTORY
-has the entry. All of it is installed (`4ac27f2e1`) except the report's
-follow-up (late results, the repeat column). Open work:
-- **Nothing reads the call report yet.** It is observational by design.
-  The next steps are to document the paths that skip appraisal, write
-  trigger events to the session as typed diagnostic records, and add
-  the control call that records and delivers nothing.
+has the entry. Since then (2026-12-19) a run that ends in an error
+records its class, each repeat crossing is a record, and the report
+derives emotion readings from the stored conditions (`emotion.rs`);
+HISTORY has that entry too. Installed (`161062284`): everything but the
+repeat record and the readings (#1150). Open work:
+- **Nothing acts on the call report or the readings yet.** They are
+  observational by design. The next step is the control call that
+  records and delivers nothing (#1162, in review, off by default), then
+  the first delivered control, recall, as a paired experiment.
+- **#1150 must reach both machines together**: a build without it
+  refuses a memory-marked chat whose file holds a repeat line.
+- **Regret and goal drift have no detector**, and guilt reads a denial
+  only; the owner's edit or rejection of a draft and a correction
+  mid-run are not read yet. Entering the readings into replay priority
+  is owed as an experiment (owner, 2026-12-15).
 - **A late success whose message was compacted away stays pending** in
   the report; the host writes no record for it (`land` in
   `serve/late.rs`).

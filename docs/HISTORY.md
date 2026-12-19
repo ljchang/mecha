@@ -181,6 +181,56 @@ build two at once.
 The `ready` label was raced with a push again on #1127; that trap and
 its remedy are already below (#1009: re-run the head's own run by id).
 
+### Appraisal's triggers, stored as conditions and read as emotions (2026-12-17 to 12-19)
+
+Steps 1 to 3 of the appraisal build order: a report that changes
+nothing, an account of what no appraiser sees, and the conditions a
+later control call will fire on, written to the session as typed
+records. All of it is diagnostic. No prompt, ranking, approval or
+action reads any of it.
+
+- **#1132 (merged `5b2dd6699`)** is the call report's follow-up: a late
+  result settles its pending call, and the repeat column reads
+  `RunStats::boredom_rungs`.
+- **#1133 (merged `4e45528e7`)** is `APPRAISAL-INVENTORY-RESEARCH.md`:
+  the paths that end a run without any appraisal seeing them.
+- **#1144 (merged `c611e69b3`)** writes `Record::RunError` with a closed
+  `RunErrorClass` when a run ends in an error
+  (`Session::record_run_error`), the first of those paths to leave a
+  record.
+- **#1150 (merged `40a153085`)** writes `Record::Repeat` at each repeat
+  crossing, and adds `emotion.rs`: one function from a stored condition
+  (`emotion::Condition`) to the words the owner ruled on 2026-12-18.
+  Surprise is unsigned prediction error, disappointment the negative
+  part, guilt a recorded act of a person let down (a denial), boredom a
+  repeat. Regret and goal drift have no detector and are reported as
+  not detected. The words are derived and never written to disk.
+  `mecha sessions calls` gained the section.
+
+Installed: `mecha 0.1.25 (git 161062284)` holds #1132, #1133 and #1144.
+#1150 is not installed. A build without it refuses a memory-marked chat
+whose file holds a repeat line, so both machines take it together.
+
+Three traps.
+
+A pull request in conflict with `main` runs no checks at all, and its
+last green result stays on the page. Twice on #1150 the review and the
+full suite were reported as re-running when nothing had started. Read
+`mergeable` before reading the checks.
+
+A test that waits on a count of model requests is waiting on whatever
+makes requests. `a_message_typed_while_the_line_drains_keeps_its_place`
+failed twice on macOS and was called a flake; the web chat's titler
+sends a request at the end of a first turn, and on a slower runner it
+was the second request the test took for the second turn. The fix
+waits for the turn itself. A failure that repeats on one job is a
+cause, not weather.
+
+A row of one kind that cannot be read can orphan a row of another. The
+call report skipped an unreadable `repeat` line and with it lost the
+run's outcome, because the reader that tolerated a damaged `call` row
+named only that kind (`a_damaged_repeat_row_keeps_its_run_s_outcome`).
+
 ### Appraisal slimmed to the signed error, and the call record it will read (2026-12-15 to 12-17)
 
 The owner's ruling of 2026-12-15 was to streamline appraisal before
