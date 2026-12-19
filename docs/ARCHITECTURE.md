@@ -10325,7 +10325,7 @@ request can leave `RunRecord::turns` and `tool_calls` at zero even after
 a tool ran. `FireProgress` observes `Agent::complete` across the whole
 run, including empty replies dropped before recording and compaction.
 Only setup failures or requests known to have failed before the response
-body qualify. A tool call by the model, cancellation, a failed hold or
+body qualify. A mailbox message claimed before the request, a tool call by the model, cancellation, a failed hold or
 uncertain evidence rules out a retry. The situation brief's own board
 read does not: the harness makes it, it changes nothing, and every
 attempt repeats it.

@@ -303,9 +303,11 @@ pub struct RunContext {
     pub budget_notice: bool,
     /// Optional operational completion check; no observer runs by default.
     pub completion_observer: Option<Arc<dyn CompletionObserver>>,
-    /// Sticky across every request in an observed run, including compaction
-    /// and replies discarded before they reach the transcript. An error can
-    /// leave the caller without a RunOutcome.
+    /// Set once the run may have done something a second attempt could not
+    /// repeat: a request that may have been answered (compaction and
+    /// replies discarded before the transcript included), or a mailbox
+    /// message claimed. Sticky, and readable after an error that leaves
+    /// the caller without a RunOutcome.
     pub response_possible: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The host's original run deadline, never extended by completion checks.
     pub completion_deadline: Option<tokio::time::Instant>,
@@ -4029,6 +4031,12 @@ impl Agent {
                 .filter(|mb| mb.delivers() && !stopping && closing.is_none())
             {
                 for msg in mailbox.claim_pending() {
+                    // A claim marks the message delivered for good, so a
+                    // fire that got this far has done something a second
+                    // attempt cannot do again, even if no request succeeds.
+                    if let Some(seen) = &cx.response_possible {
+                        seen.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                     emit(
                         &events,
                         AgentEvent::MessageDelivered {
@@ -24188,6 +24196,58 @@ justification = "echo is off on this box"
             fire.record.status = RunStatus::Error;
             fire.finish(&store, now);
             assert_eq!(store.retry_at(&fire.record, now).is_some(), retry);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_fire_that_claimed_a_message_is_not_retried_though_no_request_succeeded() {
+        use crate::provider::retry::ProviderError;
+        struct Down(Arc<dyn Provider>);
+        #[async_trait]
+        impl Provider for Down {
+            fn local(&self) -> bool {
+                self.0.local()
+            }
+            fn id(&self) -> &str {
+                self.0.id()
+            }
+            fn default_model(&self) -> &str {
+                self.0.default_model()
+            }
+            async fn complete(
+                &self,
+                _req: &CompletionRequest,
+                _sink: Option<&StreamSink>,
+            ) -> Result<CompletionResponse> {
+                Err(ProviderError::Transport.into())
+            }
+        }
+        for waiting in [false, true] {
+            let (mut agent, _) = agent_with(vec![], PermissionMode::Allow);
+            agent.provider = Arc::new(Down(agent.provider_shared()));
+            let (route, _root) = mailbox_route(&format!("retry-{waiting}"), true);
+            route.set_identity("sweep", "sess-1");
+            if waiting {
+                route
+                    .store
+                    .send(
+                        "sweep",
+                        "morning",
+                        Some("sess-0".into()),
+                        "the bins went out",
+                        None,
+                        Taint::default(),
+                    )
+                    .unwrap();
+            }
+            agent.set_mailbox(Arc::clone(&route));
+            let progress = crate::trigger::FireProgress::default();
+            let mut cx = RunContext::clone(agent.context());
+            progress.observe(&mut cx);
+            let mut convo = Conversation::user("check the bin");
+            let error = agent.run_in(&cx, &mut convo, None).await.unwrap_err();
+            assert!(error.is::<ProviderError>());
+            assert_eq!(progress.disqualified(), waiting);
         }
     }
 

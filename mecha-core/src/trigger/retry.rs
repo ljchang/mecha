@@ -72,6 +72,10 @@ impl FireProgress {
         self.0.store(true, Ordering::Relaxed);
     }
 
+    pub fn disqualified(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
     pub fn observe(&self, cx: &mut RunContext) {
         cx.response_possible = Some(self.0.clone());
     }
