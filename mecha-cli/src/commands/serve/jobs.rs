@@ -45,8 +45,7 @@ type St = State<super::WebState>;
 pub(super) const READOUT_DAYS: i64 = 30;
 
 /// What the owner made of one job's recent runs (step 1's verdicts, read
-/// per job). `unjudged` is a run that finished with a transcript and has no
-/// verdict — it may still be a card in Review, or have aged out of it.
+/// per job). Reading a result without giving a verdict leaves it unjudged.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub(super) struct Readout {
     pub useful: usize,
@@ -256,7 +255,7 @@ fn profile_word(p: mecha_core::tool::profile::ToolProfile) -> String {
 
 /// The per-job readout over `rows` (this job's ledger rows inside the
 /// window) and the latest verdict per run. A row is a result when it ran,
-/// finished with a transcript, and was not a skip. A slot that was tried
+/// including a failure before session creation. A slot that was tried
 /// again is one result, its latest attempt: one place per slot, as in
 /// `TriggerStore::tally` and the doctor's window.
 pub(super) fn readout(rows: &[&RunRecord], judged: &HashMap<String, Verdict>) -> Readout {
@@ -275,10 +274,9 @@ pub(super) fn readout(rows: &[&RunRecord], judged: &HashMap<String, Verdict>) ->
         if row.slot.is_some_and(|slot| latest[&slot] != row.started_at) {
             continue;
         }
-        let Some(session) = &row.session_id else {
-            continue;
-        };
-        match judged.get(session) {
+        let id =
+            super::results::schedule_id(&row.trigger, row.session_id.as_deref(), row.started_at);
+        match judged.get(&id) {
             Some(Verdict::Useful) => r.useful += 1,
             Some(Verdict::NotUseful) => r.not_useful += 1,
             Some(Verdict::Dismissed) => r.dismissed += 1,
@@ -426,10 +424,8 @@ fn read_jobs() -> Result<serde_json::Value, String> {
         ledger_rows(&store, &names, since).map_err(|e| format!("reading the run ledger: {e:#}"))?;
     let (judged, v_skipped) = match VerdictStore::default_root() {
         Ok(root) => match VerdictStore::existing_at(&root) {
-            // The same read Review → Results makes, unfiltered: a run is
-            // judged or not by one rule on both pages. Trigger runs are
-            // keyed by session id and follow-ups by `followup:<id>`, so the
-            // keys never collide.
+            // Task and follow-up verdicts have separate run ids. Read marks
+            // never enter this map.
             Some(v) => v
                 .latest()
                 .map_err(|e| format!("reading your verdicts: {e:#}"))?,
@@ -886,7 +882,8 @@ mod tests {
             row("m", Some("d"), RunStatus::Ok),
             row("m", Some("e"), RunStatus::Ok),
             row("m", None, RunStatus::SkippedStale),
-            row("m", None, RunStatus::Ok),
+            row("m", None, RunStatus::Error),
+            row("m", Some("f"), RunStatus::Ok),
         ];
         let refs: Vec<&RunRecord> = rows.iter().collect();
         let judged = HashMap::from([
@@ -894,6 +891,7 @@ mod tests {
             ("b".to_string(), Verdict::Superseded),
             ("c".to_string(), Verdict::NotUseful),
             ("d".to_string(), Verdict::Unknown),
+            ("f".to_string(), Verdict::Dismissed),
         ]);
         let r = readout(&refs, &judged);
         assert_eq!(
@@ -901,10 +899,10 @@ mod tests {
             Readout {
                 useful: 1,
                 not_useful: 1,
-                dismissed: 0,
+                dismissed: 1,
                 superseded: 1,
                 unknown: 1,
-                unjudged: 1,
+                unjudged: 2,
             }
         );
     }

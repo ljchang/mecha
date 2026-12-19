@@ -10066,6 +10066,29 @@ answer and the detached child's startup grace together on both pages.
 `stopTask` and `scheduleAction` also serve the original panes. Drafts
 owns review. `draftRoute` looks up a pending id only on a tap.
 
+**One optional verdict per finished run** (`AUTOPILOT-DESIGN.md` §9, D2).
+`results::run_id` supplies the same `Record::run` for the feed and the
+owner's write. A schedule creates a fresh session, so it keeps that id.
+A failure before session creation uses the schedule name and start time.
+A follow-up keeps `followup:<workflow id>`. A delegation uses
+`task:<Workflow::run_id>` or, for a legacy row without that id, the task,
+session and recorded end. Several follow-ups and successive delegations
+can share a chat. A session alone would let one overwrite another.
+
+`results::verdict` checks the finished row again, including the board gate
+for a task. Only the owner can append `useful` or `not_useful`.
+`VerdictStore::latest` takes the last line per run. A previous `dismissed`,
+`superseded` or unknown word still clears the unread card and keeps its own
+bucket in `jobs::readout`. No button is pressed for those words.
+A schedule counts only the latest attempt per slot, including failures
+before session creation. `draftRoute` requests a named schedule run so
+reading or judging it cannot hide a pending draft.
+`VerdictStore::mark_read` writes only to `read.jsonl`. A read alone leaves
+the run unjudged. Results, Home and the review queue share `read_cards`,
+which groups unread schedules and lists unread follow-ups. Acting on the
+newest run leaves earlier runs alone. The bell, task closure and workflow
+acknowledgement have their own records.
+
 **What the owner did about a woken answer is a sensor nothing reads**
 (`followup::measure`, `mecha followups measure`, design §Step 4): replied,
 released or rejected a draft by `Actor::Owner`'s hand, or dismissed the
@@ -10238,9 +10261,10 @@ the app's shell.
 - **A bell link names a run.** `hrefOf` carries its encoded notification
   id. Two follow-ups can wake in the same chat. `runKey` uses the
   workflow for those and the start in milliseconds for a schedule.
-  `RunRow` lacks the task run id, so `noticeFor` checks the newest post
-  for that task and session, including read posts. Searching only unread
-  posts could attach an earlier delegation's alert to a later one.
+  `RunRow` carries the task run id when available. Otherwise `noticeFor`
+  checks the newest post for that task and session, including read posts.
+  Searching only unread posts could attach an earlier delegation's alert
+  to a later one.
 - **Only an unattended run that passes `StartedBy::rings` is posted.**
   `Source` identifies the record. `StartedBy` identifies who started
   that run. A manager's attempt rings only for `NeedsYou` because the

@@ -191,7 +191,7 @@
   // Review's agent jobs: every open delegated task, whatever its status,
   // and the questions runs asked (`#tasks/jobs`).
   const JOBS = 'jobs';
-  // How many finished runs wait on a verdict (Results.svelte); null until
+  // How many results are unread (Results.svelte); null until
   // that list has answered.
   let resultCount = $state(null);
   const LABEL = { actionable: 'Next', working: 'Working', scheduled: 'Scheduled', waiting: 'Waiting', done: 'Done' };
@@ -865,7 +865,7 @@
       {#if data !== null && questions === null}
         <div class="empty">reading the runs' questions…</div>
       {:else if data !== null && resultCount === 0 && !tasks.length && !orphanQuestions.length && !continued.length}
-        <div class="empty">Nothing waiting on your verdict.</div>
+        <div class="empty">Nothing waiting for you.</div>
       {/if}
       {#each continued as c (c.id)}
         <div class="qcard">

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runBadge } from '../src/lib/background.js';
-import { hasMoreUnread, lastOutcome, resultLine, runKey, runListUnread, runsOf, runTitle } from '../src/lib/autopilot.js';
-import { draftRoute, questionActions, questionState, scheduleAction, stopTask } from '../src/lib/run-actions.js';
+import { verdictChoices, hasMoreUnread, lastOutcome, resultLine, runKey, runListUnread, runsOf, runTitle } from '../src/lib/autopilot.js';
+import { saveVerdict, markResultRead, draftRoute, questionActions, questionState, scheduleAction, stopTask } from '../src/lib/run-actions.js';
 import { bounceFor, featureOf } from '../src/lib/features.js';
 import { runVerb } from '../src/lib/keymap.js';
 import { background, notifications, questions, jobs } from '../src/demo/fixtures.js';
@@ -263,7 +263,8 @@ test('shared actions post once, keep the answer through startup and retry after 
 test('only a pending draft belonging to the selected run opens directly', async (t) => {
   const drafts = [{ id: 'old', status: 'released' }, { id: 'd', status: 'pending' }];
   t.mock.method(globalThis, 'fetch', async (path) => Response.json({
-    '/api/results': { cards: [{ kind: 'trigger', session: 's', drafts }] },
+    '/api/results?schedule_run=s': { cards: [{ kind: 'trigger', session: 's', drafts }] },
+    '/api/results?schedule_run=other': { cards: [] },
     '/api/today': { items: [{ workflow: true, session_id: 's', task_id: 't', outbox: ['d'] }] },
     '/api/outbox': { pending: drafts.slice(1) },
   }[path]));
@@ -286,4 +287,56 @@ test('a pending retry gives the local time on the card', () => {
   const { finished } = runsOf(feed([r]), [], bell(), false);
   const time = new Date(retry_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   assert.equal(resultLine(finished[0]), `No model reply. Trying again at ${time}.`);
+});
+
+test('only finished runs offer two choices, with the current verdict pressed', () => {
+  const choices = (state, verdict) => verdictChoices({ state, result: { id: 'one', verdict } });
+  for (const state of ['waiting', 'running', 'unknown']) assert.deepEqual(choices(state, null), []);
+  for (const verdict of [null, 'dismissed', 'superseded', 'unknown', 'useful', 'not_useful']) {
+    assert.deepEqual(choices('failed', verdict).map((c) => c.pressed), [verdict === 'useful', verdict === 'not_useful']);
+  }
+  const partial = runsOf({ ...feed(), results_error: true }, [], bell());
+  assert.match(partial.gaps.join(' '), /verdict/i);
+});
+
+test('a verdict names the server run even in a shared chat, and a read sends no verdict', async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    calls.push([path, JSON.parse(init.body)]);
+    return Response.json({ ok: true });
+  });
+  const result = (id) => ({ id, verdict: 'useful' });
+  const runs = runsOf(feed(
+    [{ ...schedule(1), session: 'same', result: result('same') }],
+    [{ kind: 'task', task: 't', session: 'same', state: 'failed', finished_at: at(1), result: result('task:r') }],
+    [{ kind: 'follow_up', workflow: 'w', session: 'same', state: 'done', finished_at: at(0), result: result('followup:w') }],
+  ), [], bell());
+  for (const row of runs.finished) {
+    const [choice] = verdictChoices(row).filter((v) => !v.pressed);
+    await saveVerdict(row.result.id, choice.word);
+  }
+  await markResultRead('followup:w');
+  assert.deepEqual(calls, [
+    ['/api/results/verdict', { id: 'same', verdict: 'not_useful' }],
+    ['/api/results/verdict', { id: 'task:r', verdict: 'not_useful' }],
+    ['/api/results/verdict', { id: 'followup:w', verdict: 'not_useful' }],
+    ['/api/results/read', { id: 'followup:w' }],
+  ]);
+});
+
+test('the demo can mark a result read, then rate and change it on Autopilot', () => {
+  const call = (method, path, body) => {
+    const url = new URL(path, 'https://demo.invalid');
+    const [, , handler] = ROUTES.find(([verb, re]) => verb === method && re.test(url.pathname));
+    return handler(url, [], { body: JSON.stringify(body) });
+  };
+  const [card] = call('GET', '/api/results').cards;
+  const current = () => call('GET', '/api/background').triggers.rows.find((r) => r.result?.id === card.id).result;
+  call('POST', '/api/results/read', { id: card.id });
+  assert.deepEqual(current(), { id: card.id, verdict: null, unread: false });
+  assert.equal(call('GET', '/api/results?count=1').count, 0);
+  for (const verdict of ['useful', 'not_useful']) {
+    call('POST', '/api/results/verdict', { id: card.id, verdict });
+    assert.equal(current().verdict, verdict);
+  }
 });

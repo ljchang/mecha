@@ -1,29 +1,14 @@
-//! What the owner made of an unattended run's result
-//! (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from the web, step 1).
+//! Optional owner verdicts on unattended runs (AUTOPILOT-DESIGN.md §9, D2).
 //!
-//! A scheduled trigger or a woken follow-up ends and its answer is shown as a
-//! card in Review; the owner judges it **useful**, **not useful**, or
-//! **dismisses** it. This is the store of those judgements: one append-only
-//! JSONL file, `~/.mecha/results/verdicts.jsonl`, keyed by the run, latest
-//! line per run wins. A trigger run is its session id; a woken follow-up is
-//! `followup:<workflow id>`, because follow-ups wake inside the chat they
-//! came from and several can share one session (review of #937).
+//! The last line for each run in `~/.mecha/results/verdicts.jsonl` wins.
+//! A session can hold several delegations and follow-ups. Only a schedule
+//! gets a fresh session every time. The other runs have their own ids.
 //!
-//! **Sensor first.** Nothing reads a verdict yet except the card that asks
-//! for one (a judged run is no longer a card). The per-job readout belongs to
-//! the Jobs tab.
-//!
-//! **A wire format.** [`Verdict`] is a closed enum written to an append-only
-//! store: a word a newer build wrote loads as [`Verdict::Unknown`] rather
-//! than failing the line, and an unknown verdict still counts as *judged* —
-//! the owner did something to that run, so it must not come back as a card.
-//!
-//! `Superseded` is never the owner's word for a run. It is what a verdict on
-//! a trigger's newest run does to that trigger's earlier, unjudged runs:
-//! yesterday's briefing was replaced, not judged, and the readout keeps the
-//! two apart.
+//! Both enums are wire formats. Even an unknown word keeps a result out of
+//! the unread queue. Reading without judging goes in a separate file so
+//! neither a current nor an older verdict reader mistakes it for a vote.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -36,6 +21,7 @@ use serde::{Deserialize, Serialize};
 pub enum Verdict {
     Useful,
     NotUseful,
+    /// A dismissal recorded before D2.
     Dismissed,
     /// A later run of the same job was judged while this one was not.
     Superseded,
@@ -45,13 +31,11 @@ pub enum Verdict {
 }
 
 impl Verdict {
-    /// The verdicts a person may give. `Superseded` and `Unknown` are the
-    /// store's, never a request's.
+    /// The only two words a request can supply.
     pub fn from_owner(word: &str) -> Option<Verdict> {
         match word {
             "useful" => Some(Verdict::Useful),
             "not_useful" => Some(Verdict::NotUseful),
-            "dismissed" => Some(Verdict::Dismissed),
             _ => None,
         }
     }
@@ -63,6 +47,7 @@ impl Verdict {
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Trigger,
+    Task,
     FollowUp,
     #[serde(other)]
     Unknown,
@@ -71,11 +56,10 @@ pub enum Kind {
 /// One line of the store.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Record {
-    /// The run: a trigger run's session id, or `followup:<workflow id>`.
+    /// Stable run id shared by all readers.
     pub run: String,
     pub kind: Kind,
-    /// The trigger's name or the follow-up's workflow id: the job this run
-    /// belongs to, for the per-job readout.
+    /// Schedule name, board task key or follow-up workflow id.
     pub job: String,
     pub verdict: Verdict,
     pub at: DateTime<Utc>,
@@ -115,9 +99,22 @@ impl VerdictStore {
         self.root.join("verdicts.jsonl")
     }
 
-    /// Append every record in one write, under the store's lock, synced: a
-    /// verdict and the superseding it causes land together or not at all.
     pub fn append(&self, records: &[Record]) -> Result<()> {
+        self.append_lines(self.ledger(), records)
+    }
+
+    /// Clearing an unread result never changes the latest verdict.
+    pub fn mark_read(&self, runs: &[String]) -> Result<()> {
+        self.append_lines(self.root.join("read.jsonl"), runs)
+    }
+
+    pub fn read_ids(&self) -> Result<(HashSet<String>, usize)> {
+        let (ids, skipped) = self.lines::<String>(self.root.join("read.jsonl"))?;
+        Ok((ids.into_iter().collect(), skipped))
+    }
+
+    /// Append in one synced write under the store lock.
+    fn append_lines(&self, path: PathBuf, records: &[impl Serialize]) -> Result<()> {
         use std::io::Write;
         use std::os::unix::io::AsRawFd;
         if records.is_empty() {
@@ -137,7 +134,6 @@ impl VerdictStore {
             text.push_str(&serde_json::to_string(r)?);
             text.push('\n');
         }
-        let path = self.ledger();
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -154,8 +150,11 @@ impl VerdictStore {
     /// Every record, oldest first, and how many lines could not be read. A
     /// torn line is skipped and counted, never fatal.
     pub fn records(&self) -> Result<(Vec<Record>, usize)> {
-        let path = self.ledger();
-        if !path.exists() {
+        self.lines(self.ledger())
+    }
+
+    fn lines<T: serde::de::DeserializeOwned>(&self, path: PathBuf) -> Result<(Vec<T>, usize)> {
+        if !path.try_exists()? {
             return Ok((Vec::new(), 0));
         }
         let text = std::fs::read_to_string(&path)
@@ -164,10 +163,10 @@ impl VerdictStore {
         let records = text
             .lines()
             .filter(|l| !l.trim().is_empty())
-            .filter_map(|l| match serde_json::from_str::<Record>(l) {
+            .filter_map(|l| match serde_json::from_str::<T>(l) {
                 Ok(r) => Some(r),
                 Err(e) => {
-                    tracing::warn!("skipping unreadable verdict row: {e}");
+                    tracing::warn!("skipping unreadable result row: {e}");
                     skipped += 1;
                     None
                 }
@@ -242,10 +241,10 @@ mod tests {
     }
 
     #[test]
-    fn only_the_owners_three_words_are_accepted_from_a_request() {
+    fn only_the_owners_two_words_are_accepted_from_a_request() {
         assert_eq!(Verdict::from_owner("useful"), Some(Verdict::Useful));
         assert_eq!(Verdict::from_owner("not_useful"), Some(Verdict::NotUseful));
-        assert_eq!(Verdict::from_owner("dismissed"), Some(Verdict::Dismissed));
+        assert_eq!(Verdict::from_owner("dismissed"), None);
         assert_eq!(Verdict::from_owner("superseded"), None);
         assert_eq!(Verdict::from_owner("unknown"), None);
     }

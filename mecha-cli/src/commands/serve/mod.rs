@@ -1338,6 +1338,11 @@ fn api() -> gate::Owned {
             Owner::Core,
             axum::routing::post(results::verdict),
         )
+        .at(
+            "/api/results/read",
+            Owner::Core,
+            axum::routing::post(results::mark_read),
+        )
         // Tasks → Jobs: the scheduled jobs, set up from the web — a thin
         // layer over the trigger store, core as Background is.
         .at("/api/jobs", Owner::Core, get(jobs::list))
@@ -2696,6 +2701,7 @@ mod tests {
             ("/api/notifications/events", Owner::Core),
             ("/api/results", Owner::Core),
             ("/api/results/verdict", Owner::Core),
+            ("/api/results/read", Owner::Core),
             ("/api/jobs", Owner::Core),
             ("/api/jobs/preview", Owner::Core),
             ("/api/jobs/save", Owner::Core),

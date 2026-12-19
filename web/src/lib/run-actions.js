@@ -18,6 +18,8 @@ async function post(path, body, keepalive = false) {
 export const startTask = (task, note) => post('/api/tasks/work', { task, note });
 export const steerTask = (task, text) => post('/api/tasks/steer', { task, text });
 export const writeTask = (task, fields, keepalive) => post('/api/tasks/set', { task, ...fields }, keepalive);
+export const saveVerdict = (id, verdict) => post('/api/results/verdict', { id, verdict });
+export const markResultRead = (id) => post('/api/results/read', { id });
 export const stopTask = (task) => post('/api/tasks/stop', { task });
 export const scheduleAction = (job, action, extra = {}) =>
   post(`/api/jobs/${action}`, { name: job.name, version: job.version, ...extra });
@@ -94,7 +96,7 @@ export function questionActions(state, { load, watch, report, resolved = () => {
 export async function draftRoute(row) {
   if (!row.session) return 'drafts';
   if (row.kind === 'trigger') {
-    const res = await fetch('/api/results');
+    const res = await fetch(`/api/results?schedule_run=${encodeURIComponent(row.session)}`);
     if (!res.ok) throw new Error('Could not read run results.');
     const body = await res.json();
     const card = body.cards?.find((c) => c.kind === 'trigger' && c.session === row.session);

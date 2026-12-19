@@ -1,5 +1,7 @@
 # Autopilot: one page for unattended work
 
+**Addendum 2026-12-19.** D2 is built. `RunCard.svelte` offers one optional Useful or Not useful verdict on each finished run.
+
 **Addendum 2026-12-19.** D3 ruled and built. `TriggerStore::scheduled` retries a failed slot only with proof that no model response came back and the model ran no tool, at 5, 15 and 30 minutes from the first failure.
 
 Design of 2026-12-14. **Steps 1 through 5 are built except for Pause all.**

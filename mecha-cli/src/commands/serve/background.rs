@@ -154,6 +154,11 @@ pub(super) struct RunRow {
     pub summary: Option<String>,
     /// Why it failed, why it is unknown, or what became of its question.
     pub detail: Option<String>,
+    /// Latest delegation of the task, even when it resumed a shared chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<super::results::RunResult>,
     /// The board key for a delegated run.
     pub task: Option<String>,
     /// A follow-up's workflow, for the workflow card.
@@ -190,6 +195,8 @@ impl RunRow {
             taint: None,
             summary: None,
             detail: None,
+            run_id: None,
+            result: None,
             task: None,
             workflow: None,
             conclusion: None,
@@ -205,19 +212,35 @@ pub async fn list(State(state): St) -> Response {
     // Store reads off the executor — a slow disk must not stall the SSE
     // streams and approval cards this process is also holding — and beside
     // the systemctl calls rather than after them.
-    let (tasks, stores, jobs) = tokio::join!(
+    let (mut tasks, stores, history, jobs) = tokio::join!(
         task_section(&state, now),
         tokio::task::spawn_blocking(move || default_stores(now)),
+        tokio::task::spawn_blocking(super::results::history),
         jobs(OsStr::new("systemctl"), SYSTEMCTL_TIMEOUT),
     );
-    let (triggers, follow_ups) = match stores {
+    let (mut triggers, mut follow_ups) = match stores {
         Ok(pair) => pair,
         Err(e) => (
             Section::error(format!("reading the stores: {e}")),
             Section::error(format!("reading the stores: {e}")),
         ),
     };
+    // A failed read must neither hide the runs nor show them as unjudged.
+    let results_error = match history {
+        Ok(Ok(history)) => {
+            for section in [&mut triggers, &mut tasks, &mut follow_ups] {
+                if let Section::Rows { rows, .. } = section {
+                    for row in rows {
+                        row.result = history.result(row);
+                    }
+                }
+            }
+            history.unreadable > 0
+        }
+        _ => true,
+    };
     Json(serde_json::json!({
+        "results_error": results_error,
         "triggers": triggers,
         "tasks": tasks,
         "follow_ups": follow_ups,
@@ -247,7 +270,7 @@ pub(super) fn default_stores(now: DateTime<Utc>) -> (Section<RunRow>, Section<Ru
     (triggers, follow_ups)
 }
 
-async fn task_section(state: &super::WebState, now: DateTime<Utc>) -> Section<RunRow> {
+pub(super) async fn task_section(state: &super::WebState, now: DateTime<Utc>) -> Section<RunRow> {
     if let Some(off) = state
         .gate
         .refusal(mecha_core::feature::Feature::Tasks)
@@ -340,6 +363,7 @@ fn task_rows(board: &serde_json::Value, now: DateTime<Utc>) -> anyhow::Result<Se
             stalled,
             transcript,
         );
+        row.run_id = run.and_then(|w| w.run_id.clone());
         row.started_by = run.map_or(StartedBy::Unknown, |w| w.started_by);
         let closed = matches!(t["status"].as_str(), Some("done" | "dropped"));
         if matches!(row.state, RunState::Running | RunState::Waiting)
@@ -1994,5 +2018,133 @@ echo '{"items":[{"id":"task-a","session":"gone"}],"truncated":true}'
                 || jobs.contains_key("unavailable"),
             "{v}"
         );
+    }
+
+    #[tokio::test]
+    async fn finished_runs_take_independent_owner_verdicts_even_after_reading() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use mecha_core::results::{Verdict, VerdictStore};
+        use tower::util::ServiceExt;
+        let home = crate::testenv::HomeGuard::new("run-verdicts");
+        let now = Utc::now();
+        let triggers = TriggerStore::open(TriggerStore::root_under(&home.dir)).unwrap();
+        let mut scheduled = RunRecord::started("brief", None, false);
+        scheduled.status = RunStatus::Ok;
+        scheduled.finished_at = Some(now);
+        scheduled.session_id = Some("shared".into());
+        triggers.append_run(&scheduled).unwrap();
+        let workflows = WorkflowStore::default_store().unwrap();
+        let mut follow = follow_up("check001", "check output", Some(now));
+        follow.record(FOLLOW_UP_WOKEN, "shared", now);
+        follow.record(FOLLOW_UP_ANSWERED, "shared", now);
+        let follow_id = format!("followup:{}", follow.id);
+        workflows.create(follow).unwrap();
+        let task = workflows
+            .start_task("task-a", "sort", "shared", &home.dir, StartedBy::Owner, now)
+            .unwrap();
+        workflows
+            .finish_task("task-a", task.run_id(), true, vec![], vec![], now)
+            .unwrap();
+        let task_id = format!("task:{}", task.run_id());
+        let bin = home.dir.join("board");
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(
+            &bin,
+            r#"#!/bin/sh
+echo '{"items":[{"id":"task-a","session":"shared"}]}'
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let app = super::super::tests::test_router();
+        let request = |path: &str, owner: bool, body: Option<serde_json::Value>| {
+            let mut req = Request::builder().uri(path);
+            if owner {
+                req = req.header("Tailscale-User-Login", "owner@example.com");
+            }
+            let req = if let Some(body) = body {
+                req.method("POST")
+                    .header("x-mecha-request", "1")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+            } else {
+                req.body(Body::empty())
+            };
+            super::super::review::JSON_CHILD_EXE
+                .scope(bin.clone(), app.clone().oneshot(req.unwrap()))
+        };
+        let post = |owner, id: &str, word: &str| {
+            request(
+                "/api/results/verdict",
+                owner,
+                Some(serde_json::json!({"id":id,"verdict":word})),
+            )
+        };
+        assert_eq!(
+            post(false, "shared", "useful").await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        for word in ["dismissed", "superseded", "unknown", " useful "] {
+            assert_eq!(
+                post(true, "shared", word).await.unwrap().status(),
+                StatusCode::BAD_REQUEST
+            );
+        }
+        assert_eq!(
+            post(true, "missing", "useful").await.unwrap().status(),
+            StatusCode::CONFLICT
+        );
+        let read = request(
+            "/api/results/read",
+            true,
+            Some(serde_json::json!({"id":"shared"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(read.status(), StatusCode::OK);
+        let store = VerdictStore::existing_at(&VerdictStore::default_root().unwrap()).unwrap();
+        assert!(store.records().unwrap().0.is_empty());
+        assert_eq!(super::super::results::waiting().depth, Some(1));
+        for (id, word) in [
+            ("shared", "useful"),
+            (&task_id, "useful"),
+            (&follow_id, "not_useful"),
+            (&task_id, "not_useful"),
+        ] {
+            assert_eq!(
+                post(true, id, word).await.unwrap().status(),
+                StatusCode::OK,
+                "{id}"
+            );
+        }
+        let (records, skipped) = store.records().unwrap();
+        assert_eq!((records.len(), skipped), (4, 0));
+        assert_eq!(records[1].verdict, Verdict::Useful);
+        // Reading or judging cannot make the run lose its Drafts link.
+        let res = request("/api/results?schedule_run=shared", true, None)
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["cards"][0]["id"], "shared");
+        let res = request("/api/background", true, None).await.unwrap();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let feed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        for (section, id, word) in [
+            ("triggers", "shared", "useful"),
+            ("tasks", &task_id, "not_useful"),
+            ("follow_ups", &follow_id, "not_useful"),
+        ] {
+            assert_eq!(
+                feed[section]["rows"][0]["result"],
+                serde_json::json!({"id":id,"verdict":word,"unread":false}),
+                "{section}"
+            );
+        }
     }
 }
