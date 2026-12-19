@@ -1461,6 +1461,68 @@ pub enum Recorded {
     AlreadyOnRecord { id: String },
 }
 
+/// Only the owner reads the proposed control. Unknown words survive a
+/// rolling upgrade without losing the row or its timing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Control {
+    Recall,
+    RevisePlan,
+    Explore,
+    ChangeInstructions,
+    SeekInformation,
+    TestWhy,
+    AskOwner,
+    EndRun,
+    Continue,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlOutcome {
+    Answered,
+    Malformed,
+    TimedOut,
+    Failed,
+    Cancelled,
+    Yielded,
+    Capped,
+    Quiet,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ControlRow {
+    pub id: String,
+    pub session_id: String,
+    pub run_id: String,
+    pub batch: usize,
+    pub turn: u32,
+    pub at: chrono::DateTime<chrono::Utc>,
+    pub conditions: std::collections::BTreeSet<String>,
+    pub outcome: ControlOutcome,
+    /// Stop can arrive while checking residency, before a pass is sent.
+    pub sent: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub control: Option<Control>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prediction: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expectation_kind: Option<ExpectationKind>,
+    pub model: String,
+    pub wall_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+    pub taint: Taint,
+}
+
 /// The append-only text-appraisal store, `~/.mecha/appraisals/appraisals.jsonl`.
 pub struct AppraisalStore {
     root: PathBuf,
@@ -1549,6 +1611,20 @@ impl AppraisalStore {
         self.root.join("in-run.jsonl")
     }
 
+    #[cfg(feature = "memory-prototype")]
+    pub(crate) fn record_control(&self, row: &ControlRow) -> Result<()> {
+        self.append_point(&self.root.join("control.jsonl"), row)
+    }
+
+    /// Owner-only prose. Withdrawal is checked on each read, including
+    /// records appended after the owner marked the session.
+    pub fn controls_for_owner(&self) -> Result<(Vec<ControlRow>, usize)> {
+        let withdrawn = self.withdrawn()?;
+        let (mut rows, skipped) = Self::rows_of::<ControlRow>(&self.root.join("control.jsonl"))?;
+        rows.retain(|r| !withdrawn.contains(&r.session_id));
+        Ok((rows, skipped))
+    }
+
     /// The write door for an appraisal made at a decision point: grounded
     /// and sealed exactly as [`Self::record`] does, stamped with the point,
     /// and appended to the in-run ledger. No one-a-session rule. Read by
@@ -1567,20 +1643,7 @@ impl AppraisalStore {
         };
         record.point = Some(point);
         record.placed = evidence.placed.clone();
-        use std::io::Write;
-        let _lock = self.lock()?;
-        let path = self.in_run_ledger();
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .with_context(|| format!("opening {}", path.display()))?;
-        let mut line = serde_json::to_string(&record)?;
-        line.push('\n');
-        file.write_all(line.as_bytes())
-            .with_context(|| format!("writing {}", path.display()))?;
-        file.sync_data()
-            .with_context(|| format!("syncing {}", path.display()))?;
+        self.append_point(&self.in_run_ledger(), &record)?;
         Ok(Recorded::Written {
             clean: record.is_clean(),
             id: record.id.clone(),
@@ -1589,11 +1652,28 @@ impl AppraisalStore {
         })
     }
 
+    #[cfg(feature = "memory-prototype")]
+    fn append_point(&self, path: &Path, record: &impl Serialize) -> Result<()> {
+        use std::io::Write;
+        let _lock = self.lock()?;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        let mut line = serde_json::to_string(record)?;
+        line.push('\n');
+        file.write_all(line.as_bytes())
+            .with_context(|| format!("writing {}", path.display()))?;
+        file.sync_data()
+            .with_context(|| format!("syncing {}", path.display()))
+    }
+
     /// Every record made during a run, oldest first, and how many lines
     /// were skipped: **for the owner's surfaces only**, clean or not.
     pub fn in_run_for_owner(&self) -> Result<(Vec<TextAppraisal>, usize)> {
         let withdrawn = self.withdrawn()?;
-        let (mut rows, skipped) = Self::rows_of(&self.in_run_ledger())?;
+        let (mut rows, skipped) = Self::rows_of::<TextAppraisal>(&self.in_run_ledger())?;
         rows.retain(|r| !withdrawn.contains(&r.session_id));
         Ok((rows, skipped))
     }
@@ -1695,7 +1775,7 @@ impl AppraisalStore {
         Self::rows_of(&self.ledger())
     }
 
-    fn rows_of(path: &Path) -> Result<(Vec<TextAppraisal>, usize)> {
+    fn rows_of<T: serde::de::DeserializeOwned>(path: &Path) -> Result<(Vec<T>, usize)> {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), 0)),

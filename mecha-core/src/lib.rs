@@ -59,6 +59,8 @@ pub mod batch;
 pub mod boredom;
 pub mod brief;
 pub mod browser;
+#[cfg(feature = "memory-prototype")]
+pub mod control;
 
 pub mod build_source;
 pub mod cache_lens;

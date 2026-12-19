@@ -198,6 +198,9 @@ pub enum Lever {
     /// slot (`appraisal_run::arming`), and says so by name when it cannot.
     /// Nothing reaches the prefix or the run either way.
     InRunAppraisal,
+    /// Off by default. A control call borrows the run's slot to measure a
+    /// decision. The acting model never receives the decision.
+    ControlCall,
     /// `--no-system-read`, or `[features] system` not on: the `system_read`
     /// tool is not registered (`SYSTEM-STATE-DESIGN.md` §5, R3). A lever so
     /// `mecha eval` forces it off: its readings are this machine's, and a
@@ -246,7 +249,7 @@ impl Lever {
     /// on review). The test `all_names_every_variant_serde_knows` closes
     /// it from the derive: serde's unknown-variant error lists every
     /// variant, and the test asserts this array covers that list.
-    pub const ALL: [Lever; 26] = [
+    pub const ALL: [Lever; 27] = [
         Lever::Mcp,
         Lever::LearnedRules,
         Lever::Hooks,
@@ -273,6 +276,7 @@ impl Lever {
         Lever::CodeTool,
         Lever::CodeLibrary,
         Lever::InRunAppraisal,
+        Lever::ControlCall,
     ];
 
     /// A lever whose mechanism was removed and whose name is kept for the
@@ -315,6 +319,7 @@ impl Lever {
             Lever::CodeTool => "code_tool",
             Lever::CodeLibrary => "code_library",
             Lever::InRunAppraisal => "in_run_appraisal",
+            Lever::ControlCall => "control_call",
         }
     }
 
@@ -558,7 +563,8 @@ mod tests {
                 | Lever::Grants
                 | Lever::CodeTool
                 | Lever::CodeLibrary
-                | Lever::InRunAppraisal => {}
+                | Lever::InRunAppraisal
+                | Lever::ControlCall => {}
             }
         }
         let mut seen = std::collections::BTreeSet::new();

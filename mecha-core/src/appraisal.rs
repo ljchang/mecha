@@ -907,6 +907,7 @@ pub fn of_session(
         // The owner set the ceiling. Only a probe can tell if the run could have fit.
         Some(
             crate::agent::StopCause::MaxTurns
+            | crate::agent::StopCause::Truncated
             | crate::agent::StopCause::OutputTokenBudget
             | crate::agent::StopCause::CostBudget,
         ) => errors.push(GoalError {

@@ -201,6 +201,7 @@ pub fn spawn(mut rx: UnboundedReceiver<AgentEvent>, opts: RenderOpts) -> JoinHan
                                 let fix = match other {
                                     StopCause::MaxTurns => "raise --max-turns",
                                     StopCause::OutputTokenBudget => "raise --max-output-tokens",
+                                    StopCause::Truncated => "ask for a shorter answer or raise max_tokens in [agent]",
                                     StopCause::CostBudget => "raise --max-cost",
                                     // Not a budget: raising a ceiling won't
                                     // unstick it. Starting over will — true

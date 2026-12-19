@@ -133,6 +133,13 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// A router hold vouches only for the primary's resident model. Even
+    /// another local provider can select a different model on that router.
+    #[cfg(feature = "memory-prototype")]
+    async fn complete_primary(&self, req: &CompletionRequest) -> Result<CompletionResponse> {
+        self.complete(req, None).await
+    }
+
     /// Run one turn. With `sink`, stream and emit deltas as they arrive; the
     /// accumulated response is still returned.
     async fn complete(
@@ -228,6 +235,14 @@ struct Halting {
 
 #[async_trait]
 impl Provider for Halting {
+    #[cfg(feature = "memory-prototype")]
+    async fn complete_primary(&self, req: &CompletionRequest) -> Result<CompletionResponse> {
+        if let Some(reason) = self.halted.get() {
+            anyhow::bail!("this process no longer sends model requests: {reason}");
+        }
+        self.inner.complete_primary(req).await
+    }
+
     fn id(&self) -> &str {
         self.inner.id()
     }
@@ -603,6 +618,12 @@ fn failover_worthy(e: &anyhow::Error) -> bool {
 
 #[async_trait]
 impl Provider for Failover {
+    #[cfg(feature = "memory-prototype")]
+    async fn complete_primary(&self, req: &CompletionRequest) -> Result<CompletionResponse> {
+        refuse_unless_local(self.primary.as_ref(), req)?;
+        self.primary.complete_primary(req).await
+    }
+
     fn supports_effort(&self) -> bool {
         self.primary.supports_effort() && self.fallbacks.iter().all(|(_, p)| p.supports_effort())
     }
@@ -805,6 +826,21 @@ mod failover_tests {
             )],
         );
         (failover, primary_calls, model_seen, fallback_calls)
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    #[tokio::test]
+    async fn a_held_request_never_falls_back_even_locally() {
+        let (primary, calls, _, fallback) = rig(|| ProviderError::Overloaded.into());
+        let provider = Halting {
+            inner: Box::new(primary),
+            halted: &HALTED,
+        };
+        let mut request = req();
+        request.local_only = true;
+        assert!(provider.complete_primary(&request).await.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(fallback.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

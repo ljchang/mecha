@@ -90,21 +90,6 @@ export function compareDue(a, b) {
 
 export const byDue = (items) => stable(items, ([a], [b]) => compareDue(a, b));
 
-/** Newest captured first (`created_at`); a task without one goes last. */
-export function byAdded(items) {
-  // One spelling of the time before comparing: the graph writes SQLite's
-  // `2026-12-01 16:43:25`, other sources ISO's `2026-12-01T16:43:25Z`, and a
-  // raw string compare across the two would order them by the separator.
-  const at = (t) => (t.created_at ? String(t.created_at).replace(' ', 'T').replace(/Z$/, '') : null);
-  return stable(items, ([a], [b]) => {
-    const ca = at(a);
-    const cb = at(b);
-    if (ca && cb && ca !== cb) return ca > cb ? -1 : 1;
-    if (!!ca !== !!cb) return ca ? -1 : 1;
-    return 0;
-  });
-}
-
 /** The owner's own order: placed tasks by place, then the rest as the board has them. */
 export const byMine = (items) => stable(items, () => 0);
 

@@ -194,6 +194,7 @@ pub fn settled(stop: crate::agent::StopCause) -> bool {
         StopCause::Completed
         | StopCause::Parked
         | StopCause::MaxTurns
+        | StopCause::Truncated
         | StopCause::OutputTokenBudget
         | StopCause::CostBudget
         | StopCause::Loop => true,
@@ -546,6 +547,7 @@ mod tests {
             StopCause::Completed,
             StopCause::Parked,
             StopCause::MaxTurns,
+            StopCause::Truncated,
             StopCause::OutputTokenBudget,
             StopCause::CostBudget,
             StopCause::Loop,

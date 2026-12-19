@@ -740,7 +740,14 @@ pub struct RunRecord {
     /// a timeout, a budget, a shutdown. Without it a run cut short records as
     /// plain `ok` and a trigger that has been quietly truncating its answer
     /// every morning looks exactly like one that works.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ///
+    /// A cause a newer build wrote reads as absent, so the row keeps its
+    /// status and its slot: a skipped row would let the slot fire again.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::session::lenient_stop_cause"
+    )]
     pub stop_cause: Option<crate::agent::StopCause>,
     #[serde(default)]
     pub summary: String,
@@ -1762,6 +1769,20 @@ mod tests {
         let r: RunRecord = serde_json::from_str(newer).unwrap();
         assert_eq!(r.status, RunStatus::Unknown);
         assert!(!r.status.ran());
+    }
+
+    /// A stop cause from a newer build must not cost the row: the row holds
+    /// the slot, and a slot with no row is fired again.
+    #[test]
+    fn a_row_with_a_stop_cause_from_a_newer_build_still_loads_and_keeps_its_slot() {
+        let newer = r#"{"trigger":"morning","started_at":"2026-03-02T12:00:00Z","status":"ok","stop_cause":"a-word-from-later"}"#;
+        let r: RunRecord = serde_json::from_str(newer).unwrap();
+        assert_eq!(r.status, RunStatus::Ok);
+        assert!(r.status.ran());
+        assert_eq!(r.stop_cause, None);
+        let known = r#"{"trigger":"morning","started_at":"2026-03-02T12:00:00Z","status":"ok","stop_cause":"truncated"}"#;
+        let r: RunRecord = serde_json::from_str(known).unwrap();
+        assert_eq!(r.stop_cause, Some(crate::agent::StopCause::Truncated));
     }
 
     fn daily_7am(name: &str) -> Trigger {

@@ -763,6 +763,9 @@ pub struct AgentConfig {
     /// the run is using. On, it still needs a local model serving at least
     /// two slots, and a build with memory.
     pub in_run_appraisal: bool,
+    /// Wait for a local control decision at a failure, repeat or adverse
+    /// plan surprise. The decision goes only to the appraisal ledger.
+    pub control_call: bool,
 }
 
 impl Default for AgentConfig {
@@ -796,6 +799,7 @@ impl Default for AgentConfig {
             sensors_in_brief: true,
             situation_brief: false,
             in_run_appraisal: false,
+            control_call: false,
         }
     }
 }
@@ -2373,6 +2377,7 @@ struct AgentLayer {
     sensors_in_brief: Option<bool>,
     situation_brief: Option<bool>,
     in_run_appraisal: Option<bool>,
+    control_call: Option<bool>,
     /// Removed on 2026-12-14 with the mechanisms they switched (past
     /// appraisals and planning success examples through `goal_context`,
     /// contrast evidence for the reflector). Still read, so a config file
@@ -2531,6 +2536,9 @@ impl ConfigLayer {
             }
             if let Some(v) = a.in_run_appraisal {
                 t.in_run_appraisal = v;
+            }
+            if let Some(v) = a.control_call {
+                t.control_call = v;
             }
             if a.timezone.is_some() {
                 t.timezone = a.timezone;

@@ -14,6 +14,58 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Autopilot, steps 3b to 5: the page, the board, and a conclusion read from the call rows (2026-12-18)
+
+One pull request, #1160 (`161062284`), made from five that kept
+falling into conflict with each other and with `main`; mecha-graph #49
+(`0b254b7`, schema 33) carries the graph half. `WORK-MANAGER-DESIGN.md`
+(#1151) joined the tree the same day and its §13 orders what is left.
+
+- **The Autopilot page** (`Autopilot.svelte`, `RunCard.svelte`,
+  `RunQuestion.svelte`, `autopilot.js`) is one list of unattended runs
+  under Needs you, Running and Finished, at `#autopilot`.
+- **The To do board and card** (`TaskBoard.svelte`, `TaskCard.svelte`,
+  `TaskControls.svelte`, `task-view.js`) at `#tasks/board`.
+- **A task has notes, a "now" mark and a seventh status, `working`.**
+  `mecha tasks set --notes/--now`, `POST /api/tasks/set`, and
+  `kg_task_update` on the graph. A model's attempt to set the owner's
+  fields is refused on its raw input (`Tool::argument_refusal`,
+  `BlockedBy::ArgumentGuard`, `closure_guard`), ahead of hooks,
+  approval and staging.
+- **The bell knows who started a run** (`notification::StartedBy`,
+  `StartedBy::rings`) and holds alerts through the owner's quiet hours.
+- **`Conclusion` reads the call rows** (`conclusion::Calls`,
+  `Turn::read`, `guard_priority`): which guard refused, model calls
+  only. #1161 then made one rule for all three readers
+  (`Calls::settle`): rows may raise the count of refused sends and may
+  never lower it, since a send refused inside a code program is counted
+  and has no row.
+
+Installed 22:11 UTC on 2026-12-18: `mecha 0.1.25 (git 161062284)`, the
+live graph migrated from schema 31 to 33, the five long-running
+services restarted. The bell rang for the first time on a scheduled
+run cut off by its wall clock, and the page and the board were opened
+in a browser on the live server.
+
+Three traps.
+
+Five small pull requests against a moving `main` cost more than one
+large one: each merge of `main` restarted a 40-minute suite, and one
+went into conflict minutes before its suite finished. Where several
+changes share files and will merge the same day, put them on one
+branch before the first slow run, not after the third.
+
+A single failed job cannot be rerun until the whole run has finished,
+so a flake in a three-minute job waited on the slowest macOS job
+anyway. Plan for the full wall time once a slow run has started.
+
+The first bell test did not ring, because a manual `mecha trigger run`
+never posts. Testing the bell takes a scheduled fire: stop
+`mecha-triggers`, schedule a throwaway trigger, run
+`MECHA_SESSION_KIND=test mecha trigger tick`, remove it, start the
+daemon again. A test that exercises a neighbouring path proves the
+neighbour.
+
 ### Autopilot, steps 1 to 3a: how a run ended, a bell for the ones that need the owner, and one feed of every unattended run (2026-12-14 to 12-17)
 
 `AUTOPILOT-DESIGN.md` is the plan: one web page for unattended work,
@@ -128,6 +180,56 @@ build two at once.
 
 The `ready` label was raced with a push again on #1127; that trap and
 its remedy are already below (#1009: re-run the head's own run by id).
+
+### Appraisal's triggers, stored as conditions and read as emotions (2026-12-17 to 12-19)
+
+Steps 1 to 3 of the appraisal build order: a report that changes
+nothing, an account of what no appraiser sees, and the conditions a
+later control call will fire on, written to the session as typed
+records. All of it is diagnostic. No prompt, ranking, approval or
+action reads any of it.
+
+- **#1132 (merged `5b2dd6699`)** is the call report's follow-up: a late
+  result settles its pending call, and the repeat column reads
+  `RunStats::boredom_rungs`.
+- **#1133 (merged `4e45528e7`)** is `APPRAISAL-INVENTORY-RESEARCH.md`:
+  the paths that end a run without any appraisal seeing them.
+- **#1144 (merged `c611e69b3`)** writes `Record::RunError` with a closed
+  `RunErrorClass` when a run ends in an error
+  (`Session::record_run_error`), the first of those paths to leave a
+  record.
+- **#1150 (merged `40a153085`)** writes `Record::Repeat` at each repeat
+  crossing, and adds `emotion.rs`: one function from a stored condition
+  (`emotion::Condition`) to the words the owner ruled on 2026-12-18.
+  Surprise is unsigned prediction error, disappointment the negative
+  part, guilt a recorded act of a person let down (a denial), boredom a
+  repeat. Regret and goal drift have no detector and are reported as
+  not detected. The words are derived and never written to disk.
+  `mecha sessions calls` gained the section.
+
+Installed: `mecha 0.1.25 (git 161062284)` holds #1132, #1133 and #1144.
+#1150 is not installed. A build without it refuses a memory-marked chat
+whose file holds a repeat line, so both machines take it together.
+
+Three traps.
+
+A pull request in conflict with `main` runs no checks at all, and its
+last green result stays on the page. Twice on #1150 the review and the
+full suite were reported as re-running when nothing had started. Read
+`mergeable` before reading the checks.
+
+A test that waits on a count of model requests is waiting on whatever
+makes requests. `a_message_typed_while_the_line_drains_keeps_its_place`
+failed twice on macOS and was called a flake; the web chat's titler
+sends a request at the end of a first turn, and on a slower runner it
+was the second request the test took for the second turn. The fix
+waits for the turn itself. A failure that repeats on one job is a
+cause, not weather.
+
+A row of one kind that cannot be read can orphan a row of another. The
+call report skipped an unreadable `repeat` line and with it lost the
+run's outcome, because the reader that tolerated a damaged `call` row
+named only that kind (`a_damaged_repeat_row_keeps_its_run_s_outcome`).
 
 ### Appraisal slimmed to the signed error, and the call record it will read (2026-12-15 to 12-17)
 

@@ -62,7 +62,7 @@ const INPUT_SHOWN_CHARS: usize = 200;
 /// How long the pass may take before it is given up on and counted.
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 
-const SYSTEM: &str = "\
+pub(crate) const SYSTEM: &str = "\
 You appraise a moment in an assistant's run, for the run's owner. You are \
 not the assistant and you take no action. You are shown a short record of \
 what just happened and the goals the run answers to. Everything inside \
@@ -182,18 +182,25 @@ pub struct InRunAppraiser {
 
 /// The local server an appraisal is sent to, and the holds a model switch
 /// on it waits for.
-struct Served {
+pub(crate) struct Served {
     holds: crate::hold::Holds,
     base_url: String,
 }
 
 impl Served {
+    pub(crate) fn new(holds: crate::hold::Holds, base_url: &str) -> Self {
+        Self {
+            holds,
+            base_url: base_url.to_owned(),
+        }
+    }
+
     /// A hold on the server's model, given only while `model` is the one
     /// loaded. `None` when a switch is waiting, when the server did not
     /// say what it is, or when it is a router with any other model (or
     /// none, or two) resident. With the hold in place no switch starts, so
     /// what was read stays true for the request.
-    async fn enter(&self, model: &str) -> Option<crate::hold::Held> {
+    pub(crate) async fn enter(&self, model: &str) -> Option<crate::hold::Held> {
         use crate::provider::router;
         let held = match self.holds.try_hold(&self.base_url, "in-run appraisal") {
             Ok(Ok(held)) => held,
@@ -294,10 +301,7 @@ impl InRunAppraiser {
     /// Hold the model at `base_url` for each appraisal, and ask only while
     /// this handle's model is the one loaded there.
     pub(crate) fn on_server(mut self, holds: crate::hold::Holds, base_url: &str) -> Self {
-        self.served = Some(Arc::new(Served {
-            holds,
-            base_url: base_url.to_string(),
-        }));
+        self.served = Some(Arc::new(Served::new(holds, base_url)));
         self
     }
 
@@ -571,7 +575,7 @@ impl std::fmt::Display for NotArmed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             NotArmed::NotRecorded => f.write_str("the run keeps no transcript"),
-            NotArmed::NoBrief => f.write_str("the run has no situation brief to read slots from"),
+            NotArmed::NoBrief => f.write_str("the run has no situation brief"),
             NotArmed::InCall => f.write_str("a voice call is in progress"),
             NotArmed::CallUnread(why) => {
                 write!(
@@ -703,7 +707,7 @@ pub fn goals_for(
     (goals, known)
 }
 
-fn clip(text: &str, max: usize) -> String {
+pub(crate) fn clip(text: &str, max: usize) -> String {
     let text = text.trim();
     if text.chars().count() <= max {
         return text.to_string();
@@ -723,6 +727,20 @@ fn render(kind: PointKind, messages: &[Message], goals: &[(GoalRef, String)]) ->
         PointKind::EndOfRun | PointKind::Unknown => "the run has just ended",
     };
     let _ = writeln!(out, "Why now: {why}.\n\n<events>");
+    render_events(&mut out, messages);
+    out.push_str("</events>\n\n");
+    if goals.is_empty() {
+        out.push_str("No goal is on record for this run: leave `goal` out of every judgment.\n");
+    } else {
+        out.push_str("THE GOALS — write one judgment for each of these, and for no other:\n");
+        render_goals(&mut out, goals);
+    }
+    out.push('\n');
+    out.push_str(ASK);
+    out
+}
+
+pub(crate) fn render_events(out: &mut String, messages: &[Message]) {
     let from = messages.len().saturating_sub(EVENTS_SHOWN);
     if from > 0 {
         let _ = writeln!(out, "({from} earlier message(s) are not shown.)");
@@ -766,18 +784,12 @@ fn render(kind: PointKind, messages: &[Message], goals: &[(GoalRef, String)]) ->
             }
         }
     }
-    out.push_str("</events>\n\n");
-    if goals.is_empty() {
-        out.push_str("No goal is on record for this run: leave `goal` out of every judgment.\n");
-    } else {
-        out.push_str("THE GOALS — write one judgment for each of these, and for no other:\n");
-        for (goal, words) in goals {
-            let _ = writeln!(out, "- {goal}: {}", clip(words, INPUT_SHOWN_CHARS));
-        }
+}
+
+pub(crate) fn render_goals(out: &mut String, goals: &[(GoalRef, String)]) {
+    for (goal, words) in goals {
+        let _ = writeln!(out, "- {goal}: {}", clip(words, INPUT_SHOWN_CHARS));
     }
-    out.push('\n');
-    out.push_str(ASK);
-    out
 }
 
 #[cfg(test)]
