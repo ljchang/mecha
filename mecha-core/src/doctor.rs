@@ -2220,6 +2220,14 @@ fn check_triggers(
                     // A run that ended on a question is a run (A1).
                     if row.status.ran() {
                         let window = recent.entry(row.trigger.clone()).or_default();
+                        // One place per slot: a retry takes its slot's
+                        // place, or one failed morning would fill four of
+                        // the five and hide what the window is read for.
+                        if row.slot.is_some()
+                            && window.last().is_some_and(|last| last.slot == row.slot)
+                        {
+                            window.pop();
+                        }
                         window.push(row);
                         if window.len() > HEALTH_WINDOW {
                             window.remove(0);
@@ -6079,6 +6087,60 @@ mod tests {
         assert!(of(&examine(&home, utc(NOW)), "triggers").is_empty());
 
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_retried_slot_takes_one_place_in_a_triggers_recent_runs() {
+        // Four ordinary mornings, one that failed and was retried three
+        // times, then a null run. The failed slot is one run of the five.
+        let home = home("trigger-retried-slot");
+        trigger_file(&home, "morning", "");
+        for day in 10..14 {
+            ledger_row(
+                &home,
+                &json!({
+                    "trigger": "morning",
+                    "slot": format!("2026-08-{day}T07:00:00Z"),
+                    "started_at": format!("2026-08-{day}T07:00:01Z"),
+                    "status": "ok",
+                    "tool_calls": 8,
+                    "tool_errors": 0,
+                }),
+            );
+        }
+        for (minute, attempt) in [(0, None), (5, Some(2)), (15, Some(3)), (30, Some(4))] {
+            let mut row = json!({
+                "trigger": "morning",
+                "slot": "2026-08-14T07:00:00Z",
+                "started_at": format!("2026-08-14T07:{minute:02}:01Z"),
+                "status": "error",
+                "tool_calls": 0,
+                "tool_errors": 0,
+            });
+            if let Some(n) = attempt {
+                row["attempt"] = json!(n);
+            }
+            ledger_row(&home, &row);
+        }
+        ledger_row(
+            &home,
+            &json!({
+                "trigger": "morning",
+                "slot": "2026-08-15T07:00:00Z",
+                "started_at": "2026-08-15T07:00:01Z",
+                "status": "ok",
+                "tool_calls": 0,
+                "tool_errors": 0,
+            }),
+        );
+        let findings = examine(&home, utc(NOW));
+        let triggers = of(&findings, "triggers");
+        assert_eq!(triggers.len(), 1, "{findings:#?}");
+        assert!(
+            triggers[0].summary.contains("did no work"),
+            "{}",
+            triggers[0].summary
+        );
     }
 
     #[test]

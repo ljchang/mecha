@@ -9,6 +9,8 @@ use std::sync::{
     Arc,
 };
 
+// A trigger that never catches up gets no retry only because
+// `TICK_GRACE` is shorter than the first entry here; keep it so.
 const RETRY_MINUTES: [i64; 3] = [5, 15, 30];
 const ARMED: &str = "armed:";
 
