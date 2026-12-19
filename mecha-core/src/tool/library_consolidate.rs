@@ -659,7 +659,8 @@ pub async fn round(
             }
             // The rewrite sample is rotated by session. Restore corpus
             // order when naming the supplier.
-            Tier::Outside if sessions.len() >= OUTSIDE_SESSIONS => {
+            // Never laxer than the clean tier, whatever the limit is set to.
+            Tier::Outside if sessions.len() >= limits.sessions.max(OUTSIDE_SESSIONS) => {
                 corpus.iter().find(|p| programs.contains(p))
             }
             _ => None,
