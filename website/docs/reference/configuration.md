@@ -254,6 +254,8 @@ change the server's `-c` or `-np`, change `context_window` to match. See
 `max_output_tokens` and `max_cost_usd` are the two ceilings that bound size. All
 three end a run the same way when `force_final_answer` is on, and `stop_cause`
 distinguishes `completed` / `max_turns` / `output_token_budget` / `cost_budget`.
+The separate `max_tokens` limit applies to one response. If the final answer
+hits that limit, mecha keeps the partial text and records `truncated`.
 
 `compact_at_tokens` counts cached tokens too. With `predictive_compaction`
 enabled, the trigger also considers the forecast size of the next request. It is unset by default

@@ -473,7 +473,10 @@ pub async fn drive(
     }
     if !matches!(
         out.stop_cause,
-        StopCause::Completed | StopCause::MaxTurns | StopCause::OutputTokenBudget
+        StopCause::Completed
+            | StopCause::MaxTurns
+            | StopCause::OutputTokenBudget
+            | StopCause::Truncated
     ) {
         return Ok((
             ProbeVerdict::Inconclusive(format!("artifact probe stopped: {:?}", out.stop_cause)),

@@ -2690,6 +2690,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().starts_with("Blocked by policy:"));
+        assert!(err.to_string().contains("mecha tasks set"));
         assert!(seen.lock().unwrap().is_empty());
 
         let restored = store

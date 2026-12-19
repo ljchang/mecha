@@ -22,22 +22,39 @@ maps which document holds what.
 
 ## Where the work is
 
-**Autopilot (2026-12-17).** Steps 1, 2 and 3a of `AUTOPILOT-DESIGN.md`
-§8 are merged and installed (`4ac27f2e1`): a run's conclusion, the
-notification bell, and `/api/background` as the one feed of scheduled
-runs, task runs and follow-ups. HISTORY has the entry. Open work:
-- **Step 3b is built and not installed**: `mecha review queues` has a
-  `run results` row. Step 4, the read-only page, is next in that
-  design, and waits on the owner's rulings in `WORK-MANAGER-DESIGN.md`
-  (a draft, not yet in the tree), which redraws the same screen.
-- **Nothing has been seen working by a person.** No real run has rung
-  the bell since the install, and neither the bell nor the feed has
-  been opened in a browser. Do that before building on them.
-- **Decisions D2, D3 and D5 to D9 in §9 are unruled**; D1 and D4 are
-  ruled. Steps 3b and 4 need none of them.
-- **`Conclusion` still infers a refusal from counts.** The call records
-  (`Record::Call`, `BlockedBy`) now say which guard refused a call, and
-  `Blocked` should read them. Tell the appraisal lane before starting.
+**Autopilot and the work manager (2026-12-18).** Steps 1 to 5 of
+`AUTOPILOT-DESIGN.md` §8 are merged (#1160, `161062284`) and installed,
+with the graph at schema 33 (mecha-graph #49): the Autopilot page, the
+To do board and card, a task's notes and "now" mark, the bell's
+knowledge of who started a run, and a conclusion read from call rows.
+HISTORY has the entry. `WORK-MANAGER-DESIGN.md` §13 is the one build
+order for both designs from here. Open work:
+- **A final answer cut off at the output cap is recorded as
+  completed.** The loop's last arm sends every stop reason but a tool
+  call through `Agent::finish`, which records `StopCause::Completed`,
+  so the run concludes done and does not ring. Seen on the installed
+  build on 2026-12-18. A fix adds a word to `StopCause`, which is a
+  wire format the appraisal lane reads: the owner's call, and tell
+  that lane first.
+- **The writes from the web are unproven on real tasks.** Setting
+  notes, the "now" mark and the working status was exercised on a
+  scratch schema-33 graph only. The bell, the page and the board were
+  seen in a browser on the live server, read-only.
+- **A manual `mecha trigger run` never rings** (`record.manual`), so
+  "Run again" on a card is silent when it fails. By design; the owner
+  has not been asked whether it should stay.
+- **Questions parked months ago show under Needs you.** They are real
+  and open; nothing ages them out.
+- **Unbuilt in §8 and §13:** Pause all; the live turn and tool on a
+  run card; a quiet token and a no-model pre-check for schedules; a
+  harness-sourced pick for a run's question; and everything from the
+  work manager's step 5 on (reading a capture, lanes, the manager
+  starting runs). Nothing constructs `StartedBy::Manager` outside a
+  test.
+- **Open decisions:** D2 and D3 in `AUTOPILOT-DESIGN.md` §9, W6 and W7
+  in `WORK-MANAGER-DESIGN.md` §12. The rest are ruled or settled.
+- **The vault's binary is the old build** until the owner runs
+  `sudo scripts/vault/install.sh --binary target/release/mecha-vault`.
 - **A task run recorded by a build before #1122 reads `unknown` in the
   feed**, for as long as it stays in the window the feed reads.
 - **A torn line in the notification log survives every cut**, and the
@@ -48,7 +65,10 @@ runs, task runs and follow-ups. HISTORY has the entry. Open work:
   that adds a line whose place in the log matters would find it moved.
 - **Small:** the board-off check is made twice in `Background.svelte`;
   the refusal in `serve/results.rs` runs after the verdict store is
-  opened; `TASK_ROWS` assumes the board's order.
+  opened; `TASK_ROWS` assumes the board's order; a release refusal in
+  `closure_guard` names one field where a draft sets several, and no
+  longer hands back the `mecha tasks set` command for a status-only
+  change.
 
 **The concept graph (2026-12-17).** Steps 0 to 5 of
 `CONCEPT-GRAPH-DESIGN.md` §13 are merged: the pattern language, the

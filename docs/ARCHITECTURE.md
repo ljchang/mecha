@@ -7002,7 +7002,9 @@ missing from a script. Three decisions on top of that:
   reopen or a move out of `working`. Both create and update refuse
   `notes` and `now`, including clears, and creation also refuses `working`.
   `tasks set` checks the caller and prior status so even a run's approved
-  shell cannot make these owner-only edits. D6 still withholds the update
+  shell cannot make these owner-only edits. A missing or unrecognised
+  prior status cannot rule out a move from `working`, so it needs the
+  same owner check. D6 still withholds the update
   tool entirely on delegated runs.
 - **A reload re-finds the cursor by id.** Changing a status is also the thing
   that *reorders* the board — actionable first, then by due date — so an index
@@ -10249,7 +10251,10 @@ the app's shell.
   task uses its own call buffer because a failed append can leave the
   previous turn last on disk.
   `Conclusion::interrupts` includes needs you, blocked, failed, incomplete
-  and delivery failed. A run that would otherwise be done concludes
+  and delivery failed. A final answer that hits the provider's output
+  cap records `StopCause::Truncated`. `Facts::conclusion` reads it as
+  `Incomplete`. Counting partial text as `Completed` left the bell silent.
+  A run that would otherwise be done concludes
   `DeliveryFailed` when `RunRecord::notify_error` is set. The slot stays
   `ok` and the diagnostic stays in the ledger. Otherwise an answer that
   never arrived would also leave the bell silent.
@@ -10268,7 +10273,9 @@ the app's shell.
   The bell checks `WorkflowStore::policy_if_set` and `AttentionPolicy::quiet`
   in the policy's zone. An unset policy leaves the bell active all day.
   Held items stay visible and can be marked read. Only ready items count
-  or enter the page's set of ids already seen for toasts.
+  or enter the page's set of ids already seen for toasts. Autopilot's
+  `hasMoreUnread` counts both ready and waiting items when fetching a
+  longer list or warning that some alerts are missing.
 - **The stream watches the file and the clock.** Other processes write to
   the log, so there is no channel to subscribe to.
   `GET /api/notifications/events` re-sends the folded listing when the
@@ -10741,6 +10748,9 @@ Harness checks and recalls have their own batches and carry `harness`.
 Like `RunStats::of_run`, `conclusion::Calls::count` excludes them. A check
 that ran could otherwise hide a run denied every call, and a refused
 check could name a guard that never stopped the model.
+Give each harness dispatch its own refused-send counter. `RunStats::of_run`
+copies `RunOutcome::blocked_sends` directly, so a shared counter can still
+make a refused recall look like a send the model attempted.
 The writer supplies the session ID. A button press outside the loop has
 no run, and a job accepted for later delivery has no final result here.
 
@@ -10773,6 +10783,10 @@ keeps the selected outcome and merges taint across the conversation even
 when the writer died partway through the last line. A call with the wrong
 session or no run ID is skipped too. The trigger reader needs to know
 when this happened because partial counts cannot establish a clean finish.
+A failed append can also leave a clean file short of a refused send.
+`Turn::ending` keeps the outcome's counts if the rows show fewer blocked
+sends. Total calls cannot tell us this. `Agent::serve_host_calls` adds
+traces inside a program without issuing separate model call rows.
 
 ### Request history and replay
 
@@ -11096,6 +11110,12 @@ front-end, and `runlog.rs` reads them back across the whole session store.
 often a run finished over a failure — deliberately separate from `sessions
 stats`, which answers what runs *cost*: different question, different units,
 different audience.
+
+**Keep the two token limits separate.** `StopCause::OutputTokenBudget`
+means the harness reached its budget across the run. A final answer with
+text and `StopReason::MaxTokens` records `StopCause::Truncated` even when
+the run has budget left. A forced answer keeps the cause that stopped the
+run. Empty turns that exhaust the retries still record `StopCause::NoOutput`.
 
 `mecha sessions calls` measures how often a call missed the default
 expectation of success and which signals preceded each run ending. It is

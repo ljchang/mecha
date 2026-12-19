@@ -1080,6 +1080,7 @@ pub async fn execute(
                 mecha_core::agent::StopCause::Completed
                     | mecha_core::agent::StopCause::MaxTurns
                     | mecha_core::agent::StopCause::OutputTokenBudget
+                    | mecha_core::agent::StopCause::Truncated
             ) && !mecha_core::mismatch::has_policy_refusal(&outcome)
             {
                 append_criterion_feedback(s, case, &prepared.workspace, convo.taint)?;

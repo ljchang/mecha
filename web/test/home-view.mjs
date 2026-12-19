@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { needsYou, fyi, actionable, isActionable, isJob, byDue, byAdded, byMine, placeMove, workflowGroups, healthLine, queueCount } from '../src/lib/home-view.js';
+import { needsYou, fyi, actionable, isActionable, isJob, byDue, byMine, placeMove, workflowGroups, healthLine, queueCount } from '../src/lib/home-view.js';
 
 // Unread passes through: null stays null, undefined stays undefined.
 assert.equal(needsYou(null), null);
@@ -82,15 +82,6 @@ assert.deepEqual(
     { id: 'd1', due_at: '2026-12-02' }, { id: 'd2', due_at: '2026-12-02', position: 1 },
   ]).map((t) => t.id),
   ['d2', 'd1', 'u3', 'u2', 'u1'],
-);
-assert.deepEqual(
-  byAdded([{ id: 'old', created_at: '2026-01-01' }, { id: 'none' }, { id: 'new', created_at: '2026-11-30' }]).map((t) => t.id),
-  ['new', 'old', 'none'],
-);
-// The graph's SQLite spelling and ISO compare as times, not as strings.
-assert.deepEqual(
-  byAdded([{ id: 'iso-earlier', created_at: '2026-11-30T09:00:00Z' }, { id: 'sqlite-later', created_at: '2026-11-30 10:00:00' }]).map((t) => t.id),
-  ['sqlite-later', 'iso-earlier'],
 );
 assert.deepEqual(
   byMine([{ id: 'a' }, { id: 'b', position: 2 }, { id: 'c', position: 1 }, { id: 'd' }]).map((t) => t.id),

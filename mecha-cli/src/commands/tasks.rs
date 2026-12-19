@@ -732,7 +732,10 @@ async fn set(
     let prior = before.as_ref().and_then(|row| row["status"].as_str());
     if status.is_some() || owner_edit(&args) {
         let words = mecha_core::closure::acting_log_words(flagged);
-        if owner_edit(&args) || prior == Some("working") {
+        // Only a known status can rule out a move from working.
+        if owner_edit(&args)
+            || prior.is_none_or(|s| s == "working" || !mecha_core::closure::is_known_status(s))
+        {
             anyhow::ensure!(
                 words.actor == mecha_core::closure::Actor::Owner.as_str(),
                 "Blocked by policy: only the owner can change notes, now or working status."

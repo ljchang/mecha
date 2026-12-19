@@ -14,6 +14,58 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Autopilot, steps 3b to 5: the page, the board, and a conclusion read from the call rows (2026-12-18)
+
+One pull request, #1160 (`161062284`), made from five that kept
+falling into conflict with each other and with `main`; mecha-graph #49
+(`0b254b7`, schema 33) carries the graph half. `WORK-MANAGER-DESIGN.md`
+(#1151) joined the tree the same day and its §13 orders what is left.
+
+- **The Autopilot page** (`Autopilot.svelte`, `RunCard.svelte`,
+  `RunQuestion.svelte`, `autopilot.js`) is one list of unattended runs
+  under Needs you, Running and Finished, at `#autopilot`.
+- **The To do board and card** (`TaskBoard.svelte`, `TaskCard.svelte`,
+  `TaskControls.svelte`, `task-view.js`) at `#tasks/board`.
+- **A task has notes, a "now" mark and a seventh status, `working`.**
+  `mecha tasks set --notes/--now`, `POST /api/tasks/set`, and
+  `kg_task_update` on the graph. A model's attempt to set the owner's
+  fields is refused on its raw input (`Tool::argument_refusal`,
+  `BlockedBy::ArgumentGuard`, `closure_guard`), ahead of hooks,
+  approval and staging.
+- **The bell knows who started a run** (`notification::StartedBy`,
+  `StartedBy::rings`) and holds alerts through the owner's quiet hours.
+- **`Conclusion` reads the call rows** (`conclusion::Calls`,
+  `Turn::read`, `guard_priority`): which guard refused, model calls
+  only. #1161 then made one rule for all three readers
+  (`Calls::settle`): rows may raise the count of refused sends and may
+  never lower it, since a send refused inside a code program is counted
+  and has no row.
+
+Installed 22:11 UTC on 2026-12-18: `mecha 0.1.25 (git 161062284)`, the
+live graph migrated from schema 31 to 33, the five long-running
+services restarted. The bell rang for the first time on a scheduled
+run cut off by its wall clock, and the page and the board were opened
+in a browser on the live server.
+
+Three traps.
+
+Five small pull requests against a moving `main` cost more than one
+large one: each merge of `main` restarted a 40-minute suite, and one
+went into conflict minutes before its suite finished. Where several
+changes share files and will merge the same day, put them on one
+branch before the first slow run, not after the third.
+
+A single failed job cannot be rerun until the whole run has finished,
+so a flake in a three-minute job waited on the slowest macOS job
+anyway. Plan for the full wall time once a slow run has started.
+
+The first bell test did not ring, because a manual `mecha trigger run`
+never posts. Testing the bell takes a scheduled fire: stop
+`mecha-triggers`, schedule a throwaway trigger, run
+`MECHA_SESSION_KIND=test mecha trigger tick`, remove it, start the
+daemon again. A test that exercises a neighbouring path proves the
+neighbour.
+
 ### Autopilot, steps 1 to 3a: how a run ended, a bell for the ones that need the owner, and one feed of every unattended run (2026-12-14 to 12-17)
 
 `AUTOPILOT-DESIGN.md` is the plan: one web page for unattended work,

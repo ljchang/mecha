@@ -4,7 +4,7 @@
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { runVerb } from './keymap.js';
-  import { RECENT, runListUnread, runsOf } from './autopilot.js';
+  import { RECENT, hasMoreUnread, runListUnread, runsOf } from './autopilot.js';
   import { openChatHref } from './background.js';
   import { questionActions, questionState, readQuestions } from './run-actions.js';
   import { chatHref } from './question-resume.js';
@@ -25,7 +25,7 @@
   let longer = $state(null);
   $effect(() => {
     longer = null;
-    if (schedules || !listing?.items || listing.unread <= listing.items.filter((n) => !n.read).length) return;
+    if (schedules || !hasMoreUnread(listing)) return;
     const ctl = new AbortController();
     fetch('/api/notifications?limit=200', { signal: ctl.signal })
       .then((res) => res.ok ? res.json() : null)

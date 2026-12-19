@@ -304,7 +304,7 @@ fn lenient_message(v: &serde_json::Value) -> Option<Message> {
 /// Same rule as [`lenient_message`]: `StopCause` is a wire format, and a
 /// variant this build does not know degrades to `None` rather than failing
 /// the `Outcome` record — which would erase the run from the corpus on load.
-fn lenient_stop_cause<'de, D>(
+pub(crate) fn lenient_stop_cause<'de, D>(
     d: D,
 ) -> std::result::Result<Option<crate::agent::StopCause>, D::Error>
 where
