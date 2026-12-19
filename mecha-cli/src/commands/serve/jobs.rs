@@ -256,11 +256,23 @@ fn profile_word(p: mecha_core::tool::profile::ToolProfile) -> String {
 
 /// The per-job readout over `rows` (this job's ledger rows inside the
 /// window) and the latest verdict per run. A row is a result when it ran,
-/// finished with a transcript, and was not a skip.
+/// finished with a transcript, and was not a skip. A slot that was tried
+/// again is one result, its latest attempt: one place per slot, as in
+/// `TriggerStore::tally` and the doctor's window.
 pub(super) fn readout(rows: &[&RunRecord], judged: &HashMap<String, Verdict>) -> Readout {
     let mut r = Readout::default();
+    let mut latest: HashMap<DateTime<Utc>, DateTime<Utc>> = HashMap::new();
+    for row in rows.iter().filter(|row| row.status.ran()) {
+        if let Some(slot) = row.slot {
+            let at = latest.entry(slot).or_insert(row.started_at);
+            *at = (*at).max(row.started_at);
+        }
+    }
     for row in rows {
         if !row.status.ran() {
+            continue;
+        }
+        if row.slot.is_some_and(|slot| latest[&slot] != row.started_at) {
             continue;
         }
         let Some(session) = &row.session_id else {
@@ -895,6 +907,32 @@ mod tests {
                 unjudged: 1,
             }
         );
+    }
+
+    #[test]
+    fn a_slot_that_was_tried_again_is_one_result_on_the_job_card() {
+        let slot: DateTime<Utc> = "2031-04-17T07:00:00Z".parse().unwrap();
+        let rows: Vec<RunRecord> = ["a", "b", "c", "d"]
+            .iter()
+            .enumerate()
+            .map(|(i, session)| {
+                let mut r = row("m", Some(session), RunStatus::Error);
+                r.slot = Some(slot);
+                r.started_at = slot + chrono::Duration::minutes(5 * i as i64);
+                r
+            })
+            .collect();
+        // Newest first, as the ledger's tail read hands them over.
+        let refs: Vec<&RunRecord> = rows.iter().rev().collect();
+        let r = readout(&refs, &HashMap::new());
+        assert_eq!(r.unjudged, 1);
+        // The verdict that counts is the latest attempt's.
+        let judged = HashMap::from([
+            ("a".to_string(), Verdict::NotUseful),
+            ("d".to_string(), Verdict::Useful),
+        ]);
+        let r = readout(&refs, &judged);
+        assert_eq!((r.useful, r.not_useful, r.unjudged), (1, 0, 0));
     }
 
     fn body(schedule: &str) -> SaveBody {

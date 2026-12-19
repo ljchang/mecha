@@ -321,7 +321,7 @@ pub fn load(limit_runs: usize) -> anyhow::Result<Vec<TriggerRow>> {
 
     let store = TriggerStore::open_default()?;
     let (triggers, problems) = store.list()?;
-    let last_slots = store.last_slots()?;
+    let latest = store.last_scheduled()?;
     let all_runs = store.runs()?;
     let tz_default = mecha_core::config::Config::load_global()
         .ok()
@@ -334,7 +334,10 @@ pub fn load(limit_runs: usize) -> anyhow::Result<Vec<TriggerRow>> {
         let when = if !t.enabled {
             "disabled".to_string()
         } else {
-            match t.due(last_slots.get(&t.name).copied(), now, tz_default) {
+            match store
+                .scheduled(&t, latest.get(&t.name), now, tz_default)
+                .due
+            {
                 mecha_core::trigger::Due::Now { .. } | mecha_core::trigger::Due::Stale { .. } => {
                     "due now".to_string()
                 }

@@ -155,11 +155,12 @@ impl Notification {
     /// run that is done, stopped by a person, skipped or unknown rings
     /// nobody. Neither does one the owner started by hand
     /// (`mecha trigger run`): they are watching it, and it is not a
-    /// scheduled run to be labelled as one.
+    /// scheduled run to be labelled as one. Nor does a retry that failed
+    /// again: the slot's first failure already rang.
     pub fn of_trigger_run(record: &RunRecord) -> Option<Self> {
         let conclusion = record.conclusion();
         let started_by = StartedBy::Schedule;
-        if record.manual || !started_by.rings(conclusion) {
+        if record.manual || record.repeats_a_failure() || !started_by.rings(conclusion) {
             return None;
         }
         Some(Notification {

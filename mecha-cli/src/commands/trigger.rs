@@ -24,7 +24,7 @@ use mecha_core::message::Message;
 use mecha_core::notification::{Notification, NotificationStore};
 use mecha_core::questions::{ParkingAsker, QuestionStore, Resume};
 use mecha_core::session::{Record, RunConfig, Session, SessionMeta};
-use mecha_core::trigger::{CatchUp, Due, RunRecord, RunStatus, Trigger, TriggerStore};
+use mecha_core::trigger::{Attempt, CatchUp, Due, RunRecord, RunStatus, Trigger, TriggerStore};
 use std::io::Write;
 use tokio_util::sync::CancellationToken;
 
@@ -266,7 +266,7 @@ fn list() -> Result<()> {
 
     let now = Utc::now();
     let tz = config_tz();
-    let last_slots = store.last_slots()?;
+    let latest = store.last_scheduled()?;
     let last_runs = last_run_per_trigger(&store)?;
 
     for t in &triggers {
@@ -274,7 +274,7 @@ fn list() -> Result<()> {
         let when = if !t.enabled {
             "—".to_string()
         } else {
-            match t.due(last_slots.get(&t.name).copied(), now, tz) {
+            match store.scheduled(t, latest.get(&t.name), now, tz).due {
                 Due::Now { .. } | Due::Stale { .. } => "due now".to_string(),
                 Due::Not { next: Some(next) } => {
                     format!("in {} ({})", human_gap(next - now), local(next, t.tz(tz)))
@@ -754,36 +754,33 @@ async fn tick(
         eprintln!("mecha: trigger will not load — {p}");
     }
     let tz = config_tz();
-    let now = Utc::now();
-    let last_slots = store.last_slots()?;
+    let latest = store.last_scheduled()?;
     let mut fired = 0;
 
     for t in &triggers {
-        match t.due(last_slots.get(&t.name).copied(), now, tz) {
+        let now = Utc::now();
+        let plan = store.scheduled(t, latest.get(&t.name), now, tz);
+        match plan.due {
             Due::Now { slot } => {
                 if dry_run {
                     println!(
-                        "{:<20} would fire for slot {}",
+                        "{:<20} would fire for slot {} (attempt {})",
                         t.name,
-                        local(slot, t.tz(tz))
+                        local(slot, t.tz(tz)),
+                        plan.attempt
                     );
                     continue;
                 }
-                // Claim first: the lock is what stops a slow run from stacking,
-                // and it is held by the kernel so a crashed run frees it.
-                let Some(_claim) = store.try_claim(&t.name)? else {
-                    let mut rec = RunRecord::started(&t.name, Some(slot), false);
-                    rec.status = RunStatus::SkippedOverlap;
-                    rec.finished_at = Some(Utc::now());
-                    rec.error = Some("a previous run of this trigger is still going".into());
-                    store.append_run(&rec)?;
+                let Some(attempt) = plan.claim(&store, t, Utc::now(), tz)? else {
+                    // The journal's half of "why did it not run": the
+                    // ledger row, where one belongs, is `claim`'s.
                     eprintln!(
-                        "mecha: {} skipped — the previous run is still going",
+                        "mecha: {} not started this tick: another run of it is going, or its schedule or log changed since it was read",
                         t.name
                     );
                     continue;
                 };
-                fire(global, &store, t, Some(slot), false, stop).await?;
+                fire(global, &store, t, attempt, stop).await?;
                 fired += 1;
             }
             // Written down rather than silently dropped: "why did I not get my
@@ -922,11 +919,11 @@ fn until_next_minute() -> std::time::Duration {
 async fn run_one(global: &GlobalOpts, name: &str) -> Result<()> {
     let store = open()?;
     let t = store.get(name)?;
-    let Some(_claim) = store.try_claim(name)? else {
+    let Some(claim) = store.try_claim(name)? else {
         anyhow::bail!("`{name}` is already running");
     };
     // No slot: a manual run is evidence, not a fire.
-    fire(global, &store, &t, None, true, None).await
+    fire(global, &store, &t, Attempt::manual(name, claim), None).await
 }
 
 // -------------------------------------------------------------------- firing
@@ -980,16 +977,15 @@ async fn fire(
     global: &GlobalOpts,
     store: &TriggerStore,
     t: &Trigger,
-    slot: Option<DateTime<Utc>>,
-    manual: bool,
+    mut attempt: Attempt,
     stop: Option<&CancellationToken>,
 ) -> Result<()> {
-    let mut record = RunRecord::started(&t.name, slot, manual);
+    let record = &mut attempt.record;
     eprintln!("mecha: firing `{}`", t.name);
     // Advisory state for anything that displays "is it running" — never the
     // lock, which is what actually enforces one-at-a-time. Cleared on every
     // path out, including the failure one.
-    let _ = store.mark_running(&t.name, slot);
+    let _ = store.mark_running(&t.name, record.slot);
 
     // What the last run told the owner, when the file asks for it. Resolved
     // here, before the run, from the ledger and that run's transcript.
@@ -1017,14 +1013,18 @@ async fn fire(
         None
     };
 
-    let ran = run_agent(global, store, t, &mut record, carried, stop).await;
-    if let Some(notice) = settle(t, &mut record, ran, asked_question) {
+    let ran = run_agent(global, store, t, &mut attempt, carried, stop).await;
+    let record = &mut attempt.record;
+    if let Some(notice) = settle(t, record, ran, asked_question) {
         record.notify_error = notify(t, &workspace_of(t), &notice);
     }
-    record.finished_at = Some(Utc::now());
+    if stop.is_some_and(CancellationToken::is_cancelled) {
+        attempt.progress.disqualify();
+    }
+    attempt.finish(store, Utc::now());
     store.clear_running(&t.name);
-    store.append_run(&record)?;
-    post_notification(&record);
+    store.append_run(&attempt.record)?;
+    post_notification(&attempt.record);
     Ok(())
 }
 
@@ -1401,7 +1401,7 @@ async fn run_agent(
     global: &GlobalOpts,
     store: &TriggerStore,
     t: &Trigger,
-    record: &mut RunRecord,
+    attempt: &mut Attempt,
     carried: Option<String>,
     stop: Option<&CancellationToken>,
 ) -> Result<String> {
@@ -1419,10 +1419,13 @@ async fn run_agent(
     // switch stops the wait.
     let provider = t.provider.as_deref().or(global.provider.as_deref());
     let what = format!("trigger {}", t.name);
+    let progress = &attempt.progress;
     let _held = tokio::select! {
-        held = crate::follow::hold_router(&cfg, provider, &what) => held?,
+        held = crate::follow::hold_router(&cfg, provider, &what) => held.inspect_err(|_| progress.disqualify())?,
         _ = token.cancelled() => anyhow::bail!("stopped while waiting for a model switch"),
     };
+
+    attempt.check_retry(store, Utc::now())?;
 
     // The daemon outlives every run it starts, so the snapshot `main` took is
     // the model loaded when the *daemon* started. A scheduled run follows the
@@ -1475,6 +1478,7 @@ async fn run_agent(
     // Not interactive: no terminal approver. `ask_user` is registered below,
     // over the question store rather than a person (A1).
     let mut prepared = setup::prepare(&opts, false).await?;
+    attempt.check_retry(store, Utc::now())?;
 
     // Setup has applied this trigger's tool list to the global config.
     // Say why once, only when the browser would otherwise be offered.
@@ -1500,7 +1504,7 @@ async fn run_agent(
             kind: Some(mecha_core::session::SessionKind::Trigger),
         },
     )?;
-    record.session_id = Some(session.meta.id.clone());
+    attempt.record.session_id = Some(session.meta.id.clone());
     // The marker `fire` wrote names this transcript now that it exists, so
     // an answer to an *older* fire's question is not refused as though this
     // run had asked it, and Tasks → Background can open the running row's
@@ -1587,6 +1591,9 @@ async fn run_agent(
     // the run, and delivered into its first user turn only behind
     // `[agent] situation_brief` (3a). The board is read here, by the
     // harness, through this run's own surface — never by the model.
+    // That read does not bar a retry: it changes nothing, the model never
+    // asked for it, and every attempt makes it again. With the board on,
+    // counting it would leave no fire able to retry at all.
     setup::brief_run(
         &prepared.agent,
         &prepared.config,
@@ -1659,11 +1666,17 @@ async fn run_agent(
         })
     };
 
-    let outcome = prepared.agent.run_in(&cx, &mut convo, None).await;
+    progress.observe(&mut cx);
+    let outcome = match attempt.check_retry(store, Utc::now()) {
+        Ok(()) => prepared.agent.run_in(&cx, &mut convo, None).await,
+        Err(e) => Err(e),
+    };
+    progress.ended(&cx, &convo);
     token.cancel();
     let _ = timer.await;
     let _ = canceller.await;
 
+    let record = &mut attempt.record;
     // The question, before anything that can fail: a run that parked is
     // waiting on the owner however the rest of the bookkeeping goes. The
     // taint stamp only sharpens what the park already recorded.
@@ -2683,6 +2696,41 @@ mod tests {
             .expect("run_agent names its session on the run marker");
         let asks = body.find("ParkingAsker::new(").unwrap();
         assert!(created < named && named < asks, "named out of order");
+    }
+
+    /// Every other test of the retry gate installs the observer by hand.
+    /// Without these three lines no fire would ever record a response, and
+    /// every failed scheduled run would be tried again, answered or not.
+    #[test]
+    fn a_fire_observes_its_run_and_settles_the_retry_from_what_it_saw() {
+        let src = include_str!("trigger.rs");
+        let body = &src[src.find("async fn run_agent(").unwrap()..];
+        let brief = body.find("setup::brief_run(").unwrap();
+        let observe = body
+            .find("progress.observe(&mut cx);")
+            .expect("run_agent installs the observer");
+        let run = body.find(".run_in(&cx, &mut convo, None)").unwrap();
+        let ended = body
+            .find("progress.ended(&cx, &convo);")
+            .expect("run_agent reads the run's ending into the observer");
+        let teardown = body[ended..].find("token.cancel()").map(|i| i + ended);
+        assert!(
+            brief < observe && observe < run && run < ended,
+            "out of order"
+        );
+        assert!(
+            teardown.is_some_and(|t| ended < t),
+            "read after the teardown"
+        );
+        let fire = &src[src.find("async fn fire(").unwrap()..];
+        let finish = fire
+            .find("attempt.finish(store, Utc::now());")
+            .expect("fire settles the retry");
+        let append = fire.find("store.append_run(&attempt.record)?;").unwrap();
+        assert!(
+            finish < append,
+            "the row is written before the retry is settled"
+        );
     }
 
     #[test]

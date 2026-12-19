@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Scheduled runs can try again** when the harness knows the model
+  never answered and no tool ran. Retries are due 5, 15 and 30 minutes
+  after the first failure. The bell rings once, when the run first fails,
+  and Autopilot shows when the next try is.
 - **The code library can learn helpers from programs written after outside
   content arrived.** `mecha sessions consolidate` checks them by replay in
   three sessions and reports both tiers separately. Their signatures stay

@@ -10320,6 +10320,37 @@ the ending ahead of what the run left, in the delivery and in the summary.
 The rule for a new reader: show `conclusion()`, never `status`, as the
 outcome.
 
+**A retry cannot duplicate work because nothing was done.** A failed
+request can leave `RunRecord::turns` and `tool_calls` at zero even after
+a tool ran. `FireProgress` observes `Agent::complete` across the whole
+run, including empty replies dropped before recording and compaction.
+Only setup failures or requests known to have failed before the response
+body qualify. A mailbox message claimed before the request, a tool call by the model, cancellation, a failed hold or
+uncertain evidence rules out a retry. The situation brief's own board
+read does not: the harness makes it, it changes nothing, and every
+attempt repeats it.
+
+`Trigger::due` and `TriggerStore::last_slots` still consume the slot.
+`TriggerStore::scheduled` considers a separate retry only while the
+definition is unchanged, a new slot has yet to arrive, and the slot is
+still fresh under `catch_up` (`Trigger::stale_at`, the same rule a late
+first fire obeys). `RETRY_MINUTES`
+counts from the first failure. `Scheduled::claim` rechecks the ledger
+under the run lock and consumes a single-use file matching the failed
+row before dispatch. A crash before the next append therefore cannot
+revive permission to run.
+
+A manual run that works drops the slot's pending retry
+(`Attempt::finish`): the remedy the doctor gives for a failed fire is to
+run it by hand, and the retry would otherwise deliver it a second time.
+
+**One failure bell per slot, read from the row alone.** The first
+failure rings as any failure does. A retry that fails again does not
+(`RunRecord::repeats_a_failure`), and one that works delivers as any
+success. Nothing is held, so nothing has to be released: an earlier
+shape that kept the bell until the last attempt needed a release step,
+and every crash window in it was a failure nobody heard about.
+
 **Use the model's calls from the run being shown.** `RunRecord::ending_in`
 skips the transcript when the ledger records zero refusals and no blocked
 sends. When it needs the transcript it reads only the trigger's first run,

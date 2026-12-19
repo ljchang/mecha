@@ -303,6 +303,12 @@ pub struct RunContext {
     pub budget_notice: bool,
     /// Optional operational completion check; no observer runs by default.
     pub completion_observer: Option<Arc<dyn CompletionObserver>>,
+    /// Set once the run may have done something a second attempt could not
+    /// repeat: a request that may have been answered (compaction and
+    /// replies discarded before the transcript included), or a mailbox
+    /// message claimed. Sticky, and readable after an error that leaves
+    /// the caller without a RunOutcome.
+    pub response_possible: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The host's original run deadline, never extended by completion checks.
     pub completion_deadline: Option<tokio::time::Instant>,
     /// Cancels this run. `None` means it cannot be interrupted.
@@ -1109,6 +1115,7 @@ impl RunContext {
             budget: Budget::default(),
             budget_notice: false,
             completion_observer: None,
+            response_possible: None,
             completion_deadline: None,
             cancel: None,
             cancel_reason: Arc::new(std::sync::Mutex::new(None)),
@@ -4024,6 +4031,12 @@ impl Agent {
                 .filter(|mb| mb.delivers() && !stopping && closing.is_none())
             {
                 for msg in mailbox.claim_pending() {
+                    // A claim marks the message delivered for good, so a
+                    // fire that got this far has done something a second
+                    // attempt cannot do again, even if no request succeeds.
+                    if let Some(seen) = &cx.response_possible {
+                        seen.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                     emit(
                         &events,
                         AgentEvent::MessageDelivered {
@@ -6420,6 +6433,25 @@ impl Agent {
     /// Call the provider, bridging its stream events onto ours when someone is
     /// listening.
     async fn complete(
+        &self,
+        cx: &RunContext,
+        request: &CompletionRequest,
+        events: &Option<UnboundedSender<AgentEvent>>,
+    ) -> Result<Completion> {
+        let result = self.request_completion(cx, request, events).await;
+        if let Some(seen) = &cx.response_possible {
+            // Only the send/status boundary and a local refusal prove
+            // nothing came back. An unclassified error can be mid-stream.
+            if !matches!(&result, Err(e) if e.is::<crate::provider::retry::ProviderError>()
+                || e.is::<crate::provider::LocalOnlyRefused>())
+            {
+                seen.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        result
+    }
+
+    async fn request_completion(
         &self,
         cx: &RunContext,
         request: &CompletionRequest,
@@ -24086,6 +24118,136 @@ justification = "echo is off on this box"
                 assert!(content.contains("Nothing was sent"), "{content}");
             }
             other => panic!("expected a staging failure, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn trigger_retry_needs_zero_responses_even_when_there_is_no_outcome() {
+        use crate::provider::retry::ProviderError;
+        use crate::trigger::{RunStatus, Trigger, TriggerStore};
+
+        // Exhaustion is a failed send. The preceding response, if any,
+        // comes through the ordinary scripted loop.
+        struct Disconnect(Arc<dyn Provider>);
+        #[async_trait]
+        impl Provider for Disconnect {
+            fn local(&self) -> bool {
+                self.0.local()
+            }
+            fn id(&self) -> &str {
+                self.0.id()
+            }
+            fn default_model(&self) -> &str {
+                self.0.default_model()
+            }
+            async fn complete(
+                &self,
+                req: &CompletionRequest,
+                sink: Option<&StreamSink>,
+            ) -> Result<CompletionResponse> {
+                self.0
+                    .complete(req, sink)
+                    .await
+                    .map_err(|_| ProviderError::Transport.into())
+            }
+        }
+
+        for (script, retry) in [
+            (vec![], true),
+            // Dropped from the transcript, but still a completed response.
+            (vec![assistant(vec![], StopReason::MaxTokens)], false),
+            (
+                vec![assistant(
+                    vec![Block::ToolUse {
+                        id: "call".into(),
+                        name: "echo".into(),
+                        input: json!({"value":"ping"}),
+                    }],
+                    StopReason::ToolUse,
+                )],
+                false,
+            ),
+        ] {
+            let dir = crate::testdir::TestDir::new("trigger-progress");
+            let store = TriggerStore::open(dir.as_path()).unwrap();
+            let now = "2031-04-17T07:00:00Z"
+                .parse::<chrono::DateTime<chrono::Utc>>()
+                .unwrap();
+            let mut t = Trigger::new("sweep", "0 * * * *".parse().unwrap(), "check the bin");
+            t.created_at = Some(now - chrono::Duration::hours(1));
+            store.save(&t, false).unwrap();
+            let mut fire = store
+                .scheduled(&t, None, now, None)
+                .claim(&store, &t, now, None)
+                .unwrap()
+                .unwrap();
+            let (mut agent, provider) = agent_with(script, PermissionMode::Allow);
+            agent.provider = Arc::new(Disconnect(agent.provider_shared()));
+            let mut cx = RunContext::clone(agent.context()).with_cancel(CancellationToken::new());
+            let mut convo = Conversation::user("check the bin");
+            fire.progress.observe(&mut cx);
+            let error = agent.run_in(&cx, &mut convo, None).await.unwrap_err();
+            fire.progress.ended(&cx, &convo);
+            assert!(error.is::<ProviderError>());
+            assert_eq!(
+                provider.seen.lock().unwrap().len(),
+                if retry { 1 } else { 2 }
+            );
+            fire.record.status = RunStatus::Error;
+            fire.finish(&store, now);
+            assert_eq!(store.retry_at(&fire.record, now).is_some(), retry);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_fire_that_claimed_a_message_is_not_retried_though_no_request_succeeded() {
+        use crate::provider::retry::ProviderError;
+        struct Down(Arc<dyn Provider>);
+        #[async_trait]
+        impl Provider for Down {
+            fn local(&self) -> bool {
+                self.0.local()
+            }
+            fn id(&self) -> &str {
+                self.0.id()
+            }
+            fn default_model(&self) -> &str {
+                self.0.default_model()
+            }
+            async fn complete(
+                &self,
+                _req: &CompletionRequest,
+                _sink: Option<&StreamSink>,
+            ) -> Result<CompletionResponse> {
+                Err(ProviderError::Transport.into())
+            }
+        }
+        for waiting in [false, true] {
+            let (mut agent, _) = agent_with(vec![], PermissionMode::Allow);
+            agent.provider = Arc::new(Down(agent.provider_shared()));
+            let (route, _root) = mailbox_route(&format!("retry-{waiting}"), true);
+            route.set_identity("sweep", "sess-1");
+            if waiting {
+                route
+                    .store
+                    .send(
+                        "sweep",
+                        "morning",
+                        Some("sess-0".into()),
+                        "the bins went out",
+                        None,
+                        Taint::default(),
+                    )
+                    .unwrap();
+            }
+            agent.set_mailbox(Arc::clone(&route));
+            let progress = crate::trigger::FireProgress::default();
+            let mut cx = RunContext::clone(agent.context());
+            progress.observe(&mut cx);
+            let mut convo = Conversation::user("check the bin");
+            let error = agent.run_in(&cx, &mut convo, None).await.unwrap_err();
+            assert!(error.is::<ProviderError>());
+            assert_eq!(progress.disqualified(), waiting);
         }
     }
 
