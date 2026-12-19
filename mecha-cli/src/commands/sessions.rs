@@ -228,7 +228,7 @@ pub enum Args {
     },
 
     /// One round of the code library's consolidation: a model reads programs
-    /// from clean sessions and proposes helper functions, each stored
+    /// written in clean runs and proposes helper functions, each stored
     /// program is rewritten to call them, and a helper is kept when the
     /// rewrites that call it print what the originals printed, replayed
     /// from their records, for two programs in two sessions. Kept in the

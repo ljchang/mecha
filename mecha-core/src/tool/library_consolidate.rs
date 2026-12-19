@@ -6,8 +6,8 @@
 //! interpreter; [`Model`] and [`Check`] are the two things it asks of its
 //! caller.
 //!
-//! 1. **Propose.** The model is shown a sample of programs from clean
-//!    sessions and writes helper functions. Each is read out of the reply
+//! 1. **Propose.** The model is shown a sample of programs written in
+//!    clean runs and writes helper functions. Each is read out of the reply
 //!    as text and refused by [`refuse`] before anything runs: too small to
 //!    be worth a name, not a function of its arguments, or named like one
 //!    already on offer.
@@ -53,7 +53,8 @@ pub const REWRITE_SYSTEM: &str = "You refactor Python. You are given helper func
 pub struct Program {
     pub session: String,
     pub call: String,
-    /// The session's recorded taint, unknown as untrusted.
+    /// The taint recorded for the run it was written in, unknown as
+    /// untrusted.
     pub origin: Origin,
     pub source: String,
 }

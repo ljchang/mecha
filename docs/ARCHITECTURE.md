@@ -16036,8 +16036,16 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   off position, forced by `mecha eval`; a subagent's `code` is offered none.
 - **Consolidation asks a model and believes replay**
   (`tool::library::consolidate::round`, `mecha sessions consolidate`). The
-  model proposes helpers from clean sessions' programs and rewrites each
-  stored program to call them; a rewrite counts only when `code::replay`
+  model proposes helpers from programs written in clean runs and rewrites
+  each stored program to call them. Clean is asked of the program and not
+  of its session: `Session::taint_of_calls` gives each `code` call the
+  taint of the first checkpoint written after it, so a program is counted
+  against outside content that arrived in its own run and never against
+  what arrived in a later one, and a call with no checkpoint after it, or
+  with an unreadable line before that checkpoint, is unknown and so
+  untrusted. Until 2026-12-19 a session's last taint stood for every
+  program in it, and the one real round run under that rule found no
+  clean program to show. A rewrite counts only when `code::replay`
   reproduces the original's result from the original's record, with no call
   the record did not hold and the same calls left over. In the prototype
   five of forty-nine rewrites changed the answer. A helper may read through the
