@@ -36,17 +36,37 @@ order for both designs from here. Open work:
   notes, the "now" mark and the working status was exercised on a
   scratch schema-33 graph only. The bell, the page and the board were
   seen in a browser on the live server, read-only.
-- **Installed at `8ce74f4e2` on 2026-12-20:** Pause all and the quiet
-  token (#1175), a failed manual run ringing the bell, and Dismiss on a
-  parked question (#1176). No question is parked: the old ones were
-  abandoned earlier. None of these pages has been walked in a browser
-  against the install, and the second machine still runs an older
-  scheduler, which ignores a pause set here.
+- **Installed at `a64794237` on 2026-12-20, with the graph at schema 34
+  (mecha-graph #50):** Pause all and the quiet token (#1175), a failed
+  manual run ringing the bell, Dismiss on a parked question (#1176),
+  answering a question as the owner only and the pause time on the
+  owner's clock (#1177), and the first part of the work manager's
+  step 5 (#1178, below). No question is parked: the old ones were
+  abandoned earlier. The Autopilot, Results and question pages have not
+  been walked in a browser against the install, and the second machine
+  still runs an older scheduler, which ignores a pause set here.
+- **A capture is read, and only a look-up is offered** (#1178,
+  `capture::read_shape`, `lane_of`, `offer`). `mecha tasks read` reads the
+  name of an open, unread task into a closed shape, and the
+  scheduler's sweep every fifth minute (`CAPTURE_SWEEP_MINUTES`) does
+  the same for tasks made in the last seven days (`--recent`); the graph keeps the shape and the lane and logs each
+  change. Checked on the install: one real reading on the local model
+  saved `reach-someone` and `yours`, and the board showed the lane on
+  that card. Not checked: a look-up's offer and Start in a browser,
+  and the sweep itself, because no open task on the live board is
+  under seven days old. Open in it: a task made from a mail thread gets
+  no offer until the harness writes its name; the capture markers for
+  mine and yours have no syntax in the design; only `look-up` has an
+  offer; a shape or lane cannot go back to unread; a graph that takes
+  the fields and drops them fails every sweep with no trace, and the
+  doctor does not say so; `mecha tasks read` with an id it cannot find
+  exits 0 in silence.
 - **Unbuilt in §8 and §13:** the live turn and tool on a
   run card; the no-model pre-check for schedules, which has no design; a
-  harness-sourced pick for a run's question; and everything from the
-  work manager's step 5 on (reading a capture, lanes, the manager
-  starting runs). Nothing constructs `StartedBy::Manager` outside a
+  harness-sourced pick for a run's question; and the rest of the
+  work manager's step 5 and everything after it (offers for the other
+  shapes, the owner's setting per shape, the manager starting runs).
+  Nothing constructs `StartedBy::Manager` outside a
   test.
 - **D2 and D3 of `AUTOPILOT-DESIGN.md` §9 are settled and installed.**
   D2 ended as no rating at all: the owner changed the ruling on
@@ -138,9 +158,21 @@ HISTORY has that entry too. Installed (`d07edb08a`, 2026-12-20): all
 of it, the repeat record and the readings (#1150) included. Open work:
 - **Nothing acts on the call report or the readings yet.** They are
   observational by design. The next step is the control call that
-  records and delivers nothing (#1162, installed at `d07edb08a` on
-  2026-12-20 and off: the live config has no `control_call` key), then
-  the first delivered control, recall, as a paired experiment.
+  records and delivers nothing (#1162 and its follow-up #1179,
+  installed at `e7a0c7e35` on 2026-12-20 and on since then: `[agent]
+  control_call = true` in the live config, which is in no repository).
+  The key arms nothing by itself: both call sites are compiled only
+  with `memory-prototype`, which this machine's install has, and a
+  build without the feature takes the key and says nothing.
+  It runs on `mecha run` and on typed turns of a kept web chat. Read
+  the control rows after a few days of real runs, then the first
+  delivered control, recall, as a paired experiment. Three review
+  minors of #1179 are owed: the wording of `sessions appraise -n 0`,
+  the untested `user` clear path in `web/test/chat-catchup.mjs`, and a
+  redundant arm in `persona_chat.rs`.
+- **With `control_call` in the config, a mecha or mecha-mail built
+  before #1162 fails to parse it** (`unknown field`), so neither can be
+  downgraded past #1162 on this machine without removing the key.
 - **#1150 must reach both machines together**: a build without it
   refuses a memory-marked chat whose file holds a repeat line.
 - **Regret and goal drift have no detector**, and guilt reads a denial

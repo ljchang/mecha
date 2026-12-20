@@ -179,6 +179,39 @@ may not go quiet is delivered as "Nothing to report." in words. A
 manual run that fails rings (D10), and a parked question can be
 dismissed and never expires (D11, `mecha questions dismiss`).
 
+**Only the owner answers a parked question, and a pause is said on the
+owner's clock** (#1177, 2026-12-20). `mecha questions answer` refuses
+any caller `actor::acting_actor` does not read as the owner, a run's
+own shell included. `Paused::said_in` words the pause time in the
+configured zone for `trigger list`, `tick`, `next`, `pause` and the
+TUI; `mecha doctor` still prints it in UTC.
+
+**A capture is read for its shape, and a look-up is offered** (the
+first part of `WORK-MANAGER-DESIGN.md` §13 step 5; mecha-graph #50 and
+#1178, both installed on 2026-12-20, the graph at schema 34). The
+graph keeps a task's shape and lane as closed words (`TASK_SHAPES`,
+`TASK_LANES`), logs each change, and treats an echoed `unknown` over a
+word it cannot name as no change, so an older reader cannot erase a
+newer build's reading. `capture::read_shape` is a quarantined pass over
+the task's name alone; the lane is a function of the shape
+(`lane_of`), and only a look-up that did not come from mail is mecha's
+and carries an offer. Nothing starts without the owner pressing Start.
+The reader runs when the web adds a task and every fifth minute from
+the scheduler, and no model or staged call may set either word
+(`closure_guard`). A reply that is refused or cut off is saved as
+`unknown` so one task cannot hold the queue. The first real reading on
+the installed build answered in under a second.
+
+Two traps from it:
+
+- **A fixed small token allowance makes a thinking model answer
+  nothing for ever.** The reading first asked for 256 tokens; review
+  found that a model whose thinking eats the allowance would be read as
+  `unknown` on every task. It uses `provider::LOCAL_MAX_TOKENS` now.
+- **A pull request that conflicts with main gets no checks and no
+  review, and says nothing.** #1178 sat with an empty check list until
+  main was merged into it.
+
 ### Autopilot, steps 1 to 3a: how a run ended, a bell for the ones that need the owner, and one feed of every unattended run (2026-12-14 to 12-17)
 
 `AUTOPILOT-DESIGN.md` is the plan: one web page for unattended work,
