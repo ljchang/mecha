@@ -262,6 +262,7 @@ fn job_of(
     store: &TriggerStore,
     t: &Trigger,
     last: Option<&RunRecord>,
+    scheduled: Option<&RunRecord>,
     fallback: Option<Tz>,
     now: DateTime<Utc>,
     paused: bool,
@@ -295,8 +296,15 @@ fn job_of(
             .map(|_| t.accepted_by.map_or("unknown", |by| by.as_str())),
         outside: t.prompt_taint.is_some_and(|t| t.untrusted),
         paused,
+        // What the scheduler itself would do next, so a pending retry shows
+        // as it does on Autopilot. Read from the last *scheduled* row: a
+        // manual run between attempts carries no retry. Due now is not a
+        // time, so it falls back to the next regular slot.
         next: (t.enabled && !paused)
-            .then(|| t.next_fire(now, fallback))
+            .then(|| match store.scheduled(t, scheduled, now, fallback).due {
+                mecha_core::trigger::Due::Not { next } => next,
+                _ => t.next_fire(now, fallback),
+            })
             .flatten(),
         running,
         running_unknown,
@@ -355,9 +363,22 @@ fn read_jobs() -> Result<serde_json::Value, String> {
         })
         .map_err(|e| format!("reading the run ledger: {e:#}"))?;
     let pause = store.paused();
+    // The strict read the scheduler uses. If it fails, no retry is shown
+    // and the page still lists the regular times.
+    let scheduled = store.last_scheduled().unwrap_or_default();
     let jobs: Vec<Job> = triggers
         .iter()
-        .map(|t| job_of(&store, t, last.get(&t.name), fallback, now, pause.is_some()))
+        .map(|t| {
+            job_of(
+                &store,
+                t,
+                last.get(&t.name),
+                scheduled.get(&t.name),
+                fallback,
+                now,
+                pause.is_some(),
+            )
+        })
         .collect();
     Ok(serde_json::json!({
         // Asked only when there is a job it would matter to: it forks
@@ -811,6 +832,49 @@ mod tests {
             enabled: Some(false),
             carry_last_answer: Some(true),
         }
+    }
+
+    #[test]
+    fn a_jobs_next_run_is_its_pending_retry_when_that_comes_first() {
+        let home = crate::testenv::HomeGuard::new("jobs-next-retry");
+        let store = TriggerStore::open(TriggerStore::root_under(&home.dir)).unwrap();
+        let at = |m: i64| {
+            "2031-04-17T07:00:00Z".parse::<DateTime<Utc>>().unwrap() + chrono::Duration::minutes(m)
+        };
+        let mut t = Trigger::new("sweep", "0 * * * *".parse().unwrap(), "check the queue");
+        t.timezone = Some("UTC".into());
+        t.created_at = Some(at(-30));
+        store.save(&t, false).unwrap();
+        let regular = job_of(&store, &t, None, None, None, at(1), false).next;
+        assert_eq!(regular, Some(at(60)));
+        // The 07:00 slot fails before the model answers.
+        let mut fire = store
+            .scheduled(&t, None, at(0), None)
+            .claim(&store, &t, at(0), None)
+            .unwrap()
+            .unwrap();
+        fire.record.status = mecha_core::trigger::RunStatus::Error;
+        fire.finish(&store, at(1));
+        store.append_run(&fire.record).unwrap();
+        let failed = fire.record.clone();
+        drop(fire);
+        // Five minutes after the failure, which ended at 07:01.
+        let next = |last: &RunRecord, t: &Trigger, m| {
+            job_of(&store, t, Some(last), Some(&failed), None, at(m), false).next
+        };
+        assert_eq!(next(&failed, &t, 2), Some(at(6)));
+        // A failed run by hand between attempts is the newest row and
+        // carries no retry. The pending retry still shows.
+        let mut manual = RunRecord::started("sweep", None, true);
+        manual.started_at = at(3);
+        manual.status = mecha_core::trigger::RunStatus::Error;
+        store.append_run(&manual).unwrap();
+        assert_eq!(next(&manual, &t, 4), Some(at(6)));
+        // Overdue is not a time in the past: the next regular slot.
+        assert_eq!(next(&manual, &t, 7), Some(at(60)));
+        // Paused: no next run at all, retry or not.
+        t.enabled = false;
+        assert_eq!(next(&manual, &t, 4), None);
     }
 
     #[test]
