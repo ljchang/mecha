@@ -852,6 +852,9 @@ pub const CATALOG: &[Entry] = &[
         // `xhigh` copied the document into its reasoning until the 8,000
         // token cap and answered nothing. The document was random words, so
         // that rate is a worst case.
+        // No `reasoning-budget`: it is the other lever on that failure, and
+        // whether the build's forced end of thinking lands in this
+        // template's format is not measured.
         // A request's own `reasoning_effort` still overrides the preset's.
         //
         // `reasoning-preserve` is set, never left to the build, as for every

@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **The engine is pinned to llama.cpp b13523.**
+- **The engine is pinned to llama.cpp b13523.** Measured against b13129
+  on every model the GB10 serves: the same tool-call, recall and vision
+  results, and no measurable change in speed on Qwen4.
 - **Intel Macs are no longer offered llama.cpp.** It stopped publishing a
   macOS build for Intel processors, so on one `mecha setup chat` declines,
   and so does enabling a feature that needs the embeddings or OCR server.
