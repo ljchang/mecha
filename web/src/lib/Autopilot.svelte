@@ -4,7 +4,7 @@
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { runVerb } from './keymap.js';
-  import { RECENT, hasMoreUnread, runListUnread, runsOf } from './autopilot.js';
+  import { RECENT, alertsClosedWith, hasMoreUnread, runListUnread, runsOf } from './autopilot.js';
   import { openChatHref } from './background.js';
   import { pauseSchedules, questionActions, questionState, readQuestions } from './run-actions.js';
   import { chatHref } from './question-resume.js';
@@ -40,10 +40,7 @@
   const actions = questionActions(replies, {
     load: async () => { await refreshQuestions(); reload(); },
     report: (why) => (error = why),
-    resolved: (id) => {
-      const notice = notices?.items?.find((n) => n.question === id);
-      if (notice && !notice.read) markRead(notice.id);
-    },
+    resolved: (id) => alertsClosedWith(notices, id).forEach(markRead),
   });
 
   let pause = $state();

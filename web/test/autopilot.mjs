@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runBadge } from '../src/lib/background.js';
-import { hasMoreUnread, lastOutcome, resultLine, runKey, runListUnread, runsOf, runTitle } from '../src/lib/autopilot.js';
+import { alertsClosedWith, hasMoreUnread, lastOutcome, resultLine, runKey, runListUnread, runsOf, runTitle } from '../src/lib/autopilot.js';
 import { pauseSchedules, markResultRead, draftRoute, questionActions, questionState, scheduleAction, stopTask } from '../src/lib/run-actions.js';
 import { bounceFor, featureOf } from '../src/lib/features.js';
 import { runVerb } from '../src/lib/keymap.js';
@@ -374,4 +374,16 @@ test('reading the demo result clears earlier runs of its schedule too', () => {
   assert.deepEqual(result(card.id), { id: card.id, unread: false });
   assert.equal(result(card.earlier[0]).unread, false);
   assert.equal(call('GET', '/api/results?count=1').count, 0);
+});
+
+test('closing a question never marks read an alert that also carries a staged draft', () => {
+  const notices = { items: [
+    { id: 'draft', question: 'q1', read: false, staged: true },
+    { id: 'ask', question: 'q1', read: false },
+    { id: 'seen', question: 'q1', read: true },
+    { id: 'other', question: 'q2', read: false },
+  ] };
+  assert.deepEqual(alertsClosedWith(notices, 'q1'), ['ask']);
+  assert.deepEqual(alertsClosedWith({ items: [notices.items[0]] }, 'q1'), []);
+  assert.deepEqual(alertsClosedWith(undefined, 'q1'), []);
 });

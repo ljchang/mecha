@@ -197,3 +197,12 @@ export function lastOutcome(job, triggers) {
 export function runListUnread(body) {
   return !!body && !Array.isArray(body.triggers?.rows);
 }
+
+// The alerts a closed question lets the page mark read. One alert stands
+// for a run's question and its staged draft, so an alert that also carries
+// a draft keeps ringing: the server leaves it unread and so does the page.
+export function alertsClosedWith(notices, question) {
+  return (notices?.items ?? [])
+    .filter((n) => n.question === question && !n.read && !n.staged)
+    .map((n) => n.id);
+}
