@@ -461,7 +461,10 @@ the next.
   preferred proactive help until it came more often (Pu et al. and Chen
   et al., CHI 2025; both on programming). So an offer shows only on a
   thread triage read as `respond` or as carrying a request, one offer a
-  thread; it does not ring, and it expires when the thread is acted on.
+  thread. Today that is the same expression as
+  `mail_triage::needs_body`, which answers a different question
+  (whether to fetch the whole body), so the offer takes a predicate of
+  its own and a change to one does not move the other; it does not ring, and it expires when the thread is acted on.
   **An offer nobody saw is not a refusal**, and the log keeps the two
   apart.
 - **The plan and the preview are written only after the owner takes the
@@ -499,8 +502,11 @@ the next.
   the owner at Start. An address that is only on the incoming thread,
   such as one the sender copied in, is in neither unless the brief
   wrote it out. Where the check runs depends on the draft:
-  - **A new message names its recipients in its arguments**, so it is
-    checked when it is staged, before the work goes on.
+  - **A new message names its recipients in its arguments**, in `to`,
+    `cc` and `bcc`, so it is checked when it is staged, before the
+    work goes on. All three are compared: the helpers a reply's check
+    uses read `to` and `cc` only, and `bcc` is the one field whose
+    addresses show nowhere on the thread.
   - **A forward is refused for a job started from a brief.** It
     names a thread and an address the model wrote, and carries the
     sender's message and attachments as they are. No deliverable in
@@ -573,7 +579,13 @@ the next.
   resumes a session. `Trigger::prompt_taint` does this for a
   schedule's run and nothing reads it for a task's. So the mark is
   recorded on the item with the brief, and the path that starts a
-  task's run reads it before the first turn. The owner read the brief,
+  task's run reads it before the first turn. **The mark can only arm;
+  its absence never clears.** An item that holds a brief and no
+  readable mark (a write that stopped between the two, an item from an
+  older build, a field this build does not know) starts its runs
+  armed all the same, and an item whose record cannot be read at all
+  does not start. Unknown is never clean, as `carried_taint` already
+  rules for a proposal with no recorded taint. The owner read the brief,
   so this is stricter than the owner's own accept in `TRIFECTA.md`,
   and the opposite of the nearest existing code:
   `job_proposal::trigger_for` gives a prompt the owner accepted no
@@ -1071,7 +1083,8 @@ its own pull request:
 3. **The planning conversation** filling the brief.
 4. **Start.** The brief as the prompt; the mark that arms every run
    the item starts, read by the path that starts a task's run, with a
-   test for the first run and one for a wake; the blanks check with its
+   test for the first run, one for a wake, and one for an item whose
+   mark is missing or unreadable; the blanks check with its
    walk across an item's sessions; the reply or new message staged;
    and the word for a deliverable sent as a new message.
 5. **Requests to other people and the wait for their answers**, which
