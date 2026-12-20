@@ -259,9 +259,9 @@ One card for a task wherever it shows. Opened, it has four parts.
   third party sent. So they carry the run's taint badge, and when
   outside content was in the run's conversation they sit behind the
   same warning a parked question does today. What mecha wrote is never
-  copied into Activity, the bell or the log. (W22 asks whether a mail
-  job's brief may draw its steps with a provenance mark instead, §9.1;
-  text about to leave keeps the warning either way.) This keeps both
+  copied into Activity, the bell or the log. (One narrowing, W22: a mail
+  job's brief draws its steps and done-when line with a provenance
+  mark instead, §9.1; text about to leave keeps the warning.) This keeps both
   promises: §4 puts the plan in front of the owner, who must be able
   to read it to approve it, and Activity stays words the harness
   chose.
@@ -551,9 +551,8 @@ the next.
   under *Goes to*. An address is shown whole, never as a display name
   alone, since a lookalike address is the lever an injected thread
   has. The deliverable's kind is one of four harness words and needs
-  no mark. The recommendation (W22, open) is that the
-  steps and the done-when line take one small provenance mark
-  instead. Until that is ruled they take the warning too.
+  no mark. The steps and the done-when line take one small
+  provenance mark instead (W22).
 - **It fills the brief and sends nothing**, the shape `mail_write` has
   with the compose form.
 - **The prompt is the approved brief, and every run the item starts
@@ -626,9 +625,9 @@ something.
 - **One request per person, each on its own thread.** So the item holds
   several references: the thread it came from, each outreach thread,
   the run, the staged drafts and the deliverable.
-- **A reply is matched by the harness, by account and thread.** Once W21
-  is ruled it wakes the work as a follow-up does (§4), in a run marked
-  `StartedBy::FollowUp`; until then it is an ask of the owner. **No
+- **A reply is matched by the harness, by account and thread.** A reply
+  from the person asked wakes the work as a follow-up does (§4), in a
+  run marked `StartedBy::FollowUp` (W21). **No
   record of this exists yet.** `mail_events.rs` writes two words:
   `classified`, for a thread arriving in the inbox, and `replied`, for
   mecha's own reply released through the outbox. Neither is another
@@ -647,10 +646,15 @@ something.
   conversation, which is why the brief is fixed first.
 - **Not every message on an outreach thread wakes the work.** The
   match is by thread, so anyone who can reply on that thread could
-  start a run, and nothing would bound how many. The recommendation
-  (W21, open) is that only a message from the person asked wakes it,
-  once for each request, and that anything else on the thread becomes
-  one ask of the owner.
+  start a run, and nothing would bound how many. So only a message
+  from the person asked wakes it, once for each request, and anything
+  else on the thread becomes one ask of the owner (W21). "From the
+  person asked" is a comparison the harness makes, the message's
+  sender address against the address the brief named for that
+  request, whole and exact. A sender address can be forged, and the
+  rule does not rest on it being true: a forged answer buys one run
+  for that request, and the run is armed, so every send it makes is
+  staged for the owner.
 - **Waiting on a named person is its own state**, shown with the name
   and since when, apart from waiting on the owner. It is the item's
   state, derived from the events on its outreach threads (the request
@@ -829,7 +833,8 @@ corrected.
 An open decision carries a recommendation, and a ruled one the choice
 it was made over. W1 to W5, W8 and W9 were ruled by the owner on
 2026-12-18, W6, W7 and W10 to W15 on 2026-12-19, and W16 to W20 on
-2026-12-20. W21, W22 and W23 are open.
+2026-12-20. W21, W22 and W23 were ruled later on 2026-12-20, each as
+recommended. No decision here is open.
 
 **W1. Does mecha start work on a capture without being asked?**
 **Ruled 2026-12-18: the recommendation. Every capture is read; work starts unasked only for shapes the owner has turned to *do*, and every other shape offers.**
@@ -956,35 +961,21 @@ The other choice was never.
 The other choice was a fixed height.
 
 **W21. What may wake a waiting job?**
-Until this is ruled the build wakes on nothing: every message on an
-outreach thread is one ask of the owner (§13). That is stricter than
-either answer.
-- Only a message from the person asked, once for each request.
-  Anything else on that thread becomes one ask of the owner
-  (recommended).
-- Any message on an outreach thread.
+**Ruled 2026-12-20: only a message from the person asked, once for each request. Anything else on that thread becomes one ask of the owner.**
+The other choice was any message on an outreach thread.
 
 **W22. Does every line of a mail job's brief sit behind §6's warning?**
-Until this is ruled, yes.
-- No. The preview, each message to a person and every address keep
-  the warning, since they decide what leaves and to whom. The steps and the done-when line
-  take one small provenance mark (recommended).
-- Yes, every line.
+**Ruled 2026-12-20: no. The preview, each message to a person and every address keep the warning, since they decide what leaves and to whom. The steps and the done-when line take one small provenance mark.**
+The other choice was the warning on every line.
 
 **W23. Does a job started from a brief start armed?**
-Until this is ruled, yes. It is the premise W10's change to D4 rests
-on, and it was reasoned in §9.1 and not put to the owner as a
-question.
-- Yes. Start marks the job as holding private data and outside
-  content before its first turn, whatever the planning conversation
-  recorded. Every send is staged and `http_fetch` is refused from the
-  first turn (recommended).
-- No. The job starts clean, as any prompt the owner read and accepted
-  does today, and is armed when it first reads the thread. A
-  model-written prompt then runs for a turn with nothing refused.
+**Ruled 2026-12-20: yes. Start marks the job as holding private data and outside content before its first turn, whatever the planning conversation recorded. Every send is staged and `http_fetch` is refused from the first turn.**
+It is the premise W10's change to D4 rests on. The other choice was a
+clean start, as any prompt the owner read and accepted has today,
+armed when the job first reads the thread: a model-written prompt
+would then run for a turn with nothing refused.
 
-**Earlier rulings this changes**, to be confirmed with the decisions
-above:
+**Earlier rulings this changes:**
 
 | Ruling | Said | Becomes |
 |---|---|---|
@@ -996,7 +987,7 @@ above:
 | D6, `TASK-AGENT-DESIGN.md`; §5.4, `GOAL-SYSTEM-DESIGN.md` | only the owner closes a board task | W4: also a harness-observed fact the shape names |
 | J4, `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` | Jobs is a Tasks sub-tab | Autopilot takes it, as that design proposed |
 | D5, D6, `AUTOPILOT-DESIGN.md` | open | §5 |
-| §6, this design | what mecha wrote in a run that held outside content sits behind a warning | W22, if ruled: in a mail job's brief the steps and done-when take a provenance mark; text about to leave keeps the warning |
+| §6, this design | what mecha wrote in a run that held outside content sits behind a warning | W22: in a mail job's brief the steps and done-when take a provenance mark; text about to leave keeps the warning |
 | `TRIFECTA.md`, the owner's own accept | a prompt the owner read and accepted starts its job clean | W23: a job started from a brief starts armed on both counts (§9.1). Unchanged for every other accept |
 | D4, `TASK-AGENT-DESIGN.md` | no model writes a run's seed | W10 and W23: a job started from a brief is seeded by it; the owner approved the brief and the run starts armed (§9.1). Unchanged for every other run |
 
@@ -1080,11 +1071,12 @@ its own pull request:
    on an outreach thread (`mail_events.rs` has neither today).
 6. **The nudge**, as a staged draft in fixed wording (W17).
 
-**Three of these steps are built to the safer answer until the owner
-rules otherwise.** Until W22 is ruled, the planning step draws every
-line of the brief behind §6's warning. Until W23 is ruled, Start arms
-the item's runs. Until W21 is ruled, no message on an outreach thread
-wakes the work: each one is an ask of the owner.
+**Three rulings of 2026-12-20 set what three of these steps build.**
+The planning step draws the steps and the done-when line with a
+provenance mark and the rest of the brief behind §6's warning (W22).
+Start arms the item's runs (W23). In the request step, an answer from
+the person asked wakes the work once for each request, and any other
+message on an outreach thread is an ask of the owner (W21).
 
 None of it starts before step 6 of the list above, whose steps and
 plan the brief is made of. The offer needs step 5's capture reading.
