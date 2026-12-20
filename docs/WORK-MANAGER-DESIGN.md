@@ -593,8 +593,8 @@ the next.
   outside content. A Start built on either would run a model-written
   prompt for a turn with `http_fetch` still open. A test holds that a
   run started from a brief is armed before its first turn whatever
-  the planning conversation recorded, and a second holds it for a
-  wake.
+  the planning conversation recorded, a second holds it for a
+  wake, and a third for an item whose mark is missing or unreadable.
 - **This changes D4 of `TASK-AGENT-DESIGN.md` for these jobs only.** D4
   says no model writes a run's seed, because a model-written seed is
   an unreviewed instruction entering a privileged run. The brief is
