@@ -72,7 +72,8 @@ pub struct Confirm {
 
 pub struct TriggersModal {
     pub rows: Vec<TriggerRow>,
-    pause: Option<mecha_core::trigger::Paused>,
+    /// The pause, already said on the owner's clock.
+    pause: Option<String>,
     pub selected: usize,
     pub detail: bool,
     /// Scroll offset within the detail view — a briefing is longer than a
@@ -439,7 +440,7 @@ pub fn load(limit_runs: usize) -> anyhow::Result<TriggersModal> {
     // #292). The store words each problem `<path>: <reason>`.
     rows.extend(problems.iter().map(|p| problem_row(p)));
     Ok(TriggersModal {
-        pause,
+        pause: pause.map(|p| p.said_in(tz_default.unwrap_or(chrono_tz::UTC))),
         ..TriggersModal::new(rows)
     })
 }

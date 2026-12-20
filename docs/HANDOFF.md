@@ -36,11 +36,12 @@ order for both designs from here. Open work:
   notes, the "now" mark and the working status was exercised on a
   scratch schema-33 graph only. The bell, the page and the board were
   seen in a browser on the live server, read-only.
-- **Merged 2026-12-20 and not yet installed:** Pause all and the quiet
+- **Installed at `8ce74f4e2` on 2026-12-20:** Pause all and the quiet
   token (#1175), a failed manual run ringing the bell, and Dismiss on a
-  parked question. Installed is `d07edb08a`. The three questions parked
-  months ago are still open; the owner can dismiss them once this is
-  installed.
+  parked question (#1176). No question is parked: the old ones were
+  abandoned earlier. None of these pages has been walked in a browser
+  against the install, and the second machine still runs an older
+  scheduler, which ignores a pause set here.
 - **Unbuilt in §8 and §13:** the live turn and tool on a
   run card; the no-model pre-check for schedules, which has no design; a
   harness-sourced pick for a run's question; and everything from the
@@ -59,10 +60,10 @@ order for both designs from here. Open work:
   Reply owed lane (§13) has been used, so it is owed then. D10 to D12
   were ruled on 2026-12-20 and are built (a failed manual run rings, a
   parked question can be dismissed, a run that read outside content
-  never goes quiet). No decision in `AUTOPILOT-DESIGN.md` is open. Once
-  #1172 merges, `WORK-MANAGER-DESIGN.md` §12 holds W16 to W20 as ruled
-  and three open ones, W21 to W23, each designed to its stricter answer
-  until ruled.
+  never goes quiet). No decision in `AUTOPILOT-DESIGN.md` is open. W16
+  to W23 of `WORK-MANAGER-DESIGN.md` §12 were all ruled on 2026-12-20
+  and are recorded in #1172, which is not merged; until it is, §12 on
+  main stops at W9.
 - **A task run recorded by a build before #1122 reads `unknown` in the
   feed**, for as long as it stays in the window the feed reads.
 - **A torn line in the notification log survives every cut**, and the
