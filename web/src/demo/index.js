@@ -79,6 +79,19 @@ function replay(userText, request_id) {
 
 const bell = fx.notifications();
 
+// Like the bell, demo read marks last until reload.
+const runResults = new Map();
+const feed = fx.background();
+const unread = new Set(fx.results().cards.flatMap((card) => [card.id, ...card.earlier]));
+for (const section of [feed.triggers, feed.follow_ups]) {
+  for (const row of section.rows) {
+    if (!['done', 'failed'].includes(row.state)) continue;
+    const id = row.workflow ? `followup:${row.workflow}` : row.session;
+    row.result = { id, unread: unread.has(id) };
+    runResults.set(id, row.result);
+  }
+}
+
 // Routes are matched in order, first match wins. A function may return a
 // value (sent as JSON) or a `Response`.
 // Exported so `website/scripts/check-demo.mjs` can ask this table directly
@@ -289,9 +302,23 @@ export const ROUTES = [
     ] : [],
   })],
   ['GET', /^\/api\/questions$/, () => fx.questions],
-  ['GET', /^\/api\/background$/, () => fx.background()],
-  ['GET', /^\/api\/results$/, (url) => (url.searchParams.get('count') ? { count: fx.results().cards.length, unreadable: 0 } : fx.results())],
-  ['POST', /^\/api\/results\/verdict$/, () => new Response('the demo keeps no verdicts', { status: 501 })],
+  ['GET', /^\/api\/background$/, () => feed],
+  ['GET', /^\/api\/results$/, (url) => {
+    const body = fx.results();
+    const run = url.searchParams.get('schedule_run');
+    body.cards = body.cards.filter((c) => run ? c.id === run : runResults.get(c.id)?.unread);
+    for (const card of body.cards) card.earlier = card.earlier.filter((id) => runResults.get(id)?.unread);
+    return url.searchParams.get('count') ? { count: body.cards.length, unreadable: 0 } : body;
+  }],
+  ['POST', /^\/api\/results\/read$/, (_url, _, init) => {
+    const { id } = JSON.parse(init.body);
+    const result = runResults.get(id);
+    if (!result) return new Response('No finished run.', { status: 409 });
+    result.unread = false;
+    const card = fx.results().cards.find((c) => c.id === id);
+    for (const earlier of card?.earlier ?? []) runResults.get(earlier).unread = false;
+    return { ok: true };
+  }],
   ['GET', /^\/api\/jobs$/, () => fx.jobs()],
   ['GET', /^\/api\/jobs\/preview$/, (url) => fx.jobPreview(url)],
   ['POST', /^\/api\/jobs\/[^/]+$/, () => new Response('the demo keeps no jobs', { status: 501 })],

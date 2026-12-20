@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   publishing a macOS build for Intel processors, so `mecha setup chat`
   declines there and says why.
 
+- **Autopilot and Results** now mark a result read when you open its
+  chat or choose **Mark read**. This also clears earlier unread results
+  from the same schedule. Results no longer asks you to rate runs, and
+  schedule cards no longer show ratings.
+
 - **The code library judges each program by the run it was written in.**
   `mecha sessions consolidate` took a session's last recorded taint for every
   program in it, so one written before any outside content arrived supplied

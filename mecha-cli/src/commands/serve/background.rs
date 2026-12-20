@@ -154,6 +154,11 @@ pub(super) struct RunRow {
     pub summary: Option<String>,
     /// Why it failed, why it is unknown, or what became of its question.
     pub detail: Option<String>,
+    /// Latest delegation of the task, even when it resumed a shared chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<super::results::RunResult>,
     /// The board key for a delegated run.
     pub task: Option<String>,
     /// A follow-up's workflow, for the workflow card.
@@ -190,6 +195,8 @@ impl RunRow {
             taint: None,
             summary: None,
             detail: None,
+            run_id: None,
+            result: None,
             task: None,
             workflow: None,
             conclusion: None,
@@ -205,19 +212,35 @@ pub async fn list(State(state): St) -> Response {
     // Store reads off the executor — a slow disk must not stall the SSE
     // streams and approval cards this process is also holding — and beside
     // the systemctl calls rather than after them.
-    let (tasks, stores, jobs) = tokio::join!(
+    let (tasks, stores, history, jobs) = tokio::join!(
         task_section(&state, now),
         tokio::task::spawn_blocking(move || default_stores(now)),
+        tokio::task::spawn_blocking(super::results::history),
         jobs(OsStr::new("systemctl"), SYSTEMCTL_TIMEOUT),
     );
-    let (triggers, follow_ups) = match stores {
+    let (mut triggers, mut follow_ups) = match stores {
         Ok(pair) => pair,
         Err(e) => (
             Section::error(format!("reading the stores: {e}")),
             Section::error(format!("reading the stores: {e}")),
         ),
     };
+    // Keep the runs visible when their read state is unknown.
+    let results_error = match history {
+        Ok(Ok(history)) => {
+            for section in [&mut triggers, &mut follow_ups] {
+                if let Section::Rows { rows, .. } = section {
+                    for row in rows {
+                        row.result = history.result(row);
+                    }
+                }
+            }
+            history.unreadable > 0
+        }
+        _ => true,
+    };
     Json(serde_json::json!({
+        "results_error": results_error,
         "triggers": triggers,
         "tasks": tasks,
         "follow_ups": follow_ups,
@@ -340,6 +363,7 @@ fn task_rows(board: &serde_json::Value, now: DateTime<Utc>) -> anyhow::Result<Se
             stalled,
             transcript,
         );
+        row.run_id = run.and_then(|w| w.run_id.clone());
         row.started_by = run.map_or(StartedBy::Unknown, |w| w.started_by);
         let closed = matches!(t["status"].as_str(), Some("done" | "dropped"));
         if matches!(row.state, RunState::Running | RunState::Waiting)

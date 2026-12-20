@@ -15,7 +15,7 @@ export function runKey(r) {
 
 function noticeFor(row, items) {
   if (row.kind !== 'task' || row.run_id) return items.find((n) => n.id === runKey(row));
-  // RunRow currently has only the latest delegation, without its run id.
+  // Older rows can lack the latest delegation’s run id.
   // The newest post for that task and transcript can name it. Never look
   // past a read post for an older unread one in the same conversation.
   if (!row.task || !row.session || row.state === 'running') return;
@@ -97,6 +97,7 @@ export function runsOf(body, questions, listing, boardOn = true) {
   const gaps = [];
   const needs = [], running = [], finished = [];
   const remaining = new Map((questions ?? []).map((q) => [q.id, q]));
+  if (body?.results_error) gaps.push('Some results may have the wrong unread status.');
   if (!questions) gaps.push('Questions could not be read.');
   if (state === 'pending') gaps.push('Checking notifications…');
   else if (state === 'error' || unread === null) gaps.push('Notifications could not be read.');

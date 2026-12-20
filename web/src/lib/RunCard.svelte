@@ -1,7 +1,7 @@
 <script>
   import { KIND_WORDS, openChatHref, runBadge, taintBadge, when } from './background.js';
   import { resultLine, runTitle } from './autopilot.js';
-  import { draftRoute, scheduleAction, stopTask } from './run-actions.js';
+  import { draftRoute, scheduleAction, stopTask, markResultRead } from './run-actions.js';
   import RunQuestion from './RunQuestion.svelte';
 
   let { row, now, actions, reload, navigate, markRead, targeted = false } = $props();
@@ -9,14 +9,23 @@
   const taint = $derived(taintBadge(row));
   const href = $derived(openChatHref(row));
   const live = $derived(row.state === 'running');
-  const unread = $derived(row.notice?.read === false);
+  const unread = $derived(row.notice?.read === false || row.result?.unread);
   const at = $derived(row.questions[0]?.asked_at ?? row.finished_at ?? row.started_at);
   let busy = $state(false);
   let note = $state('');
   let error = $state('');
 
+  function seenAlert() {
+    if (row.notice?.read === false) markRead(row.notice.id);
+  }
+
   function seen() {
-    if (unread) markRead(row.notice.id);
+    seenAlert();
+    if (row.result?.unread) {
+      markResultRead(row.result.id).then(reload).catch(() => {
+        error = 'Could not mark this result read.';
+      });
+    }
   }
 
   async function act(action) {
@@ -26,7 +35,7 @@
     try {
       if (action === 'drafts') {
         const route = await draftRoute(row);
-        seen();
+        seenAlert();
         // No draft matched: the run may have ended on a question since
         // closed. Say so here; an empty list would say nothing.
         if (route === 'drafts') note = 'No draft from this run is waiting. Open the run to see what it asked.';
@@ -36,7 +45,7 @@
       if (row.kind === 'task') await stopTask(row.task);
       else await scheduleAction(row, action);
       note = action === 'run' ? 'Requested another run.' : 'Asked to stop at the next safe point.';
-      seen();
+      seenAlert();
       await reload();
     } catch {
       // A child process can return prose from the run in its diagnostic.

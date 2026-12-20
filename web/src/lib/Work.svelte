@@ -6,8 +6,8 @@
   // Before this, the board (your tasks *and* every delegated run) and the
   // review queues (Outbox, graph, front door, proposals) were two tabs, and
   // the board mixed your own to-dos with agent jobs, so neither said what to
-  // do with it. Now the split is by who acts next: To do is yours, Review is
-  // what mecha needs a verdict on. Drafts moved to Mail (D4, 2026-12-14).
+  // do with it. Review holds results and requests for your attention.
+  // Drafts moved to Mail (D4, 2026-12-14).
   //
   // Both `#tasks/…` and `#review/…` land here and keep their meanings
   // (`work-tabs.js`), except the old outbox address, redirected in App.

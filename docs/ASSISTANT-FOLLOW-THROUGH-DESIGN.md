@@ -446,6 +446,8 @@ days (`mecha trigger show <name>` lists a trigger's recent runs); Slack.
 
 ## Jobs from the web: results, the Jobs tab, hand-off, proposed jobs
 
+**Addendum 2026-12-19.** The ruling in `AUTOPILOT-DESIGN.md` §9 (D2) replaces step 1’s verdict with a read mark and drops step 2’s per-job readout.
+
 2026-12-02. The owner, having had the always-on machinery for two weeks:
 "I have no idea how to use it to create jobs or review their work via the
 web ui." The plumbing was built; the front door was not. Every way to start
