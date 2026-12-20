@@ -6,7 +6,7 @@ which decisions are ruled, and §13 which steps are built.** Since
 2026-12-18 this design and `AUTOPILOT-DESIGN.md` are built as one
 sequence, on the owner's word; §13 is that sequence. §9.1, how work on
 a mail thread is agreed before it starts, was added on 2026-12-19 with
-decisions W10 to W23.
+decisions W10 to W23, the last of them ruled on 2026-12-20.
 
 It follows four web research passes (what AI assistants call a project,
 the evidence on tags against folders, thirty years of systems that
@@ -258,10 +258,11 @@ One card for a task wherever it shows. Opened, it has four parts.
   these, and on a task seeded from a mail thread they derive from what a
   third party sent. So they carry the run's taint badge, and when
   outside content was in the run's conversation they sit behind the
-  same warning a parked question does today. What mecha wrote is never
-  copied into Activity, the bell or the log. (One narrowing, W22: a mail
+  same warning a parked question does today. (One narrowing, W22: a mail
   job's brief draws its steps and done-when line with a provenance
-  mark instead, §9.1; text about to leave keeps the warning.) This keeps both
+  mark instead of that warning, §9.1; text about to leave keeps it.)
+  What mecha wrote is never copied into Activity, the bell or the log.
+  This keeps both
   promises: §4 puts the plan in front of the owner, who must be able
   to read it to approve it, and Activity stays words the harness
   chose.
@@ -474,7 +475,7 @@ the next.
 | Preview | the deliverable as it would read, with a named blank for each thing not yet known and where it will come from |
 | Steps | the parts, in order, and who does each: mecha, the owner, or a wait |
 | People to ask | each recipient as a typed address, and the literal message to them: its subject, its body, and any file it carries, by name |
-| Done when | the harness-observed fact that closes the task (W4), such as the reply sent |
+| Done when | the harness-observed fact that closes the task (W4), such as the reply sent. The shape names the kind of fact; a model chose which thread or item it points at, which is why the line is marked |
 
 - **The preview leads and the steps fold beneath it.** The one sizeable
   study of plan editing found that people did edit plans and that
@@ -1072,8 +1073,10 @@ its own pull request:
 6. **The nudge**, as a staged draft in fixed wording (W17).
 
 **Three rulings of 2026-12-20 set what three of these steps build.**
-The planning step draws the steps and the done-when line with a
-provenance mark and the rest of the brief behind §6's warning (W22).
+The planning step draws the brief as §9.1 marks it by field: §6's
+warning on the preview, each message to a person and every address, a
+provenance mark on the steps and the done-when line, and no mark on
+the deliverable's kind (W22).
 Start arms the item's runs (W23). In the request step, an answer from
 the person asked wakes the work once for each request, and any other
 message on an outreach thread is an ask of the owner (W21).
