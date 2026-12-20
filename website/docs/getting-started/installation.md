@@ -99,6 +99,8 @@ are Linux-only today. What that means on a Mac:
   that starts again at each login. Its log is
   `~/Library/Logs/mecha/llama-local.log`. A Mac's memory is one pool, so it
   gets the same recommendation as any unified-memory machine of its size.
+  This needs Apple silicon: llama.cpp no longer publishes a build for Intel
+  Macs, so `mecha setup chat` declines there and says so.
 - **The sandbox is Docker only.** `[sandbox] kind = "bwrap"` and `"landlock"`
   are Linux kernel features; on a Mac, `kind = "docker"` is the backend that
   confines `shell`.

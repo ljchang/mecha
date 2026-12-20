@@ -512,6 +512,46 @@ else
   warn "skipping qwen4-35b-a3b: weights (both parts) or projector not on disk in one snapshot: hf download unsloth/Qwen4-35B-A3B-GGUF $QW $QW2 mmproj-BF16.gguf, and its draft: hf download unsloth/Qwen4-35B-A3B-GGUF $QD --revision $QWEN4_DRAFT_REV"
 fi
 
+# Muse Glimmer 1.5 30B, the catalog's `muse-glimmer-1.5-30b` (catalog.rs says
+# why each line, with the measurements): Meta's own INT4 GGUF, its projector
+# and its DFlash-2 drafter, all three read from the one revision they were
+# measured at, never "the newest" — a drafter from another upload mis-drafts
+# silently, and this repository names its projector for the model, which
+# `hub_mmproj` does not look for. 256k in one slot. The effort is in the
+# preset because the template has no off and defaults to its highest level.
+# Needs b13523 or newer: an older engine still starts the router with this
+# section, and fails the load when the model is picked.
+GLIMMER_REV=916bf4e6737f6e99751310a7d4c569f21da516aa
+glimmer() {
+  cat >>"$OUT" <<EOF
+
+[$1]
+model = $2
+mmproj = $3
+model-draft = $4
+ctx-size = 262144
+parallel = 1
+spec-type = draft-dflash2
+n-gpu-layers-draft = 999
+spec-draft-n-max = 7
+temp = 1.0
+top-p = 0.95
+top-k = 64
+reasoning-preserve = true
+reasoning-effort = medium
+EOF
+}
+R=meta-models--Muse-Glimmer-1.5-30B-GGUF
+GW=Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
+GP=mmproj-Muse-Glimmer-1.5-30B-INT4.gguf
+GD=dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
+S="$HUB/models--$R/snapshots/$GLIMMER_REV/"
+if [ -f "$S$GW" ] && [ -f "$S$GP" ] && [ -f "$S$GD" ]; then
+  glimmer muse-glimmer-1.5-30b "$S$GW" "$S$GP" "$S$GD"
+else
+  warn "skipping muse-glimmer-1.5-30b: weights, projector or drafter not on disk at the pinned revision: hf download meta-models/Muse-Glimmer-1.5-30B-GGUF $GW $GP $GD --revision $GLIMMER_REV"
+fi
+
 # **An empty cache, or the router offers every GGUF on the machine.** Presets
 # are one of three sources; the Hugging Face cache is another and is always
 # on. Measured 2026-09-26: without this, GET /models listed sixteen models —

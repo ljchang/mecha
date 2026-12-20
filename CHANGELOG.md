@@ -9,12 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The engine is pinned to llama.cpp b13523.** Every served model was
+  measured on it against b13129 before the pin moved.
+- **Intel Macs are no longer offered a chat engine.** llama.cpp stopped
+  publishing a macOS build for Intel processors, so `mecha setup chat`
+  declines there and says why.
+
 - **The code library judges each program by the run it was written in.**
   `mecha sessions consolidate` took a session's last recorded taint for every
   program in it, so one written before any outside content arrived supplied
   no text. A program written in a run that ended clean now counts as clean.
 
 ### Added
+
+- **Muse Glimmer 1.5 30B in the model catalog** (`mecha model add
+  muse-glimmer-1.5-30b`, 128 GB machines), with its vision projector and
+  drafter. It is a dense model: about half Qwen4's speed on prose and chat
+  on the GB10, and 40 of 40 on code mode's held-out tasks.
 
 - **Scheduled runs can try again** when the harness knows the model
   never answered and no tool ran. Retries are due 5, 15 and 30 minutes

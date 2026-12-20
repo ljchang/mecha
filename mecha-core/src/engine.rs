@@ -67,22 +67,22 @@ use crate::sidecar::{Machinery, Manifest};
 /// The shipped engine: the newest the project has measured (§10.3). Moved by a
 /// reviewed change; `--upgrade` (7b-3) is the owner's way past it.
 pub const PIN: Pin = Pin {
-    tag: "b13129",
-    build: 13129,
-    commit: "79fb307792c43ed312ca512b27d16d77305c3a5f",
+    tag: "b13523",
+    build: 13523,
+    commit: "6e57182938fdf4a0a201d12efadef3534b8bed4d",
     assets: &[
         Asset {
             target: Target::LinuxArm64Cuda13,
             archives: &[
                 (
-                    "llama-b13129-bin-ubuntu-cuda-13.5-arm64.tar.gz",
-                    "b0d04db66b9be40a0acd1519f35e41432dd8e31db3a754d6decb34ea0cdecbb4",
-                    229_633_688,
+                    "llama-b13523-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+                    "0ffa3f402d9614d833d18d8dc83bdc8ed4f329b01196e0d54e9a4b4e788bce78",
+                    233_528_543,
                 ),
                 (
-                    "cudart-llama-b13129-bin-ubuntu-cuda-13.5-arm64.tar.gz",
-                    "cf5b4c0c3db8f0f7c45118fcdeb4fd1c99e316aa12383d90e5ef3006b8f1e554",
-                    559_873_854,
+                    "cudart-llama-b13523-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+                    "50101a4e3e6201e1bb24d3af6ff39d0f529094a8521ed0292d64c14510bc84fb",
+                    559_874_029,
                 ),
             ],
         },
@@ -90,14 +90,14 @@ pub const PIN: Pin = Pin {
             target: Target::LinuxX64Cuda13,
             archives: &[
                 (
-                    "llama-b13129-bin-ubuntu-cuda-13.5-x64.tar.gz",
-                    "f74f44db55923d4146fe089f52351e1ead378f2a7e854e5ceb8a66a38552ba76",
-                    234_642_035,
+                    "llama-b13523-bin-ubuntu-cuda-13.5-x64.tar.gz",
+                    "8cbf3a17527d77cac63a7cc9f9f5f0b5d8909cb7e193a4f64395d015cbf8b0f9",
+                    238_301_676,
                 ),
                 (
-                    "cudart-llama-b13129-bin-ubuntu-cuda-13.5-x64.tar.gz",
-                    "497b31c8dc7380e351cc64120f1c96b5404f690b366d74bad9c35c09f0e44d31",
-                    444_080_187,
+                    "cudart-llama-b13523-bin-ubuntu-cuda-13.5-x64.tar.gz",
+                    "2253eba807bf31756c8495e11d59aa60c0b031621912b590dcf72685699ff587",
+                    444_080_021,
                 ),
             ],
         },
@@ -105,47 +105,39 @@ pub const PIN: Pin = Pin {
             target: Target::LinuxX64Cuda12,
             archives: &[
                 (
-                    "llama-b13129-bin-ubuntu-cuda-12.8-x64.tar.gz",
-                    "242a7864160134c7ce70a8585df9f3179c756c284afddb4a9f210b81600c3097",
-                    230_759_251,
+                    "llama-b13523-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                    "98a2bfd4c596848d59043d00c4c3777364280d1cb53dc1531d4d943890f0cb75",
+                    254_077_572,
                 ),
                 (
-                    "cudart-llama-b13129-bin-ubuntu-cuda-12.8-x64.tar.gz",
-                    "c54e1737e1770cf3ccda51edb8024e3169a654ec0e78c994adfc3ff9affc391d",
-                    594_379_582,
+                    "cudart-llama-b13523-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                    "f03a7bd6f6be5cb3f145f982e4aec0dafe9ac80d17e7082623766199c564a18d",
+                    594_373_759,
                 ),
             ],
         },
         Asset {
             target: Target::LinuxArm64Cpu,
             archives: &[(
-                "llama-b13129-bin-ubuntu-arm64.tar.gz",
-                "7df45f925cf3954241d283edd0a4b28c274f11ee84f13d0619e0ab076298d58c",
-                19_395_907,
+                "llama-b13523-bin-ubuntu-arm64.tar.gz",
+                "79fca63369bfaec55db4f002fc07b811032d579730fb1b305d4037a9eee8c04e",
+                20_194_132,
             )],
         },
         Asset {
             target: Target::LinuxX64Cpu,
             archives: &[(
-                "llama-b13129-bin-ubuntu-x64.tar.gz",
-                "dc7b82c2d85f795192f2c38d14bc7a9f821ccc76605a87572d1cfc82391dc0a6",
-                23_863_305,
+                "llama-b13523-bin-ubuntu-x64.tar.gz",
+                "5f9addb8b9a310cffb33c0f6037d88a04e8be1cb11a530728758de58128c161c",
+                24_790_571,
             )],
         },
         Asset {
             target: Target::MacArm64,
             archives: &[(
-                "llama-b13129-bin-macos-arm64.tar.gz",
-                "c7cf3db6cd489373df63ea2bef113baab8198ccfc8fc5394dc854e49a8eee787",
-                17_263_360,
-            )],
-        },
-        Asset {
-            target: Target::MacX64,
-            archives: &[(
-                "llama-b13129-bin-macos-x64.tar.gz",
-                "8339cabaee595a79087320f065bced474affd10aba32e3a681fd1fa2fdb405eb",
-                12_840_146,
+                "llama-b13523-bin-macos-arm64.tar.gz",
+                "66414682d9c2cc6815ece5b824d95eb7733ba0ef131e06caa1e7be7fa318efcb",
+                17_858_865,
             )],
         },
     ],
@@ -182,6 +174,9 @@ pub enum Target {
     LinuxArm64Cpu,
     LinuxX64Cpu,
     MacArm64,
+    /// An Intel Mac's release build, last published as b13171. No pin
+    /// carries it now and [`choose`] offers it to no machine; the variant
+    /// stays because a manifest written under an older pin names it.
     MacX64,
     /// Built here for CUDA, with the toolkit this machine has.
     BuiltCuda,
@@ -250,12 +245,19 @@ pub enum Nvidia {
 pub(crate) const CUDA13_DRIVER: (u32, u32) = (580, 0);
 const CUDA12_DRIVER: (u32, u32) = (525, 60);
 
+/// Why an Intel Mac gets no engine: said wherever one is asked for.
+pub const INTEL_MAC: &str =
+    "llama.cpp publishes no macOS build for Intel processors after b13171, \
+     so mecha pins none: the chat engine needs an Apple silicon Mac, or Linux";
+
 /// The build for a machine, or why there is none. A pure function of what was
 /// read, so every row of the table is a test.
 pub fn choose(os: &str, arch: &str, nvidia: Nvidia) -> std::result::Result<Target, String> {
     match (os, arch, nvidia) {
         ("macos", "aarch64", _) => Ok(Target::MacArm64),
-        ("macos", "x86_64", _) => Ok(Target::MacX64),
+        // llama.cpp stopped publishing a macOS x64 archive after b13171
+        // (ggml-org/llama.cpp#34402), and no build here has been run on one.
+        ("macos", "x86_64", _) => Err(INTEL_MAC.into()),
         ("linux", _, Nvidia::Unread) => Err(
             "this machine shows an NVIDIA device, but `nvidia-smi` could not be read, so the \
              driver cannot be matched to a build; mecha installs no CPU build in its place — \
@@ -1449,9 +1451,9 @@ fn run_within(server: &Path, flag: &str, limit: std::time::Duration) -> Result<S
 }
 
 /// `--version`'s first line names the build and an abbreviated commit:
-/// `version: 1.1.1-dev (build 13129, commit 79fb30779)` from the pinned
-/// release, read on the GB10 on 2026-12-06 (b12627's was `1.0.0-dev`, b11391's, on 2026-10-04, was
-/// `0.5.0-dev`: only the build and commit are read, never that prefix). The abbreviation's length is the
+/// `version: 1.2.0-dev (build 13523, commit 6e5718293)` from the pinned
+/// release, read on the GB10 on 2026-12-19 (b13129's was `1.1.1-dev`, b12627's `1.0.0-dev`, b11391's, on
+/// 2026-10-04, `0.5.0-dev`: only the build and commit are read, never that prefix). The abbreviation's length is the
 /// release builder's `git rev-parse --short`, so any prefix of the expected
 /// commit of seven or more characters is that build.
 pub fn reports(text: &str, build: u32, commit: &str) -> bool {
@@ -1466,7 +1468,7 @@ pub fn reports(text: &str, build: u32, commit: &str) -> bool {
     line.contains(&wanted) && short.len() >= 7 && commit.starts_with(&short)
 }
 
-/// The build number `--version` names — `(build 13129, commit 79fb30779)`
+/// The build number `--version` names — `(build 13523, commit 6e5718293)`
 /// from a release — or `None` where it names none, as older builds from
 /// source printed `version: 11205 (95887577)`. A build from source counts
 /// its own clone's commits, so its number is not a release's; a comparison
@@ -1489,7 +1491,7 @@ fn reports_the_pin(text: &str) -> bool {
     reports(text, PIN.build, PIN.commit)
 }
 
-/// `/props`' `build_info` — `b13129-79fb30779` — names the same build
+/// `/props`' `build_info` — `b13523-6e5718293` — names the same build
 /// `--version` does: asked of the router after a promotion, it is the model's
 /// own process saying which engine it runs.
 pub fn build_info_is(info: &str, build: u32, commit: &str) -> bool {
@@ -1743,7 +1745,6 @@ mod tests {
             Target::LinuxArm64Cpu,
             Target::LinuxX64Cpu,
             Target::MacArm64,
-            Target::MacX64,
         ] {
             let a = asset(t).unwrap_or_else(|| panic!("{t:?} has no asset"));
             assert!(!a.archives.is_empty());
@@ -1795,6 +1796,10 @@ mod tests {
         assert_eq!(choose("linux", "x86_64", None), Ok(Target::LinuxX64Cpu));
         assert_eq!(choose("linux", "aarch64", None), Ok(Target::LinuxArm64Cpu));
         assert_eq!(choose("macos", "aarch64", None), Ok(Target::MacArm64));
+        // No release covers an Intel Mac since b13171, and none is built
+        // here: refused with the reason, never handed another machine's build.
+        assert_eq!(choose("macos", "x86_64", None), Err(INTEL_MAC.to_string()));
+        assert!(asset(Target::MacX64).is_none());
         assert!(choose("windows", "x86_64", None).is_err());
         // A Linux architecture no release covers is built here.
         assert_eq!(choose("linux", "riscv64", None), Ok(Target::BuiltCpu));
@@ -2078,27 +2083,27 @@ mod tests {
     }
 
     /// The version check over the text the pinned release printed on the
-    /// GB10 (b13129, 2026-12-09) — the one check `health` makes that CI could not otherwise see,
+    /// GB10 (b13523, 2026-12-19) — the one check `health` makes that CI could not otherwise see,
     /// since the end-to-end test is ignored there.
     #[test]
     fn the_pinned_release_s_version_reads_as_the_pin() {
-        let real = "version: 1.1.1-dev (build 13129, commit 79fb30779)\n\
+        let real = "version: 1.2.0-dev (build 13523, commit 6e5718293)\n\
                     built with GNU 14.2.0 for Linux aarch64\n";
         assert!(reports_the_pin(real));
         // Another abbreviation length is the same commit.
         assert!(reports_the_pin(
-            "version: 1.1.1-dev (build 13129, commit 79fb307)"
+            "version: 1.2.0-dev (build 13523, commit 6e57182)"
         ));
         // This box's from-source engine, another build, another commit.
         assert!(!reports_the_pin("version: 11205 (95887577)"));
         assert!(!reports_the_pin(
-            "version: 1.1.1-dev (build 131290, commit 79fb30779)"
+            "version: 1.2.0-dev (build 135230, commit 6e5718293)"
         ));
         assert!(!reports_the_pin(
-            "version: 1.1.1-dev (build 13129, commit 79fb3)"
+            "version: 1.2.0-dev (build 13523, commit 6e571)"
         ));
         assert!(!reports_the_pin(
-            "version: 1.1.1-dev (build 13129, commit deadbeef0)"
+            "version: 1.2.0-dev (build 13523, commit deadbeef0)"
         ));
         assert!(!reports_the_pin(""));
     }
@@ -2176,9 +2181,9 @@ mod tests {
     fn the_download_is_the_sum_of_the_target_s_archives() {
         assert_eq!(
             download_bytes(Target::LinuxArm64Cuda13),
-            229_633_688 + 559_873_854
+            233_528_543 + 559_874_029
         );
-        assert_eq!(download_bytes(Target::LinuxX64Cpu), 23_863_305);
+        assert_eq!(download_bytes(Target::LinuxX64Cpu), 24_790_571);
     }
 
     fn release(names: &[&str]) -> Release {
@@ -2397,7 +2402,6 @@ mod tests {
             Target::LinuxArm64Cpu,
             Target::LinuxX64Cpu,
             Target::MacArm64,
-            Target::MacX64,
         ] {
             let got: Vec<(String, String, u64)> = r
                 .archives_for(t)

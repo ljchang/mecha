@@ -159,6 +159,18 @@ const QWEN4_GEOMETRY: &[TierGeometry] = &[TierGeometry {
     slots: 2,
 }];
 
+/// Muse Glimmer 1.5's: 256k in one slot at 128 GB, and no smaller tier — the
+/// GB10 is the one machine it has run on. The window is cheap for a dense
+/// model (`kv_kib_per_token`), and the fit rule would allow its whole trained
+/// 1M at this tier; its needles were measured at 60k only. One slot: it
+/// decodes at 14 tok/s without its drafter here, so two streams would each
+/// get less of little.
+const GLIMMER_GEOMETRY: &[TierGeometry] = &[TierGeometry {
+    tier_gb: 128,
+    ctx: 262_144,
+    slots: 1,
+}];
+
 /// One catalog entry.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Entry {
@@ -764,6 +776,108 @@ pub const CATALOG: &[Entry] = &[
             tensor_mb: 10_986,
             resident_mb: 2_100,
         }),
+    },
+    // Measured on the GB10 only (2026-12-19/20), not on a Mac, on b13523:
+    // tool calls 32/32 with its reasoning at `low` and `high`, the vision
+    // check read, two reasoning sets 27/27 at `high` and at `xhigh`, and code
+    // mode's 40 held-out runs 40/40 at the preset's level. Dense, so it
+    // decodes at 14.1 tok/s without its drafter, every prompt alike, and
+    // prefills at about 1,000 tok/s at 8k and 64k.
+    Entry {
+        id: "muse-glimmer-1.5-30b",
+        provider: "glimmer",
+        label: "Muse Glimmer 1.5 30B INT4 (dense), with its vision projector and DFlash-2 drafter",
+        note: "Meta's dense 30B: about half the speed of Qwen4 here on prose and chat, since every token reads all of its weights; offered only at 128 GB, the one tier it has run at",
+        // Meta's own GGUF: the INT4 weights it trained quantization-aware,
+        // stored as Q4_K, with the projector and drafter trained beside them.
+        // One revision for all three: a drafter from another mis-drafts
+        // silently. unsloth's UD-Q4_K_XL is these weights again — 25 of the
+        // 418 Q4_K tensors dequantized from each file differ by 1 part in
+        // 10,000, four values in five bit-equal (2026-12-19) — and decodes
+        // at the same rate, 14.0 tok/s; its BF16 projector costs 2.1 GiB
+        // more of GPU than this one.
+        pins: &[
+            Pin {
+                repo: "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+                revision: "916bf4e6737f6e99751310a7d4c569f21da516aa",
+                file: HubFile {
+                    path: "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+                    sha256: "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+                    bytes: 15_686_273_440,
+                },
+                role: Role::Weights,
+            },
+            Pin {
+                repo: "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+                revision: "916bf4e6737f6e99751310a7d4c569f21da516aa",
+                file: HubFile {
+                    path: "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",
+                    sha256: "7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827",
+                    bytes: 1_664_293_760,
+                },
+                role: Role::Projector,
+            },
+            Pin {
+                repo: "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+                revision: "916bf4e6737f6e99751310a7d4c569f21da516aa",
+                file: HubFile {
+                    path: "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+                    sha256: "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2",
+                    bytes: 1_883_980_192,
+                },
+                role: Role::Draft,
+            },
+        ],
+        geometry: Geometry::PerTier(GLIMMER_GEOMETRY),
+        // The drafter is what makes it usable: pooled over 12 generations a
+        // round, 31 tok/s at a depth of 15 (the card's) and 33-36 at 7, with
+        // 27% of drafted tokens kept against 14% — code near 60 tok/s either
+        // way, prose and chat 25-27 against 23. Seven, then.
+        //
+        // The model card's sampling. No `image-min-tokens`: the floor is
+        // Qwen-VL's grounding fix.
+        //
+        // Effort in the preset, as Inkling's is and for its reason: the
+        // template reads `reasoning_effort` alone (`low`, `medium`, `high`,
+        // `xhigh`; anything else raises, and there is no off), ignores
+        // `enable_thinking`, and defaults to `xhigh` — so a request that
+        // declines thinking would get the most of it. `medium`, from code
+        // mode's 40 held-out runs at each level (GB10, 2026-12-19/20): `low`
+        // 38/40 at 17 s a run, `medium` 40/40 at 22 s, `high` 39/40 at 25 s,
+        // `xhigh` 40/40 at 26 s — and from eight codes buried in a 53k-token
+        // document: every run at `low` and `medium` listed all eight within
+        // a minute (2 of 2 each), while 1 of 2 at `high` and 3 of 4 at
+        // `xhigh` copied the document into its reasoning until the 8,000
+        // token cap and answered nothing. The document was random words, so
+        // that rate is a worst case.
+        // A request's own `reasoning_effort` still overrides the preset's.
+        //
+        // `reasoning-preserve` is set, never left to the build, as for every
+        // other preset: the template renders every `reasoning_content` it is
+        // handed, so the flag alone decides whether earlier thinking stays
+        // in the prompt.
+        lines: &[
+            "spec-type = draft-dflash2",
+            "n-gpu-layers-draft = 999",
+            "spec-draft-n-max = 7",
+            "temp = 1.0",
+            "top-p = 0.95",
+            "top-k = 64",
+            "reasoning-preserve = true",
+            "reasoning-effort = medium",
+        ],
+        temperature: Some(1.0),
+        // Measured on the GB10 (2026-12-20), its own preset's arguments,
+        // drafter and projector loaded: 19,457 MiB of GPU at 32k, 22,370 MiB
+        // at 256k and 25,952 MiB at 512k — 13.0 KiB a token over the first
+        // step and 14.0 over the second; the larger is charged.
+        kv_kib_per_token: 14,
+        state_mb_per_slot: 0,
+        // b13523, the build it was measured on. #35153, which reads 1.5's
+        // projector, is b13489's own commit (2026-12-18); no build between
+        // the two was run, so none of them is the floor.
+        min_engine_build: Some(13_523),
+        lazy: None,
     },
 ];
 
@@ -1698,6 +1812,62 @@ mod tests {
             pinned(Role::Projector),
             "the router would serve another projector"
         );
+    }
+
+    /// The same agreement for Muse Glimmer: every line but the file paths is
+    /// the catalog's at 128 GB, and the script reads the three files by the
+    /// pinned names from the pinned revision.
+    #[test]
+    fn the_scripts_glimmer_section_is_the_catalogs() {
+        let script = include_str!("../../scripts/start-router.sh");
+        let body = script
+            .split_once("\nglimmer() {\n")
+            .expect("the script's glimmer function moved")
+            .1;
+        let body = &body[..body.find("\nEOF").unwrap()];
+        let settings = |text: &str| -> std::collections::BTreeMap<String, String> {
+            text.lines()
+                .filter_map(|l| l.split_once(" = "))
+                .filter(|(k, _)| !["model", "mmproj", "model-draft"].contains(&k.trim()))
+                .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+                .collect()
+        };
+        let p = Paths {
+            model: "/m/w.gguf".into(),
+            mmproj: Some("/m/p.gguf".into()),
+            draft: Some("/m/d.gguf".into()),
+        };
+        let e = entry("muse-glimmer-1.5-30b").unwrap();
+        let ours = section_text(e, 128, &p).unwrap();
+        assert_eq!(settings(body), settings(&ours));
+        assert!(
+            settings(body).contains_key("reasoning-effort"),
+            "the comparison is not vacuous"
+        );
+        for (var, role) in [
+            ("GW", Role::Weights),
+            ("GP", Role::Projector),
+            ("GD", Role::Draft),
+        ] {
+            let pin = e.pins.iter().find(|p| p.role == role).unwrap();
+            assert!(
+                script.contains(&format!("\n{var}={}\n", pin.file.path)),
+                "the script serves another {role:?}"
+            );
+            assert!(
+                script.contains(&format!("\nGLIMMER_REV={}\n", pin.revision)),
+                "the script reads {role:?} from another revision"
+            );
+            assert_eq!(
+                pin.repo.replace('/', "--"),
+                "meta-models--Muse-Glimmer-1.5-30B-GGUF"
+            );
+        }
+        assert!(script.contains("\nR=meta-models--Muse-Glimmer-1.5-30B-GGUF\n"));
+        // The template defaults to its highest level and has no off, so a
+        // preset without one hands `xhigh` to every caller that declines
+        // thinking.
+        assert!(e.lines.iter().any(|l| l.starts_with("reasoning-effort = ")));
     }
 
     #[test]
