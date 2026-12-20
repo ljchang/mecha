@@ -200,6 +200,8 @@ pub enum Lever {
     InRunAppraisal,
     /// Off by default. A control call borrows the run's slot to measure a
     /// decision. The acting model never receives the decision.
+    /// `RunConfig::levers_off` omits it to preserve the old bytes when off.
+    /// `RunConfig::control_call` records it only when on.
     ControlCall,
     /// `--no-system-read`, or `[features] system` not on: the `system_read`
     /// tool is not registered (`SYSTEM-STATE-DESIGN.md` §5, R3). A lever so

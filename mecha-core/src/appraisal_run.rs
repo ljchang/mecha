@@ -185,13 +185,26 @@ pub struct InRunAppraiser {
 pub(crate) struct Served {
     holds: crate::hold::Holds,
     base_url: String,
+    label: &'static str,
 }
 
 impl Served {
-    pub(crate) fn new(holds: crate::hold::Holds, base_url: &str) -> Self {
+    pub(crate) fn new(holds: crate::hold::Holds, base_url: &str, label: &'static str) -> Self {
         Self {
             holds,
             base_url: base_url.to_owned(),
+            label,
+        }
+    }
+
+    fn take_hold(&self) -> Option<crate::hold::Held> {
+        match self.holds.try_hold(&self.base_url, self.label) {
+            Ok(Ok(held)) => Some(held),
+            Ok(Err(_switch)) => None,
+            Err(e) => {
+                tracing::warn!("{}: no hold could be taken: {e:#}", self.label);
+                None
+            }
         }
     }
 
@@ -202,14 +215,7 @@ impl Served {
     /// what was read stays true for the request.
     pub(crate) async fn enter(&self, model: &str) -> Option<crate::hold::Held> {
         use crate::provider::router;
-        let held = match self.holds.try_hold(&self.base_url, "in-run appraisal") {
-            Ok(Ok(held)) => held,
-            Ok(Err(_switch)) => return None,
-            Err(e) => {
-                tracing::warn!("in-run appraisal: no hold could be taken: {e:#}");
-                return None;
-            }
-        };
+        let held = self.take_hold()?;
         match router::is_router(&self.base_url).await? {
             // One model behind the port: the request's name selects nothing.
             false => Some(held),
@@ -301,7 +307,7 @@ impl InRunAppraiser {
     /// Hold the model at `base_url` for each appraisal, and ask only while
     /// this handle's model is the one loaded there.
     pub(crate) fn on_server(mut self, holds: crate::hold::Holds, base_url: &str) -> Self {
-        self.served = Some(Arc::new(Served::new(holds, base_url)));
+        self.served = Some(Arc::new(Served::new(holds, base_url, "in-run appraisal")));
         self
     }
 
@@ -796,6 +802,17 @@ pub(crate) fn render_goals(out: &mut String, goals: &[(GoalRef, String)]) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_control_hold_names_what_the_switch_waits_for() {
+        let root = crate::testdir::TestDir::new("control-hold");
+        let base = "http://127.0.0.1:9";
+        for label in ["control call", "in-run appraisal"] {
+            let served = Served::new(crate::hold::Holds::new(root.join("holds")), base, label);
+            let _held = served.take_hold().unwrap();
+            assert_eq!(served.holds.live(base)[0].what, label);
+        }
+    }
 
     /// What the pass is shown: why it was called, events labelled with the
     /// pointers a claim may cite, the goals with their words, and the ask.

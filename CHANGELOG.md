@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Web chat shows “Checking what went wrong…” while a control call runs.
+  `mecha sessions appraise <session> -n N` shows the newest N records
+  across appraisals and control calls.
+
 - **Run now**, **Run again** and `mecha trigger run` ring the bell on
   failure or when a run needs you. A clean finish stays quiet.
 - **Dismiss** closes a parked question and clears its alert. You have
@@ -49,7 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Optional local control calls** record what a model recommends after
   failures, repeats and adverse plan surprises. Enable `[agent] control_call`
-  in a memory build. `mecha sessions calls` reports choices and wait times,
+  in a memory build. The limit is six calls per run; in the web chat, per
+  typed turn. `mecha sessions calls` reports choices and wait times,
   and `sessions appraise <session>` shows the reasons. Nothing is applied.
 
 - **`mecha sessions calls` shows emotion readings.** The report derives

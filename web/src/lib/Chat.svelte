@@ -87,6 +87,7 @@
   let entries = $state([]);
   let streaming = $state('');
   let running = $state(false);
+  let checking = $state(false);
   // The chat's background jobs as the server last said (`queue` events and
   // the transcript's `queue`), for the queue panel.
   let queue = $state([]);
@@ -566,6 +567,8 @@
   }
 
   function subscribe(sessionKey) {
+    // A new stream cannot tell whether a previous wait is still open.
+    checking = false;
     // tailscale serve injects the identity header on this request too —
     // EventSource cannot set headers, and never needs to here.
     const source = new EventSource(`/api/chat/${sessionKey}/events`);
@@ -582,7 +585,15 @@
             memory = ev.memory;
           }
           break;
+        case 'control_start':
+          checking = true;
+          scrollDown();
+          break;
+        case 'control_end':
+          checking = false;
+          break;
         case 'delta':
+          checking = false;
           streaming += ev.text;
           scrollDown();
           break;
@@ -598,6 +609,7 @@
           break;
         case 'queued':
         case 'user':
+          if (ev.type === 'user') checking = false;
           receiveInput(ev);
           break;
         case 'tool':
@@ -717,6 +729,7 @@
           for (const id of ev.ids) offerDraft(id);
           break;
         case 'done':
+          checking = false;
           doneSeq += 1;
           flushStreaming();
           running = false;
@@ -2180,6 +2193,7 @@
   }
 
   async function cancel() {
+    checking = false;
     try {
       await fetch(`/api/chat/${key}/cancel`, { method: 'POST' });
     } catch {
@@ -2923,7 +2937,9 @@
     {#if streaming}
       <div class="answer"><ChatProse text={streaming} hidePictureRefs /></div>
     {/if}
-    {#if running && !streaming}
+    {#if running && checking}
+      <div class="thinking tool-state" role="status">Checking what went wrong…</div>
+    {:else if running && !streaming}
       <div class="thinking">
         <span class="dot"></span><span class="dot d2"></span><span class="dot d3"></span>
       </div>
