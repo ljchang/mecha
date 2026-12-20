@@ -69,13 +69,38 @@ mod control_tests {
         tool("e", "fs_edit", json!({}))
     }
 
+    // Keep the turn number so a pair emitted for the wrong batch fails too.
+    #[derive(Debug, PartialEq)]
+    enum Wait {
+        Start(u32),
+        End(u32, Outcome, u64),
+    }
+
+    fn waits(mut rx: tokio::sync::mpsc::UnboundedReceiver<AgentEvent>) -> Vec<Wait> {
+        let mut turn = 0;
+        let mut waits = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            match event {
+                AgentEvent::TurnStart { turn: n } => turn = n,
+                AgentEvent::ControlStart => waits.push(Wait::Start(turn)),
+                AgentEvent::ControlEnd { outcome, wall_ms } => {
+                    waits.push(Wait::End(turn, outcome, wall_ms))
+                }
+                _ => {}
+            }
+        }
+        waits
+    }
+
     #[tokio::test]
     async fn an_answer_is_recorded_under_live_taint_and_delivers_nothing() {
         let root = TestDir::new("control");
         let script = || vec![tool("f", "fetch_page", json!({})), failed()];
         let (off, _) = fixture(script());
         let mut before = Conversation::user("inspect fixture");
-        let outcome = off.run(&mut before, None).await.unwrap();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = off.run(&mut before, Some(tx)).await.unwrap();
+        assert!(waits(rx).is_empty());
         let record = Record::Outcome(RunStats::from(&outcome));
         assert!(!serde_json::to_string(&record)
             .unwrap()
@@ -90,7 +115,8 @@ mod control_tests {
         });
         cx.controller = Some(Arc::new(controller(&root, pass.clone())));
         let mut convo = Conversation::user("inspect fixture");
-        let after = agent.run_in(&cx, &mut convo, None).await.unwrap();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let after = agent.run_in(&cx, &mut convo, Some(tx)).await.unwrap();
         assert_eq!(
             serde_json::to_vec(&before.messages).unwrap(),
             serde_json::to_vec(&convo.messages).unwrap()
@@ -112,6 +138,10 @@ mod control_tests {
         let records = rows(&root);
         assert_eq!(records.len(), 1);
         let row = &records[0];
+        assert_eq!(
+            waits(rx),
+            [Wait::Start(2), Wait::End(2, Outcome::Answered, row.wall_ms)]
+        );
         assert_eq!(
             (row.outcome, row.control),
             (Outcome::Answered, Some(Control::EndRun))
@@ -197,8 +227,9 @@ mod control_tests {
             let mut cx = agent.context().as_ref().clone();
             let provider = scripted(&[ANSWER; 6]);
             cx.controller = Some(Arc::new(controller(&root, provider.clone())));
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
             let result = agent
-                .run_in(&cx, &mut Conversation::user("inspect"), None)
+                .run_in(&cx, &mut Conversation::user("inspect"), Some(tx))
                 .await
                 .unwrap();
             let rows = rows(&root);
@@ -216,6 +247,17 @@ mod control_tests {
                 );
             }
             let sent = if quiet { 4 } else { 6 };
+            let expected: Vec<_> = rows
+                .iter()
+                .filter(|r| r.sent)
+                .flat_map(|r| {
+                    [
+                        Wait::Start(r.turn),
+                        Wait::End(r.turn, Outcome::Answered, r.wall_ms),
+                    ]
+                })
+                .collect();
+            assert_eq!(waits(rx), expected);
             assert_eq!(provider.seen.lock().unwrap().len(), sent);
             assert_eq!(result.control.unwrap().calls, sent);
         }
@@ -265,8 +307,12 @@ mod control_tests {
             });
             cx.controller = Some(Arc::new(controller(&root, pass.clone())));
             let mut convo = Conversation::user("test");
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
             let during = async {
                 pass.entered.notified().await;
+                assert!(std::iter::from_fn(|| rx.try_recv().ok())
+                    .any(|e| matches!(e, AgentEvent::ControlStart)));
+                assert!(rx.is_empty(), "the wait is still open");
                 assert_eq!(actor.seen.lock().unwrap().len(), 1);
                 if cancel {
                     token.cancel();
@@ -277,11 +323,14 @@ mod control_tests {
                         .push_back("check the second fixture".to_owned());
                 }
             };
-            let (outcome, ()) = tokio::join!(agent.run_in(&cx, &mut convo, None), during);
+            let (outcome, ()) = tokio::join!(agent.run_in(&cx, &mut convo, Some(tx)), during);
             let outcome = outcome.unwrap();
             let rows = rows(&root);
             assert_eq!(rows.len(), 1);
             let row = &rows[0];
+            assert!(
+                matches!(rx.try_recv(), Ok(AgentEvent::ControlEnd { outcome, wall_ms }) if (outcome, wall_ms) == (row.outcome, row.wall_ms))
+            );
             assert!(row.sent && row.input_tokens.is_none() && row.output_tokens.is_none());
             if cancel {
                 assert_eq!((row.outcome, row.wall_ms), (Outcome::Cancelled, 0));
@@ -498,7 +547,11 @@ mod control_tests {
             .begin_switch(base, Some("scripted-1"), "other")
             .unwrap()
             .unwrap();
-        handle.served = Some(crate::appraisal_run::Served::new(holds, base));
+        handle.served = Some(crate::appraisal_run::Served::new(
+            holds,
+            base,
+            "control call",
+        ));
         cx.controller = Some(Arc::new(handle));
         let result = agent
             .run_in(&cx, &mut Conversation::user("inspect"), None)

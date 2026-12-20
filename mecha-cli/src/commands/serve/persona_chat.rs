@@ -550,6 +550,7 @@ fn record_pending_crisis(ps: &mut PersonaSession) {
 fn track_working(slot: &StdMutex<Vec<serde_json::Value>>, event: &AgentEvent) {
     let Ok(mut slot) = slot.lock() else { return };
     match event {
+        AgentEvent::ControlStart | AgentEvent::ControlEnd { .. } => {}
         AgentEvent::ToolCall { id, name, .. } => slot.push(serde_json::json!({
             "id": id,
             "name": name,

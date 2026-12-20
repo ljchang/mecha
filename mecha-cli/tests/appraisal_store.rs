@@ -20,6 +20,13 @@ use tokio::process::Command;
 
 struct Root(PathBuf);
 
+impl Root {
+    /// One fresh directory per test, removed when the test ends.
+    fn new(name: &str) -> Self {
+        Self(std::env::temp_dir().join(format!("{name}-{}", Session::new_id())))
+    }
+}
+
 impl Drop for Root {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
@@ -135,9 +142,68 @@ async fn appraise(home: &Path, work: &Path) -> Value {
 }
 
 #[tokio::test]
+async fn control_and_appraisal_rows_share_one_newest_first_limit() {
+    let root = Root::new("mecha-control");
+    let home = root.0.join("home");
+    let work = root.0.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let store = AppraisalStore::open(home.join("appraisals")).unwrap();
+    let evidence = SessionEvidence::read(&session(&home, false)).unwrap();
+    store
+        .record(
+            &evidence,
+            draft(),
+            "fixture",
+            &mecha_core::distill::KnownPointers::none(),
+        )
+        .unwrap();
+    let id = evidence.session_id();
+    let row = |batch, days| {
+        json!({
+            "id": format!("c{batch}"), "session_id":id, "run_id":"r", "batch":batch, "turn":batch,
+            "at":chrono::Utc::now() + chrono::Duration::days(days), "conditions":["call_failed"],
+            "outcome":"failed", "sent":true, "model":"fixture", "wall_ms":5, "taint":Taint::default()
+        })
+    };
+    std::fs::write(
+        home.join("appraisals/control.jsonl"),
+        format!("{}\n{}\n", row(1, -1), row(2, 1)),
+    )
+    .unwrap();
+    for json in [true, false] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mecha"));
+        cmd.args(["sessions", "appraise", id, "-n", "2"]);
+        if json {
+            cmd.arg("--json");
+        }
+        let out = cmd
+            .env("MECHA_HOME", &home)
+            .env_remove("MECHA_SESSION_DIR")
+            .current_dir(&work)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if json {
+            let rows: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0]["id"], "c2");
+            assert_eq!(rows[1]["in_run"], false);
+        } else {
+            let text = String::from_utf8(out.stdout).unwrap();
+            assert!(text.find("batch 2").unwrap() < text.find("text appraisal").unwrap());
+            assert!(!text.contains("batch 1"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_clean_appraisal_is_served_clean_and_a_tainted_one_only_to_the_owner() {
-    let root =
-        Root(std::env::temp_dir().join(format!("mecha-appraisal-store-{}", Session::new_id())));
+    let root = Root::new("mecha-appraisal-store");
     let home = root.0.join("home");
     let work = root.0.join("work");
     std::fs::create_dir_all(&home).unwrap();

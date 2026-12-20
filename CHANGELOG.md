@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Web chat shows “Checking what went wrong…” while a control call runs.
+  `mecha sessions appraise <session> -n N` shows the newest N records
+  across appraisals and control calls.
 - **The engine is pinned to llama.cpp b13523.** Measured against b13129
   on every model the GB10 serves: the same tool-call, recall and vision
   results, and no measurable change in speed on Qwen4.
@@ -63,7 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Optional local control calls** record what a model recommends after
   failures, repeats and adverse plan surprises. Enable `[agent] control_call`
-  in a memory build. `mecha sessions calls` reports choices and wait times,
+  in a memory build. The limit is six calls per run; in the web chat, per
+  typed turn. `mecha sessions calls` reports choices and wait times,
   and `sessions appraise <session>` shows the reasons. Nothing is applied.
 
 - **`mecha sessions calls` shows emotion readings.** The report derives

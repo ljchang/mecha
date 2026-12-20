@@ -59,6 +59,13 @@ pub enum AgentEvent {
         content: String,
     },
     TurnUsage(Usage),
+    /// The run is waiting for a local control call.
+    ControlStart,
+    /// Only the wait is public. The decision stays in the owner ledger.
+    ControlEnd {
+        outcome: crate::appraisal_store::ControlOutcome,
+        wall_ms: u64,
+    },
     /// Text the user queued mid-run has just entered the conversation.
     QueuedInput(String),
     /// Another agent's message has just entered the conversation, sender
@@ -5577,6 +5584,7 @@ impl Agent {
                             .at(
                                 self,
                                 cx,
+                                &events,
                                 crate::control::Point {
                                     batch,
                                     calls: &convo.calls,
@@ -9052,7 +9060,7 @@ fn step_counts_of(cx: &RunContext) -> (u32, u32, u32, u32) {
         .unwrap_or((0, 0, 0, 0))
 }
 
-fn emit(events: &Option<UnboundedSender<AgentEvent>>, event: AgentEvent) {
+pub(crate) fn emit(events: &Option<UnboundedSender<AgentEvent>>, event: AgentEvent) {
     if let Some(tx) = events {
         let _ = tx.send(event);
     }

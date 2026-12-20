@@ -13650,10 +13650,15 @@ and the decision. Even `end_run` goes solely into the ledger.
   step across harness calls. Use `Reading::warrants_control` on model
   calls, the current crossing and completed steps after verification
   (`forecast_direction_and_declared_check_come_from_the_settled_step`,
-  `only_the_crossing_of_a_successful_repeat_waits`). After six passes
-  record `capped`. Otherwise the next batch with the same set of
+  `only_the_crossing_of_a_successful_repeat_waits`). The limit is six
+  sent passes per run; in the web chat, per typed turn. Further eligible
+  batches record `capped`. Otherwise the next batch with the same set of
   conditions immediately after a pass is `quiet`
   (`quiet_consumes_one_batch_and_only_sent_passes_spend_the_cap`).
+- **Show only the wait.** `AgentEvent::ControlStart` and `ControlEnd`
+  bracket the wait, including the residency check. Only the outcome word
+  and elapsed milliseconds leave with the end event. Skipped batches
+  emit neither event. The web chat keeps the status out of the transcript.
 - **Return the slot on Stop or after 60 seconds.** Record `cancelled`
   or `timed_out` and let the ordinary loop handle Stop and steering
   (`a_stalled_pass_times_out_or_stops_immediately`). A provider error

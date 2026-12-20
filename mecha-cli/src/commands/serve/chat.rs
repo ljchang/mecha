@@ -1926,6 +1926,11 @@ pub enum WireEvent {
     Delta {
         text: String,
     },
+    ControlStart,
+    ControlEnd {
+        outcome: mecha_core::appraisal_store::ControlOutcome,
+        wall_ms: u64,
+    },
     /// A conversation's line of background jobs as it stands — running first,
     /// then the waiting ones in order — sent whenever it changes, so a page
     /// can show it, stop one, and drag the waiting ones into a new order.
@@ -2113,6 +2118,11 @@ pub enum WireEvent {
 pub(super) fn wire_event(event: &AgentEvent, context_window: Option<u64>) -> Option<WireEvent> {
     match event {
         AgentEvent::TextDelta(text) => Some(WireEvent::Delta { text: text.clone() }),
+        AgentEvent::ControlStart => Some(WireEvent::ControlStart),
+        AgentEvent::ControlEnd { outcome, wall_ms } => Some(WireEvent::ControlEnd {
+            outcome: *outcome,
+            wall_ms: *wall_ms,
+        }),
         // The turn forwarder sends a delivery receipt, without a second bubble.
         AgentEvent::QueuedInput(_) => None,
         AgentEvent::ToolCall {
@@ -2165,7 +2175,12 @@ pub(super) fn wire_event(event: &AgentEvent, context_window: Option<u64>) -> Opt
         AgentEvent::Grants(grants) => Some(WireEvent::Grants {
             grants: grants.iter().map(GrantWire::of).collect(),
         }),
-        _ => None,
+        AgentEvent::TurnStart { .. }
+        | AgentEvent::ThinkingDelta(_)
+        | AgentEvent::AssistantText(_)
+        | AgentEvent::MessageDelivered { .. }
+        | AgentEvent::Done(_)
+        | AgentEvent::Nested { .. } => None,
     }
 }
 
@@ -8298,6 +8313,23 @@ mod rollback_tests {
 mod wire_tests {
     use super::*;
     use mecha_core::agent::AgentEvent;
+
+    #[test]
+    fn wire_event_reports_only_the_control_wait() {
+        use mecha_core::appraisal_store::ControlOutcome;
+        let wire = |event| serde_json::to_value(wire_event(&event, None)).unwrap();
+        assert_eq!(
+            wire(AgentEvent::ControlStart),
+            serde_json::json!({"type":"control_start"})
+        );
+        assert_eq!(
+            wire(AgentEvent::ControlEnd {
+                outcome: ControlOutcome::TimedOut,
+                wall_ms: 60_000
+            }),
+            serde_json::json!({"type":"control_end","outcome":"timed_out","wall_ms":60_000})
+        );
+    }
 
     #[test]
     fn thinking_never_reaches_the_wire() {

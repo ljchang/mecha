@@ -146,6 +146,33 @@ function is(actual, expected, what) {
   }
 }
 
+// The wait lives on the stream only. A missed end must not leave its
+// status over the answer, a stopped run or the next turn.
+{
+  const page = new Function(`
+    let key = 'k', gone = false, running = true, checking = false, streaming = '';
+    let entries = [], doneSeq = 0, partialRun = false, taint;
+    class EventSource {}
+    function scrollDown() {}
+    async function fetch() {}
+    ${readOut('  function flushStreaming() {')}
+    ${readOut('  function subscribe(sessionKey) {')}
+    ${readOut('  async function cancel() {')}
+    const stream = subscribe(key);
+    return {
+      send: ev => stream.onmessage({ data: JSON.stringify(ev) }),
+      cancel, checking: () => checking, entries: () => entries,
+    };`)();
+  for (const end of ['control_end', 'delta', 'cancel', 'done']) {
+    page.send({ type: 'control_start' });
+    is(page.checking(), true, 'a control wait opens the status');
+    if (end === 'cancel') await page.cancel();
+    else page.send({ type: end, text: 'reply', ok: true });
+    is(page.checking(), false, end + ' clears the status');
+  }
+  is(page.entries(), [{ kind: 'assistant', text: 'reply' }], 'only the answer enters the transcript');
+}
+
 // ---- what a re-read carries ----
 {
   const pageOnly = new Function(`${readOut('  const pageOnly = ', ';\n')} return pageOnly;`)();

@@ -1,6 +1,6 @@
-//! A run lends its slot to a quarantined observer. The only outputs are
-//! owner records and counts. There is no decision channel back to the loop.
-use crate::agent::{Agent, RunContext, Taint};
+//! A run lends its slot to a quarantined observer. Observers can see the
+//! wait. Only the owner ledger receives the decision.
+use crate::agent::{emit, Agent, AgentEvent, RunContext, Taint};
 use crate::appraisal_run::{self, NotArmed, Served};
 use crate::appraisal_store::{
     AppraisalStore, Control, ControlOutcome as Outcome, ControlRow, ExpectationKind, MAX_JUDGMENTS,
@@ -19,9 +19,10 @@ use crate::tool::todo::{PlanKey, Status, TodoTool};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::{Duration, Instant};
 
-/// Bound extra model work even when the run keeps finding new failures.
+/// Sent passes per run; in the web chat, per typed turn.
 const MAX_CALLS: usize = 6;
 /// Give the acting model a batch to recover before asking the same question.
 const QUIET_BATCHES: usize = 1;
@@ -210,6 +211,7 @@ impl Controller {
         let served = Served::new(
             crate::hold::Holds::new(crate::hold::dir_under(&home)),
             &server.base_url,
+            "control call",
         );
         Ok(Some(Arc::new(Self {
             provider,
@@ -329,7 +331,13 @@ impl Controller {
         out
     }
 
-    pub(crate) async fn at(&self, agent: &Agent, cx: &RunContext, point: Point<'_>) {
+    pub(crate) async fn at(
+        &self,
+        agent: &Agent,
+        cx: &RunContext,
+        observer: &Option<UnboundedSender<AgentEvent>>,
+        point: Point<'_>,
+    ) {
         // Count model batches, even if one was clean or harness checks
         // advanced the session batch index between two of them.
         let events = point.events();
@@ -399,12 +407,20 @@ impl Controller {
                     }
                 }
             };
+            emit(observer, AgentEvent::ControlStart);
             row.outcome = tokio::select! {
                 biased;
                 _ = token.cancelled() => Outcome::Cancelled,
                 result = tokio::time::timeout(DEADLINE,pass) => result.unwrap_or(Outcome::TimedOut),
             };
             row.wall_ms = started.elapsed().as_millis() as u64;
+            emit(
+                observer,
+                AgentEvent::ControlEnd {
+                    outcome: row.outcome,
+                    wall_ms: row.wall_ms,
+                },
+            );
         }
         let written = self.store.record_control(&row);
         let mut counts = self.counts();

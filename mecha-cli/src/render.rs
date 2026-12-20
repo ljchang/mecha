@@ -159,6 +159,8 @@ pub fn spawn(mut rx: UnboundedReceiver<AgentEvent>, opts: RenderOpts) -> JoinHan
                     );
                 }
 
+                // The one-shot prints the controller's counts at the end.
+                AgentEvent::ControlStart | AgentEvent::ControlEnd { .. } => {}
                 AgentEvent::Done(outcome) => {
                     if mid_line {
                         println!();

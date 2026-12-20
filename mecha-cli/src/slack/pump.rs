@@ -67,7 +67,10 @@ pub async fn pump(
                     flush(slack, channel, &stream_ts, &mut buffer, &mut last_flush).await;
                 }
             }
-            AgentEvent::ThinkingDelta(_) | AgentEvent::AssistantText(_) => {}
+            AgentEvent::ThinkingDelta(_)
+            | AgentEvent::AssistantText(_)
+            | AgentEvent::ControlStart
+            | AgentEvent::ControlEnd { .. } => {}
             // The call and its result share the tool_use id, which is what
             // makes Slack update one task card rather than append a second
             // line. `titles` keeps the wording stable across the transition: a

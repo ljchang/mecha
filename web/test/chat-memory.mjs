@@ -101,7 +101,7 @@ import { autoFrom } from '${new URL('../src/lib/chat-auto.js', import.meta.url)}
 import { placeDrafts, supersededBy } from '${new URL('../src/lib/chat-drafts.js', import.meta.url)}';
 export function racePage(fetch, EventSource, connectInitially) {
   let key = $state('memory-test'), mode = 'read_only', auto = false;
-  let running = $state(false), gone = $state(null), draft = 'preserved draft';
+  let running = $state(false), checking = $state(false), gone = $state(null), draft = 'preserved draft';
   let entries = [], partialRun = false, liveFrom = 0, doneSeq = 0;
   let task, taskChat = false, taskEarlier = null, incognito = false, todo, taint, model, usage, error = null, grants = [];
   let viewSignal = null, loadGen = 0, todoGen = 0, queue = [], queueSeq = 0;

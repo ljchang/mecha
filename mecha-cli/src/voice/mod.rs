@@ -1369,6 +1369,7 @@ async fn pump(
                     // A turn's text is complete: what is held is the end of
                     // a sentence, never the start of the next turn's.
                     Some(AgentEvent::AssistantText(_)) => (tidy.finish(), false),
+                    Some(AgentEvent::ControlStart | AgentEvent::ControlEnd { .. }) => continue,
                     Some(_) => (String::new(), false),
                     // The run dropped its sender: it is over. The caller
                     // collects the outcome.

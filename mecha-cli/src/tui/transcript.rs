@@ -166,6 +166,7 @@ impl Transcript {
     /// [`absorb`]: Transcript::absorb
     fn absorb_at(&mut self, event: &AgentEvent, depth: u8, group: Option<String>) {
         match event {
+            AgentEvent::ControlStart | AgentEvent::ControlEnd { .. } => {}
             AgentEvent::Nested { id, event, .. } => {
                 let child_group = match (&group, id) {
                     (None, Some(id)) => Some(id.clone()),

@@ -20,7 +20,7 @@
 
 use crate::agent::Taint;
 use crate::message::{Block, CompletionRequest, CompletionResponse, Message, Role, ToolSpec};
-use crate::provider::{Provider, StreamSink};
+use crate::provider::{CompletionRoute, Provider, StreamSink};
 use crate::session::{RunConfig, Session};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -1054,6 +1054,21 @@ impl Provider for Capture {
         req: &CompletionRequest,
         sink: Option<&StreamSink>,
     ) -> Result<CompletionResponse> {
+        self.capture(req, CompletionRoute::Normal(sink)).await
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    async fn complete_primary(&self, req: &CompletionRequest) -> Result<CompletionResponse> {
+        self.capture(req, CompletionRoute::Primary).await
+    }
+}
+
+impl Capture {
+    async fn capture(
+        &self,
+        req: &CompletionRequest,
+        route: CompletionRoute<'_>,
+    ) -> Result<CompletionResponse> {
         let sent = self.log.lock().unwrap_or_else(|e| e.into_inner()).len();
         if sent >= self.requests {
             self.cancel.cancel();
@@ -1075,7 +1090,11 @@ impl Provider for Capture {
             bail!("overlay: {label} matched nothing; the arm would measure the baseline");
         }
         let started = std::time::Instant::now();
-        let response = self.inner.complete(&req, sink).await;
+        let response = match route {
+            CompletionRoute::Normal(sink) => self.inner.complete(&req, sink).await,
+            #[cfg(feature = "memory-prototype")]
+            CompletionRoute::Primary => self.inner.complete_primary(&req).await,
+        };
         let wall_secs = started.elapsed().as_secs_f64();
         let messages_digest = crate::document::sha256_hex(
             serde_json::to_string(&req.messages)
@@ -1084,7 +1103,7 @@ impl Provider for Capture {
         );
         let exchange = Exchange {
             digest: request_digest(&req),
-            wire: self.inner.wire_body(&req, sink.is_some()),
+            wire: self.inner.wire_body(&req, route.streaming()),
             messages_digest,
             response: response
                 .as_ref()

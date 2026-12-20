@@ -76,6 +76,13 @@ budgeted.
 [Boredom](#boredom) tracks repeated outcomes during a run. The readings
 contribute to the appraisal when the run ends.
 
+With `[agent] control_call = true` in a memory build, a recorded `mecha run`
+or kept typed chat can pause for a local recommendation after a failure,
+repeat or missed plan estimate. The limit is six calls per run; in the web
+chat, per typed turn. Each can take up to 60 seconds. Web chat shows
+“Checking what went wrong…” during the wait. You can read the recommendation
+with `mecha sessions appraise <session>`. The run never acts on it.
+
 ## What appraisal is for
 
 The current consumers have different jobs:

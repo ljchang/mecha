@@ -135,6 +135,7 @@ pub trait Provider: Send + Sync {
 
     /// A router hold vouches only for the primary's resident model. Even
     /// another local provider can select a different model on that router.
+    /// Only terminal providers and test doubles can use the default safely. Wrappers must forward this method.
     #[cfg(feature = "memory-prototype")]
     async fn complete_primary(&self, req: &CompletionRequest) -> Result<CompletionResponse> {
         self.complete(req, None).await
@@ -147,6 +148,20 @@ pub trait Provider: Send + Sync {
         req: &CompletionRequest,
         sink: Option<&StreamSink>,
     ) -> Result<CompletionResponse>;
+}
+
+/// Recording wrappers must distinguish an ordinary non-streaming call
+/// from a held request, even though neither takes a stream sink.
+pub(crate) enum CompletionRoute<'a> {
+    Normal(Option<&'a StreamSink>),
+    #[cfg(feature = "memory-prototype")]
+    Primary,
+}
+
+impl CompletionRoute<'_> {
+    pub(crate) fn streaming(&self) -> bool {
+        matches!(self, Self::Normal(Some(_)))
+    }
 }
 
 /// A provider that is not local refused a [`CompletionRequest::local_only`]
@@ -826,6 +841,44 @@ mod failover_tests {
             )],
         );
         (failover, primary_calls, model_seen, fallback_calls)
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    #[tokio::test]
+    async fn control_requests_stay_on_the_primary_through_both_recorders() {
+        let root = crate::testdir::TestDir::new("primary");
+        let audit = root.join("audit.jsonl");
+        let (failover, calls, _, fallback) = rig(|| ProviderError::Overloaded.into());
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let capture = crate::persona::replay::Capture {
+            inner: Box::new(failover),
+            overlay: Arc::default(),
+            max_tokens: None,
+            requests: 2,
+            cancel_after_last: false,
+            cancel: Default::default(),
+            log: log.clone(),
+        };
+        let provider = crate::memory_bridge_trial::recorded_provider(
+            Box::new(capture),
+            &audit,
+            256,
+            Default::default(),
+        )
+        .unwrap();
+        assert!(provider.complete_primary(&req()).await.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(fallback.load(Ordering::SeqCst), 0);
+        assert!(log.lock().unwrap()[0].response.is_err());
+        let events: Vec<_> = std::fs::read_to_string(audit)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["event"].clone())
+            .collect();
+        assert_eq!(events, ["request_started", "error"]);
+        // The ordinary non-streaming path still allows the fallback.
+        assert!(provider.complete(&req(), None).await.is_ok());
+        assert_eq!(fallback.load(Ordering::SeqCst), 1);
     }
 
     #[cfg(feature = "memory-prototype")]
