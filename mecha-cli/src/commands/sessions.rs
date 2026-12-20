@@ -114,7 +114,8 @@ pub enum Args {
     /// text appraisal on record the same way, newest first.
     Appraise {
         /// A session id or unique prefix: print its text appraisal, and
-        /// any made while it ran.
+        /// any made while it ran, including control calls. With a session id,
+        /// `-n` limits all these records together, newest first.
         session: Option<String>,
 
         /// Print every text appraisal on record, and every one made during
@@ -1483,7 +1484,7 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
             rows
         }
     };
-    let mut rows: Vec<_> = match session {
+    let rows: Vec<_> = match session {
         Some(prefix) => {
             let hits: Vec<_> = rows
                 .into_iter()
@@ -1504,75 +1505,103 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
         }
         None => rows,
     };
-    rows.sort_by_key(|r| std::cmp::Reverse(r.at));
+    // Resolve the prefix across both ledgers before limiting what is shown.
+    enum Row<'a> {
+        Appraisal(&'a mecha_core::appraisal_store::TextAppraisal),
+        Control(&'a mecha_core::appraisal_store::ControlRow),
+    }
+    let mut selected: Vec<_> = rows
+        .iter()
+        .map(Row::Appraisal)
+        .chain(controls.iter().map(Row::Control))
+        .collect();
+    selected.sort_by_key(|row| {
+        std::cmp::Reverse(match row {
+            Row::Appraisal(r) => r.at,
+            Row::Control(r) => r.at,
+        })
+    });
     if let Some(n) = limit {
-        rows.truncate(n);
+        selected.truncate(n);
     }
     if json {
-        let out: Vec<serde_json::Value> = rows
+        let out: Vec<serde_json::Value> = selected
             .iter()
-            .map(|r| {
-                let mut v = serde_json::to_value(r).unwrap_or_default();
-                if let Some(m) = v.as_object_mut() {
-                    m.insert("clean".into(), serde_json::json!(r.is_clean()));
-                    m.insert(
-                        "in_run".into(),
-                        serde_json::json!(in_run_ids.contains(&r.id)),
-                    );
-                    if let Some(v) = verdicts.iter().find(|v| v.appraisal_id == r.id) {
-                        m.insert("verdict".into(), serde_json::json!(v));
+            .map(|row| match row {
+                Row::Control(r) => serde_json::json!(r),
+                Row::Appraisal(r) => {
+                    let mut v = serde_json::to_value(r).unwrap_or_default();
+                    if let Some(m) = v.as_object_mut() {
+                        m.insert("clean".into(), serde_json::json!(r.is_clean()));
+                        m.insert(
+                            "in_run".into(),
+                            serde_json::json!(in_run_ids.contains(&r.id)),
+                        );
+                        if let Some(v) = verdicts.iter().find(|v| v.appraisal_id == r.id) {
+                            m.insert("verdict".into(), serde_json::json!(v));
+                        }
                     }
+                    v
                 }
-                v
             })
-            .chain(controls.iter().map(|row| serde_json::json!(row)))
             .collect();
         println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
     }
-    if rows.is_empty() && controls.is_empty() {
+    if selected.is_empty() {
         match session {
             Some(prefix) => println!("no text appraisal is on record for session {prefix:?}"),
             None => println!("no text appraisal is on record"),
         }
         return Ok(());
     }
-    for (n, r) in rows.iter().enumerate() {
+    for (n, row) in selected.into_iter().enumerate() {
         if n > 0 {
             println!();
         }
-        print!("{}", render_text_appraisal(r, in_run_ids.contains(&r.id)));
-        if let Some(v) = verdicts.iter().find(|v| v.appraisal_id == r.id) {
-            print!("{}", render_verdict(v));
-        }
-    }
-    for row in controls {
-        use crate::logs::strip_ansi_and_controls as clean;
-        use mecha_core::appraisal::enum_name;
-        let conditions = row.conditions.into_iter().collect::<Vec<_>>().join(", ");
-        println!(
-            "Control · {} · run {} batch {} · {} · {} · {} · {} ms · {}",
-            clean(&row.session_id),
-            clean(&row.run_id),
-            row.batch,
-            clean(&conditions),
-            enum_name(&row.outcome),
-            row.control
-                .as_ref()
-                .map(enum_name)
-                .unwrap_or_else(|| "—".into()),
-            row.wall_ms,
-            if row.taint.untrusted {
-                "untrusted"
-            } else {
-                "clean"
+        match row {
+            Row::Appraisal(r) => {
+                print!("{}", render_text_appraisal(r, in_run_ids.contains(&r.id)));
+                if let Some(v) = verdicts.iter().find(|v| v.appraisal_id == r.id) {
+                    print!("{}", render_verdict(v));
+                }
             }
-        );
-        if let Some(reason) = row.reason {
-            println!("  {}", clean(&reason));
+            Row::Control(r) => print_control(r),
         }
     }
     Ok(())
+}
+
+fn print_control(row: &mecha_core::appraisal_store::ControlRow) {
+    use crate::logs::strip_ansi_and_controls as clean;
+    use mecha_core::appraisal::enum_name;
+    let conditions = row
+        .conditions
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    println!(
+        "Control · {} · run {} batch {} · {} · {} · {} · {} ms · {}",
+        clean(&row.session_id),
+        clean(&row.run_id),
+        row.batch,
+        clean(&conditions),
+        enum_name(&row.outcome),
+        row.control
+            .as_ref()
+            .map(enum_name)
+            .unwrap_or_else(|| "—".into()),
+        row.wall_ms,
+        if row.taint.untrusted {
+            "untrusted"
+        } else {
+            "clean"
+        }
+    );
+    if let Some(reason) = &row.reason {
+        println!("  {}", clean(reason));
+    }
 }
 
 /// What became of an in-run record's expectation, under the record: closed

@@ -664,6 +664,7 @@ in the selected sessions. With no such runs the share is unknown.
 
 `mecha sessions appraise <session>` also shows that session's control rows,
 including the proposed choice, reason and whether outside content was present.
+`-n N` selects the newest N records across appraisals and control calls together.
 A recommendation never enters the conversation or stops a run. The wait adds
 elapsed time. The pass uses none of the acting run's token, cost or turn
 budget. Step 5 will revisit that accounting decision.
