@@ -2223,10 +2223,13 @@ fn check_triggers(
                         // One place per slot: a retry takes its slot's
                         // place, or one failed morning would fill four of
                         // the five and hide what the window is read for.
-                        if row.slot.is_some()
-                            && window.last().is_some_and(|last| last.slot == row.slot)
+                        // Anywhere in the window, not only its tail: a manual
+                        // run between attempts carries no slot.
+                        if let Some(i) = row
+                            .slot
+                            .and_then(|slot| window.iter().position(|r| r.slot == Some(slot)))
                         {
-                            window.pop();
+                            window.remove(i);
                         }
                         window.push(row);
                         if window.len() > HEALTH_WINDOW {
@@ -6109,6 +6112,21 @@ mod tests {
             );
         }
         for (minute, attempt) in [(0, None), (5, Some(2)), (15, Some(3)), (30, Some(4))] {
+            if minute == 5 {
+                // Run by hand between attempts: it has no slot, and must
+                // not split the slot's attempts into two places.
+                ledger_row(
+                    &home,
+                    &json!({
+                        "trigger": "morning",
+                        "started_at": "2026-08-14T07:03:01Z",
+                        "status": "error",
+                        "manual": true,
+                        "tool_calls": 0,
+                        "tool_errors": 0,
+                    }),
+                );
+            }
             let mut row = json!({
                 "trigger": "morning",
                 "slot": "2026-08-14T07:00:00Z",

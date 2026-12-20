@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the same schedule. Results no longer asks you to rate runs, and
   schedule cards no longer show ratings.
 
+- **A schedule's "next run"** on the Jobs page now shows a pending retry
+  when it comes before the next regular time.
+
 - **The code library judges each program by the run it was written in.**
   `mecha sessions consolidate` took a session's last recorded taint for every
   program in it, so one written before any outside content arrived supplied
