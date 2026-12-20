@@ -111,7 +111,8 @@ export function atIn(iso, timeZone) {
 }
 
 /** When a job runs next, in words. */
-export function nextWords(job) {
+export function nextWords(job, paused = job?.paused) {
+  if (paused) return 'paused';
   if (!job?.enabled) return 'paused — runs only when you start it';
   if (!job.next) return 'this schedule never runs';
   return `next ${atIn(job.next, job.timezone)}`;

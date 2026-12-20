@@ -41,6 +41,7 @@ t('a slug of one long word is still a valid name', validName(slugFrom('x'.repeat
 t('names: upper case and paths refused', !validName('Brief') && !validName('../x') && !validName(''));
 
 t('a paused job says so before any time', nextWords({ enabled: false, next: '2026-12-04T12:00:00Z' }).startsWith('paused'));
+t('a global pause hides the time even for an enabled job', nextWords({ paused: true, enabled: true, next: null }) === 'paused');
 t('a job with no next run says it never runs', nextWords({ enabled: true, next: null }) === 'this schedule never runs');
 t('a time is read in the job’s zone', atIn('2026-12-04T12:00:00Z', 'America/New_York') === 'Fri 4 Dec 07:00');
 t('a bad zone still says a time', atIn('2026-12-04T12:00:00Z', 'Nowhere/Here').includes('UTC'));

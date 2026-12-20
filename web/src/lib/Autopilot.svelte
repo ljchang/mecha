@@ -4,9 +4,9 @@
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { runVerb } from './keymap.js';
-  import { RECENT, hasMoreUnread, runListUnread, runsOf } from './autopilot.js';
+  import { RECENT, alertsClosedWith, hasMoreUnread, runListUnread, runsOf } from './autopilot.js';
   import { openChatHref } from './background.js';
-  import { questionActions, questionState, readQuestions } from './run-actions.js';
+  import { pauseSchedules, questionActions, questionState, readQuestions } from './run-actions.js';
   import { chatHref } from './question-resume.js';
   import Jobs from './Jobs.svelte';
   import RunCard from './RunCard.svelte';
@@ -36,14 +36,34 @@
   const notices = $derived(longer ?? listing);
   const runs = $derived(runsOf(body, questions, notices, boardOn));
   const replies = $state(questionState());
+  $effect(() => actions.attach());
   const actions = questionActions(replies, {
     load: async () => { await refreshQuestions(); reload(); },
     report: (why) => (error = why),
-    resolved: (id) => {
-      const notice = notices?.items?.find((n) => n.question === id);
-      if (notice && !notice.read) markRead(notice.id);
-    },
+    resolved: (id) => alertsClosedWith(notices, id).forEach((alert) => markRead(alert)),
   });
+
+  let pause = $state();
+  let changing = $state(false);
+  let pauseError = $state('');
+  let pauseVersion = 0;
+
+  async function changePause(paused) {
+    if (changing) return;
+    changing = true;
+    pauseError = '';
+    try {
+      const reply = await pauseSchedules(paused);
+      if (reply?.pause === undefined) throw new Error();
+      ++pauseVersion;
+      pause = reply.pause;
+    } catch {
+      pauseError = 'Could not confirm the change. Check the schedule status before trying again.';
+    } finally {
+      changing = false;
+      reload();
+    }
+  }
 
   let reading = false;
   let again = false;
@@ -54,10 +74,13 @@
       return;
     }
     reading = true;
+    const version = pauseVersion;
     try {
       const res = await fetch('/api/background');
       if (!res.ok) throw new Error();
       body = (await res.json()) ?? {};
+      // A poll that began before the owner's change cannot undo it.
+      if (version === pauseVersion) pause = body.pause;
     } catch {
       body = {};
     } finally {
@@ -138,7 +161,7 @@
     const cards = [...page.querySelectorAll('article')];
     const current = cards.indexOf(document.activeElement?.closest('article'));
     if (verb === 'primary') {
-      if (current >= 0) cards[current].querySelector('.open')?.click();
+      if (current >= 0) (cards[current].querySelector('.open') ?? cards[current].querySelector('.summary'))?.click();
       return;
     }
     if (!cards.length) return;
@@ -154,11 +177,22 @@
   <h1>Autopilot</h1>
   <button class:on={!schedules} aria-pressed={!schedules} onclick={() => navigate('autopilot')}>Runs</button>
   <button class:on={schedules} aria-pressed={schedules} onclick={() => navigate('autopilot/schedules')}>Schedules</button>
+  {#if pause}
+    <div class="pause" role="status">
+      <span>{pause.since ? `Schedules are paused since ${new Date(pause.since).toLocaleString()}` : `Schedules are paused. Cannot read the pause file. ${pause.error}`}</span>
+      <button disabled={changing} onclick={() => changePause(false)}>Resume</button>
+    </div>
+  {:else if pause === null}
+    <button disabled={changing} onclick={() => changePause(true)}>Pause all</button>
+  {:else if body}
+    <p class="warn">Could not check whether schedules are paused.</p>
+  {/if}
+  {#if pauseError}<p class="warn" role="alert">{pauseError}</p>{/if}
 </header>
 <main bind:this={page}>
   {#if schedules}
     {#if runListUnread(body)}<p class="warn">The run list could not be read, so a schedule's last outcome shows only what its ledger recorded.</p>{/if}
-    <Jobs autopilot triggers={body?.triggers} {navigate} />
+    <Jobs autopilot paused={!!pause} triggers={body?.triggers} {navigate} />
   {:else if body === null || questions === undefined}
     <p>Reading the runs…</p>
   {:else}
@@ -197,6 +231,8 @@
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 14px var(--gutter-gear) 12px var(--gutter); border-bottom: 1px solid var(--accent-900); }
   h1 { font-size: 17px; font-weight: 600; margin: 0 6px 0 0; }
   button { background: none; border: 1px solid var(--accent-900); color: var(--text-muted); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; min-height: 40px; cursor: pointer; }
+  .pause { display: flex; gap: 10px; width: 100%; align-items: center; justify-content: space-between; padding: 6px 12px; background: var(--accent-900); border-radius: var(--radius); font-size: 14px; overflow-wrap: anywhere; }
+  .pause button { color: var(--text); border-color: var(--accent-400); }
   button.on, button:hover { background: var(--accent-900); border-color: var(--accent-500); color: var(--text); }
   main { flex: 1; min-height: 0; overflow-y: auto; padding: 16px var(--gutter) 40px; }
   section { display: flex; flex-direction: column; gap: 8px; margin-bottom: 22px; }

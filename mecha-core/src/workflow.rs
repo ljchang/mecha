@@ -29,6 +29,7 @@ pub const FOLLOW_UP_FAILED: &str = "follow_up_failed";
 /// §Unattended runs ask). Answering it in Tasks → Review resumes the
 /// conversation as the owner's own turn.
 pub const FOLLOW_UP_ASKED: &str = "follow_up_asked";
+const QUESTION_NOTICE: &str = "Follow-up has a question for you — answer it in Tasks → Review";
 
 /// The workflow's in-app notice was dismissed — `mecha workflow ack`, which
 /// the web's "Dismiss reminder" drives. **The owner's act, recorded**: the
@@ -426,13 +427,19 @@ impl Workflow {
         }
         true
     }
+    pub fn question_dismissed(&self, id: &str) -> bool {
+        self.observed
+            .get(&format!("question:{id}"))
+            .is_some_and(|s| s == crate::questions::DISMISSED)
+    }
+
     /// Owner dispositions resolve decisions; delivery requirements are separate checks.
     pub fn actions_resolved(&self) -> bool {
-        self.observed.values().all(|s| {
+        self.observed.iter().all(|(key, s)| {
             matches!(
                 s.as_str(),
                 "sent" | "answered" | "closed" | "rejected" | "abandoned"
-            )
+            ) || (key.starts_with("question:") && s == crate::questions::DISMISSED)
         })
     }
     pub fn verified(&self) -> bool {
@@ -663,6 +670,19 @@ impl Workflow {
         }
         if observed != self.observed {
             self.observed = observed;
+            if self
+                .notice
+                .as_ref()
+                .is_some_and(|n| n.reason == QUESTION_NOTICE)
+                && self
+                    .events
+                    .iter()
+                    .rev()
+                    .find(|e| e.kind == FOLLOW_UP_ASKED)
+                    .is_some_and(|e| self.question_dismissed(&e.detail))
+            {
+                self.notice = None;
+            }
             self.record(
                 "source_changed",
                 "Linked question or delivery state changed",
@@ -793,13 +813,20 @@ impl Workflow {
             // its own news (review of #897).
             .take_while(|e| e.at > now - chrono::Duration::days(1))
             .find_map(|e| match e.kind.as_str() {
+                FOLLOW_UP_ASKED if self.question_dismissed(&e.detail) => {
+                    Some(crate::questions::DISMISSED)
+                }
                 FOLLOW_UP_ANSWERED | FOLLOW_UP_FAILED | FOLLOW_UP_ASKED => Some(e.kind.as_str()),
                 _ => None,
             });
         let reason = if urgent {
             "Needs attention: overdue, interrupted, or delivery uncertain"
+        } else if outcome == Some(crate::questions::DISMISSED) && !due && self.actions_resolved() {
+            // The owner dealt with the ask. Other open decisions still get
+            // their own reminder, as do urgent and due commitments.
+            return false;
         } else if outcome == Some(FOLLOW_UP_ASKED) {
-            "Follow-up has a question for you — answer it in Tasks → Review"
+            QUESTION_NOTICE
         } else if outcome == Some(FOLLOW_UP_ANSWERED) {
             "Follow-up answered — open the chat"
         } else if outcome == Some(FOLLOW_UP_FAILED) {
@@ -1382,13 +1409,42 @@ mod tests {
             noon,
         );
         w.record(FOLLOW_UP_WOKEN, "sess-a", night);
-        w.record(FOLLOW_UP_ASKED, "20261118T230000-0a1b2c3d", night);
+        let h = Home::new();
+        let store = crate::questions::QuestionStore::open(h.0.join("questions")).unwrap();
+        let ask = || {
+            store
+                .park(
+                    "Which file?",
+                    vec![],
+                    "sess-a",
+                    None,
+                    None,
+                    Default::default(),
+                    None,
+                )
+                .unwrap()
+        };
+        let q = ask();
+        w.session_id = Some("sess-a".into());
+        w.record(FOLLOW_UP_ASKED, &q.id, night);
+        w.observe(None, Some(&store), night);
+        assert!(!w.actions_resolved());
         assert!(!w.tick(&policy, night), "quiet hours hold it");
         assert!(w.tick(&policy, noon + chrono::Duration::days(1)));
         assert_eq!(
             w.notice.as_ref().map(|n| n.reason.as_str()),
             Some("Follow-up has a question for you — answer it in Tasks → Review")
         );
+        let now = noon + chrono::Duration::days(1);
+        store.dismiss(&q.id).unwrap();
+        w.observe(None, Some(&store), now);
+        assert!(w.actions_resolved());
+        assert!(w.notice.is_none());
+        assert!(!w.tick(&policy, now));
+        ask();
+        w.observe(None, Some(&store), now);
+        assert!(w.tick(&policy, now));
+        assert_ne!(w.notice.unwrap().reason, QUESTION_NOTICE);
     }
 
     /// A dismissal is recorded with who made it, and stays dismissed: it is

@@ -1317,6 +1317,11 @@ fn api() -> gate::Owned {
         // Tasks → Background: core, because triggers, follow-ups and the
         // machine's jobs are — the view opens with the board off.
         .at("/api/background", Owner::Core, get(background::list))
+        .at(
+            "/api/autopilot/pause",
+            Owner::Core,
+            axum::routing::post(jobs::pause),
+        )
         // The bell: core, and held by the app's shell, so it is there on
         // every page whatever features are on.
         .at("/api/notifications", Owner::Core, get(notifications::list))
@@ -1371,6 +1376,11 @@ fn api() -> gate::Owned {
             "/api/questions/answer",
             Owner::Core,
             axum::routing::post(questions::answer),
+        )
+        .at(
+            "/api/questions/dismiss",
+            Owner::Core,
+            axum::routing::post(questions::dismiss),
         )
         .at(
             "/api/questions/abandon",
@@ -2690,7 +2700,9 @@ mod tests {
             ("/api/proposals/{store}", Owner::ProposalStore),
             ("/api/chat/{key}/send", Owner::ChatKey),
             ("/api/questions", Owner::Core),
+            ("/api/questions/dismiss", Owner::Core),
             ("/api/background", Owner::Core),
+            ("/api/autopilot/pause", Owner::Core),
             ("/api/notifications", Owner::Core),
             ("/api/notifications/read", Owner::Core),
             ("/api/notifications/events", Owner::Core),
@@ -3141,6 +3153,27 @@ mod tests {
             !csp.contains("https:"),
             "no external origin may ever appear in the CSP"
         );
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_can_dismiss_a_question() {
+        for (login, expected) in [
+            ("visitor@example.invalid", StatusCode::FORBIDDEN),
+            ("owner@example.com", StatusCode::BAD_REQUEST),
+        ] {
+            let request = Request::builder()
+                .method("POST")
+                .uri("/api/questions/dismiss")
+                .header(TAILSCALE_LOGIN, login)
+                .header("x-mecha-request", "1")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"question":""}"#))
+                .unwrap();
+            assert_eq!(
+                test_router().oneshot(request).await.unwrap().status(),
+                expected
+            );
+        }
     }
 
     #[tokio::test]
@@ -5795,6 +5828,44 @@ mod boundary_tests {
             .await
             .unwrap();
         assert_eq!(body(response).await["cards"][0]["id"], "current");
+    }
+
+    /// The feed is the only producer of Autopilot's unread mark and of the
+    /// id Mark read sends. Without `row.result` every run reads as read.
+    #[tokio::test]
+    async fn the_run_feed_carries_each_finished_runs_unread_mark() {
+        let _home = crate::testenv::HomeGuard::new("feed-unread");
+        let store = scheduled_results();
+        let app = app_with_optional_chat(None);
+        let feed = || async {
+            let v = body(app.clone().oneshot(get("/api/background")).await.unwrap()).await;
+            let rows = v["triggers"]["rows"].as_array().unwrap().clone();
+            let of = |id: &str| {
+                rows.iter()
+                    .find(|r| r["session"] == id)
+                    .map(|r| r["result"].clone())
+                    .unwrap()
+            };
+            (v["results_error"].clone(), of("current"), of("newer"))
+        };
+        let (error, current, newer) = feed().await;
+        assert_eq!(error, false);
+        assert_eq!(
+            current,
+            serde_json::json!({"id": "current", "unread": true})
+        );
+        assert_eq!(newer["unread"], true);
+        store
+            .mark_read(&["current".into()], chrono::Utc::now())
+            .unwrap();
+        let (_, current, newer) = feed().await;
+        assert_eq!(current["unread"], false);
+        assert_eq!(newer["unread"], true);
+        // An unreadable history says so and marks nothing as unread or read.
+        std::fs::create_dir(store.root().join("verdicts.jsonl")).unwrap();
+        let (error, current, _) = feed().await;
+        assert_eq!(error, true);
+        assert!(current.is_null());
     }
 
     #[tokio::test]

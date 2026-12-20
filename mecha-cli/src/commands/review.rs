@@ -877,12 +877,10 @@ fn collect_queues() -> Vec<Queue> {
             Ok(items) => {
                 let open: Vec<_> = items.iter().filter(|q| q.is_open()).collect();
                 let tainted = open.iter().filter(|q| q.taint.untrusted).count();
-                let d = if open.is_empty() {
-                    format!("{} answered or abandoned", items.len())
-                } else if tainted > 0 {
+                let d = if tainted > 0 {
                     format!("{tainted} asked with third-party content in the conversation")
                 } else {
-                    format!("{} answered or abandoned", items.len() - open.len())
+                    format!("{} closed", items.len() - open.len())
                 };
                 let oldest = oldest_age(open.iter().map(|q| q.asked_at.as_str()));
                 (Some(open.len()), d, oldest)

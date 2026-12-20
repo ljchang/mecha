@@ -7360,12 +7360,22 @@ has. The workflow launch gate runs before the question is answered, the board
 moves to the agent, or a running marker is written. Cancellation, unmet
 dependencies and store failures must leave the question open for retry.
 
+**Dismissal is a decision about one question** (D11 in
+`AUTOPILOT-DESIGN.md`). `QuestionStore::dismiss` adds a write-once
+`dismissed_at` and sets `status` to `dismissed` in the same atomic save.
+The question and its provenance stay on file. Older readers accept the
+string, ignore the added field and allow answers only for `open`.
+`QuestionStore::answer_with` checks under the same lock before a chat
+turn or a task claim can begin. Dismissal starts neither and leaves
+the board alone. Both ways to close without answering require
+`Actor::Owner`, since a run's shell can invoke a CLI verb too.
+
 Two rules on the surfaces over it. **Reading is a store read and every
 mutation is a `mecha …` child**, which is `review.rs`'s split rather than
 `board.rs`'s — the question store is mecha's own type, where the board
 belongs to another repository and must go through MCP or become a second
-reader of somebody else's schema. And **the two mutations spawn
-differently**: abandoning writes one record and is synchronous, while
+reader of somebody else's schema. And **the mutations spawn
+differently**. Dismissing or abandoning writes one record synchronously, while
 answering is a whole agent run and detaches, with `--unattended` — which is
 load-bearing rather than ergonomic, because an interactive agent spawned with
 `/dev/null` on stdin takes EOF as a refusal and files every one as
@@ -9898,8 +9908,8 @@ Completion is evidence, never the model's last sentence. `check_evidence` reads
 bounded regular files through `ToolCtx::resolve` or confirmed outbox delivery.
 No checks, unknown checks, missing records and failed reads cannot verify. Today
 rereads artifacts; closure rechecks and preserves the separate owner gate on graph
-task closure. Rejected drafts and abandoned questions are resolved owner decisions;
-they do not block a corrected outcome, but never satisfy an explicit delivery
+task closure. Rejected drafts and dismissed or abandoned questions are resolved
+owner decisions. They do not block a corrected outcome or satisfy a delivery
 check. `Workflow::close` preserves that checked evidence while sharing the bounded
 event append path. Cancellation is separate from completion, but both block new
 task, chat and trigger runs until the owner explicitly reopens the workflow.
@@ -10063,8 +10073,22 @@ notification listing. Reading an alert never closes a question, and a
 stale alert cannot reopen one. Questions outlive the seven-day window.
 `RunQuestion.svelte` and `questionActions` keep the warning, the typed
 answer and the detached child's startup grace together on both pages.
+The shared Dismiss button waits `HOLD_MS` for Undo. The feed reads
+`question_dismissed` from the question record and keeps the run's original
+`Conclusion`. A dismissal has no new result for `results::run_id` to list.
 `stopTask` and `scheduleAction` also serve the original panes. Drafts
 owns review. `draftRoute` looks up a pending id only on a tap.
+
+**Pause all is shared by both tabs.** The banner reads the owner's
+`pause.json` through `/api/background`. A damaged file still means paused.
+Jobs hides next times without changing `enabled`. Run now and Run again
+both use `mecha trigger run` and stay available (§Triggers).
+
+**A quiet scheduled run is already read.** `RunRecord::is_quiet` requires
+the exact trimmed token and a clean `Done`. `background::trigger_row` carries
+that fact to `results::History::result` and the collapsed card in Finished.
+Writing a read mark for it could clear an earlier answer the owner has yet
+to see. The run still counts for the doctor's zero-call check.
 
 **Read marks belong to a run** (`AUTOPILOT-DESIGN.md` §9, D2).
 `results::run_id` uses the session id for a finished schedule run and
@@ -10261,7 +10285,10 @@ the app's shell.
   checks the newest post for that task and session, including read posts.
   Searching only unread posts could attach an earlier delegation's alert
   to a later one.
-- **Only an unattended run that passes `StartedBy::rings` is posted.**
+- **`StartedBy::rings` decides which conclusions reach the bell.**
+  `Notification::of_trigger_run` uses `StartedBy::Owner` for a manual
+  start, including an attended terminal, and `StartedBy::Schedule` for
+  an automatic one. Both keep `Source::Schedule`.
   `Source` identifies the record. `StartedBy` identifies who started
   that run. A manager's attempt rings only for `NeedsYou` because the
   owner loses nothing if the attempt fails. An absent or unrecognised
@@ -10300,8 +10327,14 @@ the app's shell.
   or enter the page's set of ids already seen for toasts. Autopilot's
   `hasMoreUnread` counts both ready and waiting items when fetching a
   longer list or warning that some alerts are missing.
-- **The stream watches the file and the clock.** Other processes write to
-  the log, so there is no channel to subscribe to.
+- **Dismissing clears only the linked alert.** `NotificationStore::list_for_bell`
+  checks the exact question id before counting ready or held posts, as
+  does `Fold::cut` before retiring history. A question can be dismissed
+  before the run posts, and another run can share its session. Missing
+  or unreadable evidence leaves the alert alone.
+- **The stream watches the log, the question directory and the clock.**
+  An atomic question save changes the directory even if no bell line changes.
+  Other processes write to the log, so there is no channel to subscribe to.
   `GET /api/notifications/events` re-sends the folded listing when the
   file changes, including a same-length replacement, or when the quiet
   state changes. Reading `Clock` on each check releases held items even
@@ -10329,6 +10362,31 @@ a function of the ledger and the clock rather than of anything the scheduler
 remembers. That is what makes `tick --dry-run` an honest preview instead of a
 second implementation of the schedule, and what lets the daemon be a dumb
 once-a-minute loop (`scripts/mecha-triggers.service`).
+
+**Pause all is the owner's file.** Only `mecha trigger pause`, `resume`
+and the owner-guarded `POST /api/autopilot/pause` change `pause.json` in
+the trigger store. `TriggerStore::paused` treats an unreadable file as a
+pause with an unknown start. Only absence permits a start. An older clock
+ignores the file and will still fire. `TriggerStore::scheduled` checks it
+and `Scheduled::claim` checks again under the store lock, since another
+run can take minutes between preview and claim. No skipped slots are
+written during a pause. Resume leaves `Trigger::due` and the retry window
+to decide as usual. Manual runs bypass the clock, and an attempt already
+claimed finishes and writes its row. Tasks and follow-ups keep running.
+
+**The token can quiet only a clean scheduled answer.** The trigger's first
+user turn carries the instruction, including on a manual run, keeping the
+cached prefix stable. `RunRecord::record_quiet_token` compares the whole
+trimmed final answer with `conclusion::QUIET_TOKEN`, case for case, before
+the summary is shortened. The optional `quiet_token` records only that
+match. `RunRecord::is_quiet` also needs a scheduled slot, `Done`, known
+zero refusals, no blocked send, no staging, no question and no outside
+content in the run's recorded taint (the token is the model's text, so
+what the run read could ask for it). A single
+refusal can still conclude `Done`. A quiet run keeps its `ok` slot and
+skips delivery. A token spends none of the carry lookback. Older readers
+ignore the field, keep the slot and may show an unread result or carry
+the token from the transcript.
 
 **A row's `status` accounts for the slot; `conclusion()` says how the run
 ended.** The two are kept apart on purpose. A run its wall clock ended is
@@ -10370,6 +10428,8 @@ failure rings as any failure does. A retry that fails again does not
 success. Nothing is held, so nothing has to be released: an earlier
 shape that kept the bell until the last attempt needed a release step,
 and every crash window in it was a failure nobody heard about.
+A manual row has no attempt. Its failure rings independently even
+between retries of the same schedule (D10).
 
 **Use the model's calls from the run being shown.** `RunRecord::ending_in`
 skips the transcript when the ledger records zero refusals and no blocked
@@ -10401,8 +10461,9 @@ Five decisions, each of which is a bug if undone:
   writes `allow` only when `--yes` was passed. Note what read-only does not
   block: an outbox-routed call still stages, because staging executes
   nothing. Draft-my-replies-overnight needs no privilege at all, which makes
-  the safe shape also the useful one. `ask_user` is absent by construction —
-  it is only ever registered by a front-end that owns a human.
+  the safe shape also the useful one. The trigger runner registers
+  `ask_user` with a `ParkingAsker` when it can open the question store.
+  A parked question ends the run and waits for the owner.
 - **A manual run is evidence, not a fire.** `mecha trigger run x` records a
   row with no slot, so it never advances the marker. Testing a trigger must
   not silently disarm the schedule it was testing.
@@ -11768,7 +11829,7 @@ priority = gain × need × decay
 
 - **Gain is the owner's.** `GoalError::is_owner_verdict` admits a steer,
   denial or stop, a draft's fate, and on the commitment channel an owner's
-  recorded outcome, a question answered or abandoned, a request closed, a
+  recorded outcome, a question answered, dismissed or abandoned, a request closed, a
   task closed or reopened and a workflow act (R16) — decided by the
   pointer, never by `agency`; a counter (a ceiling included), a sensor and
   a reflector-judged correction never count. The charter weight
@@ -12893,8 +12954,8 @@ there re-pays the whole prefix, tools included, every request.
 there.** `of_session` takes a `SessionRecords` bundle — the session's own
 drafts, plus the question store, the front-door records and the learning
 store's reflections, filtered by session id inside — and signs: a question
-answered whose run then finished (`+0.5`, `Own`), a question abandoned
-(`-0.5`, `Owner`), a triaged request the owner closed with nothing sent
+answered whose run then finished (`+0.5`, `Own`), a question dismissed or abandoned
+(`-0.5`, `Owner`; `Question::closed_unanswered`), a triaged request the owner closed with nothing sent
 (`-0.5`, `Owner`), and a follow-up the reflector judged a correction (`-1.0`, `Owner`,
 `Channel::Intervention`, only where `Reflexion::provenance_as_mined()` is
 clean — the learning loop's own gate, by the owner's ruling, because a

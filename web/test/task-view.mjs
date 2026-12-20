@@ -112,7 +112,15 @@ test('one answer box, with the warning, even with more than one open question', 
   assert.equal(html.match(/<input /g)?.length, 1);
   assert.match(html, /third-party content/);
   assert.match(html, /answer &amp; resume/);
+  assert.match(html, />Dismiss<\/button>/);
   assert.doesNotMatch(html, /Start run|Steer run|aria-label="Comment"/);
+});
+
+test('a dismissed question is history on the task card', () => {
+  const run = { recorded: true, stop_cause: 'parked', conclusion: 'needs-you', question_dismissed: true };
+  const html = draw({ ...parked, run });
+  assert.match(html, /question dismissed/);
+  assert.doesNotMatch(html, /answer needed|needs you|answer &amp; resume/);
 });
 
 test('the running card offers steering but no status move, and shows only run evidence', () => {

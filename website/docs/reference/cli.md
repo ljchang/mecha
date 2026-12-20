@@ -1316,10 +1316,14 @@ recorded conversation with its existing taint and approval restrictions.
 mecha questions
 mecha questions show QUESTION_ID
 mecha questions answer QUESTION_ID "Use the revised budget"
+mecha questions dismiss QUESTION_ID
 mecha questions abandon QUESTION_ID
 ```
 
-`list` is the default; `list --all` includes answered and abandoned questions.
+`list` shows open questions by default. `list --all` includes answered,
+dismissed and abandoned questions. `dismiss` closes a question immediately
+and clears its alert. Only the owner can do this. The question stays on
+file, the run stays stopped and its task is unchanged.
 `answer --unattended` resumes without terminal prompts; actions needing approval
 are refused in the machine's voice. `abandon` resolves the question without
 resuming. A blocked resume leaves the question open for a later attempt.
@@ -1573,7 +1577,7 @@ See [Slack](/docs/features/interfaces/slack).
 Prompts that run on a schedule. `list` is the default subcommand.
 
 ```
-mecha trigger [list|add|show|edit|rm|enable|disable|next|run|tick|daemon|cancel|runs] [ARGS]
+mecha trigger [list|add|show|edit|rm|enable|disable|pause|resume|next|run|tick|daemon|cancel|runs] [ARGS]
 ```
 
 | Subcommand | Flag | Description |

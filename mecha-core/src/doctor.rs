@@ -2137,6 +2137,16 @@ fn check_triggers(
         }
     };
 
+    let pause = crate::trigger::TriggerStore::paused_at(root);
+    if let Some(paused) = &pause {
+        out.push(Finding {
+            component: "triggers".into(),
+            severity: Severity::Attention,
+            summary: paused.to_string(),
+            detail: "To start schedules again, run `mecha trigger resume`.".into(),
+            remedy: None,
+        });
+    }
     let mut triggers: Vec<crate::trigger::Trigger> = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
@@ -2223,10 +2233,13 @@ fn check_triggers(
                         // One place per slot: a retry takes its slot's
                         // place, or one failed morning would fill four of
                         // the five and hide what the window is read for.
-                        if row.slot.is_some()
-                            && window.last().is_some_and(|last| last.slot == row.slot)
+                        // Anywhere in the window, not only its tail: a manual
+                        // run between attempts carries no slot.
+                        if let Some(i) = row
+                            .slot
+                            .and_then(|slot| window.iter().position(|r| r.slot == Some(slot)))
                         {
-                            window.pop();
+                            window.remove(i);
                         }
                         window.push(row);
                         if window.len() > HEALTH_WINDOW {
@@ -2378,7 +2391,7 @@ fn check_triggers(
         // than two slots newer than the last accounted one means nothing is
         // ticking at all. Cheap by construction — three `prev_at_or_before`
         // calls, no schedule re-derivation.
-        if trigger.catch_up != crate::trigger::CatchUp::Always {
+        if pause.is_some() || trigger.catch_up != crate::trigger::CatchUp::Always {
             continue;
         }
         let Some(anchor) = last_slot.get(&trigger.name).copied().or(trigger.created_at) else {
@@ -5078,6 +5091,7 @@ mod tests {
             workspace: None,
             taint: Default::default(),
             asked_at: asked_at.into(),
+            dismissed_at: None,
             answered_at: None,
             answer: None,
             goal: None,
@@ -6109,6 +6123,21 @@ mod tests {
             );
         }
         for (minute, attempt) in [(0, None), (5, Some(2)), (15, Some(3)), (30, Some(4))] {
+            if minute == 5 {
+                // Run by hand between attempts: it has no slot, and must
+                // not split the slot's attempts into two places.
+                ledger_row(
+                    &home,
+                    &json!({
+                        "trigger": "morning",
+                        "started_at": "2026-08-14T07:03:01Z",
+                        "status": "error",
+                        "manual": true,
+                        "tool_calls": 0,
+                        "tool_errors": 0,
+                    }),
+                );
+            }
             let mut row = json!({
                 "trigger": "morning",
                 "slot": "2026-08-14T07:00:00Z",
@@ -6144,6 +6173,25 @@ mod tests {
     }
 
     #[test]
+    fn pause_is_a_fact_with_a_resume_command_even_without_a_schedule() {
+        let home = home("trigger-pause");
+        let root = home.join("triggers");
+        let store = crate::trigger::TriggerStore::open(&root).unwrap();
+        let pause = store.pause().unwrap();
+        let findings = check_triggers(&root, utc(NOW), None);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].summary, pause.to_string());
+        assert_eq!(findings[0].severity, Severity::Attention);
+        assert!(findings[0].detail.contains("mecha trigger resume"));
+        std::fs::write(root.join("pause.json"), "bad").unwrap();
+        assert!(check_triggers(&root, utc(NOW), None)[0]
+            .summary
+            .contains("Cannot read"));
+        store.resume().unwrap();
+        assert!(check_triggers(&root, utc(NOW), None).is_empty());
+    }
+
+    #[test]
     fn a_trigger_that_stopped_doing_anything_is_reported() {
         // The null run. Status `ok`, schedule advanced, answer delivered, and
         // no work done — invisible in every signal the ledger carried before.
@@ -6170,6 +6218,8 @@ mod tests {
                 "started_at": "2026-08-14T07:00:01Z",
                 "status": "ok",
                 "summary": "nothing to report",
+                "quiet_token": true,
+                "tool_denied": 0,
                 "tool_calls": 0,
                 "tool_errors": 0,
             }),

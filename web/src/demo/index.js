@@ -82,6 +82,7 @@ const bell = fx.notifications();
 // Like the bell, demo read marks last until reload.
 const runResults = new Map();
 const feed = fx.background();
+feed.pause = null;
 const unread = new Set(fx.results().cards.flatMap((card) => [card.id, ...card.earlier]));
 for (const section of [feed.triggers, feed.follow_ups]) {
   for (const row of section.rows) {
@@ -138,7 +139,7 @@ export const ROUTES = [
   ['GET', /^\/api\/mail\/calendars$/, () => fx.mailCalendars],
   // Any month: the demo's events are in the reader's current week.
   ['GET', /^\/api\/calendar\/events$/, (url) => fx.calendarMonth(url.searchParams.get('month') ?? '')],
-  ['GET', /^\/api\/calendar\/jobs$/, () => fx.calendarJobs()],
+  ['GET', /^\/api\/calendar\/jobs$/, () => feed.pause ? { jobs: [], pause: feed.pause } : fx.calendarJobs()],
   // A tick is drawn by the page at once; the demo has no home to keep it in.
   ['POST', /^\/api\/calendar\/choice$/, () => ({ choices: [] })],
   // Accepted and not kept: the demo's month is the same on the next read.
@@ -303,6 +304,11 @@ export const ROUTES = [
   })],
   ['GET', /^\/api\/questions$/, () => fx.questions],
   ['GET', /^\/api\/background$/, () => feed],
+  ['POST', /^\/api\/autopilot\/pause$/, (_url, _, init) => {
+    const { paused } = JSON.parse(init.body);
+    feed.pause = paused ? feed.pause ?? { since: new Date().toISOString() } : null;
+    return { pause: feed.pause };
+  }],
   ['GET', /^\/api\/results$/, (url) => {
     const body = fx.results();
     const run = url.searchParams.get('schedule_run');
@@ -316,10 +322,20 @@ export const ROUTES = [
     if (!result) return new Response('No finished run.', { status: 409 });
     result.unread = false;
     const card = fx.results().cards.find((c) => c.id === id);
-    for (const earlier of card?.earlier ?? []) runResults.get(earlier).unread = false;
+    for (const earlier of card?.earlier ?? []) {
+      const run = runResults.get(earlier);
+      if (run) run.unread = false;
+    }
     return { ok: true };
   }],
-  ['GET', /^\/api\/jobs$/, () => fx.jobs()],
+  ['GET', /^\/api\/jobs$/, () => {
+    const body = fx.jobs();
+    if (feed.pause) {
+      body.pause = feed.pause;
+      body.jobs = body.jobs.map((job) => ({ ...job, next: null, paused: true }));
+    }
+    return body;
+  }],
   ['GET', /^\/api\/jobs\/preview$/, (url) => fx.jobPreview(url)],
   ['POST', /^\/api\/jobs\/[^/]+$/, () => new Response('the demo keeps no jobs', { status: 501 })],
 

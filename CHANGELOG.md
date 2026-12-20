@@ -18,10 +18,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Each says why. A hosted provider, or a `llama-server` you run yourself,
   still works.
 
+- **Run now**, **Run again** and `mecha trigger run` ring the bell on
+  failure or when a run needs you. A clean finish stays quiet.
+- **Dismiss** closes a parked question and clears its alert. You have
+  five seconds to undo it on the web. The question stays in history,
+  the run stays stopped and its task is unchanged. The terminal command
+  is `mecha questions dismiss QUESTION_ID`.
+
 - **Autopilot and Results** now mark a result read when you open its
   chat or choose **Mark read**. This also clears earlier unread results
   from the same schedule. Results no longer asks you to rate runs, and
   schedule cards no longer show ratings.
+
+- **A schedule's "next run"** on the Jobs page now shows a pending retry
+  when it comes before the next regular time.
 
 - **The code library judges each program by the run it was written in.**
   `mecha sessions consolidate` took a session's last recorded taint for every
@@ -35,6 +45,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   drafter. It is a dense model: about half Qwen4's speed on prose and chat
   on the GB10, and 40 of 40 on code mode's held-out tasks.
 
+- **Pause all** in Autopilot or run `mecha trigger pause` to stop
+  schedules and retries. **Resume** or `mecha trigger resume` applies
+  each schedule's usual catch-up rule. Manual runs still work.
+- **Nothing to report.** A clean scheduled run can now finish quietly.
+  It stays in Finished as a collapsed, read card, skips delivery and
+  leaves the last real answer available to the next run.
 - **Scheduled runs can try again** when the harness knows the model
   never answered and no tool ran. Retries are due 5, 15 and 30 minutes
   after the first failure. The bell rings once, when the run first fails,

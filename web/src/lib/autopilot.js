@@ -40,10 +40,12 @@ export function runTitle(r) {
 
 export function resultLine(r) {
   if (r.questions.length) return r.questions.length === 1 ? 'One question is open.' : `${r.questions.length} questions are open.`;
+  if (r.question_dismissed === true) return 'You dismissed the question.';
   if (r.state === 'running') {
     const turn = r.turn ?? r.turns;
     return [Number.isInteger(turn) ? `Turn ${turn}` : '', r.current_tool ?? r.tool].filter(Boolean).join(' · ') || 'In progress';
   }
+  if (r.quiet) return 'nothing to report';
   if (r.retry_at) return `No model reply. Trying again at ${new Date(r.retry_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`;
   if (r.state === 'waiting') return 'Could not confirm whether the question is still open.';
   if (r.state === 'unknown') return 'How the run ended is unknown.';
@@ -182,7 +184,7 @@ export function lastOutcome(job, triggers) {
   const last = job.last;
   const run = triggers?.rows?.find((r) => r.name === job.name && r.state !== 'running' &&
     (last.session ? r.session === last.session : (r.finished_at ?? r.started_at) === last.at));
-  if (run) return runBadge(run).word;
+  if (run) return run.quiet ? 'nothing to report' : runBadge(run).word;
   // No matching run: it is older than the feed's window, or the feed could
   // not be read. The ledger's own word is what Jobs shows and is all that
   // is known. It accounts for the slot and says nothing of how it went.
@@ -194,4 +196,13 @@ export function lastOutcome(job, triggers) {
 // or marker directory arrives as HTTP 200 with an error in the section.
 export function runListUnread(body) {
   return !!body && !Array.isArray(body.triggers?.rows);
+}
+
+// The alerts a closed question lets the page mark read. One alert stands
+// for a run's question and its staged draft, so an alert that also carries
+// a draft keeps ringing: the server leaves it unread and so does the page.
+export function alertsClosedWith(notices, question) {
+  return (notices?.items ?? [])
+    .filter((n) => n.question === question && !n.read && !n.staged)
+    .map((n) => n.id);
 }

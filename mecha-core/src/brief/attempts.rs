@@ -722,7 +722,7 @@ fn act_of(cite: &Cite, drafts: &[&crate::outbox::OutboxItem], stores: &Stores) -
                 crate::questions::ANSWERED => OwnerAct::QuestionAnswered {
                     question: id.clone(),
                 },
-                crate::questions::ABANDONED => OwnerAct::QuestionAbandoned {
+                _ if q.closed_unanswered() => OwnerAct::QuestionAbandoned {
                     question: id.clone(),
                 },
                 _ => return None,

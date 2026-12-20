@@ -458,6 +458,9 @@ fn read_job_fires(
         return Ok(json!({ "jobs": [], "problems": 0 }));
     };
     let (triggers, problems) = store.list().map_err(|e| format!("{e:#}"))?;
+    if let Some(pause) = store.paused() {
+        return Ok(json!({ "jobs": [], "problems": problems.len(), "pause": pause }));
+    }
     let jobs: Vec<Value> = triggers
         .iter()
         .filter(|t| t.enabled)

@@ -18,12 +18,10 @@
 //! - **Every mutation is a `mecha …` child**, so nothing is reachable from a
 //!   browser that a script cannot do.
 //!
-//! And the two mutations are spawned differently, because they are different
-//! sizes. **Answering is resuming** — the whole point of D13, and therefore a
-//! whole agent run that can take twenty minutes, so it detaches exactly as
-//! `/api/tasks/work` does and the board is the meeting point. **Abandoning
-//! writes one record**, so it is synchronous and says whether it worked,
-//! beside `/api/tasks/stop` for the same reason.
+//! **Answering resumes a run** (D13). It can take twenty minutes, so it
+//! detaches as `/api/tasks/work` does and the board is the meeting point.
+//! Dismiss and abandon each write one record synchronously and report
+//! whether the change succeeded.
 //!
 //! The detached child is passed `--unattended`, and that flag is load-bearing
 //! rather than cosmetic: without it the resume builds an interactive agent,
@@ -170,7 +168,7 @@ pub struct AnswerBody {
 ///
 /// Two things narrow that rather than closing it. The cheap failures are
 /// checked **here, synchronously** — an id that names nothing, and a question
-/// already answered or abandoned — which are the two a person actually hits.
+/// already closed.
 /// And the page keeps the text in the box until a later poll shows the
 /// question closed, so the words survive a resume that dies for one of the
 /// reasons this cannot see. The card staying is the failure signal; there is
@@ -189,7 +187,7 @@ pub async fn answer(State(state): St, Json(body): Json<AnswerBody>) -> Response 
     if answer.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
-            "an empty answer — say something, or abandon the question\n",
+            "Enter an answer or dismiss the question.\n",
         )
             .into_response();
     }
@@ -199,40 +197,33 @@ pub async fn answer(State(state): St, Json(body): Json<AnswerBody>) -> Response 
     // the terminal, should not come back as "resuming…".
     match QuestionStore::open_existing_default() {
         Some(store) => match store.find(id) {
-            Ok(q) if !q.is_open() => {
-                return (
-                    StatusCode::CONFLICT,
-                    format!(
-                        "that question is already {} — answering it again would resume a \
-                         conversation that has already moved on\n",
-                        q.status
-                    ),
-                )
-                    .into_response()
+            Ok(q) => {
+                if let Err(why) = q.ensure_answerable() {
+                    return (StatusCode::CONFLICT, format!("{why}\n")).into_response();
+                }
+                // **A chat question is answered here, in this process, never by
+                // a detached child** (A2): the conversation comes back into the
+                // session map and the answer is the owner's own turn there,
+                // behind the page's approver. The page stays on Tasks and is
+                // handed the chat's key for its *Open chat* — it does not
+                // navigate (the owner's revision of A2: Tasks is the hub for
+                // background work).
+                if q.resume == mecha_core::questions::Resume::Chat {
+                    let chat = match super::chat::chat_state(&state) {
+                        Ok(chat) => Arc::clone(chat),
+                        Err(resp) => return resp,
+                    };
+                    return match super::chat::answer_in_chat(&chat, &store, &q.id, answer).await {
+                        Ok(key) => Json(serde_json::json!({
+                            "resumed": "chat",
+                            "key": key,
+                            "session": q.session_id,
+                        }))
+                        .into_response(),
+                        Err((status, why)) => (status, why).into_response(),
+                    };
+                }
             }
-            // **A chat question is answered here, in this process, never by
-            // a detached child** (A2): the conversation comes back into the
-            // session map and the answer is the owner's own turn there,
-            // behind the page's approver. The page stays on Tasks and is
-            // handed the chat's key for its *Open chat* — it does not
-            // navigate (the owner's revision of A2: Tasks is the hub for
-            // background work).
-            Ok(q) if q.resume == mecha_core::questions::Resume::Chat => {
-                let chat = match super::chat::chat_state(&state) {
-                    Ok(chat) => Arc::clone(chat),
-                    Err(resp) => return resp,
-                };
-                return match super::chat::answer_in_chat(&chat, &store, &q.id, answer).await {
-                    Ok(key) => Json(serde_json::json!({
-                        "resumed": "chat",
-                        "key": key,
-                        "session": q.session_id,
-                    }))
-                    .into_response(),
-                    Err((status, why)) => (status, why).into_response(),
-                };
-            }
-            Ok(_) => {}
             Err(e) => return (StatusCode::NOT_FOUND, format!("{e:#}\n")).into_response(),
         },
         // No store at all is not "the question is fine": it is the same
@@ -265,8 +256,17 @@ pub async fn answer(State(state): St, Json(body): Json<AnswerBody>) -> Response 
 }
 
 #[derive(serde::Deserialize)]
-pub struct AbandonBody {
+pub struct CloseBody {
     pub question: String,
+}
+
+/// POST /api/questions/dismiss
+pub async fn dismiss(State(state): St, Json(body): Json<CloseBody>) -> Response {
+    let id = body.question.trim();
+    if id.is_empty() {
+        return (StatusCode::BAD_REQUEST, "Which question?\n").into_response();
+    }
+    verb(&state, &["questions", "dismiss", "--", id]).await
 }
 
 /// POST /api/questions/abandon — give up on a question. The run is not
@@ -278,7 +278,7 @@ pub struct AbandonBody {
 /// It does not delete. Nothing in this store ever does — an abandoned
 /// question is the record of a delegation the owner chose not to unblock,
 /// and it is the evidence for whether the gesture is worth offering at all.
-pub async fn abandon(State(state): St, Json(body): Json<AbandonBody>) -> Response {
+pub async fn abandon(State(state): St, Json(body): Json<CloseBody>) -> Response {
     let id = body.question.trim();
     if id.is_empty() {
         return (StatusCode::BAD_REQUEST, "which question?\n").into_response();
@@ -305,6 +305,7 @@ mod tests {
                 untrusted: tainted,
             },
             asked_at: "2026-08-26T10:00:00Z".into(),
+            dismissed_at: None,
             answered_at: None,
             answer: None,
             goal: None,

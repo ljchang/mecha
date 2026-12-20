@@ -1022,6 +1022,70 @@ fn a_workspace_containing_the_mecha_home_is_refused_with_a_reason() {
 }
 
 #[test]
+fn dismiss_keeps_the_record_out_of_the_queue_and_refuses_an_answer() {
+    use mecha_core::questions::QuestionStore;
+    let home = Home::new("dismiss-question");
+    let store = QuestionStore::open(home.path().join("questions")).unwrap();
+    let q = store
+        .park(
+            "Which file?",
+            vec![],
+            "s",
+            Some("task".into()),
+            None,
+            Default::default(),
+            None,
+        )
+        .unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mecha"))
+            .args(args)
+            .current_dir(&home.work)
+            .env("MECHA_HOME", home.path())
+            .env("HOME", home.path())
+            .env_remove("MECHA_QUESTIONS_DIR")
+            .env_remove(mecha_core::closure::POSTURE_ENV)
+            .env("MECHA_GRAPH_BIN", home.path().join("absent"))
+            .output()
+            .unwrap()
+    };
+    let depth = || {
+        let rows = run(&["review", "queues", "--json"]);
+        assert!(rows.status.success(), "{rows:?}");
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&rows.stdout).unwrap();
+        rows.into_iter()
+            .find(|r| r["queue"] == "blocked questions")
+            .unwrap()["depth"]
+            .clone()
+    };
+    assert_eq!(depth(), 1);
+    #[cfg(target_os = "linux")]
+    {
+        use mecha_core::{closure::RunPosture, shell_registry::ShellRegistry};
+        let registry = ShellRegistry::open(home.path().join("runs/shells")).unwrap();
+        for posture in [RunPosture::Interactive, RunPosture::Delegated] {
+            let _registration = registry
+                .register(std::process::id(), Some(posture), Some("test"))
+                .unwrap();
+            for verb in ["dismiss", "abandon"] {
+                let refused = run(&["questions", verb, &q.id]);
+                assert!(!refused.status.success());
+                assert!(String::from_utf8_lossy(&refused.stderr).contains("Only the owner"));
+                assert!(store.get(&q.id).unwrap().is_open());
+            }
+        }
+    }
+    let result = run(&["questions", "dismiss", "--", QuestionStore::short(&q.id)]);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(depth(), 0);
+    let refused = run(&["questions", "answer", &q.id, "small"]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("dismissed"));
+    assert_eq!(store.get(&q.id).unwrap().status, "dismissed");
+    assert!(!home.path().join("taskruns/task.running").exists());
+}
+
+#[test]
 fn refused_question_resume_keeps_the_answer_available_and_leaves_no_running_marker() {
     use mecha_core::{
         questions::QuestionStore,

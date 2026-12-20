@@ -46,6 +46,23 @@ The action is a **prompt**, never a command. Scheduled commands are what cron
 is for, and giving one a home here would mean re-answering how it gets
 confined and which environment it sees.
 
+## Pause all
+
+Run `mecha trigger pause` or choose **Pause all** in Autopilot.
+Schedules and retries stop. A run in progress finishes, and you can
+still use `mecha trigger run`, **Run now** or **Run again**. Tasks and
+follow-ups keep running.
+
+Use **Resume** or `mecha trigger resume` to start schedules again.
+The scheduler writes no rows for slots that pass during the pause.
+On the next tick each enabled schedule applies its usual `catch_up`
+rule to the latest missed slot. A retry keeps its original deadline.
+
+The pause survives restarts in `~/.mecha/triggers/pause.json`. If mecha
+cannot read the file, schedules stay paused and mecha tells you why.
+`mecha doctor` reports a pause and gives the resume command. Older
+versions ignore the file, so update every scheduler before relying on it.
+
 ## Browsing on a schedule
 
 With `[features] browser = true`, a job can use `browse` if you wrote it
@@ -272,6 +289,12 @@ of context, by someone who has not seen the conversation.
 advances the marker and never cancels tomorrow morning's fire. Testing a
 trigger must not silently disarm the schedule it was testing.
 
+**Run now**, **Run again** and the terminal command all ring the bell
+if the run fails, is blocked, ends early, fails to deliver or needs you
+to answer a question or review a draft. A successful run with nothing
+to review stays quiet. A manual failure rings even between scheduled
+retries. The retries still share one failure alert for their slot.
+
 ### 5. One run per trigger at a time
 
 Each trigger has a lock, claimed before firing. If it is already held, the
@@ -392,6 +415,27 @@ like `post_tool`: its failure is logged and never fails the run.
 hook does, so a relative path in it lands in the trigger's own work directory —
 inside the path jail, where tomorrow's run can read it back — rather than
 wherever the daemon was started.
+
+## Nothing to report
+
+The model still runs. The harness tells it to reply with exactly
+`[nothing to report]` when there is nothing to share. Capitalization
+matters. Spaces and line breaks around the token are fine. Any other
+text makes it an ordinary answer.
+
+Only a completed scheduled run with no refusals, blocked sends, staged
+drafts or questions can finish quietly, and only if it read nothing from
+outside (mail, a web page, search results). A run that read outside
+content always delivers its answer, because that content could have told
+the model to stay quiet. A run you start by hand still delivers its
+answer. When such a run has nothing to share, what you receive is the
+sentence "Nothing to report."
+
+A quiet run keeps its `ok` slot. It skips `notify`, the bell and Results.
+Autopilot shows a collapsed, read card in **Finished**. `mecha trigger runs`
+and `show` say **nothing to report**. With `carry_last_answer` on, the
+next run gets the last real answer. The doctor still checks for a run
+that suddenly made no tool calls.
 
 ## Where to go next
 

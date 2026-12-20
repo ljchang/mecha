@@ -164,11 +164,18 @@ choices.
 
 ### Autopilot and notifications
 
+Choose **Pause all** on either Autopilot tab to stop schedules and
+retries. A banner shows when you paused them. **Run now**, **Run again**,
+tasks, follow-ups and runs already in progress still work. Choose
+**Resume** to apply each [schedule's catch-up rule](/docs/features/automation/triggers#pause-all).
+
 **Autopilot → Runs** shows the newest runs first in each section.
 
-- **Needs you** lists open questions and unread alerts from unattended
-  work. Answer on the card or choose **Abandon** to close a question
-  without resuming. A warning above the question tells you if the run
+- **Needs you** lists open questions and unread run alerts. Answer on
+  the card or choose **Dismiss**. You have five seconds to choose **Undo**.
+  Dismissing clears the alert and keeps the question in history. You
+  can no longer answer it. The run stays stopped and its task stays
+  as it was. Questions never expire. A warning tells you if the run
   had read outside content. A task resumes in the background. An answer
   to a schedule or follow-up continues in its chat. **Drafts** opens a
   waiting draft when the run identifies one, or the list to check.
@@ -177,6 +184,10 @@ choices.
 - **Finished** shows the latest five runs. Tap the count to see older
   ones. **Open** takes you to the chat when one was recorded. **Run
   again** starts a fresh run without moving the next scheduled time.
+
+A scheduled run with **nothing to report** appears collapsed and
+already read in **Finished**. Expand it to open the chat or run it
+again. It skips Results and the bell. Earlier unread answers stay unread.
 
 Opening a scheduled run’s chat or a follow-up’s chat from **Runs** or
 **Results** marks that result read. You can also choose **Mark read**
@@ -189,12 +200,16 @@ follow-ups that woke up in the past seven days. Task runs still in flight
 or waiting for you stay visible. A task whose run disappeared is marked
 unknown. Choose **Open chat** to read the conversation.
 
-The **bell** on every page tells you when unattended work needs you, was
-blocked, failed or ended early. It also reports a scheduled delivery that
-failed. Opening an alert marks it read and scrolls to the run in
+The **bell** on every page tells you when a run needs you, was blocked,
+failed, ended early or could not deliver its result. This includes
+**Run now**, **Run again** and `mecha trigger run`, even while you watch
+the terminal. A clean finish stays quiet. During quiet hours alerts
+wait in the bell until active hours begin.
+
+Opening an alert marks it read and scrolls to the run in
 **Autopilot** if it is still listed. A read alert leaves **Needs you**,
-but an open question stays until you answer or abandon it. You can also
-answer in **Tasks → Review**. Alerts identify tasks and follow-ups by key to keep private
+but an open question stays until you answer or dismiss it. Both actions are
+also available in **Tasks → Review**. Alerts identify tasks and follow-ups by key to keep private
 text out of the preview. If you close the app, unread alerts wait for
 your next visit. Clearing the bell leaves newer arrivals unread.
 

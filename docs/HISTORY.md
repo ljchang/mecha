@@ -128,6 +128,57 @@ The owner replaced the vault's root binary the same day
 (`scripts/vault/install.sh --binary`); the installed file's sha256
 equals the release build's and the service answers.
 
+**A scheduled run that never reached the model is tried again** (#1170,
+owner ruling D3; installed at `d07edb08a`, 00:51 UTC on 2026-12-20). A
+fire that ends in error with no model response, no tool call, nothing
+staged and no cancel is retried at 5, 15 and 30 minutes from the first
+failure, inside what `catch_up` allows and before the next slot
+(`trigger::retry`: `FireProgress`, `Attempt`, `Scheduled::claim`). The
+permission to retry is a single-use ticket removed before dispatch, so
+a crash cannot fire a slot twice. One failure bell per slot, at the
+first failure (`RunRecord::repeats_a_failure`); a manual run that works
+drops the pending retry. Checked on the installed binary in a scratch
+home with the model address unreachable: the slot failed at 00:58:22
+and its second attempt started at 01:03:22, with one bell recorded.
+
+Two traps from it:
+
+- **A held bell needs a release step, and every crash window in that
+  step is a silent failure.** Seven review rounds each found another
+  way for "ring only when the retries are exhausted" to lose the bell.
+  The owner chose to ring at the first failure, which is read from the
+  row alone and has no step to lose.
+- **A change that writes more rows per unit owes an audit of every
+  reader of that log, before the first push.** Four readers assumed one
+  row per slot (`TriggerStore::tally`, the doctor's window, the job
+  card's verdict readout that #1171 then removed, the bell), and review found them one round at a
+  time. One of them had been read and dismissed as display only.
+
+**Unattended runs take no rating** (#1171, installed with #1170). D2
+was ruled as one optional verdict, built that way, and changed by the
+owner the same day to no rating: nothing read a verdict but one line on
+a schedule's job card, and `attempts.rs` already reads a verdict off
+the owner's acts. The verdict buttons, `POST /api/results/verdict` and
+the job card's readout are gone. Reading is its own record
+(`results/read.jsonl`, `VerdictStore::mark_read`), and marking a
+schedule's run read marks its earlier unread runs read. `verdicts.jsonl`
+is never written again and still loads: a run with an old verdict line
+stays out of the unread list. The lesson is the order: say what will
+read a sensor before building one the owner has to click.
+
+**Pause all, the quiet token, and two bell rulings** (#1175 and the
+change after it, 2026-12-20). `TriggerStore::pause` writes the owner's
+switch as `triggers/pause.json`; only a missing file permits a
+scheduled start, and the scheduler re-checks it under the store lock in
+`Scheduled::claim`. A scheduled run whose whole answer is
+`conclusion::QUIET_TOKEN` skips delivery, the bell and Results
+(`RunRecord::is_quiet`), but never when it read outside content (D12):
+review found that mail a run read could ask for the token and switch
+off the one report that would show it. A run that answers the token and
+may not go quiet is delivered as "Nothing to report." in words. A
+manual run that fails rings (D10), and a parked question can be
+dismissed and never expires (D11, `mecha questions dismiss`).
+
 ### Autopilot, steps 1 to 3a: how a run ended, a bell for the ones that need the owner, and one feed of every unattended run (2026-12-14 to 12-17)
 
 `AUTOPILOT-DESIGN.md` is the plan: one web page for unattended work,

@@ -1,11 +1,13 @@
 <script>
+  import { HOLD_MS } from './keymap.js';
   import Dictate from './Dictate.svelte';
   import { chatHref, resumesInChat } from './question-resume.js';
 
   let { q, actions, more = 0, onRun = false } = $props();
   const replies = $derived(actions.state);
   const resuming = $derived(q.id in replies.resuming);
-  const busy = $derived(resuming || replies.sending[q.id]);
+  const dismissing = $derived(q.id in replies.dismissing);
+  const busy = $derived(dismissing || resuming || replies.sending[q.id]);
 </script>
 
 {#if q.tainted}
@@ -15,18 +17,18 @@
     <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
       <path d="M12 4l9 16H3z" /><path d="M12 11v4M12 17.5v.5" />
     </svg>
-    <span>third-party content was in this conversation when the question was asked — read the question itself as possibly not the assistant's own.</span>
+    <span>This run read third-party content. Someone else may have suggested this question.</span>
   </div>
 {/if}
 <div class="question">{q.question}</div>
 {#if more > 1}
-  <div class="note">{more} questions parked on this {onRun ? 'run' : 'task'} — answering one resumes the run, so answer or abandon the others too.</div>
+  <div class="note">{more} questions on this {onRun ? 'run' : 'task'}. Answering one resumes the run. You can dismiss the others.</div>
 {/if}
 {#if resumesInChat(q)}
-  <div class="note">answering continues this conversation as your turn in its chat — it is tracked here, and opens only if you open it.</div>
+  <div class="note">Your answer continues the chat. You can open it here.</div>
 {/if}
 {#if resuming}
-  <div class="note" role="status">resuming — this card clears itself when the run picks it up.</div>
+  <div class="note" role="status">Resuming. This card closes when the run starts.</div>
 {/if}
 {#if q.options?.length}
   <div class="options">
@@ -52,7 +54,12 @@
   {#if !onRun && q.session}
     <button onclick={() => (location.hash = chatHref(q.session))}>open the conversation</button>
   {/if}
-  <button disabled={busy} onclick={() => actions.abandon(q)}>{onRun ? 'Abandon' : 'give up on it'}</button>
+  {#if dismissing}
+    <span class="note" role="status">Dismissing in {HOLD_MS / 1000} seconds. The run stays stopped.</span>
+    <button class="answer" onclick={() => actions.undo(q.id)}>Undo</button>
+  {:else}
+    <button disabled={busy} onclick={() => actions.dismiss(q)}>Dismiss</button>
+  {/if}
 </div>
 
 <style>

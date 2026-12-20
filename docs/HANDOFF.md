@@ -23,8 +23,10 @@ maps which document holds what.
 ## Where the work is
 
 **Autopilot and the work manager (2026-12-18).** Steps 1 to 5 of
-`AUTOPILOT-DESIGN.md` §8 are merged (#1160, then #1161 and #1164) and
-installed at `6b389877b` on 2026-12-19, with the graph at schema 33
+`AUTOPILOT-DESIGN.md` §8 are merged (#1160, then #1161 and #1164),
+and so are the retry of a scheduled run (#1170) and the removal of
+run ratings (#1171). All of it is
+installed at `d07edb08a` on 2026-12-20, with the graph at schema 33
 (mecha-graph #49): the Autopilot page, the
 To do board and card, a task's notes and "now" mark, the bell's
 knowledge of who started a run, and a conclusion read from call rows.
@@ -34,25 +36,33 @@ order for both designs from here. Open work:
   notes, the "now" mark and the working status was exercised on a
   scratch schema-33 graph only. The bell, the page and the board were
   seen in a browser on the live server, read-only.
-- **A manual `mecha trigger run` never rings** (`record.manual`), so
-  "Run again" on a card is silent when it fails. By design; the owner
-  has not been asked whether it should stay.
-- **Questions parked months ago show under Needs you.** They are real
-  and open; nothing ages them out.
-- **Unbuilt in §8 and §13:** Pause all; the live turn and tool on a
-  run card; a quiet token and a no-model pre-check for schedules; a
+- **Merged 2026-12-20 and not yet installed:** Pause all and the quiet
+  token (#1175), a failed manual run ringing the bell, and Dismiss on a
+  parked question. Installed is `d07edb08a`. The three questions parked
+  months ago are still open; the owner can dismiss them once this is
+  installed.
+- **Unbuilt in §8 and §13:** the live turn and tool on a
+  run card; the no-model pre-check for schedules, which has no design; a
   harness-sourced pick for a run's question; and everything from the
   work manager's step 5 on (reading a capture, lanes, the manager
   starting runs). Nothing constructs `StartedBy::Manager` outside a
   test.
-- **Ruled 2026-12-19 and unbuilt:** D2 (one optional verdict, useful /
-  not useful, for every run) in `AUTOPILOT-DESIGN.md` §9. D3 (retry a
-  scheduled run only when no model response came back, at 5, 15 and 30
-  minutes) is built (`trigger::retry`) and has not yet retried a real
-  failed run on this machine. In `WORK-MANAGER-DESIGN.md` §12, W7 asks
+- **D2 and D3 of `AUTOPILOT-DESIGN.md` §9 are settled and installed.**
+  D2 ended as no rating at all: the owner changed the ruling on
+  2026-12-19, so no surface asks for a verdict and reading a result is
+  its own record (`VerdictStore::mark_read`). D3 (retry a scheduled run
+  only when no model response came back, at 5, 15 and 30 minutes) is
+  `trigger::retry`; the installed binary retried a failed slot once, in
+  a scratch home against an unreachable model, and no real schedule has
+  failed that way yet. In `WORK-MANAGER-DESIGN.md` §12, W7 asks
   for nothing to be built, and W6 puts the holding reply after the
-  Reply owed lane (§13) has been used, so it is owed then. No decision
-  in either design is open.
+  Reply owed lane (§13) has been used, so it is owed then. D10 to D12
+  were ruled on 2026-12-20 and are built (a failed manual run rings, a
+  parked question can be dismissed, a run that read outside content
+  never goes quiet). No decision in `AUTOPILOT-DESIGN.md` is open. Once
+  #1172 merges, `WORK-MANAGER-DESIGN.md` §12 holds W16 to W20 as ruled
+  and three open ones, W21 to W23, each designed to its stricter answer
+  until ruled.
 - **A task run recorded by a build before #1122 reads `unknown` in the
   feed**, for as long as it stays in the window the feed reads.
 - **A torn line in the notification log survives every cut**, and the
@@ -123,12 +133,12 @@ detection kept, and `mecha sessions calls` reads the call rows; HISTORY
 has the entry. Since then (2026-12-19) a run that ends in an error
 records its class, each repeat crossing is a record, and the report
 derives emotion readings from the stored conditions (`emotion.rs`);
-HISTORY has that entry too. Installed (`6b389877b`, 2026-12-19): all
+HISTORY has that entry too. Installed (`d07edb08a`, 2026-12-20): all
 of it, the repeat record and the readings (#1150) included. Open work:
 - **Nothing acts on the call report or the readings yet.** They are
   observational by design. The next step is the control call that
-  records and delivers nothing (#1162, merged 2026-12-19 and not yet
-  installed, off by default), then
+  records and delivers nothing (#1162, installed at `d07edb08a` on
+  2026-12-20 and off: the live config has no `control_call` key), then
   the first delivered control, recall, as a paired experiment.
 - **#1150 must reach both machines together**: a build without it
   refuses a memory-marked chat whose file holds a repeat line.
