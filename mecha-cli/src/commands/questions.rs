@@ -72,6 +72,15 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             "Only the owner can close a question without answering it."
         );
     }
+    // An answer is the owner's words to a waiting run. A model that could
+    // type it would be answering its own question in the owner's name, and
+    // an approved shell call is a yes to the command, not the sentence.
+    if matches!(args.cmd, Some(Cmd::Answer { .. })) {
+        anyhow::ensure!(
+            super::actor::acting_actor() == mecha_core::closure::Actor::Owner,
+            "Only the owner can answer a question."
+        );
+    }
     match args.cmd.unwrap_or(Cmd::List { all: false }) {
         Cmd::List { all } => list(all),
         Cmd::Show { question } => show(&question),

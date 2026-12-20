@@ -175,6 +175,20 @@ pub enum Paused {
     },
 }
 
+impl Paused {
+    /// The same sentence as `Display`, with the time on the owner's clock.
+    /// `Display` keeps UTC for a reader that has no zone to hand.
+    pub fn said_in(&self, tz: Tz) -> String {
+        match self {
+            Self::Since { since } => format!(
+                "Schedules are paused since {}",
+                since.with_timezone(&tz).format("%a %-d %b %H:%M %Z")
+            ),
+            Self::Unreadable { .. } => self.to_string(),
+        }
+    }
+}
+
 impl std::fmt::Display for Paused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -1676,6 +1690,24 @@ pub use crate::runmarker::RunMarker;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pause_is_said_on_the_owners_clock() {
+        let pause = Paused::Since {
+            since: "2026-12-20T02:04:00Z".parse().unwrap(),
+        };
+        assert_eq!(
+            pause.said_in(chrono_tz::America::New_York),
+            "Schedules are paused since Sat 19 Dec 21:04 EST"
+        );
+        let broken = Paused::Unreadable {
+            error: "not json".into(),
+        };
+        assert_eq!(
+            broken.said_in(chrono_tz::America::New_York),
+            broken.to_string()
+        );
+    }
+
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {

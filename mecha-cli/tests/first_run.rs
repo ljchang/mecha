@@ -1073,6 +1073,11 @@ fn dismiss_keeps_the_record_out_of_the_queue_and_refuses_an_answer() {
                 assert!(String::from_utf8_lossy(&refused.stderr).contains("Only the owner"));
                 assert!(store.get(&q.id).unwrap().is_open());
             }
+            let refused = run(&["questions", "answer", &q.id, "--unattended", "small"]);
+            assert!(!refused.status.success());
+            assert!(String::from_utf8_lossy(&refused.stderr).contains("Only the owner can answer"));
+            assert!(store.get(&q.id).unwrap().is_open());
+            assert!(!home.path().join("taskruns/task.running").exists());
         }
     }
     let result = run(&["questions", "dismiss", "--", QuestionStore::short(&q.id)]);
