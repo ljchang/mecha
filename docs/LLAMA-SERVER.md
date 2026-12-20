@@ -475,14 +475,15 @@ machine from starting is one people turn off.
   that sends *no* template kwargs has no dependency on the model's template and
   survives a model swap.
 - **`reasoning_effort` is each template's own vocabulary.** Read from the
-  embedded templates of every GGUF the router served on 2026-11-23, and
-  Qwen4's on 2026-12-05:
+  embedded templates of every GGUF the router served on 2026-11-23,
+  Qwen4's on 2026-12-05 and Muse Glimmer's on 2026-12-19:
 
   | template | reads it | accepts | default |
   |---|---|---|---|
   | Inkling 2 Mini (base and graft) | yes | `none` `minimal` `low` `medium` `high` `xhigh` `max` (or a float in [0, 0.99], which mecha cannot send: the field is a string, and a quoted number misses the named-level map) | 0.9 |
   | Qwen3.8-27B (all three) | yes | `low` `medium` `xhigh`; `high` becomes `xhigh`; anything else raises | `xhigh` |
   | Qwen4-35B-A3B (2026-12-05) | yes, and `enable_thinking` beside it | `xhigh` `high` `low` `off`; anything else raises, `none` included. Only an entry may name one, never its preset: a preset's level meets every pass that turns thinking off (below), and nothing in mecha checks a preset for it | `high` |
+  | Muse Glimmer 1.5 30B (2026-12-19) | yes, and nothing else: `enable_thinking` is ignored | `low` `medium` `high` `xhigh`; anything else raises, `none` and `off` included. There is no off | `xhigh` |
   | Qwen3.6-35B (both), Gemma 4 | no | ignored | — |
 
   Qwen4's template also raises on a **conflicting pair**: `enable_thinking`
@@ -547,6 +548,15 @@ machine from starting is one people turn off.
   persona replies from ~730 tokens to ~160. A preset's `low` measured the same
   as the provider's on b12977 (2026-12-05): less thinking than the template's
   default, and the thinking switch still ignored.
+
+  Muse Glimmer's presets name `medium` (`start-router.sh` and the catalog's
+  entry). Its template has no off and defaults to `xhigh`, so without a
+  preset level every pass that declines thinking would get the most of it.
+  `medium` scored 40/40 on code mode's held-out runs at 22 s a run (`xhigh`
+  40/40 at 26 s, `low` 38/40 at 17 s), and on a 53k-token document of random
+  words it answered both times, where 3 of 4 runs at `xhigh` copied the
+  document into their reasoning until the token cap (GB10, b13523,
+  2026-12-20).
 
   Qwen4 goes the other way: at its default `high` it often judges an agentic
   step too simple to think about, and its model card warns of exactly that.

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The engine is pinned to llama.cpp b13523.** Measured against b13129
+  on every model the GB10 serves: the same tool-call, recall and vision
+  results, and no measurable change in speed on Qwen4.
+- **Intel Macs are no longer offered llama.cpp.** It stopped publishing a
+  macOS build for Intel processors, so on one `mecha setup chat` declines,
+  and so does enabling a feature that needs the embeddings or OCR server.
+  Each says why. A hosted provider, or a `llama-server` you run yourself,
+  still works.
+
 - **Run now**, **Run again** and `mecha trigger run` ring the bell on
   failure or when a run needs you. A clean finish stays quiet.
 - **Dismiss** closes a parked question and clears its alert. You have
@@ -30,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no text. A program written in a run that ended clean now counts as clean.
 
 ### Added
+
+- **Muse Glimmer 1.5 30B in the model catalog** (`mecha model add
+  muse-glimmer-1.5-30b`, 128 GB machines), with its vision projector and
+  drafter. It is a dense model: about half Qwen4's speed on prose and chat
+  on the GB10, and 40 of 40 on code mode's held-out tasks.
 
 - **Pause all** in Autopilot or run `mecha trigger pause` to stop
   schedules and retries. **Resume** or `mecha trigger resume` applies
