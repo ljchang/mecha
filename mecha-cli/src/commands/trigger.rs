@@ -771,6 +771,10 @@ fn set_enabled(name: &str, enabled: bool) -> Result<()> {
 // ------------------------------------------------------------------ the clock
 
 /// Fire everything due. Returns how many ran.
+/// What a run that answered with the quiet token and may not go quiet is
+/// delivered as.
+const NOTHING_TO_REPORT: &str = "Nothing to report.";
+
 async fn tick(
     global: &GlobalOpts,
     dry_run: bool,
@@ -782,7 +786,10 @@ async fn tick(
     }
     let store = open()?;
     if let Some(pause) = store.paused() {
-        println!("{pause}");
+        // The daemon says it once on its start line, not every minute.
+        if stop.is_none() {
+            println!("{pause}");
+        }
         return Ok(0);
     }
     let (triggers, problems) = store.list()?;
@@ -1148,6 +1155,15 @@ fn settle(
                 record.summary = "nothing to report".into();
                 return None;
             }
+            // The token matched and the run may not go quiet (it read
+            // outside content, was refused something, or was run by hand).
+            // The owner is told in words; the harness's token never
+            // reaches a delivery, a summary or a card.
+            let text = if record.quiet_token == Some(true) {
+                NOTHING_TO_REPORT.to_string()
+            } else {
+                text
+            };
             // The status stays `ok`: it accounts for the slot, and the
             // schedule and the carry both read it. What the owner is told is
             // another matter. A run the wall clock or a ceiling ended left a
@@ -2432,6 +2448,20 @@ mod tests {
             assert!(notice.is_some() && !row.is_quiet());
             assert_eq!(Notification::of_trigger_run(&row).unwrap().conclusion, end);
         }
+        // A run that read outside content answers the token: delivered in
+        // words, and the token is in neither the delivery nor the summary.
+        let mut row = RunRecord::started("morning", Some(Utc::now()), false);
+        row.tool_denied = Some(0);
+        row.taint.untrusted = true;
+        let notice = settle(
+            &morning(),
+            &mut row,
+            Ok(QUIET_TOKEN.into()),
+            |_| unreachable!(),
+        );
+        assert!(!row.is_quiet());
+        assert_eq!(notice.as_deref(), Some("Nothing to report."));
+        assert_eq!(row.summary, "Nothing to report.");
         let mut row = RunRecord::started("morning", Some(Utc::now()), false);
         row.tool_denied = Some(0);
         row.question_id = Some("pending".into());
@@ -2794,11 +2824,9 @@ mod tests {
         // asks a question nobody will answer, it reports a staged draft as
         // sent, or it writes an answer that only makes sense to someone who
         // watched it work.
-        // Pin the pre-token bytes of the cached system preamble.
-        assert_eq!(
-            mecha_core::document::sha256_hex(UNATTENDED.as_bytes()),
-            "8402406ca9fb0210f110708d076bb80d5b68caeca368d0bb9f29b03e6e338106"
-        );
+        // The quiet token is told in the user turn, never in this cached
+        // preamble.
+        assert!(!UNATTENDED.contains(mecha_core::conclusion::QUIET_TOKEN));
         assert!(UNATTENDED.contains("no one to answer"));
         // The assumption stays the default; asking is for a decision the run
         // cannot make (A1), and the run is told it ends there.

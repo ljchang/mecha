@@ -422,7 +422,8 @@ drafts or questions can finish quietly, and only if it read nothing from
 outside (mail, a web page, search results). A run that read outside
 content always delivers its answer, because that content could have told
 the model to stay quiet. A run you start by hand still delivers its
-answer.
+answer. When such a run has nothing to share, what you receive is the
+sentence "Nothing to report."
 
 A quiet run keeps its `ok` slot. It skips `notify`, the bell and Results.
 Autopilot shows a collapsed, read card in **Finished**. `mecha trigger runs`

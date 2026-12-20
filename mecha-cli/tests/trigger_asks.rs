@@ -182,7 +182,11 @@ async fn pause_preserves_the_slot_and_only_a_scheduled_token_skips_delivery() {
     assert!(seen.lock().unwrap().is_empty());
 
     run(&["trigger", "run", "morning"]).await;
-    assert_eq!(std::fs::read_to_string(&notified).unwrap(), QUIET_TOKEN);
+    // Run by hand it is delivered, in words and never as the token.
+    assert_eq!(
+        std::fs::read_to_string(&notified).unwrap(),
+        "Nothing to report."
+    );
     std::fs::remove_file(&notified).unwrap();
     run(&["trigger", "resume"]).await;
     run(&["trigger", "tick"]).await;

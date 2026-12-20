@@ -121,7 +121,9 @@ Rules that carry it:
   be `[nothing to report]`, exactly. Only a clean `Done` counts, with no
   refusals, blocked sends, drafts or questions, in a run that read no
   outside content: a run that read mail or a page cannot be quiet, since
-  what it read could have told it to say the token. Manual runs still deliver.
+  what it read could have told it to say the token. A run that answers
+  the token and may not go quiet is delivered as "Nothing to report.",
+  in words; the token itself never reaches the owner. Manual runs still deliver.
   The outcome stays `Done`. (Hermes Agent's rule, read from its code.)
 - **A cut-off run is never delivered as an answer.** The ledger's status
   stays `ok`, because it accounts for the slot and the schedule reads it;
