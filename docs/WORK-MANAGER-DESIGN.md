@@ -6,7 +6,7 @@ which decisions are ruled, and §13 which steps are built.** Since
 2026-12-18 this design and `AUTOPILOT-DESIGN.md` are built as one
 sequence, on the owner's word; §13 is that sequence. §9.1, how work on
 a mail thread is agreed before it starts, was added on 2026-12-19 with
-decisions W10 to W21.
+decisions W10 to W22.
 
 It follows three web research passes (what AI assistants call a project,
 the evidence on tags against folders, and thirty years of systems that
@@ -253,9 +253,9 @@ One card for a task wherever it shows. Opened, it has four parts.
   these, and on a task seeded from a mail thread they derive from what a
   third party sent. So they carry the run's taint badge, and when
   outside content was in the run's conversation they sit behind the
-  same warning a parked question does today. In the work row of a mail
-  job §9.1 draws this as one provenance mark a row, and keeps the
-  warning for text about to leave. They are never copied into
+  same warning a parked question does today. W22 asks whether a mail
+  job's brief may draw its steps with a provenance mark instead
+  (§9.1); text about to leave keeps the warning either way. They are never copied into
   Activity, the bell or the log. This keeps both promises: §4 puts the
   plan in front of the owner, who must be able to read it to approve
   it, and Activity stays words the harness chose.
@@ -486,7 +486,9 @@ the next.
   answers, and the check is built on it. One job is several runs, so a
   source is looked up in everything the item's sessions ever held
   (`Session::messages_ever`) and never in a live conversation, where
-  a compacted result is only a marker that it went stale.
+  a compacted result is only a marker that it went stale. That walk
+  reads one transcript today; reading across an item's sessions is new
+  code the step writes.
 
 **The planning conversation.**
 
@@ -496,10 +498,13 @@ the next.
   `MAIL-UX-DESIGN.md` §0: the harness still puts no prose into any
   prompt (`Record::for_privileged_run`). The model reads the message by
   a call it makes, and the taint records it.
-- **What it writes carries a quiet mark.** The plan, the preview and
-  the messages derive from what a third party sent. On a mail job that
-  is every row, so the row shows one small provenance mark, and the
-  full warning §6 describes is kept for text about to leave.
+- **What it writes is marked by field.** Everything in the brief
+  derives from what a third party sent, so a warning on every line
+  would be a warning on none. The two fields that are text about to
+  leave, the preview and each message to a person, keep the full
+  warning §6 describes. The recommendation (W22, open) is that the
+  steps and the done-when line take one small provenance mark
+  instead. Until that is ruled they take the warning too.
 - **It fills the brief and sends nothing**, the shape `mail_write` has
   with the compose form.
 - **The job's prompt is the approved brief, and it carries the planning
@@ -520,7 +525,7 @@ the next.
 map. A job started from mail holds private data and outside content from
 its first turn. It reads, it searches through the blind backends, it
 writes a report into its own folder, and everything it would send is
-staged. One thing mail asks for often is refused: opening a link the
+staged. The one thing W17 could except is the nudge. One thing mail asks for often is refused: opening a link the
 message carries, since `http_fetch` takes a URL the model writes. A tool
 that opens a message's link by its position could be argued as
 `mail_message_pdf` was (`effect::fetches_fixed`), and that argument is
@@ -569,7 +574,11 @@ that opens a message's link by its position could be argued as
   run's: the run that sent the request has ended, and `Conclusion`
   gains no word for it. No product the research found draws the two
   apart.
-- **A nudge is fixed wording** (W17).
+- **A nudge is fixed wording** (W17, open). No model writes it. If it
+  is ruled to go without approval it is the one send here that skips
+  the outbox, to an address that came from a brief a model wrote and
+  the owner approved at Start. Until it is ruled a nudge is a staged
+  draft.
 - **The reply to the sender is always the owner's release.** The person
   who wrote the message is the one recipient an injection wants.
 - **The aim is two acts per job**: Start, and sending the finished
@@ -722,7 +731,7 @@ corrected.
 ## 12. Decisions for the owner
 
 Each has a recommendation. W1 to W5, W8 and W9 were ruled by the owner on
-2026-12-18, and W6, W7 and W10 to W15 on 2026-12-19. W16 to W21 are
+2026-12-18, and W6, W7 and W10 to W15 on 2026-12-19. W16 to W22 are
 open.
 
 **W1. Does mecha start work on a capture without being asked?**
@@ -861,6 +870,13 @@ either answer.
   (recommended).
 - Any message on an outreach thread.
 
+**W22. Does every line of a mail job's brief sit behind §6's warning?**
+Until this is ruled, yes.
+- No. The preview and each message to a person keep the warning,
+  since they are text about to leave. The steps and the done-when line
+  take one small provenance mark (recommended).
+- Yes, every line.
+
 **Earlier rulings this changes**, to be confirmed with the decisions
 above:
 
@@ -875,7 +891,7 @@ above:
 | J4, `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` | Jobs is a Tasks sub-tab | Autopilot takes it, as that design proposed |
 | D5, D6, `AUTOPILOT-DESIGN.md` | open | §5 |
 | §14, this design | no automatic sending of anything | W17, if ruled: a nudge in fixed wording |
-| §6, this design | what mecha wrote in a run that held outside content sits behind a warning | §9.1: on a mail job one provenance mark a row; the warning is kept for text about to leave |
+| §6, this design | what mecha wrote in a run that held outside content sits behind a warning | W22, if ruled: in a mail job's brief the steps and done-when take a provenance mark; text about to leave keeps the warning |
 | D4, `TASK-AGENT-DESIGN.md` | no model writes a run's seed | W10: a job started from a brief is seeded by it; the owner approved the brief and the run carries its taint (§9.1). Unchanged for every other run |
 
 Unchanged, and relied on: the typed extraction (`MAIL-UX-DESIGN.md` §0),

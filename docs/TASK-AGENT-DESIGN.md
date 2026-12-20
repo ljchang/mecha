@@ -276,12 +276,6 @@ project-neighbourhood context (`kg_related` on the project node) is
 therefore likely worth its prefix cost — but it is measured in Phase 4, not
 assumed in Phase 1.
 
-> **One exception, ruled 2026-12-19.** A job started from a brief the owner
-> agreed beside a mail thread is seeded by that brief, which a model wrote.
-> The owner reads the brief before it starts and the run carries the
-> planning conversation's taint from its first turn. The argument is in
-> `WORK-MANAGER-DESIGN.md` §9.1 (W10). Every other run keeps this decision.
-
 > **Amended 2026-08-26, when Phase 5 was built.** The decision holds — the
 > seed is still built by code from the record, and no model writes it. What
 > changes is the *assembler*: it points, and does not paste.
@@ -324,6 +318,12 @@ assumed in Phase 1.
 > 2026-08-26, and whether a run follows the pointer is a scan of task-titled
 > transcripts for a call to the tool the seed named. Paste only if they do
 > not.
+
+> **One exception, ruled 2026-12-19.** A job started from a brief the owner
+> agreed beside a mail thread is seeded by that brief, which a model wrote.
+> The owner reads the brief before it starts and the run carries the
+> planning conversation's taint from its first turn. The argument is in
+> `WORK-MANAGER-DESIGN.md` §9.1 (W10). Every other run keeps this decision.
 
 **D5 — State is derived from the record, never self-reported.** Linear
 derives an agent session's state from the last emitted activity; the agent
