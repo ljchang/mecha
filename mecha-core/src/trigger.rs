@@ -159,6 +159,33 @@ fn default_permission() -> PermissionMode {
     PermissionMode::ReadOnly
 }
 
+const PAUSE_FILE: &str = "pause.json";
+
+/// The owner's switch. Only a missing file permits a scheduled start.
+/// A damaged row has no trustworthy timestamp, but still stops the clock.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Paused {
+    Since {
+        since: DateTime<Utc>,
+    },
+    #[serde(skip_deserializing)]
+    Unreadable {
+        error: String,
+    },
+}
+
+impl std::fmt::Display for Paused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Since { since } => write!(f, "Schedules are paused since {since}"),
+            Self::Unreadable { error } => {
+                write!(f, "Schedules are paused. Cannot read pause.json: {error}")
+            }
+        }
+    }
+}
+
 /// One scheduled prompt.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -621,6 +648,7 @@ impl Trigger {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Due {
+    Paused(Paused),
     /// Fire, for this slot.
     Now {
         slot: DateTime<Utc>,
@@ -790,6 +818,14 @@ pub struct RunRecord {
     /// written before a trigger could ask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question_id: Option<String>,
+    /// The entire trimmed answer matched the harness token. Only the
+    /// observation is stored. Older readers ignore it and keep the slot.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "retry::optional"
+    )]
+    pub quiet_token: Option<bool>,
     /// The original fire is attempt one, implicit on old and ordinary rows.
     #[serde(
         default,
@@ -833,6 +869,7 @@ impl RunRecord {
             carried_from: None,
             carry_error: None,
             question_id: None,
+            quiet_token: None,
             attempt: None,
             retry: None,
         }
@@ -1005,6 +1042,65 @@ impl TriggerStore {
 
     pub fn path_of(&self, name: &str) -> PathBuf {
         self.root.join(format!("{name}.toml"))
+    }
+
+    /// Also used by read-only views that must not create the store.
+    pub fn paused_at(root: &Path) -> Option<Paused> {
+        let path = root.join(PAUSE_FILE);
+        // A dangling link is present. Never follow it or wait on a pipe.
+        match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => {
+                return Some(Paused::Unreadable {
+                    error: e.to_string(),
+                })
+            }
+            Ok(m) if !m.is_file() => {
+                return Some(Paused::Unreadable {
+                    error: "expected a regular file".into(),
+                })
+            }
+            Ok(_) => {}
+        }
+        let read = std::fs::read(path)
+            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(Into::into));
+        Some(read.unwrap_or_else(|e| Paused::Unreadable {
+            error: e.to_string(),
+        }))
+    }
+
+    pub fn paused_default() -> Option<Paused> {
+        match Self::default_root() {
+            Ok(root) => Self::paused_at(&root),
+            Err(e) => Some(Paused::Unreadable {
+                error: e.to_string(),
+            }),
+        }
+    }
+
+    pub fn paused(&self) -> Option<Paused> {
+        Self::paused_at(&self.root)
+    }
+
+    /// Repeating the request keeps the original time, even across processes.
+    pub fn pause(&self) -> Result<Paused> {
+        let _lock = self.lock()?;
+        if let Some(pause) = self.paused() {
+            return Ok(pause);
+        }
+        let pause = Paused::Since { since: Utc::now() };
+        let tmp = self.root.join("pause.json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec(&pause)?)?;
+        std::fs::rename(tmp, self.root.join(PAUSE_FILE))?;
+        Ok(pause)
+    }
+
+    pub fn resume(&self) -> Result<()> {
+        let _lock = self.lock()?;
+        match std::fs::remove_file(self.root.join(PAUSE_FILE)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other.context("removing the schedule pause"),
+        }
     }
 
     pub fn ledger_path(&self) -> PathBuf {
@@ -1205,6 +1301,15 @@ impl TriggerStore {
     pub fn append_run(&self, record: &RunRecord) -> Result<()> {
         use std::io::Write;
         let _lock = self.lock()?;
+        // Pause can win after the preview, even on the overlap path.
+        // A claimed run, in contrast, must always record its outcome.
+        if matches!(
+            record.status,
+            RunStatus::SkippedOverlap | RunStatus::SkippedStale
+        ) && self.paused().is_some()
+        {
+            return Ok(());
+        }
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .read(true)
@@ -1890,6 +1995,85 @@ mod tests {
         fire.finish(store, minute(at));
         store.append_run(&fire.record).unwrap();
         fire.record
+    }
+
+    #[test]
+    fn pause_leaves_the_clock_and_ledger_alone_until_catch_up() {
+        for (rule, fires) in [
+            (CatchUp::Always, true),
+            (CatchUp::Never, false),
+            (CatchUp::Within(chrono::Duration::minutes(15)), true),
+            (CatchUp::Within(chrono::Duration::minutes(5)), false),
+        ] {
+            let (_dir, store, mut t) = retry_fixture();
+            t.catch_up = rule;
+            store.save(&t, false).unwrap();
+            let before = plan(&store, &t, minute(0));
+            assert!(matches!(before.due, Due::Now { .. }));
+            let pause = store.pause().unwrap();
+            assert_eq!(store.pause().unwrap(), pause);
+            assert_eq!(plan(&store, &t, minute(10)).due, Due::Paused(pause));
+            assert!(before.claim(&store, &t, minute(0), None).unwrap().is_none());
+            assert!(!store.ledger_path().exists());
+            store.resume().unwrap();
+            store.resume().unwrap();
+            match plan(&store, &t, minute(10)).due {
+                Due::Now { slot } if fires => assert_eq!(slot, minute(0)),
+                Due::Stale { slot, .. } if !fires => assert_eq!(slot, minute(0)),
+                other => panic!("{rule}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn pause_keeps_a_retry_ticket_without_extending_its_window() {
+        let (_dir, store, mut t) = retry_fixture();
+        t.catch_up = CatchUp::Within(chrono::Duration::minutes(20));
+        store.save(&t, false).unwrap();
+        let failed = fail(&store, start(&store, &t, 0), 0);
+        let retry = plan(&store, &t, minute(5));
+        assert_eq!(retry.attempt, 2);
+        store.pause().unwrap();
+        assert!(matches!(plan(&store, &t, minute(5)).due, Due::Paused(_)));
+        assert!(retry.claim(&store, &t, minute(5), None).unwrap().is_none());
+        assert_eq!(store.retry_at(&failed, minute(5)), None);
+        assert_eq!(store.runs().unwrap().len(), 1);
+        store.resume().unwrap();
+        assert_eq!(plan(&store, &t, minute(6)), retry);
+        store.pause().unwrap();
+        store.resume().unwrap();
+        assert!(matches!(plan(&store, &t, minute(21)).due, Due::Not { .. }));
+    }
+
+    #[test]
+    fn pausing_after_claim_keeps_the_run_and_suppresses_an_overlap_skip() {
+        let (_dir, store, t) = retry_fixture();
+        let mut fire = start(&store, &t, 0);
+        store.mark_running(&t.name, fire.record.slot).unwrap();
+        let later = plan(&store, &t, minute(60));
+        store.pause().unwrap();
+        assert!(later.claim(&store, &t, minute(60), None).unwrap().is_none());
+        assert!(!store.ledger_path().exists());
+        assert!(!store.cancel_requested(&t.name));
+        fire.finish(&store, minute(61));
+        store.append_run(&fire.record).unwrap();
+        assert_eq!(store.runs().unwrap()[0].slot, Some(minute(0)));
+    }
+
+    #[test]
+    fn damaged_pause_is_still_a_pause() {
+        let (_dir, store, t) = retry_fixture();
+        let path = store.root().join("pause.json");
+        for link in [false, true] {
+            if link {
+                std::os::unix::fs::symlink("gone", &path).unwrap();
+            } else {
+                std::fs::write(&path, "{").unwrap();
+            }
+            assert!(matches!(store.paused(), Some(Paused::Unreadable { .. })));
+            assert!(matches!(plan(&store, &t, minute(0)).due, Due::Paused(_)));
+            store.resume().unwrap();
+        }
     }
 
     #[test]

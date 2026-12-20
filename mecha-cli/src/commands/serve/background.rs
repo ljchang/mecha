@@ -142,6 +142,8 @@ pub(super) struct RunRow {
     pub finished_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
     /// The session id *Open chat* resumes (`#chat/<id>`) — never a chat key,
     /// which that route would look up as a session and 404 (review of #904).
     pub session: Option<String>,
@@ -190,6 +192,7 @@ impl RunRow {
             started_at: None,
             finished_at: None,
             retry_at: None,
+            quiet: false,
             session: None,
             question: None,
             taint: None,
@@ -212,11 +215,12 @@ pub async fn list(State(state): St) -> Response {
     // Store reads off the executor — a slow disk must not stall the SSE
     // streams and approval cards this process is also holding — and beside
     // the systemctl calls rather than after them.
-    let (tasks, stores, history, jobs) = tokio::join!(
+    let (tasks, stores, history, jobs, pause) = tokio::join!(
         task_section(&state, now),
         tokio::task::spawn_blocking(move || default_stores(now)),
         tokio::task::spawn_blocking(super::results::history),
         jobs(OsStr::new("systemctl"), SYSTEMCTL_TIMEOUT),
+        tokio::task::spawn_blocking(TriggerStore::paused_default),
     );
     let (mut triggers, mut follow_ups) = match stores {
         Ok(pair) => pair,
@@ -240,6 +244,7 @@ pub async fn list(State(state): St) -> Response {
         _ => true,
     };
     Json(serde_json::json!({
+        "pause": pause.unwrap_or_else(|e| Some(mecha_core::trigger::Paused::Unreadable { error: e.to_string() })),
         "results_error": results_error,
         "triggers": triggers,
         "tasks": tasks,
@@ -606,6 +611,7 @@ pub(super) fn trigger_row(
     row.session = r.session_id.clone();
     row.question = r.question_id.clone();
     row.taint = trigger_taint(r, sessions);
+    row.quiet = r.is_quiet();
     row.summary = first_line(&r.summary);
     row.detail = detail;
     row.set_ending(r.ending_in(sessions));

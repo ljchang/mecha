@@ -10066,6 +10066,17 @@ answer and the detached child's startup grace together on both pages.
 `stopTask` and `scheduleAction` also serve the original panes. Drafts
 owns review. `draftRoute` looks up a pending id only on a tap.
 
+**Pause all is shared by both tabs.** The banner reads the owner's
+`pause.json` through `/api/background`. A damaged file still means paused.
+Jobs hides next times without changing `enabled`. Run now and Run again
+both use `mecha trigger run` and stay available (§Triggers).
+
+**A quiet scheduled run is already read.** `RunRecord::is_quiet` requires
+the exact trimmed token and a clean `Done`. `background::trigger_row` carries
+that fact to `results::History::result` and the collapsed card in Finished.
+Writing a read mark for it could clear an earlier answer the owner has yet
+to see. The run still counts for the doctor's zero-call check.
+
 **Read marks belong to a run** (`AUTOPILOT-DESIGN.md` §9, D2).
 `results::run_id` uses the session id for a finished schedule run and
 `followup:<workflow id>` for a woken follow-up. Several follow-ups can
@@ -10330,6 +10341,29 @@ remembers. That is what makes `tick --dry-run` an honest preview instead of a
 second implementation of the schedule, and what lets the daemon be a dumb
 once-a-minute loop (`scripts/mecha-triggers.service`).
 
+**Pause all is the owner's file.** Only `mecha trigger pause`, `resume`
+and the owner-guarded `POST /api/autopilot/pause` change `pause.json` in
+the trigger store. `TriggerStore::paused` treats an unreadable file as a
+pause with an unknown start. Only absence permits a start. An older clock
+ignores the file and will still fire. `TriggerStore::scheduled` checks it
+and `Scheduled::claim` checks again under the store lock, since another
+run can take minutes between preview and claim. No skipped slots are
+written during a pause. Resume leaves `Trigger::due` and the retry window
+to decide as usual. Manual runs bypass the clock, and an attempt already
+claimed finishes and writes its row. Tasks and follow-ups keep running.
+
+**The token can quiet only a clean scheduled answer.** The trigger's first
+user turn carries the instruction, including on a manual run, keeping the
+cached prefix stable. `RunRecord::record_quiet_token` compares the whole
+trimmed final answer with `conclusion::QUIET_TOKEN`, case for case, before
+the summary is shortened. The optional `quiet_token` records only that
+match. `RunRecord::is_quiet` also needs a scheduled slot, `Done`, known
+zero refusals, no blocked send, no staging and no question. A single
+refusal can still conclude `Done`. A quiet run keeps its `ok` slot and
+skips delivery. A token spends none of the carry lookback. Older readers
+ignore the field, keep the slot and may show an unread result or carry
+the token from the transcript.
+
 **A row's `status` accounts for the slot; `conclusion()` says how the run
 ended.** The two are kept apart on purpose. A run its wall clock ended is
 `ok` in the ledger, because the slot was used and the schedule and the carry
@@ -10401,8 +10435,9 @@ Five decisions, each of which is a bug if undone:
   writes `allow` only when `--yes` was passed. Note what read-only does not
   block: an outbox-routed call still stages, because staging executes
   nothing. Draft-my-replies-overnight needs no privilege at all, which makes
-  the safe shape also the useful one. `ask_user` is absent by construction —
-  it is only ever registered by a front-end that owns a human.
+  the safe shape also the useful one. The trigger runner registers
+  `ask_user` with a `ParkingAsker` when it can open the question store.
+  A parked question ends the run and waits for the owner.
 - **A manual run is evidence, not a fire.** `mecha trigger run x` records a
   row with no slot, so it never advances the marker. Testing a trigger must
   not silently disarm the schedule it was testing.

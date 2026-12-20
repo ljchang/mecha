@@ -84,6 +84,7 @@ pub(super) struct Job {
     /// with nobody reading it, so every run starts as one that has read
     /// outside content (`Trigger::prompt_taint`).
     pub outside: bool,
+    pub paused: bool,
     pub next: Option<DateTime<Utc>>,
     pub running: Option<Running>,
     /// Why the run marker could not be read: whether it is running is
@@ -263,6 +264,7 @@ fn job_of(
     last: Option<&RunRecord>,
     fallback: Option<Tz>,
     now: DateTime<Utc>,
+    paused: bool,
 ) -> Job {
     let (running, running_unknown) = match store.live_marker(&t.name) {
         Ok(m) => (
@@ -292,11 +294,18 @@ fn job_of(
             .as_ref()
             .map(|_| t.accepted_by.map_or("unknown", |by| by.as_str())),
         outside: t.prompt_taint.is_some_and(|t| t.untrusted),
-        next: t.enabled.then(|| t.next_fire(now, fallback)).flatten(),
+        paused,
+        next: (t.enabled && !paused)
+            .then(|| t.next_fire(now, fallback))
+            .flatten(),
         running,
         running_unknown,
         last: last.map(|r| Last {
-            status: status_word(r.status),
+            status: if r.is_quiet() {
+                "nothing to report"
+            } else {
+                status_word(r.status)
+            },
             at: r.finished_at.unwrap_or(r.started_at),
             manual: r.manual,
             session: r.session_id.clone(),
@@ -345,14 +354,16 @@ fn read_jobs() -> Result<serde_json::Value, String> {
             !missing.is_empty()
         })
         .map_err(|e| format!("reading the run ledger: {e:#}"))?;
+    let pause = store.paused();
     let jobs: Vec<Job> = triggers
         .iter()
-        .map(|t| job_of(&store, t, last.get(&t.name), fallback, now))
+        .map(|t| job_of(&store, t, last.get(&t.name), fallback, now, pause.is_some()))
         .collect();
     Ok(serde_json::json!({
         // Asked only when there is a job it would matter to: it forks
         // `pgrep` and `crontab -l`, and the page polls. Null is "not asked".
         "scheduler": (!jobs.is_empty()).then(crate::commands::setup::scheduler_installed),
+        "pause": pause,
         "jobs": jobs,
         "problems": problems,
         "default_timezone": default_timezone,
@@ -584,9 +595,32 @@ fn save_blocking(body: SaveBody) -> Response {
     Json(serde_json::json!({
         "ok": true,
         "version": version_of(&store.path_of(&name)),
-        "next": t.enabled.then(|| t.next_fire(now, fallback)).flatten(),
+        "next": (t.enabled && store.paused().is_none()).then(|| t.next_fire(now, fallback)).flatten(),
     }))
     .into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PauseBody {
+    paused: bool,
+}
+
+/// POST /api/autopilot/pause changes only the owner's store switch.
+pub async fn pause(Json(body): Json<PauseBody>) -> Response {
+    blocking(move || {
+        match TriggerStore::open_default().and_then(|store| {
+            if body.paused {
+                store.pause().map(Some)
+            } else {
+                store.resume().map(|()| None)
+            }
+        }) {
+            Ok(pause) => Json(serde_json::json!({ "pause": pause })).into_response(),
+            Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+        }
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -957,6 +991,79 @@ mod tests {
             .await
             .unwrap();
         (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    #[tokio::test]
+    async fn quiet_rows_are_read_without_clearing_an_earlier_result() {
+        let _home = crate::testenv::HomeGuard::new("jobs-quiet");
+        let store = TriggerStore::open_default().unwrap();
+        let mut r = RunRecord::started("sweep", Some(Utc::now()), false);
+        r.tool_denied = Some(0);
+        r.session_id = Some("earlier".into());
+        store.append_run(&r).unwrap();
+        r.session_id = Some("quiet".into());
+        r.record_quiet_token(mecha_core::conclusion::QUIET_TOKEN);
+        store.append_run(&r).unwrap();
+        store.pause().unwrap();
+        let feed = super::super::review::JSON_CHILD_EXE
+            .scope("/bin/false".into(), get("/api/background"))
+            .await;
+        assert!(feed["pause"]["since"].is_string());
+        let rows = &feed["triggers"]["rows"];
+        assert_eq!(rows[0]["quiet"], true);
+        assert_eq!(rows[0]["result"]["unread"], false);
+        assert_eq!(rows[1]["result"]["unread"], true);
+        let results = get("/api/results").await;
+        assert_eq!(results["cards"][0]["id"], "earlier");
+        assert_eq!(
+            post("/api/results/read", serde_json::json!({"id":"quiet"}))
+                .await
+                .0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(get("/api/results?count=1").await["count"], 1);
+        assert_eq!(
+            get("/api/results?schedule_run=quiet").await["cards"],
+            serde_json::json!([])
+        );
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_can_pause_and_resume_schedules() {
+        use axum::{body::Body, http::Request};
+        use tower::util::ServiceExt;
+        let _home = crate::testenv::HomeGuard::new("jobs-pause");
+        let store = TriggerStore::open_default().unwrap();
+        store
+            .save(
+                &Trigger::new("sweep", "@hourly".parse().unwrap(), "check"),
+                false,
+            )
+            .unwrap();
+        let path = "/api/autopilot/pause";
+        for paused in [true, false] {
+            let body = serde_json::json!({ "paused": paused });
+            let res = super::super::tests::test_router()
+                .oneshot(
+                    Request::post(path)
+                        .header("Tailscale-User-Login", "other@example.invalid")
+                        .header("x-mecha-request", "1")
+                        .header("content-type", "application/json")
+                        .body(Body::from(body.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            assert_ne!(store.paused().is_some(), paused);
+            assert_eq!(post(path, body).await.0, StatusCode::OK);
+            assert_eq!(store.paused().is_some(), paused);
+            let jobs = get("/api/jobs").await;
+            assert_eq!(jobs["jobs"][0]["paused"], paused);
+            assert_eq!(jobs["jobs"][0]["next"].is_null(), paused);
+            assert_eq!(jobs["jobs"][0]["enabled"], true);
+            assert_eq!(jobs["pause"]["since"].is_string(), paused);
+        }
     }
 
     #[tokio::test]

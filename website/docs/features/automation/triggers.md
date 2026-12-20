@@ -46,6 +46,23 @@ The action is a **prompt**, never a command. Scheduled commands are what cron
 is for, and giving one a home here would mean re-answering how it gets
 confined and which environment it sees.
 
+## Pause all
+
+Run `mecha trigger pause` or choose **Pause all** in Autopilot.
+Schedules and retries stop. A run in progress finishes, and you can
+still use `mecha trigger run`, **Run now** or **Run again**. Tasks and
+follow-ups keep running.
+
+Use **Resume** or `mecha trigger resume` to start schedules again.
+The scheduler writes no rows for slots that pass during the pause.
+On the next tick each enabled schedule applies its usual `catch_up`
+rule to the latest missed slot. A retry keeps its original deadline.
+
+The pause survives restarts in `~/.mecha/triggers/pause.json`. If mecha
+cannot read the file, schedules stay paused and mecha tells you why.
+`mecha doctor` reports a pause and gives the resume command. Older
+versions ignore the file, so update every scheduler before relying on it.
+
 ## Browsing on a schedule
 
 With `[features] browser = true`, a job can use `browse` if you wrote it
@@ -392,6 +409,23 @@ like `post_tool`: its failure is logged and never fails the run.
 hook does, so a relative path in it lands in the trigger's own work directory —
 inside the path jail, where tomorrow's run can read it back — rather than
 wherever the daemon was started.
+
+## Nothing to report
+
+The model still runs. The harness tells it to reply with exactly
+`[nothing to report]` when there is nothing to share. Capitalization
+matters. Spaces and line breaks around the token are fine. Any other
+text makes it an ordinary answer.
+
+Only a completed scheduled run with no refusals, blocked sends, staged
+drafts or questions can finish quietly. A run you start by hand still
+delivers its answer.
+
+A quiet run keeps its `ok` slot. It skips `notify`, the bell and Results.
+Autopilot shows a collapsed, read card in **Finished**. `mecha trigger runs`
+and `show` say **nothing to report**. With `carry_last_answer` on, the
+next run gets the last real answer. The doctor still checks for a run
+that suddenly made no tool calls.
 
 ## Where to go next
 

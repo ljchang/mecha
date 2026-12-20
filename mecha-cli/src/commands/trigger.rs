@@ -71,6 +71,11 @@ pub enum Cmd {
     /// Stop a trigger firing without deleting it or losing its history.
     Disable { name: String },
 
+    /// Pause all schedules and retries. Manual runs still work.
+    Pause,
+    /// Resume schedules with each trigger's usual catch-up rule.
+    Resume,
+
     /// Upcoming fire times, without running anything.
     Next {
         /// Only this trigger.
@@ -195,6 +200,15 @@ pub struct AddArgs {
 pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
     match args.cmd.unwrap_or(Cmd::List) {
         Cmd::List => list(),
+        Cmd::Pause => {
+            println!("{}", open()?.pause()?);
+            Ok(())
+        }
+        Cmd::Resume => {
+            open()?.resume()?;
+            println!("Schedules resumed");
+            Ok(())
+        }
         Cmd::Add(a) => add(global, a),
         Cmd::Show { name, last } => show(&name, last),
         Cmd::Edit { name } => edit(&name),
@@ -251,6 +265,9 @@ fn open() -> Result<TriggerStore> {
 
 fn list() -> Result<()> {
     let store = open()?;
+    if let Some(pause) = store.paused() {
+        println!("{pause}");
+    }
     let (triggers, problems) = store.list()?;
     for p in &problems {
         eprintln!("mecha: trigger will not load — {p}");
@@ -279,6 +296,7 @@ fn list() -> Result<()> {
                 Due::Not { next: Some(next) } => {
                     format!("in {} ({})", human_gap(next - now), local(next, t.tz(tz)))
                 }
+                Due::Paused(_) => "paused".to_string(),
                 Due::Not { next: None } | Due::Disabled => "never".to_string(),
             }
         };
@@ -332,7 +350,9 @@ fn show(name: &str, last: bool) -> Result<()> {
         println!("  {d}");
     }
     println!("  schedule    {} [{}]", t.schedule.source(), tz);
-    if let Some(next) = t.next_fire(now, config_tz()) {
+    if let Some(pause) = store.paused() {
+        println!("  {pause}");
+    } else if let Some(next) = t.next_fire(now, config_tz()) {
         println!(
             "  next fire   {} (in {})",
             local(next, tz),
@@ -449,6 +469,10 @@ fn show(name: &str, last: bool) -> Result<()> {
 /// The answer lives in the session transcript, which is the record — the ledger
 /// keeps a summary and a pointer rather than a second copy that could disagree.
 fn print_answer(run: &RunRecord) -> Result<()> {
+    if run.is_quiet() {
+        println!("\nnothing to report");
+        return Ok(());
+    }
     let id = run.session_id.as_deref().unwrap_or_default();
     let dir = Session::default_dir()?;
     let path = Session::find(&dir, id)?;
@@ -469,6 +493,10 @@ fn print_answer(run: &RunRecord) -> Result<()> {
 
 fn next(name: Option<&str>, count: usize) -> Result<()> {
     let store = open()?;
+    if let Some(pause) = store.paused() {
+        println!("{pause}");
+        return Ok(());
+    }
     let (triggers, problems) = store.list()?;
     for p in &problems {
         eprintln!("mecha: trigger will not load — {p}");
@@ -669,6 +697,10 @@ fn add(global: &GlobalOpts, a: AddArgs) -> Result<()> {
         t.catch_up,
     );
     let tz = t.tz(config_tz());
+    if let Some(pause) = store.paused() {
+        println!("{pause}");
+        return Ok(());
+    }
     match t.next_fire(Utc::now(), config_tz()) {
         Some(next) => println!(
             "first fire {} (in {})",
@@ -749,6 +781,10 @@ async fn tick(
         eprintln!("mecha: workflow attention could not refresh: {e:#}");
     }
     let store = open()?;
+    if let Some(pause) = store.paused() {
+        println!("{pause}");
+        return Ok(0);
+    }
     let (triggers, problems) = store.list()?;
     for p in &problems {
         eprintln!("mecha: trigger will not load — {p}");
@@ -761,6 +797,10 @@ async fn tick(
         let now = Utc::now();
         let plan = store.scheduled(t, latest.get(&t.name), now, tz);
         match plan.due {
+            Due::Paused(pause) => {
+                println!("{pause}");
+                break;
+            }
             Due::Now { slot } => {
                 if dry_run {
                     println!(
@@ -772,6 +812,10 @@ async fn tick(
                     continue;
                 }
                 let Some(attempt) = plan.claim(&store, t, Utc::now(), tz)? else {
+                    if let Some(pause) = store.paused() {
+                        println!("{pause}");
+                        break;
+                    }
                     // The journal's half of "why did it not run": the
                     // ledger row, where one belongs, is `claim`'s.
                     eprintln!(
@@ -867,9 +911,13 @@ async fn daemon(global: &GlobalOpts) -> Result<()> {
         eprintln!("mecha: trigger will not load — {p}");
     }
     println!(
-        "mecha trigger daemon · {} trigger(s), {} enabled · ticking every minute",
+        "mecha trigger daemon · {} trigger(s), {} enabled · ticking every minute{}",
         triggers.len(),
-        triggers.iter().filter(|t| t.enabled).count()
+        triggers.iter().filter(|t| t.enabled).count(),
+        store
+            .paused()
+            .map(|pause| format!(" · {pause}"))
+            .unwrap_or_default()
     );
     let _ = std::io::stdout().flush();
 
@@ -1095,6 +1143,11 @@ fn settle(
         }
         (Ok(text), None) => {
             record.status = RunStatus::Ok;
+            record.record_quiet_token(&text);
+            if record.is_quiet() {
+                record.summary = "nothing to report".into();
+                return None;
+            }
             // The status stays `ok`: it accounts for the slot, and the
             // schedule and the carry both read it. What the owner is told is
             // another matter. A run the wall clock or a ceiling ended left a
@@ -1228,7 +1281,13 @@ fn last_answer(
         // otherwise fill it and drop the thread (review of #904). An `Error`
         // run still does not carry.
         let carries = matches!(row.status, RunStatus::Ok | RunStatus::Waiting);
-        if row.trigger == t.name && carries && row.session_id.is_some() {
+        // A token has no answer to carry, even if the owner requested
+        // the run by hand. It spends none of the lookback.
+        if row.trigger == t.name
+            && carries
+            && row.session_id.is_some()
+            && row.quiet_token != Some(true)
+        {
             if row.status == RunStatus::Ok {
                 finished += 1;
             }
@@ -1362,7 +1421,10 @@ fn open_run(session: &Session, convo: &mut Conversation, t: &Trigger, user: Mess
 /// A trigger run's first turn: the prompt, and beside it — as its own block,
 /// because a stem is matched at the start of one — what the last run said.
 fn first_turn(prompt: &str, carried: Option<String>) -> Message {
-    let mut user = Message::user(prompt);
+    let mut user = Message::user(format!(
+        "{prompt}\n\n(From the harness: If there is nothing to report, reply with exactly {} and nothing else.)",
+        mecha_core::conclusion::QUIET_TOKEN
+    ));
     if let Some(block) = carried {
         user.content.push(mecha_core::Block::text(block));
     }
@@ -2344,6 +2406,47 @@ mod tests {
     }
 
     #[test]
+    fn a_token_cannot_hide_a_problem_or_an_ask() {
+        use mecha_core::{agent::StopCause, conclusion::QUIET_TOKEN};
+        for end in [
+            Conclusion::Failed,
+            Conclusion::Blocked,
+            Conclusion::NeedsYou,
+            Conclusion::Incomplete,
+        ] {
+            let mut row = RunRecord::started("morning", Some(Utc::now()), false);
+            row.tool_denied = Some(0);
+            match end {
+                Conclusion::Failed => row.stop_cause = Some(StopCause::NoOutput),
+                Conclusion::Blocked => row.blocked_sends = 1,
+                Conclusion::NeedsYou => row.staged = 1,
+                Conclusion::Incomplete => row.stop_cause = Some(StopCause::Shutdown),
+                _ => unreachable!(),
+            }
+            let notice = settle(
+                &morning(),
+                &mut row,
+                Ok(QUIET_TOKEN.into()),
+                |_| unreachable!(),
+            );
+            assert!(notice.is_some() && !row.is_quiet());
+            assert_eq!(Notification::of_trigger_run(&row).unwrap().conclusion, end);
+        }
+        let mut row = RunRecord::started("morning", Some(Utc::now()), false);
+        row.tool_denied = Some(0);
+        row.question_id = Some("pending".into());
+        let notice = settle(&morning(), &mut row, Ok(QUIET_TOKEN.into()), |_| {
+            "Which day?".into()
+        });
+        assert!(notice.unwrap().contains("Which day?"));
+        assert!(!row.is_quiet());
+        assert_eq!(
+            Notification::of_trigger_run(&row).unwrap().conclusion,
+            Conclusion::NeedsYou
+        );
+    }
+
+    #[test]
     fn a_clean_answer_is_delivered_bare_and_an_error_sends_nothing() {
         let t = morning();
         let mut record = RunRecord::started("morning", None, false);
@@ -2541,6 +2644,30 @@ mod tests {
     }
 
     #[test]
+    fn quiet_runs_do_not_spend_the_carry_lookback() {
+        let (store, sessions, _home) = carry_home("quiet");
+        let id = ran(
+            &store,
+            &sessions,
+            "2031-04-01T07:00:00Z",
+            "Two changes.",
+            CLEAN,
+        );
+        for _ in 0..=CARRY_LOOKBACK {
+            let mut r = RunRecord::started("morning", Some(Utc::now()), false);
+            r.session_id = Some(Session::new_id());
+            r.tool_denied = Some(0);
+            r.record_quiet_token(mecha_core::conclusion::QUIET_TOKEN);
+            store.append_run(&r).unwrap();
+        }
+        let (from, text) = last_answer(&store, &sessions, &morning(), chrono_tz::UTC)
+            .unwrap()
+            .unwrap();
+        assert_eq!(from, id);
+        assert!(text.contains("Two changes."));
+    }
+
+    #[test]
     fn a_night_cut_short_is_stepped_over_to_the_last_run_that_answered() {
         let (store, sessions, _home) = carry_home("stepped");
         let good = ran(
@@ -2667,6 +2794,11 @@ mod tests {
         // asks a question nobody will answer, it reports a staged draft as
         // sent, or it writes an answer that only makes sense to someone who
         // watched it work.
+        // Pin the pre-token bytes of the cached system preamble.
+        assert_eq!(
+            mecha_core::document::sha256_hex(UNATTENDED.as_bytes()),
+            "8402406ca9fb0210f110708d076bb80d5b68caeca368d0bb9f29b03e6e338106"
+        );
         assert!(UNATTENDED.contains("no one to answer"));
         // The assumption stays the default; asking is for a decision the run
         // cannot make (A1), and the run is told it ends there.
