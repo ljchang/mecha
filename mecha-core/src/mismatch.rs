@@ -402,6 +402,12 @@ fn probe_context(
     use std::sync::Arc;
     let mut cx = context.sandboxed(workspace, Arc::clone(&context.approver));
     cx.homeostat = None;
+    // A probe must not spend the caller's passes or append to its ledgers.
+    #[cfg(feature = "memory-prototype")]
+    {
+        cx.controller = None;
+        cx.appraiser = None;
+    }
     // No brief either, structurally rather than because the caller's
     // context happens to hold none: the repeat reproduces a recording made
     // without one (`validate_transcript`), and its role has no prompt that
@@ -668,6 +674,48 @@ mod tests {
             }
         }
     }
+    #[cfg(feature = "memory-prototype")]
+    #[test]
+    fn a_probe_inherits_neither_controller_nor_appraiser() {
+        use crate::{agent::RunContext, config::PermissionMode, tool::ModeApprover};
+        use std::sync::Arc;
+        let root = crate::testdir::TestDir::new("probe");
+        let store =
+            || crate::appraisal_store::AppraisalStore::open(root.join("appraisals")).unwrap();
+        let provider = Arc::new(Writer {
+            write: false,
+            check: false,
+            called: Default::default(),
+        });
+        let mut caller = RunContext::new(
+            ToolCtx::default(),
+            Arc::new(ModeApprover {
+                mode: PermissionMode::Allow,
+            }),
+        );
+        caller.controller = Some(Arc::new(crate::control::Controller::new(
+            provider.clone(),
+            "scripted",
+            "s",
+            store(),
+        )));
+        caller.appraiser = Some(Arc::new(
+            crate::appraisal_run::InRunAppraiser::new(
+                provider,
+                "scripted",
+                store(),
+                crate::permit::Permits::new(root.join("permits"), 1),
+                "s",
+                vec![],
+                crate::distill::KnownPointers::none(),
+            )
+            .unwrap(),
+        ));
+        let probe = probe_context(&caller, &root);
+        assert!(probe.controller.is_none() && probe.appraiser.is_none());
+        assert!(caller.controller.is_some() && caller.appraiser.is_some());
+    }
+
     /// A caller whose context holds retrieved evidence must not hand it to
     /// the probe: the probe's context starts with none.
     #[test]
