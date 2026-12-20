@@ -956,7 +956,7 @@ fn mail_capture_keeps_prose_in_the_label_and_saves_a_typed_reading() {
                 .unwrap();
         let owner = &board["tasks"][2];
         assert_eq!(owner["name"], "Count the lamps");
-        assert_eq!(owner["captured_from"]["label"], "Gasket order");
+        assert_eq!(owner["captured_from"]["label"], "Shades, lot 12");
         assert!(owner["captured_from"].get("at").is_none());
         assert_eq!(owner["due_at"], "2026-12-24");
         assert!(owner["shape"].is_null());
