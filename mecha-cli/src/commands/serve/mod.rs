@@ -5797,6 +5797,44 @@ mod boundary_tests {
         assert_eq!(body(response).await["cards"][0]["id"], "current");
     }
 
+    /// The feed is the only producer of Autopilot's unread mark and of the
+    /// id Mark read sends. Without `row.result` every run reads as read.
+    #[tokio::test]
+    async fn the_run_feed_carries_each_finished_runs_unread_mark() {
+        let _home = crate::testenv::HomeGuard::new("feed-unread");
+        let store = scheduled_results();
+        let app = app_with_optional_chat(None);
+        let feed = || async {
+            let v = body(app.clone().oneshot(get("/api/background")).await.unwrap()).await;
+            let rows = v["triggers"]["rows"].as_array().unwrap().clone();
+            let of = |id: &str| {
+                rows.iter()
+                    .find(|r| r["session"] == id)
+                    .map(|r| r["result"].clone())
+                    .unwrap()
+            };
+            (v["results_error"].clone(), of("current"), of("newer"))
+        };
+        let (error, current, newer) = feed().await;
+        assert_eq!(error, false);
+        assert_eq!(
+            current,
+            serde_json::json!({"id": "current", "unread": true})
+        );
+        assert_eq!(newer["unread"], true);
+        store
+            .mark_read(&["current".into()], chrono::Utc::now())
+            .unwrap();
+        let (_, current, newer) = feed().await;
+        assert_eq!(current["unread"], false);
+        assert_eq!(newer["unread"], true);
+        // An unreadable history says so and marks nothing as unread or read.
+        std::fs::create_dir(store.root().join("verdicts.jsonl")).unwrap();
+        let (error, current, _) = feed().await;
+        assert_eq!(error, true);
+        assert!(current.is_null());
+    }
+
     #[tokio::test]
     async fn reading_a_run_succeeds_even_when_the_earlier_runs_lookup_fails() {
         let _home = crate::testenv::HomeGuard::new("read-broken-history");

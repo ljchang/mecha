@@ -292,7 +292,18 @@ fn job_of(
             .as_ref()
             .map(|_| t.accepted_by.map_or("unknown", |by| by.as_str())),
         outside: t.prompt_taint.is_some_and(|t| t.untrusted),
-        next: t.enabled.then(|| t.next_fire(now, fallback)).flatten(),
+        // A pending retry comes before the next regular slot, as on Autopilot.
+        next: t
+            .enabled
+            .then(|| {
+                let retry = last.and_then(|r| store.retry_at(r, now));
+                let regular = t.next_fire(now, fallback);
+                match (retry, regular) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                }
+            })
+            .flatten(),
         running,
         running_unknown,
         last: last.map(|r| Last {
@@ -777,6 +788,40 @@ mod tests {
             enabled: Some(false),
             carry_last_answer: Some(true),
         }
+    }
+
+    #[test]
+    fn a_jobs_next_run_is_its_pending_retry_when_that_comes_first() {
+        let home = crate::testenv::HomeGuard::new("jobs-next-retry");
+        let store = TriggerStore::open(TriggerStore::root_under(&home.dir)).unwrap();
+        let at = |m: i64| {
+            "2031-04-17T07:00:00Z".parse::<DateTime<Utc>>().unwrap() + chrono::Duration::minutes(m)
+        };
+        let mut t = Trigger::new("sweep", "0 * * * *".parse().unwrap(), "check the queue");
+        t.timezone = Some("UTC".into());
+        t.created_at = Some(at(-30));
+        store.save(&t, false).unwrap();
+        let regular = job_of(&store, &t, None, None, at(1)).next;
+        assert_eq!(regular, Some(at(60)));
+        // The 07:00 slot fails before the model answers.
+        let mut fire = store
+            .scheduled(&t, None, at(0), None)
+            .claim(&store, &t, at(0), None)
+            .unwrap()
+            .unwrap();
+        fire.record.status = mecha_core::trigger::RunStatus::Error;
+        fire.finish(&store, at(1));
+        store.append_run(&fire.record).unwrap();
+        let failed = fire.record.clone();
+        drop(fire);
+        assert_eq!(
+            job_of(&store, &t, Some(&failed), None, at(2)).next,
+            // Five minutes after the failure, which ended at 07:01.
+            Some(at(6))
+        );
+        // Paused: no next run at all, retry or not.
+        t.enabled = false;
+        assert_eq!(job_of(&store, &t, Some(&failed), None, at(2)).next, None);
     }
 
     #[test]

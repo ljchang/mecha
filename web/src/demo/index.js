@@ -316,7 +316,10 @@ export const ROUTES = [
     if (!result) return new Response('No finished run.', { status: 409 });
     result.unread = false;
     const card = fx.results().cards.find((c) => c.id === id);
-    for (const earlier of card?.earlier ?? []) runResults.get(earlier).unread = false;
+    for (const earlier of card?.earlier ?? []) {
+      const run = runResults.get(earlier);
+      if (run) run.unread = false;
+    }
     return { ok: true };
   }],
   ['GET', /^\/api\/jobs$/, () => fx.jobs()],
