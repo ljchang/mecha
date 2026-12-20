@@ -752,6 +752,11 @@ enum Correction {
     Shape(Shape),
 }
 
+/// A missing name on a mail row must still count as mail.
+pub(super) fn mail_name(row: &Value) -> Option<&str> {
+    (row["captured_from"]["kind"] == "mail").then(|| row["name"].as_str().unwrap_or_default())
+}
+
 async fn correct(
     global: &GlobalOpts,
     task: &str,
@@ -765,13 +770,16 @@ async fn correct(
     let words = mecha_core::closure::acting_log_words(surface_flag(surface.as_deref())?);
     let prepared = setup::prepare_tools(global, false).await?;
     let row = find_task_with(&prepared, task).await?;
-    let mail = row["captured_from"]["kind"] == "mail";
+    let mail = mail_name(&row);
     let (shape, lane) = match edit {
         Correction::Lane(lane) => {
-            anyhow::ensure!(
-                !mail || lane == Lane::Yours,
-                "Tasks from mail stay yours for now."
-            );
+            let shape = serde_json::from_value(row["shape"].clone()).unwrap_or(Shape::Unknown);
+            if lane != Lane::Yours && lane != capture::lane_of(shape, mail) {
+                if mail.is_some_and(|name| !capture::is_harness_mail_name(name)) {
+                    bail!("Tasks from mail stay yours for now.");
+                }
+                bail!("You can’t choose that option for this kind of task.");
+            }
             (None, lane)
         }
         Correction::Shape(shape) => (Some(shape), capture::lane_of(shape, mail)),
@@ -894,8 +902,7 @@ async fn read_tasks(
                 && row["shape"].is_null()
                 // Even a graph that lost the reading must never send a
                 // generated mail name to the model. Old names still qualify.
-                && !(row["captured_from"]["kind"] == "mail"
-                    && row["name"].as_str().is_some_and(capture::is_harness_mail_name))
+                && !mail_name(row).is_some_and(capture::is_harness_mail_name)
                 && task.is_none_or(|id| row["id"] == id)
                 && (!recent || created(row).is_some_and(|at| week.contains(&at)))
         })
@@ -932,8 +939,8 @@ async fn read_tasks(
             continue;
         }
         // Preserve an explicit owner choice made before the first reading.
-        let mail = current["captured_from"]["kind"] == "mail";
-        let lane = if current["lane"].is_null() || mail {
+        let mail = mail_name(&current);
+        let lane = if current["lane"].is_null() || mail.is_some() {
             capture::lane_of(shape, mail)
         } else {
             serde_json::from_value(current["lane"].clone())?
@@ -4395,8 +4402,10 @@ fn work_prompt(
         String::from("You have been handed one task from the owner's task board.\n\nTask: ");
     p.push_str(field("name").unwrap_or("(unnamed)"));
     p.push('\n');
-    if task["shape"] == "look-up" {
-        p.push_str("This is a look-up: find the answer and say where you found it.\n");
+    match field("shape") {
+        Some("look-up") => p.push_str("This is a look-up: find the answer and say where you found it.\n"),
+        Some("reach-someone") => p.push_str("This is a task to reach someone: find the contact details, or draft the message and stage it for the owner. Send nothing.\n"),
+        _ => {}
     }
     for (key, label) in [
         ("id", "Id"),
@@ -4744,13 +4753,15 @@ mod tests {
                 _: Option<&StreamSink>,
             ) -> Result<CompletionResponse> {
                 let name = request.messages[0].text();
-                if name == "crates" {
-                    bail!("offline");
-                }
-                assert_eq!(name, "which form does the lamp order need");
+                let shape = match name.as_str() {
+                    "crates" => bail!("offline"),
+                    "which form does the lamp order need" => "look-up",
+                    "Contact the lamp supplier" => "reach-someone",
+                    _ => panic!("unexpected task name"),
+                };
                 Ok(CompletionResponse {
                     stop_reason: StopReason::EndTurn,
-                    message: Message::assistant(vec![Block::text("look-up")]),
+                    message: Message::assistant(vec![Block::text(shape)]),
                     usage: Default::default(),
                     refusal: None,
                     model: request.model.clone(),
@@ -4775,14 +4786,16 @@ mod tests {
         };
         let now = chrono::Utc::now();
         let lamp = "which form does the lamp order need";
-        let board = json!({"v":1,"next":8,"tasks":[
+        let board = json!({"v":1,"next":10,"tasks":[
             {"id":"task-1","name":"crates","status":"next","created_at":now-chrono::Duration::hours(1)},
             {"id":"task-2","name":lamp,"status":"working","created_at":now-chrono::Duration::days(2)},
             {"id":"task-3","name":"too old","status":"next","created_at":now-chrono::Duration::days(9)},
             {"id":"task-4","name":"closed","status":"done","created_at":now-chrono::Duration::days(3)},
             {"id":"task-5","name":lamp,"status":"next","created_at":now-chrono::Duration::days(1),"captured_from":{"kind":"mail","id":"lamp"}},
             {"id":"task-6","name":"after error","status":"inbox","created_at":now},
-            {"id":"task-7","name":"Mail on 2026-12-18","status":"next","created_at":now-chrono::Duration::days(4),"captured_from":{"kind":"mail","id":"gaskets"}}
+            {"id":"task-7","name":"Mail on 2026-12-18","status":"next","created_at":now-chrono::Duration::days(4),"captured_from":{"kind":"mail","id":"gaskets"}},
+            {"id":"task-8","name":"Contact the lamp supplier","status":"next","created_at":now-chrono::Duration::days(5)},
+            {"id":"task-9","name":"Contact the lamp supplier","status":"next","created_at":now-chrono::Duration::days(6),"shape":"reach-someone","lane":"yours"}
         ]});
         for mode in ["absent", "ignore", "refuse", "save"] {
             std::fs::write(&path, board.to_string()).unwrap();
@@ -4794,7 +4807,7 @@ mod tests {
                 &global,
                 None,
                 true,
-                2,
+                3,
                 |_| {
                     // A graph with no such field is told apart before a
                     // model is asked anything.
@@ -4813,6 +4826,7 @@ mod tests {
             assert_eq!(
                 saved,
                 [
+                    ("task-8".into(), Shape::ReachSomeone, Lane::Shared),
                     ("task-2".into(), Shape::LookUp, Lane::Mecha),
                     ("task-5".into(), Shape::LookUp, Lane::Yours)
                 ]
@@ -4840,8 +4854,9 @@ mod tests {
             assert!(err.to_string().contains("task-1"), "{err:#}");
             let board: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             assert!(board["tasks"][0]["shape"].is_null());
+            assert_eq!(board["tasks"][8]["lane"], "yours");
             let events = board["events"].as_array().unwrap();
-            assert_eq!(events.len(), 4);
+            assert_eq!(events.len(), 6);
             assert!(events
                 .iter()
                 .all(|e| e["actor"] == "harness" && e["surface"] == "capture"));
@@ -4859,17 +4874,27 @@ mod tests {
     }
 
     #[test]
-    fn only_a_lookup_adds_the_fixed_instruction_after_the_task() {
-        for shape in ["look-up", "decide", "unknown", "look-up with extra words"] {
-            let task = json!({"name":"lamp", "shape":shape, "lane":"never in the prompt"});
-            let prompt = work_prompt(&task, "", None, true, &reach());
+    fn only_lookup_and_reach_someone_add_a_fixed_instruction_after_the_task() {
+        let mut task = json!({"name":"lamp","captured_from":{"kind":"mail","id":"crates"}});
+        let plain = work_prompt(&task, "", None, true, &reach());
+        task["lane"] = json!("private lane");
+        task["offer"] = json!("private offer");
+        task["captured_from"]["label"] = json!("private label");
+        for (shape, instruction) in [
+            ("look-up", "This is a look-up: find the answer and say where you found it.\n"),
+            ("reach-someone", "This is a task to reach someone: find the contact details, or draft the message and stage it for the owner. Send nothing.\n"),
+            ("assemble-and-draft", ""),
+            ("decide", ""),
+            ("unknown", ""),
+            ("look-up with extra words", ""),
+            ("reach-someone with extra words", ""),
+        ] {
+            task["shape"] = json!(shape);
             assert_eq!(
-                prompt.contains(
-                    "Task: lamp\nThis is a look-up: find the answer and say where you found it.\n"
-                ),
-                shape == "look-up"
+                work_prompt(&task, "", None, true, &reach()),
+                plain.replace("Task: lamp\n", &format!("Task: lamp\n{instruction}")),
+                "{shape}"
             );
-            assert!(!prompt.contains("extra words") && !prompt.contains("never in the prompt"));
         }
     }
 

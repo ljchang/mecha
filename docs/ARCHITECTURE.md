@@ -6920,12 +6920,23 @@ else to `Unknown`. The reader skips generated mail names even if an older
 graph dropped the reading. For other names, including earlier mail captures,
 `capture::read_shape` asks one quarantined question about the name alone,
 with no tools or history. Only a closed shape survives. An unknown shape
-defaults to Yours and an unknown lane always means Yours. Mail tasks stay
-Yours and get no offer. Only the owner or the harness writes shape and lane.
+defaults to Yours and an unknown lane always means Yours. `capture::lane_of`
+gives a non-mail look-up to mecha and makes `ReachSomeone` Shared. For
+mail, only a name matching `capture::is_harness_mail_name` can be shared.
+Older names may carry sender prose into the opening instruction. Mail
+look-ups and all other shapes stay Yours. An owner can choose Yours or
+the default for that task. Correcting the shape resets the lane.
+Only the owner or the harness writes shape and lane.
 The shell check and `closure_guard` cover owner corrections, model calls
 and staged writes. The reader stamps `harness` and `capture` and checks the
-saved row because an older graph can ignore fields silently. An offer is
-fixed harness text. **Start** is the owner's ordinary task run.
+saved row because an older graph can ignore fields silently.
+`board::attach_reading` leaves saved lanes alone. It derives the offer
+from `capture::offer` only for an open, unstarted task whose saved lane
+matches the mecha or Shared default. It discards any offer from the graph.
+**Start** is the owner's ordinary background task run (`StartedBy::Owner`).
+`tasks::work_prompt` adds one fixed instruction for either shape. For
+`ReachSomeone`, mecha finds contact details or stages a draft. The owner
+makes the call or sends the message.
 A refused or cut-off reply is read as `unknown`, not retried: asking
 the same name again gets the same answer, and oldest-first would hold
 every later task behind it. A provider error, or a graph read or write

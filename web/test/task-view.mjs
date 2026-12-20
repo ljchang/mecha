@@ -142,7 +142,7 @@ test('a delegated mail task keeps both lines in Autopilot', () => {
 
 const lookup = { ...old, lane: 'mecha', shape: 'look-up', offer: 'mecha can look this up and say where it found the answer.' };
 
-test('the reading uses closed words and only offers an idle look-up', () => {
+test('the reading uses closed words and offers an idle look-up outside mail', () => {
   assert.equal(readingOf(old).chip, null);
   assert.equal(readingOf(old).move, null);
   assert.equal(readingOf(lookup).chip, "mecha's");
@@ -159,6 +159,44 @@ test('the reading uses closed words and only offers an idle look-up', () => {
     { session: 'previous' }, { run: {} }, { waiting_on: 'mecha' }, { status: 'done' },
     { captured_from: { kind: 'mail' } }, { offer: null },
   ]) assert.equal(readingOf({ ...lookup, ...change }).offer, null);
+});
+
+const contact = { ...old, name: 'Call about the lamps', shape: 'reach-someone', lane: 'shared',
+  offer: 'mecha can find the contact details or draft the message for you to send.' };
+const reply = { ...contact, name: 'Mail from parts@example.com', captured_from: { kind: 'mail', label: 'Lamp order' } };
+
+test('sharing a contact task takes a separate tap from starting it', () => {
+  for (const row of [contact, reply]) {
+    assert.deepEqual(readingOf(row), {
+      shape: 'reach-someone', chip: 'Shared', offer: row.offer,
+      move: { label: 'Keep it mine', lane: 'yours' },
+    });
+    assert.match(draw(row), /mecha can find the contact details[\s\S]*>Start<\/button>/);
+    const saved = { ...row, lane: 'yours' };
+    assert.deepEqual(readingOf(saved), {
+      shape: 'reach-someone', chip: 'Yours', offer: null,
+      move: { label: 'Share with mecha', lane: 'shared' },
+    });
+    assert.match(draw(saved), /Share with mecha/);
+    for (const change of [
+      { lane: 'mecha' }, { shape: 'assemble-and-draft' }, { session: 'lamp' }, { run: {} },
+      { waiting_on: 'mecha' }, { waiting_on: 'mecha', stalled: true },
+      { status: 'done' }, { status: 'dropped' }, { status: 'future' }, { offer: undefined },
+    ]) assert.equal(readingOf({ ...row, ...change }).offer, null);
+  }
+});
+
+test('the card omits moves the board would refuse', () => {
+  for (const row of [
+    { ...reply, name: 'Mail from parts@example.com open crates' },
+    { ...reply, name: null },
+    { ...reply, shape: 'look-up', lane: 'mecha' },
+    { ...contact, shape: 'assemble-and-draft' },
+    { ...contact, shape: 'future' },
+  ]) {
+    assert.equal(readingOf(row).offer, null);
+    assert.equal(readingOf({ ...row, lane: 'yours' }).move, null);
+  }
 });
 
 test('only the open card offers Start and the question gate still applies', () => {
@@ -229,6 +267,7 @@ try {
   await writeTask('a', { notes: '' });
   await writeTask('a', { now: false });
   await writeTask('a', { lane: 'yours' });
+  await writeTask('a', { lane: readingOf({ ...contact, lane: 'yours' }).move.lane });
   await writeTask('a', { shape: 'look-up' });
   await steerTask('a', 'change direction');
   await startTask('a', 'check the index');
@@ -239,6 +278,7 @@ try {
       ['/api/tasks/set', { task: 'a', notes: '' }],
       ['/api/tasks/set', { task: 'a', now: false }],
       ['/api/tasks/lane', { task: 'a', lane: 'yours' }],
+      ['/api/tasks/lane', { task: 'a', lane: 'shared' }],
       ['/api/tasks/shape', { task: 'a', shape: 'look-up' }],
       ['/api/tasks/steer', { task: 'a', text: 'change direction' }],
       ['/api/tasks/work', { task: 'a', note: 'check the index' }],

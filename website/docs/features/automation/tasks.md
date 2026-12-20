@@ -32,27 +32,35 @@ A new capture lands in `inbox`. The other statuses are `working`, `next`, `sched
 status reopens it, and nothing is deleted. The full flag list is in the
 [CLI reference](/docs/reference/cli#tasks).
 
-### What mecha can look up
+### What mecha offers to do
 
 When you add a task on the web, mecha saves it first and then reads just
 its name. The card shows **Yours**, **mecha's** or **Shared** once it has
-been read. If mecha is unsure, the task stays yours. Tasks from mail also
-stay yours for now.
+been read. If mecha is unsure, the task stays yours.
 
-Try adding “Which form does the lamp order need?” Open the card to see
-the offer to find the answer and say where it came from. Choose **Start**
-when you want the run to begin. Only look-ups get an offer today.
+Open a task you haven't started to see the offer. Choose **Start** to
+begin one background run.
+
+- **mecha's** — Try “Which form does the lamp order need?” For a look-up
+  outside mail, mecha offers to find the answer and say where it came from.
+- **Shared** — Try “Contact the supplier about the gaskets.” For **Contact
+  someone**, mecha can find contact details or leave a message in
+  **Drafts** for your review. You make the call or send the message.
 
 Use **Kind of task** to correct a reading. Each correction resets who
-takes the task. A look-up goes to mecha unless it came from mail.
-Everything else goes to you. **Hand to mecha** and **Keep it mine**
-change who takes it without starting work.
+takes the task. Choose **Keep it mine** to take it back. To see the offer
+again, choose **Hand to mecha** for a look-up or **Share with mecha** for
+a contact task. You can also share an earlier contact task that still
+says **Yours**. Changing who takes a task starts no work.
 
 When you make a task from mail, the card shows the summary or subject
 above the name mecha will give the run. By default mecha sets the kind
 right away, without asking a model to read that name. A suggested reply
-becomes **Contact someone**. Other requests show **Unsure**. Neither
-gets an offer. If you supply `--name`, the card shows your words instead.
+becomes **Contact someone** and starts in **Shared**. Other requests
+show **Unsure**. You can share a mail task only if it has the default
+name mecha gave it.
+Older tasks named from the subject or summary stay yours, as do mail
+look-ups. If you supply `--name`, the card shows your words instead.
 
 For other captures, including tasks you name yourself, the scheduler
 checks every five minutes for unread tasks from the last seven days while

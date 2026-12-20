@@ -861,7 +861,8 @@ fn correcting_the_shape_resets_the_lane_and_stamps_the_owner() {
     let Some(f) = Fixture::new("") else { return };
     for (verb, word) in [
         ("shape", "look-up"),
-        ("lane", "shared"),
+        ("lane", "yours"),
+        ("shape", "reach-someone"),
         ("shape", "decide"),
     ] {
         ok(&f.command(&["tasks", verb, "task-1", word, "--surface", "web"], None));
@@ -869,9 +870,54 @@ fn correcting_the_shape_resets_the_lane_and_stamps_the_owner() {
     let events = log_lines(&f);
     assert_eq!(
         events.iter().map(|e| e.3.as_str()).collect::<Vec<_>>(),
-        ["look-up", "mecha", "shared", "decide", "yours"]
+        [
+            "look-up",
+            "mecha",
+            "yours",
+            "reach-someone",
+            "shared",
+            "decide",
+            "yours"
+        ]
     );
     assert!(events.iter().all(|e| e.4 == "owner" && e.5 == "web"));
+}
+
+#[test]
+fn lane_corrections_allow_only_yours_or_the_lane_for_this_task() {
+    let Some(f) = Fixture::new("") else { return };
+    let path = f.root.join("board/board.json");
+    let old = "Open the crates";
+    for (shape, mail_name, allowed) in [
+        ("reach-someone", None, "shared"),
+        (
+            "reach-someone",
+            Some("Mail from parts@example.com"),
+            "shared",
+        ),
+        ("reach-someone", Some(old), "yours"),
+        ("look-up", None, "mecha"),
+        ("look-up", Some("Mail"), "yours"),
+        ("assemble-and-draft", None, "yours"),
+        ("unknown", None, "yours"),
+    ] {
+        let mut row = json!({"id":"task-1","name":mail_name.unwrap_or("Check the lamps"),
+                             "status":"next","shape":shape,"lane":"yours"});
+        if mail_name.is_some() {
+            row["captured_from"] = json!({"kind":"mail","id":"gaskets"});
+        }
+        std::fs::write(&path, json!({"v":1,"next":2,"tasks":[row]}).to_string()).unwrap();
+        for lane in ["shared", "mecha", "yours"] {
+            let out = f.command(&["tasks", "lane", "task-1", lane], None);
+            if lane == "yours" || lane == allowed {
+                ok(&out);
+            } else if mail_name == Some(old) {
+                refused(&out, "Tasks from mail stay yours for now.");
+            } else {
+                refused(&out, "this kind of task");
+            }
+        }
+    }
 }
 
 #[test]
@@ -923,7 +969,7 @@ fn mail_capture_keeps_prose_in_the_label_and_saves_a_typed_reading() {
             continue;
         }
         assert_eq!(row["shape"], "reach-someone");
-        assert_eq!(row["lane"], "yours");
+        assert_eq!(row["lane"], "shared");
         let events = log_lines(&f);
         assert_eq!(events.len(), 3);
         assert!(events[1..]
