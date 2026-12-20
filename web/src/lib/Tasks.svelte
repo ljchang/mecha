@@ -33,7 +33,7 @@
   // (Review.svelte records the trap), and every view chip navigates.
   // `scope` splits the board between the merged tab's two halves (owner's
   // ruling, 2026-12-01): `todo` opens on your own tasks, `jobs` the delegated runs
-  // waiting on a verdict (`isJob`) and the questions runs asked (Work.svelte).
+  // still open (`isJob`) and the questions runs asked (Work.svelte).
   let { initial = null, navigate = () => {}, scope = 'todo' } = $props();
   let selected = $state(null);
   let adding = $state(false);
@@ -191,7 +191,7 @@
   // Review's agent jobs: every open delegated task, whatever its status,
   // and the questions runs asked (`#tasks/jobs`).
   const JOBS = 'jobs';
-  // How many finished runs wait on a verdict (Results.svelte); null until
+  // How many results are unread (Results.svelte); null until
   // that list has answered.
   let resultCount = $state(null);
   const LABEL = { actionable: 'Next', working: 'Working', scheduled: 'Scheduled', waiting: 'Waiting', done: 'Done' };
@@ -865,7 +865,7 @@
       {#if data !== null && questions === null}
         <div class="empty">reading the runs' questions…</div>
       {:else if data !== null && resultCount === 0 && !tasks.length && !orphanQuestions.length && !continued.length}
-        <div class="empty">Nothing waiting on your verdict.</div>
+        <div class="empty">Nothing waiting for you.</div>
       {/if}
       {#each continued as c (c.id)}
         <div class="qcard">
@@ -924,8 +924,7 @@
     {/if}
   </div>
 
-  <!-- Capture belongs to To do: Review holds what mecha needs a verdict
-       on, and a new task there would land somewhere you were not looking. -->
+  <!-- Capture belongs to To do, where the new task will appear. -->
   {#if !OWN_VIEWS.includes(filter) && filter !== JOBS}
   <button class="fab" onclick={() => (adding = true)} title="capture a task">
     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="var(--void)" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>

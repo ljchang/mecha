@@ -4,17 +4,14 @@
   import { scheduleAction } from './run-actions.js';
   import { lastOutcome } from './autopilot.js';
   import { openChatHref, when } from './background.js';
-  import { atIn, nextWords, OUTSIDE_WORDS, permissionWords, proposedChip, proposedWords, readoutLine, scheduleWords } from './jobs.js';
+  import { atIn, nextWords, OUTSIDE_WORDS, permissionWords, proposedChip, proposedWords, scheduleWords } from './jobs.js';
   import { takeJobDraft } from './job-handoff.js';
   import JobForm from './JobForm.svelte';
   // Tasks → Jobs → Scheduled (`#jobs`): what is set up to run on its own
   // (ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Jobs from the web, step 2, J4).
   //
-  // Each job is a trigger file; this page lists them with when each runs
-  // next, how its last run went, and what you made of its results (step
-  // 1's verdicts, per job), and lets you make one, edit it, run it now,
-  // pause it, stop a run, or delete it. What a run came back with is read
-  // in Review → Results, never here: one door per act.
+  // Each job is a trigger file. This page shows its last and next runs.
+  // The answers are in Review → Results.
   //
   // `sub` is `new` when a link opens the form (`#jobs/new`).
   let { sub = null, navigate = () => {}, autopilot = false, triggers = null } = $props();
@@ -140,10 +137,7 @@
   {#if failed}<div class="err" role="alert">{failed}</div>{/if}
   {#if note}<div class="noteline" role="status">{note}</div>{/if}
   {#if body?.unreadable_runs}
-    <div class="note">{body.unreadable_runs} run record{body.unreadable_runs === 1 ? '' : 's'} could not be read — a {noun}'s last run or its counts may be missing one.</div>
-  {/if}
-  {#if body?.unreadable_verdicts}
-    <div class="note">{body.unreadable_verdicts} verdict{body.unreadable_verdicts === 1 ? '' : 's'} could not be read — a run counted as not judged may have been judged.</div>
+    <div class="note">{body.unreadable_runs} run record{body.unreadable_runs === 1 ? '' : 's'} could not be read. A {noun}’s latest run may be missing.</div>
   {/if}
   {#each body?.problems ?? [] as p}
     <div class="err">a {noun}'s file does not load, so it does not run: {p}</div>
@@ -159,7 +153,6 @@
 
   {#if !editing}
     {#each jobs as j (j.name)}
-      {@const readout = readoutLine(j.readout, body.readout_days)}
       <article class:paused={!j.enabled} class:live={j.running}>
         <div class="head">
           {#if j.running}<span class="chip agent">running</span>{:else if !j.enabled}<span class="chip">paused</span>{/if}
@@ -187,7 +180,6 @@
         {:else if !j.last && !j.running}
           <p class="mono">has not run yet</p>
         {/if}
-        {#if readout}<p class="mono">{readout}</p>{/if}
         <div class="actions">
           {#if j.running}
             <button disabled={busy === j.name} onclick={() => act(j, 'stop')}>Stop</button>
@@ -197,8 +189,6 @@
           {/if}
           <button disabled={busy === j.name} onclick={() => act(j, 'enabled', { enabled: !j.enabled }, `“${j.name}” ${j.enabled ? 'paused' : 'back on its schedule'}.`)}>{j.enabled ? 'Pause' : 'Resume'}</button>
           <button onclick={() => (editing = { job: j })}>Edit</button>
-          <!-- Always offered: the readout counts 30 days and Results holds the
-               last seven, so a count is no promise of a card there. -->
           <button onclick={() => navigate(autopilot ? 'autopilot' : 'tasks/jobs')}>{autopilot ? 'Runs' : 'Results'}</button>
           {#if openChatHref(j.last) && !j.running}<button onclick={() => (location.hash = openChatHref(j.last))}>Last run’s chat</button>{/if}
           <span class="grow"></span>

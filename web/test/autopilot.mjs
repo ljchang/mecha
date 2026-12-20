@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runBadge } from '../src/lib/background.js';
 import { hasMoreUnread, lastOutcome, resultLine, runKey, runListUnread, runsOf, runTitle } from '../src/lib/autopilot.js';
-import { draftRoute, questionActions, questionState, scheduleAction, stopTask } from '../src/lib/run-actions.js';
+import { markResultRead, draftRoute, questionActions, questionState, scheduleAction, stopTask } from '../src/lib/run-actions.js';
 import { bounceFor, featureOf } from '../src/lib/features.js';
 import { runVerb } from '../src/lib/keymap.js';
 import { background, notifications, questions, jobs } from '../src/demo/fixtures.js';
@@ -102,6 +102,7 @@ test('all questions on the same task stay answerable, even beyond the run window
 
 test('a missing, unreadable or truncated source is named and never an all-clear', () => {
   assert.match(runsOf(feed(), [], bell()).lead, /nothing waits/i);
+  assert.match(runsOf({ ...feed(), results_error: true }, [], bell()).gaps.join(' '), /unread status/i);
   for (const [key, name] of [['triggers', 'Schedules'], ['tasks', 'Tasks'], ['follow_ups', 'Follow-ups']]) {
     for (const section of [undefined, { error: 'disk' }, { rows: [], unreadable: 1 }, { rows: [], truncated: true }]) {
       const out = runsOf({ ...feed(), [key]: section }, [], bell());
@@ -263,7 +264,8 @@ test('shared actions post once, keep the answer through startup and retry after 
 test('only a pending draft belonging to the selected run opens directly', async (t) => {
   const drafts = [{ id: 'old', status: 'released' }, { id: 'd', status: 'pending' }];
   t.mock.method(globalThis, 'fetch', async (path) => Response.json({
-    '/api/results': { cards: [{ kind: 'trigger', session: 's', drafts }] },
+    '/api/results?schedule_run=s': { cards: [{ kind: 'trigger', session: 's', drafts }] },
+    '/api/results?schedule_run=other': { cards: [] },
     '/api/today': { items: [{ workflow: true, session_id: 's', task_id: 't', outbox: ['d'] }] },
     '/api/outbox': { pending: drafts.slice(1) },
   }[path]));
@@ -286,4 +288,29 @@ test('a pending retry gives the local time on the card', () => {
   const { finished } = runsOf(feed([r]), [], bell(), false);
   const time = new Date(retry_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   assert.equal(resultLine(finished[0]), `No model reply. Trying again at ${time}.`);
+});
+
+test('reading a follow-up names its workflow even in a shared chat', async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    calls.push([path, JSON.parse(init.body)]);
+    return Response.json({ ok: true });
+  });
+  await markResultRead('followup:w');
+  assert.deepEqual(calls, [['/api/results/read', { id: 'followup:w' }]]);
+});
+
+test('reading the demo result clears earlier runs of its schedule too', () => {
+  const call = (method, path, body) => {
+    const url = new URL(path, 'https://demo.invalid');
+    const [, , handler] = ROUTES.find(([verb, re]) => verb === method && re.test(url.pathname));
+    return handler(url, [], { body: JSON.stringify(body) });
+  };
+  const [card] = call('GET', '/api/results').cards;
+  const result = (id) => call('GET', '/api/background').triggers.rows.find((r) => r.result?.id === id).result;
+  assert.equal(result(card.earlier[0]).unread, true);
+  call('POST', '/api/results/read', { id: card.id });
+  assert.deepEqual(result(card.id), { id: card.id, unread: false });
+  assert.equal(result(card.earlier[0]).unread, false);
+  assert.equal(call('GET', '/api/results?count=1').count, 0);
 });

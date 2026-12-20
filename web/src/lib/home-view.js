@@ -34,7 +34,7 @@ export const isActionable = (t) => (t.status === 'next' || t.status === 'inbox')
 
 /**
  * **An agent job, not a to-do** (owner's ruling, 2026-12-01: To do holds
- * only your own tasks; Review holds what mecha needs a verdict on). A task
+ * only your own tasks, Review holds results and open requests). A task
  * delegated to mecha and not yet closed, read off what the board really
  * holds (D5):
  *

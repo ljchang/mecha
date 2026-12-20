@@ -117,22 +117,6 @@ export function nextWords(job) {
   return `next ${atIn(job.next, job.timezone)}`;
 }
 
-/** What you made of a job's results, or null when it has none in the window. */
-export function readoutLine(r, days) {
-  if (!r) return null;
-  const parts = [
-    [r.useful, 'useful'],
-    [r.not_useful, 'not useful'],
-    [r.dismissed, 'dismissed'],
-    [r.superseded, 'set aside unread'],
-    [r.unknown, 'judged by a newer version'],
-    [r.unjudged, 'not judged'],
-  ].filter(([n]) => n > 0);
-  if (!parts.length) return null;
-  const total = parts.reduce((s, [n]) => s + n, 0);
-  return `last ${days} days, ${total} run${total === 1 ? '' : 's'}: ${parts.map(([n, w]) => `${n} ${w}`).join(' · ')}`;
-}
-
 /**
  * Where a job a conversation proposed came from, for the row's chip: who
  * accepted it, as the server's `proposed` says (`owner`, `auto`, `unknown`).

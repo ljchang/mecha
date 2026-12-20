@@ -6933,9 +6933,9 @@ a mixed edit can land in part on a server that ignores unknown fields.
 **On the web, the board and the review queues share one tab with
 To do, Review and Jobs** (`web/src/lib/Work.svelte`). The split is by who
 acts next. *To do* opens on the owner's Next list and can include delegated
-tasks. *Review* is what mecha needs
-a verdict on — results, run questions, the graph queue, the front door and
-proposals. *Jobs* holds scheduled jobs, runs in flight and workflows.
+tasks. *Review* holds unread results, run questions, the graph queue,
+the front door and proposals. *Jobs* holds scheduled jobs, runs in
+flight and workflows.
 D4 (2026-12-14, `DRAFTS-HOME-DESIGN.md` §3.4) reverses the Outbox part of
 the 2026-12-01 ruling. Drafts now lives in Mail, beside the inbox, because
 a separate trip through Tasks left ready drafts unseen. A
@@ -10066,6 +10066,25 @@ answer and the detached child's startup grace together on both pages.
 `stopTask` and `scheduleAction` also serve the original panes. Drafts
 owns review. `draftRoute` looks up a pending id only on a tap.
 
+**Read marks belong to a run** (`AUTOPILOT-DESIGN.md` §9, D2).
+`results::run_id` uses the session id for a finished schedule run and
+`followup:<workflow id>` for a woken follow-up. Several follow-ups can
+share a chat. Using the session alone would clear them all. Only runs
+with a chat can be unread. Task alerts belong to the bell.
+
+`VerdictStore::mark_read` appends only to `results/read.jsonl`.
+`results::history` also takes the run ids from `VerdictStore::latest`.
+Any old line in `results/verdicts.jsonl`, even one with an unknown word,
+keeps that run out of the unread queue. The file stays untouched.
+Results, Home and the review queue share `read_cards`. It groups unread
+runs by schedule and lists follow-ups separately. `draftRoute` can still
+request a specific schedule run after it leaves Results.
+
+`results::mark_read` writes the selected run first. Only then does it
+look up and mark `earlier_unread` runs of the same schedule. A failure
+in either later step is logged so an unreadable history cannot block
+the owner’s mark. Newer runs keep their own state.
+
 **What the owner did about a woken answer is a sensor nothing reads**
 (`followup::measure`, `mecha followups measure`, design §Step 4): replied,
 released or rejected a draft by `Actor::Owner`'s hand, or dismissed the
@@ -10238,9 +10257,10 @@ the app's shell.
 - **A bell link names a run.** `hrefOf` carries its encoded notification
   id. Two follow-ups can wake in the same chat. `runKey` uses the
   workflow for those and the start in milliseconds for a schedule.
-  `RunRow` lacks the task run id, so `noticeFor` checks the newest post
-  for that task and session, including read posts. Searching only unread
-  posts could attach an earlier delegation's alert to a later one.
+  `RunRow` carries the task run id when available. Otherwise `noticeFor`
+  checks the newest post for that task and session, including read posts.
+  Searching only unread posts could attach an earlier delegation's alert
+  to a later one.
 - **Only an unattended run that passes `StartedBy::rings` is posted.**
   `Source` identifies the record. `StartedBy` identifies who started
   that run. A manager's attempt rings only for `NeedsYou` because the

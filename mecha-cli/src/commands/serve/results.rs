@@ -1,23 +1,5 @@
-//! Review → Results: what an unattended run came back with, and the
-//! owner's verdict on it (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from
-//! the web, step 1).
-//!
-//! **The same runs Background shows.** Cards are built from
-//! `background::trigger_rows` and `background::follow_up_rows` over the same
-//! seven-day window, so the two views cannot disagree about whether a run
-//! finished. A result is a run that ended — `done` or `failed` — and that the
-//! owner has not judged; running and waiting runs belong to Running now and
-//! the question card.
-//!
-//! **One card per trigger.** The newest unjudged run is the card; earlier
-//! unjudged runs of that trigger are listed on it, and a verdict on the card
-//! marks them `superseded` in the same write. Each woken follow-up is its own
-//! card.
-//!
-//! **A card is a run, not a session.** A trigger run's id is its session; a
-//! woken follow-up's is `followup:<workflow id>`, because follow-ups wake
-//! inside the chat they came from and several can share one session (review
-//! of #937).
+//! Autopilot and Review share read marks for scheduled runs and woken
+//! follow-ups (AUTOPILOT-DESIGN.md §9, D2). Task alerts live in the bell.
 //!
 //! **What a card carries is the run's own.** A trigger card shows the answer
 //! of the trigger's own run — the last assistant text before the session's
@@ -29,10 +11,10 @@
 //! has no time of its own, so neither card guesses at an answer — each points
 //! at its chat.
 //!
-//! **Unknown is not unjudged.** A verdict store that cannot be read is the
+//! **Unknown is not unread.** A results store that cannot be read is the
 //! endpoint's error, never every run shown as new.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use axum::extract::{Query, State};
@@ -43,7 +25,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use mecha_core::agent::Taint;
-use mecha_core::results::{Kind as VerdictKind, Record, Verdict, VerdictStore};
+use mecha_core::results::VerdictStore;
 
 use super::background::{self, Kind, RunRow, RunState, Section};
 
@@ -62,10 +44,10 @@ pub(super) struct Draft {
     pub status: String,
 }
 
-/// One result awaiting the owner's verdict.
+/// One unread result.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub(super) struct Card {
-    /// The run: what a verdict names, and the page's key for the card.
+    /// The run id used for read marks and as the page's key.
     pub id: String,
     pub kind: Kind,
     /// The trigger's name, or the follow-up's workflow id: the job.
@@ -82,7 +64,7 @@ pub(super) struct Card {
     pub taint: Option<Taint>,
     /// Why it failed, or what became of its question.
     pub detail: Option<String>,
-    /// Earlier unjudged runs of the same trigger, by run id, newest first.
+    /// Earlier unread runs of the same trigger, by run id, newest first.
     pub earlier: Vec<String>,
     /// The trigger run's own answer; `None` when it has none or it was not
     /// read.
@@ -95,37 +77,68 @@ pub(super) struct Card {
     pub drafts_error: Option<String>,
 }
 
-/// A run's id: a trigger run is its session; a follow-up is its workflow.
-/// `None` for a row that names neither.
-pub(super) fn run_id(r: &RunRow) -> Option<String> {
+/// The result on a finished Autopilot card. The id is opaque to the page.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub(super) struct RunResult {
+    id: String,
+    unread: bool,
+}
+
+/// Only finished runs with a chat can be unread. Several follow-ups can
+/// share one chat, so each uses its workflow id.
+fn run_id(r: &RunRow) -> Option<String> {
+    if !matches!(r.state, RunState::Done | RunState::Failed) {
+        return None;
+    }
+    let session = r.session.as_deref().filter(|s| !s.trim().is_empty())?;
     match r.kind {
-        Kind::Task => None, // Task verdicts still belong to the board.
-        Kind::Trigger => r.session.clone().filter(|s| !s.trim().is_empty()),
-        Kind::FollowUp => r.workflow.as_ref().map(|w| format!("followup:{w}")),
+        Kind::Trigger => Some(session.to_owned()),
+        Kind::FollowUp => Some(format!("followup:{}", r.workflow.as_deref()?)),
+        Kind::Task => None,
     }
 }
 
-/// The cards, newest first, from Background's rows and the latest verdict
-/// per run. Pure, so the grouping is tested without a disk.
-///
-/// A row is a result when it ended (`Done` or `Failed`), has a run id and a
-/// session, and the run carries no verdict. Trigger rows arrive newest first,
-/// so the first unjudged row of a trigger is its card and the rest are
-/// `earlier`.
-pub(super) fn cards(
-    triggers: &[RunRow],
-    follow_ups: &[RunRow],
-    judged: &HashMap<String, Verdict>,
-) -> Vec<Card> {
-    let finished = |r: &&RunRow| {
-        matches!(r.state, RunState::Done | RunState::Failed)
-            && r.session.as_deref().is_some_and(|s| !s.trim().is_empty())
-            && run_id(r).is_some_and(|id| !judged.contains_key(&id))
+#[derive(Default)]
+pub(super) struct History {
+    read: HashSet<String>,
+    pub unreadable: usize,
+}
+
+impl History {
+    pub(super) fn result(&self, row: &RunRow) -> Option<RunResult> {
+        let id = run_id(row)?;
+        let unread = !self.read.contains(&id);
+        Some(RunResult { id, unread })
+    }
+}
+
+pub(super) fn history() -> anyhow::Result<History> {
+    let root = VerdictStore::default_root()?;
+    let Some(store) = VerdictStore::existing_at(&root) else {
+        return Ok(History::default());
+    };
+    let (legacy, skipped) = store.latest()?;
+    let (mut read, torn) = store.read_ids()?;
+    // Any old verdict, even an unknown word, keeps the run out of Results.
+    read.extend(legacy.into_keys());
+    Ok(History {
+        read,
+        unreadable: skipped + torn,
+    })
+}
+
+/// One card per schedule, newest unread run first, and one per follow-up.
+fn cards(triggers: &[RunRow], follow_ups: &[RunRow], history: &History) -> Vec<Card> {
+    let unread_id = |r: &RunRow| {
+        history
+            .result(r)
+            .filter(|result| result.unread)
+            .map(|result| result.id)
     };
     let mut out: Vec<Card> = Vec::new();
     let mut by_trigger: HashMap<String, usize> = HashMap::new();
-    for r in triggers.iter().filter(finished) {
-        let id = run_id(r).unwrap_or_default();
+    for r in triggers {
+        let Some(id) = unread_id(r) else { continue };
         if let Some(&i) = by_trigger.get(&r.name) {
             out[i].earlier.push(id);
             continue;
@@ -133,9 +146,10 @@ pub(super) fn cards(
         by_trigger.insert(r.name.clone(), out.len());
         out.push(card_of(r, id, r.name.clone()));
     }
-    for r in follow_ups.iter().filter(finished) {
+    for r in follow_ups {
+        let Some(id) = unread_id(r) else { continue };
         let job = r.workflow.clone().unwrap_or_else(|| r.name.clone());
-        out.push(card_of(r, run_id(r).unwrap_or_default(), job));
+        out.push(card_of(r, id, job));
     }
     out.sort_by_key(|c| std::cmp::Reverse(c.finished_at));
     out
@@ -164,34 +178,38 @@ fn card_of(r: &RunRow, id: String, job: String) -> Card {
 /// What [`read_cards`] found.
 pub(super) struct Read {
     pub cards: Vec<Card>,
-    /// Ledger, marker and verdict lines that could not be read.
+    /// Ledger, marker and result lines that could not be read.
     pub unreadable: usize,
     /// The trigger ledger stopped at its row cap: older runs exist, and an
     /// `earlier` count may be short.
     pub truncated: bool,
 }
 
-/// The rows and verdicts behind the cards, or the one reason they cannot be
-/// read. Either store section's error is the whole answer's: a card list
-/// missing a store reads exactly like a store with nothing finished.
-fn read_cards() -> Result<Read, String> {
+/// A missing section would look like a store with nothing finished.
+/// A lookup for a specific draft needs only the scheduled runs.
+fn read_cards(schedule_run: Option<&str>) -> Result<Read, String> {
     // Background's own store reads, so the two views cannot disagree about
     // which runs exist or how a run ended.
     let (triggers, follow_ups) = background::default_stores(Utc::now());
     let (triggers, t_unreadable, truncated) = rows_or_err("scheduled runs", triggers)?;
+    if let Some(id) = schedule_run {
+        let cards = triggers
+            .iter()
+            .find(|r| run_id(r).as_deref() == Some(id))
+            .map(|r| card_of(r, id.into(), r.name.clone()))
+            .into_iter()
+            .collect();
+        return Ok(Read {
+            cards,
+            unreadable: t_unreadable,
+            truncated,
+        });
+    }
     let (follow_ups, f_unreadable, _) = rows_or_err("follow-ups", follow_ups)?;
-    let (judged, v_unreadable) = match VerdictStore::default_root() {
-        Ok(root) => match VerdictStore::existing_at(&root) {
-            Some(store) => store
-                .latest()
-                .map_err(|e| format!("reading your verdicts: {e:#}"))?,
-            None => (HashMap::new(), 0),
-        },
-        Err(e) => return Err(format!("{e:#}")),
-    };
+    let history = history().map_err(|e| format!("reading your results: {e:#}"))?;
     Ok(Read {
-        cards: cards(&triggers, &follow_ups, &judged),
-        unreadable: t_unreadable + f_unreadable + v_unreadable,
+        cards: cards(&triggers, &follow_ups, &history),
+        unreadable: t_unreadable + f_unreadable + history.unreadable,
         truncated,
     })
 }
@@ -200,12 +218,11 @@ fn read_cards() -> Result<Read, String> {
 /// wait, a line of detail, and when the oldest card's run ended.
 pub(crate) struct Waiting {
     /// `None` when the count cannot be claimed: a store could not be read,
-    /// or a line in one could not. An unreadable verdict may hide a card
-    /// the owner already judged and an unreadable run may hide a card, so
-    /// neither direction is a floor.
+    /// or a line in one could not. A lost read mark may bring a card
+    /// back and a lost run may hide one.
     pub depth: Option<usize>,
     pub detail: String,
-    /// A card is its trigger's newest unjudged run, so this is the oldest
+    /// A card is its trigger's newest unread run, so this is the oldest
     /// card, never the oldest run riding on one.
     pub oldest: Option<DateTime<Utc>>,
 }
@@ -213,7 +230,7 @@ pub(crate) struct Waiting {
 /// What waits in Results, from the read the pane itself makes, so the queue
 /// row and the pane cannot count differently.
 pub(crate) fn waiting() -> Waiting {
-    waiting_of(read_cards())
+    waiting_of(read_cards(None))
 }
 
 fn waiting_of(read: Result<Read, String>) -> Waiting {
@@ -243,9 +260,9 @@ fn waiting_of(read: Result<Read, String>) -> Waiting {
         .count();
     let mut detail = match (read.cards.len(), failed) {
         (0, _) => "nothing finished and unread in the past seven days".to_string(),
-        (_, 0) => "finished runs to mark in the web app's Results".to_string(),
+        (_, 0) => "finished runs to read in the web app's Results".to_string(),
         (n, failed) => {
-            format!("{failed} of {n} failed; finished runs to mark in the web app's Results")
+            format!("{failed} of {n} failed; finished runs to read in the web app's Results")
         }
     };
     if read.truncated {
@@ -363,6 +380,8 @@ pub struct ListQuery {
     /// Only how many — Home's line, which skips reading answers and the
     /// outbox (the rows themselves still read a failed run's taint).
     count: Option<u8>,
+    /// Drafts on Autopilot remain accessible after a result leaves Review.
+    schedule_run: Option<String>,
 }
 
 /// GET /api/results — the cards, or `?count=1` for how many.
@@ -370,7 +389,7 @@ pub async fn list(State(state): St, Query(q): Query<ListQuery>) -> Response {
     let outbox_root = state.review.outbox_root.clone();
     let count_only = q.count.unwrap_or(0) != 0;
     let read = tokio::task::spawn_blocking(move || {
-        let mut read = read_cards()?;
+        let mut read = read_cards(q.schedule_run.as_deref())?;
         if !count_only {
             fill(&mut read.cards, &outbox_root);
         }
@@ -398,76 +417,51 @@ pub async fn list(State(state): St, Query(q): Query<ListQuery>) -> Response {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct VerdictBody {
-    /// The card's run id.
+#[serde(deny_unknown_fields)]
+pub struct ReadBody {
     id: String,
-    verdict: String,
 }
 
-/// The records one verdict on `card` writes: the owner's word on the card's
-/// run, and `superseded` on each earlier unjudged run of the same trigger.
-pub(super) fn records_for(card: &Card, verdict: Verdict, at: DateTime<Utc>) -> Vec<Record> {
-    let kind = match card.kind {
-        Kind::Task => return Vec::new(),
-        Kind::Trigger => VerdictKind::Trigger,
-        Kind::FollowUp => VerdictKind::FollowUp,
-    };
-    let rec = |run: &str, verdict| Record {
-        run: run.to_string(),
-        kind,
-        job: card.job.clone(),
-        verdict,
-        at,
-    };
-    let mut out = vec![rec(&card.id, verdict)];
-    out.extend(card.earlier.iter().map(|s| rec(s, Verdict::Superseded)));
-    out
+/// The unread runs of `row`'s schedule that started before it.
+fn earlier_unread(rows: &[RunRow], row: &RunRow, history: &History) -> Vec<String> {
+    rows.iter()
+        .filter(|r| r.kind == Kind::Trigger && r.name == row.name && r.started_at < row.started_at)
+        .filter_map(|r| history.result(r))
+        .filter(|result| result.unread)
+        .map(|result| result.id)
+        .collect()
 }
 
-/// How many earlier runs a verdict's records supersede. No records means the
-/// card takes no verdict (a task run), and the route refuses: answering `ok`
-/// over an empty write would tell the owner a verdict landed that did not.
-fn superseded_by(records: &[Record]) -> Result<usize, (StatusCode, String)> {
-    records.len().checked_sub(1).ok_or((
-        StatusCode::CONFLICT,
-        "that run is not a result waiting on a verdict\n".into(),
-    ))
-}
-
-/// POST /api/results/verdict — `{id, verdict}`, where `id` is a card's run
-/// and `verdict` is `useful`, `not_useful` or `dismissed`. Accepted only for
-/// a run that is a card right now.
-pub async fn verdict(Json(body): Json<VerdictBody>) -> Response {
-    let Some(verdict) = Verdict::from_owner(body.verdict.trim()) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            "a verdict is useful, not_useful or dismissed\n",
-        )
-            .into_response();
-    };
-    let id = body.id.trim().to_string();
-    let write = tokio::task::spawn_blocking(move || -> Result<usize, (StatusCode, String)> {
-        let read = read_cards().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-        let card = read.cards.iter().find(|c| c.id == id).ok_or((
-            StatusCode::CONFLICT,
-            "that run is not a result waiting on a verdict — it may already be judged\n".into(),
-        ))?;
-        let records = records_for(card, verdict, Utc::now());
-        let store = VerdictStore::default_root()
-            .and_then(VerdictStore::open)
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
-        let superseded = superseded_by(&records)?;
-        store
-            .append(&records)
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
-        Ok(superseded)
+/// POST /api/results/read rechecks the finished run against Autopilot's feed.
+pub async fn mark_read(Json(ReadBody { id }): Json<ReadBody>) -> Response {
+    let write = tokio::task::spawn_blocking(move || -> anyhow::Result<bool> {
+        let (triggers, follow_ups) = background::default_stores(Utc::now());
+        let section = if id.starts_with("followup:") {
+            follow_ups
+        } else {
+            triggers
+        };
+        let (rows, _, _) = rows_or_err("runs", section).map_err(anyhow::Error::msg)?;
+        let Some(row) = rows.iter().find(|r| run_id(r).as_ref() == Some(&id)) else {
+            return Ok(false);
+        };
+        let store = VerdictStore::open(VerdictStore::default_root()?)?;
+        store.mark_read(&[id], Utc::now())?;
+        // The owner's mark stands even if we cannot find or mark earlier runs.
+        if row.kind == Kind::Trigger {
+            if let Err(e) =
+                history().and_then(|h| store.mark_read(&earlier_unread(&rows, row, &h), Utc::now()))
+            {
+                tracing::warn!("could not mark earlier scheduled runs read: {e:#}");
+            }
+        }
+        Ok(true)
     })
     .await;
     match write {
-        Ok(Ok(superseded)) => {
-            Json(serde_json::json!({ "ok": true, "superseded": superseded })).into_response()
-        }
-        Ok(Err((code, msg))) => (code, msg).into_response(),
+        Ok(Ok(true)) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Ok(Ok(false)) => (StatusCode::CONFLICT, "no matching finished run\n").into_response(),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}\n")).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}\n")).into_response(),
     }
 }
@@ -480,6 +474,7 @@ mod tests {
         let mut r = RunRow::new(kind, name.into(), state);
         r.session = Some(session.into());
         r.finished_at = Some(Utc::now() - chrono::Duration::minutes(mins_ago));
+        r.started_at = r.finished_at;
         if kind == Kind::FollowUp {
             r.workflow = Some(format!("wf-{session}"));
         }
@@ -494,8 +489,24 @@ mod tests {
         })
     }
 
-    /// The queue row counts cards, as the pane does, and ages the oldest
-    /// card. A failed run is named, because it is the one worth opening.
+    #[test]
+    fn earlier_unread_only_includes_older_unread_runs_of_the_same_schedule() {
+        let rows = vec![
+            row(Kind::Trigger, "morning", RunState::Done, "s4", 10),
+            row(Kind::Trigger, "morning", RunState::Done, "s3", 20),
+            row(Kind::Trigger, "evening", RunState::Done, "e1", 25),
+            row(Kind::Trigger, "morning", RunState::Failed, "s2", 30),
+            row(Kind::Trigger, "morning", RunState::Done, "s1", 40),
+        ];
+        let mut history = History::default();
+        history.read.insert("s1".into());
+        assert_eq!(earlier_unread(&rows, &rows[0], &history), ["s3", "s2"]);
+        // From the middle: nothing newer is touched.
+        assert_eq!(earlier_unread(&rows, &rows[1], &history), ["s2"]);
+        history.read.insert("s2".into());
+        assert!(earlier_unread(&rows, &rows[1], &history).is_empty());
+    }
+
     #[test]
     fn the_queue_row_counts_cards_and_names_the_failed_ones() {
         let triggers = vec![
@@ -503,7 +514,7 @@ mod tests {
             row(Kind::Trigger, "morning", RunState::Done, "m1", 1440),
             row(Kind::Trigger, "inbox", RunState::Failed, "i1", 300),
         ];
-        let cards = cards(&triggers, &[], &HashMap::new());
+        let cards = cards(&triggers, &[], &History::default());
         let oldest = cards.iter().filter_map(|c| c.finished_at).min();
         let w = waiting_of(read_of(cards, 0, false));
         assert_eq!(w.depth, Some(2), "two cards, not three runs");
@@ -525,23 +536,27 @@ mod tests {
         assert_eq!(w.detail, "scheduled runs: the ledger is torn");
 
         let triggers = vec![row(Kind::Trigger, "morning", RunState::Done, "m1", 10)];
-        let w = waiting_of(read_of(cards(&triggers, &[], &HashMap::new()), 2, false));
+        let w = waiting_of(read_of(
+            cards(&triggers, &[], &History::default()),
+            2,
+            false,
+        ));
         assert_eq!(w.depth, None);
         assert_eq!(w.detail, "2 line(s) could not be read");
         assert!(w.oldest.is_none(), "no age beside an unclaimed count");
     }
 
     /// A week away comes back as one card per trigger, not seven: the
-    /// newest unjudged run is the card and the rest ride on it.
+    /// newest unread run is the card and the rest ride on it.
     #[test]
-    fn one_card_per_trigger_with_its_earlier_unjudged_runs() {
+    fn one_card_per_trigger_with_its_earlier_unread_runs() {
         let triggers = vec![
             row(Kind::Trigger, "morning", RunState::Done, "m3", 10),
             row(Kind::Trigger, "inbox", RunState::Failed, "i1", 20),
             row(Kind::Trigger, "morning", RunState::Done, "m2", 1440),
             row(Kind::Trigger, "morning", RunState::Failed, "m1", 2880),
         ];
-        let cards = cards(&triggers, &[], &HashMap::new());
+        let cards = cards(&triggers, &[], &History::default());
         assert_eq!(cards.len(), 2);
         assert_eq!(cards[0].session, "m3");
         assert_eq!(cards[0].earlier, vec!["m2", "m1"]);
@@ -549,31 +564,55 @@ mod tests {
         assert!(cards[1].earlier.is_empty());
     }
 
-    /// A judged run is not a card, whatever the verdict — an unknown word
-    /// from a newer build included — and the next unjudged run of the
-    /// trigger becomes the card.
     #[test]
-    fn a_judged_run_is_never_a_card() {
-        let triggers = vec![
-            row(Kind::Trigger, "morning", RunState::Done, "m2", 10),
-            row(Kind::Trigger, "morning", RunState::Done, "m1", 1440),
+    fn every_old_verdict_keeps_the_run_out_of_results_without_exposing_the_word() {
+        let _home = crate::testenv::HomeGuard::new("old-verdicts");
+        let store = VerdictStore::open(VerdictStore::default_root().unwrap()).unwrap();
+        let words = [
+            "useful",
+            "not_useful",
+            "dismissed",
+            "superseded",
+            "new_word",
         ];
-        let judged = HashMap::from([("m2".to_string(), Verdict::Unknown)]);
-        let cards = cards(&triggers, &[], &judged);
-        assert_eq!(cards.len(), 1);
-        assert_eq!(cards[0].session, "m1");
-        let judged = HashMap::from([
-            ("m2".to_string(), Verdict::Useful),
-            ("m1".to_string(), Verdict::Superseded),
-        ]);
-        assert!(super::cards(&triggers, &[], &judged).is_empty());
+        let lines = words
+            .map(|word| {
+                serde_json::json!({
+                    "run": word, "kind": "trigger", "job": "brief",
+                    "verdict": word, "at": "2031-04-17T07:00:00Z"
+                })
+                .to_string()
+            })
+            .join("\n");
+        let path = store.root().join("verdicts.jsonl");
+        std::fs::write(&path, &lines).unwrap();
+        let history = history().unwrap();
+        let mut rows = words
+            .map(|id| row(Kind::Trigger, "brief", RunState::Done, id, 1))
+            .to_vec();
+        rows.push(row(Kind::Trigger, "brief", RunState::Done, "unread", 2));
+        let pending = cards(&rows, &[], &history);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].id, "unread");
+        assert!(pending[0].earlier.is_empty());
+        for r in &rows[..words.len()] {
+            assert_eq!(
+                serde_json::to_value(history.result(r)).unwrap(),
+                serde_json::json!({"id": r.session, "unread": false})
+            );
+        }
+        store.mark_read(&["unread".into()], Utc::now()).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), lines);
     }
 
     /// Running, waiting and unknown runs are not results: Running now and
     /// the question card own them, and unknown is never shown as finished.
     #[test]
-    fn only_finished_runs_are_results() {
+    fn only_finished_schedules_and_follow_ups_with_a_chat_are_results() {
+        let task = row(Kind::Task, "sort", RunState::Done, "s0", 1);
+        assert!(History::default().result(&task).is_none());
         let triggers = vec![
+            row(Kind::Trigger, "brief", RunState::Failed, "", 1),
             row(Kind::Trigger, "a", RunState::Running, "s1", 1),
             row(Kind::Trigger, "b", RunState::Waiting, "s2", 2),
             row(Kind::Trigger, "c", RunState::Unknown, "s3", 3),
@@ -582,7 +621,7 @@ mod tests {
             row(Kind::FollowUp, "call the bank", RunState::Running, "f1", 1),
             row(Kind::FollowUp, "check the reply", RunState::Done, "f2", 4),
         ];
-        let cards = cards(&triggers, &follow_ups, &HashMap::new());
+        let cards = cards(&triggers, &follow_ups, &History::default());
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].job, "wf-f2");
         assert_eq!(cards[0].id, "followup:wf-f2");
@@ -597,53 +636,25 @@ mod tests {
             row(Kind::FollowUp, "check in", RunState::Done, "f1", 1),
             row(Kind::FollowUp, "check in", RunState::Done, "f2", 2),
         ];
-        assert_eq!(cards(&[], &follow_ups, &HashMap::new()).len(), 2);
-    }
-
-    #[test]
-    fn a_verdict_that_writes_nothing_is_refused_and_never_answered_ok() {
-        let (code, _) = superseded_by(&[]).unwrap_err();
-        assert_eq!(code, StatusCode::CONFLICT);
-        let triggers = vec![
-            row(Kind::Trigger, "morning", RunState::Done, "m3", 10),
-            row(Kind::Trigger, "morning", RunState::Done, "m2", 1440),
-        ];
-        let card = &cards(&triggers, &[], &HashMap::new())[0];
-        let recs = records_for(card, Verdict::Useful, Utc::now());
-        assert_eq!(superseded_by(&recs).unwrap(), 1);
-    }
-
-    #[test]
-    fn a_verdict_supersedes_the_cards_earlier_runs_and_only_those() {
-        let triggers = vec![
-            row(Kind::Trigger, "morning", RunState::Done, "m3", 10),
-            row(Kind::Trigger, "morning", RunState::Done, "m2", 1440),
-        ];
-        let card = &cards(&triggers, &[], &HashMap::new())[0];
-        let recs = records_for(card, Verdict::NotUseful, Utc::now());
-        let got: Vec<_> = recs.iter().map(|r| (r.run.as_str(), r.verdict)).collect();
-        assert_eq!(
-            got,
-            vec![("m3", Verdict::NotUseful), ("m2", Verdict::Superseded)]
-        );
-        assert!(recs.iter().all(|r| r.job == "morning"));
+        assert_eq!(cards(&[], &follow_ups, &History::default()).len(), 2);
     }
 
     /// Follow-ups wake inside the chat they were proposed in, so two from one
     /// conversation share a session. They are two cards with two ids, and a
-    /// verdict on one leaves the other a card (review of #937).
+    /// read mark on one leaves the other a card (review of #937).
     #[test]
     fn two_follow_ups_woken_in_one_chat_are_two_runs() {
         let mut a = row(Kind::FollowUp, "check in", RunState::Done, "chat-1", 1);
         let mut b = row(Kind::FollowUp, "call back", RunState::Done, "chat-1", 2);
         a.workflow = Some("wf-a".into());
         b.workflow = Some("wf-b".into());
-        let both = cards(&[], &[a.clone(), b.clone()], &HashMap::new());
+        let both = cards(&[], &[a.clone(), b.clone()], &History::default());
         let ids: Vec<_> = both.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, vec!["followup:wf-a", "followup:wf-b"]);
         assert!(both.iter().all(|c| c.session == "chat-1"));
-        let judged = HashMap::from([("followup:wf-a".to_string(), Verdict::Useful)]);
-        let left = cards(&[], &[a, b], &judged);
+        let mut history = History::default();
+        history.read.insert("followup:wf-a".into());
+        let left = cards(&[], &[a, b], &history);
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].id, "followup:wf-b");
     }
@@ -655,7 +666,7 @@ mod tests {
         let mut asked = row(Kind::Trigger, "morning", RunState::Done, "m1", 5);
         asked.question = Some("q-1".into());
         let plain = row(Kind::Trigger, "inbox", RunState::Done, "i1", 6);
-        let got = cards(&[asked, plain], &[], &HashMap::new());
+        let got = cards(&[asked, plain], &[], &History::default());
         assert!(got[0].resumed);
         assert!(!got[1].resumed);
     }

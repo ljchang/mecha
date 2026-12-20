@@ -30,33 +30,15 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
 use mecha_core::config::PermissionMode;
 use mecha_core::cron::Schedule;
-use mecha_core::results::{Verdict, VerdictStore};
 use mecha_core::trigger::{RunRecord, RunStatus, Trigger, TriggerStore};
 
 type St = State<super::WebState>;
-
-/// How far back a job's readout counts runs and verdicts.
-pub(super) const READOUT_DAYS: i64 = 30;
-
-/// What the owner made of one job's recent runs (step 1's verdicts, read
-/// per job). `unjudged` is a run that finished with a transcript and has no
-/// verdict — it may still be a card in Review, or have aged out of it.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
-pub(super) struct Readout {
-    pub useful: usize,
-    pub not_useful: usize,
-    pub dismissed: usize,
-    pub superseded: usize,
-    /// A verdict word this build cannot name: judged, never unjudged.
-    pub unknown: usize,
-    pub unjudged: usize,
-}
 
 /// The job's newest ledger row, in words.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -108,7 +90,6 @@ pub(super) struct Job {
     /// unknown, which is never "not running".
     pub running_unknown: Option<String>,
     pub last: Option<Last>,
-    pub readout: Readout,
     pub version: String,
 }
 
@@ -254,68 +235,6 @@ fn profile_word(p: mecha_core::tool::profile::ToolProfile) -> String {
         .unwrap_or_else(|| format!("{p:?}").to_lowercase())
 }
 
-/// The per-job readout over `rows` (this job's ledger rows inside the
-/// window) and the latest verdict per run. A row is a result when it ran,
-/// finished with a transcript, and was not a skip. A slot that was tried
-/// again is one result, its latest attempt: one place per slot, as in
-/// `TriggerStore::tally` and the doctor's window.
-pub(super) fn readout(rows: &[&RunRecord], judged: &HashMap<String, Verdict>) -> Readout {
-    let mut r = Readout::default();
-    let mut latest: HashMap<DateTime<Utc>, DateTime<Utc>> = HashMap::new();
-    for row in rows.iter().filter(|row| row.status.ran()) {
-        if let Some(slot) = row.slot {
-            let at = latest.entry(slot).or_insert(row.started_at);
-            *at = (*at).max(row.started_at);
-        }
-    }
-    for row in rows {
-        if !row.status.ran() {
-            continue;
-        }
-        if row.slot.is_some_and(|slot| latest[&slot] != row.started_at) {
-            continue;
-        }
-        let Some(session) = &row.session_id else {
-            continue;
-        };
-        match judged.get(session) {
-            Some(Verdict::Useful) => r.useful += 1,
-            Some(Verdict::NotUseful) => r.not_useful += 1,
-            Some(Verdict::Dismissed) => r.dismissed += 1,
-            Some(Verdict::Superseded) => r.superseded += 1,
-            Some(Verdict::Unknown) => r.unknown += 1,
-            None => r.unjudged += 1,
-        }
-    }
-    r
-}
-
-/// The newest row of each job, and every row inside the window, from one
-/// tail read of the ledger. Stops once it is past the window and every
-/// job has its last row — so a job that has never run makes it read the
-/// whole ledger, which is one line per run and fine at a person's scale.
-/// Returns how many lines could not be read.
-fn ledger_rows(
-    store: &TriggerStore,
-    names: &std::collections::HashSet<String>,
-    since: DateTime<Utc>,
-) -> anyhow::Result<(HashMap<String, RunRecord>, Vec<RunRecord>, usize)> {
-    let mut last: HashMap<String, RunRecord> = HashMap::new();
-    let mut window = Vec::new();
-    let skipped = store.scan_runs_rev(|row| {
-        let inside = row.started_at >= since;
-        if names.contains(&row.trigger) {
-            last.entry(row.trigger.clone())
-                .or_insert_with(|| row.clone());
-            if inside {
-                window.push(row);
-            }
-        }
-        inside || last.len() < names.len()
-    })?;
-    Ok((last, window, skipped))
-}
-
 /// The file's identity for a save to check against: length and mtime.
 pub(super) fn version_of(path: &Path) -> String {
     match std::fs::metadata(path) {
@@ -342,12 +261,9 @@ fn job_of(
     store: &TriggerStore,
     t: &Trigger,
     last: Option<&RunRecord>,
-    window: &[RunRecord],
-    judged: &HashMap<String, Verdict>,
     fallback: Option<Tz>,
     now: DateTime<Utc>,
 ) -> Job {
-    let mine: Vec<&RunRecord> = window.iter().filter(|r| r.trigger == t.name).collect();
     let (running, running_unknown) = match store.live_marker(&t.name) {
         Ok(m) => (
             m.map(|m| Running {
@@ -388,14 +304,12 @@ fn job_of(
             // carries no taint badge, so it carries no run prose.
             detail: r.error.clone(),
         }),
-        readout: readout(&mine, judged),
         version: version_of(&store.path_of(&t.name)),
     }
 }
 
-/// GET /api/jobs — every scheduled job, with when it next runs, how its
-/// last run went, and the readout of what you made of its results. A file
-/// that does not load is listed as a problem, never dropped.
+/// GET /api/jobs lists the last and next run of each job. Files that
+/// fail to load are listed as problems.
 pub async fn list(State(_): St) -> Response {
     match tokio::task::spawn_blocking(read_jobs).await {
         Ok(Ok(body)) => Json(body).into_response(),
@@ -415,41 +329,25 @@ fn read_jobs() -> Result<serde_json::Value, String> {
         return Ok(serde_json::json!({
             "jobs": [], "problems": [], "default_timezone": default_timezone,
             "scheduler": null,
-            "readout_days": READOUT_DAYS, "unreadable_runs": 0, "unreadable_verdicts": 0,
+            "unreadable_runs": 0,
         }));
     };
     let (triggers, problems) = store.list().map_err(|e| format!("{e:#}"))?;
-    let names: std::collections::HashSet<String> =
-        triggers.iter().map(|t| t.name.clone()).collect();
-    let since = now - Duration::days(READOUT_DAYS);
-    let (last, window, skipped) =
-        ledger_rows(&store, &names, since).map_err(|e| format!("reading the run ledger: {e:#}"))?;
-    let (judged, v_skipped) = match VerdictStore::default_root() {
-        Ok(root) => match VerdictStore::existing_at(&root) {
-            // The same read Review → Results makes, unfiltered: a run is
-            // judged or not by one rule on both pages. Trigger runs are
-            // keyed by session id and follow-ups by `followup:<id>`, so the
-            // keys never collide.
-            Some(v) => v
-                .latest()
-                .map_err(|e| format!("reading your verdicts: {e:#}"))?,
-            None => (HashMap::new(), 0),
-        },
-        Err(e) => return Err(format!("{e:#}")),
-    };
+    // Stop as soon as we have the newest ledger row for every job.
+    let mut missing: std::collections::HashSet<_> =
+        triggers.iter().map(|t| t.name.as_str()).collect();
+    let mut last = HashMap::new();
+    let skipped = store
+        .scan_runs_rev(|row| {
+            if missing.remove(row.trigger.as_str()) {
+                last.insert(row.trigger.clone(), row);
+            }
+            !missing.is_empty()
+        })
+        .map_err(|e| format!("reading the run ledger: {e:#}"))?;
     let jobs: Vec<Job> = triggers
         .iter()
-        .map(|t| {
-            job_of(
-                &store,
-                t,
-                last.get(&t.name),
-                &window,
-                &judged,
-                fallback,
-                now,
-            )
-        })
+        .map(|t| job_of(&store, t, last.get(&t.name), fallback, now))
         .collect();
     Ok(serde_json::json!({
         // Asked only when there is a job it would matter to: it forks
@@ -458,9 +356,7 @@ fn read_jobs() -> Result<serde_json::Value, String> {
         "jobs": jobs,
         "problems": problems,
         "default_timezone": default_timezone,
-        "readout_days": READOUT_DAYS,
         "unreadable_runs": skipped,
-        "unreadable_verdicts": v_skipped,
     }))
 }
 
@@ -869,72 +765,6 @@ pub async fn delete(State(_): St, Json(body): Json<NameBody>) -> Response {
 mod tests {
     use super::*;
 
-    fn row(trigger: &str, session: Option<&str>, status: RunStatus) -> RunRecord {
-        let mut r = RunRecord::started(trigger, None, false);
-        r.status = status;
-        r.session_id = session.map(str::to_string);
-        r.finished_at = Some(r.started_at);
-        r
-    }
-
-    #[test]
-    fn the_readout_counts_each_verdict_and_never_a_skip_as_unjudged() {
-        let rows = [
-            row("m", Some("a"), RunStatus::Ok),
-            row("m", Some("b"), RunStatus::Ok),
-            row("m", Some("c"), RunStatus::Error),
-            row("m", Some("d"), RunStatus::Ok),
-            row("m", Some("e"), RunStatus::Ok),
-            row("m", None, RunStatus::SkippedStale),
-            row("m", None, RunStatus::Ok),
-        ];
-        let refs: Vec<&RunRecord> = rows.iter().collect();
-        let judged = HashMap::from([
-            ("a".to_string(), Verdict::Useful),
-            ("b".to_string(), Verdict::Superseded),
-            ("c".to_string(), Verdict::NotUseful),
-            ("d".to_string(), Verdict::Unknown),
-        ]);
-        let r = readout(&refs, &judged);
-        assert_eq!(
-            r,
-            Readout {
-                useful: 1,
-                not_useful: 1,
-                dismissed: 0,
-                superseded: 1,
-                unknown: 1,
-                unjudged: 1,
-            }
-        );
-    }
-
-    #[test]
-    fn a_slot_that_was_tried_again_is_one_result_on_the_job_card() {
-        let slot: DateTime<Utc> = "2031-04-17T07:00:00Z".parse().unwrap();
-        let rows: Vec<RunRecord> = ["a", "b", "c", "d"]
-            .iter()
-            .enumerate()
-            .map(|(i, session)| {
-                let mut r = row("m", Some(session), RunStatus::Error);
-                r.slot = Some(slot);
-                r.started_at = slot + chrono::Duration::minutes(5 * i as i64);
-                r
-            })
-            .collect();
-        // Newest first, as the ledger's tail read hands them over.
-        let refs: Vec<&RunRecord> = rows.iter().rev().collect();
-        let r = readout(&refs, &HashMap::new());
-        assert_eq!(r.unjudged, 1);
-        // The verdict that counts is the latest attempt's.
-        let judged = HashMap::from([
-            ("a".to_string(), Verdict::NotUseful),
-            ("d".to_string(), Verdict::Useful),
-        ]);
-        let r = readout(&refs, &judged);
-        assert_eq!((r.useful, r.not_useful, r.unjudged), (1, 0, 0));
-    }
-
     fn body(schedule: &str) -> SaveBody {
         SaveBody {
             name: "brief".into(),
@@ -1274,10 +1104,8 @@ mod tests {
         );
     }
 
-    /// The ledger read: each job's newest row even when it is older than the
-    /// window, and only rows inside the window counted in the readout.
     #[tokio::test]
-    async fn the_last_run_reaches_past_the_window_and_the_readout_does_not() {
+    async fn each_job_shows_its_latest_run_even_if_it_was_long_ago() {
         let home = crate::testenv::HomeGuard::new("serve-jobs-ledger");
         let store = TriggerStore::open(TriggerStore::root_under(&home.dir)).unwrap();
         for name in ["brief", "sweep", "never"] {
@@ -1289,8 +1117,10 @@ mod tests {
                 .unwrap();
         }
         let at = |days: i64, name: &str, session: &str| {
-            let mut r = row(name, Some(session), RunStatus::Ok);
-            r.started_at = Utc::now() - Duration::days(days);
+            let mut r = RunRecord::started(name, None, false);
+            r.status = RunStatus::Ok;
+            r.session_id = Some(session.into());
+            r.started_at = Utc::now() - chrono::Duration::days(days);
             r.finished_at = Some(r.started_at);
             r
         };
@@ -1310,17 +1140,7 @@ mod tests {
                 .clone()
         };
         assert_eq!(job("brief")["last"]["session"], "b-new", "{v}");
-        assert_eq!(
-            job("brief")["readout"]["unjudged"],
-            1,
-            "the 35-day-old run is outside"
-        );
-        assert_eq!(
-            job("sweep")["last"]["session"],
-            "s-old",
-            "a last run past the window is still found"
-        );
-        assert_eq!(job("sweep")["readout"]["unjudged"], 0);
+        assert_eq!(job("sweep")["last"]["session"], "s-old");
         assert!(job("never")["last"].is_null());
         assert_eq!(v["unreadable_runs"], 0);
     }
