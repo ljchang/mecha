@@ -228,7 +228,11 @@ impl TriggerStore {
     /// ticket also hides the preceding attempt as soon as a retry starts.
     pub fn retry_at(&self, r: &RunRecord, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
         let p = r.retry.as_ref()?;
-        if now >= p.next_slot || self.revision(&r.trigger)? != p.revision || !self.armed(r) {
+        if self.paused().is_some()
+            || now >= p.next_slot
+            || self.revision(&r.trigger)? != p.revision
+            || !self.armed(r)
+        {
             return None;
         }
         r.next_retry()
@@ -275,6 +279,12 @@ impl TriggerStore {
         now: DateTime<Utc>,
         tz: Option<Tz>,
     ) -> Scheduled {
+        if let Some(pause) = self.paused() {
+            return Scheduled {
+                due: Due::Paused(pause),
+                attempt: 1,
+            };
+        }
         let due = t.due(last.and_then(|r| r.slot), now, tz);
         if let (Due::Not { next }, Some(r)) = (&due, last) {
             if let (Some(slot), Some(at)) = (r.slot, self.retry_at(r, now)) {
@@ -331,6 +341,9 @@ impl Scheduled {
         if self.attempt > 1 && store.live_marker(&t.name)?.is_some() {
             return Ok(None);
         }
+        // Serialize the last schedule check and ticket consumption with
+        // Pause all. Once claimed, the run is in flight and may finish.
+        let _lock = store.lock()?;
         let revision = store.revision(&t.name);
         let Ok(current) = store.get(&t.name) else {
             // Removed or no longer loadable since this tick listed it.

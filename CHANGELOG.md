@@ -31,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Pause all** in Autopilot or run `mecha trigger pause` to stop
+  schedules and retries. **Resume** or `mecha trigger resume` applies
+  each schedule's usual catch-up rule. Manual runs still work.
+- **Nothing to report.** A clean scheduled run can now finish quietly.
+  It stays in Finished as a collapsed, read card, skips delivery and
+  leaves the last real answer available to the next run.
 - **Scheduled runs can try again** when the harness knows the model
   never answered and no tool ran. Retries are due 5, 15 and 30 minutes
   after the first failure. The bell rings once, when the run first fails,

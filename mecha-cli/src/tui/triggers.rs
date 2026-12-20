@@ -72,6 +72,7 @@ pub struct Confirm {
 
 pub struct TriggersModal {
     pub rows: Vec<TriggerRow>,
+    pause: Option<mecha_core::trigger::Paused>,
     pub selected: usize,
     pub detail: bool,
     /// Scroll offset within the detail view — a briefing is longer than a
@@ -89,6 +90,7 @@ impl TriggersModal {
     pub fn new(rows: Vec<TriggerRow>) -> Self {
         TriggersModal {
             rows,
+            pause: None,
             selected: 0,
             detail: false,
             detail_scroll: 0,
@@ -174,7 +176,13 @@ impl TriggersModal {
                     Block::default()
                         .borders(Borders::ALL)
                         .border_style(Style::new().fg(Color::Cyan))
-                        .title(self.title()),
+                        .title(self.title())
+                        .title_bottom(
+                            self.pause
+                                .as_ref()
+                                .map(|p| format!(" {p} "))
+                                .unwrap_or_default(),
+                        ),
                 ),
             area,
         );
@@ -316,13 +324,14 @@ fn problem_row(p: &str) -> TriggerRow {
 
 /// Build the rows from the store. Pure enough to be worth keeping out of the
 /// event loop: everything here is a file read.
-pub fn load(limit_runs: usize) -> anyhow::Result<Vec<TriggerRow>> {
+pub fn load(limit_runs: usize) -> anyhow::Result<TriggersModal> {
     use mecha_core::trigger::TriggerStore;
 
     let store = TriggerStore::open_default()?;
     let (triggers, problems) = store.list()?;
     let latest = store.last_scheduled()?;
     let all_runs = store.runs()?;
+    let pause = store.paused();
     let tz_default = mecha_core::config::Config::load_global()
         .ok()
         .and_then(|c| c.agent.timezone());
@@ -344,6 +353,7 @@ pub fn load(limit_runs: usize) -> anyhow::Result<Vec<TriggerRow>> {
                 mecha_core::trigger::Due::Not { next: Some(next) } => {
                     format!("in {} ({})", gap(next - now), local(next, tz))
                 }
+                mecha_core::trigger::Due::Paused(_) => "paused".into(),
                 _ => "never".to_string(),
             }
         };
@@ -400,7 +410,13 @@ pub fn load(limit_runs: usize) -> anyhow::Result<Vec<TriggerRow>> {
             .iter()
             .rev()
             .find(|r| r.session_id.is_some())
-            .and_then(|r| read_answer(r.session_id.as_deref().unwrap_or_default()));
+            .and_then(|r| {
+                if r.is_quiet() {
+                    Some("nothing to report".into())
+                } else {
+                    read_answer(r.session_id.as_deref().unwrap_or_default())
+                }
+            });
 
         rows.push(TriggerRow {
             running: store.running(&t.name).is_some(),
@@ -422,7 +438,10 @@ pub fn load(limit_runs: usize) -> anyhow::Result<Vec<TriggerRow>> {
     // to be open when the owner wonders why it did not (found on review of
     // #292). The store words each problem `<path>: <reason>`.
     rows.extend(problems.iter().map(|p| problem_row(p)));
-    Ok(rows)
+    Ok(TriggersModal {
+        pause,
+        ..TriggersModal::new(rows)
+    })
 }
 
 /// The final assistant turn of a recorded run. Best-effort: a session that has

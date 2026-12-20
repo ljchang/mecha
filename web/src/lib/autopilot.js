@@ -45,6 +45,7 @@ export function resultLine(r) {
     const turn = r.turn ?? r.turns;
     return [Number.isInteger(turn) ? `Turn ${turn}` : '', r.current_tool ?? r.tool].filter(Boolean).join(' · ') || 'In progress';
   }
+  if (r.quiet) return 'nothing to report';
   if (r.retry_at) return `No model reply. Trying again at ${new Date(r.retry_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`;
   if (r.state === 'waiting') return 'Could not confirm whether the question is still open.';
   if (r.state === 'unknown') return 'How the run ended is unknown.';
@@ -183,7 +184,7 @@ export function lastOutcome(job, triggers) {
   const last = job.last;
   const run = triggers?.rows?.find((r) => r.name === job.name && r.state !== 'running' &&
     (last.session ? r.session === last.session : (r.finished_at ?? r.started_at) === last.at));
-  if (run) return runBadge(run).word;
+  if (run) return run.quiet ? 'nothing to report' : runBadge(run).word;
   // No matching run: it is older than the feed's window, or the feed could
   // not be read. The ledger's own word is what Jobs shows and is all that
   // is known. It accounts for the slot and says nothing of how it went.

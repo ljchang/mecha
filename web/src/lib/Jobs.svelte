@@ -14,7 +14,7 @@
   // The answers are in Review → Results.
   //
   // `sub` is `new` when a link opens the form (`#jobs/new`).
-  let { sub = null, navigate = () => {}, autopilot = false, triggers = null } = $props();
+  let { sub = null, navigate = () => {}, autopilot = false, paused = false, triggers = null } = $props();
   const noun = $derived(autopilot ? 'schedule' : 'job');
 
   let body = $state(null);
@@ -49,8 +49,9 @@
     now = Date.now();
   }
 
+  // Refresh next times on Resume without closing an open editor.
   $effect(() => {
-    load();
+    if (!paused || !untrack(() => body)) load();
     const seen = () => document.visibilityState === 'visible';
     // Not while the form is open: a reload under it would change nothing it
     // shows, and the save's version check is what guards an edit.
@@ -110,6 +111,7 @@
   }
 
   const jobs = $derived(body?.jobs ?? []);
+  const allPaused = $derived(paused || !!body?.pause);
 </script>
 
 <div class="jobs" class:autopilot>
@@ -118,7 +120,7 @@
        answered would write UTC (review of #938). -->
   {#if editing && body}
     {#key editing.job?.name ?? '+new'}
-      <JobForm {noun} job={editing.job} draft={editing.draft ?? null} defaultTimezone={body.default_timezone} onclose={closeForm} onsaved={saved} />
+      <JobForm {noun} paused={allPaused} job={editing.job} draft={editing.draft ?? null} defaultTimezone={body.default_timezone} onclose={closeForm} onsaved={saved} />
     {/key}
   {:else}
     <header>
@@ -128,6 +130,9 @@
   {/if}
 
   {#if error}<div class="err">the {noun}s could not be read: {error}</div>{/if}
+  {#if !autopilot && body?.pause}
+    <div class="note">Schedules are paused. Resume them in <button class="link" onclick={() => navigate('autopilot')}>Autopilot</button>.</div>
+  {/if}
   {#if body && body.scheduler === false}
     <!-- `mecha trigger add` says this after every add; the web form never
          printed it, so the page does. "next …" below is when each is due,
@@ -165,9 +170,9 @@
         <p class="mono">
           {#if j.running}
             started {when(j.running.started_at, now)}{j.running.manual ? ' — run by hand' : ''}
-            {#if autopilot} · {nextWords(j)}{/if}
+            {#if autopilot || allPaused} · {nextWords(j, allPaused)}{/if}
           {:else}
-            {nextWords(j)}
+            {nextWords(j, allPaused)}
           {/if}
         </p>
         {#if j.running_unknown}<p class="hazard">could not tell whether it is running: {j.running_unknown}</p>{/if}

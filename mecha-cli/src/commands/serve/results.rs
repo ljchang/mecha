@@ -108,7 +108,7 @@ pub(super) struct History {
 impl History {
     pub(super) fn result(&self, row: &RunRow) -> Option<RunResult> {
         let id = run_id(row)?;
-        let unread = !self.read.contains(&id);
+        let unread = !row.quiet && !self.read.contains(&id);
         Some(RunResult { id, unread })
     }
 }
@@ -196,7 +196,7 @@ fn read_cards(schedule_run: Option<&str>) -> Result<Read, String> {
     if let Some(id) = schedule_run {
         let cards = triggers
             .iter()
-            .find(|r| run_id(r).as_deref() == Some(id))
+            .find(|r| !r.quiet && run_id(r).as_deref() == Some(id))
             .map(|r| card_of(r, id.into(), r.name.clone()))
             .into_iter()
             .collect();
@@ -443,7 +443,10 @@ pub async fn mark_read(Json(ReadBody { id }): Json<ReadBody>) -> Response {
             triggers
         };
         let (rows, _, _) = rows_or_err("runs", section).map_err(anyhow::Error::msg)?;
-        let Some(row) = rows.iter().find(|r| run_id(r).as_ref() == Some(&id)) else {
+        let Some(row) = rows
+            .iter()
+            .find(|r| !r.quiet && run_id(r).as_ref() == Some(&id))
+        else {
             return Ok(false);
         };
         let store = VerdictStore::open(VerdictStore::default_root()?)?;

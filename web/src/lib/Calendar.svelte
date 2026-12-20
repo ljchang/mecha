@@ -642,7 +642,7 @@
           <label class="layer" style={tint(JOBS_LAYER)} title={jobsError ? `Could not be read: ${jobsError}` : jobs.problems ? `${jobs.problems} job file${jobs.problems === 1 ? '' : 's'} could not be read; Scheduled jobs names them` : jobs.dense.length ? `Not drawn, as they run too often: ${jobs.dense.join(', ')}` : view === 'month' ? 'Drawn in the day and the week, not in the month' : 'When each scheduled job runs'}>
             <input type="checkbox" checked={!calendarView.off[JOBS_LAYER]} onchange={(e) => (calendarView.off[JOBS_LAYER] = !e.currentTarget.checked)} />
             <span class="dot"></span>
-            <span class="lname" class:hazardtext={jobsError || jobs.problems}>Scheduled jobs</span>
+            <span class="lname" class:hazardtext={jobsError || jobs.problems}>Scheduled jobs{jobsByMonth[month]?.pause ? ' (paused)' : ''}</span>
             <span class="count">{jobsError ? 'unread' : jobs.problems ? `${jobs.problems} unread` : jobs.dense.length ? `${jobs.dense.length} too often` : view === 'month' ? 'day and week' : ''}</span>
           </label>
           <label class="layer" style={tint(PENDING_LAYER)} title={pendingError ? `Could not be read: ${pendingError}` : waiting.unread ? 'Some staged events have times that could not be placed; they are in Drafts' : 'New events waiting for you in Drafts'}>

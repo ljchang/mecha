@@ -21,6 +21,7 @@ export const steerTask = (task, text) => post('/api/tasks/steer', { task, text }
 export const writeTask = (task, fields, keepalive) => post('/api/tasks/set', { task, ...fields }, keepalive);
 export const markResultRead = (id) => post('/api/results/read', { id });
 export const stopTask = (task) => post('/api/tasks/stop', { task });
+export const pauseSchedules = (paused) => post('/api/autopilot/pause', { paused });
 export const scheduleAction = (job, action, extra = {}) =>
   post(`/api/jobs/${action}`, { name: job.name, version: job.version, ...extra });
 
