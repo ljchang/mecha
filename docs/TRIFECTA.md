@@ -268,9 +268,9 @@ accepted for it.
 **A third case beside these, designed and not built.** A task started
 from a brief agreed beside a mail thread is no acceptance of a proposed
 job: the owner reads a brief a model wrote and presses Start, and every
-run that task starts is armed on both counts before its first turn, by a
-mark the Start step records (`WORK-MANAGER-DESIGN.md` §9.1, W23, ruled
-2026-12-20). Neither acceptance above changes.
+run that task starts is armed on both counts before its first turn. A
+mark the Start step records arms it, and a missing or unreadable mark
+never clears it (`WORK-MANAGER-DESIGN.md` §9.1, W23, ruled 2026-12-20). Neither acceptance above changes.
 
 **The cost of the auto path, stated.** With auto on, text from an email or a
 page can become a standing job with no human reading it. What that job can
