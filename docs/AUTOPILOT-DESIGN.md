@@ -1,11 +1,15 @@
 # Autopilot: one page for unattended work
 
+**Addendum 2026-12-19.** The owner dropped the rating in D2 (§9).
+Reading a result writes a separate read mark. Old verdicts still keep
+runs out of the unread list.
+
 **Addendum 2026-12-19.** D3 ruled and built. `TriggerStore::scheduled` retries a failed slot only with proof that no model response came back and the model ran no tool, at 5, 15 and 30 minutes from the first failure.
 
 Design of 2026-12-14. **Steps 1 through 5 are built except for Pause all.**
 All three sources of runs can ring the bell, and the review queues count
 unread results. Active hours from step 7 are built too. D2 and D3 in §9
-were ruled on 2026-12-19; D3 is built and D2 is not.
+were ruled on 2026-12-19. D3 is built. D2’s rating was dropped.
 
 It follows a read of mecha's own unattended paths and web app at `main`
 `7eccd66c6`, a source read of two open-source always-on harnesses (OpenClaw
@@ -301,16 +305,20 @@ there.
 Each has a recommendation. D1 and D4 are ruled. D5, D6, D7 and D9 were
 settled on 2026-12-18, when the owner chose to build this design and
 `WORK-MANAGER-DESIGN.md` as one: that design's §5 and §6 answer them. D2
-and D3 were ruled on 2026-12-19; D3 is built, D2 is not. D8 no longer applies.
+and D3 were ruled on 2026-12-19. D3 is built. D2’s rating was dropped
+the same day. D8 no longer applies.
 
 **D1. What is the page called?** RULED 2026-12-14: **Autopilot**. The
 individual item is still a "run", in the code and on the cards.
 
 **D2. Does a finished run still get a verdict from you?**
-RULED 2026-12-19: the recommendation. One optional verdict, useful / not
-useful, for every run.
-Today scheduled runs take useful / not useful / dismiss, and that verdict is
-the "acted on" measure.
+RULED 2026-12-19: one optional verdict, useful / not useful, for every run.
+**Changed the same day: no rating.** Only the count on a schedule’s card
+used it, and the owner never gets to a review step that needs their input.
+`attempts.rs` already reads a verdict from what the owner does.
+
+The original proposal offered two choices.
+
 - Keep one verdict for every run, useful / not useful, optional
   (recommended). It keeps the measure and removes the second vocabulary.
 - Drop verdicts; opening or continuing a run is the signal.

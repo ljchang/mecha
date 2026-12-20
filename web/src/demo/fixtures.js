@@ -1086,7 +1086,7 @@ export function notifications() {
 }
 
 // Review → Results (`GET /api/results`): the 07:00 briefing's
-// newest unjudged run, with yesterday's riding on it. Invented content.
+// newest unread run, with yesterday's riding on it. Invented content.
 export function results(now = runTime) {
   const ago = (mins) => new Date(now - mins * 60000).toISOString();
   return {
@@ -2896,13 +2896,10 @@ export const mailRulesLedger = {
 export function jobs(now = runTime) {
   const ago = (mins) => new Date(now - mins * 60000).toISOString();
   const ahead = (mins) => new Date(now + mins * 60000).toISOString();
-  const none = { useful: 0, not_useful: 0, dismissed: 0, superseded: 0, unknown: 0, unjudged: 0 };
   return {
     default_timezone: 'America/New_York',
     scheduler: true,
-    readout_days: 30,
     unreadable_runs: 0,
-    unreadable_verdicts: 0,
     problems: [],
     jobs: [
       {
@@ -2912,7 +2909,6 @@ export function jobs(now = runTime) {
         permission: 'read_only', tools: ['mail__mail_recent', 'mail__calendar_list_events', 'kg_task_list'],
         tool_profile: null, kept: ['timeout 10m', 'works in ~/.mecha/work/morning'], next: ahead(20 * 60), running: null, running_unknown: null,
         last: { status: 'finished', at: ago(20), manual: false, session: 'demo-draft', detail: null },
-        readout: { ...none, useful: 9, not_useful: 2, dismissed: 1, superseded: 12, unjudged: 1 },
         version: '1203-1',
       },
       {
@@ -2921,7 +2917,7 @@ export function jobs(now = runTime) {
         schedule: '0 15 * * 5', timezone: 'America/New_York', enabled: false, carry_last_answer: false,
         permission: 'read_only', tools: [], tool_profile: null, kept: ['works in ~/.mecha/work/friday-sweep'], next: null, running: { started_at: ago(2), manual: true, session: 'demo-sweep' }, running_unknown: null,
         last: { status: 'failed', at: ago(850), manual: false, session: 'sweep-850' },
-        readout: none, version: '220-2',
+        version: '220-2',
       },
     ],
   };
