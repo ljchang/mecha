@@ -388,7 +388,9 @@ even in a terminal, so a failure rings and a clean finish stays quiet.
 
 **D11. Can you dismiss a parked question?** Ruled 2026-12-20.
 Only the owner can dismiss a question, which clears the ask and its alert
-without resuming the run or changing its task, and nothing expires.
+without resuming the run or changing its task, and nothing expires. A
+dismissal is read as the owner's act the way the older abandon was
+(`Question::closed_unanswered`).
 
 **D12. May a scheduled run that read outside content end on the quiet
 token?** Ruled 2026-12-20: no. The token is text the model writes, so

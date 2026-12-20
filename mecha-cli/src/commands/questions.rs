@@ -69,7 +69,7 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
     if matches!(args.cmd, Some(Cmd::Dismiss { .. } | Cmd::Abandon { .. })) {
         anyhow::ensure!(
             super::actor::acting_actor() == mecha_core::closure::Actor::Owner,
-            "Only the owner can dismiss a question."
+            "Only the owner can close a question without answering it."
         );
     }
     match args.cmd.unwrap_or(Cmd::List { all: false }) {

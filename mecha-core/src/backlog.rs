@@ -369,10 +369,7 @@ impl Backlog {
         };
         let items = store.items().ok()?;
         let open: Vec<_> = items.iter().filter(|q| q.is_open()).collect();
-        let abandoned = items
-            .iter()
-            .filter(|q| q.is_dismissed() || q.status == crate::questions::ABANDONED)
-            .count();
+        let abandoned = items.iter().filter(|q| q.closed_unanswered()).count();
         Some((
             Depth::of(open.len(), open.iter().map(|q| q.asked_at.as_str())).given_up(abandoned),
             open.iter()

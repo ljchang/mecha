@@ -171,6 +171,13 @@ impl Question {
         self.status == OPEN
     }
 
+    /// The owner closed it without answering, by either word: the older
+    /// `abandoned` or `dismissed`. Readers of the owner's act ask this, so
+    /// the newer word cannot go unread by one of them.
+    pub fn closed_unanswered(&self) -> bool {
+        self.is_dismissed() || self.status == ABANDONED
+    }
+
     pub fn is_dismissed(&self) -> bool {
         self.status == DISMISSED
     }
@@ -839,6 +846,10 @@ mod tests {
             "session_id":"s","task_id":"task","asked_at":"2025-01-01T00:00:00Z"}"#,
         )
         .unwrap();
+        // An id is one file name in the store, never a path out of it.
+        for id in ["../x", "/etc/passwd", "a/b"] {
+            assert!(store.path(id).is_err(), "{id}");
+        }
         let old = store.open_items().unwrap().pop().unwrap();
         assert_eq!(old.resume, Resume::Background);
         assert!(old.dismissed_at.is_none());

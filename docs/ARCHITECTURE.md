@@ -11829,7 +11829,7 @@ priority = gain × need × decay
 
 - **Gain is the owner's.** `GoalError::is_owner_verdict` admits a steer,
   denial or stop, a draft's fate, and on the commitment channel an owner's
-  recorded outcome, a question answered or abandoned, a request closed, a
+  recorded outcome, a question answered, dismissed or abandoned, a request closed, a
   task closed or reopened and a workflow act (R16) — decided by the
   pointer, never by `agency`; a counter (a ceiling included), a sensor and
   a reflector-judged correction never count. The charter weight
@@ -12954,8 +12954,8 @@ there re-pays the whole prefix, tools included, every request.
 there.** `of_session` takes a `SessionRecords` bundle — the session's own
 drafts, plus the question store, the front-door records and the learning
 store's reflections, filtered by session id inside — and signs: a question
-answered whose run then finished (`+0.5`, `Own`), a question abandoned
-(`-0.5`, `Owner`), a triaged request the owner closed with nothing sent
+answered whose run then finished (`+0.5`, `Own`), a question dismissed or abandoned
+(`-0.5`, `Owner`; `Question::closed_unanswered`), a triaged request the owner closed with nothing sent
 (`-0.5`, `Owner`), and a follow-up the reflector judged a correction (`-1.0`, `Owner`,
 `Channel::Intervention`, only where `Reflexion::provenance_as_mined()` is
 clean — the learning loop's own gate, by the owner's ruling, because a
