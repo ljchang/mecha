@@ -257,9 +257,10 @@ One card for a task wherever it shows. Opened, it has four parts.
   same warning a parked question does today. What mecha wrote is never
   copied into Activity, the bell or the log. (W22 asks whether a mail
   job's brief may draw its steps with a provenance mark instead, §9.1;
-  text about to leave keeps the warning either way.) This keeps both promises: §4 puts the
-  plan in front of the owner, who must be able to read it to approve
-  it, and Activity stays words the harness chose.
+  text about to leave keeps the warning either way.) This keeps both
+  promises: §4 puts the plan in front of the owner, who must be able
+  to read it to approve it, and Activity stays words the harness
+  chose.
 - **One comment box.** What a comment does depends on the run:
 
   | Run | A comment |
@@ -424,8 +425,10 @@ rests on that pass it names the source.
   start or reopen). `RunCard.svelte`, the run feed's, has none. So the
   row reuses the board card's box and adds the fourth route, the
   options a brief opens with.
-- **One identity per thread.** The offer, the brief and the job are one
-  item keyed to the thread. Declining the offer drops the brief;
+- **One identity per thread, in its account.** The offer, the brief
+  and the job are one item keyed to the thread. A thread is keyed by
+  account and thread id together, as `mail_events.rs` keys it: two
+  accounts can each hold a thread with the same id. Declining the offer drops the brief;
   dropping the task stops the run. Gmail's suggested to-dos work this
   way (AI Inbox, 2026): removing the to-do cancels the agent's task.
 
@@ -481,9 +484,10 @@ the next.
   with the addresses under *People to ask*, and the deliverable with
   those under *Goes to*. Both are sets the owner read at Start. An
   address that is only on the incoming thread, such as one the sender
-  copied in, is in neither unless the brief wrote it out. No model takes part. The release card marks any
-  such draft as well, as a second check and never the first: a mark is
-  what an injection hopes the owner clicks past.
+  copied in, is in neither unless the brief wrote it out. No model
+  takes part. The release card marks any such draft as well, as a
+  second check and never the first: a mark is what an injection hopes
+  the owner clicks past.
 - **The end is checked against the blanks.** Each blank is either
   filled from a recorded source (a reply on an outreach thread, a tool
   result) or still shown as a blank in the staged draft. A blank is
@@ -535,8 +539,9 @@ the next.
 map. A job started from mail holds private data and outside content from
 its first turn. It reads, it searches through the blind backends, it
 writes a report into its own folder, and everything it would send is
-staged. The one thing W17 could except is the nudge. One thing mail asks for often is refused: opening a link the
-message carries, since `http_fetch` takes a URL the model writes. A tool
+staged. The one thing W17 could except is the nudge. One thing mail
+asks for often is refused: opening a link the message carries, since
+`http_fetch` takes a URL the model writes. A tool
 that opens a message's link by its position could be argued as
 `mail_message_pdf` was (`effect::fetches_fixed`), and that argument is
 `EGRESS-DESIGN.md`'s to make before anything is built (W19).
@@ -550,9 +555,9 @@ that opens a message's link by its position could be argued as
 - **One request per person, each on its own thread.** So the item holds
   several references: the thread it came from, each outreach thread,
   the run, the staged drafts and the deliverable.
-- **A reply is matched by the harness, by thread**, and it wakes the
-  work as a follow-up does (§4), in a run marked `StartedBy::FollowUp`. **No
-  record of this exists yet.**
+- **A reply is matched by the harness, by account and thread**, and
+  it wakes the work as a follow-up does (§4), in a run marked
+  `StartedBy::FollowUp`. **No record of this exists yet.**
   `mail_events.rs` writes two words: `classified`, for a thread
   arriving in the inbox, and `replied`, for mecha's own reply released
   through the outbox. Neither is another person's answer arriving on a
@@ -567,7 +572,7 @@ that opens a message's link by its position could be argued as
   the Start step, since only a reply has a word today. The
   log is built to take a new word: an older build counts it as
   unknown. Each wake is its own run: its own row on Autopilot, its
-  own bell decision and its own optional verdict. So **the item groups
+  own bell decision. So **the item groups
   its runs**, and the feed does not. A reply is outside content
   arriving in an armed conversation, which is why the brief is fixed
   first.
@@ -581,8 +586,9 @@ that opens a message's link by its position could be argued as
   and since when, apart from waiting on the owner. It is the item's
   state, derived from the events on its outreach threads (the request
   released, and the new word for an answer arriving). The name comes
-  from the brief, joined by thread id: a mail event line holds no
-  address. It is not a
+  from the brief, joined by account and thread id: a mail event line
+  holds no address. The brief always records its account, and a line
+  with no account joins to no brief. It is not a
   run's: the run that sent the request has ended, and `Conclusion`
   gains no word for it. No product the research found draws the two
   apart.
@@ -631,9 +637,9 @@ counted by item and never by run row, since one job is several runs.
   and its words, the brief proposed and approved, each ask. What is
   about a thread goes in `mail_events.rs`: each request sent, answered
   and nudged, and the deliverable sent.
-- **"Declined" is the offer's word.** "Dismissed" is a run's verdict.
-  D2 of `AUTOPILOT-DESIGN.md` ruled it out on 2026-12-19; until that is
-  built the code still accepts it, and old lines carry it after.
+- **"Declined" is the offer's word.** "Dismissed" was a run's verdict.
+  D2 of `AUTOPILOT-DESIGN.md` dropped ratings on 2026-12-19 and
+  nothing writes one now, but old lines still carry the word.
 
 **What the record is for.**
 
