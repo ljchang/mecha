@@ -11,7 +11,7 @@ use crate::{
     },
     memory_experience_bridge::{CaptureRequest, FreezeRequest, LocalAuthority},
     message::{Block, CompletionRequest, CompletionResponse},
-    provider::{Provider, StreamEvent, StreamSink},
+    provider::{CompletionRoute, Provider, StreamEvent, StreamSink},
     session::{Record, Session, SessionKind, SessionMeta},
     tool::{
         builtin::{FsRead, FsWrite},
@@ -409,6 +409,20 @@ impl Provider for Recorder {
         req: &CompletionRequest,
         sink: Option<&StreamSink>,
     ) -> Result<CompletionResponse> {
+        self.audit(req, CompletionRoute::Normal(sink)).await
+    }
+
+    async fn complete_primary(&self, req: &CompletionRequest) -> Result<CompletionResponse> {
+        self.audit(req, CompletionRoute::Primary).await
+    }
+}
+
+impl Recorder {
+    async fn audit(
+        &self,
+        req: &CompletionRequest,
+        route: CompletionRoute<'_>,
+    ) -> Result<CompletionResponse> {
         let mut req = Self::effective(req);
         let call = {
             let mut s = self
@@ -421,9 +435,12 @@ impl Provider for Recorder {
             s.charged += u64::from(req.max_tokens);
             s.started
         };
-        self.append(json!({"event":"request_started","call":call,"request":{"model":req.model,"system":req.system,"messages":req.messages,"tools":req.tools,"max_tokens":req.max_tokens,"effort":req.effort,"thinking":req.thinking,"think":req.think,"think_budget":req.think_budget,"local_only":req.local_only,"cache_prompt":req.cache_prompt,"response_schema":req.response_schema,"trailing_notes":req.trailing_notes,"tool_choice":format!("{:?}",req.tool_choice)},"wire_body":self.inner.wire_body(&req,sink.is_some())}))?;
+        self.append(json!({"event":"request_started","call":call,"request":{"model":req.model,"system":req.system,"messages":req.messages,"tools":req.tools,"max_tokens":req.max_tokens,"effort":req.effort,"thinking":req.thinking,"think":req.think,"think_budget":req.think_budget,"local_only":req.local_only,"cache_prompt":req.cache_prompt,"response_schema":req.response_schema,"trailing_notes":req.trailing_notes,"tool_choice":format!("{:?}",req.tool_choice)},"wire_body":self.inner.wire_body(&req,route.streaming())}))?;
         crate::provider::refuse_unless_local(self.inner.as_ref(), &req)?;
-        let response = self.complete_recorded(&req, sink, call).await;
+        let response = match route {
+            CompletionRoute::Normal(sink) => self.complete_recorded(&req, sink, call).await,
+            CompletionRoute::Primary => self.inner.complete_primary(&req).await,
+        };
         match &response {
             Ok(r) => {
                 // Native Usage cannot distinguish absent usage from reported zero.

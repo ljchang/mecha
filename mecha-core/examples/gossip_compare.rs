@@ -49,12 +49,27 @@ impl Provider for RecordedProvider {
         req: &CompletionRequest,
         sink: Option<&StreamSink>,
     ) -> Result<CompletionResponse> {
+        self.record_call(req, self.inner.complete(req, sink)).await
+    }
+    #[cfg(feature = "memory-prototype")]
+    async fn complete_primary(&self, req: &CompletionRequest) -> Result<CompletionResponse> {
+        self.record_call(req, self.inner.complete_primary(req))
+            .await
+    }
+}
+
+impl RecordedProvider {
+    async fn record_call(
+        &self,
+        req: &CompletionRequest,
+        call: impl std::future::Future<Output = Result<CompletionResponse>>,
+    ) -> Result<CompletionResponse> {
         self.record(
             json!({"event": "request", "role": self.role, "model": req.model,
             "system": req.system, "messages": req.messages, "tools": req.tools,
             "max_tokens": req.max_tokens, "thinking": req.thinking, "effort": req.effort}),
         )?;
-        let response = self.inner.complete(req, sink).await;
+        let response = call.await;
         match &response {
             Ok(r) => self.record(json!({"event": "response", "role": self.role,
                 "message": r.message, "usage": r.usage, "model": r.model,
