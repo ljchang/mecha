@@ -47,18 +47,19 @@ order for both designs from here. Open work:
   abandoned earlier. The Autopilot, Results and question pages have not
   been walked in a browser against the install, and the second machine
   still runs an older scheduler, which ignores a pause set here.
-- **A capture is read, and only a look-up is offered** (#1178,
+- **A capture is read, and a look-up is offered** (#1178,
   `capture::read_shape`, `lane_of`, `offer`). `mecha tasks read` reads the
   name of an open, unread task into a closed shape, and the
   scheduler's sweep every fifth minute (`CAPTURE_SWEEP_MINUTES`) does
-  the same for tasks made in the last seven days (`--recent`); the graph keeps the shape and the lane and logs each
+  the same for tasks made in the last seven days (`--recent`); the
+  graph keeps the shape and the lane and logs each
   change. Checked on the install: one real reading on the local model
   saved `reach-someone` and `yours`, and the board showed the lane on
   that card. Not checked: a look-up's offer and Start in a browser,
   and the sweep itself, because no open task on the live board is
-  under seven days old. Open in it: the capture markers for mine and
-  yours are buttons on the card only, by the owner's ruling of
-  2026-12-20; a shape or lane cannot go back to unread; a graph that takes
+  under seven days old. The capture markers for mine and yours are
+  buttons on the card only, by the owner's ruling of 2026-12-20. Open
+  in it: a shape or lane cannot go back to unread; a graph that takes
   the fields and drops them fails every sweep with no trace, and the
   doctor does not say so; `mecha tasks read` with an id it cannot find
   exits 0 in silence.
@@ -91,7 +92,8 @@ order for both designs from here. Open work:
   run card; the no-model pre-check for schedules, which has no design; a
   harness-sourced pick for a run's question; and the rest of the
   work manager's steps 5 and 6 and everything after it (steps and the
-  plan, the `assemble-and-draft` offer, offers for the other shapes, the owner's setting per shape, the manager starting runs).
+  plan, the `assemble-and-draft` offer, offers for the other shapes,
+  the owner's setting per shape, the manager starting runs).
   Nothing constructs `StartedBy::Manager` outside a
   test.
 - **D2 and D3 of `AUTOPILOT-DESIGN.md` §9 are settled and installed.**
