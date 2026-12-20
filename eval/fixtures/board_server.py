@@ -204,10 +204,22 @@ def parse_due(raw):
 
 
 def task_json(t, today_str):
+    row = _task_json(t, today_str)
+    # A server from before the reading: its rows have no such fields.
+    if os.environ.get("MECHA_FIXTURE_READING") == "absent":
+        row.pop("shape")
+        row.pop("lane")
+    return row
+
+
+def _task_json(t, today_str):
     overdue = bool(t.get("due_at")) and t["due_at"] < today_str and t.get("completed_at") is None
     return {
         "id": t["id"],
         "name": t["name"],
+        "created_at": t.get("created_at"),
+        "shape": t.get("shape"),
+        "lane": t.get("lane"),
         "status": t["status"],
         "due_at": t.get("due_at"),
         "defer_until": t.get("defer_until"),
@@ -299,7 +311,7 @@ def check_captured_from(value):
 
 def log_event(store, task_id, kind, was, to, args):
     """The real server's task log (`task_event`), as a list on the board:
-    one line per creation and per status move, with the caller's two words
+    one line per creation, status move or reading change, with the caller's two words
     as given. A self-move writes nothing."""
     store.board.setdefault("events", []).append({
         "task": task_id, "kind": kind, "from": was, "to": to,
@@ -341,6 +353,8 @@ def kg_task_create(store, args):
         "session": None,
         "completed_at": None,
         "captured_from": captured,
+        "shape": args.get("shape"),
+        "lane": args.get("lane"),
         "created_at": now(),
     }
     store.board["tasks"].append(task)
@@ -395,6 +409,15 @@ def kg_task_update(store, args):
                 raise ToolError(f"no node matches project '{project}' — nothing was changed")
         else:
             parent = None
+
+    mode = os.environ.get("MECHA_FIXTURE_READING")
+    for field in ("shape", "lane"):
+        if field in args and args[field] != t.get(field):
+            if mode == "refuse":
+                raise ToolError("unknown field")
+            if mode != "ignore":
+                log_event(store, task_id, field, t.get(field), args[field], args)
+                t[field] = args[field]
 
     if status is not None:
         was_closed = t["status"] in ("done", "dropped")
@@ -551,6 +574,8 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "name": {"type": "string", "description": "The task, phrased as an action"},
+                "shape": {"type": "string"},
+                "lane": {"type": "string"},
                 "due": {"type": "string", "description": "YYYY-MM-DD, 'today', 'tomorrow', or '+Nd'"},
                 "project": {"type": "string", "description": "Parent project/topic — must resolve to an existing node"},
                 "context": {"type": "string", "description": "GTD context tag, e.g. '@email', '@lab'"},
@@ -579,6 +604,8 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "task": {"type": "string"},
+                "shape": {"type": "string"},
+                "lane": {"type": "string"},
                 "status": {"type": "string", "enum": ["next", "inbox", "scheduled", "waiting", "done", "dropped"]},
                 "due": {"type": "string"},
                 "defer": {"type": "string"},

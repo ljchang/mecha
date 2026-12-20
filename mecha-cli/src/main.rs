@@ -672,7 +672,7 @@ impl Command {
             // for that same `tasks work`, and serve's board and mail pages
             // (`tasks list --json`, `mail recent --json`) timed out for as
             // long as a switch was pending.
-            Command::Tasks(a) => matches!(a.cmd, Some(tasks::Cmd::Work { .. })),
+            Command::Tasks(a) => matches!(a.cmd, Some(tasks::Cmd::Work { .. } | tasks::Cmd::Read { .. })),
             Command::Mail(a) => matches!(
                 a.cmd,
                 Some(
@@ -1294,6 +1294,7 @@ mod tests {
         for held in [
             &["mecha", "run", "hello"][..],
             &["mecha", "tasks", "work", "task-1a2b3c4d"],
+            &["mecha", "tasks", "read", "--recent"],
             &["mecha", "mail", "classify"],
             &["mecha", "frontdoor", "triage"],
             &["mecha", "sessions", "appraise", "--probe"],
@@ -1303,6 +1304,8 @@ mod tests {
         for free in [
             &["mecha", "tasks", "list"][..],
             &["mecha", "tasks", "stop", "task-1a2b3c4d"],
+            &["mecha", "tasks", "shape", "task-1", "decide"],
+            &["mecha", "tasks", "lane", "task-1", "shared"],
             &["mecha", "mail", "recent"],
             &["mecha", "frontdoor", "list"],
             &["mecha", "workflow", "list"],

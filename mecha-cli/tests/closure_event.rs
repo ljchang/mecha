@@ -840,7 +840,74 @@ fn off_linux_a_live_registered_shell_refuses_a_close_it_cannot_place() {
     assert_eq!(f.status(), "next", "nothing moved");
 }
 
-// The fixture advertises the older graph schema and ignores unknown fields.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_runs_shell_cannot_correct_a_reading_even_with_an_owner_surface() {
+    let Some(f) = Fixture::new("") else { return };
+    for posture in [RunPosture::Interactive, RunPosture::Delegated] {
+        let _shell = f.under_shell(Some(posture));
+        for (verb, word) in [("lane", "mecha"), ("shape", "look-up")] {
+            refused(
+                &f.command(&["tasks", verb, "task-1", word, "--surface", "web"], None),
+                "Only the owner can",
+            );
+        }
+    }
+    assert!(log_lines(&f).is_empty());
+}
+
+#[test]
+fn correcting_the_shape_resets_the_lane_and_stamps_the_owner() {
+    let Some(f) = Fixture::new("") else { return };
+    for (verb, word) in [
+        ("shape", "look-up"),
+        ("lane", "shared"),
+        ("shape", "decide"),
+    ] {
+        ok(&f.command(&["tasks", verb, "task-1", word, "--surface", "web"], None));
+    }
+    let events = log_lines(&f);
+    assert_eq!(
+        events.iter().map(|e| e.3.as_str()).collect::<Vec<_>>(),
+        ["look-up", "mecha", "shared", "decide", "yours"]
+    );
+    assert!(events.iter().all(|e| e.4 == "owner" && e.5 == "web"));
+}
+
+#[test]
+fn capture_skips_busy_readers_and_reports_the_unread_task_on_provider_failure() {
+    let Some(f) = Fixture::new("") else { return };
+    let read = || {
+        f.command(
+            &["--provider", "absent", "tasks", "read", "task-1", "--json"],
+            None,
+        )
+    };
+    let lock = std::fs::File::create(f.root.join("home/capture.lock")).unwrap();
+    lock.lock().unwrap();
+    ok(&read());
+    drop(lock);
+    let seats = mecha_core::permit::Permits::new(
+        f.root.join("home/permits"),
+        mecha_core::permit::DEFAULT_BACKGROUND_PERMITS,
+    );
+    let held: Vec<_> = (0..seats.capacity())
+        .map(|_| seats.take("lamp").unwrap().unwrap())
+        .collect();
+    ok(&read());
+    drop(held);
+    let out = read();
+    refused(&out, "Could not read task-1");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["items"],
+        json!([])
+    );
+    assert!(log_lines(&f).is_empty());
+    ok(&f.command(&["tasks", "shape", "task-1", "look-up"], None));
+    ok(&read());
+}
+
+// The fixture advertises the older graph schema for notes, now and working.
 #[test]
 fn an_older_board_defaults_owner_fields_and_refuses_a_mixed_edit_before_closing() {
     let Some(f) = Fixture::new("") else { return };

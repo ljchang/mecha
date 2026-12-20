@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Task cards now show who can take a task and offer to look up answers.
+  You can correct the reading or change who takes the task. Work starts
+  when you choose **Start**.
+
 - **Muse Glimmer 1.5 30B in the model catalog** (`mecha model add
   muse-glimmer-1.5-30b`, 128 GB machines), with its vision projector and
   drafter. It is a dense model: about half Qwen4's speed on prose and chat

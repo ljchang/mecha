@@ -7,7 +7,7 @@ description: The task board in the knowledge graph, handing a task to a backgrou
 # Delegated tasks
 
 Your task board lives in the [knowledge graph](/docs/features/memory/graph), and
-mecha can work items on it for you. Handing a task over starts a run in its own
+mecha can work items on it for you. Choosing **Start** begins a run in its own
 conversation and workspace. You can stop or redirect the run while it works,
 and if it needs a decision it parks a question for you instead of waiting. The
 task stays yours throughout. The agent is delegated to, never assigned, and it
@@ -31,6 +31,27 @@ A new capture lands in `inbox`. The other statuses are `working`, `next`, `sched
 `waiting`, `done` and `dropped`. Closing a task is reversible: setting any other
 status reopens it, and nothing is deleted. The full flag list is in the
 [CLI reference](/docs/reference/cli#tasks).
+
+### What mecha can look up
+
+When you add a task on the web, mecha saves it first and then reads just
+its name. The card shows **Yours**, **mecha's** or **Shared** once it has
+been read. If mecha is unsure, the task stays yours. Tasks from mail also
+stay yours for now.
+
+Try adding “Which form does the lamp order need?” Open the card to see
+the offer to find the answer and say where it came from. Choose **Start**
+when you want the run to begin. Only look-ups get an offer today.
+
+Use **Kind of task** to correct a reading. Each correction resets who
+takes the task. A look-up goes to mecha unless it came from mail.
+Everything else goes to you. **Hand to mecha** and **Keep it mine**
+change who takes it without starting work.
+
+A task added any other way (Slack, the terminal, mail) is read within
+five minutes: the scheduler checks for unread tasks from the last seven
+days while schedules are not paused. For older tasks, use `mecha tasks read`.
+If readings will not save, update mecha-graph.
 
 ### Only you close a task
 

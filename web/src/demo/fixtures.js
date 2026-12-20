@@ -874,7 +874,7 @@ export const find = {
 export const tasks = {
   items: [
     {
-      id: 'tsk-3301',
+      id: 'tsk-3301', shape: 'look-up', lane: 'yours',
       created_at: '2026-11-20 09:00:00',
       name: 'Confirm the review deadline',
       notes: 'Check the calendar before agreeing.', now: true,
@@ -914,7 +914,7 @@ export const tasks = {
       },
     },
     {
-      id: 'tsk-3303',
+      id: 'tsk-3303', shape: 'decide', lane: 'yours',
       created_at: '2026-11-14 09:00:00',
       name: 'Pick a seminar date',
       notes: null, now: false,
@@ -927,6 +927,11 @@ export const tasks = {
       captured_from: { kind: 'mail', id: 'thr-8804' },
       session: null,
       run: null,
+    },
+    {
+      id: 'tsk-3402', name: 'Which form does the lamp order need?', status: 'next',
+      shape: 'look-up', lane: 'mecha', offer: 'mecha can look this up and say where it found the answer.',
+      notes: null, now: false, session: null, waiting_on: null,
     },
     {
       id: 'tsk-3298',
@@ -974,7 +979,7 @@ export const tasks = {
       run: null,
     },
     {
-      id: 'tsk-3400', name: 'Draw the workshop floor plan', status: 'working',
+      id: 'tsk-3400', name: 'Draw the workshop floor plan', status: 'working', shape: 'assemble-and-draft', lane: 'shared',
       notes: 'Leave room for a second table.', now: true, session: null, waiting_on: null,
     },
     {

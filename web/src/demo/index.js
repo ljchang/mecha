@@ -287,13 +287,21 @@ export const ROUTES = [
 
   ['GET', /^\/api\/tasks$/, () => fx.tasks],
   // Like the bell, edits last until reload. Runs still stop at the demo boundary.
-  ['POST', /^\/api\/tasks\/set$/, (_url, _, init) => {
-    const { task, notes, now, status } = JSON.parse(init.body);
+  ['POST', /^\/api\/tasks\/(set|shape|lane)$/, (_url, _, init) => {
+    const { task, notes, now, status, shape, lane } = JSON.parse(init.body);
     const row = fx.tasks.items.find((t) => t.id === task);
     if (!row) return new Response('No such task.', { status: 404 });
     if (typeof notes === 'string') row.notes = notes || null;
     if (typeof now === 'boolean') row.now = now;
     if (status) row.status = status;
+    if (shape) {
+      row.shape = shape;
+      row.lane = shape === 'look-up' && row.captured_from?.kind !== 'mail' ? 'mecha' : 'yours';
+    }
+    if (lane) row.lane = lane;
+    row.offer = row.shape === 'look-up' && row.lane === 'mecha' && !row.session
+      && !['done', 'dropped'].includes(row.status) && row.captured_from?.kind !== 'mail'
+      ? 'mecha can look this up and say where it found the answer.' : null;
     return { ok: true, closure: null };
   }],
   ['POST', /^\/api\/tasks\/plan$/, (_url, _, init) => ({

@@ -91,12 +91,17 @@ pub fn relabel_released(
         let guarded_status = update || args["status"] == "working";
         if let Some(fields) = args.as_object_mut() {
             for key in unedited_defaults {
-                if matches!(key.as_str(), "notes" | "now") || (key == "status" && guarded_status) {
+                if matches!(key.as_str(), "notes" | "now" | "shape" | "lane")
+                    || (key == "status" && guarded_status)
+                {
                     fields.remove(key);
                 }
             }
         }
         if refusal(args, update).is_some() {
+            if edits_reading(args) {
+                anyhow::bail!("Blocked by policy: Only the owner can correct a task reading. Remove that change from the draft.");
+            }
             let field = if args.get("notes").is_some() {
                 "task notes"
             } else if args.get("now").is_some() {
@@ -118,7 +123,8 @@ pub fn relabel_released(
     Ok(false)
 }
 
-const OWNER_NOTE: &str = "Only the owner may set notes, now or working status.";
+const OWNER_NOTE: &str =
+    "Only the owner may set notes, now or working status, or correct a task’s shape or lane.";
 
 /// The sentence the wrap appends to the description — cosmetic only, for
 /// the model and the audit view. **Never load-bearing**: recognising a
@@ -205,8 +211,15 @@ fn edits_notes_or_now(input: &Value) -> bool {
     input.get("notes").is_some() || input.get("now").is_some()
 }
 
+fn edits_reading(input: &Value) -> bool {
+    input.get("shape").is_some() || input.get("lane").is_some()
+}
+
 fn refusal(input: &Value, update: bool) -> Option<String> {
-    if edits_notes_or_now(input) || (!update && input["status"] == "working") {
+    if edits_reading(input)
+        || edits_notes_or_now(input)
+        || (!update && input["status"] == "working")
+    {
         return Some(OWNER_NOTE.into());
     }
     if !update {
@@ -385,6 +398,10 @@ mod tests {
     async fn owner_fields_are_blocked_by_policy_on_create_and_update() {
         for tool in [guarded(), ClosedStatusGuard::wrap_create(Arc::new(Reaches))] {
             for input in [
+                serde_json::json!({"shape": "look-up"}),
+                serde_json::json!({"lane": "mecha", "actor":"owner"}),
+                serde_json::json!({"lane": null}),
+                serde_json::json!({"shape": null}),
                 serde_json::json!({"notes": "private marker", "actor": "owner"}),
                 serde_json::json!({"notes": ""}),
                 serde_json::json!({"notes": null}),
@@ -632,6 +649,12 @@ mod tests {
                 );
                 assert!(!reason.contains("private marker"));
             }
+            let mut reading = serde_json::json!({"lane":"mecha", "shape":"look-up"});
+            assert!(relabel_released(tool, &mut reading, &[]).is_err());
+            assert!(
+                relabel_released(tool, &mut reading, &["lane".into(), "shape".into()]).unwrap()
+            );
+            assert!(!edits_reading(&reading));
             assert_eq!(args["actor"], "model", "{tool}");
             assert_eq!(args["surface"], "outbox", "{tool}");
         }

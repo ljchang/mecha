@@ -6914,6 +6914,24 @@ turn the board into "no tasks". The one shared helper is `setup::find_tool`,
 because two copies of that rule is two places for a hardcoded `graph__` to
 creep back in.
 
+**Reading a task never starts a run.** After capture, `capture::read_shape`
+asks one quarantined question about the name alone, with no tools or history.
+Only a closed shape survives. An unknown shape defaults to Yours and an
+unknown lane always means Yours. Mail tasks stay Yours until their names
+come from the harness. Only the owner or the harness writes shape and lane.
+The shell check and `closure_guard` cover owner corrections, model calls
+and staged writes. The reader stamps `harness` and `capture` and checks the
+saved row because an older graph can ignore fields silently. An offer is
+fixed harness text. **Start** is the owner's ordinary task run.
+A refused or cut-off reply is read as `unknown`, not retried: asking
+the same name again gets the same answer, and oldest-first would hold
+every later task behind it. A provider error, or a graph read or write
+that fails, stops the batch and leaves the rest unread for the next one.
+The web's add starts the reader at once; the scheduler's tick starts it
+every fifth minute (`CAPTURE_SWEEP_MINUTES`) for every other capture,
+and never while schedules are paused. The reader asks nothing of a model
+when the graph's rows carry no `shape` field at all.
+
 **Working is open, alongside next.** The graph orders it first.
 `closure::TASK_STATUSES` mirrors that order for the brief. Only `W`
 selects `working` in the TUI. Space cycles through `next`, `inbox`,
@@ -8450,11 +8468,11 @@ name fails on every start rather than only on the runs that needed it.
 
 ### Every task change carries who and where
 
-The graph logs creation, status moves, changes to `now` and the fact
+The graph logs creation, status moves, changes to shape, lane and `now`, and the fact
 that notes changed. Its `task_event` rows (mecha-graph's `gtd::TaskEvent`)
 keep the time spent in each status and never contain the note text.
 On each `kg_task_create` and each `kg_task_update` that sets status,
-notes or now, `tasks::stamp` adds two words for who made the change
+shape, lane, notes or now, `tasks::stamp` adds two words for who made the change
 and through which door (`closure::LogWords`).
 
 - **The words are closed and are never a name.** The graph stores what
@@ -8462,7 +8480,7 @@ and through which door (`closure::LogWords`).
   is `owner`, `owner-approved`, `run`, `harness`, `model` or `unknown`,
   and the surface is a `closure::Surface` word, `run` for a run with
   nobody present, or one the caller names for itself (`task-run`,
-  `closure`, `mail`, `mail-rules`, `tool-call`, `outbox`).
+  `closure`, `capture`, `mail`, `mail-rules`, `tool-call`, `outbox`).
 - **They follow the closure record's rules** (`closure::log_words` reads
   the same signals as `closure::decide`), so a close cannot be logged
   under a different actor than its closure record names. Where `decide`

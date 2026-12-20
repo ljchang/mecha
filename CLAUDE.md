@@ -253,8 +253,7 @@ guilt.rs     predicted error against another party's expectation, folded from
              *recorded* commitments only, never claimed ones
 reading.rs   a sensored charter line read against its store: five states kept
              apart, never in a prompt, never a metric
-capture.rs   what a typed or spoken capture says about *when* — detected and
-             reported, never resolved, and the name handed back untouched
+capture.rs   date detection, a quarantined reading of the task name, lanes and offers
 harness.rs   the closed sets an experiment arm is built from: the config keys
              it may set, and the subsystems it may switch off
 learning.rs  the reflection/rule store behind reflect, learn, validate
