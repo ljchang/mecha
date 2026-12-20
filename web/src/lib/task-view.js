@@ -30,8 +30,12 @@ export function isHarnessMailName(name) {
 // Display only. Keep the row (and every action sent to the board) unchanged.
 export function taskTitle(t) {
   const source = t.captured_from;
-  if (source?.kind === 'mail' && typeof source.label === 'string' && source.label.trim() && isHarnessMailName(t.name)) {
-    return { title: source.label.trim(), secondary: t.name };
+  if (source?.kind === 'mail' && typeof source.label === 'string' && isHarnessMailName(t.name)) {
+    // Mirror title::is_format_char: no bidi or zero-width marks in a title.
+    const title = source.label
+      .replace(/[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u{e0001}\u{e0020}-\u{e007f}]/gu, '')
+      .replace(/\p{Cc}/gu, ' ').trim();
+    if (title) return { title, secondary: t.name };
   }
   return { title: t.name ?? '', secondary: null };
 }

@@ -7058,7 +7058,8 @@ the bytes arrive as a tool result the interlock accounts for. **The name reaches
 run verbatim, so capture must keep mail prose out of it.** The old default
 used the classifier's `one_line` or the raw subject. Either let a sender
 write part of the opening instruction. Now `mail task` uses
-`capture::mail_task_name` with a single validated address, the arrival
+`capture::mail_task_name` with a single address (bounded in length and
+characters by `parsed_address`, and still a string the sender chose), the arrival
 day and a request type from `REQUEST_TYPES`, omitting invalid slots.
 Automatic rules share `capture::format_mail_name` and retain the owner's
 rule description and typed deadline. The summary or subject belongs in

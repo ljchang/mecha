@@ -555,7 +555,12 @@ pub(crate) fn mail_title(name: &str, kind: Option<&str>, label: Option<&str>) ->
     if kind != Some("mail") || !capture::is_harness_mail_name(name) {
         return None;
     }
-    let title = label?.replace(char::is_control, " ");
+    // Format characters too: an unpaired bidi mark reorders the whole row.
+    let title: String = label?
+        .chars()
+        .filter(|c| !mecha_core::title::is_format_char(*c))
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
     let title = title.trim();
     (!title.is_empty()).then(|| title.to_owned())
 }
@@ -588,7 +593,11 @@ async fn list(global: &GlobalOpts, closed: bool, as_json: bool) -> Result<()> {
             "{:<10}  {:<18}  {:<52}  {}",
             t["status"].as_str().unwrap_or("?"),
             due,
-            title.as_deref().unwrap_or(name),
+            title
+                .as_deref()
+                .map(|t| clip(t, 52))
+                .as_deref()
+                .unwrap_or(name),
             t["id"].as_str().unwrap_or(""),
         );
         if title.is_some() {
@@ -5059,6 +5068,15 @@ mod tests {
         row["captured_from"]["label"] = json!("Check the gasket crates");
         let title = mail_title(name, Some("mail"), row["captured_from"]["label"].as_str()).unwrap();
         assert_eq!(title, "Check the gasket crates");
+        assert_eq!(
+            mail_title(
+                name,
+                Some("mail"),
+                Some("Count\u{202e} the\u{200b} lamps\n")
+            )
+            .unwrap(),
+            "Count the lamps"
+        );
         assert!(mail_title(name, Some("mail"), None).is_none());
         assert!(mail_title(name, Some("session"), Some(&title)).is_none());
         assert!(mail_title("Count the lamps", Some("mail"), Some(&title)).is_none());

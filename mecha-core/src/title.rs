@@ -320,7 +320,7 @@ pub fn tidy(raw: &str) -> Option<String> {
 /// change how the text *around* them renders, or hide text a reader cannot
 /// see, which is the whole risk in a row of a list and in a dashboard's
 /// address screen alike (`hud::spec`). One list, so the two cannot drift.
-pub(crate) fn is_format_char(ch: char) -> bool {
+pub fn is_format_char(ch: char) -> bool {
     matches!(ch as u32,
         0x00AD | 0x061C | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0xFEFF
         | 0xE0001 | 0xE0020..=0xE007F)

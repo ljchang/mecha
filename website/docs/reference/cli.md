@@ -1182,7 +1182,7 @@ server says so instead of showing an empty board.
 | Subcommand | Flag | Description |
 |---|---|---|
 | `list` | `--closed` | also show done and dropped — the history |
-| `list` | `--json` | Keep the saved `name`. The text list and `/tasks` show the summary or subject above a generated mail name. |
+| `list` | `--json` | machine output: the tool's own answer, which is what the `/tasks` modal reads. It keeps the saved `name`. The text list and `/tasks` show the summary or subject above a generated mail name. |
 | `add` | `<NAME…>` | the task, phrased as an action. Trailing words are joined, so it needs no quoting |
 | `add` | `--due <WHEN>` | `YYYY-MM-DD`, `today`, `tomorrow`, or `+Nd` |
 | `add` | `--project <NAME>` | parent project — **must already name a node on the graph**; an unknown name is an error, not an implicit node |

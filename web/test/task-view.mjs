@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
-import { isHarnessMailName, boardColumns, columnOf, commentAction, filterTasks, orderTasks, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
+import { isHarnessMailName, taskTitle, boardColumns, columnOf, commentAction, filterTasks, orderTasks, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
 import { questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
 let passed = 0;
@@ -118,6 +118,9 @@ test('generated mail names match the Rust grammar', () => {
   const types = [...rust.match(/pub const REQUEST_TYPES[^;]*;/)[0].matchAll(/"([a-z-]+)"/g)].map(([, t]) => t);
   assert.ok(types.length >= 8, 'the Rust list was found');
   for (const t of types) assert.ok(isHarnessMailName(`Mail (${t})`), t);
+  const mailRow = (label) => ({ name: 'Mail on 2026-12-18', captured_from: { kind: 'mail', label } });
+  assert.deepEqual(taskTitle(mailRow('Count\u202e the\u200b lamps\n')), { title: 'Count the lamps', secondary: 'Mail on 2026-12-18' });
+  assert.deepEqual(taskTitle(mailRow('\u200b ')), { title: 'Mail on 2026-12-18', secondary: null });
 });
 
 test('the card shows a mail label above the generated name only', () => {
