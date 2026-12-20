@@ -1136,6 +1136,10 @@ fn settle(
             let asked = asked(&id);
             record.summary = first_line(&format!("waiting on you: {asked}"));
             let text = match ran {
+                // The token is never the owner's reading, here either.
+                Ok(text) if text.trim() == mecha_core::conclusion::QUIET_TOKEN => {
+                    NOTHING_TO_REPORT.to_string()
+                }
                 Ok(text) => text,
                 Err(e) => {
                     record.error = Some(format!("{e:#}"));
@@ -2066,7 +2070,7 @@ mod tests {
 
     /// The join between a run's ledger row and the bell: a run that failed
     /// lands in the log the web app reads, under the mecha home. A done run
-    /// and a run started by hand land nothing.
+    /// and a repeated failure of the same slot stay quiet.
     #[test]
     fn a_failed_scheduled_run_lands_in_the_log_the_bell_reads() {
         let home = crate::testenv::HomeGuard::new("trigger-notifies");
@@ -2079,18 +2083,36 @@ mod tests {
         let mut done = RunRecord::started("morning", None, false);
         done.status = RunStatus::Ok;
         post_notification(&done);
-        let mut by_hand = RunRecord::started("morning", None, true);
-        by_hand.status = RunStatus::Error;
+        let mut by_hand = RunRecord::started("check", None, true);
         post_notification(&by_hand);
         assert_eq!(reader().items.len(), 0);
 
-        let mut failed = RunRecord::started("morning", None, false);
+        by_hand.status = RunStatus::Error;
+        post_notification(&by_hand);
+        let manual = reader();
+        assert_eq!(manual.unread, 1);
+        assert_eq!(manual.items.len(), 1);
+        let n = &manual.items[0].notification;
+        assert_eq!(n.started_by, mecha_core::notification::StartedBy::Owner);
+        assert_eq!(n.source, mecha_core::notification::Source::Schedule);
+        assert_eq!(n.conclusion, Conclusion::Failed);
+
+        let mut failed = RunRecord::started("morning", Some(Utc::now()), false);
         failed.status = RunStatus::Error;
         post_notification(&failed);
+        failed.attempt = Some(2);
+        failed.started_at += chrono::Duration::minutes(5);
+        post_notification(&failed);
         let listing = reader();
-        assert_eq!(listing.unread, 1);
-        assert_eq!(listing.items[0].notification.name, "morning");
-        assert_eq!(listing.items[0].notification.conclusion, Conclusion::Failed);
+        assert_eq!(listing.unread, 2);
+        assert_eq!(
+            listing
+                .items
+                .iter()
+                .filter(|n| n.notification.name == "morning")
+                .count(),
+            1
+        );
     }
 
     #[test]
@@ -2468,7 +2490,8 @@ mod tests {
         let notice = settle(&morning(), &mut row, Ok(QUIET_TOKEN.into()), |_| {
             "Which day?".into()
         });
-        assert!(notice.unwrap().contains("Which day?"));
+        let notice = notice.unwrap();
+        assert!(notice.contains("Which day?") && !notice.contains(QUIET_TOKEN));
         assert!(!row.is_quiet());
         assert_eq!(
             Notification::of_trigger_run(&row).unwrap().conclusion,

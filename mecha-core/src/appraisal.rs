@@ -1265,13 +1265,15 @@ pub fn of_session(
         // asking run records `Interrupted`, and a question answered but
         // never resumed signs nothing here until a later run in the session
         // actually finishes (load-bearing, and named on review).
+        // Dismissed is the owner's same act under its newer word, and the
+        // only close without an answer the web offers.
         let (sign, agency) = match q.status.as_str() {
             crate::questions::ANSWERED
                 if stats.stop_cause == Some(crate::agent::StopCause::Completed) =>
             {
                 (0.5, Agency::Own)
             }
-            crate::questions::ABANDONED => (-0.5, Agency::Owner),
+            _ if q.closed_unanswered() => (-0.5, Agency::Owner),
             _ => continue,
         };
         errors.push(GoalError {
@@ -3426,6 +3428,27 @@ text = "Tell me the truth early."
             a.attributed,
             vec![GoalRef::Charter("answer-my-questions".into())]
         );
+        // A dismissal is the same act and signs the same.
+        let dismissed = question("q2", "s1", crate::questions::DISMISSED);
+        let d = of_session(
+            "s1",
+            &s,
+            &[],
+            &[],
+            SessionRecords {
+                questions: std::slice::from_ref(&dismissed),
+                charter: Some(&charter),
+                ..Default::default()
+            },
+            Some(crate::agent::Taint::default()),
+            "2026-09-04T00:00:00Z".into(),
+        );
+        let e = d
+            .errors
+            .iter()
+            .find(|e| matches!(e.cite, Cite::Question(_)))
+            .unwrap();
+        assert_eq!((e.sign, e.agency), (-0.5, Agency::Owner));
     }
 
     fn dynamic_charter_source(id: &str) -> String {
@@ -3623,6 +3646,7 @@ text = "Tell me the truth early."
             workspace: None,
             taint: crate::agent::Taint::default(),
             asked_at: "2026-08-28T00:00:00Z".into(),
+            dismissed_at: None,
             answered_at: (status != "open").then(|| "2026-08-28T01:00:00Z".to_string()),
             answer: (status == "answered").then(|| "personal".to_string()),
             goal: None,

@@ -369,10 +369,7 @@ impl Backlog {
         };
         let items = store.items().ok()?;
         let open: Vec<_> = items.iter().filter(|q| q.is_open()).collect();
-        let abandoned = items
-            .iter()
-            .filter(|q| q.status == crate::questions::ABANDONED)
-            .count();
+        let abandoned = items.iter().filter(|q| q.closed_unanswered()).count();
         Some((
             Depth::of(open.len(), open.iter().map(|q| q.asked_at.as_str())).given_up(abandoned),
             open.iter()
@@ -1069,6 +1066,29 @@ mod tests {
         // it always did.
         let json = serde_json::to_string(&BacklogDelta::default()).unwrap();
         assert_eq!(json, "{}");
+    }
+
+    #[test]
+    fn dismissed_questions_leave_the_backlog_without_credit_for_an_answer() {
+        let home = crate::work::tests::HomeGuard::new();
+        let store = QuestionStore::open(home.dir().join("questions")).unwrap();
+        let q = store
+            .park(
+                "Which file?",
+                vec![],
+                "s",
+                None,
+                None,
+                Default::default(),
+                None,
+            )
+            .unwrap();
+        let before = Backlog::survey();
+        assert_eq!(before.items.questions.unwrap().len(), 1);
+        store.dismiss(&q.id).unwrap();
+        let after = Backlog::survey();
+        assert_eq!(after.items.questions, Some(vec![]));
+        assert_eq!(after.backlog.questions, Some(Depth::default().given_up(1)));
     }
 
     /// The survey's items are the depths' items: counted in the same read,

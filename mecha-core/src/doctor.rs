@@ -5091,6 +5091,7 @@ mod tests {
             workspace: None,
             taint: Default::default(),
             asked_at: asked_at.into(),
+            dismissed_at: None,
             answered_at: None,
             answer: None,
             goal: None,

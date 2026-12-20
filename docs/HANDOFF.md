@@ -36,13 +36,13 @@ order for both designs from here. Open work:
   notes, the "now" mark and the working status was exercised on a
   scratch schema-33 graph only. The bell, the page and the board were
   seen in a browser on the live server, read-only.
-- **A manual `mecha trigger run` never rings** (`record.manual`), so
-  "Run again" on a card is silent when it fails. By design; the owner
-  has not been asked whether it should stay.
-- **Questions parked months ago show under Needs you.** They are real
-  and open; nothing ages them out.
-- **Unbuilt in §8 and §13:** Pause all; the live turn and tool on a
-  run card; a quiet token and a no-model pre-check for schedules; a
+- **Merged 2026-12-20 and not yet installed:** Pause all and the quiet
+  token (#1175), a failed manual run ringing the bell, and Dismiss on a
+  parked question. Installed is `d07edb08a`. The three questions parked
+  months ago are still open; the owner can dismiss them once this is
+  installed.
+- **Unbuilt in §8 and §13:** the live turn and tool on a
+  run card; the no-model pre-check for schedules, which has no design; a
   harness-sourced pick for a run's question; and everything from the
   work manager's step 5 on (reading a capture, lanes, the manager
   starting runs). Nothing constructs `StartedBy::Manager` outside a
@@ -56,8 +56,13 @@ order for both designs from here. Open work:
   a scratch home against an unreachable model, and no real schedule has
   failed that way yet. In `WORK-MANAGER-DESIGN.md` §12, W7 asks
   for nothing to be built, and W6 puts the holding reply after the
-  Reply owed lane (§13) has been used, so it is owed then. No decision
-  in either design is open.
+  Reply owed lane (§13) has been used, so it is owed then. D10 to D12
+  were ruled on 2026-12-20 and are built (a failed manual run rings, a
+  parked question can be dismissed, a run that read outside content
+  never goes quiet). No decision in `AUTOPILOT-DESIGN.md` is open. Once
+  #1172 merges, `WORK-MANAGER-DESIGN.md` §12 holds W16 to W20 as ruled
+  and three open ones, W21 to W23, each designed to its stricter answer
+  until ruled.
 - **A task run recorded by a build before #1122 reads `unknown` in the
   feed**, for as long as it stays in the window the feed reads.
 - **A torn line in the notification log survives every cut**, and the

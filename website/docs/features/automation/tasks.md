@@ -137,15 +137,19 @@ it.
 mecha questions                          # what is waiting on you
 mecha questions show ab12cd34
 mecha questions answer ab12cd34 use the revised budget
-mecha questions abandon ab12cd34
+mecha questions dismiss ab12cd34
 ```
 
 Answering a question resumes the run. Your answer becomes the next user turn of
 the conversation that asked, in the same workspace and with its plan restored.
 The resumed run has the same restrictions as before: it still cannot close its
-task, and it can park another question. `abandon` resolves the question without
-resuming the run. Nothing is deleted, and `list --all` shows answered and
-abandoned questions.
+task, and it can park another question.
+
+Questions never expire. To stop waiting for an answer, choose **Dismiss**
+on the question card or run `mecha questions dismiss` with its id. The
+alert clears, the run stays stopped and the task is unchanged. You can
+still read the question with `mecha questions list --all`, but you can
+no longer answer it.
 
 If the asking conversation had read third-party content, `list` marks the
 question with ⚠, and `show` and `answer` warn you before continuing. An injected

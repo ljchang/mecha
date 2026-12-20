@@ -289,6 +289,12 @@ of context, by someone who has not seen the conversation.
 advances the marker and never cancels tomorrow morning's fire. Testing a
 trigger must not silently disarm the schedule it was testing.
 
+**Run now**, **Run again** and the terminal command all ring the bell
+if the run fails, is blocked, ends early, fails to deliver or needs you
+to answer a question or review a draft. A successful run with nothing
+to review stays quiet. A manual failure rings even between scheduled
+retries. The retries still share one failure alert for their slot.
+
 ### 5. One run per trigger at a time
 
 Each trigger has a lock, claimed before firing. If it is already held, the

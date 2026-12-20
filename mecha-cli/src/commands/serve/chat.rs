@@ -1368,11 +1368,19 @@ impl ChatState {
             )
         };
         let conclusion = turn.ending(failed, asked.is_some()).conclusion;
+        // A run that asked may also have staged a draft. Unknown is not "no
+        // draft": the alert then outlives a dismissal of the question.
+        let staged = asked.is_some()
+            && mecha_core::conclusion::Turn::read(&path, Some((claimed_at, finished)))
+                .ok()
+                .and_then(|t| t.stats)
+                .is_none_or(|s| s.tool_staged > 0);
         let note = mecha_core::notification::Notification::of_follow_up(
             &w.id,
             &session_id,
             conclusion,
             asked.clone(),
+            staged,
         );
         let (kind, detail) = match (ended, asked) {
             (_, Some(question)) => (mecha_core::workflow::FOLLOW_UP_ASKED, question),
@@ -7333,16 +7341,9 @@ pub(super) async fn answer_in_chat(
     // the archive and puts it in the session map, and a refused answer must
     // leave both as they were. Closed between this read and the lock below
     // is still caught by `answer_with`.
-    if !asked.is_open() {
-        return Err((
-            StatusCode::CONFLICT,
-            format!(
-                "that question is already {} — answering it again would resume a conversation \
-                 that has already moved on\n",
-                asked.status
-            ),
-        ));
-    }
+    asked
+        .ensure_answerable()
+        .map_err(|why| (StatusCode::CONFLICT, format!("{why}\n")))?;
     // A remembered ordinary chat resumes with its memory, as `POST
     // /api/resume` resumes it; any other memory-marked transcript has its
     // own door and takes verified input only.
@@ -7493,12 +7494,11 @@ pub(super) async fn answer_in_chat(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!(
                 "your answer went to the chat ({key}), but the question could not be marked \
-                 answered: {e:#} — give up on it in Tasks → Review rather than answering again\n"
+                 answered: {e:#}. Use Dismiss in Tasks → Review to avoid answering twice.\n"
             ),
         )),
         Err(e) => Err(refused.unwrap_or_else(|| {
-            // Closed between the read above and the lock: somebody answered
-            // or abandoned it from another device.
+            // The question closed on another device between the read and the lock.
             (StatusCode::CONFLICT, format!("{e:#}\n"))
         })),
     }

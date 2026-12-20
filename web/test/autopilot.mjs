@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runBadge } from '../src/lib/background.js';
-import { hasMoreUnread, lastOutcome, resultLine, runKey, runListUnread, runsOf, runTitle } from '../src/lib/autopilot.js';
+import { alertsClosedWith, hasMoreUnread, lastOutcome, resultLine, runKey, runListUnread, runsOf, runTitle } from '../src/lib/autopilot.js';
 import { pauseSchedules, markResultRead, draftRoute, questionActions, questionState, scheduleAction, stopTask } from '../src/lib/run-actions.js';
 import { bounceFor, featureOf } from '../src/lib/features.js';
 import { runVerb } from '../src/lib/keymap.js';
@@ -88,6 +88,14 @@ test('the open store overrides a read bell, and an answer overrides an unread be
     assert.deepEqual(closed.finished[0].questions, []);
     assert.match(resultLine(closed.finished[0]), /closed/);
   }
+});
+
+test('a dismissed question stays in history even if its old alert is still on the page', () => {
+  const row = { ...parked, state: 'done', question_dismissed: true, detail: 'outside text' };
+  const listing = runsOf(feed([row]), [], bell(alert(parked)));
+  assert.equal(listing.needs.length, 0);
+  assert.equal(resultLine(listing.finished[0]), 'You dismissed the question.');
+  assert.equal(runBadge(listing.finished[0]).word, 'question dismissed');
 });
 
 test('all questions on the same task stay answerable, even beyond the run window', () => {
@@ -235,7 +243,8 @@ test('shared actions post once, keep the answer through startup and retry after 
   });
   state.answers.q = '  separate file ';
   await Promise.all([actions.answer(q), actions.answer(q)]);
-  await actions.abandon(q);
+  actions.dismiss(q);
+  assert.deepEqual(state.dismissing, {});
   for (let i = 0; i < 5; i++) actions.reconcile([q]);
   assert.equal(state.resuming.q, 6);
   assert.deepEqual(calls, [['/api/questions/answer', { question: 'q', answer: 'separate file' }]]);
@@ -249,16 +258,42 @@ test('shared actions post once, keep the answer through startup and retry after 
   await actions.answer(q, 'Next week');
   assert.equal(state.continued[0].session, 's');
   assert.deepEqual(state.resuming, {});
-  await actions.abandon(q);
+  actions.dismiss(q);
+  actions.flush();
   await stopTask('t');
   await scheduleAction({ name: 'brief' }, 'stop');
   await scheduleAction({ name: 'brief', version: 'v' }, 'run');
   assert.deepEqual(calls.slice(-4), [
-    ['/api/questions/abandon', { question: 'q' }],
+    ['/api/questions/dismiss', { question: 'q' }],
     ['/api/tasks/stop', { task: 't' }],
     ['/api/jobs/stop', { name: 'brief' }],
     ['/api/jobs/run', { name: 'brief', version: 'v' }],
   ]);
+});
+
+test('Dismiss holds only that question, preserves typed words on Undo and commits once', async (t) => {
+  const calls = [];
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    calls.push([path, JSON.parse(init.body), init.keepalive]);
+    return Response.json({ ok: true });
+  });
+  const state = questionState();
+  const actions = questionActions(state, { load() {}, report() {} });
+  const q = { id: 'q' };
+  state.answers.q = 'file';
+  actions.dismiss(q);
+  await actions.answer(q);
+  t.mock.timers.tick(4999);
+  assert.equal(actions.undo(q.id), true);
+  t.mock.timers.tick(1);
+  assert.deepEqual(calls, []);
+  assert.equal(state.answers.q, 'file');
+  actions.dismiss(q);
+  actions.dismiss(q);
+  t.mock.timers.tick(5000);
+  actions.flush();
+  assert.deepEqual(calls, [['/api/questions/dismiss', { question: 'q' }, false]]);
 });
 
 test('only a pending draft belonging to the selected run opens directly', async (t) => {
@@ -339,4 +374,16 @@ test('reading the demo result clears earlier runs of its schedule too', () => {
   assert.deepEqual(result(card.id), { id: card.id, unread: false });
   assert.equal(result(card.earlier[0]).unread, false);
   assert.equal(call('GET', '/api/results?count=1').count, 0);
+});
+
+test('closing a question never marks read an alert that also carries a staged draft', () => {
+  const notices = { items: [
+    { id: 'draft', question: 'q1', read: false, staged: true },
+    { id: 'ask', question: 'q1', read: false },
+    { id: 'seen', question: 'q1', read: true },
+    { id: 'other', question: 'q2', read: false },
+  ] };
+  assert.deepEqual(alertsClosedWith(notices, 'q1'), ['ask']);
+  assert.deepEqual(alertsClosedWith({ items: [notices.items[0]] }, 'q1'), []);
+  assert.deepEqual(alertsClosedWith(undefined, 'q1'), []);
 });

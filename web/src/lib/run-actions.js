@@ -1,4 +1,5 @@
 import { apiFetch as fetch } from './api.js';
+import { HOLD_MS } from './keymap.js';
 import { pendingDraft } from './results.js';
 import { answeredChat } from './question-resume.js';
 
@@ -36,12 +37,15 @@ export async function readQuestions() {
 // and refuse a second tap until the store agrees or startup has timed out.
 export const RESUME_GRACE_POLLS = 6;
 export function questionState() {
-  return { answers: {}, sending: {}, resuming: {}, continued: [] };
+  return { answers: {}, sending: {}, resuming: {}, dismissing: {}, continued: [] };
 }
 
 export function questionActions(state, { load, watch, report, resolved = () => {} }) {
   function reconcile(questions) {
     const open = new Set(questions.map((q) => q.id));
+    for (const id of Object.keys(state.dismissing)) {
+      if (!open.has(id)) undo(id);
+    }
     for (const id of Object.keys(state.resuming)) {
       if (!open.has(id)) {
         delete state.resuming[id];
@@ -54,19 +58,19 @@ export function questionActions(state, { load, watch, report, resolved = () => {
     }
   }
 
-  async function submit(q, abandon, text) {
+  async function submit(q, dismiss, text, keepalive = false) {
     const id = q.id;
-    if (state.sending[id] || id in state.resuming) return;
+    if (state.sending[id] || id in state.resuming || id in state.dismissing) return;
     const answer = (text ?? state.answers[id] ?? '').trim();
-    if (!abandon && !answer) return;
+    if (!dismiss && !answer) return;
     state.sending[id] = true;
     try {
-      const reply = abandon
-        ? await post('/api/questions/abandon', { question: id })
+      const reply = dismiss
+        ? await post('/api/questions/dismiss', { question: id }, keepalive)
         : await post('/api/questions/answer', { question: id, answer });
       report(null, q);
       const session = answeredChat(reply);
-      if (abandon || session) {
+      if (dismiss || session) {
         if (session) {
           state.continued = [{ id, session, question: q.question }, ...state.continued.filter((c) => c.id !== id)];
         }
@@ -76,7 +80,7 @@ export function questionActions(state, { load, watch, report, resolved = () => {
         state.resuming[id] = 0;
       }
       await load();
-      if (!session && !abandon) watch?.();
+      if (!session && !dismiss) watch?.();
     } catch (e) {
       report(String(e?.message ?? e), q);
     } finally {
@@ -84,10 +88,39 @@ export function questionActions(state, { load, watch, report, resolved = () => {
     }
   }
 
+  function undo(id) {
+    if (!(id in state.dismissing)) return false;
+    clearTimeout(state.dismissing[id].timer);
+    delete state.dismissing[id];
+    return true;
+  }
+
+  function dismiss(q) {
+    const id = q.id;
+    if (state.sending[id] || id in state.resuming || id in state.dismissing) return;
+    state.dismissing[id] = { task: q.task, timer: setTimeout(() => commit(id), HOLD_MS) };
+  }
+
+  function commit(id, keepalive = false) {
+    const task = state.dismissing[id]?.task;
+    if (undo(id)) return submit({ id, task }, true, undefined, keepalive);
+  }
+
+  function flush() {
+    for (const id of Object.keys(state.dismissing)) commit(id, true);
+  }
+
+  function attach() {
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }
+
   return {
-    state, reconcile, report,
+    state, reconcile, report, dismiss, undo, flush, attach,
     answer: (q, text) => submit(q, false, text),
-    abandon: (q) => submit(q, true),
   };
 }
 

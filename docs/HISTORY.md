@@ -166,6 +166,19 @@ is never written again and still loads: a run with an old verdict line
 stays out of the unread list. The lesson is the order: say what will
 read a sensor before building one the owner has to click.
 
+**Pause all, the quiet token, and two bell rulings** (#1175 and the
+change after it, 2026-12-20). `TriggerStore::pause` writes the owner's
+switch as `triggers/pause.json`; only a missing file permits a
+scheduled start, and the scheduler re-checks it under the store lock in
+`Scheduled::claim`. A scheduled run whose whole answer is
+`conclusion::QUIET_TOKEN` skips delivery, the bell and Results
+(`RunRecord::is_quiet`), but never when it read outside content (D12):
+review found that mail a run read could ask for the token and switch
+off the one report that would show it. A run that answers the token and
+may not go quiet is delivered as "Nothing to report." in words. A
+manual run that fails rings (D10), and a parked question can be
+dismissed and never expires (D11, `mecha questions dismiss`).
+
 ### Autopilot, steps 1 to 3a: how a run ended, a bell for the ones that need the owner, and one feed of every unattended run (2026-12-14 to 12-17)
 
 `AUTOPILOT-DESIGN.md` is the plan: one web page for unattended work,

@@ -40,6 +40,7 @@ export function runTitle(r) {
 
 export function resultLine(r) {
   if (r.questions.length) return r.questions.length === 1 ? 'One question is open.' : `${r.questions.length} questions are open.`;
+  if (r.question_dismissed === true) return 'You dismissed the question.';
   if (r.state === 'running') {
     const turn = r.turn ?? r.turns;
     return [Number.isInteger(turn) ? `Turn ${turn}` : '', r.current_tool ?? r.tool].filter(Boolean).join(' · ') || 'In progress';
@@ -195,4 +196,13 @@ export function lastOutcome(job, triggers) {
 // or marker directory arrives as HTTP 200 with an error in the section.
 export function runListUnread(body) {
   return !!body && !Array.isArray(body.triggers?.rows);
+}
+
+// The alerts a closed question lets the page mark read. One alert stands
+// for a run's question and its staged draft, so an alert that also carries
+// a draft keeps ringing: the server leaves it unread and so does the page.
+export function alertsClosedWith(notices, question) {
+  return (notices?.items ?? [])
+    .filter((n) => n.question === question && !n.read && !n.staged)
+    .map((n) => n.id);
 }

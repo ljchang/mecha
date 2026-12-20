@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clock::{Clock, SystemClock};
 use crate::conclusion::Conclusion;
+use crate::questions::QuestionStore;
 use crate::trigger::RunRecord;
 use crate::workflow::WorkflowRun;
 
@@ -96,6 +97,10 @@ pub struct Notification {
     /// The question it parked, when it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<String>,
+    /// The run also staged a draft, or whether it did is unknown. One alert
+    /// stands for both, so closing the question does not silence it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub staged: bool,
 }
 
 impl Notification {
@@ -108,6 +113,7 @@ impl Notification {
         unattended: bool,
         conclusion: Conclusion,
         question: Option<String>,
+        staged: bool,
     ) -> Option<Self> {
         let started_by = run.started_by();
         (unattended && started_by.rings(conclusion)).then(|| Self {
@@ -119,6 +125,7 @@ impl Notification {
             conclusion,
             session: Some(session.into()),
             question,
+            staged,
         })
     }
 
@@ -129,6 +136,7 @@ impl Notification {
         session: &str,
         conclusion: Conclusion,
         question: Option<String>,
+        staged: bool,
     ) -> Option<Self> {
         let started_by = StartedBy::FollowUp;
         started_by.rings(conclusion).then(|| Self {
@@ -140,6 +148,7 @@ impl Notification {
             conclusion,
             session: Some(session.into()),
             question,
+            staged,
         })
     }
 
@@ -151,16 +160,16 @@ impl Notification {
         }
     }
 
-    /// The notification a scheduled run's ledger row calls for, if any. A
-    /// run that is done, stopped by a person, skipped or unknown rings
-    /// nobody. Neither does one the owner started by hand
-    /// (`mecha trigger run`): they are watching it, and it is not a
-    /// scheduled run to be labelled as one. Nor does a retry that failed
-    /// again: the slot's first failure already rang.
+    /// Manual starts follow the owner's rule even in a terminal. A
+    /// scheduled retry that fails again already rang for its slot.
     pub fn of_trigger_run(record: &RunRecord) -> Option<Self> {
         let conclusion = record.conclusion();
-        let started_by = StartedBy::Schedule;
-        if record.manual || record.repeats_a_failure() || !started_by.rings(conclusion) {
+        let started_by = if record.manual {
+            StartedBy::Owner
+        } else {
+            StartedBy::Schedule
+        };
+        if record.repeats_a_failure() || !started_by.rings(conclusion) {
             return None;
         }
         Some(Notification {
@@ -176,6 +185,7 @@ impl Notification {
             conclusion,
             session: record.session_id.clone(),
             question: record.question_id.clone(),
+            staged: record.staged > 0,
         })
     }
 }
@@ -290,12 +300,26 @@ impl<'a> Fold<'a> {
         Ok(log)
     }
 
+    // The question can close before its run posts or while the bell is
+    // closed. Join by exact id, never by shared session or by page position.
+    // Missing or unreadable evidence cannot silence an alert.
+    fn dismissed(n: &Notification) -> bool {
+        !n.staged
+            && n.question.as_deref().is_some_and(|id| {
+                QuestionStore::open_existing_default()
+                    .and_then(|s| s.get(id).ok())
+                    .is_some_and(|q| q.id == id && q.is_dismissed())
+            })
+    }
+
     fn cut(&self) -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
         let mut written = 0;
         for (place, n, line) in &self.posts {
             let read = self.read.get(&n.id);
-            if self.total - place >= HISTORY && (*place <= self.cleared || read.is_some()) {
+            if self.total - place >= HISTORY
+                && (*place <= self.cleared || read.is_some() || Self::dismissed(n))
+            {
                 continue;
             }
             if *place > written + 1 {
@@ -465,7 +489,8 @@ impl NotificationStore {
             .posts
             .into_iter()
             .map(|(place, n, _)| {
-                let read = place <= log.cleared || log.read.contains_key(&n.id);
+                let read =
+                    place <= log.cleared || log.read.contains_key(&n.id) || Fold::dismissed(&n);
                 Item {
                     read,
                     held: quiet && !read,
@@ -502,6 +527,25 @@ mod tests {
         format!("2026-03-02T07:{minute:02}:00Z").parse().unwrap()
     }
 
+    /// One alert stands for a run's question and its staged draft, so the
+    /// constructors carry the draft and a dismissal leaves the alert.
+    #[test]
+    fn an_alert_for_a_question_also_says_a_draft_was_staged() {
+        let asked = Some("q1".to_string());
+        let follow = |staged| {
+            Notification::of_follow_up("w1", "s1", Conclusion::NeedsYou, asked.clone(), staged)
+                .unwrap()
+        };
+        assert!(follow(true).staged && !follow(false).staged);
+        assert!(!Fold::dismissed(&follow(true)));
+        let mut row = crate::trigger::RunRecord::started("morning", None, false);
+        row.status = crate::trigger::RunStatus::Waiting;
+        row.question_id = asked.clone();
+        assert!(!Notification::of_trigger_run(&row).unwrap().staged);
+        row.staged = 1;
+        assert!(Notification::of_trigger_run(&row).unwrap().staged);
+    }
+
     fn note(id: &str, minute: u32) -> Notification {
         Notification {
             id: id.into(),
@@ -512,6 +556,7 @@ mod tests {
             conclusion: Conclusion::Failed,
             session: None,
             question: None,
+            staged: false,
         }
     }
 
@@ -798,11 +843,23 @@ mod tests {
         let mut skipped = RunRecord::started("morning", None, false);
         skipped.status = RunStatus::SkippedStale;
         assert!(Notification::of_trigger_run(&skipped).is_none());
+    }
 
-        // A run started by hand failed in front of the person who ran it.
-        let mut by_hand = RunRecord::started("morning", None, true);
-        by_hand.status = RunStatus::Error;
-        assert!(Notification::of_trigger_run(&by_hand).is_none());
+    #[test]
+    fn manual_runs_use_the_owner_bell_rule() {
+        let mut row = RunRecord::started("morning", None, true);
+        assert_eq!(row.conclusion(), Conclusion::Done);
+        assert!(Notification::of_trigger_run(&row).is_none());
+        row.staged = 1;
+        let draft = Notification::of_trigger_run(&row).expect("review a staged draft");
+        assert_eq!(draft.started_by, StartedBy::Owner);
+        assert_eq!(draft.conclusion, Conclusion::NeedsYou);
+        row.staged = 0;
+        row.status = RunStatus::Waiting;
+        row.question_id = Some("q".into());
+        let ask = Notification::of_trigger_run(&row).expect("answer a question");
+        assert_eq!(ask.question.as_deref(), Some("q"));
+        assert_eq!(ask.conclusion, Conclusion::NeedsYou);
     }
 
     /// The same row always names the same notification, which is what makes
