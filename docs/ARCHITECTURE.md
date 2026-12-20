@@ -10358,7 +10358,9 @@ cached prefix stable. `RunRecord::record_quiet_token` compares the whole
 trimmed final answer with `conclusion::QUIET_TOKEN`, case for case, before
 the summary is shortened. The optional `quiet_token` records only that
 match. `RunRecord::is_quiet` also needs a scheduled slot, `Done`, known
-zero refusals, no blocked send, no staging and no question. A single
+zero refusals, no blocked send, no staging, no question and no outside
+content in the run's recorded taint (the token is the model's text, so
+what the run read could ask for it). A single
 refusal can still conclude `Done`. A quiet run keeps its `ok` slot and
 skips delivery. A token spends none of the carry lookback. Older readers
 ignore the field, keep the slot and may show an unread result or carry

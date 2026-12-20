@@ -426,9 +426,14 @@ impl RunRecord {
 
     /// Even one refusal disqualifies the signal, including when the
     /// conclusion is Done. Positive zero counts make the ledger sufficient.
+    /// A run that read outside content is never quiet: the token is text
+    /// the model emits, and an injection that makes it answer with the
+    /// token would otherwise switch off the delivery, the bell and the
+    /// unread result. Such a run says what it found in words.
     pub fn is_quiet(&self) -> bool {
         self.quiet_token == Some(true)
             && !self.manual
+            && !self.taint.untrusted
             && self.slot.is_some()
             && self.tool_denied == Some(0)
             && self.blocked_sends == 0
@@ -710,6 +715,11 @@ mod tests {
         saved.tool_denied = Some(1);
         assert_eq!(saved.conclusion(), Conclusion::Done);
         assert!(!saved.is_quiet());
+        // Outside content cannot buy the silence.
+        let mut read_mail = r.clone();
+        assert!(read_mail.is_quiet());
+        read_mail.taint.untrusted = true;
+        assert!(!read_mail.is_quiet());
         r.manual = true;
         assert!(!r.is_quiet());
     }

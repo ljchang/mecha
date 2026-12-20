@@ -418,8 +418,11 @@ matters. Spaces and line breaks around the token are fine. Any other
 text makes it an ordinary answer.
 
 Only a completed scheduled run with no refusals, blocked sends, staged
-drafts or questions can finish quietly. A run you start by hand still
-delivers its answer.
+drafts or questions can finish quietly, and only if it read nothing from
+outside (mail, a web page, search results). A run that read outside
+content always delivers its answer, because that content could have told
+the model to stay quiet. A run you start by hand still delivers its
+answer.
 
 A quiet run keeps its `ok` slot. It skips `notify`, the bell and Results.
 Autopilot shows a collapsed, read card in **Finished**. `mecha trigger runs`

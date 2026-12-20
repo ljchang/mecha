@@ -119,7 +119,9 @@ Rules that carry it:
 - **The one thing a model may signal is "nothing to report"**, with a quiet
   token in its final reply. A schedule's whole answer after trimming must
   be `[nothing to report]`, exactly. Only a clean `Done` counts, with no
-  refusals, blocked sends, drafts or questions. Manual runs still deliver.
+  refusals, blocked sends, drafts or questions, in a run that read no
+  outside content: a run that read mail or a page cannot be quiet, since
+  what it read could have told it to say the token. Manual runs still deliver.
   The outcome stays `Done`. (Hermes Agent's rule, read from its code.)
 - **A cut-off run is never delivered as an answer.** The ledger's status
   stays `ok`, because it accounts for the slot and the schedule reads it;
