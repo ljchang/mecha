@@ -503,7 +503,17 @@ the next.
     `cc` and `bcc`, so it is checked when it is staged, before the
     work goes on. All three are compared: the helpers a reply's check
     uses read `to` and `cc` only, and `bcc` is the one field whose
-    addresses show nowhere on the thread.
+    addresses show nowhere on the thread. **Which set it is held to
+    is the harness's to know, never read off the call**, since a
+    deliverable sent as a new message and a request look the same in
+    their arguments. A planned request is never staged by a run: the
+    harness stages it from its row when the brief is agreed, and the
+    draft carries that row's id. So a new message a run stages is
+    either the deliverable or a request the brief did not plan. It is
+    held to *Goes to* alone, and only where the brief's deliverable
+    is a new message; anything else is the one `approve` ask, an
+    address under *People to ask* included. The two sets are never
+    joined.
   - **A forward is refused for a job started from a brief.** It
     names a thread and an address the model wrote, and carries the
     sender's message and attachments as they are. No deliverable in
@@ -557,7 +567,14 @@ the next.
   alone, since a lookalike address is the lever an injected thread
   has. The deliverable's kind is one of four harness words and needs
   no mark. The steps and the done-when line take one small
-  provenance mark instead (W22).
+  provenance mark instead (W22). That is a ruling about more than
+  how the row looks: the steps are also what the run is told to do
+  (the next bullet but one), and the owner's read of them is the only
+  gate on that instruction. What bounds a step the owner read past is
+  not the mark but the arming (W23), the fixed brief, the address
+  checks and the blanks check. The record keeps the brief as offered
+  and as approved, so how often a step is edited before Start can be
+  read from it.
 - **It fills the brief and sends nothing**, the shape `mail_write` has
   with the compose form.
 - **The prompt is the approved brief, and every run the item starts
@@ -1005,7 +1022,7 @@ would then run for a turn with nothing refused.
 | D6, `TASK-AGENT-DESIGN.md`; §5.4, `GOAL-SYSTEM-DESIGN.md` | only the owner closes a board task | W4: also a harness-observed fact the shape names |
 | J4, `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` | Jobs is a Tasks sub-tab | Autopilot takes it, as that design proposed |
 | D5, D6, `AUTOPILOT-DESIGN.md` | open | §5 |
-| §6, this design | what mecha wrote in a run that held outside content sits behind a warning | W22: in a mail job's brief the steps and done-when take a provenance mark; text about to leave keeps the warning |
+| §6, this design | what mecha wrote in a run that held outside content sits behind a warning | W22: in a mail job's brief the steps and done-when take a provenance mark; text about to leave keeps the warning. The marked fields are also the run's seed (the D4 row below) |
 | `AUTOPILOT-DESIGN.md` §3 | "job" is kept only for `jobs.rs` | §9.1 uses it as shorthand for a task and its runs, in this document's prose only; no label and no symbol takes it |
 | D4, `TASK-AGENT-DESIGN.md` | no model writes a run's seed | W10 and W23: a job started from a brief is seeded by it; the owner approved the brief and the run starts armed (§9.1). Unchanged for every other run |
 
