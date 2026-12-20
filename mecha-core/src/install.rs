@@ -306,22 +306,39 @@ pub fn price(plan: &mut Plan, chat_here: bool, nvidia: impl FnOnce() -> crate::e
             (Err(why), _) => not_offered(plan, crate::comfyui_unit::ID, &why),
         }
     }
-    let Some(s) = plan.sidecars.iter_mut().find(|s| {
+    if !plan.sidecars.iter().any(|s| {
         s.id == "llama"
             && matches!(
                 s.state,
                 SidecarState::Missing { .. } | SidecarState::Incomplete
             )
             && not_needed(s.id, feature, chat_here).is_none()
-    }) else {
+    }) {
         return;
-    };
-    if let Ok(target) =
-        crate::engine::choose(std::env::consts::OS, std::env::consts::ARCH, nvidia())
-    {
-        let bytes = crate::engine::download_bytes(target);
-        s.bytes = Some(bytes);
-        plan.download_bytes += bytes;
+    }
+    price_engine(
+        plan,
+        crate::engine::choose(std::env::consts::OS, std::env::consts::ARCH, nvidia()),
+    );
+}
+
+/// The engine's row, from what [`crate::engine::choose`] said of this
+/// machine. A build is priced. A machine no engine will ever fit — an Intel
+/// Mac — is not offered it, so the models it would have served are not this
+/// plan's download either, with why. Any other refusal (an NVIDIA driver
+/// that could not be read) is the owner's to fix: priced at nothing, and
+/// the install says why.
+fn price_engine(plan: &mut Plan, choice: std::result::Result<crate::engine::Target, String>) {
+    match choice {
+        Ok(target) => {
+            let bytes = crate::engine::download_bytes(target);
+            if let Some(s) = plan.sidecars.iter_mut().find(|s| s.id == "llama") {
+                s.bytes = Some(bytes);
+            }
+            plan.download_bytes += bytes;
+        }
+        Err(why) if why == crate::engine::INTEL_MAC => not_offered(plan, "llama", &why),
+        Err(_) => {}
     }
 }
 
@@ -913,6 +930,57 @@ mod tests {
             download_bytes: 0,
             nothing_to_do: false,
         }
+    }
+
+    /// An Intel Mac is not offered the engine: its row says why, and the
+    /// models it would have served — chat, embeddings, OCR — are not priced
+    /// as downloads. An unread driver is another matter: nothing is priced,
+    /// and nothing is ruled out.
+    #[test]
+    fn an_intel_mac_is_not_offered_the_engine_or_its_models() {
+        let plan = || {
+            let mut p = plan_of(Feature::Graph, SidecarState::Missing { step: "7b" });
+            p.files = vec![crate::sidecar::PlannedFile {
+                slot: "embeddings",
+                model: "an embedder",
+                repo: Some("org/r"),
+                path: "e.gguf",
+                state: FileState::Download { bytes: 100 },
+            }];
+            p.download_bytes = 100;
+            p
+        };
+        let mut p = plan();
+        price_engine(
+            &mut p,
+            crate::engine::choose("macos", "x86_64", crate::engine::Nvidia::None),
+        );
+        assert_eq!(
+            p.sidecars[0].not_offered.as_deref(),
+            Some(crate::engine::INTEL_MAC)
+        );
+        assert_eq!(p.sidecars[0].bytes, None);
+        assert_eq!(p.download_bytes, 0);
+        assert!(matches!(p.files[0].state, FileState::NotOffered { .. }));
+        // The sentence names llama.cpp, not chat: this plan is the graph's.
+        assert!(!crate::engine::INTEL_MAC.contains("chat"));
+
+        let mut p = plan();
+        price_engine(
+            &mut p,
+            crate::engine::choose("linux", "x86_64", crate::engine::Nvidia::Unread),
+        );
+        assert!(p.sidecars[0].not_offered.is_none());
+        assert_eq!(p.download_bytes, 100);
+
+        let mut p = plan();
+        price_engine(
+            &mut p,
+            crate::engine::choose("macos", "aarch64", crate::engine::Nvidia::None),
+        );
+        let engine = crate::engine::download_bytes(crate::engine::Target::MacArm64);
+        assert_eq!(p.sidecars[0].bytes, Some(engine));
+        assert_eq!(p.download_bytes, 100 + engine);
     }
 
     /// The engine is offered where it runs something: the chat model here,

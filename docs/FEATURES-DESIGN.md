@@ -1063,7 +1063,7 @@ genuinely not known yet, and the output must say so rather than guess.
 | **F6** | Existing installs, when `[features]` arrives | **`mecha setup` offers.** It detects a feature in use (an `[image]` table, a mail `[[mcp]]` entry, a non-empty persona store, an installed voice unit file) and offers to write its bool — the same predicate as the upgrade notice (§4.2), so the two cannot disagree. **Which states count** (owner, 2026-09-30): `On` and `Unready`, the latter named with its reason ("no account is authorised yet"); `Unknown` never, or the offer would write a bool off a store it could not read. Never grandfathered as on: that is a second source of truth. On this machine the deploy that ships the table writes it by hand, in the same change, so nothing disappears |
 | **F7** | When a feature's sidecars install | **Enabling offers it.** `mecha features enable <id>` (and `mecha setup`) shows what it will download and install, with sources and sizes, and installs on one yes; `--no-install` flips the switch only. Off never uninstalls; `mecha setup <feature> --remove` does. Ruled by the owner 2026-10-02 (§10.2 item 3) |
 | **F8** | This machine's hand installs | **Detected and left alone.** A sidecar whose port answers, or whose unit mecha did not write, is *provided*; nothing is installed over it and no file mecha did not write is touched. Moving this box onto managed copies is a later, explicit step. Ruled by the owner 2026-10-02 (§10.2 item 4) |
-| **F9** | How llama.cpp is obtained | **A prebuilt release when one matches, else a build from the pinned commit.** Prebuilt assets are verified by sha256; the build checks the toolchain first. Ruled by the owner 2026-10-02, with the owner's observation that updating it often improves performance — so `--upgrade` measures before it promotes (§10.3) |
+| **F9** | How llama.cpp is obtained | **A prebuilt release when one matches, else a build from the pinned commit.** Prebuilt assets are verified by sha256; the build checks the toolchain first. Ruled by the owner 2026-10-02, with the owner's observation that updating it often improves performance — so `--upgrade` measures before it promotes (§10.3). **Narrowed 2026-12-20: an Intel Mac gets neither.** llama.cpp publishes no macOS build for Intel processors after b13171, and the owner ruled that mecha does not build one there: *"I don't want to support intel Mac's anymore."* `engine::choose` refuses it with that reason (§10.3) |
 | **F10** | Trusting an engine newer than the shipped pin | **Only for a tag the owner confirmed at a terminal.** `--to <tag>` names it; bare `--upgrade` prints the newest tag and asks for confirmation of that tag before downloading. For a confirmed tag the release API's sha256 over TLS is trusted (and, for a build, the commit GitHub names for the tag) — the one exception to item 1's reviewed-pin rule, and only on this path. Ruled by the owner 2026-10-02 (§10.3) |
 | **F11** | A fresh machine's door to a local chat model | **`mecha setup chat`** — a word `setup` reserves, as `engine` is, not a feature: chat is not optional, so it cannot be an `enable`. It shows the tier's recommended row or takes the owner's GGUF, installs, and writes the provider from what the router reports. `mecha setup`'s provider step names it first. Ruled by the owner 2026-10-05 |
 | **F12** | The provider a fresh install defaults to | **A local one, never Anthropic** — the owner: *"we definitely don't want to default to anthropic."* The starter config and `Config::default()` move in their own change after 7c-2. Ruled by the owner 2026-10-05 |
@@ -1423,7 +1423,16 @@ pin that sits:
   `-x64`, `macos-arm64`, Vulkan and CPU builds — verified by its sha256;
   otherwise a build from the pinned commit, after a toolchain check (cmake,
   a compiler, `nvcc` and the GPU's compute capability from `nvidia-smi`)
-  that names what is missing. **The arm64 CUDA asset runs on the GB10**
+  that names what is missing. **An Intel Mac is the one machine refused
+  both** (F9, narrowed 2026-12-20): the release stopped carrying
+  `macos-x64` after b13171 (ggml-org/llama.cpp#34402), the pin moved past it
+  to b13523, and no build of llama.cpp has ever been run on one here, so
+  `engine::choose` answers `engine::INTEL_MAC` and never `BuiltCpu`. The
+  engine serves chat, the embeddings and OCR alike, so `mecha setup chat`
+  declines there, `features enable` does for a feature that needs either
+  server, and `install::price` marks the engine and those models not
+  offered, with the reason. A `llama-server` the owner already runs is
+  still used as it is (F8). **The arm64 CUDA asset runs on the GB10**
   (measured 2026-10-04, `b11391`): its `libggml-cuda.so` carries `sm_121a`
   kernels, CUDA 13.4's runtime runs on the 580 driver (CUDA 13.0) by
   minor-version compatibility, and the embeddings model loaded on the GPU
@@ -1852,12 +1861,15 @@ install a local chat model cannot install mecha at all, since the model is
 the point. And on sizing: *"mac arms also use unified memory, so i'm okay
 following the same linux recs as the spark."* Ruled: a Mac reads its tier
 off `sysctl hw.memsize` as one pool (`Machine::Unified`, as the GB10 does),
-and takes the same chat rows. There is no Mac-only row.
+and takes the same chat rows. There is no Mac-only row. Since 2026-12-20
+"a Mac" here means Apple silicon: an Intel Mac runs mecha against a hosted
+provider or a server the owner brings, and installs no local model (F9).
 
 **What a Mac lacked was the service manager, and nothing else.** Before the
-start, `router_unit::install` is portable: the engine (`engine.rs` pins
-`macos-arm64` and `macos-x64` builds, Metal on Apple silicon, and the health
-check accepts an `MTL` device), the model fetch, the presets, the `sh`
+start, `router_unit::install` is portable: the engine (`engine.rs` pins a
+`macos-arm64` build, Metal, and the health check accepts an `MTL` device;
+it pinned `macos-x64` too until 2026-12-20, and an Intel Mac is now refused
+an engine, §10.3), the model fetch, the presets, the `sh`
 launcher, and the holds and switch around the restart. Only the last step
 was systemd. So the split is there and nowhere earlier: `start_unit` writes
 the unit and its drop-ins and restarts it; `start_agent` writes

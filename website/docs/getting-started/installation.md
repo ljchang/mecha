@@ -88,8 +88,8 @@ cannot switch a feature on — only your global file can.
 
 ## On a Mac
 
-mecha builds and runs on macOS, and installs its local chat model there as
-it does on Linux. Most of the other parts that install or supervise programs
+mecha builds and runs on macOS, and on Apple silicon it installs its local
+chat model as it does on Linux. Most of the other parts that install or supervise programs
 are Linux-only today. What that means on a Mac:
 
 - **The local model installs.** `mecha setup chat` (or the first question
@@ -99,12 +99,18 @@ are Linux-only today. What that means on a Mac:
   that starts again at each login. Its log is
   `~/Library/Logs/mecha/llama-local.log`. A Mac's memory is one pool, so it
   gets the same recommendation as any unified-memory machine of its size.
+  This needs Apple silicon. llama.cpp no longer publishes a build for Intel
+  Macs, so on one `mecha setup chat` declines and says so; use a hosted
+  provider, or a `llama-server` you run yourself.
 - **The sandbox is Docker only.** `[sandbox] kind = "bwrap"` and `"landlock"`
   are Linux kernel features; on a Mac, `kind = "docker"` is the backend that
   confines `shell`.
 - **The embeddings and OCR servers install too**, on demand: a launchd agent
   holds the port and starts the server at the first request, then stops it
-  after ten idle minutes.
+  after ten idle minutes. They run on llama.cpp as well, so they need Apple
+  silicon for the same reason: on an Intel Mac, `mecha features enable`
+  says so for a feature that needs one, and `mecha features` lists the
+  engine and their models as not offered.
 - **No other services.** The trigger runner, `mecha serve` as a service and
   the Slack connector are shipped as systemd units. On a Mac, run those
   commands yourself.

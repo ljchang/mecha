@@ -129,7 +129,8 @@ because each model's template defines its own. Inkling 2 takes `none`,
 `minimal`, `low`, `medium`, `high`, `xhigh` or `max` (default `high`, 0.9). The
 value is always sent as a string, so name a level rather than a number. Qwen3.8
 takes only `low`, `medium` and `xhigh`, and fails the request on anything else.
-Qwen4 takes `xhigh`, `high`, `low` and `off`. A template that does not read the
+Qwen4 takes `xhigh`, `high`, `low` and `off`. Muse Glimmer takes `low`, `medium`,
+`high` and `xhigh`, and has no off. A template that does not read the
 key ignores it. Unset, nothing is sent and the template keeps its default.
 
 A request that turns thinking off (mecha's internal passes do) goes without the
