@@ -1136,6 +1136,10 @@ fn settle(
             let asked = asked(&id);
             record.summary = first_line(&format!("waiting on you: {asked}"));
             let text = match ran {
+                // The token is never the owner's reading, here either.
+                Ok(text) if text.trim() == mecha_core::conclusion::QUIET_TOKEN => {
+                    NOTHING_TO_REPORT.to_string()
+                }
                 Ok(text) => text,
                 Err(e) => {
                     record.error = Some(format!("{e:#}"));
@@ -2486,7 +2490,8 @@ mod tests {
         let notice = settle(&morning(), &mut row, Ok(QUIET_TOKEN.into()), |_| {
             "Which day?".into()
         });
-        assert!(notice.unwrap().contains("Which day?"));
+        let notice = notice.unwrap();
+        assert!(notice.contains("Which day?") && !notice.contains(QUIET_TOKEN));
         assert!(!row.is_quiet());
         assert_eq!(
             Notification::of_trigger_run(&row).unwrap().conclusion,

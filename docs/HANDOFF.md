@@ -36,13 +36,13 @@ order for both designs from here. Open work:
   notes, the "now" mark and the working status was exercised on a
   scratch schema-33 graph only. The bell, the page and the board were
   seen in a browser on the live server, read-only.
-- **A manual `mecha trigger run` never rings** (`record.manual`), so
-  "Run again" on a card is silent when it fails. By design; the owner
-  has not been asked whether it should stay.
-- **Questions parked months ago show under Needs you.** They are real
-  and open; nothing ages them out.
-- **Unbuilt in §8 and §13:** Pause all; the live turn and tool on a
-  run card; a quiet token and a no-model pre-check for schedules; a
+- **Merged 2026-12-20 and not yet installed:** Pause all and the quiet
+  token (#1175), a failed manual run ringing the bell, and Dismiss on a
+  parked question. Installed is `d07edb08a`. The three questions parked
+  months ago are still open; the owner can dismiss them once this is
+  installed.
+- **Unbuilt in §8 and §13:** the live turn and tool on a
+  run card; the no-model pre-check for schedules, which has no design; a
   harness-sourced pick for a run's question; and everything from the
   work manager's step 5 on (reading a capture, lanes, the manager
   starting runs). Nothing constructs `StartedBy::Manager` outside a
