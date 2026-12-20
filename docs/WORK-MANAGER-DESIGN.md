@@ -516,16 +516,20 @@ the next.
   instead. Until that is ruled they take the warning too.
 - **It fills the brief and sends nothing**, the shape `mail_write` has
   with the compose form.
-- **The job's prompt is the approved brief, and it carries the planning
-  conversation's taint**, as an auto-accepted proposal's does
-  (`Trigger::prompt_taint`). The owner read the brief, so this is
-  stricter than the owner's own accept in `TRIFECTA.md`, and it is
-  the opposite of what the existing path does: `job_proposal::trigger_for`
-  gives a prompt the owner accepted no taint, so the job starts clean.
-  A Start built on that branch would run a model-written prompt for
-  one turn with `http_fetch` still open. So Start sets the mark
+- **The job's prompt is the approved brief, and the job is armed on
+  both counts before its first turn**: it holds private data and it
+  holds outside content. This is a property of being started from a
+  brief. It is not read off the planning conversation's recorded
+  taint, which could be missing a count, or missing altogether for a
+  brief made from a template. It rides in `Trigger::prompt_taint`. The
+  owner read the brief, so this is stricter than the owner's own
+  accept in `TRIFECTA.md`, and it is the opposite of what the existing
+  path does: `job_proposal::trigger_for` gives a prompt the owner
+  accepted no taint, and `carried_taint` passes on only what was
+  recorded. A Start built on either would run a model-written prompt
+  for a turn with `http_fetch` still open. So Start sets both counts
   itself, and a test holds that a job started from a brief is armed
-  before its first turn.
+  before its first turn whatever the planning conversation recorded.
 - **This changes D4 of `TASK-AGENT-DESIGN.md` for these jobs only.** D4
   says no model writes a run's seed, because a model-written seed is
   an unreviewed instruction entering a privileged run. The brief is
@@ -537,7 +541,8 @@ the next.
 
 **What the job may do** is §4's, unchanged, and `TRIFECTA.md` holds the
 map. A job started from mail holds private data and outside content from
-its first turn. It reads, it searches through the blind backends, it
+its first turn. It reads, it searches through the blind backends at
+quick depth, it
 writes a report into its own folder, and everything it would send is
 staged. The one thing W17 could except is the nudge. One thing mail
 asks for often is refused: opening a link the message carries, since
@@ -555,9 +560,9 @@ that opens a message's link by its position could be argued as
 - **One request per person, each on its own thread.** So the item holds
   several references: the thread it came from, each outreach thread,
   the run, the staged drafts and the deliverable.
-- **A reply is matched by the harness, by account and thread**, and
-  it wakes the work as a follow-up does (§4), in a run marked
-  `StartedBy::FollowUp`. **No record of this exists yet.**
+- **A reply is matched by the harness, by account and thread.** Once
+  W21 is ruled it wakes the work as a follow-up does (§4), in a run
+  marked `StartedBy::FollowUp`; until then it is an ask of the owner. **No record of this exists yet.**
   `mail_events.rs` writes two words: `classified`, for a thread
   arriving in the inbox, and `replied`, for mecha's own reply released
   through the outbox. Neither is another person's answer arriving on a
@@ -587,8 +592,12 @@ that opens a message's link by its position could be argued as
   state, derived from the events on its outreach threads (the request
   released, and the new word for an answer arriving). The name comes
   from the brief, joined by account and thread id: a mail event line
-  holds no address. The brief always records its account, and a line
-  with no account joins to no brief. It is not a
+  holds no address. The brief always records its account, so each of
+  the four new words is written with it, every time. Today's
+  `replied` line may leave the account out; these may not. A line of
+  theirs that arrives without one is a fault the reader reports, and
+  never a line it skips: skipped, a request would not show as waiting,
+  or an answer would never end the wait. It is not a
   run's: the run that sent the request has ended, and `Conclusion`
   gains no word for it. No product the research found draws the two
   apart.
@@ -628,7 +637,10 @@ counted by item and never by run row, since one job is several runs.
 - **Each of an offer's words has an act behind it.** *Shown* is
   written when the row draws the offer with its thread open. *Taken*
   and *declined* are the owner's two buttons. *Expired* is written
-  when the thread is acted on with the offer still open. An offer made
+  when the thread is acted on with the offer still open, and
+  dismissing the thread is one such act: it writes *expired*, never
+  *declined*, and drops a brief that has not started. It does not
+  stop a job already running, which only dropping the task does. An offer made
   and never shown is exactly that: a line for the offer and no *shown*
   line. A reader calls it not seen, and never counts it with the
   refusals. Nothing is written for the owner not looking.
@@ -637,9 +649,9 @@ counted by item and never by run row, since one job is several runs.
   and its words, the brief proposed and approved, each ask. What is
   about a thread goes in `mail_events.rs`: each request sent, answered
   and nudged, and the deliverable sent.
-- **"Declined" is the offer's word.** "Dismissed" was a run's verdict.
-  D2 of `AUTOPILOT-DESIGN.md` dropped ratings on 2026-12-19 and
-  nothing writes one now, but old lines still carry the word.
+- **"Declined" is the offer's word, because "dismissed" is taken.**
+  It is the thread's own state (§9), behind the Dismiss button on the
+  open thread, and a reminder's. Old run verdicts carry it too.
 
 **What the record is for.**
 
@@ -910,8 +922,8 @@ above:
 | D5, D6, `AUTOPILOT-DESIGN.md` | open | §5 |
 | §14, this design | no automatic sending of anything | W17, if ruled: a nudge in fixed wording |
 | §6, this design | what mecha wrote in a run that held outside content sits behind a warning | W22, if ruled: in a mail job's brief the steps and done-when take a provenance mark; text about to leave keeps the warning |
-| `TRIFECTA.md`, the owner's own accept | a prompt the owner read and accepted starts its job clean | W10: a job started from a brief carries the planning conversation's taint (§9.1). Unchanged for every other accept |
-| D4, `TASK-AGENT-DESIGN.md` | no model writes a run's seed | W10: a job started from a brief is seeded by it; the owner approved the brief and the run carries its taint (§9.1). Unchanged for every other run |
+| `TRIFECTA.md`, the owner's own accept | a prompt the owner read and accepted starts its job clean | W10: a job started from a brief starts armed on both counts (§9.1). Unchanged for every other accept |
+| D4, `TASK-AGENT-DESIGN.md` | no model writes a run's seed | W10: a job started from a brief is seeded by it; the owner approved the brief and the run starts armed (§9.1). Unchanged for every other run |
 
 Unchanged, and relied on: the typed extraction (`MAIL-UX-DESIGN.md` §0),
 D3, D5 and D11 of `TASK-AGENT-DESIGN.md`, D4 outside W10, R6 and §14 of
@@ -979,8 +991,8 @@ nothing reading them, which is also a pull request in mecha-graph
 since the item's lines are new events in its task log (step 1's
 rule); the row, showing an offer and a brief it cannot
 yet start; the planning conversation filling the brief; Start, with the
-brief as the run's prompt, the planning conversation's taint set on the
-run before its first turn, the reply or new message staged, and the
+brief as the run's prompt, the run armed on both counts before its
+first turn and a test holding that, the reply or new message staged, and the
 word for a deliverable sent as a new message; requests
 to other people and the wait for their answers, which begins with the
 event for an answer arriving on an outreach thread (`mail_events.rs`

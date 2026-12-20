@@ -321,8 +321,8 @@ assumed in Phase 1.
 
 > **One exception, ruled 2026-12-19.** A job started from a brief the owner
 > agreed beside a mail thread is seeded by that brief, which a model wrote.
-> The owner reads the brief before it starts and the run carries the
-> planning conversation's taint from its first turn. The argument is in
+> The owner reads the brief before it starts and the run is armed, on
+> private data and on outside content, before its first turn. The argument is in
 > `WORK-MANAGER-DESIGN.md` §9.1 (W10). Every other run keeps this decision.
 
 **D5 — State is derived from the record, never self-reported.** Linear

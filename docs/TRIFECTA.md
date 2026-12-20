@@ -248,6 +248,9 @@ content). There are two acceptances:
 - *The owner's own.* Both owner surfaces show the whole prompt before the
   accept, with a warning ahead of it where the conversation had read outside
   content. The read is the gate, and the job runs from a clean start.
+  One stricter case is designed and not built: a job started from a
+  brief agreed beside a mail thread starts armed on both counts
+  (`WORK-MANAGER-DESIGN.md` §9.1, W10).
 - *A chat's auto setting* (the owner's ruling, 2026-12-07: auto accepts a
   proposal made after reading outside content too, so that work started
   from an email can finish itself). Nobody reads that prompt, so the job
