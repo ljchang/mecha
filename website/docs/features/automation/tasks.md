@@ -166,6 +166,10 @@ the conversation that asked, in the same workspace and with its plan restored.
 The resumed run has the same restrictions as before: it still cannot close its
 task, and it can park another question.
 
+Only you can answer or dismiss a question. A run that tries either from
+its own shell is refused, so a model cannot answer its own question in
+your name.
+
 Questions never expire. To stop waiting for an answer, choose **Dismiss**
 on the question card or run `mecha questions dismiss` with its id. The
 alert clears, the run stays stopped and the task is unchanged. You can

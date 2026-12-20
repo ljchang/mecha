@@ -201,7 +201,7 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
     match args.cmd.unwrap_or(Cmd::List) {
         Cmd::List => list(),
         Cmd::Pause => {
-            println!("{}", open()?.pause()?);
+            println!("{}", pause_line(&open()?.pause()?));
             Ok(())
         }
         Cmd::Resume => {
@@ -260,6 +260,11 @@ fn config_tz() -> Option<Tz> {
 /// How often the scheduler's tick starts the capture reader.
 const CAPTURE_SWEEP_MINUTES: u32 = 5;
 
+/// The pause, as a terminal says it: on the owner's clock.
+fn pause_line(pause: &mecha_core::trigger::Paused) -> String {
+    pause.said_in(config_tz().unwrap_or(chrono_tz::UTC))
+}
+
 fn open() -> Result<TriggerStore> {
     TriggerStore::open_default()
 }
@@ -269,7 +274,7 @@ fn open() -> Result<TriggerStore> {
 fn list() -> Result<()> {
     let store = open()?;
     if let Some(pause) = store.paused() {
-        println!("{pause}");
+        println!("{}", pause_line(&pause));
     }
     let (triggers, problems) = store.list()?;
     for p in &problems {
@@ -354,7 +359,7 @@ fn show(name: &str, last: bool) -> Result<()> {
     }
     println!("  schedule    {} [{}]", t.schedule.source(), tz);
     if let Some(pause) = store.paused() {
-        println!("  {pause}");
+        println!("  {}", pause_line(&pause));
     } else if let Some(next) = t.next_fire(now, config_tz()) {
         println!(
             "  next fire   {} (in {})",
@@ -497,7 +502,7 @@ fn print_answer(run: &RunRecord) -> Result<()> {
 fn next(name: Option<&str>, count: usize) -> Result<()> {
     let store = open()?;
     if let Some(pause) = store.paused() {
-        println!("{pause}");
+        println!("{}", pause_line(&pause));
         return Ok(());
     }
     let (triggers, problems) = store.list()?;
@@ -701,7 +706,7 @@ fn add(global: &GlobalOpts, a: AddArgs) -> Result<()> {
     );
     let tz = t.tz(config_tz());
     if let Some(pause) = store.paused() {
-        println!("{pause}");
+        println!("{}", pause_line(&pause));
         return Ok(());
     }
     match t.next_fire(Utc::now(), config_tz()) {
@@ -791,7 +796,7 @@ async fn tick(
     if let Some(pause) = store.paused() {
         // The daemon says it once on its start line, not every minute.
         if stop.is_none() {
-            println!("{pause}");
+            println!("{}", pause_line(&pause));
         }
         return Ok(0);
     }
@@ -799,7 +804,7 @@ async fn tick(
     // terminal, mail) and for a reading that failed. Every fifth minute,
     // not every tick: the reader starts the graph's server to look.
     if !dry_run
-        && chrono::Timelike::minute(&Utc::now()) % CAPTURE_SWEEP_MINUTES == 0
+        && chrono::Timelike::minute(&Utc::now()).is_multiple_of(CAPTURE_SWEEP_MINUTES)
         && super::features::require(mecha_core::feature::Feature::Tasks).is_ok()
     {
         super::serve::read_capture("--recent");
@@ -817,7 +822,7 @@ async fn tick(
         let plan = store.scheduled(t, latest.get(&t.name), now, tz);
         match plan.due {
             Due::Paused(pause) => {
-                println!("{pause}");
+                println!("{}", pause_line(&pause));
                 break;
             }
             Due::Now { slot } => {
@@ -832,7 +837,7 @@ async fn tick(
                 }
                 let Some(attempt) = plan.claim(&store, t, Utc::now(), tz)? else {
                     if let Some(pause) = store.paused() {
-                        println!("{pause}");
+                        println!("{}", pause_line(&pause));
                         break;
                     }
                     // The journal's half of "why did it not run": the
@@ -935,7 +940,7 @@ async fn daemon(global: &GlobalOpts) -> Result<()> {
         triggers.iter().filter(|t| t.enabled).count(),
         store
             .paused()
-            .map(|pause| format!(" · {pause}"))
+            .map(|pause| format!(" · {}", pause_line(&pause)))
             .unwrap_or_default()
     );
     let _ = std::io::stdout().flush();

@@ -143,7 +143,8 @@ on the first run) read them against the server.
   `qwen4-35b-a3b`'s MTP draft has never run on Metal, though a Mac at
   128 GB is offered it; its entry says so. The floor is
   `Entry::min_engine_build`, for an entry newer than an engine mecha has
-  shipped (`inkling-2-mini`, b12611; `qwen4-35b-a3b`, b12977). `add` asks
+  shipped (`inkling-2-mini`, b12611; `qwen4-35b-a3b`, b12977;
+  `muse-glimmer-1.5-30b`, b13523). `add` asks
   the router's engine its `--version` before anything is fetched
   (`catalog::engine_refusal`) and refuses an older build, or one whose
   build it cannot read.
@@ -177,6 +178,7 @@ Measured on the GB10 only, not on a Mac:
 | `inkling-2-mini` (2026-11-22) | unsloth's `Mainline_Support` UD-Q4_K_XL + BF16 projector, one revision | 32, 64, 128 | 73728 × 1 at 32, 98304 × 1 at 64, 245760 × 1 at 128 | none |
 | `qwen4-35b-a3b` (2026-12-05) | unsloth's UD-Q4_K_XL in two parts + BF16 projector, one revision; Q8_0 MTP draft at its own (2026-12-07) | 128 | 524288 × 2 (262144 a slot) | MTP, 2 tokens |
 | `qwen4-35b-a3b-uncensored` (2026-12-10) | OpenUncensored's refusal edit re-encoded onto unsloth's UD-Q4_K_XL part 1 (`scripts/qwen4-uncensor-graft.py`), hosted with unsloth's part 2 at `mecha-factory/Qwen4-35B-A3B-Uncensored-GGUF`; unsloth's projector and Q8_0 MTP draft | 128 | 524288 × 2 (262144 a slot) | MTP, 2 tokens |
+| `muse-glimmer-1.5-30b` (2026-12-20) | Meta's INT4 Q4_K + its projector + its DFlash-2 drafter, one revision | 128 | 262144 × 1 | DFlash-2, 7 tokens |
 
 **Inkling 2 Mini** needs engine b12611 or newer: that is the first release
 with the `inkling2_loop` fix (llama.cpp #32704; without it the output is
@@ -194,6 +196,17 @@ changes only the 20 attention-output tensors of layers 4–23. On the GB10,
 `start-router.sh` serves the result as `inkling-2-mini-uncensored`. It
 becomes a catalog entry only if it is published, like the Qwen3.6 graft. The
 owner ruled on 2026-11-22 that it is used here first.
+
+**Muse Glimmer 1.5 30B** needs engine b13523 or newer, the build it was
+measured on, so `engine::PIN` moved to b13523 with this entry (its projector
+reached llama.cpp in b13489, #35153). It is dense: every token reads all
+15.7 GB of weights, so on the GB10 it decodes at 14 tok/s without its
+drafter and at 33–36 with it, about half Qwen4's rate on prose and chat. Its
+preset names a reasoning level, `medium`, because its template has no off
+and defaults to its highest (`catalog.rs` has the measurements). Meta's own
+GGUF is pinned; unsloth's UD-Q4_K_XL holds the same weights to 1 part in
+10,000. The pin's move past b13171 is also where an Intel Mac stops being
+offered an engine; that ruling is `FEATURES-DESIGN.md`'s (F9, §10.3).
 
 **Qwen4-35B-A3B** needs engine b12977 or newer. Its `qwen4exp` architecture
 reached llama.cpp in b12969 (#33626), and b12977 (v1.1.1) is the build it

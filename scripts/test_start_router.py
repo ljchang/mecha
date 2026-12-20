@@ -514,6 +514,37 @@ class StartRouter(unittest.TestCase):
             self.assertEqual(preset.get("temp"), "1.0", name)
             self.assertEqual(preset.get("reasoning-preserve"), "true", name)
             self.assertEqual(preset.get("image-min-tokens"), "1024", name)
+    GL = "meta-models--Muse-Glimmer-1.5-30B-GGUF"
+    GL_FILES = ("Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+                "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",
+                "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+    GL_REV = re.search(r"^GLIMMER_REV=([0-9a-f]{40})$", SCRIPT.read_text(), re.M).group(1)
+
+    def test_glimmer_is_served_whole_from_its_pinned_revision_only(self):
+        # Weights, projector and drafter were measured together: all three
+        # from the pinned revision, or no preset and the fetch that fixes it.
+        self.cache.production()
+        for f in self.GL_FILES:
+            self.cache.put(self.GL, "newer", f)
+        _, _, err, ini = self.run_script()
+        self.assertNotIn("[muse-glimmer-1.5-30b]", ini, "another revision's files are not the measured ones")
+        self.assertIn(f"--revision {self.GL_REV}", err, "the skip must name the fetch that fixes it")
+        for f in self.GL_FILES[:2]:
+            self.cache.put(self.GL, self.GL_REV, f)
+        self.cache.put(self.GL, self.GL_REV, self.GL_FILES[2], dangling=True)
+        _, _, err, ini = self.run_script()
+        self.assertNotIn("[muse-glimmer-1.5-30b]", ini, "a drafter that is a dangling link is not on disk")
+        blob = self.cache.root / f"models--{self.GL}" / "blobs" / f"{self.GL_REV}-{self.GL_FILES[2]}"
+        blob.write_bytes(b"")
+        _, _, err, ini = self.run_script()
+        sec = self.section(ini, "muse-glimmer-1.5-30b")
+        for key, f in zip(("model", "mmproj", "model-draft"), self.GL_FILES):
+            self.assertTrue(sec.get(key, "").endswith(f"/{self.GL_REV}/{f}"), err)
+        self.assertEqual(sec.get("spec-type"), "draft-dflash2", err)
+        self.assertIn(sec.get("reasoning-effort"), ("low", "medium", "high"), "the template's default is its highest level")
+        self.assertNoBlankInside(ini, "muse-glimmer-1.5-30b", err)
+        self.assertNotIn("skipping muse-glimmer", err)
+
 
 class SingleModelScripts(unittest.TestCase):
     """The single-model start scripts are the rollbacks, and a projector they
