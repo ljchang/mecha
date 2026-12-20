@@ -482,21 +482,27 @@ the next.
 - **Start is the agreement, and it fixes the brief.** Content that
   arrives later, such as another person's answer, fills a blank. It
   cannot add a step or a recipient. A change to either is an ask (§5).
-- **A draft addressed outside the brief is refused when it is
-  staged**, and raised as one `approve` ask. A request is compared
-  with the addresses under *People to ask*, and the deliverable with
-  those under *Goes to*. Both are sets the owner read at Start. An
-  address that is only on the incoming thread, such as one the sender
-  copied in, is in neither unless the brief wrote it out. No model
-  takes part. A reply's own arguments hold a thread id and no
-  addresses, so the set compared is the one mecha-mail resolves for
-  the thread as it stands when the draft is staged (`held_recipients`
-  in `unified.rs`), against what the brief wrote at Start. A person
-  who joined the thread in between is therefore outside the brief.
-  The existing refusal of a release whose recipients moved after
-  review (`expect_recipients_refusal`) stays as it is, behind this. The release card marks any such draft as well, as a
-  second check and never the first: a mark is what an injection hopes
-  the owner clicks past.
+- **A draft addressed outside the brief is refused, by comparing
+  addresses, and raised as one `approve` ask.** No model takes part.
+  The sets it is compared with are the addresses under *People to ask*
+  for a request and under *Goes to* for the deliverable, both read by
+  the owner at Start. An address that is only on the incoming thread,
+  such as one the sender copied in, is in neither unless the brief
+  wrote it out. Where the check runs depends on the draft:
+  - **A new message names its recipients in its arguments**, so it is
+    checked when it is staged, before the work goes on.
+  - **A reply names a thread and no address**, and staging fetches no
+    thread, so it cannot be checked there. It is checked at release:
+    the harness passes the brief's *Goes to* as the list the reply is
+    held to (`expect_recipients`, which only a release may set), and
+    mecha-mail refuses a reply that would reach anyone else
+    (`expect_recipients_refusal`). A person who joined the thread
+    after Start is therefore outside the brief. Today that list is
+    optional and a release without one is not held to anything, so
+    for a job started from a brief the harness always passes it.
+  The release card marks any such draft as well. The mark is a second
+  check and never the first: it is what an injection hopes the owner
+  clicks past.
 - **The end is checked against the blanks.** Each blank is either
   filled from a recorded source (a reply on an outreach thread, a tool
   result) or still shown as a blank in the staged draft. A blank is
@@ -558,7 +564,11 @@ asks for often is refused: opening a link the message carries, since
 `http_fetch` takes a URL the model writes. A tool
 that opens a message's link by its position could be argued as
 `mail_message_pdf` was (`effect::fetches_fixed`), and that argument is
-`EGRESS-DESIGN.md`'s to make before anything is built (W19).
+`EGRESS-DESIGN.md`'s to make before anything is built (W19). It starts
+from one difference: that tool lets the model choose only which
+message, where this one would let it choose among links the sender
+planted, and a sender who sets the choices can make the choice carry
+something.
 
 **Asking other people, and waiting.**
 
@@ -566,7 +576,13 @@ that opens a message's link by its position could be argued as
 - **Planned requests are written into the brief**: the recipient and
   the literal message, read by the owner before Start. They are
   staged as drafts when the brief is agreed, and **Start is the
-  owner's release of all of them at once** (W16). No run sends them. A
+  owner's release of all of them at once** (W16). No run sends them.
+  Start stands in for the outbox's own card, where the owner reads a
+  draft's exact arguments, so the two must be the same bytes: the
+  harness writes each staged request from its row in the brief and
+  nothing redrafts it, and at Start a draft that differs from its row
+  is refused. A test holds that the row and the staged arguments are
+  equal. A
   request the run finds it needs later is one `approve` ask.
 - **One request per person, each on its own thread.** So the item holds
   several references: the thread it came from, each outreach thread,
@@ -844,9 +860,12 @@ D4 of `AUTOPILOT-DESIGN.md` keeps notifications inside the web app.
 
 **W11. Does mecha propose the work?**
 **Ruled 2026-12-19: yes, in three steps the owner can refine: the offer, the plan, and what the end product would look like. The owner approves the launch.**
+The other choice was that the owner starts every piece of work by
+asking.
 
 **W12. Does a job ask other people over Slack?**
 **Ruled 2026-12-19: not now. Email only.**
+The other choice was Slack direct messages as well.
 
 **W13. Does the planning conversation read the message's own words?**
 **Ruled 2026-12-19: yes.** The other choice was the typed extraction
