@@ -399,6 +399,8 @@ impl QuestionStore {
     /// Resolve an abbreviated id — head or tail — and refuse an ambiguous one
     /// rather than guessing, the way the outbox and sessions do.
     pub fn find(&self, needle: &str) -> Result<Question> {
+        // An empty prefix would match the only question in a store.
+        anyhow::ensure!(!needle.trim().is_empty(), "Which question?");
         if let Ok(q) = self.get(needle) {
             return Ok(q);
         }
@@ -531,8 +533,6 @@ impl QuestionStore {
     /// Append the decision to the question under the same lock as an
     /// answer. Publish the closed status and its time in a single rename.
     pub fn dismiss(&self, id: &str) -> Result<Question> {
-        // An empty prefix would match the only question in a store.
-        anyhow::ensure!(!id.trim().is_empty(), "Which question?");
         let _lock = self.lock()?;
         let mut q = self.find(id)?;
         anyhow::ensure!(q.is_open(), "This question is already {}.", q.status);

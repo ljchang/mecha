@@ -1154,7 +1154,18 @@ mod tests {
             let at = now + Duration::minutes(minute);
             let latest = store.last_scheduled().unwrap();
             let plan = store.scheduled(&t, latest.get(&t.name), at, None);
-            let mut fire = plan.claim(&store, &t, at, None).unwrap().unwrap();
+            // The run lock is a flock. Another test forking a child holds a
+            // copy of the last attempt's descriptor until its exec, so the
+            // claim can lose for a moment (seen once on CI, 2026-12-20).
+            let mut fire = (0..200)
+                .find_map(|_| {
+                    let fire = plan.claim(&store, &t, at, None).unwrap();
+                    if fire.is_none() {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    fire
+                })
+                .unwrap();
             assert!(feed().iter().all(|row| row.retry_at.is_none()));
             fire.record.status = RunStatus::Error;
             fire.finish(&store, at);

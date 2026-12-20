@@ -97,6 +97,10 @@ pub struct Notification {
     /// The question it parked, when it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<String>,
+    /// The run also staged a draft. One alert stands for both, so closing
+    /// the question does not silence it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub staged: bool,
 }
 
 impl Notification {
@@ -120,6 +124,7 @@ impl Notification {
             conclusion,
             session: Some(session.into()),
             question,
+            staged: false,
         })
     }
 
@@ -141,6 +146,7 @@ impl Notification {
             conclusion,
             session: Some(session.into()),
             question,
+            staged: false,
         })
     }
 
@@ -177,6 +183,7 @@ impl Notification {
             conclusion,
             session: record.session_id.clone(),
             question: record.question_id.clone(),
+            staged: record.staged > 0,
         })
     }
 }
@@ -295,11 +302,12 @@ impl<'a> Fold<'a> {
     // closed. Join by exact id, never by shared session or by page position.
     // Missing or unreadable evidence cannot silence an alert.
     fn dismissed(n: &Notification) -> bool {
-        n.question.as_deref().is_some_and(|id| {
-            QuestionStore::open_existing_default()
-                .and_then(|s| s.get(id).ok())
-                .is_some_and(|q| q.id == id && q.is_dismissed())
-        })
+        !n.staged
+            && n.question.as_deref().is_some_and(|id| {
+                QuestionStore::open_existing_default()
+                    .and_then(|s| s.get(id).ok())
+                    .is_some_and(|q| q.id == id && q.is_dismissed())
+            })
     }
 
     fn cut(&self) -> Result<Vec<u8>> {
@@ -527,6 +535,7 @@ mod tests {
             conclusion: Conclusion::Failed,
             session: None,
             question: None,
+            staged: false,
         }
     }
 

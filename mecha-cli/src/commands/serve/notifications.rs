@@ -253,6 +253,7 @@ mod tests {
             conclusion: Conclusion::Failed,
             session: None,
             question: None,
+            staged: false,
         }
     }
 
@@ -371,19 +372,28 @@ mod tests {
         )
         .into_body()
         .into_data_stream();
-        assert_eq!(next_event(&mut body).await["unread"], 2);
+        // One alert can stand for a question and a staged draft; closing
+        // the question leaves the draft's ring.
+        bell.post(&Notification {
+            id: "draft".into(),
+            staged: true,
+            ..ask.clone()
+        })
+        .unwrap();
+        assert_eq!(next_event(&mut body).await["unread"], 3);
         questions.dismiss(&q.id).unwrap();
-        assert_eq!(next_event(&mut body).await["unread"], 1);
+        assert_eq!(next_event(&mut body).await["unread"], 2);
         bell.post(&Notification {
             id: "late".into(),
             ..ask
         })
         .unwrap();
         let held = bell.list_for_bell(10, true).unwrap();
-        assert_eq!(held.waiting, 1);
-        assert_eq!(held.items.len(), 3);
+        assert_eq!(held.waiting, 2);
+        assert_eq!(held.items.len(), 4);
         for item in held.items {
-            assert_eq!(item.read, item.notification.id != "other");
+            let rings = matches!(item.notification.id.as_str(), "other" | "draft");
+            assert_eq!(item.read, !rings, "{}", item.notification.id);
         }
     }
 

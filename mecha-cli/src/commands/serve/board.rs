@@ -150,8 +150,25 @@ fn attach_runs(board: &mut serde_json::Value, dir: &std::path::Path) {
                     .and_then(|s| s.items().ok())
                     .unwrap_or_default()
             });
+            // The same bound the run feed uses: a question from an earlier
+            // delegation cannot describe a later run on the same transcript.
+            let since = task["id"].as_str().and_then(|task| {
+                let w = mecha_core::workflow::WorkflowStore::default_store()
+                    .and_then(|s| s.get(task))
+                    .ok()?;
+                (w.task_id.as_deref() == Some(task) && w.session_id.as_deref() == Some(&*id))
+                    .then(|| {
+                        w.events
+                            .iter()
+                            .rev()
+                            .find(|e| e.kind == "started")
+                            .map(|e| e.at)
+                    })
+                    .flatten()
+            });
             if task["id"].as_str().is_some_and(|task| {
-                mecha_core::questions::Question::dismissed_for_run(items, task, &id, None).is_some()
+                mecha_core::questions::Question::dismissed_for_run(items, task, &id, since)
+                    .is_some()
             }) {
                 task["run"]["question_dismissed"] = true.into();
             }
@@ -2316,6 +2333,29 @@ mod tests {
         assert_eq!(task["waiting_on"], "owner");
         s.append(&Record::Outcome(RunStats {
             stop_cause: Some(StopCause::Completed),
+            ..RunStats::default()
+        }))
+        .unwrap();
+        attach_runs(&mut board, &dir);
+        assert!(board["items"][0]["run"]["question_dismissed"].is_null());
+        // A later delegation on the same transcript that the owner stopped
+        // is not described by the earlier delegation's dismissed question.
+        let now = chrono::Utc::now() + chrono::Duration::minutes(5);
+        let mut w = mecha_core::workflow::Workflow::new(
+            "task".into(),
+            "Tally the gasket crates".into(),
+            home.dir.clone(),
+            now,
+        );
+        w.task_id = Some("task".into());
+        w.session_id = Some(id.into());
+        w.record("started", "", now);
+        mecha_core::workflow::WorkflowStore::default_store()
+            .unwrap()
+            .create(w)
+            .unwrap();
+        s.append(&Record::Outcome(RunStats {
+            stop_cause: Some(StopCause::Interrupted),
             ..RunStats::default()
         }))
         .unwrap();
