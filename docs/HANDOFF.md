@@ -46,10 +46,10 @@ order for both designs from here. Open work:
   been walked in a browser against the install, and the second machine
   still runs an older scheduler, which ignores a pause set here.
 - **A capture is read, and only a look-up is offered** (#1178,
-  `capture::read_shape`, `lane_of`, `offer`). `mecha tasks read` and
-  the scheduler's sweep every fifth minute (`CAPTURE_SWEEP_MINUTES`)
-  read the name of an open task made in the last seven days into a
-  closed shape; the graph keeps the shape and the lane and logs each
+  `capture::read_shape`, `lane_of`, `offer`). `mecha tasks read` reads the
+  name of an open, unread task into a closed shape, and the
+  scheduler's sweep every fifth minute (`CAPTURE_SWEEP_MINUTES`) does
+  the same for tasks made in the last seven days (`--recent`); the graph keeps the shape and the lane and logs each
   change. Checked on the install: one real reading on the local model
   saved `reach-someone` and `yours`, and the board showed the lane on
   that card. Not checked: a look-up's offer and Start in a browser,
