@@ -1368,11 +1368,19 @@ impl ChatState {
             )
         };
         let conclusion = turn.ending(failed, asked.is_some()).conclusion;
+        // A run that asked may also have staged a draft. Unknown is not "no
+        // draft": the alert then outlives a dismissal of the question.
+        let staged = asked.is_some()
+            && mecha_core::conclusion::Turn::read(&path, Some((claimed_at, finished)))
+                .ok()
+                .and_then(|t| t.stats)
+                .is_none_or(|s| s.tool_staged > 0);
         let note = mecha_core::notification::Notification::of_follow_up(
             &w.id,
             &session_id,
             conclusion,
             asked.clone(),
+            staged,
         );
         let (kind, detail) = match (ended, asked) {
             (_, Some(question)) => (mecha_core::workflow::FOLLOW_UP_ASKED, question),

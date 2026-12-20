@@ -2421,7 +2421,14 @@ pub(super) fn notify_task_run(
         question.is_some(),
     );
     if let Some(note) = mecha_core::notification::Notification::of_task_run(
-        task, run, session, unattended, conclusion, question,
+        task,
+        run,
+        session,
+        unattended,
+        conclusion,
+        question,
+        // Unknown is not "no draft": the alert then outlives a dismissal.
+        stats.as_ref().is_none_or(|s| s.tool_staged > 0),
     ) {
         note.post_best_effort();
     }

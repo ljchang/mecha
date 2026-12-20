@@ -97,8 +97,8 @@ pub struct Notification {
     /// The question it parked, when it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<String>,
-    /// The run also staged a draft. One alert stands for both, so closing
-    /// the question does not silence it.
+    /// The run also staged a draft, or whether it did is unknown. One alert
+    /// stands for both, so closing the question does not silence it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub staged: bool,
 }
@@ -113,6 +113,7 @@ impl Notification {
         unattended: bool,
         conclusion: Conclusion,
         question: Option<String>,
+        staged: bool,
     ) -> Option<Self> {
         let started_by = run.started_by();
         (unattended && started_by.rings(conclusion)).then(|| Self {
@@ -124,7 +125,7 @@ impl Notification {
             conclusion,
             session: Some(session.into()),
             question,
-            staged: false,
+            staged,
         })
     }
 
@@ -135,6 +136,7 @@ impl Notification {
         session: &str,
         conclusion: Conclusion,
         question: Option<String>,
+        staged: bool,
     ) -> Option<Self> {
         let started_by = StartedBy::FollowUp;
         started_by.rings(conclusion).then(|| Self {
@@ -146,7 +148,7 @@ impl Notification {
             conclusion,
             session: Some(session.into()),
             question,
-            staged: false,
+            staged,
         })
     }
 
@@ -523,6 +525,25 @@ mod tests {
 
     fn at(minute: u32) -> DateTime<Utc> {
         format!("2026-03-02T07:{minute:02}:00Z").parse().unwrap()
+    }
+
+    /// One alert stands for a run's question and its staged draft, so the
+    /// constructors carry the draft and a dismissal leaves the alert.
+    #[test]
+    fn an_alert_for_a_question_also_says_a_draft_was_staged() {
+        let asked = Some("q1".to_string());
+        let follow = |staged| {
+            Notification::of_follow_up("w1", "s1", Conclusion::NeedsYou, asked.clone(), staged)
+                .unwrap()
+        };
+        assert!(follow(true).staged && !follow(false).staged);
+        assert!(!Fold::dismissed(&follow(true)));
+        let mut row = crate::trigger::RunRecord::started("morning", None, false);
+        row.status = crate::trigger::RunStatus::Waiting;
+        row.question_id = asked.clone();
+        assert!(!Notification::of_trigger_run(&row).unwrap().staged);
+        row.staged = 1;
+        assert!(Notification::of_trigger_run(&row).unwrap().staged);
     }
 
     fn note(id: &str, minute: u32) -> Notification {
