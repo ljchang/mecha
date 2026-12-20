@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
-import { boardColumns, columnOf, commentAction, filterTasks, orderTasks, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
+import { boardColumns, columnOf, commentAction, filterTasks, orderTasks, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
 import { questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
 let passed = 0;
@@ -97,6 +97,38 @@ const draw = (t, extra = {}) => render(Card, {
   props: { t, open: true, questions: [], actions: { state: questionState() }, comment: '', starting: null, ...extra },
 }).body;
 
+const lookup = { ...old, lane: 'mecha', shape: 'look-up', offer: 'mecha can look this up and say where it found the answer.' };
+
+test('the reading uses closed words and only offers an idle look-up', () => {
+  assert.equal(readingOf(old).chip, null);
+  assert.equal(readingOf(old).move, null);
+  assert.equal(readingOf(lookup).chip, "mecha's");
+  assert.equal(readingOf(lookup).offer, lookup.offer);
+  assert.deepEqual(readingOf(lookup).move, { label: 'Keep it mine', lane: 'yours' });
+  assert.equal(readingOf({ ...lookup, lane: 'shared' }).chip, 'Shared');
+  for (const lane of ['yours', 'future', null]) {
+    const reading = readingOf({ ...lookup, lane });
+    assert.equal(reading.chip, 'Yours');
+    assert.deepEqual(reading.move, { label: 'Hand to mecha', lane: 'mecha' });
+  }
+  for (const change of [
+    { shape: 'future' }, { shape: null }, { lane: 'shared' }, { lane: 'future' },
+    { session: 'previous' }, { run: {} }, { waiting_on: 'mecha' }, { status: 'done' },
+    { captured_from: { kind: 'mail' } }, { offer: null },
+  ]) assert.equal(readingOf({ ...lookup, ...change }).offer, null);
+});
+
+test('only the open card offers Start and the question gate still applies', () => {
+  assert.match(draw(lookup), /mecha can look this up/);
+  assert.match(draw(lookup), />Start<\/button>/);
+  assert.match(draw(lookup), /Keep it mine/);
+  assert.match(draw(lookup), /Kind of task/);
+  assert.match(draw({ ...lookup, lane: 'yours' }), /Hand to mecha/);
+  for (const props of [{ open: false }, { questions }, { questions: null }]) {
+    assert.doesNotMatch(draw(lookup, props), /mecha can look this up/);
+  }
+});
+
 test('a row without either new field renders with empty notes and Now off', () => {
   for (const board of [true, false]) {
     const html = draw(old, { board });
@@ -153,6 +185,8 @@ try {
   await writeTask('a', { notes: 'for later' });
   await writeTask('a', { notes: '' });
   await writeTask('a', { now: false });
+  await writeTask('a', { lane: 'yours' });
+  await writeTask('a', { shape: 'look-up' });
   await steerTask('a', 'change direction');
   await startTask('a', 'check the index');
   await startTask('a');
@@ -161,6 +195,8 @@ try {
       ['/api/tasks/set', { task: 'a', notes: 'for later' }],
       ['/api/tasks/set', { task: 'a', notes: '' }],
       ['/api/tasks/set', { task: 'a', now: false }],
+      ['/api/tasks/lane', { task: 'a', lane: 'yours' }],
+      ['/api/tasks/shape', { task: 'a', shape: 'look-up' }],
       ['/api/tasks/steer', { task: 'a', text: 'change direction' }],
       ['/api/tasks/work', { task: 'a', note: 'check the index' }],
       ['/api/tasks/work', { task: 'a' }],

@@ -1170,7 +1170,7 @@ lapsed group approvals; proposal age currently uses file modification time.
 The GTD board in the knowledge graph. `list` is the default subcommand.
 
 ```
-mecha tasks [list|add|set|source|work|stop|steer] [ARGS]
+mecha tasks [list|add|read|lane|shape|set|source|work|stop|steer] [ARGS]
 ```
 
 Reached through the MCP tool surface (`kg_task_list` / `kg_task_create` /
@@ -1186,6 +1186,9 @@ server says so instead of showing an empty board.
 | `add` | `--due <WHEN>` | `YYYY-MM-DD`, `today`, `tomorrow`, or `+Nd` |
 | `add` | `--project <NAME>` | parent project — **must already name a node on the graph**; an unknown name is an error, not an implicit node |
 | `add` | `--context <TAG>` | GTD context, e.g. `@email`, `@lab` |
+| `read` | `[ID] [--recent] [--limit N] [--json]` | Read the names of open tasks without a reading, oldest first. The default limit is three. An ID selects one task. `--recent` restricts the selection to the last seven days. |
+| `lane` | `<ID> yours\|mecha\|shared` | Choose who takes the task. Tasks from mail stay yours. |
+| `shape` | `<ID> <SHAPE>` | Correct the reading and reset who takes the task. |
 | `set` | `<ID>` | the task's node id, from `tasks list` |
 | `set` | `--status <S>` | `working`, `next`, `inbox`, `scheduled`, `waiting`, `done`, `dropped` |
 | `set` | `--notes <TEXT>` | Keep your own notes on the task. Pass `""` to clear them. |
@@ -1211,6 +1214,17 @@ It stays open and appears ahead of `next`. Only you can move it into or
 out of `working`, edit its notes or change its now flag. Runs can read the
 fields. Saving notes starts no work. Use `tasks work --note` to give a
 run an instruction.
+
+The shapes are `list-item`, `reach-someone`, `assemble-and-draft`,
+`look-up`, `decide`, `wait-for`, `owner-only` and `unknown`. Only a
+`look-up` outside mail defaults to `mecha`. All others default to `yours`.
+Only you can correct a reading or change who takes the task. Neither
+command starts a run.
+
+`tasks read` leaves tasks alone when another reader is active or all
+background slots are busy. If the model fails, the command stops and names
+the task left unread. With `--json`, `items` holds the id, shape and lane
+of each saved reading. Update mecha-graph if it cannot save readings.
 
 Older graph servers show empty notes and a false now flag. Update
 mecha-graph to write these fields or use `working`.

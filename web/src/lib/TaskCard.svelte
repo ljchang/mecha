@@ -2,7 +2,7 @@
   import { AGENT } from './background.js';
   import { conclusionOf } from './notifications.js';
   import { chatHref } from './question-resume.js';
-  import { closed, columnOf, commentAction, running, stateOf, COLUMNS } from './task-view.js';
+  import { closed, columnOf, commentAction, running, stateOf, COLUMNS, readingOf, SHAPES } from './task-view.js';
   import RunQuestion from './RunQuestion.svelte';
 
   let { t, open, toggle, board = false, drag, move, up, down, setStatus,
@@ -10,6 +10,7 @@
     source, toggleSource, draft, editNote, comment, editComment, send, save, saving, problem, feedback } = $props();
   const note = $derived(draft ?? t.notes ?? '');
   const live = $derived(running(t));
+  const reading = $derived(readingOf(t));
   const locked = $derived(busy || starting === t.id);
   const state = $derived(stateOf(t, questions, plan));
   const action = $derived(commentAction(t, questions));
@@ -91,6 +92,7 @@
       <span class="meta">
         {#if t.now}<span class="chip now">Now</span>{/if}
         <span class="chip">{t.status}</span>
+        {#if reading.chip}<span class="chip">{reading.chip}</span>{/if}
         {#if dueLabel(t)}
           {@const due = dueLabel(t)}
           <span class="due" class:hazard={due.hazard}>
@@ -133,6 +135,32 @@
     {/if}
     {#if problem}<div class="warnline" role="alert">{problem}</div>{/if}
     {#if open}
+      <section>
+        {#if reading.offer && action === 'start'}
+          <div class="actions">
+            <span>{reading.offer}</span>
+            <button class="statusbtn askbtn" disabled={busy || saving || starting !== null}
+              onclick={() => runInBackground(t)}>{starting === t.id ? 'Starting…' : 'Start'}</button>
+          </div>
+        {/if}
+        <div class="actions">
+          <select aria-label="Kind of task" value={reading.shape} disabled={locked || saving}
+            onchange={(event) => {
+              const shape = event.currentTarget.value;
+              event.currentTarget.value = reading.shape;
+              save(t.id, { shape });
+            }}>
+            {#if !reading.shape}<option value="" disabled>Kind of task…</option>{/if}
+            {#each SHAPES as [value, label]}
+              <option {value}>{label}</option>
+            {/each}
+          </select>
+          {#if reading.move}
+            <button class="statusbtn" disabled={locked || saving}
+              onclick={() => save(t.id, { lane: reading.move.lane })}>{reading.move.label}</button>
+          {/if}
+        </div>
+      </section>
       <section>
         <div class="actions">
           <h3>Notes</h3>
@@ -218,9 +246,11 @@
           </label>
           <div class="actions">
             {#if !steer && !comment.trim()}
-              <button class="statusbtn" disabled={busy || starting !== null} onclick={() => runInBackground(t)}>
-                {starting === t.id ? 'Starting…' : 'Run in background'}
-              </button>
+              {#if !reading.offer}
+                <button class="statusbtn" disabled={busy || starting !== null} onclick={() => runInBackground(t)}>
+                  {starting === t.id ? 'Starting…' : 'Run in background'}
+                </button>
+              {/if}
             {:else}
               <button class="statusbtn askbtn" disabled={locked || !comment.trim() || (!steer && starting !== null)}
                 onclick={send}>{steer ? 'Steer run' : 'Start run'}</button>

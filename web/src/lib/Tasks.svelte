@@ -136,6 +136,11 @@
     try {
       await writeTask(id, fields);
       generation++;
+      // A correction can change both fields and the offer in one write.
+      if ('shape' in fields || 'lane' in fields) {
+        await load();
+        return;
+      }
       const row = data.items.find((t) => t.id === id);
       if (row) Object.assign(row, fields);
       if ('notes' in fields && notes[id] === fields.notes) delete notes[id];
@@ -757,6 +762,8 @@
       when = null;
       whenDismissed = false;
       await load();
+      // The add returns before the reading. Use the bounded startup watch.
+      watch();
     } catch (e) {
       error = String(e?.message ?? e);
     } finally {

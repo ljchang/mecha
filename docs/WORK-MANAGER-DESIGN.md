@@ -597,6 +597,9 @@ that design, it says so, and it is built once.
    changes how often runs start and how often the bell rings: a run
    records who started it (§4), and the bell keeps active hours (step 7
    of the Autopilot design, moved up).
+   **2026-12-20.** Built the reading, lanes, owner corrections and the
+   look-up offer. Still ahead are the mine/yours capture markers, harness-written
+   names for mail tasks, work for every other shape and turning a shape to *do*.
 6. **Steps and the plan**, then `reach-someone` and
    `assemble-and-draft`.
 7. **Asks as one list**, and their listing in the morning briefing. The

@@ -766,19 +766,8 @@ pub(super) fn spawn_detached_named(argv: &[String]) -> Response {
 /// goes nowhere, so a child that refuses at once (a run already claimed, no
 /// provider) leaves no trace the page can read.
 pub(super) fn spawn_detached_note(argv: &[String], note: &str) -> Response {
-    let (program, argv) = super::detach::launcher().command(&crate::exe::self_exe(), argv);
-    let mut cmd = std::process::Command::new(program);
-    if let Some(dir) = super::child_cwd() {
-        cmd.current_dir(dir);
-    }
-    match cmd
-        .args(argv)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    {
-        Ok(_) => Json(serde_json::json!({
+    match spawn_detached_child(argv) {
+        Ok(()) => Json(serde_json::json!({
             "ok": true,
             "detached": true,
             "note": note,
@@ -790,6 +779,25 @@ pub(super) fn spawn_detached_note(argv: &[String], note: &str) -> Response {
         )
             .into_response(),
     }
+}
+
+pub(super) fn spawn_detached_child(argv: &[String]) -> std::io::Result<()> {
+    let (program, argv) = super::detach::launcher().command(&crate::exe::self_exe(), argv);
+    let mut cmd = tokio::process::Command::new(program);
+    if let Some(dir) = super::child_cwd() {
+        cmd.current_dir(dir);
+    }
+    let mut child = cmd
+        .args(argv)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    // A long-lived daemon must reap the children it starts every minute.
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
+    Ok(())
 }
 
 /// How long a detached run is given to say it started, or why it did not.

@@ -18,7 +18,11 @@ async function post(path, body, keepalive = false) {
 // on the board and must never be copied into the instruction.
 export const startTask = (task, note) => post('/api/tasks/work', { task, note });
 export const steerTask = (task, text) => post('/api/tasks/steer', { task, text });
-export const writeTask = (task, fields, keepalive) => post('/api/tasks/set', { task, ...fields }, keepalive);
+export function writeTask(task, fields, keepalive) {
+  if ('shape' in fields) return post('/api/tasks/shape', { task, shape: fields.shape });
+  if ('lane' in fields) return post('/api/tasks/lane', { task, lane: fields.lane });
+  return post('/api/tasks/set', { task, ...fields }, keepalive);
+}
 export const markResultRead = (id) => post('/api/results/read', { id });
 export const stopTask = (task) => post('/api/tasks/stop', { task });
 export const pauseSchedules = (paused) => post('/api/autopilot/pause', { paused });

@@ -524,6 +524,15 @@ pub(super) fn child_cwd() -> Option<std::path::PathBuf> {
     Some(dir)
 }
 
+/// Both the web capture and the clock start a short-lived, best-effort
+/// reader. Keep the clock out of a possibly project-configured directory.
+pub(super) fn read_capture(target: &str) {
+    let argv = ["tasks".into(), "read".into(), target.into()];
+    if let Err(error) = mail::spawn_detached_child(&argv) {
+        tracing::warn!(%error, "Could not start the task reader.");
+    }
+}
+
 /// The app with no preview origin — what the tests drive.
 #[cfg(test)]
 fn router(state: WebState, assets: Option<&std::path::Path>) -> Router {
@@ -1262,6 +1271,16 @@ fn api() -> gate::Owned {
             "/api/tasks/set",
             Owner::Of(Feature::Tasks),
             axum::routing::post(board::task_set),
+        )
+        .at(
+            "/api/tasks/lane",
+            Owner::Of(Feature::Tasks),
+            axum::routing::post(board::task_lane),
+        )
+        .at(
+            "/api/tasks/shape",
+            Owner::Of(Feature::Tasks),
+            axum::routing::post(board::task_shape),
         )
         .at(
             "/api/tasks/order",

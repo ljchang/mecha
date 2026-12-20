@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Task cards now show who can take a task and offer to look up answers.
+  You can correct the reading or change who takes the task. Work starts
+  when you choose **Start**.
+
 - **Pause all** in Autopilot or run `mecha trigger pause` to stop
   schedules and retries. **Resume** or `mecha trigger resume` applies
   each schedule's usual catch-up rule. Manual runs still work.

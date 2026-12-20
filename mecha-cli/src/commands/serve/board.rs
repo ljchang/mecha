@@ -80,7 +80,33 @@ pub async fn tasks(State(state): St) -> Response {
             }
         };
     }
+    if let Some(rows) = board["items"].as_array_mut() {
+        for row in rows.iter_mut().filter(|r| r.is_object()) {
+            attach_reading(row);
+        }
+    }
     Json(board).into_response()
+}
+
+/// Derive the offer here, even if a graph sends a field with that name.
+fn attach_reading(row: &mut serde_json::Value) {
+    use mecha_core::capture::{offer, Lane, Shape};
+    use serde_json::json;
+    let shape = serde_json::from_value::<Shape>(row["shape"].clone()).ok();
+    let lane = serde_json::from_value::<Lane>(row["lane"].clone()).ok();
+    row["shape"] = json!(shape);
+    row["lane"] = json!(lane);
+    let eligible = crate::commands::tasks::open_task(row)
+        && row["session"].is_null()
+        && row["run"].is_null()
+        && row["waiting_on"] != crate::commands::tasks::AGENT
+        && row["captured_from"]["kind"] != "mail"
+        && lane == Some(Lane::Mecha);
+    if let Some(words) = shape.filter(|_| eligible).and_then(offer) {
+        row["offer"] = json!(words);
+    } else if let Some(fields) = row.as_object_mut() {
+        fields.remove("offer");
+    }
 }
 
 /// Put each task's run beside it, and **only where there was one**.
@@ -343,6 +369,50 @@ impl TaskSetBody {
         args.extend(["--surface", "web"]);
         Some(args)
     }
+}
+
+#[derive(serde::Deserialize)]
+pub struct TaskLaneBody {
+    task: String,
+    lane: String,
+}
+
+pub async fn task_lane(State(state): St, Json(body): Json<TaskLaneBody>) -> Response {
+    verb(
+        &state,
+        &[
+            "tasks",
+            "lane",
+            "--surface",
+            "web",
+            "--",
+            &body.task,
+            &body.lane,
+        ],
+    )
+    .await
+}
+
+#[derive(serde::Deserialize)]
+pub struct TaskShapeBody {
+    task: String,
+    shape: String,
+}
+
+pub async fn task_shape(State(state): St, Json(body): Json<TaskShapeBody>) -> Response {
+    verb(
+        &state,
+        &[
+            "tasks",
+            "shape",
+            "--surface",
+            "web",
+            "--",
+            &body.task,
+            &body.shape,
+        ],
+    )
+    .await
 }
 
 /// POST /api/tasks/set — through the one driver.
@@ -882,7 +952,20 @@ pub async fn task_add(State(state): St, Json(body): Json<TaskAddBody>) -> Respon
     // `--` before the name, as the TUI and Slack send it: a capture that
     // starts with a dash is a task, not a flag.
     args.extend(["--", name]);
-    verb(&state, &args).await
+    let out = match super::review::verb_output(&state, &args).await {
+        Ok(out) => out,
+        Err(refusal) => return *refusal,
+    };
+    // The first line of tasks add begins with the graph's id. A reading
+    // is best effort, since the next tick can pick it up too.
+    if let Some(id) = out
+        .split_whitespace()
+        .next()
+        .filter(|id| *id != "created" && task_id_ok(id))
+    {
+        super::read_capture(id);
+    }
+    Json(serde_json::json!({"ok":true,"output":out.trim()})).into_response()
 }
 
 #[derive(serde::Deserialize)]
@@ -1420,6 +1503,40 @@ pub async fn notes(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_an_open_unstarted_lookup_for_mecha_has_an_offer() {
+        use serde_json::json;
+        let mut task =
+            json!({"status":"next","shape":"look-up","lane":"mecha","offer":"untrusted"});
+        super::attach_reading(&mut task);
+        assert_eq!(
+            task["offer"],
+            "mecha can look this up and say where it found the answer."
+        );
+        for (field, value) in [
+            ("status", json!("done")),
+            ("status", json!("future")),
+            ("session", json!("lamp")),
+            ("run", json!({})),
+            ("waiting_on", json!("mecha")),
+            ("lane", json!("shared")),
+            ("lane", json!("yours")),
+            ("lane", json!("future")),
+            ("shape", json!("decide")),
+            ("shape", json!("future")),
+            ("shape", json!(null)),
+            ("captured_from", json!({"kind":"mail"})),
+        ] {
+            let mut other = task.clone();
+            other[field] = value.clone();
+            super::attach_reading(&mut other);
+            assert!(other.get("offer").is_none(), "{other}");
+            if field == "lane" && value == "future" {
+                assert_eq!(other["lane"], "yours");
+            }
+        }
+    }
+
     #[test]
     fn task_edits_keep_empty_and_false_distinct_from_omission() {
         use serde_json::json;

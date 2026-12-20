@@ -13,6 +13,32 @@ export const closed = (t) => CLOSED_STATUSES.includes(t.status);
 // The marker can outlive a status change. A dead marker is stamped stalled.
 export const running = (t) => t.waiting_on === AGENT && !t.stalled;
 
+export const SHAPES = [
+  ['list-item', 'List item'],
+  ['reach-someone', 'Contact someone'],
+  ['assemble-and-draft', 'Gather material and draft'],
+  ['look-up', 'Look something up'],
+  ['decide', 'Make a decision'],
+  ['wait-for', 'Wait for something'],
+  ['owner-only', 'Only I can do this'],
+  ['unknown', 'Unsure'],
+];
+
+export function readingOf(t) {
+  const shape = t.shape == null ? '' : SHAPES.some(([key]) => key === t.shape) ? t.shape : 'unknown';
+  const mine = t.lane !== 'mecha' && t.lane !== 'shared';
+  const mail = t.captured_from?.kind === 'mail';
+  return {
+    shape,
+    chip: !shape ? null : mine ? 'Yours' : t.lane === 'shared' ? 'Shared' : "mecha's",
+    move: !shape || mail ? null : mine
+      ? { label: 'Hand to mecha', lane: 'mecha' }
+      : { label: 'Keep it mine', lane: 'yours' },
+    offer: shape === 'look-up' && t.lane === 'mecha' && !mail && !closed(t)
+      && !t.session && !t.run && !running(t) ? t.offer : null,
+  };
+}
+
 export function columnOf(t) {
   if (running(t) || t.status === 'working') return 'working';
   if (t.status === 'dropped') return null;
