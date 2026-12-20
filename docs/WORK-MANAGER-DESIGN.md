@@ -392,10 +392,12 @@ for.
 
 ### 9.1 The work row: a brief agreed beside the thread
 
-Added 2026-12-19, from the owner's conversation that day; W16 to W20
+Added 2026-12-19, from the owner's conversation that day; W16 to W23
 were ruled the day after. In the words of `AUTOPILOT-DESIGN.md` §3 the
 work here is a task producing runs; "job" below means that task and
-its runs together, and is not a word for the web app's labels. §9 says a
+its runs together. It is this section's shorthand only: it is not a
+word for the web app's labels, and it is not `jobs.rs`, a tool's slow
+half, which keeps the word in code. §9 says a
 thread can wait on work. This says how that work is agreed: in Mail,
 beside the thread, before a run starts. The owner's words: "I don't
 think just passing a string instruction is enough for the email
@@ -474,7 +476,7 @@ the next.
 | Goes to | for a reply or a new message, each address it would be sent to, written out; for a new message its subject too |
 | Preview | the deliverable as it would read, with a named blank for each thing not yet known and where it will come from |
 | Steps | the parts, in order, and who does each: mecha, the owner, or a wait |
-| People to ask | each recipient as a typed address, and the literal message to them: its subject, its body, and any file it carries, by name |
+| People to ask | each recipient as a typed address, and the literal message to them: its subject, its body, and any file it carries, shown as the outbox's card shows one: where it came from, its name, its size and its `sha256` |
 | Done when | the harness-observed fact that closes the task (W4), such as the reply sent. The shape names the kind of fact; a model chose which thread or item it points at, which is why the line is marked |
 
 - **The preview leads and the steps fold beneath it.** The one sizeable
@@ -621,7 +623,10 @@ something.
   nothing redrafts it, and at Start a draft that differs from its row
   is refused. A test holds that the row and the staged arguments are
   equal, over every argument the draft has: a subject or a carried
-  file the row does not show is a difference. A
+  file the row does not show is a difference. A carried file is pinned
+  when its request is staged (`carried::pin`), and the row shows the
+  pin's fields, the path among them, since a name alone is the one
+  field two different files can share. A
   request the run finds it needs later is one `approve` ask.
 - **One request per person, each on its own thread.** So the item holds
   several references: the thread it came from, each outreach thread,
@@ -989,10 +994,12 @@ would then run for a turn with nothing refused.
 | J4, `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` | Jobs is a Tasks sub-tab | Autopilot takes it, as that design proposed |
 | D5, D6, `AUTOPILOT-DESIGN.md` | open | §5 |
 | §6, this design | what mecha wrote in a run that held outside content sits behind a warning | W22: in a mail job's brief the steps and done-when take a provenance mark; text about to leave keeps the warning |
-| `TRIFECTA.md`, the owner's own accept | a prompt the owner read and accepted starts its job clean | W23: a job started from a brief starts armed on both counts (§9.1). Unchanged for every other accept |
+| `AUTOPILOT-DESIGN.md` §3 | "job" is kept only for `jobs.rs` | §9.1 uses it as shorthand for a task and its runs, in this document's prose only; no label and no symbol takes it |
 | D4, `TASK-AGENT-DESIGN.md` | no model writes a run's seed | W10 and W23: a job started from a brief is seeded by it; the owner approved the brief and the run starts armed (§9.1). Unchanged for every other run |
 
-Unchanged, and relied on: the typed extraction (`MAIL-UX-DESIGN.md` §0),
+Unchanged, and relied on: the owner's own accept of a proposed job
+in `TRIFECTA.md`, which still starts clean (W23's armed start is a
+task's run, a case beside it and no narrowing of it), the typed extraction (`MAIL-UX-DESIGN.md` §0),
 D3, D5 and D11 of `TASK-AGENT-DESIGN.md`, D4 outside W10, R6 and §14 of
 `MAIL-RULES-DESIGN.md`, §6 of `LEARNING-AUTONOMY-DESIGN.md`, and that
 only the owner authors the charter, a project or a rank.

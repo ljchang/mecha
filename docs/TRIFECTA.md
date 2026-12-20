@@ -248,9 +248,6 @@ content). There are two acceptances:
 - *The owner's own.* Both owner surfaces show the whole prompt before the
   accept, with a warning ahead of it where the conversation had read outside
   content. The read is the gate, and the job runs from a clean start.
-  One stricter case is designed and not built: a job started from a
-  brief agreed beside a mail thread starts armed on both counts
-  (`WORK-MANAGER-DESIGN.md` §9.1, W23, ruled 2026-12-20).
 - *A chat's auto setting* (the owner's ruling, 2026-12-07: auto accepts a
   proposal made after reading outside content too, so that work started
   from an email can finish itself). Nobody reads that prompt, so the job
@@ -267,6 +264,13 @@ What an accepted job can do is narrowed by the shape either way, not the
 prompt: read-only, no tool overrides, its own work directory, and a routed
 send stages to the outbox. A woken or handed-over turn cannot have a job
 accepted for it.
+
+**A third case beside these, designed and not built.** A task started
+from a brief agreed beside a mail thread is no acceptance of a proposed
+job: the owner reads a brief a model wrote and presses Start, and every
+run that task starts is armed on both counts before its first turn, by a
+mark the Start step records (`WORK-MANAGER-DESIGN.md` §9.1, W23, ruled
+2026-12-20). Neither acceptance above changes.
 
 **The cost of the auto path, stated.** With auto on, text from an email or a
 page can become a standing job with no human reading it. What that job can
