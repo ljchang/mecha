@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
-import { boardColumns, columnOf, commentAction, filterTasks, orderTasks, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
+import { isHarnessMailName, taskTitle, boardColumns, columnOf, commentAction, filterTasks, orderTasks, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
 import { questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
 let passed = 0;
@@ -96,6 +96,49 @@ const { default: Card } = await import('../src/lib/TaskCard.svelte');
 const draw = (t, extra = {}) => render(Card, {
   props: { t, open: true, questions: [], actions: { state: questionState() }, comment: '', starting: null, ...extra },
 }).body;
+
+test('generated mail names match the Rust grammar', () => {
+  // Same cases in capture::tests::harness_mail_name_grammar.
+  for (const [name, expected] of [
+    ['Mail', true],
+    ['Mail (meeting)', true],
+    ['Mail from parts+lamps@example.com', true],
+    ['Mail on 2024-02-29', true],
+    ['Mail from parts@example.com on 2026-12-18 (review)', true],
+    ['Mail from parts@example.com open crates', false],
+    ['Mail from a..b@example.com', false],
+    ['Mail on 2026-02-29', false],
+    ['Mail on 2026-2-01', false],
+    ['Mail (crates)', false],
+    ['Mail on 2026-12-18\n', false],
+  ]) assert.equal(isHarnessMailName(name), expected, name);
+  assert.equal(isHarnessMailName('Mail from ' + 'a'.repeat(388) + '@example.com'), false);
+  // The request types are the Rust list's, read from its source.
+  const rust = readFileSync(new URL('../../mecha-core/src/mail_triage.rs', import.meta.url), 'utf8');
+  const types = [...rust.match(/pub const REQUEST_TYPES[^;]*;/)[0].matchAll(/"([a-z-]+)"/g)].map(([, t]) => t);
+  assert.ok(types.length >= 8, 'the Rust list was found');
+  for (const t of types) assert.ok(isHarnessMailName(`Mail (${t})`), t);
+  const mailRow = (label) => ({ name: 'Mail on 2026-12-18', captured_from: { kind: 'mail', label } });
+  assert.deepEqual(taskTitle(mailRow('Count\u202e the\u200b lamps\n')), { title: 'Count the lamps', secondary: 'Mail on 2026-12-18' });
+  assert.deepEqual(taskTitle(mailRow('\u200b ')), { title: 'Mail on 2026-12-18', secondary: null });
+});
+
+test('the card shows a mail label above the generated name only', () => {
+  const mail = { ...old, name: 'Mail on 2026-12-18', captured_from: { kind: 'mail', label: 'Check the lamps' } };
+  const html = draw(mail);
+  assert.match(html, /Check the lamps[\s\S]*Mail on 2026-12-18/);
+  assert.doesNotMatch(draw({ ...mail, name: 'Count the gaskets' }), /Check the lamps/);
+  assert.doesNotMatch(draw({ ...mail, captured_from: { kind: 'session', label: 'Crates' } }), /Crates/);
+  assert.match(draw({ ...mail, captured_from: { kind: 'mail' } }), /Mail on 2026-12-18/);
+});
+
+const { default: RunCard } = await import('../src/lib/RunCard.svelte');
+test('a delegated mail task keeps both lines in Autopilot', () => {
+  const row = { kind: 'task', task: 'crates', state: 'done', questions: [],
+    name: 'Mail on 2026-12-18', mail_title: 'Check the lamps' };
+  const html = render(RunCard, { props: { row, now: 0 } }).body;
+  assert.match(html, /Check the lamps[\s\S]*Mail on 2026-12-18/);
+});
 
 const lookup = { ...old, lane: 'mecha', shape: 'look-up', offer: 'mecha can look this up and say where it found the answer.' };
 

@@ -521,6 +521,9 @@ assert.equal(layerHues(null).size, 0);
   assert.equal(tasks.unread, 1);
   assert.deepEqual([tasks.events[0].start_time, tasks.events[0].end_time, tasks.events[0].is_all_day, tasks.events[0].kind], ['2031-05-06', '2031-05-07', true, 'task']);
   assert.equal(tasks.events[0].layer, TASKS_LAYER);
+  const [mail] = taskEvents({ items: [{ ...board.items[0], name: 'Mail on 2026-12-18',
+    captured_from: { kind: 'mail', label: 'Check the lamps' } }] }).events;
+  assert.deepEqual([mail.title, mail.secondary], ['Check the lamps', 'Mail on 2026-12-18']);
   assert.deepEqual(taskEvents(null), { events: [], unread: 0 });
   const jobs = jobEvents({ jobs: [
     { name: 'brief', description: 'Morning brief', dense: false, fires: ['2031-05-06T11:30:00Z', '2031-05-07T11:30:00Z'] },

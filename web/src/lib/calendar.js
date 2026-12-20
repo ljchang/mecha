@@ -11,6 +11,7 @@
 // day before in half the world, and the persona week view already paid for
 // that once.
 
+import { taskTitle } from './task-view.js';
 import { CLOSED_STATUSES } from './background.js';
 import { stampIn, isZone, toolSuffix } from './outbox-view.js';
 
@@ -754,7 +755,7 @@ export function taskEvents(board) {
       continue;
     }
     events.push({
-      kind: 'task', event_id: String(t.id), title: t.name ?? '', overdue: !!t.overdue, project: t.project ?? null,
+      kind: 'task', event_id: String(t.id), ...taskTitle(t), overdue: !!t.overdue, project: t.project ?? null,
       start_time: due, end_time: addDays(due, 1), is_all_day: true, status: 'confirmed', attendees: [],
       account: MECHA, calendar_id: 'tasks', calendar_name: 'Due tasks', layer: TASKS_LAYER,
       key: `${TASKS_LAYER}\u0000${t.id}`,

@@ -857,6 +857,7 @@
       {#if picked.kind === 'task'}
         <div class="dline">Due {dayLabel(picked.start_time)}{picked.overdue ? ' · overdue' : ''}</div>
         <div class="dline muted">A task{picked.project ? ` in ${picked.project}` : ''}, not an event.</div>
+        {#if picked.secondary}<div class="dline muted">{picked.secondary}</div>{/if}
         <div class="dacts"><button class="pg word" onclick={() => navigate('tasks')}>Open Tasks</button></div>
       {:else if picked.kind === 'pending'}
         <div class="dline">{whenLine(picked, zone)}</div>

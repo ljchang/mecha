@@ -4,6 +4,7 @@
   import { tick, untrack } from 'svelte';
   import { readSummary, refreshDraftCount } from './draft-count.svelte.js';
   import { apiFetch as fetch } from './api.js';
+  import { taskTitle } from './task-view.js';
   import { chatHref } from './question-resume.js';
   import { tameName, validName } from './library.js';
   import ModelChip from './ModelChip.svelte';
@@ -2515,17 +2516,16 @@
          away — and "I can't see what the goal is" was a complaint about a
          page that knew and did not say. Current state belongs above the
          transcript, on the todo panel's own reasoning. -->
+    {@const heading = taskTitle(task)}
     <div class="taskhead">
-      <div class="taskname">{task.name}</div>
+      <div class="taskname">{heading.title}</div>
+      {#if heading.secondary}<small>{heading.secondary}</small>{/if}
       <div class="taskmeta">
         {#if task.project}<span class="tchip">{task.project}</span>{/if}
         {#if task.context}<span class="tchip">{task.context}</span>{/if}
         {#if task.due_at}<span class="tchip" class:tover={task.overdue}>due {task.due_at}</span>{/if}
         {#if task.defer_until}<span class="tchip">deferred to {task.defer_until}</span>{/if}
         {#if task.captured_from?.kind}
-          <!-- The pointer, never the prose: kind and where, and not the
-               subject line, which is somebody else's words. Reading it is
-               the board's affordance, one tap away there. -->
           <span class="tchip">from {task.captured_from.kind}</span>
         {/if}
       </div>
@@ -3621,6 +3621,7 @@
     margin-top: 4px;
   }
   .taskhead {
+    overflow-wrap: anywhere;
     padding: 0.6rem 0.8rem;
     border-bottom: 1px solid var(--line, #2a2a38);
     background: var(--bg2, #14141c);

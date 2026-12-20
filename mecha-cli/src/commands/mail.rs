@@ -20,6 +20,7 @@
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
+use mecha_core::capture;
 use mecha_core::mail_triage::{
     changed_fields, handle, needs_body, prefilter, Bucket, Correcting, Graded, Proposed, Record,
     Scorecard, ThreadInput, TriageStore, Urgency, Verdict, BODY_CHARS_MAX, CLASSIFIED, DISMISSED,
@@ -277,9 +278,8 @@ pub enum Cmd {
         thread_id: String,
         #[arg(long)]
         account: Option<String>,
-        /// The task, phrased as an action. Defaults to the classifier's
-        /// one-line summary, which describes the mail rather than the action —
-        /// so it is worth overriding when the two differ.
+        /// Use your own words for the task. By default mecha uses the
+        /// sender's address, arrival date and request type when available.
         #[arg(long)]
         name: Option<String>,
         /// YYYY-MM-DD, `today`, `tomorrow` or `+Nd`. Defaults to the deadline
@@ -3179,6 +3179,17 @@ fn record_correction(
     Ok(true)
 }
 
+fn mail_task_label(rec: &Record) -> String {
+    // Match mecha-graph's validate_captured_from, including its ellipsis.
+    let label = rec
+        .verdict
+        .as_ref()
+        .map(|v| v.one_line.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| rec.subject.trim());
+    super::tasks::clip(label, 200)
+}
+
 /// Put a thread on the task board, carrying its deadline.
 #[allow(clippy::too_many_arguments)]
 async fn task(
@@ -3197,14 +3208,16 @@ async fn task(
         .get(&account, thread_id)
         .with_context(|| format!("no such thread in the triage store: {thread_id}"))?;
 
-    // The classifier's summary describes the mail; a task wants an action.
-    // Defaulting to it beats refusing, and the flag exists because the two are
-    // genuinely different sentences.
-    let name = name
-        .map(str::to_string)
-        .or_else(|| rec.verdict.as_ref().map(|v| v.one_line.clone()))
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| rec.subject.clone());
+    let day = capture::mail_day(&rec.date);
+    let owner_name = name.filter(|s| !s.trim().is_empty());
+    let verdict = rec.verdict.as_ref();
+    let name = owner_name.map(str::to_owned).unwrap_or_else(|| {
+        capture::mail_task_name(
+            &rec.from,
+            day,
+            verdict.and_then(|v| v.request_type.as_deref()),
+        )
+    });
     // **This is the phase's whole point.** A deadline the classifier already
     // found, carried without anyone re-reading the thread to find it again.
     let due = due
@@ -3217,19 +3230,7 @@ async fn task(
     })?;
     let ctx = tool_ctx(&prepared);
 
-    // **The way back to the mail that asked.** The board's whole failure
-    // before this was that the thread id was in hand right here and went
-    // nowhere: a task read "Decide on reading-group schedule, due 09-11"
-    // and a person deciding it had no way to re-read the request without
-    // searching their own inbox for a subject line they half-remembered. The
-    // line printed at the bottom of this function said it once, to whoever
-    // happened to be at the terminal, and then it was gone.
-    //
-    // A pointer and not a copy — `kg_task_create` refuses anything else, so
-    // that is the store's rule rather than this caller's discipline. The
-    // subject rides as `label` because a person picks a task out of a list by
-    // recognising it, and it is **prose somebody else wrote**: shown to a
-    // human, never reasoned about, exactly as the triage record holds it.
+    // The label is only for people. The name opens a privileged run.
     let mut args = json!({
         "name": name,
         "context": context,
@@ -3237,10 +3238,13 @@ async fn task(
             "kind": "mail",
             "account": account,
             "id": thread_id,
-            "label": rec.subject,
-            "at": rec.date,
+            "label": mail_task_label(&rec),
         },
     });
+    // The timestamp also reaches the seed. Keep it only if it parsed.
+    if day.is_some() {
+        args["captured_from"]["at"] = json!(rec.date);
+    }
     if let Some(d) = &due {
         args["due"] = json!(d);
     }
@@ -3261,6 +3265,33 @@ async fn task(
         bail!("creating the task failed: {}", out.content);
     }
     println!("{}", out.content.trim());
+
+    if owner_name.is_none() {
+        // Creation already succeeded. Never invite a duplicate capture if
+        // an older graph ignores the reading or the read-back fails.
+        let created = serde_json::from_str::<Value>(&out.content).ok();
+        if let Some(id) = created
+            .as_ref()
+            .and_then(|v| v["id"].as_str())
+            .filter(|s| !s.is_empty())
+        {
+            let shape = capture::mail_shape(verdict.map(|v| v.proposed));
+            if let Err(err) = super::tasks::save_capture_reading(
+                &prepared,
+                id,
+                shape,
+                capture::lane_of(shape, true),
+            )
+            .await
+            {
+                eprintln!("Task created. {err}");
+            }
+        } else {
+            eprintln!(
+                "Task created. The graph returned no task ID, so the reading could not be saved."
+            );
+        }
+    }
 
     store.mark(&account, thread_id, "task", mecha_core::mail_triage::ACTED)?;
     println!("\n{}", name);
@@ -3514,6 +3545,26 @@ fn finish_triage(
         .mark(account, thread_id, action, mecha_core::mail_triage::ACTED)
         .with_context(|| format!("{frame} — could not record completion"))?;
     Ok(format!("{completed} {short} — {}", outcome.message))
+}
+
+#[cfg(test)]
+mod task_tests {
+    use super::*;
+
+    #[test]
+    fn mail_capture_bounds_the_label_on_a_character_boundary() {
+        let mut rec = record(
+            &ThreadInput {
+                subject: "灯".repeat(201),
+                ..Default::default()
+            },
+            None,
+            None,
+        );
+        assert_eq!(mail_task_label(&rec), format!("{}…", "灯".repeat(199)));
+        rec.subject = "灯".repeat(200);
+        assert_eq!(mail_task_label(&rec), rec.subject);
+    }
 }
 
 #[cfg(test)]

@@ -549,6 +549,22 @@ fn board_defaults(board: &mut Value) {
     }
 }
 
+/// Display only. Keep third-party prose on one terminal line. Neither the
+/// board JSON nor the prompts use this title.
+pub(crate) fn mail_title(name: &str, kind: Option<&str>, label: Option<&str>) -> Option<String> {
+    if kind != Some("mail") || !capture::is_harness_mail_name(name) {
+        return None;
+    }
+    // Format characters too: an unpaired bidi mark reorders the whole row.
+    let title: String = label?
+        .chars()
+        .filter(|c| !mecha_core::title::is_format_char(*c))
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let title = title.trim();
+    (!title.is_empty()).then(|| title.to_owned())
+}
+
 async fn list(global: &GlobalOpts, closed: bool, as_json: bool) -> Result<()> {
     let mut board = call(global, "kg_task_list", json!({ "include_closed": closed })).await?;
     board_defaults(&mut board);
@@ -570,13 +586,23 @@ async fn list(global: &GlobalOpts, closed: bool, as_json: bool) -> Result<()> {
             Some(d) => d.to_string(),
             None => "—".into(),
         };
+        let name = t["name"].as_str().unwrap_or_default();
+        let source = &t["captured_from"];
+        let title = mail_title(name, source["kind"].as_str(), source["label"].as_str());
         println!(
             "{:<10}  {:<18}  {:<52}  {}",
             t["status"].as_str().unwrap_or("?"),
             due,
-            t["name"].as_str().unwrap_or(""),
+            title
+                .as_deref()
+                .map(|t| clip(t, 52))
+                .as_deref()
+                .unwrap_or(name),
             t["id"].as_str().unwrap_or(""),
         );
+        if title.is_some() {
+            println!("{:<32}{name}", "");
+        }
         // The tail exists only when it says something. A row of empty columns
         // reads as data about a task that has none.
         let mut tail: Vec<String> = [
@@ -643,7 +669,7 @@ async fn list(global: &GlobalOpts, closed: bool, as_json: bool) -> Result<()> {
                 at("id"),
                 // A subject line, and somebody else's words. Clipped for the
                 // column, in full when the source is actually opened.
-                if label.is_empty() {
+                if label.is_empty() || title.is_some() {
                     String::new()
                 } else {
                     format!(" — {}", clip(label, 44))
@@ -703,6 +729,22 @@ async fn save_reading(
         bail!(UPDATE_GRAPH);
     }
     Ok(())
+}
+
+pub(super) async fn save_capture_reading(
+    prepared: &setup::PreparedTools,
+    task: &str,
+    shape: Shape,
+    lane: Lane,
+) -> Result<()> {
+    save_reading(
+        prepared,
+        task,
+        Some(shape),
+        lane,
+        mecha_core::closure::LogWords::harness("capture"),
+    )
+    .await
 }
 
 enum Correction {
@@ -850,6 +892,10 @@ async fn read_tasks(
         .filter(|row| {
             open_task(row)
                 && row["shape"].is_null()
+                // Even a graph that lost the reading must never send a
+                // generated mail name to the model. Old names still qualify.
+                && !(row["captured_from"]["kind"] == "mail"
+                    && row["name"].as_str().is_some_and(capture::is_harness_mail_name))
                 && task.is_none_or(|id| row["id"] == id)
                 && (!recent || created(row).is_some_and(|at| week.contains(&at)))
         })
@@ -892,14 +938,7 @@ async fn read_tasks(
         } else {
             serde_json::from_value(current["lane"].clone())?
         };
-        save_reading(
-            &prepared,
-            id,
-            Some(shape),
-            lane,
-            mecha_core::closure::LogWords::harness("capture"),
-        )
-        .await?;
+        save_capture_reading(&prepared, id, shape, lane).await?;
         report(id, shape, lane);
     }
     Ok(())
@@ -2437,11 +2476,8 @@ fn follow_up_args(task_id: &str, before: &Value, a: &mecha_core::appraisal::Appr
 /// Stage at most one follow-up per closure. Use only the channels that
 /// fired and the task's id. Its name may contain untrusted text.
 ///
-/// **The task's own name is not necessarily trusted board text, and an
-/// earlier version of this comment was wrong to call it that.** `mail task`
-/// defaults a task's name to the classifier's paraphrase and then to the
-/// raw subject line of somebody else's mail (docs/ARCHITECTURE.md's own task-board
-/// section names this as a known, unresolved gap for the *original* task).
+/// Older mail tasks can still have the classifier's summary or the
+/// original subject as their name.
 /// Copying that text verbatim into a *new* record, under a `captured_from`
 /// that says `kind: session` — implying the harness authored it — would
 /// launder exactly that provenance: a later reader (or a delegation seed
@@ -2927,7 +2963,7 @@ async fn source(global: &GlobalOpts, task_id: &str, as_json: bool) -> Result<()>
 }
 
 /// Cut third-party prose to fit a column, marking where it was cut.
-fn clip(text: &str, max: usize) -> String {
+pub(super) fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
     }
@@ -4739,13 +4775,14 @@ mod tests {
         };
         let now = chrono::Utc::now();
         let lamp = "which form does the lamp order need";
-        let board = json!({"v":1,"next":7,"tasks":[
+        let board = json!({"v":1,"next":8,"tasks":[
             {"id":"task-1","name":"crates","status":"next","created_at":now-chrono::Duration::hours(1)},
             {"id":"task-2","name":lamp,"status":"working","created_at":now-chrono::Duration::days(2)},
             {"id":"task-3","name":"too old","status":"next","created_at":now-chrono::Duration::days(9)},
             {"id":"task-4","name":"closed","status":"done","created_at":now-chrono::Duration::days(3)},
             {"id":"task-5","name":lamp,"status":"next","created_at":now-chrono::Duration::days(1),"captured_from":{"kind":"mail","id":"lamp"}},
-            {"id":"task-6","name":"after error","status":"inbox","created_at":now}
+            {"id":"task-6","name":"after error","status":"inbox","created_at":now},
+            {"id":"task-7","name":"Mail on 2026-12-18","status":"next","created_at":now-chrono::Duration::days(4),"captured_from":{"kind":"mail","id":"gaskets"}}
         ]});
         for mode in ["absent", "ignore", "refuse", "save"] {
             std::fs::write(&path, board.to_string()).unwrap();
@@ -5021,6 +5058,36 @@ mod tests {
         // And both still know asking is the move — the question outlives the
         // run either way, so an unattended run is not a mute one.
         assert!(alone.contains("ask_user"));
+    }
+
+    #[test]
+    fn mail_capture_titles_are_for_people_only() {
+        let mut row = from_mail();
+        let name = "Mail from parts@example.com on 2026-12-18 (review)";
+        row["name"] = json!(name);
+        row["captured_from"]["label"] = json!("Check the gasket crates");
+        let title = mail_title(name, Some("mail"), row["captured_from"]["label"].as_str()).unwrap();
+        assert_eq!(title, "Check the gasket crates");
+        assert_eq!(
+            mail_title(
+                name,
+                Some("mail"),
+                Some("Count\u{202e} the\u{200b} lamps\n")
+            )
+            .unwrap(),
+            "Count the lamps"
+        );
+        assert!(mail_title(name, Some("mail"), None).is_none());
+        assert!(mail_title(name, Some("session"), Some(&title)).is_none());
+        assert!(mail_title("Count the lamps", Some("mail"), Some(&title)).is_none());
+        for seed in [
+            work_prompt(&row, "", None, true, &reach()),
+            pick_up_prompt(&row, "", None, &reach()),
+            discuss_prompt(&row, "", &reach()),
+        ] {
+            assert!(seed.contains(name));
+            assert!(!seed.contains(&title));
+        }
     }
 
     /// **D4: the pointer reaches the run and the prose does not.**

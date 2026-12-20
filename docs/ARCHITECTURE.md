@@ -6914,11 +6914,14 @@ turn the board into "no tasks". The one shared helper is `setup::find_tool`,
 because two copies of that rule is two places for a hardcoded `graph__` to
 creep back in.
 
-**Reading a task never starts a run.** After capture, `capture::read_shape`
-asks one quarantined question about the name alone, with no tools or history.
-Only a closed shape survives. An unknown shape defaults to Yours and an
-unknown lane always means Yours. Mail tasks stay Yours until their names
-come from the harness. Only the owner or the harness writes shape and lane.
+**Reading a task never starts a run.** At default mail capture,
+`capture::mail_shape` maps a proposed reply to `ReachSomeone` and everything
+else to `Unknown`. The reader skips generated mail names even if an older
+graph dropped the reading. For other names, including earlier mail captures,
+`capture::read_shape` asks one quarantined question about the name alone,
+with no tools or history. Only a closed shape survives. An unknown shape
+defaults to Yours and an unknown lane always means Yours. Mail tasks stay
+Yours and get no offer. Only the owner or the harness writes shape and lane.
 The shell check and `closure_guard` cover owner corrections, model calls
 and staged writes. The reader stamps `harness` and `capture` and checks the
 saved row because an older graph can ignore fields silently. An offer is
@@ -7051,15 +7054,19 @@ if undone. **The pointer, never the prose** — `captured_from` can point at
 mail, and a pasted body would arm `untrusted` before the run's first turn and
 put attacker-controlled bytes in a privileged run's opening instruction, so
 the seed carries kind/id/account/timestamp and never the pointer's `label`;
-the bytes arrive as a tool result the interlock accounts for. **The residual
-is the task's own name, and it is capture's rather than the seed's**:
-`mail task` defaults the name to the classifier's `one_line` and then to the
-raw subject, so a default capture puts a model's paraphrase of somebody
-else's mail at the top of a privileged run's instruction — and the front
-door's own rule is that a paraphrase of an injection is the injection
-rearranged. The name has to reach the run, so this is not fixable by
-withholding; it is a question about what capture should default to, and it is
-named in HANDOFF rather than papered over here.
+the bytes arrive as a tool result the interlock accounts for. **The name reaches the
+run verbatim, so capture must keep mail prose out of it.** The old default
+used the classifier's `one_line` or the raw subject. Either let a sender
+write part of the opening instruction. Now `mail task` uses
+`capture::mail_task_name` with a single address (bounded in length and
+characters by `parsed_address`, and still a string the sender chose), the arrival
+day and a request type from `REQUEST_TYPES`, omitting invalid slots.
+Automatic rules share `capture::format_mail_name` and retain the owner's
+rule description and typed deadline. The summary or subject belongs in
+`captured_from.label`. Only display code promotes it to a title, and only
+for mail with a name matching `capture::is_harness_mail_name`. An owner's
+`--name` or rename supplies the owner's words. Old tasks keep their names
+and may still contain sender prose.
 
 **A thread whose classification keeps failing is retried on a backoff, and an
 outage never counts against it.** A `failed` record is retried — a transient

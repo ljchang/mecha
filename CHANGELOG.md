@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Tasks you create from mail** show the summary or subject above the
+  name mecha uses to start a run. By default that name includes only the
+  sender's address, arrival date and request type when available. Use
+  `mecha mail task --name` to supply your own words. Existing tasks keep
+  their names.
 - Web chat shows “Checking what went wrong…” while a control call runs.
   `mecha sessions appraise <session> -n N` shows the newest N records
   across appraisals and control calls.

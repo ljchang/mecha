@@ -1,6 +1,45 @@
 import { AGENT, CLOSED_STATUSES, QUIET_STOPS } from './background.js';
 import { byMine, compareDue, isJob } from './home-view.js';
 
+// Mirror capture::is_harness_mail_name and mail_triage::REQUEST_TYPES.
+// A generated name may lack either slot, or both.
+const REQUEST_TYPES = new Set([
+  'student-advising', 'letter', 'lab-application', 'meeting',
+  'speaking', 'review', 'grant-support', 'data-request',
+]);
+
+export function isHarnessMailName(name) {
+  if (typeof name !== 'string') return false;
+  const match = /^Mail(?: from ([^ ]+))?(?: on (\d{4}-\d{2}-\d{2}))?(?: \(([a-z-]+)\))?$/.exec(name);
+  if (!match) return false;
+  const [, address, day, kind] = match;
+  if (address) {
+    if (address.length > 254) return false;
+    const [local, domain, extra] = address.split('@');
+    if (!local || !domain || extra !== undefined) return false;
+    if (local.split('.').some((part) => !/^[a-z0-9!#$%&'*+/=?^_`{|}~-]+$/.test(part))) return false;
+    if (domain.split('.').some((part) => !/^[a-z0-9-]+$/.test(part) || part.startsWith('-') || part.endsWith('-'))) return false;
+  }
+  if (day) {
+    const date = new Date(day + 'T00:00:00Z');
+    if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== day) return false;
+  }
+  return !kind || REQUEST_TYPES.has(kind);
+}
+
+// Display only. Keep the row (and every action sent to the board) unchanged.
+export function taskTitle(t) {
+  const source = t.captured_from;
+  if (source?.kind === 'mail' && typeof source.label === 'string' && isHarnessMailName(t.name)) {
+    // Mirror title::is_format_char: no bidi or zero-width marks in a title.
+    const title = source.label
+      .replace(/[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u{e0001}\u{e0020}-\u{e007f}]/gu, '')
+      .replace(/\p{Cc}/gu, ' ').trim();
+    if (title) return { title, secondary: t.name };
+  }
+  return { title: t.name ?? '', secondary: null };
+}
+
 export const COLUMNS = [
   ['next', 'To do'],
   ['working', 'Working on'],

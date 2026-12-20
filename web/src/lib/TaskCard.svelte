@@ -2,7 +2,7 @@
   import { AGENT } from './background.js';
   import { conclusionOf } from './notifications.js';
   import { chatHref } from './question-resume.js';
-  import { closed, columnOf, commentAction, running, stateOf, COLUMNS, readingOf, SHAPES } from './task-view.js';
+  import { closed, columnOf, commentAction, running, stateOf, COLUMNS, taskTitle, readingOf, SHAPES } from './task-view.js';
   import RunQuestion from './RunQuestion.svelte';
 
   let { t, open, toggle, board = false, drag, move, up, down, setStatus,
@@ -10,6 +10,7 @@
     source, toggleSource, draft, editNote, comment, editComment, send, save, saving, problem, feedback } = $props();
   const note = $derived(draft ?? t.notes ?? '');
   const live = $derived(running(t));
+  const heading = $derived(taskTitle(t));
   const reading = $derived(readingOf(t));
   const locked = $derived(busy || starting === t.id);
   const state = $derived(stateOf(t, questions, plan));
@@ -88,7 +89,8 @@
   {/if}
   <div class="card row">
     <button class="cardhead" aria-expanded={open} onclick={toggle}>
-      <span class="name">{t.name}</span>
+      <span class="name">{heading.title}</span>
+      {#if heading.secondary}<span class="nowline">{heading.secondary}</span>{/if}
       <span class="meta">
         {#if t.now}<span class="chip now">Now</span>{/if}
         <span class="chip">{t.status}</span>
@@ -124,7 +126,7 @@
         {:else}
           <span class="handle" aria-hidden="true" title="Drag to another column"
             onpointerdown={(e) => { if (!locked) drag(e, t); }}>⠿</span>
-          <select aria-label={`Move ${t.name}`} disabled={locked} onchange={chooseMove}>
+          <select aria-label={`Move ${heading.title}`} disabled={locked} onchange={chooseMove}>
             <option value="" disabled selected>Move…</option>
             {#each COLUMNS as [status, label]}
               {#if status !== columnOf(t)}<option value={status}>{label}</option>{/if}

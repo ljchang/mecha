@@ -110,7 +110,8 @@
           <span class="chip" title="this run's taint was not recorded — not the same as clean">taint unknown</span>
         {/if}
       </div>
-      <h3>{r.name}</h3>
+      <h3>{r.mail_title ?? r.name}</h3>
+      {#if r.mail_title}<p class="when">{r.name}</p>{/if}
       <p class="when">{stamp(r)} · {startedBy(r.started_by)}</p>
       {#if r.summary}<p>{r.summary}</p>{/if}
       {#if r.detail}<p class:hazard={r.state === 'failed' || r.state === 'unknown'}>{r.detail}</p>{/if}

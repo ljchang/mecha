@@ -137,6 +137,9 @@ pub(super) struct RunRow {
     pub started_by: StartedBy,
     /// What it is: the schedule or task name, or the follow-up's words.
     pub name: String,
+    /// Only for a person reading the run card. Keep the stored name intact.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mail_title: Option<String>,
     pub state: RunState,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
@@ -225,6 +228,7 @@ impl RunRow {
                 Kind::Task => StartedBy::Unknown,
             },
             name,
+            mail_title: None,
             state,
             started_at: None,
             finished_at: None,
@@ -454,6 +458,9 @@ fn delegated_row(
     let task = t["id"].as_str().unwrap_or_default();
     let name = t["name"].as_str().unwrap_or(task);
     let mut row = RunRow::new(Kind::Task, name.into(), RunState::Unknown);
+    let source = &t["captured_from"];
+    row.mail_title =
+        crate::commands::tasks::mail_title(name, source["kind"].as_str(), source["label"].as_str());
     row.task = Some(task.into());
     row.session = t["session"].as_str().map(str::to_owned);
     row.question = question;
@@ -1894,7 +1901,8 @@ mod tests {
         items.extend([
             json!({"id":"lost","session":"gone"}),
             json!({"id":"gone","session":"gone","status":"done"}),
-            json!({"id":"live","session":"old","status":"waiting","waiting_on":"mecha"}),
+            json!({"id":"live","session":"old","status":"waiting","waiting_on":"mecha",
+                   "name":"Mail on 2026-12-18","captured_from":{"kind":"mail","label":"Check the lamps"}}),
             json!({"id":"stalled","session":"bad","status":"waiting","waiting_on":"mecha"}),
             json!({"id":"asked","session":"old","status":"waiting","waiting_on":"mecha"}),
         ]);
@@ -1924,6 +1932,8 @@ mod tests {
         assert_eq!(by("cut").conclusion, Some(Conclusion::Incomplete));
         assert_eq!(by("bad").state, RunState::Failed);
         assert_eq!(by("untimed").finished_at, None);
+        assert_eq!(by("live").name, "Mail on 2026-12-18");
+        assert_eq!(by("live").mail_title.as_deref(), Some("Check the lamps"));
         assert_eq!(by("live").state, RunState::Running);
         assert_eq!(by("live").conclusion, None);
         assert_eq!(by("asked").state, RunState::Waiting);
