@@ -194,7 +194,8 @@ no design changes what an unattended run may do. This one does not.
 What text reaches a manager run is unchanged. A run seeded from mail gets
 the typed extraction and a pointer, never the prose (`MAIL-UX-DESIGN.md`
 §0, D4 of `TASK-AGENT-DESIGN.md`). A job started from an agreed brief
-is the one exception, and §9.1 says why. A task an automatic mail rule makes
+is D4's one exception: its seed is a brief a model wrote and the owner
+read, and §9.1 says why. No prose reaches it either. A task an automatic mail rule makes
 is named by the harness from typed slots (`MAIL-RULES-DESIGN.md` §7).
 The manager changes how often runs start, so it changes how often these
 rules are exercised, and they are the reason it is safe to.
@@ -492,17 +493,24 @@ the next.
   - **A new message names its recipients in its arguments**, so it is
     checked when it is staged, before the work goes on.
   - **A reply names a thread and no address**, and staging fetches no
-    thread, so it cannot be checked there. It is checked at release:
-    the harness passes the brief's *Goes to* as the list the reply is
-    held to (`expect_recipients`, which only a release may set), and
-    mecha-mail refuses a reply that would reach anyone else
-    (`expect_recipients_refusal`). A person who joined the thread
-    after Start is therefore outside the brief. Today that list is
-    optional and a release without one is not held to anything, so
-    for a job started from a brief the harness always passes it.
-  The release card marks any such draft as well. The mark is a second
-  check and never the first: it is what an injection hopes the owner
-  clicks past.
+    thread, so it cannot be checked there. It is checked on the
+    release card, which is the owner's act in any case. The card
+    shows who the reply reaches as the thread stands then
+    (`held_recipients`), and the release is held to exactly that list
+    as it is today (`expect_recipients`): if the thread moves again
+    before the send, mecha-mail refuses and the owner reads it again.
+    The brief's *Goes to* is what the card compares with. A job that
+    waited on other people will often find the thread has gained a
+    message, so a difference is common and is not a fault. Each
+    address the reply would reach that the brief did not write out is
+    named on the card and must be accepted by itself before Release
+    works; one click does not cover it. The reply is never sent to a
+    cut-down list. For a job started from a brief the harness always
+    passes the list, which is optional today.
+  A new message refused at staging is marked on the release card as
+  well, once its ask is answered. That mark is a second check and
+  never the first: it is what an injection hopes the owner clicks
+  past.
 - **The end is checked against the blanks.** Each blank is either
   filled from a recorded source (a reply on an outreach thread, a tool
   result) or still shown as a blank in the staged draft. A blank is
@@ -524,9 +532,13 @@ the next.
   a call it makes, and the taint records it.
 - **What it writes is marked by field.** Everything in the brief
   derives from what a third party sent, so a warning on every line
-  would be a warning on none. The two fields that are text about to
-  leave, the preview and each message to a person, keep the full
-  warning §6 describes. The recommendation (W22, open) is that the
+  would be a warning on none. The fields that decide what leaves and
+  to whom keep the full warning §6 describes: the preview, each
+  message to a person, and every address, under *People to ask* and
+  under *Goes to*. An address is shown whole, never as a display name
+  alone, since a lookalike address is the lever an injected thread
+  has. The deliverable's kind is one of four harness words and needs
+  no mark. The recommendation (W22, open) is that the
   steps and the done-when line take one small provenance mark
   instead. Until that is ruled they take the warning too.
 - **It fills the brief and sends nothing**, the shape `mail_write` has
@@ -926,8 +938,8 @@ either answer.
 
 **W22. Does every line of a mail job's brief sit behind §6's warning?**
 Until this is ruled, yes.
-- No. The preview and each message to a person keep the warning,
-  since they are text about to leave. The steps and the done-when line
+- No. The preview, each message to a person and every address keep
+  the warning, since they decide what leaves and to whom. The steps and the done-when line
   take one small provenance mark (recommended).
 - Yes, every line.
 
@@ -1027,7 +1039,8 @@ since the item's lines are new events in its task log (step 1's
 rule); the row, showing an offer and a brief it cannot
 yet start; the planning conversation filling the brief; Start, with the
 brief as the run's prompt, the run armed on both counts before its
-first turn and a test holding that, the reply or new message staged, and the
+first turn and a test holding that, the blanks check with its walk
+across an item's sessions, the reply or new message staged, and the
 word for a deliverable sent as a new message; requests
 to other people and the wait for their answers, which begins with the
 event for an answer arriving on an outreach thread (`mail_events.rs`
