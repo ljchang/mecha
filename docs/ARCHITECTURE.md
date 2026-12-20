@@ -6925,7 +6925,8 @@ saved row because an older graph can ignore fields silently. An offer is
 fixed harness text. **Start** is the owner's ordinary task run.
 A refused or cut-off reply is read as `unknown`, not retried: asking
 the same name again gets the same answer, and oldest-first would hold
-every later task behind it. Only a provider error leaves a task unread.
+every later task behind it. A provider error, or a graph read or write
+that fails, stops the batch and leaves the rest unread for the next one.
 The web's add starts the reader at once; the scheduler's tick starts it
 every fifth minute (`CAPTURE_SWEEP_MINUTES`) for every other capture,
 and never while schedules are paused. The reader asks nothing of a model

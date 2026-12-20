@@ -112,7 +112,10 @@ pub async fn read_shape(
     model: &str,
     name: &str,
 ) -> anyhow::Result<Shape> {
-    let request = crate::quarantine::QuarantinedPass::new(model, 256)
+    // Headroom, not length: a template that ignores the thinking switch
+    // reasons before it answers, and a reply cut off there would be saved
+    // as `unknown` for good.
+    let request = crate::quarantine::QuarantinedPass::new(model, crate::provider::LOCAL_MAX_TOKENS)
         .system(FRAME)
         .no_thinking()
         .response_schema(provider.structured_output().then(|| {
