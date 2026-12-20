@@ -191,11 +191,14 @@ no design changes what an unattended run may do. This one does not.
   a word that is not the owner's, and changes every reader of a close
   in the same pull request. A model's word never closes a task.
 
-What text reaches a manager run is unchanged. A run seeded from mail gets
-the typed extraction and a pointer, never the prose (`MAIL-UX-DESIGN.md`
-§0, D4 of `TASK-AGENT-DESIGN.md`). A job started from an agreed brief
-is D4's one exception: its seed is a brief a model wrote and the owner
-read, and §9.1 says why. No prose reaches it either. A task an automatic mail rule makes
+What text reaches a manager run is unchanged, with one exception. A run
+seeded from mail gets the typed extraction and a pointer, never the
+prose (`MAIL-UX-DESIGN.md` §0, D4 of `TASK-AGENT-DESIGN.md`). The
+exception is a job started from an agreed brief: its seed is a brief a
+model wrote and the owner read, and §9.1 says why. The sender's own
+prose still never reaches it. What does is a model's text, derived from
+that prose, which the owner read first, and it is that read which makes
+it safe. A task an automatic mail rule makes
 is named by the harness from typed slots (`MAIL-RULES-DESIGN.md` §7).
 The manager changes how often runs start, so it changes how often these
 rules are exercised, and they are the reason it is safe to.
@@ -388,7 +391,8 @@ for.
 
 ### 9.1 The work row: a brief agreed beside the thread
 
-Added 2026-12-19, from the owner's conversation that day. §9 says a
+Added 2026-12-19, from the owner's conversation that day; W16 to W20
+were ruled the day after. §9 says a
 thread can wait on work. This says how that work is agreed: in Mail,
 beside the thread, before a run starts. The owner's words: "I don't
 think just passing a string instruction is enough for the email
@@ -464,10 +468,10 @@ the next.
 | Field | Holds |
 |---|---|
 | Deliverable | one of a closed set: a reply on this thread, a new message, a report, a decision laid out |
-| Goes to | for a reply or a new message, each address it would be sent to, written out |
+| Goes to | for a reply or a new message, each address it would be sent to, written out; for a new message its subject too |
 | Preview | the deliverable as it would read, with a named blank for each thing not yet known and where it will come from |
 | Steps | the parts, in order, and who does each: mecha, the owner, or a wait |
-| People to ask | each recipient as a typed address, and the literal message to them |
+| People to ask | each recipient as a typed address, and the literal message to them: its subject, its body, and any file it carries, by name |
 | Done when | the harness-observed fact that closes the task (W4), such as the reply sent |
 
 - **The preview leads and the steps fold beneath it.** The one sizeable
@@ -603,7 +607,8 @@ something.
   harness writes each staged request from its row in the brief and
   nothing redrafts it, and at Start a draft that differs from its row
   is refused. A test holds that the row and the staged arguments are
-  equal. A
+  equal, over every argument the draft has: a subject or a carried
+  file the row does not show is a difference. A
   request the run finds it needs later is one `approve` ask.
 - **One request per person, each on its own thread.** So the item holds
   several references: the thread it came from, each outreach thread,
@@ -878,6 +883,7 @@ D4 of `AUTOPILOT-DESIGN.md` keeps notifications inside the web app.
 
 **W10. How is work on a mail thread agreed?**
 **Ruled 2026-12-19: interactively, as a plan and a deliverable the owner agrees before the run starts (§9.1). An instruction string is not enough.**
+The other choice was the instruction string a task takes today.
 
 **W11. Does mecha propose the work?**
 **Ruled 2026-12-19: yes, in three steps the owner can refine: the offer, the plan, and what the end product would look like. The owner approves the launch.**
@@ -1045,7 +1051,8 @@ that design, it says so, and it is built once.
 its own pull request: the brief's record and its log lines, with
 nothing reading them, which is also a pull request in mecha-graph
 since the item's lines are new events in its task log (step 1's
-rule); the row, showing an offer and a brief it cannot
+rule), of a kind that log does not hold yet: an offer shown is not a
+move from one status to another; the row, showing an offer and a brief it cannot
 yet start; the planning conversation filling the brief; Start, with the
 brief as the run's prompt, the run armed on both counts before its
 first turn and a test holding that, the blanks check with its walk
