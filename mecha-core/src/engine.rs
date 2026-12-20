@@ -245,10 +245,12 @@ pub enum Nvidia {
 pub(crate) const CUDA13_DRIVER: (u32, u32) = (580, 0);
 const CUDA12_DRIVER: (u32, u32) = (525, 60);
 
-/// Why an Intel Mac gets no engine: said wherever one is asked for.
+/// Why an Intel Mac gets no engine: said wherever one is asked for, by a
+/// caller that names what it was enabling — the engine serves chat, the
+/// embeddings and OCR alike.
 pub const INTEL_MAC: &str =
     "llama.cpp publishes no macOS build for Intel processors after b13171, \
-     so mecha pins none: the chat engine needs an Apple silicon Mac, or Linux";
+     so mecha pins none: llama.cpp needs an Apple silicon Mac, or Linux";
 
 /// The build for a machine, or why there is none. A pure function of what was
 /// read, so every row of the table is a test.

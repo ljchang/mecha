@@ -205,9 +205,8 @@ drafter and at 33–36 with it, about half Qwen4's rate on prose and chat. Its
 preset names a reasoning level, `medium`, because its template has no off
 and defaults to its highest (`catalog.rs` has the measurements). Meta's own
 GGUF is pinned; unsloth's UD-Q4_K_XL holds the same weights to 1 part in
-10,000. llama.cpp publishes no macOS build for Intel processors after b13171
-(#34402), so from this pin an Intel Mac is refused an engine, with the
-reason (the owner's ruling, 2026-12-20).
+10,000. The pin's move past b13171 is also where an Intel Mac stops being
+offered an engine; that ruling is `FEATURES-DESIGN.md`'s (F9, §10.3).
 
 **Qwen4-35B-A3B** needs engine b12977 or newer. Its `qwen4exp` architecture
 reached llama.cpp in b12969 (#33626), and b12977 (v1.1.1) is the build it

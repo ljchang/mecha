@@ -28,7 +28,8 @@ pub enum Role {
     Weights,
     /// `mmproj =`: the vision projector.
     Projector,
-    /// `model-draft =`: a separate MTP draft file.
+    /// `model-draft =`: a separate draft file — an MTP head, or a drafter
+    /// model (Muse Glimmer's DFlash-2).
     Draft,
     /// A later part of a split GGUF, named by no preset line: llama.cpp
     /// opens the `Weights` file (part 1) and finds each further part beside
@@ -704,7 +705,8 @@ pub const CATALOG: &[Entry] = &[
     // here. The projector and the draft are unsloth's own pins: the edit
     // leaves both untouched. `min_engine_build` is the stock entry's by the
     // same reasoning (one architecture, the same tensor types), and inherited
-    // rather than measured: the graft has run on b13034 and b13129 only.
+    // rather than measured: the graft has run on b13034, b13129 and b13523
+    // only (the last in the engine gate's leg, 2026-12-20).
     //
     // Measured on the GB10 only, not on a Mac. Refusals on 32 borderline
     // prompts: 0 with thinking off and 0 with it on, against the stock

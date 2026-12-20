@@ -9,11 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **The engine is pinned to llama.cpp b13523.** Every served model was
-  measured on it against b13129 before the pin moved.
-- **Intel Macs are no longer offered a chat engine.** llama.cpp stopped
-  publishing a macOS build for Intel processors, so `mecha setup chat`
-  declines there and says why.
+- **The engine is pinned to llama.cpp b13523.**
+- **Intel Macs are no longer offered llama.cpp.** It stopped publishing a
+  macOS build for Intel processors, so on one `mecha setup chat` declines,
+  and so does enabling a feature that needs the embeddings or OCR server.
+  Each says why. A hosted provider, or a `llama-server` you run yourself,
+  still works.
 
 - **Autopilot and Results** now mark a result read when you open its
   chat or choose **Mark read**. This also clears earlier unread results
