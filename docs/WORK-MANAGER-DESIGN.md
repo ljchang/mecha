@@ -6,7 +6,7 @@ which decisions are ruled, and §13 which steps are built.** Since
 2026-12-18 this design and `AUTOPILOT-DESIGN.md` are built as one
 sequence, on the owner's word; §13 is that sequence. §9.1, how work on
 a mail thread is agreed before it starts, was added on 2026-12-19 with
-decisions W10 to W22.
+decisions W10 to W23.
 
 It follows four web research passes (what AI assistants call a project,
 the evidence on tags against folders, thirty years of systems that
@@ -439,7 +439,9 @@ what the end product would look like. Each is cheaper to refuse than
 the next.
 
 - **The offer is harness words.** It is written from the shape the
-  capture reading returned (§3), a closed set, because the thread is the
+  capture reading returned (§3), a closed set. For a mail thread that
+  reading is given triage's typed verdict and never the message. The
+  offer is fixed words because the thread is the
   sender's text and a line drafted from it would be the sender's words
   in mecha's voice. An email summary has been made to show a forged
   warning from hidden text in the message (reported of Gemini, July
@@ -448,7 +450,7 @@ the next.
   suggestions about a third went unnoticed, and in another most people
   preferred proactive help until it came more often (Pu et al. and Chen
   et al., CHI 2025; both on programming). So an offer shows only on a
-  thread triage read as `respond` or as carrying a request, one a
+  thread triage read as `respond` or as carrying a request, one offer a
   thread; it does not ring, and it expires when the thread is acted on.
   **An offer nobody saw is not a refusal**, and the log keeps the two
   apart.
@@ -526,8 +528,8 @@ the next.
   owner read the brief, so this is stricter than the owner's own
   accept in `TRIFECTA.md`, and it is the opposite of what the existing
   path does: `job_proposal::trigger_for` gives a prompt the owner
-  accepted no taint, and `carried_taint` passes on only what was
-  recorded. A Start built on either would run a model-written prompt
+  accepted no taint, and `carried_taint` gives none where the record
+  shows no outside content. A Start built on either would run a model-written prompt
   for a turn with `http_fetch` still open. So Start sets both counts
   itself, and a test holds that a job started from a brief is armed
   before its first turn whatever the planning conversation recorded.
@@ -595,7 +597,9 @@ that opens a message's link by its position could be argued as
   from the brief, joined by account and thread id: a mail event line
   holds no address. The brief always records its account, so each of
   the four new words is written with it, every time. Today's
-  `replied` line may leave the account out; these may not. A line of
+  `replied` line may leave the account out; these may not, and nor
+  may a `replied` line written for a job started from a brief, which
+  is how the commonest deliverable is recorded. A line of
   theirs that arrives without one is a fault the reader reports, and
   never a line it skips: skipped, a request would not show as waiting,
   or an answer would never end the wait. It is not a
@@ -761,9 +765,10 @@ corrected.
 
 ## 12. Decisions for the owner
 
-Each has a recommendation. W1 to W5, W8 and W9 were ruled by the owner on
+An open decision carries a recommendation, and a ruled one the choice
+it was made over. W1 to W5, W8 and W9 were ruled by the owner on
 2026-12-18, W6, W7 and W10 to W15 on 2026-12-19, and W16 to W20 on
-2026-12-20. W21 and W22 are open.
+2026-12-20. W21, W22 and W23 are open.
 
 **W1. Does mecha start work on a capture without being asked?**
 **Ruled 2026-12-18: the recommendation. Every capture is read; work starts unasked only for shapes the owner has turned to *do*, and every other shape offers.**
@@ -901,6 +906,18 @@ Until this is ruled, yes.
   take one small provenance mark (recommended).
 - Yes, every line.
 
+**W23. Does a job started from a brief start armed?**
+Until this is ruled, yes. It is the premise W10's change to D4 rests
+on, and it was reasoned in §9.1 and not put to the owner as a
+question.
+- Yes. Start marks the job as holding private data and outside
+  content before its first turn, whatever the planning conversation
+  recorded. Every send is staged and `http_fetch` is refused from the
+  first turn (recommended).
+- No. The job starts clean, as any prompt the owner read and accepted
+  does today, and is armed when it first reads the thread. A
+  model-written prompt then runs for a turn with nothing refused.
+
 **Earlier rulings this changes**, to be confirmed with the decisions
 above:
 
@@ -915,8 +932,8 @@ above:
 | J4, `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` | Jobs is a Tasks sub-tab | Autopilot takes it, as that design proposed |
 | D5, D6, `AUTOPILOT-DESIGN.md` | open | §5 |
 | §6, this design | what mecha wrote in a run that held outside content sits behind a warning | W22, if ruled: in a mail job's brief the steps and done-when take a provenance mark; text about to leave keeps the warning |
-| `TRIFECTA.md`, the owner's own accept | a prompt the owner read and accepted starts its job clean | W10: a job started from a brief starts armed on both counts (§9.1). Unchanged for every other accept |
-| D4, `TASK-AGENT-DESIGN.md` | no model writes a run's seed | W10: a job started from a brief is seeded by it; the owner approved the brief and the run starts armed (§9.1). Unchanged for every other run |
+| `TRIFECTA.md`, the owner's own accept | a prompt the owner read and accepted starts its job clean | W23: a job started from a brief starts armed on both counts (§9.1). Unchanged for every other accept |
+| D4, `TASK-AGENT-DESIGN.md` | no model writes a run's seed | W10 and W23: a job started from a brief is seeded by it; the owner approved the brief and the run starts armed (§9.1). Unchanged for every other run |
 
 Unchanged, and relied on: the typed extraction (`MAIL-UX-DESIGN.md` §0),
 D3, D5 and D11 of `TASK-AGENT-DESIGN.md`, D4 outside W10, R6 and §14 of
@@ -990,9 +1007,11 @@ word for a deliverable sent as a new message; requests
 to other people and the wait for their answers, which begins with the
 event for an answer arriving on an outreach thread (`mail_events.rs`
 has none today, nor one for a request sent); the nudge, as a staged
-draft in fixed wording (W17). **One of these steps is built to the
-safer answer until the owner rules otherwise.** Until W21 is ruled, no message
-on an outreach thread wakes the work: each one is an ask of the owner.
+draft in fixed wording (W17). **Three of these steps are built to the safer answer until the owner
+rules otherwise.** Until W22 is ruled, the planning step draws every
+line of the brief behind §6's warning. Until W23 is ruled, Start arms
+the job. Until W21 is ruled, no message on an outreach thread wakes
+the work: each one is an ask of the owner.
 None of it starts before step 6, whose steps and plan the brief
 is made of. The offer needs step 5's capture reading. The reply's return
 is step 8.
