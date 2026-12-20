@@ -1,12 +1,18 @@
 # Autopilot: one page for unattended work
 
+**Addendum 2026-12-20.** Pause all is built (§5, step 5). The owner's
+switch stops the clock and retries. Manual runs still work.
+
+**Addendum 2026-12-20.** The quiet token is built (§4, step 6).
+The no-model pre-check has no design yet and is not built.
+
 **Addendum 2026-12-19.** The owner dropped the rating in D2 (§9).
 Reading a result writes a separate read mark. Old verdicts still keep
 runs out of the unread list.
 
 **Addendum 2026-12-19.** D3 ruled and built. `TriggerStore::scheduled` retries a failed slot only with proof that no model response came back and the model ran no tool, at 5, 15 and 30 minutes from the first failure.
 
-Design of 2026-12-14. **Steps 1 through 5 are built except for Pause all.**
+Design of 2026-12-14. **Steps 1 through 5 are built.**
 All three sources of runs can ring the bell, and the review queues count
 unread results. Active hours from step 7 are built too. D2 and D3 in §9
 were ruled on 2026-12-19. D3 is built. D2’s rating was dropped.
@@ -76,7 +82,7 @@ you"), so the page rarely needs the category's name.
 | Outcome | Meaning | Reaches you? |
 |---|---|---|
 | `done` | Finished with something to show | In the list; push only if the schedule asks |
-| `nothing-to-report` (step 6, not built) | Finished, looked, found nothing | No card, a ledger line only |
+| `done` with the quiet token | Finished with nothing to report | A collapsed, read card in Finished |
 | `needs-you` | Parked a question or staged something for approval | Yes |
 | `blocked` | A send was refused, or every call it made was, when it made two or more (one refused call alone is not "blocked") | Yes |
 | `failed` | Provider error, sandbox failure, crash | Yes |
@@ -111,9 +117,14 @@ Rules that carry it:
 - **It says how the run ended.** Whether its question has since been
   answered, or its draft released, is live state the page joins.
 - **The one thing a model may signal is "nothing to report"**, with a quiet
-  token in its final reply. It is honoured only when the run succeeded and
-  nothing was refused. A failure or a block is never silenced. (Hermes
-  Agent's rule, read from its code.)
+  token in its final reply. A schedule's whole answer after trimming must
+  be `[nothing to report]`, exactly. Only a clean `Done` counts, with no
+  refusals, blocked sends, drafts or questions, in a run that read no
+  outside content: a run that read mail or a page cannot be quiet, since
+  what it read could have told it to say the token. A run that answers
+  the token and may not go quiet is delivered as "Nothing to report.",
+  in words; the token itself never reaches the owner. Manual runs still deliver.
+  The outcome stays `Done`. (Hermes Agent's rule, read from its code.)
 - **A cut-off run is never delivered as an answer.** The ledger's status
   stays `ok`, because it accounts for the slot and the schedule reads it;
   the delivery and the summary say the run is incomplete, and every reader
@@ -216,7 +227,8 @@ needs the parked question to hold more.
   notifications as records any channel could read, and builds no Slack
   sender.
 - **`done` is quiet by default** and can be set per schedule to notify.
-- **`nothing-to-report` sends nothing.**
+- **A quiet scheduled run sends nothing.** It stays out of Results.
+  Its slot counts, and the next run can carry the last real answer.
 - **Active hours apply to every interruption.** The bell uses the quiet
   hours and timezone set with `mecha workflow attention`. Without a policy
   it is always active. During quiet hours posts go straight to the log
@@ -287,11 +299,11 @@ there.
 
 4. **Built in the combined change.** Autopilot has Runs and Schedules
    beside the existing tabs. The bell links to the run.
-5. **Actions and Needs you built in the same change.** Answer a question,
-   open the chat, stop a task or scheduled run, run a schedule again
-   or open Drafts from a run card. **Pause all is not built.**
-6. **Quiet token and a no-model pre-check** for schedules. This
-   design's alone.
+5. **Built.** Answer a question, open the chat, stop a task or scheduled
+   run, run a schedule again or open Drafts from a run card. **Pause all**
+   leaves runs in flight alone. Resume uses each schedule's `catch_up`.
+6. **Quiet token built.** `RunRecord::is_quiet` decides from the record.
+   **The no-model pre-check is undesigned and unbuilt.**
 7. **Active hours on notifications are built**, before that design's
    step 5, because every ask rings (W5 there). Other senders join the
    layer (mail, calendar, the outbox) if the owner wants them.

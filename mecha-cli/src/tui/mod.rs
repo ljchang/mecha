@@ -3393,7 +3393,7 @@ fn run_command(
         },
 
         Command::Triggers => match triggers::load(5) {
-            Ok(rows) => app.scheduled = Some(triggers::TriggersModal::new(rows)),
+            Ok(modal) => app.scheduled = Some(modal),
             Err(e) => say(format!("triggers: {e:#}")),
         },
 
@@ -4207,14 +4207,11 @@ fn reload_triggers(app: &mut App) {
         None => return,
     };
     match triggers::load(5) {
-        Ok(rows) => {
-            let selected = selected.min(rows.len().saturating_sub(1));
-            app.scheduled = Some(triggers::TriggersModal {
-                selected,
-                detail: detail && !rows.is_empty(),
-                status,
-                ..triggers::TriggersModal::new(rows)
-            });
+        Ok(mut modal) => {
+            modal.selected = selected.min(modal.rows.len().saturating_sub(1));
+            modal.detail = detail && !modal.rows.is_empty();
+            modal.status = status;
+            app.scheduled = Some(modal);
         }
         Err(e) => {
             app.scheduled = None;

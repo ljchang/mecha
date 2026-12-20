@@ -1317,6 +1317,11 @@ fn api() -> gate::Owned {
         // Tasks → Background: core, because triggers, follow-ups and the
         // machine's jobs are — the view opens with the board off.
         .at("/api/background", Owner::Core, get(background::list))
+        .at(
+            "/api/autopilot/pause",
+            Owner::Core,
+            axum::routing::post(jobs::pause),
+        )
         // The bell: core, and held by the app's shell, so it is there on
         // every page whatever features are on.
         .at("/api/notifications", Owner::Core, get(notifications::list))
@@ -2691,6 +2696,7 @@ mod tests {
             ("/api/chat/{key}/send", Owner::ChatKey),
             ("/api/questions", Owner::Core),
             ("/api/background", Owner::Core),
+            ("/api/autopilot/pause", Owner::Core),
             ("/api/notifications", Owner::Core),
             ("/api/notifications/read", Owner::Core),
             ("/api/notifications/events", Owner::Core),

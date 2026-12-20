@@ -42,6 +42,9 @@ use crate::session::call::{BlockedBy, Call, Disposition};
 use crate::session::{Record, RunStats, Session};
 use crate::trigger::{RunRecord, RunStatus};
 
+/// The only delivery signal a trigger's final answer can give.
+pub const QUIET_TOKEN: &str = "[nothing to report]";
+
 /// Derived from the run record. The notification log carries the word the
 /// bell should show, so a newer build's word must load as [`Self::Unknown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -416,6 +419,27 @@ impl Turn {
 }
 
 impl RunRecord {
+    /// Record the match before shortening the answer for the ledger.
+    pub fn record_quiet_token(&mut self, answer: &str) {
+        self.quiet_token = (answer.trim() == QUIET_TOKEN).then_some(true);
+    }
+
+    /// Even one refusal disqualifies the signal, including when the
+    /// conclusion is Done. Positive zero counts make the ledger sufficient.
+    /// A run that read outside content is never quiet: the token is text
+    /// the model emits, and an injection that makes it answer with the
+    /// token would otherwise switch off the delivery, the bell and the
+    /// unread result. Such a run says what it found in words.
+    pub fn is_quiet(&self) -> bool {
+        self.quiet_token == Some(true)
+            && !self.manual
+            && !self.taint.untrusted
+            && self.slot.is_some()
+            && self.tool_denied == Some(0)
+            && self.blocked_sends == 0
+            && self.ending_in(None).conclusion == Conclusion::Done
+    }
+
     /// A trigger starts its own session. Any resumed turn belongs to the
     /// person who opened it, even if it answered the trigger's question.
     pub fn ending_in(&self, sessions: Option<&Path>) -> Ending {
@@ -664,6 +688,40 @@ mod tests {
             ..completed()
         };
         assert_eq!(facts.conclusion(), Conclusion::Done);
+    }
+
+    #[test]
+    fn only_a_whole_quiet_token_with_known_clean_counts_is_quiet() {
+        let mut r = RunRecord::started("sweep", Some(Utc::now()), false);
+        r.tool_denied = Some(0);
+        for text in [
+            format!("report {QUIET_TOKEN}"),
+            format!("{QUIET_TOKEN}\nmore"),
+            QUIET_TOKEN.to_uppercase(),
+        ] {
+            r.record_quiet_token(&text);
+            assert!(!r.is_quiet());
+            assert!(serde_json::to_value(&r)
+                .unwrap()
+                .get("quiet_token")
+                .is_none());
+        }
+        r.record_quiet_token(&format!(" \n{QUIET_TOKEN}\t"));
+        let mut saved: RunRecord =
+            serde_json::from_value(serde_json::to_value(&r).unwrap()).unwrap();
+        assert!(saved.is_quiet());
+        saved.tool_denied = None;
+        assert!(!saved.is_quiet());
+        saved.tool_denied = Some(1);
+        assert_eq!(saved.conclusion(), Conclusion::Done);
+        assert!(!saved.is_quiet());
+        // Outside content cannot buy the silence.
+        let mut read_mail = r.clone();
+        assert!(read_mail.is_quiet());
+        read_mail.taint.untrusted = true;
+        assert!(!read_mail.is_quiet());
+        r.manual = true;
+        assert!(!r.is_quiet());
     }
 
     #[test]

@@ -29,9 +29,10 @@ impl Drop for Root {
 
 const QUESTION: &str = "Should the summary go to the whole lab, or only to Morgan Reyes?";
 
-/// The fixture model: the first request is answered with an `ask_user`
-/// call, every later one with prose. Every request body is kept.
-async fn asking_model() -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+/// Without a fixed answer, the first request asks and the rest reply.
+async fn fixture_model(
+    answer: Option<&'static str>,
+) -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -50,7 +51,7 @@ async fn asking_model() -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHa
                 let stream = parsed.get("stream").and_then(Value::as_bool) == Some(true);
                 let usage = json!({"prompt_tokens": 10, "completion_tokens": 4});
                 let arguments = json!({ "question": QUESTION }).to_string();
-                if first {
+                if first && answer.is_none() {
                     if stream {
                         let call = json!({"choices": [{"index": 0, "delta": {"role": "assistant",
                             "tool_calls": [{"index": 0, "id": "call_1", "type": "function",
@@ -70,7 +71,7 @@ async fn asking_model() -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHa
                         ([("content-type", "application/json")], body.to_string())
                     }
                 } else {
-                    let text = "I went on without an answer.";
+                    let text = answer.unwrap_or("I went on without an answer.");
                     if stream {
                         let chunk = json!({"choices": [{"index": 0, "delta": {"role": "assistant",
                             "content": text}, "finish_reason": null}]});
@@ -151,9 +152,77 @@ async fn mecha(home: &Path, work: &Path, args: &[&str]) -> std::process::Output 
 }
 
 #[tokio::test]
+async fn pause_preserves_the_slot_and_only_a_scheduled_token_skips_delivery() {
+    use mecha_core::conclusion::QUIET_TOKEN;
+    let root = Root(std::env::temp_dir().join(format!("mecha-quiet-{}", Session::new_id())));
+    let (url, seen, server) = fixture_model(Some(QUIET_TOKEN)).await;
+    let (home, workspace) = seed(&root.0, &url);
+    let store = TriggerStore::open(home.join("triggers")).unwrap();
+    let mut trigger = store.get("morning").unwrap();
+    trigger.created_at = Some(chrono::Utc::now() - chrono::Duration::days(2));
+    store.save(&trigger, false).unwrap();
+    let work = root.0.join("work");
+    let notified = workspace.join("notified.txt");
+    let run = async |args: &[&str]| {
+        let out = mecha(&home, &work, args).await;
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let pause = run(&["trigger", "pause"]).await;
+    assert!(pause.contains("Schedules are paused since"));
+    for cmd in ["tick", "next"] {
+        assert_eq!(run(&["trigger", cmd]).await, pause);
+    }
+    assert!(run(&["trigger", "list"]).await.contains(&pause));
+    assert!(!store.ledger_path().exists());
+    assert!(seen.lock().unwrap().is_empty());
+
+    run(&["trigger", "run", "morning"]).await;
+    // Run by hand it is delivered, in words and never as the token.
+    assert_eq!(
+        std::fs::read_to_string(&notified).unwrap(),
+        "Nothing to report."
+    );
+    std::fs::remove_file(&notified).unwrap();
+    run(&["trigger", "resume"]).await;
+    run(&["trigger", "tick"]).await;
+    server.abort();
+    let rows = store.runs().unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows[0].manual && !rows[0].is_quiet());
+    assert_eq!(rows[1].status, RunStatus::Ok);
+    assert!(rows[1].slot.is_some() && rows[1].is_quiet());
+    assert!(!notified.exists());
+    assert!(mecha_core::notification::Notification::of_trigger_run(&rows[1]).is_none());
+    assert_eq!(rows[1].summary, "nothing to report");
+    let last = run(&["trigger", "runs", "morning", "-n", "1"]).await;
+    assert!(last.contains("nothing to report") && !last.contains(QUIET_TOKEN));
+    let show = run(&["trigger", "show", "morning", "--last"]).await;
+    assert!(show.trim_end().ends_with("nothing to report"));
+
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    for body in requests.iter() {
+        let request: Value = serde_json::from_str(body).unwrap();
+        let messages = request["messages"].as_array().unwrap();
+        let system = messages.iter().find(|m| m["role"] == "system").unwrap();
+        assert!(!system.to_string().contains(QUIET_TOKEN));
+        assert!(!request["tools"].to_string().contains(QUIET_TOKEN));
+        let user = messages.iter().find(|m| m["role"] == "user").unwrap();
+        assert!(user
+            .to_string()
+            .contains(&format!("reply with exactly {QUIET_TOKEN}")));
+    }
+}
+
+#[tokio::test]
 async fn a_trigger_that_asks_parks_a_chat_question_and_waits_on_the_owner() {
     let root = Root(std::env::temp_dir().join(format!("mecha-trigger-asks-{}", Session::new_id())));
-    let (base_url, seen, server) = asking_model().await;
+    let (base_url, seen, server) = fixture_model(None).await;
     let (home, workspace) = seed(&root.0, &base_url);
     let out = mecha(&home, &root.0.join("work"), &["trigger", "run", "morning"]).await;
     server.abort();

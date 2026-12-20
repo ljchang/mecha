@@ -12,7 +12,7 @@
   // `draft` is what a chat handed over (`{prompt, description}`, step 3): a
   // New job opens holding it instead of blank, and nothing is saved until
   // the owner saves.
-  let { noun = 'job', job = null, draft = null, defaultTimezone = 'UTC', onclose = () => {}, onsaved = () => {} } = $props();
+  let { noun = 'job', paused = false, job = null, draft = null, defaultTimezone = 'UTC', onclose = () => {}, onsaved = () => {} } = $props();
 
   // The form is seeded once from the job it opened on; the parent keys it
   // by job, so a different job is a fresh form, never a re-seed under edits.
@@ -174,6 +174,8 @@
     </label>
     {#if preview?.error}
       <span class="bad">{preview.error}</span>
+    {:else if paused && preview?.next?.length}
+      <span class="hint">Schedules are paused.</span>
     {:else if preview?.next?.length}
       <span class="hint">runs {preview.next.map((t) => atIn(t, preview.timezone)).join(', ')}, …</span>
     {/if}

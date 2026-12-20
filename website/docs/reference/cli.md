@@ -1573,7 +1573,7 @@ See [Slack](/docs/features/interfaces/slack).
 Prompts that run on a schedule. `list` is the default subcommand.
 
 ```
-mecha trigger [list|add|show|edit|rm|enable|disable|next|run|tick|daemon|cancel|runs] [ARGS]
+mecha trigger [list|add|show|edit|rm|enable|disable|pause|resume|next|run|tick|daemon|cancel|runs] [ARGS]
 ```
 
 | Subcommand | Flag | Description |

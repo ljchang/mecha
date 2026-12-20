@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runBadge } from '../src/lib/background.js';
 import { hasMoreUnread, lastOutcome, resultLine, runKey, runListUnread, runsOf, runTitle } from '../src/lib/autopilot.js';
-import { markResultRead, draftRoute, questionActions, questionState, scheduleAction, stopTask } from '../src/lib/run-actions.js';
+import { pauseSchedules, markResultRead, draftRoute, questionActions, questionState, scheduleAction, stopTask } from '../src/lib/run-actions.js';
 import { bounceFor, featureOf } from '../src/lib/features.js';
 import { runVerb } from '../src/lib/keymap.js';
 import { background, notifications, questions, jobs } from '../src/demo/fixtures.js';
@@ -280,6 +280,32 @@ test('a schedules section that answered an error is said, as a failed fetch is',
   assert.equal(runListUnread({ triggers: { error: 'the ledger could not be read' } }), true);
   assert.equal(runListUnread({ triggers: { unavailable: 'off' } }), true);
   assert.equal(runListUnread({ triggers: { rows: [] } }), false);
+});
+
+test('a quiet run stays in Finished with a fixed line and a chat', () => {
+  const row = { ...schedule(2), session: 'chat', quiet: true, summary: 'untrusted', result: { unread: false } };
+  const { finished, needs } = runsOf(feed([row]), [], bell());
+  assert.equal(needs.length, 0);
+  assert.equal(finished[0].session, 'chat');
+  assert.equal(resultLine(finished[0]), 'nothing to report');
+  assert.equal(lastOutcome({ name: row.name, last: { session: 'chat' } }, { rows: [row] }), 'nothing to report');
+});
+
+test('Pause all and Resume send an explicit state and keep the schedules', async (t) => {
+  const route = (verb, path) => ROUTES.find(([method, pattern]) => method === verb && pattern.test(path))[2];
+  const schedules = () => route('GET', '/api/jobs')().jobs;
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, '/api/autopilot/pause');
+    return Response.json(route('POST', path)(null, [], init));
+  });
+  const before = schedules();
+  await pauseSchedules(true);
+  assert.ok(route('GET', '/api/background')().pause.since);
+  assert.equal(schedules()[0].next, null);
+  assert.equal(schedules()[0].enabled, true);
+  await pauseSchedules(false);
+  assert.equal(route('GET', '/api/background')().pause, null);
+  assert.deepEqual(schedules(), before);
 });
 
 test('a pending retry gives the local time on the card', () => {
