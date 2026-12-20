@@ -1084,7 +1084,7 @@ error, never a guess.
 | `forward` | `--to <ADDRS>` | comma-separated recipients |
 | `schedule` | `--note <TEXT>` | put what the thread announces on your own calendar. Nobody is invited unless the note names them — "invite Priya too" |
 | `calendars` | `--account <NAME>` / `--json` | every account's calendars, with write access noted |
-| `task` | `--name` / `--due` / `--context` / `--project` | the task, its deadline, its GTD context (`@email`), and a parent project that **must already exist** on the graph |
+| `task` | `--name` / `--due` / `--context` / `--project` | By default the name uses the sender's address, arrival date and request type when available. `--name` supplies your own words. The deadline defaults to the one found in the mail and the context to `@email`. The parent project must already exist on the graph. |
 | `needs-info` | `--missing <TEXT>` | what you are waiting for, in your own words |
 | `correct` | `--bucket` / `--urgency` / `--proposed` / `--request-type` / `--deadline` | field-level; `none` clears a field |
 | `reflect` | `--dry-run` | turn corrections into `triage`-domain reflections |
@@ -1182,12 +1182,12 @@ server says so instead of showing an empty board.
 | Subcommand | Flag | Description |
 |---|---|---|
 | `list` | `--closed` | also show done and dropped — the history |
-| `list` | `--json` | machine output: the tool's own answer, which is what the `/tasks` modal reads |
+| `list` | `--json` | Keep the saved `name`. The text list and `/tasks` show the summary or subject above a generated mail name. |
 | `add` | `<NAME…>` | the task, phrased as an action. Trailing words are joined, so it needs no quoting |
 | `add` | `--due <WHEN>` | `YYYY-MM-DD`, `today`, `tomorrow`, or `+Nd` |
 | `add` | `--project <NAME>` | parent project — **must already name a node on the graph**; an unknown name is an error, not an implicit node |
 | `add` | `--context <TAG>` | GTD context, e.g. `@email`, `@lab` |
-| `read` | `[ID] [--recent] [--limit N] [--json]` | Read the names of open tasks without a reading, oldest first. The default limit is three. An ID selects one task. `--recent` restricts the selection to the last seven days. |
+| `read` | `[ID] [--recent] [--limit N] [--json]` | Read the names of open tasks without a reading, oldest first. Skip generated mail names. The default limit is three. An ID selects one task. `--recent` restricts the selection to the last seven days. |
 | `lane` | `<ID> yours\|mecha\|shared` | Choose who takes the task. Tasks from mail stay yours. |
 | `shape` | `<ID> <SHAPE>` | Correct the reading and reset who takes the task. |
 | `set` | `<ID>` | the task's node id, from `tasks list` |

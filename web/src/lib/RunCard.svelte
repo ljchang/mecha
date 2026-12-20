@@ -62,7 +62,7 @@
 <article class="card" class:targeted tabindex="-1" id={`run-${encodeURIComponent(row.key)}`}>
   {#if row.quiet}
     <button class="summary" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
-      {expanded ? '▾' : '▸'} {runTitle(row)} · {resultLine(row)}{at ? ` · ${when(at, now)}` : ''}
+      {expanded ? '▾' : '▸'} {row.mail_title ?? runTitle(row)} · {resultLine(row)}{at ? ` · ${when(at, now)}` : ''}
     </button>
   {/if}
   {#if !row.quiet || expanded}
@@ -76,7 +76,8 @@
       {/if}
     </div>
     {#if !row.quiet}
-      <h3>{runTitle(row)}</h3>
+      <h3>{row.mail_title ?? runTitle(row)}</h3>
+      {#if row.mail_title}<p class="when">{row.name}</p>{/if}
       <p>{resultLine(row)}</p>
       <p class="when">{at ? `${row.questions[0]?.asked_at ? 'asked' : row.finished_at ? 'ended' : 'started'} ${when(at, now)}` : live ? 'start time unknown' : 'no time recorded'}</p>
     {/if}

@@ -48,9 +48,15 @@ takes the task. A look-up goes to mecha unless it came from mail.
 Everything else goes to you. **Hand to mecha** and **Keep it mine**
 change who takes it without starting work.
 
-A task added any other way (Slack, the terminal, mail) is read within
-five minutes: the scheduler checks for unread tasks from the last seven
-days while schedules are not paused. For older tasks, use `mecha tasks read`.
+When you make a task from mail, the card shows the summary or subject
+above the name mecha will give the run. By default mecha sets the kind
+right away, without asking a model to read that name. A suggested reply
+becomes **Contact someone**. Other requests show **Unsure**. Neither
+gets an offer. If you supply `--name`, the card shows your words instead.
+
+For other captures, including tasks you name yourself, the scheduler
+checks every five minutes for unread tasks from the last seven days while
+schedules are running. For older tasks, use `mecha tasks read`.
 If readings will not save, update mecha-graph.
 
 ### Only you close a task

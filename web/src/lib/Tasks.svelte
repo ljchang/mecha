@@ -11,7 +11,7 @@
   import { taskSort } from './task-sort.svelte.js';
   import { verbOf, isHeldRepeat } from './keymap.js';
   import { HOLD_MS } from './mail-queue.svelte.js';
-  import { boardColumns, closed, commentAction, filterTasks, orderTasks, running, taskRoute, taskView } from './task-view.js';
+  import { boardColumns, closed, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView } from './task-view.js';
   import TaskControls from './TaskControls.svelte';
   import TaskBoard from './TaskBoard.svelte';
   import TaskCard from './TaskCard.svelte';
@@ -356,14 +356,14 @@
       // Its own line, not `closureNote`: the hold banner shadows that, and a
       // reload clears it — a refused press must always say so (found in
       // review of #934).
-      refusal = `${t.name}: mecha is still working on it — stop the run first, then mark it.`;
+      refusal = `${taskTitle(t).title}: mecha is still working on it — stop the run first, then mark it.`;
       clearTimeout(refusalTimer);
       refusalTimer = setTimeout(() => (refusal = null), 6000);
       return;
     }
     delete problems[t.id];
     if (heldTask) commitHeldTask();
-    heldTask = { id: t.id, name: t.name, status, timer: setTimeout(commitHeldTask, HOLD_MS) };
+    heldTask = { id: t.id, name: taskTitle(t).title, status, timer: setTimeout(commitHeldTask, HOLD_MS) };
     if (selected === t.id) selected = null;
   }
   // Past the hold and on its way: still hidden until the reload that
@@ -520,7 +520,7 @@
       const answer = await startTask(t.id, note);
       if (note) delete comments[t.id];
       delete feedback[t.id];
-      handed = handedLine(t.name, answer);
+      handed = handedLine(taskTitle(t).title, answer);
       await load();
       watch();
     } catch (e) {
@@ -528,7 +528,7 @@
       // it started, at the top of the board, where it is still seen.
       const why = notRunningLine(e?.message ?? e);
       if (selected === t.id && tasks.some((item) => item.id === t.id)) problems[t.id] = why;
-      else arrived = { warn: true, text: `“${t.name}”: ${why}` };
+      else arrived = { warn: true, text: `“${taskTitle(t).title}”: ${why}` };
       // The board all the same: a run that started and ended at once has
       // moved its card, and the refusal alone would leave it stale.
       await load({ poll: true });
@@ -797,7 +797,7 @@
 
 {#snippet card(t, drag = null)}
   {@const i = places.get(t.id)}
-  <div class="cardwrap" class:cursor={i === cursorAt} role="group" aria-label={t.name}>
+  <div class="cardwrap" class:cursor={i === cursorAt} role="group" aria-label={taskTitle(t).title}>
     <TaskCard {t} {board} {drag} open={selected === t.id} toggle={() => toggle(t, i)}
       move={(task, status) => { pointAt(i); holdStatus(task, status); }}
       up={canOrder && i > 0 ? () => reorder(t.id, i - 1) : undefined}

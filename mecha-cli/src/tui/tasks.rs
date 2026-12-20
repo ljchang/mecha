@@ -81,12 +81,16 @@ impl Captured {
 
     /// One line for the detail pane: what it was, and enough of the label to
     /// recognise it by.
-    pub fn line(&self) -> String {
+    fn line(&self, show_label: bool) -> String {
         let mut out = format!("{} {}", self.kind, self.id);
         if let Some(account) = self.account.as_deref().filter(|a| !a.is_empty()) {
             out.push_str(&format!(" · {account}"));
         }
-        if let Some(label) = self.label.as_deref().filter(|l| !l.is_empty()) {
+        if let Some(label) = self
+            .label
+            .as_deref()
+            .filter(|l| show_label && !l.is_empty())
+        {
             out.push_str(&format!(" — {label}"));
         }
         out
@@ -483,14 +487,6 @@ impl TasksModal {
         format!(" tasks — {open} open · {late}{closed}? keys · esc ")
     }
 
-    /// Keep the selection on screen. Same helper the sibling modals use, and
-    /// needed for the same reason: the board grows and `j` past the last
-    /// visible row would change the status of a task nobody can see.
-    fn list_scroll(&self, visible: u16) -> u16 {
-        let visible = visible.max(1) as usize;
-        (self.selected + 1).saturating_sub(visible) as u16
-    }
-
     pub fn scroll_detail(&mut self, delta: i16) {
         self.detail_scroll = self.detail_scroll.saturating_add_signed(delta);
     }
@@ -520,39 +516,50 @@ impl TasksModal {
     fn draw_list(&self, frame: &mut Frame) {
         let strip_text = format!("  {}", key_strip());
         let strip = Line::styled(strip_text.clone(), Style::new().fg(Color::Cyan));
+        let mut selected_lines = 0..0;
         let body: Vec<Line> = if self.rows.is_empty() {
             vec![Line::styled(
                 "  nothing on the board — a captures one",
                 Style::new().fg(Color::DarkGray),
             )]
         } else {
-            self.rows
-                .iter()
-                .enumerate()
-                .map(|(i, row)| {
-                    let selected = i == self.selected;
-                    let marker = if selected { "›" } else { " " };
-                    // `!` for overdue, in the same column for every row: a
-                    // mark that moves is a mark you have to read for.
-                    let late = if row.overdue { "!" } else { " " };
-                    let text = format!(
-                        "{marker} {late} {:<10} {:<11} {:<62} {}",
-                        row.status,
-                        row.due_at.as_deref().unwrap_or("—"),
-                        truncate(&row.name, 62),
-                        truncate(&row.tail(), 24),
-                    );
-                    if selected {
-                        Line::styled(text, Style::new().fg(Color::Black).bg(Color::Cyan))
-                    } else if row.closed {
-                        Line::styled(text, Style::new().fg(Color::DarkGray))
-                    } else if row.overdue {
-                        Line::styled(text, Style::new().fg(Color::Red))
-                    } else {
-                        Line::styled(text, Style::new().fg(Color::White))
-                    }
-                })
-                .collect()
+            let mut lines = Vec::with_capacity(self.rows.len());
+            for (i, row) in self.rows.iter().enumerate() {
+                let start = lines.len();
+                let title = row.mail_title();
+                let selected = i == self.selected;
+                let marker = if selected { "›" } else { " " };
+                // `!` for overdue, in the same column for every row: a
+                // mark that moves is a mark you have to read for.
+                let late = if row.overdue { "!" } else { " " };
+                let text = format!(
+                    "{marker} {late} {:<10} {:<11} {:<62} {}",
+                    row.status,
+                    row.due_at.as_deref().unwrap_or("—"),
+                    truncate(title.as_deref().unwrap_or(&row.name), 62),
+                    truncate(&row.tail(), 24),
+                );
+                let style = if selected {
+                    Style::new().fg(Color::Black).bg(Color::Cyan)
+                } else if row.closed {
+                    Style::new().fg(Color::DarkGray)
+                } else if row.overdue {
+                    Style::new().fg(Color::Red)
+                } else {
+                    Style::new().fg(Color::White)
+                };
+                lines.push(Line::styled(text, style));
+                if title.is_some() {
+                    lines.push(Line::styled(
+                        format!("{:27}{}", "", truncate(&row.name, 88)),
+                        Style::new().fg(Color::DarkGray),
+                    ));
+                }
+                if selected {
+                    selected_lines = start..lines.len();
+                }
+            }
+            lines
         };
 
         let width = 120u16.min(frame.area().width);
@@ -590,10 +597,12 @@ impl TasksModal {
             height: inner.height.saturating_sub(lines),
             ..inner
         };
-        frame.render_widget(
-            Paragraph::new(body).scroll((self.list_scroll(list.height), 0)),
-            list,
-        );
+        // Count drawn lines, not tasks. If just one fits, show the title.
+        let scroll = selected_lines
+            .end
+            .saturating_sub(list.height as usize)
+            .min(selected_lines.start);
+        frame.render_widget(Paragraph::new(body).scroll((scroll as u16, 0)), list);
     }
 
     /// The whole task. The list truncates a name to fit a column; this is
@@ -607,8 +616,15 @@ impl TasksModal {
         let grey = Style::new().fg(Color::DarkGray);
         let red = Style::new().fg(Color::Red);
 
-        let mut body = vec![
-            Line::styled(row.name.clone(), white),
+        let mut body = Vec::new();
+        let title = row.mail_title();
+        if let Some(title) = &title {
+            body.push(Line::styled(title.as_str(), white));
+            body.push(Line::styled(row.name.clone(), grey));
+        } else {
+            body.push(Line::styled(row.name.clone(), white));
+        }
+        body.extend([
             Line::raw(""),
             Line::styled(
                 format!("status    {}", row.status),
@@ -618,7 +634,7 @@ impl TasksModal {
                 format!("due       {}", row.due_at.as_deref().unwrap_or("—")),
                 if row.overdue { red } else { white },
             ),
-        ];
+        ]);
         for (label, value) in [
             ("defer", &row.defer_until),
             ("project", &row.project),
@@ -634,7 +650,7 @@ impl TasksModal {
         // offer rather than a fact about the task.
         if let Some(captured) = &row.captured_from {
             body.push(Line::styled(
-                format!("{:<9} {}", "from", captured.line()),
+                format!("{:<9} {}", "from", captured.line(title.is_none())),
                 grey,
             ));
             body.push(Line::styled(
@@ -710,6 +726,11 @@ impl TasksModal {
 }
 
 impl TaskRow {
+    fn mail_title(&self) -> Option<String> {
+        let source = self.captured_from.as_ref()?;
+        crate::commands::tasks::mail_title(&self.name, Some(&source.kind), source.label.as_deref())
+    }
+
     /// Project, context and who it waits on, for the last column — and empty
     /// when there are none, rather than a row of separators describing a task
     /// that has nothing to say.
@@ -1207,9 +1228,9 @@ mod tests {
 
         let captured = rows[0].captured_from.as_ref().unwrap();
         assert_eq!(captured.word(), "email");
-        assert!(captured.line().contains("thread-19a2f"));
-        assert!(captured.line().contains("campus"));
-        assert!(captured.line().contains("reading-group schedule"));
+        assert!(captured.line(true).contains("thread-19a2f"));
+        assert!(captured.line(true).contains("campus"));
+        assert!(captured.line(true).contains("reading-group schedule"));
 
         assert!(rows[1].captured_from.is_none(), "typed on the board");
         // Half a pointer is no pointer. A kind with nothing to open would put
@@ -1381,6 +1402,22 @@ mod tests {
         assert!(render(&modal).contains("a add"), "the legend draws unasked");
         modal.detail = true;
         assert!(render(&modal).contains("task-790c1384"));
+    }
+
+    #[test]
+    fn mail_capture_shows_the_label_above_the_generated_name() {
+        let row = r#"{"items":[{"id":"task-1","name":"Mail on 2026-12-18","status":"inbox",
+             "captured_from":{"kind":"mail","id":"gaskets","account":"crates","label":"Check the lamps"}}]}"#;
+        let (rows, today) = rows_from_json(row).unwrap();
+        let mut modal = TasksModal::new(rows, today);
+        for detail in [false, true] {
+            modal.detail = detail;
+            let text = render(&modal);
+            assert_eq!(text.matches("Check the lamps").count(), 1);
+            assert!(
+                text.find("Check the lamps").unwrap() < text.find("Mail on 2026-12-18").unwrap()
+            );
+        }
     }
 
     fn render(modal: &TasksModal) -> String {

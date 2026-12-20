@@ -636,11 +636,9 @@ Dropping a task keeps it off the board.
 
 The follow-up names the original task by **id** and lists the channels
 with negative events.
-A task's name is not necessarily trusted board text (`mail task` defaults it to
-a classifier's paraphrase and then to the raw subject line of somebody else's
-mail), so copying it verbatim into a new record the harness is signing would
-launder exactly that provenance. Citing the id costs the reader one lookup and
-costs nothing here.
+Older tasks made from mail can still have a summary or subject as their
+name. Using the id keeps those words out of the follow-up. You can look
+up the original with `mecha tasks list`.
 
 **Where the readout appears depends on where you close the task.** In a
 terminal it is printed as above. The web board and Slack read it back from

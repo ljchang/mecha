@@ -81,6 +81,7 @@
   let jobsError = $state('');
   const tasksOn = $derived(isShown(features.rows, 'tasks'));
   const tasks = $derived(taskEvents(tasksBoard));
+  const eventTitle = (ev) => ev.secondary ? `${ev.title}\n${ev.secondary}` : ev.title || 'untitled';
   const jobs = $derived(jobEvents(jobsByMonth[month]));
   // Staged new events waiting in Drafts, drawn where they would land.
   let outbox = $state(null);
@@ -155,7 +156,6 @@
     return zone ? nowIn(zone) : null;
   });
   const notes = $derived(answer ? troubles(answer) : []);
-  const allDayRows = $derived(week ? Math.max(0, ...week.allDay.map((b) => b.row + 1)) : 0);
 
   // The week grid needs room for seven columns; under that, the same week
   // is a list. One route, two layouts, as Mail has.
@@ -668,6 +668,10 @@
         {/if}
       {/snippet}
 
+      {#snippet calendarTitle(event)}
+        <span class="mt">{event.title || 'untitled'}{#if event.secondary}<small>{event.secondary}</small>{/if}</span>
+      {/snippet}
+
       {#snippet monthGridView()}
         <div class="month">
           <div class="mhead">
@@ -687,9 +691,9 @@
                         class:faint={it.event.status === 'cancelled'}
                         class:stale={stale(it.event)}
                         style={tint(it.event.layer)}
-                        title={it.event.title || 'untitled'}
+                        title={eventTitle(it.event)}
                         onclick={() => (picked = it.event)}
-                      >{#if !it.allDay}<span class="mdot"></span><span class="mw">{it.continued ? '…' : clock(it.start)}</span>{/if}<span class="mt">{it.event.title || 'untitled'}</span></button>
+                      >{#if !it.allDay}<span class="mdot"></span><span class="mw">{it.continued ? '…' : clock(it.start)}</span>{/if}{@render calendarTitle(it.event)}</button>
                     {/each}
                   {/if}
                   {#if more > 0}
@@ -733,22 +737,25 @@
               </button>
             {/each}
           </div>
-          {#if allDayRows}
+          {#if week.allDay.length}
             <div class="allday">
               <div class="gutter small">all day</div>
-              <div class="bars" style="height: {allDayRows * 22 + 4}px">
+              <div class="bars" style:grid-template-columns={`repeat(${dates.length}, minmax(0, 1fr))`}>
                 {#each week.allDay as b (b.event.key)}
                   <button
                     class="bar"
+                    title={eventTitle(b.event)}
                     class:pend={b.event.kind === 'pending'}
                     class:faint={b.event.status === 'cancelled'}
                     class:stale={stale(b.event)}
                     class:before={b.before}
                     class:after={b.after}
                     style:--extras={b.layers.length - 1}
-                    style="{tint(b.event.layer)}; left: calc({(b.from / dates.length) * 100}% + 1px); width: calc({((b.to - b.from + 1) / dates.length) * 100}% - 3px); top: {b.row * 22 + 2}px"
+                    style={tint(b.event.layer)}
+                    style:grid-row={b.row + 1}
+                    style:grid-column={`${b.from + 1} / ${b.to + 2}`}
                     onclick={() => (picked = b.event)}
-                  >{b.event.title || 'untitled'}{@render layerDots(b, true)}</button>
+                  >{@render calendarTitle(b.event)}{@render layerDots(b, true)}</button>
                 {/each}
               </div>
             </div>
@@ -833,6 +840,7 @@
                   {/if}
                   <span class="lb">
                     <span class="lt">{r.event.title || 'untitled'}</span>
+                    {#if r.event.secondary}<span class="lsub">{r.event.secondary}</span>{/if}
                     {#if !r.allDay && r.event.location}<span class="lsub">{r.event.location}</span>{/if}
                   </span>
                   {@render layerDots(r, false)}
@@ -855,6 +863,7 @@
         <button class="pg" onclick={() => (picked = null)} aria-label="Close">×</button>
       </div>
       {#if picked.kind === 'task'}
+        {#if picked.secondary}<div class="dline muted">{picked.secondary}</div>{/if}
         <div class="dline">Due {dayLabel(picked.start_time)}{picked.overdue ? ' · overdue' : ''}</div>
         <div class="dline muted">A task{picked.project ? ` in ${picked.project}` : ''}, not an event.</div>
         <div class="dacts"><button class="pg word" onclick={() => navigate('tasks')}>Open Tasks</button></div>
@@ -1042,15 +1051,16 @@
   .mchip.stale { opacity: 0.7; }
   .mdot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: hsl(var(--h) 55% 62%); }
   .mw { flex-shrink: 0; font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); }
-  .mt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mt small { display: block; opacity: 0.8; overflow: hidden; text-overflow: ellipsis; }
+  .mt { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mmore { align-self: flex-start; background: none; border: 0; padding: 0 4px; color: var(--text-muted); font: inherit; font-size: 11px; cursor: pointer; }
   .mmore:hover { color: var(--text); }
   .dn { font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
   .dd { font-size: 16px; font-weight: 500; }
   .dh.today .dn, .dh.today .dd { color: var(--accent-400); }
   .allday { display: flex; border-bottom: 1px solid var(--accent-900); }
-  .bars { flex: 1; position: relative; }
-  .bar { position: absolute; height: 20px; border: none; border-radius: 4px; background: hsl(var(--h) 35% 26%); color: var(--text); font: inherit; font-size: 11px; text-align: left; padding: 0 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+  .bars { flex: 1; min-width: 0; display: grid; row-gap: 2px; padding: 2px 0; }
+  .bar { position: relative; min-height: 20px; margin: 0 2px 0 1px; border: none; border-radius: 4px; background: hsl(var(--h) 35% 26%); color: var(--text); font: inherit; font-size: 11px; text-align: left; padding: 0 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
   .bar.before { border-top-left-radius: 0; border-bottom-left-radius: 0; }
   .bar.after { border-top-right-radius: 0; border-bottom-right-radius: 0; }
   .scroll { flex: 1; min-height: 0; overflow-y: auto; }

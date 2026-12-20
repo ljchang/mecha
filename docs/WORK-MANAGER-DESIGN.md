@@ -105,6 +105,7 @@ Rules that carry it:
   closed set or `unknown`.
 - **The owner can say so at capture**: a marker for "mine" and one for
   "yours" skip the reading.
+  2026-12-20, owner: buttons on the card only for now; no typed marker.
 - **One tap moves a task between lanes**, and the move is recorded (§10;
   the lane and its log line arrive together, §13 step 5).
 - **Which shapes start work unasked is the owner's setting, per shape.**
@@ -598,8 +599,9 @@ that design, it says so, and it is built once.
    records who started it (§4), and the bell keeps active hours (step 7
    of the Autopilot design, moved up).
    **2026-12-20.** Built the reading, lanes, owner corrections and the
-   look-up offer. Still ahead are the mine/yours capture markers, harness-written
-   names for mail tasks, work for every other shape and turning a shape to *do*.
+   look-up offer.
+   **2026-12-20.** Harness-written names for mail tasks are built (§4).
+   Still ahead are work for every other shape and turning a shape to *do*.
 6. **Steps and the plan**, then `reach-someone` and
    `assemble-and-draft`.
 7. **Asks as one list**, and their listing in the morning briefing. The

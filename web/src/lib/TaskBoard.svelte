@@ -1,5 +1,5 @@
 <script>
-  import { columnOf, running } from './task-view.js';
+  import { columnOf, running, taskTitle } from './task-view.js';
 
   let { columns, card, move } = $props();
   let board;
@@ -29,7 +29,7 @@
   function start(e, t) {
     if (!e.isPrimary || e.button !== 0 || running(t) || drag) return;
     board.setPointerCapture(e.pointerId);
-    drag = { id: t.id, name: t.name, from: columnOf(t), pointer: e.pointerId, x: e.clientX, y: e.clientY };
+    drag = { id: t.id, ...taskTitle(t), from: columnOf(t), pointer: e.pointerId, x: e.clientX, y: e.clientY };
   }
 
   function track(e) {
@@ -71,7 +71,7 @@
     </section>
   {/each}
   {#if drag}
-    <div class="ghost card" aria-hidden="true" style:left={drag.x + 'px'} style:top={drag.y + 'px'}>{drag.name}</div>
+    <div class="ghost card" aria-hidden="true" style:left={drag.x + 'px'} style:top={drag.y + 'px'}>{drag.title}{#if drag.secondary}<br /><small>{drag.secondary}</small>{/if}</div>
   {/if}
 </div>
 

@@ -507,22 +507,19 @@ pub fn parsed_address(s: &str) -> Option<String> {
 
 fn task(rule: &LoadedRule, c: &Candidate) -> Task {
     let due = c.classified.as_ref().and_then(|v| v.deadline);
-    let mut name = rule.definition.description.clone();
-    if let Some(sender) = parsed_address(&c.message.sender) {
-        name.push_str(&format!(" — {sender}"));
-    }
-    name.push_str(&format!(
-        " — {}",
-        c.arrival_at.expect("eligible arrival").date_naive()
-    ));
-    if let Some(due) = due {
-        name.push_str(&format!(" — due {due}"));
-    }
+    let received_at = c.arrival_at.expect("eligible arrival");
     Task {
-        name,
+        name: crate::capture::format_mail_name(
+            &c.message.sender,
+            Some(received_at.date_naive()),
+            crate::capture::MailName::Rule {
+                description: &rule.definition.description,
+                due,
+            },
+        ),
         account: c.message.account.clone(),
         thread_id: c.message.thread_id.clone(),
-        received_at: c.arrival_at.expect("eligible arrival"),
+        received_at,
         due,
     }
 }

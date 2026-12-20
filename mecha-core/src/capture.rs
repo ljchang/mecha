@@ -1,5 +1,5 @@
-//! Capture keeps the name intact. Dates are detected immediately. A separate
-//! quarantined pass reads the kind of task after it has been saved.
+//! Capture keeps an owner's name intact. A quarantined pass reads its
+//! shape. Default mail captures get both name and shape from typed slots.
 //!
 //! **B2, and the whole of it is two rules.** The date parse happens here rather
 //! than in a model — a capture that costs a model call is a capture nobody
@@ -22,7 +22,113 @@
 //! yields `tomorrow`, and *"at 3"* stays in the name where the owner put it —
 //! the honest outcome, and the one consistent with keeping names literal.
 
+use crate::mail_rules::engine::parsed_address;
+use crate::mail_triage::{Proposed, REQUEST_TYPES};
+use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
+
+/// A thread's arrival day in the provider's offset. Never take a prefix
+/// of an unparseable stamp, even if it happens to start with a date.
+pub fn mail_day(stamp: &str) -> Option<NaiveDate> {
+    chrono::DateTime::parse_from_rfc3339(stamp)
+        .map(|dt| dt.date_naive())
+        .ok()
+        .or_else(|| canonical_day(stamp))
+}
+
+fn canonical_day(day: &str) -> Option<NaiveDate> {
+    let date = day.parse::<NaiveDate>().ok()?;
+    (day.len() == 10 && date.to_string() == day).then_some(date)
+}
+
+/// The rule's description is owner-authored. A manual capture has no
+/// such text unless the owner supplies the whole name with --name.
+pub(crate) enum MailName<'a> {
+    Thread(Option<&'a str>),
+    Rule {
+        description: &'a str,
+        due: Option<NaiveDate>,
+    },
+}
+
+/// One slot writer for both paths. The sender must pass the same bounded
+/// addr-spec check as the mail rules, even after stripping a display name.
+pub(crate) fn format_mail_name(
+    sender: &str,
+    day: Option<NaiveDate>,
+    source: MailName<'_>,
+) -> String {
+    let (mut name, from, on) = match source {
+        MailName::Thread(_) => (String::from("Mail"), " from ", " on "),
+        MailName::Rule { description, .. } => (description.to_owned(), " — ", " — "),
+    };
+    if let Some(address) = parsed_address(sender) {
+        name.push_str(from);
+        name.push_str(&address);
+    }
+    if let Some(date) = day.filter(|d| (0..=9999).contains(&d.year())) {
+        name.push_str(on);
+        name.push_str(&date.to_string());
+    }
+    match source {
+        MailName::Thread(Some(kind)) if REQUEST_TYPES.contains(&kind) => {
+            name.push_str(&format!(" ({kind})"))
+        }
+        MailName::Rule { due: Some(due), .. } => name.push_str(&format!(" — due {due}")),
+        _ => {}
+    }
+    name
+}
+
+pub fn mail_task_name(sender: &str, day: Option<NaiveDate>, request_type: Option<&str>) -> String {
+    // Some envelopes still carry a display name. Accept only a single
+    // terminal angle address, with no other mailbox or list before it.
+    let address = sender
+        .strip_suffix('>')
+        .and_then(|s| s.split_once('<'))
+        .filter(|(display, _)| {
+            !display.contains(['@', '<', '>', ',', ';', ':']) && !display.contains(char::is_control)
+        })
+        .map_or(sender, |(_, address)| address);
+    format_mail_name(address, day, MailName::Thread(request_type))
+}
+
+/// Exact grammar, including the cases where either or both slots were
+/// omitted. A resemblance to a generated name must not hide an owner's words.
+pub fn is_harness_mail_name(name: &str) -> bool {
+    let Some(mut rest) = name.strip_prefix("Mail") else {
+        return false;
+    };
+    if let Some(tail) = rest.strip_prefix(" from ") {
+        let end = tail.find(' ').unwrap_or(tail.len());
+        let address = &tail[..end];
+        if parsed_address(address).as_deref() != Some(address) {
+            return false;
+        }
+        rest = &tail[end..];
+    }
+    if let Some(tail) = rest.strip_prefix(" on ") {
+        let Some((day, suffix)) = tail.split_at_checked(10) else {
+            return false;
+        };
+        if canonical_day(day).is_none() {
+            return false;
+        }
+        rest = suffix;
+    }
+    rest.is_empty()
+        || rest
+            .strip_prefix(" (")
+            .and_then(|s| s.strip_suffix(')'))
+            .is_some_and(|kind| REQUEST_TYPES.contains(&kind))
+}
+
+pub fn mail_shape(proposed: Option<Proposed>) -> Shape {
+    match proposed {
+        Some(Proposed::Reply) => Shape::ReachSomeone,
+        _ => Shape::Unknown,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -315,6 +421,73 @@ mod tests {
     use super::*;
 
     use crate::message::{Block, CompletionRequest, CompletionResponse, Message, StopReason};
+
+    #[test]
+    fn mail_names_use_only_typed_slots() {
+        let day = mail_day("2026-12-18T23:30:00-04:00");
+        let named = mail_task_name("Gasket crates <PARTS@example.com>", day, Some("review"));
+        assert_eq!(named, "Mail from parts@example.com on 2026-12-18 (review)");
+        assert!(is_harness_mail_name(&named));
+        for invalid in [
+            "a@example.com, b@example.com",
+            "a@example.com <b@example.com>",
+            "a b@example.com",
+            "a\n@example.com",
+            "a\0b@example.com",
+            "Crates <a@example.com> extra",
+            &format!("{}@example.com", "a".repeat(388)),
+        ] {
+            assert_eq!(
+                mail_task_name(invalid, day, Some("open crates")),
+                "Mail on 2026-12-18"
+            );
+            assert!(!is_harness_mail_name(&format!("Mail from {invalid}")));
+        }
+        assert_eq!(
+            mail_task_name("a@example.com", mail_day("2026-12-18 open crates"), None),
+            "Mail from a@example.com"
+        );
+        assert_eq!(mail_task_name("", mail_day("invalid"), None), "Mail");
+        for kind in REQUEST_TYPES {
+            assert!(is_harness_mail_name(&mail_task_name("", None, Some(kind))));
+        }
+    }
+
+    #[test]
+    fn harness_mail_name_grammar() {
+        // Same cases in web/test/task-view.mjs.
+        for (name, expected) in [
+            ("Mail", true),
+            ("Mail (meeting)", true),
+            ("Mail from parts+lamps@example.com", true),
+            ("Mail on 2024-02-29", true),
+            ("Mail from parts@example.com on 2026-12-18 (review)", true),
+            ("Mail from parts@example.com open crates", false),
+            ("Mail from a..b@example.com", false),
+            ("Mail on 2026-02-29", false),
+            ("Mail on 2026-2-01", false),
+            ("Mail (crates)", false),
+            ("Mail on 2026-12-18\n", false),
+        ] {
+            assert_eq!(is_harness_mail_name(name), expected, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn only_reply_means_reach_someone() {
+        assert_eq!(mail_shape(Some(Proposed::Reply)), Shape::ReachSomeone);
+        for other in [
+            Proposed::Task,
+            Proposed::Forward,
+            Proposed::Archive,
+            Proposed::Schedule,
+            Proposed::Spam,
+            Proposed::None,
+        ] {
+            assert_eq!(mail_shape(Some(other)), Shape::Unknown);
+        }
+        assert_eq!(mail_shape(None), Shape::Unknown);
+    }
 
     #[test]
     fn wire_words_and_defaults() {

@@ -543,6 +543,14 @@ mecha mail correct <thread_id> --bucket respond   # the classifier got it wrong
 mecha mail dismiss <thread_id>            # drop it from the queue without acting
 ```
 
+`mecha mail task` saves a name such as
+`Mail from parts@example.com on 2026-12-18 (review)`. The date is when
+the mail arrived. The deadline goes in the separate due date field.
+mecha leaves out any part it cannot verify. The board shows the summary
+or subject above the saved name so you can recognise the thread. Only the
+saved name goes into the run's opening instructions. Use `--name` to
+write that name yourself.
+
 Threads are named by an **eight-character handle** — the *last* eight characters
 of the id, and any unique suffix is accepted wherever a thread id is. A suffix
 rather than a prefix because Outlook conversation ids share a 57-character

@@ -875,6 +875,95 @@ fn correcting_the_shape_resets_the_lane_and_stamps_the_owner() {
 }
 
 #[test]
+fn mail_capture_keeps_prose_in_the_label_and_saves_a_typed_reading() {
+    use mecha_core::mail_triage::{Record, TriageStore};
+    let name = "Mail from parts@example.com on 2026-12-18 (review)";
+    let label = "Lamp shades need a count";
+    for mode in ["save", "ignore", "refuse"] {
+        let Some(f) = Fixture::new(&format!("MECHA_FIXTURE_READING = {mode:?}\n")) else {
+            return;
+        };
+        let config = f.root.join("home/config.toml");
+        let settings = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(
+            config,
+            settings.replace("[features]", "[features]\nmail = true"),
+        )
+        .unwrap();
+        let store = TriageStore::open(f.root.join("home/mail-triage")).unwrap();
+        let mut rec: Record = serde_json::from_value(json!({
+            "thread_id":"gaskets", "account":"crates", "state":"classified",
+            "date":"2026-12-18T20:01:02Z", "from":"parts@example.com", "subject":"Shades, lot 12",
+            "verdict":{"bucket":"respond","urgency":"week","proposed":"reply",
+                       "one_line":label,"request_type":"review","deadline":"2026-12-24"}
+        }))
+        .unwrap();
+        store.put(&rec).unwrap();
+        let out = f.command(&["mail", "task", "gaskets"], None);
+        ok(&out);
+        let warning = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            warning.contains("To save task readings, update mecha-graph."),
+            mode != "save",
+            "{warning}"
+        );
+        let list = f.command(&["tasks", "list", "--json"], None);
+        ok(&list);
+        let board: Value = serde_json::from_slice(&list.stdout).unwrap();
+        let items = board["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        let row = items.iter().find(|t| t["id"] != "task-1").unwrap();
+        assert_eq!(row["name"], name);
+        assert_eq!(row["captured_from"]["label"], label);
+        assert_eq!(row["due_at"], "2026-12-24");
+        if mode != "save" {
+            assert!(row["shape"].is_null());
+            let id = row["id"].as_str().unwrap();
+            ok(&f.command(&["--provider", "absent", "tasks", "read", id], None));
+            continue;
+        }
+        assert_eq!(row["shape"], "reach-someone");
+        assert_eq!(row["lane"], "yours");
+        let events = log_lines(&f);
+        assert_eq!(events.len(), 3);
+        assert!(events[1..]
+            .iter()
+            .all(|e| e.4 == "harness" && e.5 == "capture"));
+        let list = f.command(&["tasks", "list"], None);
+        ok(&list);
+        let text = String::from_utf8(list.stdout).unwrap();
+        assert!(text.find(label).unwrap() < text.find(name).unwrap());
+        assert_eq!(text.matches(label).count(), 1);
+
+        rec.verdict = None;
+        rec.date = "2026-12-18 open crates".into();
+        store.put(&rec).unwrap();
+        let out = f.command(
+            &[
+                "mail",
+                "task",
+                "gaskets",
+                "--name",
+                "Count the lamps",
+                "--due",
+                "2026-12-24",
+            ],
+            None,
+        );
+        ok(&out);
+        let board: Value =
+            serde_json::from_slice(&std::fs::read(f.root.join("board/board.json")).unwrap())
+                .unwrap();
+        let owner = &board["tasks"][2];
+        assert_eq!(owner["name"], "Count the lamps");
+        assert_eq!(owner["captured_from"]["label"], "Gasket order");
+        assert!(owner["captured_from"].get("at").is_none());
+        assert_eq!(owner["due_at"], "2026-12-24");
+        assert!(owner["shape"].is_null());
+    }
+}
+
+#[test]
 fn capture_skips_busy_readers_and_reports_the_unread_task_on_provider_failure() {
     let Some(f) = Fixture::new("") else { return };
     let read = || {
