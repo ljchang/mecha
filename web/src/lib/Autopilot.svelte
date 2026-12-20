@@ -40,7 +40,7 @@
   const actions = questionActions(replies, {
     load: async () => { await refreshQuestions(); reload(); },
     report: (why) => (error = why),
-    resolved: (id) => alertsClosedWith(notices, id).forEach(markRead),
+    resolved: (id) => alertsClosedWith(notices, id).forEach((alert) => markRead(alert)),
   });
 
   let pause = $state();
