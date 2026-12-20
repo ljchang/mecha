@@ -492,6 +492,10 @@ the next.
   wrote it out. Where the check runs depends on the draft:
   - **A new message names its recipients in its arguments**, so it is
     checked when it is staged, before the work goes on.
+  - **A forward is refused for a job started from a brief.** It
+    names a thread and an address the model wrote, and carries the
+    sender's message and attachments as they are. No deliverable in
+    the brief's set is a forward, so nothing is lost.
   - **A reply names a thread and no address**, and staging fetches no
     thread, so it cannot be checked there. It is checked on the
     release card, which is the owner's act in any case. The card
@@ -512,9 +516,12 @@ the next.
   never the first: it is what an injection hopes the owner clicks
   past.
 - **The end is checked against the blanks.** Each blank is either
-  filled from a recorded source (a reply on an outreach thread, a tool
-  result) or still shown as a blank in the staged draft. A blank is
-  never written over with a guess. This is the question `grounding.rs`
+  filled from the source the brief named for it (the reply on one
+  outreach thread, one tool's result) or still shown as a blank in the
+  staged draft. A fill from anywhere else leaves it a blank. The
+  sender's own message is a recorded result too, so "any recorded
+  source" would let a value the sender planted pass as filled. A blank
+  is never written over with a guess. This is the question `grounding.rs`
   answers, and the check is built on it. One job is several runs, so a
   source is looked up in everything the item's sessions ever held
   (`Session::messages_ever`) and never in a live conversation, where
@@ -561,9 +568,11 @@ the next.
   says no model writes a run's seed, because a model-written seed is
   an unreviewed instruction entering a privileged run. The brief is
   written by a model that read the sender's words, so it is a
-  model-written seed. Neither half of D4's objection holds for it: the
-  owner reads the brief itself before Start, and the run it starts is
-  armed from its first turn, so it is not privileged. Every other run
+  model-written seed. D4's objection does not hold for it: the owner
+  reads the brief itself before Start, and the run it starts is
+  armed from its first turn, so it is not privileged. D4's amendment
+  counts arming a run before its first turn as a harm; here it is
+  done on purpose, and it is what the exception rests on. Every other run
   keeps D4 as it stands.
 
 **What the job may do** is §4's, unchanged, and `TRIFECTA.md` holds the
