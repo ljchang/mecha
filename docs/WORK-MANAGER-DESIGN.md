@@ -488,7 +488,13 @@ the next.
   those under *Goes to*. Both are sets the owner read at Start. An
   address that is only on the incoming thread, such as one the sender
   copied in, is in neither unless the brief wrote it out. No model
-  takes part. The release card marks any such draft as well, as a
+  takes part. A reply's own arguments hold a thread id and no
+  addresses, so the set compared is the one mecha-mail resolves for
+  the thread as it stands when the draft is staged (`held_recipients`
+  in `unified.rs`), against what the brief wrote at Start. A person
+  who joined the thread in between is therefore outside the brief.
+  The existing refusal of a release whose recipients moved after
+  review (`expect_recipients_refusal`) stays as it is, behind this. The release card marks any such draft as well, as a
   second check and never the first: a mark is what an injection hopes
   the owner clicks past.
 - **The end is checked against the blanks.** Each blank is either
