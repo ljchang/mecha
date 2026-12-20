@@ -20,6 +20,13 @@ use tokio::process::Command;
 
 struct Root(PathBuf);
 
+impl Root {
+    /// One fresh directory per test, removed when the test ends.
+    fn new(name: &str) -> Self {
+        Self(std::env::temp_dir().join(format!("{name}-{}", Session::new_id())))
+    }
+}
+
 impl Drop for Root {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
@@ -136,7 +143,7 @@ async fn appraise(home: &Path, work: &Path) -> Value {
 
 #[tokio::test]
 async fn control_and_appraisal_rows_share_one_newest_first_limit() {
-    let root = Root(std::env::temp_dir().join(format!("mecha-control-{}", Session::new_id())));
+    let root = Root::new("mecha-control");
     let home = root.0.join("home");
     let work = root.0.join("work");
     std::fs::create_dir_all(&work).unwrap();
@@ -196,8 +203,7 @@ async fn control_and_appraisal_rows_share_one_newest_first_limit() {
 
 #[tokio::test]
 async fn a_clean_appraisal_is_served_clean_and_a_tainted_one_only_to_the_owner() {
-    let root =
-        Root(std::env::temp_dir().join(format!("mecha-appraisal-store-{}", Session::new_id())));
+    let root = Root::new("mecha-appraisal-store");
     let home = root.0.join("home");
     let work = root.0.join("work");
     std::fs::create_dir_all(&home).unwrap();
