@@ -370,6 +370,20 @@ requests it names have merged. As written: PR #1066 and #1068 edit `Home.svelte`
 `work-tabs.js` and `backlog.rs`; #1058 is about drafts. Steps 1 and 2 touch
 none of them and can start now. Step 3 should wait for #1066 to merge.
 
+**D10. Does a manual schedule run ring the bell?** Ruled 2026-12-20.
+Run now, Run again and `mecha trigger run` follow the owner’s bell rule
+even in a terminal, so a failure rings and a clean finish stays quiet.
+
+**D11. Can you dismiss a parked question?** Ruled 2026-12-20.
+Only the owner can dismiss a question, which clears the ask and its alert
+without resuming the run or changing its task, and nothing expires.
+
+**D12. May a scheduled run that read outside content end on the quiet
+token?** Ruled 2026-12-20: no. The token is text the model writes, so
+mail or a page the run read could ask for it and switch off the one
+report that would show it. Such a run is delivered as "Nothing to
+report." in words (`RunRecord::is_quiet`).
+
 ## 10. Not in this design
 
 - The browser service itself (the vault design owns it).

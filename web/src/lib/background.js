@@ -43,6 +43,7 @@ export const jobState = (s) => (Object.hasOwn(JOB_STATES, s) ? s : 'unknown');
 export function runBadge(row) {
   const state = runState(row.state);
   if (state !== 'done' && state !== 'failed') return RUN_STATES[state];
+  if (row.question_dismissed === true) return { word: 'question dismissed', cls: 'ready' };
   const end = conclusionOf(row.conclusion);
   if (end === 'done' || (end === 'needs-you' && row.question)) return RUN_STATES[state];
   if (end === 'unknown') return RUN_STATES.unknown;

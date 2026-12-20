@@ -166,9 +166,11 @@ choices.
 
 **Autopilot → Runs** shows the newest runs first in each section.
 
-- **Needs you** lists open questions and unread alerts from unattended
-  work. Answer on the card or choose **Abandon** to close a question
-  without resuming. A warning above the question tells you if the run
+- **Needs you** lists open questions and unread run alerts. Answer on
+  the card or choose **Dismiss**. You have five seconds to choose **Undo**.
+  Dismissing clears the alert and keeps the question in history. You
+  can no longer answer it. The run stays stopped and its task stays
+  as it was. Questions never expire. A warning tells you if the run
   had read outside content. A task resumes in the background. An answer
   to a schedule or follow-up continues in its chat. **Drafts** opens a
   waiting draft when the run identifies one, or the list to check.
@@ -189,12 +191,16 @@ follow-ups that woke up in the past seven days. Task runs still in flight
 or waiting for you stay visible. A task whose run disappeared is marked
 unknown. Choose **Open chat** to read the conversation.
 
-The **bell** on every page tells you when unattended work needs you, was
-blocked, failed or ended early. It also reports a scheduled delivery that
-failed. Opening an alert marks it read and scrolls to the run in
+The **bell** on every page tells you when a run needs you, was blocked,
+failed, ended early or could not deliver its result. This includes
+**Run now**, **Run again** and `mecha trigger run`, even while you watch
+the terminal. A clean finish stays quiet. During quiet hours alerts
+wait in the bell until active hours begin.
+
+Opening an alert marks it read and scrolls to the run in
 **Autopilot** if it is still listed. A read alert leaves **Needs you**,
-but an open question stays until you answer or abandon it. You can also
-answer in **Tasks → Review**. Alerts identify tasks and follow-ups by key to keep private
+but an open question stays until you answer or dismiss it. Both actions are
+also available in **Tasks → Review**. Alerts identify tasks and follow-ups by key to keep private
 text out of the preview. If you close the app, unread alerts wait for
 your next visit. Clearing the bell leaves newer arrivals unread.
 

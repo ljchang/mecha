@@ -3623,6 +3623,7 @@ text = "Tell me the truth early."
             workspace: None,
             taint: crate::agent::Taint::default(),
             asked_at: "2026-08-28T00:00:00Z".into(),
+            dismissed_at: None,
             answered_at: (status != "open").then(|| "2026-08-28T01:00:00Z".to_string()),
             answer: (status == "answered").then(|| "personal".to_string()),
             goal: None,

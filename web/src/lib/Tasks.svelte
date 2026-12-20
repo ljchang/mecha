@@ -111,6 +111,7 @@
   }
 
   const replies = $state(questionState());
+  $effect(() => actions.attach());
   const actions = questionActions(replies, {
     load, watch,
     report: (why, q) => {

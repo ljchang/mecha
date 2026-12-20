@@ -27,7 +27,7 @@
 //!
 //! Deliberately **not** a second approval surface: nothing here is approved.
 //! It is a question store, and the only thing a person does to an item is
-//! answer it or give up on it.
+//! answer it or close it without an answer.
 //!
 //! Store conventions are the outbox's, for the same reasons: one pretty JSON
 //! per item so `$EDITOR` and `git diff` work on it, temp-sibling-and-rename so
@@ -85,7 +85,8 @@ impl Resume {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Question {
     pub id: String,
-    /// `open` | `answered` | `abandoned`.
+    /// Only OPEN can be answered. Keep this a string so newer words
+    /// load as closed on older readers too.
     pub status: String,
     /// The question as the model put it.
     pub question: String,
@@ -124,9 +125,11 @@ pub struct Question {
     pub asked_at: String,
     #[serde(default)]
     pub answered_at: Option<String>,
-    /// What the owner said. `None` while open, and on an abandoned question —
-    /// giving up is not an answer, and recording it as one would put words in
-    /// their mouth in the transcript the resume writes.
+    /// A write-once owner decision. No answer or resume accompanies it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dismissed_at: Option<String>,
+    /// What the owner said. Only answered questions have an answer.
+    /// A dismissal or abandonment must never become a transcript turn.
     #[serde(default)]
     pub answer: Option<String>,
     /// The goal the run put beside its question, when it put one
@@ -155,16 +158,53 @@ pub struct Question {
     pub trigger: Option<String>,
 }
 
-/// The three states a question can be in. Named so a reader elsewhere
+/// The states a question can be in. Named so a reader elsewhere
 /// (`appraisal::of_session`) cannot spell one wrong — `frontdoor`'s own
 /// constants exist for the same reason.
 pub const OPEN: &str = "open";
 pub const ANSWERED: &str = "answered";
 pub const ABANDONED: &str = "abandoned";
+pub const DISMISSED: &str = "dismissed";
 
 impl Question {
     pub fn is_open(&self) -> bool {
         self.status == OPEN
+    }
+
+    pub fn is_dismissed(&self) -> bool {
+        self.status == DISMISSED
+    }
+
+    /// Shared by both front ends and the final check under the writer lock.
+    pub fn ensure_answerable(&self) -> Result<()> {
+        anyhow::ensure!(
+            !self.is_dismissed(),
+            "This question was dismissed and cannot be answered."
+        );
+        anyhow::ensure!(self.is_open(), "This question is already {}.", self.status);
+        Ok(())
+    }
+
+    /// Task transcripts can span several delegations. In a newest-first
+    /// listing, only the latest ask for this task and session can describe
+    /// its last parked turn. Respect the workflow's run boundary when known.
+    pub fn dismissed_for_run<'a>(
+        items: &'a [Self],
+        task: &str,
+        session: &str,
+        since: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Option<&'a Self> {
+        items
+            .iter()
+            .find(|q| q.task_id.as_deref() == Some(task) && q.session_id == session)
+            .filter(|q| {
+                q.is_dismissed()
+                    && since.is_none_or(|start| {
+                        q.asked_at
+                            .parse::<chrono::DateTime<chrono::Utc>>()
+                            .is_ok_and(|at| at >= start)
+                    })
+            })
     }
 
     /// The question itself, without the goal line rendered above it.
@@ -244,8 +284,12 @@ impl QuestionStore {
         &self.root
     }
 
-    fn path(&self, id: &str) -> PathBuf {
-        self.root.join(format!("{id}.json"))
+    fn path(&self, id: &str) -> Result<PathBuf> {
+        anyhow::ensure!(
+            Path::new(id).file_name() == Some(std::ffi::OsStr::new(id)),
+            "Invalid question id."
+        );
+        Ok(self.root.join(format!("{id}.json")))
     }
 
     /// Take the writer lock. Held across a read-modify-write, never across an
@@ -328,7 +372,7 @@ impl QuestionStore {
     }
 
     pub fn get(&self, id: &str) -> Result<Question> {
-        let text = std::fs::read_to_string(self.path(id))
+        let text = std::fs::read_to_string(self.path(id)?)
             .with_context(|| format!("no such question: {id}"))?;
         serde_json::from_str(&text).with_context(|| format!("unreadable question: {id}"))
     }
@@ -368,7 +412,7 @@ impl QuestionStore {
     }
 
     pub fn put(&self, q: &Question) -> Result<()> {
-        let path = self.path(&q.id);
+        let path = self.path(&q.id)?;
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, serde_json::to_string_pretty(q)?)?;
         std::fs::rename(&tmp, &path)?;
@@ -426,6 +470,7 @@ impl QuestionStore {
             workspace,
             taint,
             asked_at: chrono::Utc::now().to_rfc3339(),
+            dismissed_at: None,
             answered_at: None,
             answer: None,
             goal,
@@ -467,17 +512,25 @@ impl QuestionStore {
     ) -> Result<Question> {
         let _lock = self.lock()?;
         let mut q = self.find(id)?;
-        anyhow::ensure!(
-            q.is_open(),
-            "question {} is already {} — answering it again would resume a conversation that \
-             already moved on",
-            q.id,
-            q.status
-        );
+        q.ensure_answerable()?;
         first(&q)?;
         q.status = ANSWERED.into();
         q.answered_at = Some(chrono::Utc::now().to_rfc3339());
         q.answer = Some(answer.to_string());
+        self.put(&q)?;
+        Ok(q)
+    }
+
+    /// Append the decision to the question under the same lock as an
+    /// answer. Publish the closed status and its time in a single rename.
+    pub fn dismiss(&self, id: &str) -> Result<Question> {
+        // An empty prefix would match the only question in a store.
+        anyhow::ensure!(!id.trim().is_empty(), "Which question?");
+        let _lock = self.lock()?;
+        let mut q = self.find(id)?;
+        anyhow::ensure!(q.is_open(), "This question is already {}.", q.status);
+        q.status = DISMISSED.into();
+        q.dismissed_at = Some(chrono::Utc::now().to_rfc3339());
         self.put(&q)?;
         Ok(q)
     }
@@ -775,6 +828,40 @@ mod tests {
         assert_eq!(q.task_id.as_deref(), Some("task-9"));
         assert_eq!(s.open_items().unwrap().len(), 1);
         assert_eq!(s.get(&q.id).unwrap().options.len(), 2);
+    }
+
+    #[test]
+    fn dismissing_a_legacy_question_preserves_the_ask_and_never_begins_a_turn() {
+        let (_dir, store) = store("dismiss");
+        std::fs::write(
+            store.path("q-old").unwrap(),
+            r#"{"id":"q-old","status":"open","question":"Which file?",
+            "session_id":"s","task_id":"task","asked_at":"2025-01-01T00:00:00Z"}"#,
+        )
+        .unwrap();
+        let old = store.open_items().unwrap().pop().unwrap();
+        assert_eq!(old.resume, Resume::Background);
+        assert!(old.dismissed_at.is_none());
+        assert!(store.dismiss("").is_err());
+        let dismissed = store.dismiss("old").unwrap();
+        assert!(store.open_items().unwrap().is_empty());
+        assert!(store.dismiss("q-old").is_err());
+        assert!(store.abandon("q-old").is_err());
+        let err = store
+            .answer_with("q-old", "small", |_| panic!("must never resume"))
+            .unwrap_err();
+        assert!(err.to_string().contains("dismissed"));
+        let (items, skipped) = store.items_counting().unwrap();
+        assert_eq!((items.len(), skipped), (1, 0));
+        let kept = &items[0];
+        assert!(kept.is_dismissed());
+        assert_eq!(kept.dismissed_at, dismissed.dismissed_at);
+        chrono::DateTime::parse_from_rfc3339(kept.dismissed_at.as_deref().unwrap()).unwrap();
+        assert!(kept.answer.is_none() && kept.answered_at.is_none());
+        assert_eq!(kept.question, old.question);
+        assert_eq!(kept.asked_at, old.asked_at);
+        assert_eq!(kept.task_id, old.task_id);
+        assert_eq!(kept.session_id, old.session_id);
     }
 
     #[test]

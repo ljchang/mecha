@@ -29,7 +29,7 @@ pub struct Args {
 pub enum Cmd {
     /// What is waiting on you (default).
     List {
-        /// Include answered and abandoned questions — the history.
+        /// Include answered, dismissed and abandoned questions.
         #[arg(long)]
         all: bool,
     },
@@ -60,9 +60,18 @@ pub enum Cmd {
     },
     /// Give up on a question without answering it. The run is not resumed.
     Abandon { question: String },
+    /// Close the question without resuming the run or changing its task.
+    Dismiss { question: String },
 }
 
 pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
+    // A run's shell can invoke the CLI too, including the older verb.
+    if matches!(args.cmd, Some(Cmd::Dismiss { .. } | Cmd::Abandon { .. })) {
+        anyhow::ensure!(
+            super::actor::acting_actor() == mecha_core::closure::Actor::Owner,
+            "Only the owner can dismiss a question."
+        );
+    }
     match args.cmd.unwrap_or(Cmd::List { all: false }) {
         Cmd::List { all } => list(all),
         Cmd::Show { question } => show(&question),
@@ -71,6 +80,14 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             unattended,
             answer,
         } => answer_and_resume(global, &question, &answer.join(" "), unattended).await,
+        Cmd::Dismiss { question } => {
+            let q = store()?.dismiss(&question)?;
+            println!(
+                "Question {} dismissed. The run did not resume.",
+                short(&q.id)
+            );
+            Ok(())
+        }
         Cmd::Abandon { question } => {
             let q = store()?.abandon(&question)?;
             // `short`, not `&id[..8]` — the head of a `Session::new_id` is a
@@ -114,7 +131,7 @@ fn list(all: bool) -> Result<()> {
     println!("\n{} question(s)", items.len());
     if items
         .iter()
-        .any(|q| q.resume == mecha_core::questions::Resume::Chat)
+        .any(|q| q.is_open() && q.resume == mecha_core::questions::Resume::Chat)
     {
         println!("{WEB_ONLY}: answer it in the web app (Tasks → Review) — it resumes in its chat");
     }
@@ -133,7 +150,7 @@ fn list_line(q: &Question) -> String {
     let mark = if q.taint.untrusted { " ⚠" } else { "" };
     // Said on the line, before the owner types `questions answer` and is
     // refused: only the web app answers a chat question.
-    let web = if q.resume == mecha_core::questions::Resume::Chat {
+    let web = if q.is_open() && q.resume == mecha_core::questions::Resume::Chat {
         format!(" {WEB_ONLY}")
     } else {
         String::new()
@@ -184,8 +201,11 @@ fn show(id: &str) -> Result<()> {
         }
     }
     println!("session  {}", q.session_id);
-    if q.resume == mecha_core::questions::Resume::Chat {
+    if q.is_open() && q.resume == mecha_core::questions::Resume::Chat {
         println!("resumes  in its chat — answer it in the web app (Tasks → Review)");
+    }
+    if let Some(at) = &q.dismissed_at {
+        println!("dismissed {at}");
     }
     if let Some(a) = &q.answer {
         println!(
@@ -228,9 +248,7 @@ async fn answer_and_resume(
 ) -> Result<()> {
     let store = store()?;
     let q = store.find(id)?;
-    if !q.is_open() {
-        bail!("question {} is already {}", short(&q.id), q.status);
-    }
+    q.ensure_answerable()?;
     // **A chat question is answered in the web app, and nothing here
     // consumes it** (A2). Its answer is the owner's own turn in the chat the
     // run asked from — the page's approver, its mode, steerable — which only
@@ -388,7 +406,6 @@ async fn answer_and_resume(
     }
     prepared.restore_loaded_skills(&prior.messages);
 
-    mecha_core::archive::reopened(&path, &meta.id);
     let session = Session { meta, path };
 
     // The same surface the asking run had: it still may not close its own
@@ -418,27 +435,30 @@ async fn answer_and_resume(
         route.set_session_id(&q.session_id);
     }
 
-    // After the withhold and the insert, never before: `RunConfig::of` reads
-    // the registry at call time, so an earlier append records a surface that
-    // never existed — one still holding `kg_task_update`, still missing
-    // `ask_user`. `mecha replay` rebuilds the run from this.
-    session.append(&Record::Config(mecha_core::session::RunConfig::of(
-        &prepared.agent,
-        &prepared.config,
-        &prepared.provider_name,
-        &prepared.levers_off,
-        Some(&prepared.rules),
-    )))?;
-
     let staged_before = staged_ids(&q.session_id);
     let tctx = std::sync::Arc::clone(&prepared.agent.context().tools);
 
-    // Claim the workflow before consuming the question or changing board/run
-    // state. A refused launch must leave the owner's answer retryable.
-    let workflow = q
-        .task_id
-        .as_deref()
-        .map(|id| {
+    // A dismissal can win during setup. Recheck under the question
+    // lock before claiming the task, then release it before any board RPC.
+    let mut workflow = None;
+    let run_markers = super::tasks::markers()?;
+    let recorded_q = questions.answer_with(&q.id, answer, |_| {
+        mecha_core::archive::reopened(&session.path, &session.meta.id);
+        // After the withhold and the insert, never before: `RunConfig::of` reads
+        // the registry at call time, so an earlier append records a surface that
+        // never existed — one still holding `kg_task_update`, still missing
+        // `ask_user`. `mecha replay` rebuilds the run from this.
+        session.append(&Record::Config(mecha_core::session::RunConfig::of(
+            &prepared.agent,
+            &prepared.config,
+            &prepared.provider_name,
+            &prepared.levers_off,
+            Some(&prepared.rules),
+        )))?;
+
+        // Claim the workflow before consuming the question. A refused launch
+        // leaves the owner's answer retryable.
+        if let Some(id) = q.task_id.as_deref() {
             let store = mecha_core::workflow::WorkflowStore::default_store()?;
             let guard = store.start_task(
                 id,
@@ -452,22 +472,13 @@ async fn answer_and_resume(
                 w.outbox_root = prepared.config.outbox.dir.clone();
                 Ok(())
             })?;
-            Ok::<_, anyhow::Error>((store, id.to_string(), guard))
-        })
-        .transpose()?;
-
-    // The resumed run is a run: it sets `waiting_on` to the agent, so every
-    // surface renders "mecha is on it" *and a stop button* — and without a
-    // marker that button found nothing to stop, printed "nothing is running",
-    // and left the card pulsing at a run that carried on. A run visible as
-    // running must be stoppable by the same token.
-    let run_markers = super::tasks::markers()?;
-    if let Some(task) = q.task_id.as_deref() {
-        // Named with its transcript, like the first run of this task was:
-        // a resumed delegation is a run like any other, and a `resume`
-        // elsewhere must be able to see that this process holds the file.
-        run_markers.mark_running_for(task, None, Some(&q.session_id))?;
-    }
+            // A run visible as running must be stoppable. Name its transcript
+            // too, so a concurrent resume sees that this process holds it.
+            run_markers.mark_running_for(id, None, Some(&q.session_id))?;
+            workflow = Some((store, id.to_string(), guard));
+        }
+        Ok(())
+    })?;
 
     // The ball comes back to the agent for as long as the run lasts. Without
     // this the board would say the task is waiting on *you* while a run is
@@ -494,11 +505,6 @@ async fn answer_and_resume(
             Err(e) => eprintln!("warning: the board still says you hold {task}: {e:#}"),
         }
     }
-
-    // Recorded before the run, so a run that dies still leaves the question
-    // closed and the answer on file. The alternative loses the owner's words
-    // and asks them the same thing again.
-    let recorded_q = questions.answer(&q.id, answer)?;
 
     let mut convo = prior;
     let text = format!(

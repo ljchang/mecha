@@ -511,15 +511,10 @@ async fn read_until_n(response: &mut reqwest::Response, needle: &str, n: usize) 
     .unwrap()
 }
 
-/// Step 3b: `serve` mounts its voice facade only with voice calls on at
-/// start. The facade is a second listener that cannot refuse per request, so
-/// with `voice = false` and a `--voice-port` nothing may listen there, and
-/// the note says why (review of #452: the positive case alone left the guard
-/// unmeasured — deleting it kept every other test green).
-#[tokio::test]
-async fn serve_does_not_mount_the_voice_facade_with_calls_off() {
-    let root = std::env::temp_dir().join(format!("mecha-serve-nofacade-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+// A real daemon and its CLI children, with no model requests.
+async fn serve_without_voice(
+    root: &std::path::Path,
+) -> (tokio::process::Child, std::net::TcpListener, u16, u16) {
     let home = root.join("home");
     let work = root.join("work");
     std::fs::create_dir_all(&home).unwrap();
@@ -551,6 +546,9 @@ async fn serve_does_not_mount_the_voice_facade_with_calls_off() {
             "test@example.com",
         ])
         .env("MECHA_HOME", &home)
+        .env("HOME", &home)
+        .env_remove("MECHA_QUESTIONS_DIR")
+        .env_remove(mecha_core::closure::POSTURE_ENV)
         .env("MECHA_SESSION_KIND", "test")
         .env_remove("ANTHROPIC_API_KEY")
         .env_remove("OPENAI_API_KEY")
@@ -581,6 +579,84 @@ async fn serve_does_not_mount_the_voice_facade_with_calls_off() {
     })
     .await
     .expect("serve came up");
+    (child, provider, port, voice_port)
+}
+
+// The unit-test router runs inside a test binary. Only the real daemon
+// can show that the owner route spawns a CLI child that passes the gate.
+#[tokio::test]
+async fn a_dismissed_question_leaves_needs_you_and_refuses_a_stale_answer() {
+    let root = std::env::temp_dir().join(format!("mecha-dismiss-{}", uuid::Uuid::new_v4()));
+    let (mut child, _provider, port, _) = serve_without_voice(&root).await;
+    let store = mecha_core::questions::QuestionStore::open(root.join("home/questions")).unwrap();
+    let q = store
+        .park(
+            "Which file?",
+            vec![],
+            "s",
+            None,
+            None,
+            Default::default(),
+            None,
+        )
+        .unwrap();
+    let url = format!("http://127.0.0.1:{port}/api/questions");
+    let client = reqwest::Client::new();
+    let listing = || async {
+        client
+            .get(&url)
+            .header("Tailscale-User-Login", "test@example.com")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await
+            .unwrap()
+    };
+    let post = |verb: &str, body: serde_json::Value| {
+        client
+            .post(format!("{url}/{verb}"))
+            .header("Tailscale-User-Login", "test@example.com")
+            .header("X-Mecha-Request", "1")
+            .json(&body)
+            .send()
+    };
+    assert_eq!(listing().await["items"][0]["id"], q.id);
+    let response = post("dismiss", serde_json::json!({"question": q.id}))
+        .await
+        .unwrap();
+    assert!(
+        response.status().is_success(),
+        "{}",
+        response.text().await.unwrap()
+    );
+    assert!(store.get(&q.id).unwrap().is_dismissed());
+    assert_eq!(listing().await["items"], serde_json::json!([]));
+    let response = post(
+        "answer",
+        serde_json::json!({"question": q.id, "answer":"small"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::CONFLICT);
+    assert!(response.text().await.unwrap().contains("dismissed"));
+    let _ = child.kill().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Step 3b: `serve` mounts its voice facade only with voice calls on at
+/// start. The facade is a second listener that cannot refuse per request, so
+/// with `voice = false` and a `--voice-port` nothing may listen there, and
+/// the note says why (review of #452: the positive case alone left the guard
+/// unmeasured — deleting it kept every other test green).
+#[tokio::test]
+async fn serve_does_not_mount_the_voice_facade_with_calls_off() {
+    let root = std::env::temp_dir().join(format!("mecha-serve-nofacade-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (mut child, provider, _, voice_port) = serve_without_voice(&root).await;
+    let log_path = root.join("serve.log");
     let facade = tokio::net::TcpStream::connect(("127.0.0.1", voice_port)).await;
     let log = std::fs::read_to_string(&log_path).unwrap();
     let _ = child.kill().await;

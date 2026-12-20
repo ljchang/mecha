@@ -36,6 +36,7 @@
   const notices = $derived(longer ?? listing);
   const runs = $derived(runsOf(body, questions, notices, boardOn));
   const replies = $state(questionState());
+  $effect(() => actions.attach());
   const actions = questionActions(replies, {
     load: async () => { await refreshQuestions(); reload(); },
     report: (why) => (error = why),

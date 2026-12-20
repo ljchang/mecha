@@ -56,8 +56,13 @@ order for both designs from here. Open work:
   a scratch home against an unreachable model, and no real schedule has
   failed that way yet. In `WORK-MANAGER-DESIGN.md` §12, W7 asks
   for nothing to be built, and W6 puts the holding reply after the
-  Reply owed lane (§13) has been used, so it is owed then. No decision
-  in either design is open.
+  Reply owed lane (§13) has been used, so it is owed then. D10 to D12
+  were ruled on 2026-12-20 and are built (a failed manual run rings, a
+  parked question can be dismissed, a run that read outside content
+  never goes quiet). No decision in `AUTOPILOT-DESIGN.md` is open. Once
+  #1172 merges, `WORK-MANAGER-DESIGN.md` §12 holds W16 to W20 as ruled
+  and three open ones, W21 to W23, each designed to its stricter answer
+  until ruled.
 - **A task run recorded by a build before #1122 reads `unknown` in the
   feed**, for as long as it stays in the window the feed reads.
 - **A torn line in the notification log survives every cut**, and the

@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clock::{Clock, SystemClock};
 use crate::conclusion::Conclusion;
+use crate::questions::QuestionStore;
 use crate::trigger::RunRecord;
 use crate::workflow::WorkflowRun;
 
@@ -151,16 +152,16 @@ impl Notification {
         }
     }
 
-    /// The notification a scheduled run's ledger row calls for, if any. A
-    /// run that is done, stopped by a person, skipped or unknown rings
-    /// nobody. Neither does one the owner started by hand
-    /// (`mecha trigger run`): they are watching it, and it is not a
-    /// scheduled run to be labelled as one. Nor does a retry that failed
-    /// again: the slot's first failure already rang.
+    /// Manual starts follow the owner's rule even in a terminal. A
+    /// scheduled retry that fails again already rang for its slot.
     pub fn of_trigger_run(record: &RunRecord) -> Option<Self> {
         let conclusion = record.conclusion();
-        let started_by = StartedBy::Schedule;
-        if record.manual || record.repeats_a_failure() || !started_by.rings(conclusion) {
+        let started_by = if record.manual {
+            StartedBy::Owner
+        } else {
+            StartedBy::Schedule
+        };
+        if record.repeats_a_failure() || !started_by.rings(conclusion) {
             return None;
         }
         Some(Notification {
@@ -290,12 +291,25 @@ impl<'a> Fold<'a> {
         Ok(log)
     }
 
+    // The question can close before its run posts or while the bell is
+    // closed. Join by exact id, never by shared session or by page position.
+    // Missing or unreadable evidence cannot silence an alert.
+    fn dismissed(n: &Notification) -> bool {
+        n.question.as_deref().is_some_and(|id| {
+            QuestionStore::open_existing_default()
+                .and_then(|s| s.get(id).ok())
+                .is_some_and(|q| q.id == id && q.is_dismissed())
+        })
+    }
+
     fn cut(&self) -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
         let mut written = 0;
         for (place, n, line) in &self.posts {
             let read = self.read.get(&n.id);
-            if self.total - place >= HISTORY && (*place <= self.cleared || read.is_some()) {
+            if self.total - place >= HISTORY
+                && (*place <= self.cleared || read.is_some() || Self::dismissed(n))
+            {
                 continue;
             }
             if *place > written + 1 {
@@ -465,7 +479,8 @@ impl NotificationStore {
             .posts
             .into_iter()
             .map(|(place, n, _)| {
-                let read = place <= log.cleared || log.read.contains_key(&n.id);
+                let read =
+                    place <= log.cleared || log.read.contains_key(&n.id) || Fold::dismissed(&n);
                 Item {
                     read,
                     held: quiet && !read,
@@ -798,11 +813,23 @@ mod tests {
         let mut skipped = RunRecord::started("morning", None, false);
         skipped.status = RunStatus::SkippedStale;
         assert!(Notification::of_trigger_run(&skipped).is_none());
+    }
 
-        // A run started by hand failed in front of the person who ran it.
-        let mut by_hand = RunRecord::started("morning", None, true);
-        by_hand.status = RunStatus::Error;
-        assert!(Notification::of_trigger_run(&by_hand).is_none());
+    #[test]
+    fn manual_runs_use_the_owner_bell_rule() {
+        let mut row = RunRecord::started("morning", None, true);
+        assert_eq!(row.conclusion(), Conclusion::Done);
+        assert!(Notification::of_trigger_run(&row).is_none());
+        row.staged = 1;
+        let draft = Notification::of_trigger_run(&row).expect("review a staged draft");
+        assert_eq!(draft.started_by, StartedBy::Owner);
+        assert_eq!(draft.conclusion, Conclusion::NeedsYou);
+        row.staged = 0;
+        row.status = RunStatus::Waiting;
+        row.question_id = Some("q".into());
+        let ask = Notification::of_trigger_run(&row).expect("answer a question");
+        assert_eq!(ask.question.as_deref(), Some("q"));
+        assert_eq!(ask.conclusion, Conclusion::NeedsYou);
     }
 
     /// The same row always names the same notification, which is what makes

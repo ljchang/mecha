@@ -87,7 +87,8 @@ pub(super) struct RunResult {
 /// Only finished runs with a chat can be unread. Several follow-ups can
 /// share one chat, so each uses its workflow id.
 fn run_id(r: &RunRow) -> Option<String> {
-    if !matches!(r.state, RunState::Done | RunState::Failed) {
+    // Dismissal did not resume the run. There is no new answer to review.
+    if r.question_dismissed || !matches!(r.state, RunState::Done | RunState::Failed) {
         return None;
     }
     let session = r.session.as_deref().filter(|s| !s.trim().is_empty())?;

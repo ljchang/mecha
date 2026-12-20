@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Run now**, **Run again** and `mecha trigger run` ring the bell on
+  failure or when a run needs you. A clean finish stays quiet.
+- **Dismiss** closes a parked question and clears its alert. You have
+  five seconds to undo it on the web. The question stays in history,
+  the run stays stopped and its task is unchanged. The terminal command
+  is `mecha questions dismiss QUESTION_ID`.
+
 - **Autopilot and Results** now mark a result read when you open its
   chat or choose **Mark read**. This also clears earlier unread results
   from the same schedule. Results no longer asks you to rate runs, and

@@ -13,7 +13,7 @@
   const locked = $derived(busy || starting === t.id);
   const state = $derived(stateOf(t, questions, plan));
   const action = $derived(commentAction(t, questions));
-  const outcome = $derived(conclusionOf(t.run?.conclusion).replaceAll('-', ' '));
+  const outcome = $derived(t.run?.question_dismissed ? 'question dismissed' : conclusionOf(t.run?.conclusion).replaceAll('-', ' '));
   const current = $derived(plan?.find((i) => i.status === 'in_progress')?.content);
   const turn = $derived(t.run?.turn ?? (!t.run?.recorded ? t.run?.turns : null));
   const tool = $derived(t.run?.current_tool ?? t.run?.tool);
@@ -45,7 +45,8 @@
     if (r.tool_errors) bits.push(`${r.tool_errors} failed`);
     if (r.tool_denied) bits.push(`${r.tool_denied} refused`);
     if (r.ended_on_failed_call) bits.push('stopped on a failed call');
-    if (r.stop_cause && r.stop_cause !== 'completed') bits.push(`stopped: ${r.stop_cause}`);
+    if (r.question_dismissed) bits.push('question dismissed');
+    else if (r.stop_cause && r.stop_cause !== 'completed') bits.push(`stopped: ${r.stop_cause}`);
     return bits.length ? bits.join(' · ') : null;
   }
 

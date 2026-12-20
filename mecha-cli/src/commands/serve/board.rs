@@ -123,6 +123,7 @@ fn attach_runs(board: &mut serde_json::Value, dir: &std::path::Path) {
         })
         .unwrap_or_default();
 
+    let mut questions = None;
     for task in items.iter_mut() {
         // **A board that says the agent has it, with no run behind it.** Not
         // rewritten here — this reads stores and never heals them, doctor's
@@ -140,6 +141,21 @@ fn attach_runs(board: &mut serde_json::Value, dir: &std::path::Path) {
             continue;
         };
         task["run"] = run_summary(dir, &id);
+        if matches!(
+            task["run"]["stop_cause"].as_str(),
+            Some("parked" | "interrupted") | None
+        ) {
+            let items = questions.get_or_insert_with(|| {
+                mecha_core::questions::QuestionStore::open_existing_default()
+                    .and_then(|s| s.items().ok())
+                    .unwrap_or_default()
+            });
+            if task["id"].as_str().is_some_and(|task| {
+                mecha_core::questions::Question::dismissed_for_run(items, task, &id, None).is_some()
+            }) {
+                task["run"]["question_dismissed"] = true.into();
+            }
+        }
     }
 }
 
@@ -2264,6 +2280,47 @@ mod tests {
             serde_json::json!(true),
             "and the one that was delegated is answered for"
         );
+    }
+
+    #[test]
+    fn a_dismissed_question_changes_only_the_run_summary_on_its_task() {
+        let home = crate::testenv::HomeGuard::new("dismissed-board");
+        let store = mecha_core::questions::QuestionStore::open(home.dir.join("questions")).unwrap();
+        let dir = tmpdir("dismissed");
+        let id = "20260826T090000-dddddddd";
+        let s = session(&dir, id);
+        let q = store
+            .park(
+                "Which file?",
+                vec![],
+                id,
+                Some("task".into()),
+                None,
+                Default::default(),
+                None,
+            )
+            .unwrap();
+        s.append(&Record::Outcome(RunStats {
+            stop_cause: Some(StopCause::Parked),
+            ..RunStats::default()
+        }))
+        .unwrap();
+        let mut board = serde_json::json!({"items":[{"id":"task","session":id,"status":"waiting","waiting_on":"owner"}]});
+        attach_runs(&mut board, &dir);
+        assert!(board["items"][0]["run"]["question_dismissed"].is_null());
+        store.dismiss(&q.id).unwrap();
+        attach_runs(&mut board, &dir);
+        let task = &board["items"][0];
+        assert_eq!(task["run"]["question_dismissed"], true);
+        assert_eq!(task["status"], "waiting");
+        assert_eq!(task["waiting_on"], "owner");
+        s.append(&Record::Outcome(RunStats {
+            stop_cause: Some(StopCause::Completed),
+            ..RunStats::default()
+        }))
+        .unwrap();
+        attach_runs(&mut board, &dir);
+        assert!(board["items"][0]["run"]["question_dismissed"].is_null());
     }
 
     /// **The last outcome wins.** A session is resumed by answering a

@@ -154,8 +154,8 @@ type Stamp = Result<Option<(u64, u64, i64, i64)>, ()>;
 /// The file's identity, length and change time. An error reads as
 /// a change, so the next listing reports it instead of the stream going
 /// quiet over a store it cannot see.
-fn stamp(root: &std::path::Path) -> Stamp {
-    match std::fs::metadata(NotificationStore::at(root).log_path()) {
+fn stamp(path: &std::path::Path) -> Stamp {
+    match std::fs::metadata(path) {
         Ok(meta) => Ok(Some((
             meta.ino(),
             meta.len(),
@@ -190,9 +190,24 @@ fn stream(
                 let now = {
                     let root = root.clone();
                     let clock = clock.clone();
-                    tokio::task::spawn_blocking(move || (stamp(&root), quiet(clock.as_ref())))
-                        .await
-                        .unwrap_or_else(|e| (Err(()), Err(format!("checking notifications: {e}"))))
+                    tokio::task::spawn_blocking(move || {
+                        // QuestionStore publishes by rename, changing the directory
+                        // even when no new notification line is written.
+                        let questions = mecha_core::questions::QuestionStore::default_root()
+                            .map(|dir| stamp(&dir))
+                            .unwrap_or(Err(()));
+                        (
+                            (stamp(&NotificationStore::at(root).log_path()), questions),
+                            quiet(clock.as_ref()),
+                        )
+                    })
+                    .await
+                    .unwrap_or_else(|e| {
+                        (
+                            (Err(()), Err(())),
+                            Err(format!("checking notifications: {e}")),
+                        )
+                    })
                 };
                 if seen.as_ref() != Some(&now) {
                     let listing = {
@@ -317,6 +332,59 @@ mod tests {
             .await
             .expect("the stream outlived shutdown");
         assert!(ended.is_none(), "the stream ends at shutdown");
+    }
+
+    #[tokio::test]
+    async fn dismissal_clears_only_its_own_alert_even_when_held_or_posted_late() {
+        let home = crate::testenv::HomeGuard::new("bell-dismiss");
+        let questions =
+            mecha_core::questions::QuestionStore::open(home.dir.join("questions")).unwrap();
+        let q = questions
+            .park(
+                "Which file?",
+                vec![],
+                "s",
+                None,
+                None,
+                Default::default(),
+                None,
+            )
+            .unwrap();
+        let root = NotificationStore::root_under(&home.dir);
+        let bell = NotificationStore::open(&root).unwrap();
+        let mut ask = note("ask");
+        ask.question = Some(q.id.clone());
+        ask.session = Some("s".into());
+        ask.conclusion = Conclusion::NeedsYou;
+        bell.post(&ask).unwrap();
+        bell.post(&Notification {
+            id: "other".into(),
+            question: None,
+            ..ask.clone()
+        })
+        .unwrap();
+        let mut body = stream(
+            root,
+            CancellationToken::new(),
+            Duration::from_millis(10),
+            Arc::new(SystemClock),
+        )
+        .into_body()
+        .into_data_stream();
+        assert_eq!(next_event(&mut body).await["unread"], 2);
+        questions.dismiss(&q.id).unwrap();
+        assert_eq!(next_event(&mut body).await["unread"], 1);
+        bell.post(&Notification {
+            id: "late".into(),
+            ..ask
+        })
+        .unwrap();
+        let held = bell.list_for_bell(10, true).unwrap();
+        assert_eq!(held.waiting, 1);
+        assert_eq!(held.items.len(), 3);
+        for item in held.items {
+            assert_eq!(item.read, item.notification.id != "other");
+        }
     }
 
     #[tokio::test]

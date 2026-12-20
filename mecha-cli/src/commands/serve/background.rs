@@ -147,6 +147,9 @@ pub(super) struct RunRow {
     pub session: Option<String>,
     /// The parked question, for a `waiting` row's link to Tasks → Review.
     pub question: Option<String>,
+    /// Live owner decision, separate from how the run ended.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub question_dismissed: bool,
     /// What had entered the run's conversation. `None` is not recorded,
     /// which the page shows as unknown, never as clean.
     pub taint: Option<Taint>,
@@ -172,6 +175,40 @@ pub(super) struct RunRow {
 }
 
 impl RunRow {
+    fn dismissed(&mut self, id: &str) {
+        self.question = Some(id.into());
+        self.question_dismissed = true;
+        // A parked trigger's ledger summary still says "waiting on you".
+        self.summary = None;
+        self.state = RunState::Done;
+        self.detail = Some("You dismissed the question.".into());
+    }
+
+    // Missing evidence leaves the ledger's waiting state intact. A newer
+    // closed word is unknown until we know how to display it.
+    fn join_question(&mut self, questions: Option<&QuestionStore>, id: &str) {
+        self.question = Some(id.into());
+        let Some(q) = questions.and_then(|store| store.get(id).ok()) else {
+            return;
+        };
+        match q.status.as_str() {
+            mecha_core::questions::OPEN => return,
+            mecha_core::questions::DISMISSED => return self.dismissed(id),
+            mecha_core::questions::ANSWERED => {
+                self.detail = Some("You answered the question in its chat.".into());
+            }
+            mecha_core::questions::ABANDONED => {
+                self.detail = Some("you gave up on its question".into());
+            }
+            other => {
+                self.state = RunState::Unknown;
+                self.detail = Some(format!("its question is {other}"));
+                return;
+            }
+        }
+        self.state = RunState::Done;
+    }
+
     fn set_ending(&mut self, ending: Ending) {
         self.conclusion = Some(ending.conclusion);
         self.blocked_by = ending.blocked_by;
@@ -192,6 +229,7 @@ impl RunRow {
             retry_at: None,
             session: None,
             question: None,
+            question_dismissed: false,
             taint: None,
             summary: None,
             detail: None,
@@ -301,9 +339,9 @@ fn task_rows(board: &serde_json::Value, now: DateTime<Utc>) -> anyhow::Result<Se
         QuestionStore::at(QuestionStore::default_root()?).items_counting()?;
     // The question store lists newest first. Keep the first per task.
     let mut open = HashMap::new();
-    for q in questions.into_iter().filter(|q| q.is_open()) {
-        if let Some(task) = q.task_id {
-            open.entry(task).or_insert(q.id);
+    for q in questions.iter().filter(|q| q.is_open()) {
+        if let Some(task) = q.task_id.as_deref() {
+            open.entry(task).or_insert(q.id.clone());
         }
     }
     let mut rows = Vec::new();
@@ -363,6 +401,24 @@ fn task_rows(board: &serde_json::Value, now: DateTime<Utc>) -> anyhow::Result<Se
             stalled,
             transcript,
         );
+        // Older parks recorded an interruption or no outcome. A question
+        // survives either, but cannot describe a later completed turn.
+        let could_have_parked = matches!(
+            turn.stats.as_ref().and_then(|s| s.stop_cause),
+            None | Some(StopCause::Parked | StopCause::Interrupted)
+        );
+        if could_have_parked && !stalled && matches!(row.state, RunState::Done | RunState::Unknown)
+        {
+            if let Some(q) = mecha_core::questions::Question::dismissed_for_run(
+                &questions,
+                task,
+                session,
+                start.map(|e| e.at),
+            ) {
+                row.dismissed(&q.id);
+                row.set_ending(turn.ending(false, true));
+            }
+        }
         row.run_id = run.and_then(|w| w.run_id.clone());
         row.started_by = run.map_or(StartedBy::Unknown, |w| w.started_by);
         let closed = matches!(t["status"].as_str(), Some("done" | "dropped"));
@@ -447,28 +503,6 @@ fn delegated_row(
         );
     }
     row
-}
-
-/// What became of a parked question, when the question store can say it
-/// was closed: the run's state now, and why. `None` — open, or not
-/// readable — leaves the run's own record standing: the ledger's `waiting`
-/// is never overruled by a store that could not be read. Only `answered`
-/// and `abandoned` reach `done`; a status this build cannot name (the store
-/// is append-only, and a newer build may widen it) is `unknown`, never done
-/// (review of #906).
-fn closed_question(questions: Option<&QuestionStore>, id: &str) -> Option<(RunState, String)> {
-    let q = questions?.get(id).ok()?;
-    if q.is_open() {
-        return None;
-    }
-    Some(match q.status.as_str() {
-        mecha_core::questions::ANSWERED => (
-            RunState::Done,
-            "answered — it went on as your turn in its chat".into(),
-        ),
-        mecha_core::questions::ABANDONED => (RunState::Done, "you gave up on its question".into()),
-        other => (RunState::Unknown, format!("its question is {other}")),
-    })
 }
 
 /// The first line of a ledger summary, bounded for a list.
@@ -563,7 +597,7 @@ pub(super) fn trigger_row(
     sessions: Option<&Path>,
     questions: Option<&QuestionStore>,
 ) -> RunRow {
-    let (mut state, mut detail) = match r.status {
+    let (state, detail) = match r.status {
         RunStatus::Ok => (
             RunState::Done,
             r.notify_error
@@ -586,17 +620,6 @@ pub(super) fn trigger_row(
             Some("a status this build cannot name".into()),
         ),
     };
-    if state == RunState::Waiting {
-        match &r.question_id {
-            Some(id) => {
-                if let Some((now, said)) = closed_question(questions, id) {
-                    state = now;
-                    detail = Some(said);
-                }
-            }
-            None => detail = Some("waiting, with no question recorded".into()),
-        }
-    }
     let mut row = RunRow::new(Kind::Trigger, r.trigger.clone(), state);
     if r.manual {
         row.started_by = StartedBy::Owner;
@@ -608,6 +631,12 @@ pub(super) fn trigger_row(
     row.taint = trigger_taint(r, sessions);
     row.summary = first_line(&r.summary);
     row.detail = detail;
+    if state == RunState::Waiting {
+        match &r.question_id {
+            Some(id) => row.join_question(questions, id),
+            None => row.detail = Some("waiting, with no question recorded".into()),
+        }
+    }
     row.set_ending(r.ending_in(sessions));
     row
 }
@@ -687,11 +716,7 @@ pub(super) fn follow_up_row(
         match e.kind.as_str() {
             FOLLOW_UP_ASKED => {
                 row.state = RunState::Waiting;
-                row.question = Some(e.detail.clone());
-                if let Some((now, said)) = closed_question(questions, &e.detail) {
-                    row.state = now;
-                    row.detail = Some(said);
-                }
+                row.join_question(questions, &e.detail);
             }
             FOLLOW_UP_ANSWERED => row.state = RunState::Done,
             _ => {
@@ -1743,6 +1768,68 @@ mod tests {
             "{}",
             serde_json::to_string(&hung).unwrap()
         );
+    }
+
+    #[test]
+    fn a_dismissed_question_is_history_for_each_kind_of_run() {
+        let home = crate::testenv::HomeGuard::new("dismissed-feed");
+        let store = QuestionStore::open(home.dir.join("questions")).unwrap();
+        let q = store
+            .park(
+                "Which crate holds the gaskets?",
+                vec![],
+                "s",
+                Some("task".into()),
+                None,
+                Taint::default(),
+                None,
+            )
+            .unwrap();
+        let now = Utc::now();
+        let mut schedule = run("check", RunStatus::Waiting, now);
+        schedule.summary = "waiting on you: Which crate holds the gaskets?".into();
+        schedule.question_id = Some(q.id.clone());
+        schedule.session_id = Some("s".into());
+        let mut follow = follow_up("check", "Tally the gasket crates", Some(now));
+        follow.record(FOLLOW_UP_WOKEN, "s", now);
+        follow.record(FOLLOW_UP_ASKED, q.id.clone(), now);
+        let board = serde_json::json!({"items":[{"id":"task","session":"s","status":"waiting","waiting_on":"owner"}]});
+        let sessions = Session::default_dir().unwrap();
+        std::fs::create_dir_all(&sessions).unwrap();
+        let outcome = RunStats {
+            stop_cause: Some(StopCause::Parked),
+            ended_at: Some(now),
+            ..Default::default()
+        };
+        std::fs::write(
+            sessions.join("s.jsonl"),
+            serde_json::to_vec(&mecha_core::session::Record::Outcome(outcome)).unwrap(),
+        )
+        .unwrap();
+        let feed = || {
+            [
+                trigger_row(&schedule, None, Some(&store)),
+                follow_up_row(&follow, None, Some(&store)).unwrap(),
+                rows(&task_rows(&board, now).unwrap()).remove(0),
+            ]
+        };
+        for r in feed() {
+            assert_eq!(r.state, RunState::Waiting);
+        }
+        store.dismiss(&q.id).unwrap();
+        for r in feed() {
+            assert_eq!(r.state, RunState::Done, "{:?}", r.kind);
+            assert_eq!(r.conclusion, Some(Conclusion::NeedsYou));
+            assert_eq!(r.question.as_ref(), Some(&q.id));
+            assert_eq!(r.detail.as_deref(), Some("You dismissed the question."));
+            assert!(r.summary.is_none());
+            assert!(super::super::results::History::default()
+                .result(&r)
+                .is_none());
+        }
+        // Legacy task records may have only a question and a session link.
+        std::fs::write(sessions.join("s.jsonl"), "").unwrap();
+        assert!(rows(&task_rows(&board, now).unwrap())[0].question_dismissed);
     }
 
     #[test]

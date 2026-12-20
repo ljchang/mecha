@@ -254,6 +254,9 @@ pub fn today() -> Result<serde_json::Value> {
             match e.kind.as_str() {
                 FOLLOW_UP_WOKEN => Some("Woken in its chat; the run is going".to_string()),
                 FOLLOW_UP_ANSWERED => Some("Answered in its chat".to_string()),
+                FOLLOW_UP_ASKED if w.question_dismissed(&e.detail) => {
+                    Some("You dismissed the question.".to_string())
+                }
                 FOLLOW_UP_ASKED => {
                     Some("Asked you a question — answer it in Tasks → Review".to_string())
                 }

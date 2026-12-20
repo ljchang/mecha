@@ -7360,12 +7360,22 @@ has. The workflow launch gate runs before the question is answered, the board
 moves to the agent, or a running marker is written. Cancellation, unmet
 dependencies and store failures must leave the question open for retry.
 
+**Dismissal is a decision about one question** (D11 in
+`AUTOPILOT-DESIGN.md`). `QuestionStore::dismiss` adds a write-once
+`dismissed_at` and sets `status` to `dismissed` in the same atomic save.
+The question and its provenance stay on file. Older readers accept the
+string, ignore the added field and allow answers only for `open`.
+`QuestionStore::answer_with` checks under the same lock before a chat
+turn or a task claim can begin. Dismissal starts neither and leaves
+the board alone. Both ways to close without answering require
+`Actor::Owner`, since a run's shell can invoke a CLI verb too.
+
 Two rules on the surfaces over it. **Reading is a store read and every
 mutation is a `mecha …` child**, which is `review.rs`'s split rather than
 `board.rs`'s — the question store is mecha's own type, where the board
 belongs to another repository and must go through MCP or become a second
-reader of somebody else's schema. And **the two mutations spawn
-differently**: abandoning writes one record and is synchronous, while
+reader of somebody else's schema. And **the mutations spawn
+differently**. Dismissing or abandoning writes one record synchronously, while
 answering is a whole agent run and detaches, with `--unattended` — which is
 load-bearing rather than ergonomic, because an interactive agent spawned with
 `/dev/null` on stdin takes EOF as a refusal and files every one as
@@ -9898,8 +9908,8 @@ Completion is evidence, never the model's last sentence. `check_evidence` reads
 bounded regular files through `ToolCtx::resolve` or confirmed outbox delivery.
 No checks, unknown checks, missing records and failed reads cannot verify. Today
 rereads artifacts; closure rechecks and preserves the separate owner gate on graph
-task closure. Rejected drafts and abandoned questions are resolved owner decisions;
-they do not block a corrected outcome, but never satisfy an explicit delivery
+task closure. Rejected drafts and dismissed or abandoned questions are resolved
+owner decisions. They do not block a corrected outcome or satisfy a delivery
 check. `Workflow::close` preserves that checked evidence while sharing the bounded
 event append path. Cancellation is separate from completion, but both block new
 task, chat and trigger runs until the owner explicitly reopens the workflow.
@@ -10063,6 +10073,9 @@ notification listing. Reading an alert never closes a question, and a
 stale alert cannot reopen one. Questions outlive the seven-day window.
 `RunQuestion.svelte` and `questionActions` keep the warning, the typed
 answer and the detached child's startup grace together on both pages.
+The shared Dismiss button waits `HOLD_MS` for Undo. The feed reads
+`question_dismissed` from the question record and keeps the run's original
+`Conclusion`. A dismissal has no new result for `results::run_id` to list.
 `stopTask` and `scheduleAction` also serve the original panes. Drafts
 owns review. `draftRoute` looks up a pending id only on a tap.
 
@@ -10261,7 +10274,10 @@ the app's shell.
   checks the newest post for that task and session, including read posts.
   Searching only unread posts could attach an earlier delegation's alert
   to a later one.
-- **Only an unattended run that passes `StartedBy::rings` is posted.**
+- **`StartedBy::rings` decides which conclusions reach the bell.**
+  `Notification::of_trigger_run` uses `StartedBy::Owner` for a manual
+  start, including an attended terminal, and `StartedBy::Schedule` for
+  an automatic one. Both keep `Source::Schedule`.
   `Source` identifies the record. `StartedBy` identifies who started
   that run. A manager's attempt rings only for `NeedsYou` because the
   owner loses nothing if the attempt fails. An absent or unrecognised
@@ -10300,8 +10316,14 @@ the app's shell.
   or enter the page's set of ids already seen for toasts. Autopilot's
   `hasMoreUnread` counts both ready and waiting items when fetching a
   longer list or warning that some alerts are missing.
-- **The stream watches the file and the clock.** Other processes write to
-  the log, so there is no channel to subscribe to.
+- **Dismissing clears only the linked alert.** `NotificationStore::list_for_bell`
+  checks the exact question id before counting ready or held posts, as
+  does `Fold::cut` before retiring history. A question can be dismissed
+  before the run posts, and another run can share its session. Missing
+  or unreadable evidence leaves the alert alone.
+- **The stream watches the log, the question directory and the clock.**
+  An atomic question save changes the directory even if no bell line changes.
+  Other processes write to the log, so there is no channel to subscribe to.
   `GET /api/notifications/events` re-sends the folded listing when the
   file changes, including a same-length replacement, or when the quiet
   state changes. Reading `Clock` on each check releases held items even
@@ -10370,6 +10392,8 @@ failure rings as any failure does. A retry that fails again does not
 success. Nothing is held, so nothing has to be released: an earlier
 shape that kept the bell until the last attempt needed a release step,
 and every crash window in it was a failure nobody heard about.
+A manual row has no attempt. Its failure rings independently even
+between retries of the same schedule (D10).
 
 **Use the model's calls from the run being shown.** `RunRecord::ending_in`
 skips the transcript when the ledger records zero refusals and no blocked

@@ -1373,6 +1373,11 @@ fn api() -> gate::Owned {
             axum::routing::post(questions::answer),
         )
         .at(
+            "/api/questions/dismiss",
+            Owner::Core,
+            axum::routing::post(questions::dismiss),
+        )
+        .at(
             "/api/questions/abandon",
             Owner::Core,
             axum::routing::post(questions::abandon),
@@ -2690,6 +2695,7 @@ mod tests {
             ("/api/proposals/{store}", Owner::ProposalStore),
             ("/api/chat/{key}/send", Owner::ChatKey),
             ("/api/questions", Owner::Core),
+            ("/api/questions/dismiss", Owner::Core),
             ("/api/background", Owner::Core),
             ("/api/notifications", Owner::Core),
             ("/api/notifications/read", Owner::Core),
@@ -3141,6 +3147,27 @@ mod tests {
             !csp.contains("https:"),
             "no external origin may ever appear in the CSP"
         );
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_can_dismiss_a_question() {
+        for (login, expected) in [
+            ("visitor@example.invalid", StatusCode::FORBIDDEN),
+            ("owner@example.com", StatusCode::BAD_REQUEST),
+        ] {
+            let request = Request::builder()
+                .method("POST")
+                .uri("/api/questions/dismiss")
+                .header(TAILSCALE_LOGIN, login)
+                .header("x-mecha-request", "1")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"question":""}"#))
+                .unwrap();
+            assert_eq!(
+                test_router().oneshot(request).await.unwrap().status(),
+                expected
+            );
+        }
     }
 
     #[tokio::test]
