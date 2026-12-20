@@ -90,19 +90,22 @@ pub async fn tasks(State(state): St) -> Response {
 
 /// Derive the offer here, even if a graph sends a field with that name.
 fn attach_reading(row: &mut serde_json::Value) {
-    use mecha_core::capture::{offer, Lane, Shape};
+    use crate::commands::tasks::{mail_name, open_task, AGENT};
+    use mecha_core::capture::{lane_of, offer, Lane, Shape};
     use serde_json::json;
     let shape = serde_json::from_value::<Shape>(row["shape"].clone()).ok();
     let lane = serde_json::from_value::<Lane>(row["lane"].clone()).ok();
     row["shape"] = json!(shape);
     row["lane"] = json!(lane);
-    let eligible = crate::commands::tasks::open_task(row)
+    let eligible = open_task(row)
         && row["session"].is_null()
         && row["run"].is_null()
-        && row["waiting_on"] != crate::commands::tasks::AGENT
-        && row["captured_from"]["kind"] != "mail"
-        && lane == Some(Lane::Mecha);
-    if let Some(words) = shape.filter(|_| eligible).and_then(offer) {
+        && row["waiting_on"] != AGENT
+        && matches!(lane, Some(Lane::Mecha | Lane::Shared));
+    if let Some(words) = shape
+        .filter(|&s| eligible && lane == Some(lane_of(s, mail_name(row))))
+        .and_then(offer)
+    {
         row["offer"] = json!(words);
     } else if let Some(fields) = row.as_object_mut() {
         fields.remove("offer");
@@ -1504,36 +1507,67 @@ pub async fn notes(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn only_an_open_unstarted_lookup_for_mecha_has_an_offer() {
+    fn only_an_open_unstarted_task_in_its_offered_lane_has_an_offer() {
         use serde_json::json;
-        let mut task =
-            json!({"status":"next","shape":"look-up","lane":"mecha","offer":"untrusted"});
-        super::attach_reading(&mut task);
-        assert_eq!(
-            task["offer"],
-            "mecha can look this up and say where it found the answer."
-        );
-        for (field, value) in [
-            ("status", json!("done")),
-            ("status", json!("future")),
-            ("session", json!("lamp")),
-            ("run", json!({})),
-            ("waiting_on", json!("mecha")),
-            ("lane", json!("shared")),
-            ("lane", json!("yours")),
-            ("lane", json!("future")),
-            ("shape", json!("decide")),
-            ("shape", json!("future")),
-            ("shape", json!(null)),
-            ("captured_from", json!({"kind":"mail"})),
+        let lookup = "mecha can look this up and say where it found the answer.";
+        let contact = "mecha can find the contact details or draft the message for you to send.";
+        for (shape, lane, mail_name, words) in [
+            ("look-up", "mecha", None, lookup),
+            ("reach-someone", "shared", None, contact),
+            (
+                "reach-someone",
+                "shared",
+                Some("Mail from parts@example.com"),
+                contact,
+            ),
         ] {
-            let mut other = task.clone();
-            other[field] = value.clone();
-            super::attach_reading(&mut other);
-            assert!(other.get("offer").is_none(), "{other}");
-            if field == "lane" && value == "future" {
-                assert_eq!(other["lane"], "yours");
+            let mut task = json!({"status":"next","shape":shape,"lane":lane,"offer":"untrusted",
+                                  "name":mail_name.unwrap_or("Check the lamps")});
+            if mail_name.is_some() {
+                task["captured_from"] = json!({"kind":"mail","label":"Count the crates"});
             }
+            super::attach_reading(&mut task);
+            assert_eq!(task["offer"], words);
+            for (field, value) in [
+                ("status", json!("done")),
+                ("status", json!("dropped")),
+                ("status", json!("future")),
+                ("session", json!("lamp")),
+                ("run", json!({})),
+                ("waiting_on", json!("mecha")),
+                (
+                    "lane",
+                    json!(if lane == "shared" { "mecha" } else { "shared" }),
+                ),
+                ("lane", json!("yours")),
+                ("lane", json!("future")),
+                ("shape", json!("assemble-and-draft")),
+                ("shape", json!("decide")),
+                ("shape", json!("future")),
+                ("shape", json!(null)),
+            ] {
+                let mut other = task.clone();
+                other[field] = value.clone();
+                super::attach_reading(&mut other);
+                assert!(other.get("offer").is_none(), "{other}");
+                if field == "lane" && value == "future" {
+                    assert_eq!(other["lane"], "yours");
+                }
+            }
+        }
+        for (shape, lane, name) in [
+            ("look-up", "mecha", Some("Mail")),
+            (
+                "reach-someone",
+                "shared",
+                Some("Mail from parts@example.com open crates"),
+            ),
+            ("reach-someone", "shared", None),
+        ] {
+            let mut task = json!({"status":"next","shape":shape,"lane":lane,"offer":"untrusted",
+                                  "name":name,"captured_from":{"kind":"mail"}});
+            super::attach_reading(&mut task);
+            assert!(task.get("offer").is_none(), "{task}");
         }
     }
 

@@ -28,6 +28,7 @@
 // answered, and fails the docs build when one is not.
 
 import * as fx from './fixtures.js';
+import { canOffer, defaultLane } from '../lib/task-view.js';
 
 // Who a staged reply goes to, as `mecha-mail reply-recipients` answers:
 // the newest sender, who wrote after the draft was staged.
@@ -296,12 +297,13 @@ export const ROUTES = [
     if (status) row.status = status;
     if (shape) {
       row.shape = shape;
-      row.lane = shape === 'look-up' && row.captured_from?.kind !== 'mail' ? 'mecha' : 'yours';
+      row.lane = defaultLane(row);
+    }
+    if (lane && lane !== 'yours' && lane !== defaultLane(row)) {
+      return new Response('You can’t choose that option for this kind of task.', { status: 400 });
     }
     if (lane) row.lane = lane;
-    row.offer = row.shape === 'look-up' && row.lane === 'mecha' && !row.session
-      && !['done', 'dropped'].includes(row.status) && row.captured_from?.kind !== 'mail'
-      ? 'mecha can look this up and say where it found the answer.' : null;
+    row.offer = canOffer(row) ? fx.taskOffers[row.shape] : null;
     return { ok: true, closure: null };
   }],
   ['POST', /^\/api\/tasks\/plan$/, (_url, _, init) => ({

@@ -1188,7 +1188,7 @@ server says so instead of showing an empty board.
 | `add` | `--project <NAME>` | parent project — **must already name a node on the graph**; an unknown name is an error, not an implicit node |
 | `add` | `--context <TAG>` | GTD context, e.g. `@email`, `@lab` |
 | `read` | `[ID] [--recent] [--limit N] [--json]` | Read the names of open tasks without a reading, oldest first. Skip generated mail names. The default limit is three. An ID selects one task. `--recent` restricts the selection to the last seven days. |
-| `lane` | `<ID> yours\|mecha\|shared` | Choose who takes the task. Tasks from mail stay yours. |
+| `lane` | `<ID> yours\|mecha\|shared` | Choose `yours` or the default for this task. |
 | `shape` | `<ID> <SHAPE>` | Correct the reading and reset who takes the task. |
 | `set` | `<ID>` | the task's node id, from `tasks list` |
 | `set` | `--status <S>` | `working`, `next`, `inbox`, `scheduled`, `waiting`, `done`, `dropped` |
@@ -1217,8 +1217,10 @@ fields. Saving notes starts no work. Use `tasks work --note` to give a
 run an instruction.
 
 The shapes are `list-item`, `reach-someone`, `assemble-and-draft`,
-`look-up`, `decide`, `wait-for`, `owner-only` and `unknown`. Only a
-`look-up` outside mail defaults to `mecha`. All others default to `yours`.
+`look-up`, `decide`, `wait-for`, `owner-only` and `unknown`. A
+`look-up` outside mail defaults to `mecha`. A `reach-someone` task defaults
+to `shared`. For mail, that requires the default name mecha gives the
+task. All other tasks default to `yours`.
 Only you can correct a reading or change who takes the task. Neither
 command starts a run.
 

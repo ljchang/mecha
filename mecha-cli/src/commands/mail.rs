@@ -3280,7 +3280,7 @@ async fn task(
                 &prepared,
                 id,
                 shape,
-                capture::lane_of(shape, true),
+                capture::lane_of(shape, Some(&name)),
             )
             .await
             {

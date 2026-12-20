@@ -48,9 +48,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Task cards now show who can take a task and offer to look up answers.
-  You can correct the reading or change who takes the task. Work starts
-  when you choose **Start**.
+- Task cards now offer to look up answers or help you contact someone.
+  On a **Shared** task, mecha can find contact details or prepare a draft
+  for you to send. This includes suggested replies you turn into tasks
+  with the default mail name. Work starts when you choose **Start**.
+  Existing tasks keep their setting. Choose **Share with mecha** to see
+  the offer on an earlier **Contact someone** task.
 
 - **Muse Glimmer 1.5 30B in the model catalog** (`mecha model add
   muse-glimmer-1.5-30b`, 128 GB machines), with its vision projector and

@@ -63,18 +63,33 @@ export const SHAPES = [
   ['unknown', 'Unsure'],
 ];
 
+// Mirror capture::lane_of for moves and as a second check on server offers.
+export function defaultLane(t) {
+  const mail = t.captured_from?.kind === 'mail';
+  if (t.shape === 'look-up' && !mail) return 'mecha';
+  if (t.shape === 'reach-someone' && (!mail || isHarnessMailName(t.name))) return 'shared';
+  return 'yours';
+}
+
+export function canOffer(t, lane = defaultLane(t)) {
+  return lane !== 'yours' && t.lane === lane
+    && ['working', 'next', 'inbox', 'scheduled', 'waiting'].includes(t.status)
+    && t.session == null && t.run == null && t.waiting_on !== AGENT;
+}
+
 export function readingOf(t) {
   const shape = t.shape == null ? '' : SHAPES.some(([key]) => key === t.shape) ? t.shape : 'unknown';
   const mine = t.lane !== 'mecha' && t.lane !== 'shared';
-  const mail = t.captured_from?.kind === 'mail';
+  const lane = defaultLane(t);
+  let move = null;
+  if (shape && !mine) move = { label: 'Keep it mine', lane: 'yours' };
+  else if (lane === 'shared') move = { label: 'Share with mecha', lane };
+  else if (lane === 'mecha') move = { label: 'Hand to mecha', lane };
   return {
     shape,
     chip: !shape ? null : mine ? 'Yours' : t.lane === 'shared' ? 'Shared' : "mecha's",
-    move: !shape || mail ? null : mine
-      ? { label: 'Hand to mecha', lane: 'mecha' }
-      : { label: 'Keep it mine', lane: 'yours' },
-    offer: shape === 'look-up' && t.lane === 'mecha' && !mail && !closed(t)
-      && !t.session && !t.run && !running(t) ? t.offer : null,
+    move,
+    offer: typeof t.offer === 'string' && canOffer(t, lane) ? t.offer : null,
   };
 }
 

@@ -601,9 +601,13 @@ that design, it says so, and it is built once.
    **2026-12-20.** Built the reading, lanes, owner corrections and the
    look-up offer.
    **2026-12-20.** Harness-written names for mail tasks are built (§4).
-   Still ahead are work for every other shape and turning a shape to *do*.
+   Turning a shape to *do* is still ahead.
 6. **Steps and the plan**, then `reach-someone` and
    `assemble-and-draft`.
+   **2026-12-20.** By the owner's ruling, the `reach-someone` offer was
+   built ahead of steps and the plan. **Start** launches one background
+   run to find contact details or stage a draft for the owner to send.
+   `assemble-and-draft` waits for the plan.
 7. **Asks as one list**, and their listing in the morning briefing. The
    bell is the channel (W5); the briefing only lists what is still open
    (W9). This is the Needs you section
