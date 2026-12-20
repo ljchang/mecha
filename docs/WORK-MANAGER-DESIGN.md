@@ -253,7 +253,9 @@ One card for a task wherever it shows. Opened, it has four parts.
   these, and on a task seeded from a mail thread they derive from what a
   third party sent. So they carry the run's taint badge, and when
   outside content was in the run's conversation they sit behind the
-  same warning a parked question does today. They are never copied into
+  same warning a parked question does today. In the work row of a mail
+  job §9.1 draws this as one provenance mark a row, and keeps the
+  warning for text about to leave. They are never copied into
   Activity, the bell or the log. This keeps both promises: §4 puts the
   plan in front of the owner, who must be able to read it to approve
   it, and Activity stays words the harness chose.
@@ -480,7 +482,11 @@ the next.
 - **The end is checked against the blanks.** Each blank is either
   filled from a recorded source (a reply on an outreach thread, a tool
   result) or still shown as a blank in the staged draft. A blank is
-  never written over with a guess.
+  never written over with a guess. This is the question `grounding.rs`
+  answers, and the check is built on it. One job is several runs, so a
+  source is looked up in everything the item's sessions ever held
+  (`Session::messages_ever`) and never in a live conversation, where
+  a compacted result is only a marker that it went stale.
 
 **The planning conversation.**
 
@@ -535,9 +541,15 @@ that opens a message's link by its position could be argued as
   `mail_events.rs` writes two words: `classified`, for a thread
   arriving in the inbox, and `replied`, for mecha's own reply released
   through the outbox. Neither is another person's answer arriving on a
-  thread mecha started. So the request step adds a third word to that
-  log, for an answer arriving on an outreach thread, written by the
-  harness from the thread's id and never from the message's text. The
+  thread mecha started, and a release of anything but a reply writes
+  no line at all (`reply_target` knows one tool). So §9.1 needs four
+  new words in that log, each written by the harness from ids and
+  never from a message's text, and each landing in the step that
+  first does the thing: *a request sent* and *an answer arriving on
+  an outreach thread*, in the request step; *a nudge sent*, in the
+  nudge step, written by the nudge's own path since it does not pass
+  through the outbox; and *a deliverable sent as a new message*, in
+  the Start step, since only a reply has a word today. The
   log is built to take a new word: an older build counts it as
   unknown. Each wake is its own run: its own row on Autopilot, its
   own bell decision and its own optional verdict. So **the item groups
@@ -601,6 +613,8 @@ counted by item and never by run row, since one job is several runs.
 - **"Declined" is the offer's word.** "Dismissed" is a run's verdict.
   D2 of `AUTOPILOT-DESIGN.md` ruled it out on 2026-12-19; until that is
   built the code still accepts it, and old lines carry it after.
+
+**What the record is for.**
 
 - **It makes kinds of work countable**: declining a review, booking an
   appointment, filing a fact, seeing a reference letter through.
@@ -815,8 +829,12 @@ list, which a model wrote and the owner approved.
 §14 refuses automatic sending of anything.
 - Yes, for a nudge only: fixed harness wording, to a recipient the
   owner approved in the brief, after a wait the owner set. No model
-  writes it, which is the case `TRIFECTA.md` keeps apart for scheduled
-  pushes (recommended).
+  writes it (recommended). `TRIFECTA.md` keeps scheduled pushes apart
+  on two counts: no model in the path, and one host fixed in code. A
+  nudge meets the first. For the second it has only the owner's
+  approval of that recipient at Start, which is a weaker thing: the
+  address came from a brief a model wrote. A nudge also skips the
+  outbox, so its path writes its own line in the mail event log.
 - No. A nudge is a staged draft like any other.
 
 **W18. Which threads get an offer?**
@@ -835,6 +853,9 @@ list, which a model wrote and the owner approved.
 - A fixed height.
 
 **W21. What may wake a waiting job?**
+Until this is ruled the build wakes on nothing: every message on an
+outreach thread is one ask of the owner (§13). That is stricter than
+either answer.
 - Only a message from the person asked, once for each request.
   Anything else on that thread becomes one ask of the owner
   (recommended).
@@ -926,7 +947,7 @@ yet start; the planning conversation filling the brief; Start, with the
 brief as the run's prompt and the reply staged on the thread; requests
 to other people and the wait for their answers, which begins with the
 event for an answer arriving on an outreach thread (`mail_events.rs`
-has none today); the nudge, if W17 is
+has none today, nor one for a request sent); the nudge, if W17 is
 ruled. **Two of these steps are built to the safer answer until the
 owner rules otherwise.** Until W16 is ruled, Start stages each request
 and the owner releases each by itself. Until W21 is ruled, no message
