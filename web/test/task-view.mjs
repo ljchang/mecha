@@ -113,6 +113,11 @@ test('generated mail names match the Rust grammar', () => {
     ['Mail on 2026-12-18\n', false],
   ]) assert.equal(isHarnessMailName(name), expected, name);
   assert.equal(isHarnessMailName('Mail from ' + 'a'.repeat(388) + '@example.com'), false);
+  // The request types are the Rust list's, read from its source.
+  const rust = readFileSync(new URL('../../mecha-core/src/mail_triage.rs', import.meta.url), 'utf8');
+  const types = [...rust.match(/pub const REQUEST_TYPES[^;]*;/)[0].matchAll(/"([a-z-]+)"/g)].map(([, t]) => t);
+  assert.ok(types.length >= 8, 'the Rust list was found');
+  for (const t of types) assert.ok(isHarnessMailName(`Mail (${t})`), t);
 });
 
 test('the card shows a mail label above the generated name only', () => {
