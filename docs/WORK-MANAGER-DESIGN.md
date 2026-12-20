@@ -392,7 +392,9 @@ for.
 ### 9.1 The work row: a brief agreed beside the thread
 
 Added 2026-12-19, from the owner's conversation that day; W16 to W20
-were ruled the day after. §9 says a
+were ruled the day after. In the words of `AUTOPILOT-DESIGN.md` §3 the
+work here is a task producing runs; "job" below means that task and
+its runs together, and is not a word for the web app's labels. §9 says a
 thread can wait on work. This says how that work is agreed: in Mail,
 beside the thread, before a run starts. The owner's words: "I don't
 think just passing a string instruction is enough for the email
@@ -554,20 +556,31 @@ the next.
   instead. Until that is ruled they take the warning too.
 - **It fills the brief and sends nothing**, the shape `mail_write` has
   with the compose form.
-- **The job's prompt is the approved brief, and the job is armed on
-  both counts before its first turn**: it holds private data and it
-  holds outside content. This is a property of being started from a
-  brief. It is not read off the planning conversation's recorded
-  taint, which could be missing a count, or missing altogether for a
-  brief made from a template. It rides in `Trigger::prompt_taint`. The
-  owner read the brief, so this is stricter than the owner's own
-  accept in `TRIFECTA.md`, and it is the opposite of what the existing
-  path does: `job_proposal::trigger_for` gives a prompt the owner
-  accepted no taint, and `carried_taint` gives none where the record
-  shows no outside content. A Start built on either would run a model-written prompt
-  for a turn with `http_fetch` still open. So Start sets both counts
-  itself, and a test holds that a job started from a brief is armed
-  before its first turn whatever the planning conversation recorded.
+- **The prompt is the approved brief, and every run the item starts
+  is armed on both counts before its first turn**: it holds private
+  data and it holds outside content. This is a property of being
+  started from a brief. It is not read off the planning conversation's
+  recorded taint, which could be missing a count, or missing
+  altogether for a brief made from a template. It holds for the run
+  Start begins and for each wake after it: a wake is a new
+  conversation, and would otherwise start clean with the same
+  model-written prompt.
+- **Nothing carries that mark today, so the Start step writes it.**
+  The work is a task producing runs (§3 of `AUTOPILOT-DESIGN.md`), and
+  a task's run begins from an empty taint; it has one only when it
+  resumes a session. `Trigger::prompt_taint` does this for a
+  schedule's run and nothing reads it for a task's. So the mark is
+  recorded on the item with the brief, and the path that starts a
+  task's run reads it before the first turn. The owner read the brief,
+  so this is stricter than the owner's own accept in `TRIFECTA.md`,
+  and the opposite of the nearest existing code:
+  `job_proposal::trigger_for` gives a prompt the owner accepted no
+  taint, and `carried_taint` gives none where the record shows no
+  outside content. A Start built on either would run a model-written
+  prompt for a turn with `http_fetch` still open. A test holds that a
+  run started from a brief is armed before its first turn whatever
+  the planning conversation recorded, and a second holds it for a
+  wake.
 - **This changes D4 of `TASK-AGENT-DESIGN.md` for these jobs only.** D4
   says no model writes a run's seed, because a model-written seed is
   an unreviewed instruction entering a privileged run. The brief is
@@ -1048,27 +1061,34 @@ that design, it says so, and it is built once.
     design.
 
 §9.1 adds to steps 6 to 8 and is built with them, in this order, each
-its own pull request: the brief's record and its log lines, with
-nothing reading them, which is also a pull request in mecha-graph
-since the item's lines are new events in its task log (step 1's
-rule), of a kind that log does not hold yet: an offer shown is not a
-move from one status to another; the row, showing an offer and a brief it cannot
-yet start; the planning conversation filling the brief; Start, with the
-brief as the run's prompt, the run armed on both counts before its
-first turn and a test holding that, the blanks check with its walk
-across an item's sessions, the reply or new message staged, and the
-word for a deliverable sent as a new message; requests
-to other people and the wait for their answers, which begins with the
-event for an answer arriving on an outreach thread (`mail_events.rs`
-has none today, nor one for a request sent); the nudge, as a staged
-draft in fixed wording (W17). **Three of these steps are built to the safer answer until the owner
+its own pull request:
+
+1. **The brief's record and its log lines**, with nothing reading
+   them. This is also a pull request in mecha-graph, since the item's
+   lines are new events in its task log (step 1's rule), of a kind that
+   log does not hold yet: an offer shown is not a move from one status
+   to another.
+2. **The row**, showing an offer and a brief it cannot yet start.
+3. **The planning conversation** filling the brief.
+4. **Start.** The brief as the prompt; the mark that arms every run
+   the item starts, read by the path that starts a task's run, with a
+   test for the first run and one for a wake; the blanks check with its
+   walk across an item's sessions; the reply or new message staged;
+   and the word for a deliverable sent as a new message.
+5. **Requests to other people and the wait for their answers**, which
+   begins with the words for a request sent and for an answer arriving
+   on an outreach thread (`mail_events.rs` has neither today).
+6. **The nudge**, as a staged draft in fixed wording (W17).
+
+**Three of these steps are built to the safer answer until the owner
 rules otherwise.** Until W22 is ruled, the planning step draws every
 line of the brief behind §6's warning. Until W23 is ruled, Start arms
-the job. Until W21 is ruled, no message on an outreach thread wakes
-the work: each one is an ask of the owner.
-None of it starts before step 6, whose steps and plan the brief
-is made of. The offer needs step 5's capture reading. The reply's return
-is step 8.
+the item's runs. Until W21 is ruled, no message on an outreach thread
+wakes the work: each one is an ask of the owner.
+
+None of it starts before step 6 of the list above, whose steps and
+plan the brief is made of. The offer needs step 5's capture reading.
+The reply's return is step 8.
 
 Four pieces of the Autopilot design have no step here and are built
 beside these, since they touch other files: `Conclusion` reading the
