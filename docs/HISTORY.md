@@ -150,8 +150,8 @@ Two traps from it:
   row alone and has no step to lose.
 - **A change that writes more rows per unit owes an audit of every
   reader of that log, before the first push.** Four readers assumed one
-  row per slot (`TriggerStore::tally`, the doctor's window,
-  `jobs::readout`, the bell), and review found them one round at a
+  row per slot (`TriggerStore::tally`, the doctor's window, the job
+  card's verdict readout that #1171 then removed, the bell), and review found them one round at a
   time. One of them had been read and dismissed as display only.
 
 **Unattended runs take no rating** (#1171, installed with #1170). D2
