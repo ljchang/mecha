@@ -161,6 +161,9 @@ of it, the repeat record and the readings (#1150) included. Open work:
   records and delivers nothing (#1162 and its follow-up #1179,
   installed at `e7a0c7e35` on 2026-12-20 and on since then: `[agent]
   control_call = true` in the live config, which is in no repository).
+  The key arms nothing by itself: both call sites are compiled only
+  with `memory-prototype`, which this machine's install has, and a
+  build without the feature takes the key and says nothing.
   It runs on `mecha run` and on typed turns of a kept web chat. Read
   the control rows after a few days of real runs, then the first
   delivered control, recall, as a paired experiment. Three review
