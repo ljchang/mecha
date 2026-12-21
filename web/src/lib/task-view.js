@@ -176,6 +176,13 @@ export function planSummary(plan) {
   return parts.length ? `${total}: ${parts.join(', ')}` : total;
 }
 
+// A cached plan belongs to one conversation. A task whose run started
+// again must not draw the earlier steps under the new run's reading.
+export function cachedPlan(plans, t) {
+  const cached = plans?.[t.id];
+  return cached && cached.session === t.session ? cached.items : undefined;
+}
+
 export function planGate(t, revealed) {
   const badge = taintBadge(t.run);
   if (badge === null) return { badge, warning: null, show: true };

@@ -11,7 +11,7 @@
   import { taskSort } from './task-sort.svelte.js';
   import { verbOf, isHeldRepeat } from './keymap.js';
   import { HOLD_MS } from './mail-queue.svelte.js';
-  import { boardColumns, closed, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView } from './task-view.js';
+  import { boardColumns, cachedPlan, closed, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView } from './task-view.js';
   import TaskControls from './TaskControls.svelte';
   import TaskBoard from './TaskBoard.svelte';
   import TaskCard from './TaskCard.svelte';
@@ -542,10 +542,7 @@
   // and a board of twenty tasks does not read twenty transcripts.
   let plans = $state({});
   // Never show an earlier conversation's steps under this one's warning.
-  function planFor(t) {
-    const cached = plans[t.id];
-    return cached?.session === t.session ? cached?.items : undefined;
-  }
+  const planFor = (t) => cachedPlan(plans, t);
 
   async function loadPlan({ id, session }) {
     if (!session) return;

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
-import { isHarnessMailName, taskTitle, boardColumns, columnOf, commentAction, filterTasks, orderTasks, planGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
+import { isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, commentAction, filterTasks, orderTasks, planGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
 import { questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
 let passed = 0;
@@ -283,6 +283,16 @@ test('one answer box, with the warning, even with more than one open question', 
   assert.match(html, /answer &amp; resume/);
   assert.match(html, />Dismiss<\/button>/);
   assert.doesNotMatch(html, /Start run|Steer run|aria-label="Comment"/);
+});
+
+test('a cached plan is drawn only for the conversation it came from', () => {
+  const plans = { t1: { session: 'a', items: [{ content: 'count the lamps', status: 'pending' }] } };
+  assert.equal(cachedPlan(plans, { id: 't1', session: 'a' }).length, 1);
+  // The run started again and is clean: the earlier steps must not draw.
+  assert.equal(cachedPlan(plans, { id: 't1', session: 'b', run: { taint: { untrusted: false } } }), undefined);
+  assert.equal(cachedPlan(plans, { id: 't1' }), undefined);
+  assert.equal(cachedPlan(plans, { id: 't2', session: 'a' }), undefined);
+  assert.equal(cachedPlan({ t3: {} }, { id: 't3' }), undefined);
 });
 
 test('a dismissed question is history on the task card', () => {
