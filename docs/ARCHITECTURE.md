@@ -12142,15 +12142,14 @@ Decisions, each a bug if undone:
   (`MailboxMessage::taint`), a follow-up, a job proposal and the taint a
   trigger carries from one (`Trigger::prompt_taint`): a stored record
   arms the axis it does not state. `Record::Taint` in a session file
-  does not use it, and that is an open gap with a cost. On the resume
-  path an absent record loads clean (`Session::parse` starts from
-  `Taint::default()`), so a transcript from before taint was recorded
-  stays usable. On the provenance path it does not:
-  `TaintTimeline::covering` gives `None` for a message no checkpoint
-  covers, which classifies `Untrusted`, while a checkpoint stating one
-  axis reads the other as false and can classify `Clean`, making the
-  reflection eligible for `mecha learn`. Every writer states both
-  axes, so the reach is a hand-edited or foreign-written session file.
+  uses it too, for a checkpoint that is present: one stating a single
+  axis reads the other as armed, on resume and in
+  `TaintTimeline::covering`. No checkpoint at all is a different case
+  and is unchanged: a resume starts from `Taint::default()`, so a
+  transcript from before taint was recorded stays usable, and
+  `covering` gives `None`, which classifies `Untrusted`. Until
+  2026-12-21 a half-stated checkpoint could classify a reflection
+  `Clean` for `mecha learn`.
 
 Contrast evidence for the reflector (2e-4b-2) was built behind a lever
 that shipped off and removed on 2026-12-14. Left for a later row: staged

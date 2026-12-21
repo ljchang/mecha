@@ -476,7 +476,11 @@ pub enum Record {
     /// outside — and the transcript stores only the content. Without this,
     /// resuming a session that had read a hostile page would hand the model
     /// that page again with the interlock disarmed.
-    Taint(Taint),
+    ///
+    /// A checkpoint that states one axis reads the other as armed, as every
+    /// stored taint does. No checkpoint at all is a different case and is
+    /// unchanged: a resume starts clean, and the timeline reads unknown.
+    Taint(#[serde(deserialize_with = "crate::agent::StoredTaint::deserialize")] Taint),
     /// The jail exceptions the conversation holds by this point — the whole
     /// set, so the last record is the answer.
     ///
@@ -4966,6 +4970,39 @@ mod tests {
         assert!(!convo.taint.untrusted);
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_checkpoint_arms_the_axis_it_does_not_state() {
+        use std::io::Write;
+        let load = |line: &str| {
+            let dir = tmpdir();
+            let session = Session::create(&dir, meta_with_id("20261224T000000-half")).unwrap();
+            session.append_messages(&[Message::user("lamps")]).unwrap();
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&session.path)
+                .unwrap();
+            writeln!(f, "{line}").unwrap();
+            let (_, convo) = Session::load(&session.path).unwrap();
+            let timeline = Session::taint_timeline(&session.path).unwrap();
+            std::fs::remove_dir_all(&dir).ok();
+            (convo.taint, timeline.covering(0))
+        };
+        let armed = Taint {
+            private: true,
+            untrusted: true,
+        };
+        // Half a checkpoint: the resume is armed, and so is what the
+        // provenance gate reads for the message before it.
+        let (resumed, covering) = load(r#"{"record":"taint","private":true}"#);
+        assert_eq!(resumed, armed);
+        assert_eq!(covering, Some(armed));
+        assert_eq!(load(r#"{"record":"taint"}"#).0, armed);
+        // What a writer stated in full is kept, clean included.
+        let clean = load(r#"{"record":"taint","private":false,"untrusted":false}"#);
+        assert_eq!(clean.0, Taint::default());
+        assert_eq!(clean.1, Some(Taint::default()));
     }
 
     #[test]

@@ -181,12 +181,8 @@ order for both designs from here. Open work:
   task. #1194 does the same for a message between sessions, a
   follow-up, a job proposal and a trigger's carried taint, and moves
   the shim beside `Taint` in `agent.rs`.
-  **Open: `Record::Taint` in a session file is not covered.** A
-  checkpoint stating one axis can classify a reflection `Clean` for
-  `mecha learn`, where an absent one classifies `Untrusted`
-  (`ARCHITECTURE.md`, the outbox's bullet on a draft's missing taint,
-  has the mechanism). Reach: a hand-edited or foreign-written
-  session file.
+  A checkpoint in a session file follows the same rule (the change
+  after #1194; `ARCHITECTURE.md` has what stays as it was).
 - **Unbuilt in §8 and §13:** the live turn and tool on a
   run card; the no-model pre-check for schedules, which has no design; a
   harness-sourced pick for a run's question; **the step list in the
