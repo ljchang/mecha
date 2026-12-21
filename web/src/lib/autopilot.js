@@ -61,7 +61,9 @@ export function scheduleNames(rows) {
 }
 
 export function emptyLine({ needs, running, gaps, lead }) {
-  if (gaps.length && !needs.length) return lead;
+  // A feed that could not be read says nothing about what is running:
+  // an empty list from it is unknown, never "nothing".
+  if (gaps.length) return needs.length ? (running.length ? '' : 'Running could not be checked.') : lead;
   return [!needs.length && 'Nothing needs you.', !running.length && 'Nothing is running.'].filter(Boolean).join(' ');
 }
 
@@ -121,13 +123,18 @@ function time(r) {
 
 // A parked run keeps its conclusion even after a dismissal. It can still
 // be found under Problems, but it should no longer raise a warning.
+const SETTLED = new Set(['done', 'stopped', 'skipped']);
+
 function severity(row) {
   if (row.conclusion === 'failed') return 5;
   if (row.conclusion === 'delivery-failed') return 4;
   if (row.conclusion === 'incomplete') return 3;
   if (row.conclusion === 'blocked') return 2;
   if (row.state === 'failed') return 5;
-  return row.conclusion === 'needs-you' ? 1 : 0;
+  if (row.conclusion === 'needs-you') return 1;
+  // An outcome this page does not know is not a clean one: it is found
+  // under Problems, beside the red "state unknown" its row shows.
+  return SETTLED.has(row.conclusion) ? 0 : 1;
 }
 
 function priority(row) {

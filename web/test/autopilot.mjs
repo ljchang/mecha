@@ -450,7 +450,8 @@ test('empty sections share one line and never claim an all-clear on a partial re
   const partial = runsOf({}, null, null);
   assert.match(emptyLine(partial), /could not check/i);
   assert.doesNotMatch(emptyLine(partial), /nothing/i);
-  assert.equal(emptyLine({ ...partial, needs: [{}] }), 'Nothing is running.');
+  assert.equal(emptyLine({ ...partial, needs: [{}] }), 'Running could not be checked.');
+  assert.equal(emptyLine({ ...partial, needs: [{}], running: [{}] }), '');
 });
 
 test('only the same trigger folds, across intervening names, sessions and manual starts', () => {
@@ -494,9 +495,9 @@ test('outcome, schedule and trimmed name search intersect before grouping', () =
   const rows = finished(...['failed', 'incomplete', 'blocked', 'delivery-failed', 'needs-you', 'done', 'unknown', 'stopped']
     .map((end, i) => attempt('lamps', i, end)), attempt('lamps-west', 10, 'failed'));
   const { groups, count } = finishedView(rows, { outcome: 'Problems', schedule: 'lamps', query: '  LAmP ' });
-  assert.equal(count, 5);
+  assert.equal(count, 6);
   assert.equal(groups.length, 1);
-  assert.deepEqual(groups[0].rows.map(r => r.conclusion), ['needs-you', 'delivery-failed', 'blocked', 'incomplete', 'failed']);
+  assert.deepEqual(groups[0].rows.map(r => r.conclusion), ['unknown', 'needs-you', 'delivery-failed', 'blocked', 'incomplete', 'failed']);
   assert.equal(finishedView(rows, { outcome: 'Done' }).count, 1);
   assert.equal(finishedView(rows, { schedule: 'lamps', query: 'west' }).count, 0);
 });
