@@ -12137,7 +12137,12 @@ Decisions, each a bug if undone:
   with the field deleted by hand is therefore not an exemplar and shows
   the review warning. Every item the outbox has written carries both
   axes, and `reflect`'s edit pass reads the same field on the same terms.
-  It loaded as clean until 2026-12-21.
+  It loaded as clean until 2026-12-21. The same shim reads a parked
+  question (`Question::taint`), a message between sessions
+  (`MailboxMessage::taint`), a follow-up, a job proposal and the taint a
+  trigger carries from one (`Trigger::prompt_taint`): a stored record
+  arms the axis it does not state. `Record::Taint` in a session file
+  does not use it yet.
 
 Contrast evidence for the reflector (2e-4b-2) was built behind a lever
 that shipped off and removed on 2026-12-14. Left for a later row: staged

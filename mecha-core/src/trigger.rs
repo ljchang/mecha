@@ -361,8 +361,13 @@ pub struct Trigger {
     /// treated as the outside content it may be, by the interlock and by
     /// everything else that reads a run's taint. Absent on a job the owner
     /// wrote or accepted by hand, where the owner's read of the prompt is
-    /// the gate. Kept through every later edit, like `proposal`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// the gate. Kept through every later edit, like `proposal`. A table
+    /// that states one axis reads the other as armed.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::agent::stored_taint_opt"
+    )]
     pub prompt_taint: Option<crate::agent::Taint>,
 }
 
@@ -1923,16 +1928,25 @@ mod tests {
         assert_eq!(back.prompt_taint, carried.prompt_taint, "{text}");
         assert_eq!(back.prompt, carried.prompt);
 
-        // One leg written, the other absent: absent is false, as `Taint`
-        // reads everywhere.
+        // One leg written, the other absent: a stored record arms the axis
+        // it does not state, so every run of the job still starts armed.
         let half: Trigger = toml::from_str(&text.replace("private = true\n", "")).unwrap();
         assert_eq!(
             half.prompt_taint,
             Some(crate::agent::Taint {
-                private: false,
+                private: true,
                 untrusted: true,
             })
         );
+        // No table at all is a job the owner wrote: nothing carried.
+        let none: Trigger = toml::from_str(
+            &text
+                .replace("private = true\n", "")
+                .replace("untrusted = true\n", "")
+                .replace("[prompt_taint]\n", ""),
+        )
+        .unwrap();
+        assert_eq!(none.prompt_taint, None);
     }
 
     /// The ledger is a wire format: a row written before a trigger could
