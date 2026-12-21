@@ -46,7 +46,9 @@ process's own executable, no errors on either side. Prefill 2,127 against
 2,146 tok/s (median of 15), and decode within overlapping ranges on code,
 prose, explanation and chat (medians of 10; server per-request rates). No
 measurable difference, so b13523 was adopted. The script that ran it is
-outside the repository. One row did move and was not settled: Gemma's
+outside the repository. Qwen3.8's decode on code read 25.9 against 17.9 tok/s, one
+contended run a build, and was set aside as no result. One row did move
+and was not settled: Gemma's
 recall on a 120k document scored 0 and 8 of 8 on two seeds of the new
 build against 4 and 5 of 8 on the old.
 

@@ -23,7 +23,8 @@ For a ballpark the owner asked for, one run is enough: answer questions 4 and
   what it ignores.
 - **Find out what else the machine is doing.** `uptime`, `nvidia-smi`, and
   `mecha system probe` for what mecha itself reads. Nightly timers, a peer session's build and a
-  resident chat model all share the box. One benchmark server at a time: on
+  resident chat model all share the box. Never more than one benchmark
+  server, and none beside a resident chat model (the next point): on
   2026-12-10 three at once ran the machine out of memory and killed the
   router and the speech server. `mecha system admit --need 24G && ./bench …`
   makes the machine hold that line: it exits non-zero when the memory is
