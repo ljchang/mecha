@@ -9,7 +9,7 @@
   import { taskSort } from './task-sort.svelte.js';
   import { verbOf, isHeldRepeat } from './keymap.js';
   import { HOLD_MS } from './mail-queue.svelte.js';
-  import { boardColumns, cachedPlan, capturesTask, closed, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView } from './task-view.js';
+  import { boardColumns, cachedPlan, captureDue, capturesTask, closed, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView } from './task-view.js';
   import TaskControls from './TaskControls.svelte';
   import TaskBoard from './TaskBoard.svelte';
   import TaskCard from './TaskCard.svelte';
@@ -759,7 +759,7 @@
           // Verbatim. The parsed token is not stripped out — the store holds
           // the owner's own intentions and this is where that is decided.
           name: addName.trim(),
-          due: (!whenDismissed && when?.due) || addDue.trim() || null,
+          due: captureDue(addDue, when, whenDismissed),
           context: addContext.trim() || null,
         }),
       });
@@ -980,8 +980,11 @@
       />
         <Dictate onText={(text, err) => { if (text) { addName = addName ? `${addName} ${text}` : text; parseWhen(addName); } if (err) error = err; }} />
       </div>
-      {#if when && !whenDismissed}
-        <!-- Dismissable, and the name is untouched either way. Todoist strips
+      {#if when && !whenDismissed && !addDue.trim()}
+        <!-- Shown only while it is the date that would be sent: a date
+             typed in the Due box overrules it (`captureDue`), and two live
+             due dates with nothing to say which wins would be the defect.
+             Dismissable, and the name is untouched either way. Todoist strips
              the token out of the title; Things keeps it. This is Things —
              a capture surface that silently edits what you said is the wrong
              default for a store meant to hold your own intentions. -->
