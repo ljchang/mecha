@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
-import { isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, capturesTask, commentAction, filterTasks, orderTasks, planGate, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
+import { isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, captureDue, capturesTask, commentAction, filterTasks, orderTasks, planGate, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
 import { openTaskPlan, takeTaskPlan, watchTaskPlans } from '../src/lib/question-resume.js';
 import { questionActions, questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
@@ -423,6 +423,24 @@ test('n opens capture, and so does ⌘N where the browser hands it over', () => 
   assert.equal(capturesTask({ key: 'n', altKey: true }, false), false);
   assert.equal(capturesTask({ key: 'N', shiftKey: true }, false), false);
   assert.equal(capturesTask({ key: 'm' }, false), false);
+});
+
+test('a due date typed in its box beats the one read out of the sentence', () => {
+  const when = { due: '2026-12-22', text: 'tomorrow' };
+  assert.equal(captureDue(' 2027-01-05 ', when, false), '2027-01-05');
+  assert.equal(captureDue('', when, false), '2026-12-22');
+  assert.equal(captureDue('  ', when, true), null, 'a dismissed chip sends nothing');
+  assert.equal(captureDue('+3d', null, false), '+3d');
+  assert.equal(captureDue('', null, false), null);
+});
+
+test('the capture sheet shows due and label without a click', () => {
+  const sheet = readFileSync(new URL('../src/lib/Tasks.svelte', import.meta.url), 'utf8');
+  assert.ok(!sheet.includes('moreFields') && !sheet.includes('more — due'), 'nothing hides the two fields');
+  assert.match(sheet, /<span>Due <i>optional<\/i><\/span>/);
+  assert.match(sheet, /<span>Label <i>optional<\/i><\/span>/);
+  assert.match(sheet, /use:focusOnOpen/, 'the name box takes the focus as the sheet opens');
+  assert.match(sheet, /due: captureDue\(addDue, when, whenDismissed\)/, 'the add sends the date captureDue picks');
 });
 
 test('a cached plan is drawn only for the conversation it came from', () => {
