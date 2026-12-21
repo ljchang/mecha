@@ -12142,7 +12142,10 @@ Decisions, each a bug if undone:
   (`MailboxMessage::taint`), a follow-up, a job proposal and the taint a
   trigger carries from one (`Trigger::prompt_taint`): a stored record
   arms the axis it does not state. `Record::Taint` in a session file
-  does not use it yet.
+  does not use it, on purpose: an absent record there loads clean so a
+  transcript from before taint was recorded stays usable, and arming a
+  half-stated record while an absent one reads clean would be the less
+  defensible of the two.
 
 Contrast evidence for the reflector (2e-4b-2) was built behind a lever
 that shipped off and removed on 2026-12-14. Left for a later row: staged

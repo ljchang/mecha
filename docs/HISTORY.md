@@ -59,10 +59,11 @@ through a separate registry holding the tracked recall tool
 attempt zero; no recorder check was loosened. The owner accepted the
 cost: such a run starts armed and cannot fetch a page.
 
-**The small fixes that followed** (#1192, #1193; merged, not
+**The small fixes that followed** (#1192, #1193, #1194; merged, not
 installed at the time of writing). A stored record that does not
-state a taint axis reads it as armed, for a parked question and a
-staged draft; a plan that cannot be saved stops its run;
+state a taint axis reads it as armed, for a parked question, a staged
+draft, a message between sessions, a follow-up, a job proposal and a
+trigger's carried taint; a plan that cannot be saved stops its run;
 `mecha tasks read` names an id it cannot find.
 
 Traps from these:

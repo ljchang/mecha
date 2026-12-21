@@ -62,7 +62,7 @@ order for both designs from here. Open work:
   the owner approves (#1186), task runs recorded in memory (#1187,
   #1188) and memory handed to two shapes of task at their start
   (#1189, #1190), all below. Merged and **not installed**: the small
-  fixes of #1192 and #1193, below. Before that, at `33ae65735` on
+  fixes of #1192, #1193 and #1194, below. Before that, at `33ae65735` on
   2026-12-20: names for mail tasks (#1181) and
   the offer on a task to reach someone (#1182), both below, on top of
   Pause all and the quiet token (#1175), a failed manual run ringing
@@ -173,13 +173,14 @@ order for both designs from here. Open work:
   `http_fetch`; it is told so in one fixed sentence, which also rides
   on an all-local delivery that does not in fact lose the fetch. Not
   checked: a real delivery.
-- **Small fixes, merged and not installed** (#1192, #1193). A parked
+- **Small fixes, merged and not installed** (#1192, #1193, #1194). A parked
   question and a staged draft read a taint axis their record does not
   state as armed (`StoredTaint`), so the warning before an answer or a
   send is not lost to a hand edit; a plan that could not be saved
   stops its run; a plan's row in `mecha questions list` names its
-  task. #1194, open, does the same for a message between sessions, a
-  follow-up, a job proposal and a trigger's carried taint.
+  task. #1194 does the same for a message between sessions, a
+  follow-up, a job proposal and a trigger's carried taint, and moves
+  the shim beside `Taint` in `agent.rs`.
   `Record::Taint` in a session file is left as it is on purpose: an
   absent record there loads clean so old transcripts stay usable.
 - **Unbuilt in §8 and §13:** the live turn and tool on a
@@ -3141,7 +3142,7 @@ were restarted then and each start line was read. The web bundle is the
 one built at `3a96c2d23` (02:38Z); nothing since changed the web until
 #1192, which is not installed. `[features] memory` is on, so a non-test
 task run now writes to `~/.mecha/memory`. `deployed-local` names
-`c24ce2ddf`. Main is ahead of it by #1192 and #1193. Verified
+`c24ce2ddf`. Main is ahead of it by #1192, #1193 and #1194. Verified
 2026-12-21.
 
 **2026-12-20, the engine and Glimmer:** the `llama-server` link on the
