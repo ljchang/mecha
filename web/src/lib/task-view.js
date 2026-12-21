@@ -226,3 +226,13 @@ export function capturesTask(e, typing) {
   if ((e.key ?? '').toLowerCase() !== 'n') return false;
   return e.metaKey ? true : !typing;
 }
+
+/**
+ * The due date a capture sends: the one typed in the Due box, else the one
+ * read out of the sentence unless its chip was dismissed, else none. The box
+ * wins because typing there is the more deliberate act, and the server sends
+ * on whatever arrives without reading the name again.
+ */
+export function captureDue(typed, when, dismissed) {
+  return (typed ?? '').trim() || (!dismissed && when?.due) || null;
+}
