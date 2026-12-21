@@ -20,19 +20,24 @@ still worth knowing about, because the next person will otherwise re-derive it.
 Muse Glimmer 1.5 30B to the chat catalog as `muse-glimmer-1.5-30b`, with
 its vision projector and its DFlash-2 drafter, offered at 128 GB only
 (`GLIMMER_GEOMETRY` in `catalog.rs`: one slot of 262,144). The same change
-moves the engine pin to llama.cpp b13523, the first release whose pin
-carries the model's architecture, and the entry's `min_engine_build` says
-so. The launcher has the matching section, tied to the entry by
+moves the engine pin to llama.cpp b13523. The entry's `min_engine_build`
+is that build because it is the one the model was measured on, not
+because an earlier one fails: the change that reads the projector is
+b13489, and no build between the two was run. The launcher has the matching section, tied to the entry by
 `the_scripts_glimmer_section_is_the_catalogs`.
 
 The preset carries `reasoning-effort = medium`. The model's template reads
 that one key, has no off, defaults to its highest level and ignores
 `enable_thinking`, so a provider entry cannot carry the level the way
 Qwen4's does: mecha's no-thinking passes send only `enable_thinking: false`.
-Measured on the GB10 on 2026-12-19 over code mode's 40 held-out tasks, one
+Measured on the GB10 on 2026-12-19 and 12-20 over code mode's 40 held-out tasks, one
 run a task, drafter depth 7: low 38 of 40 (16.5 s mean), medium 40 of 40
-(22.1 s), high 39 of 40 (25.4 s), xhigh 40 of 40 (26.3 s). The comments on
-the entry hold the figures.
+(22.1 s), high 39 of 40 (25.4 s), xhigh 40 of 40 (26.3 s). What chose
+`medium` over `xhigh` was recall: asked for eight codes buried in a
+53k-token document, low and medium answered on 2 of 2 runs, high on 1 of
+2 and xhigh on 1 of 4, the misses copying the document into their
+reasoning until the 8,000-token cap and answering nothing. The comments
+on the entry hold the figures.
 
 The engine was compared on the live router, not on a second server: the
 `llama-server` link swapped between b13129 and b13523, five alternated
@@ -58,10 +63,13 @@ Traps worth keeping:
   chat model left the GPU driver unable to create a context for a new
   process. `llama-embed` failed to start four times between 02:02 and
   02:37 UTC on 2026-12-20 with `CUDA error: out of memory`, so the graph
-  nightly's `embed` step failed twice and its precheck was skipped. The
-  rule had been "one benchmark server at a time" after three ran the
-  machine out of memory on 2026-12-10; on a machine with on-demand
-  servers the count that matters includes the ones not running yet.
+  nightly's `embed` step failed twice and its precheck was skipped. Three
+  benchmark servers at once had run the machine out of memory on
+  2026-12-10 and killed the router and the speech server (the
+  `vet-number` skill carries that rule as "one benchmark server at a
+  time"). One is still too many beside a resident model: on a machine
+  with on-demand servers the count that matters includes the ones not
+  running yet.
   Compare engines by swapping the link under the live router.
 - **A router this machine runs by hand is not offered `mecha model add`.**
   The catalog lists the model as available and the command declines, so

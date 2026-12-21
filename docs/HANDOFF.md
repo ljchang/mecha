@@ -35,9 +35,9 @@ start after 03:15 UTC; not checked since). Open work:
 - **`price_engine` recognises the Intel refusal by comparing the message
   to `INTEL_MAC`.** A review nit: a typed refusal would not depend on the
   wording.
-- **The graph nightly of 2026-12-20 skipped its `embed` step** (HISTORY
-  has why). Nothing was rerun by hand; the queue waits for the next
-  nightly.
+- **The graph nightly of 2026-12-20 ran without its embeddings**: the
+  `embed` step failed twice and its precheck was skipped (HISTORY has
+  why). Nothing was rerun by hand; the queue waits for the next nightly.
 - **No uncensored build of the model is in the catalog.** The owner chose
   to wait for a better one; look again around 2026-12-22.
 
