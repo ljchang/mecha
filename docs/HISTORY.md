@@ -194,8 +194,8 @@ graph keeps a task's shape and lane as closed words (`TASK_SHAPES`,
 word it cannot name as no change, so an older reader cannot erase a
 newer build's reading. `capture::read_shape` is a quarantined pass over
 the task's name alone; the lane is a function of the shape
-(`lane_of`), and only a look-up that did not come from mail is mecha's
-and carries an offer. Nothing starts without the owner pressing Start.
+(`lane_of`), and at that step only a look-up that did not come from
+mail was mecha's and carried an offer; #1182, below, added a second. Nothing starts without the owner pressing Start.
 The reader runs when the web adds a task and every fifth minute from
 the scheduler, and no model or staged call may set either word
 (`closure_guard`). A reply that is refused or cut off is saved as
@@ -209,8 +209,8 @@ sender's address, the day and the request type, and
 `is_harness_mail_name` recognises it by parsing that exact form; the
 web holds a second recogniser, pinned by a test that reads the request
 types out of `mail_triage.rs`. The model's summary is kept as the
-pointer's label and shown as the title, with invisible and control
-characters removed. `lane_of` makes `reach-someone` shared, for a task
+pointer's label and shown as the title, with invisible characters
+removed and control characters turned to spaces. `lane_of` makes `reach-someone` shared, for a task
 from mail only under a harness-written name, and the offer's run is
 told to stage a draft and send nothing. This closes, for new tasks,
 the gap the handoff had carried since 2026-08-26: a model's paraphrase

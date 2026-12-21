@@ -87,7 +87,10 @@ order for both designs from here. Open work:
   checked: Start on it, so whether the run stages a useful draft is
   unknown. Open in it: a lane saved before this is never recomputed,
   so such a task takes a tap to become Shared; `tasks lane` refuses
-  mecha and shared on a task with no reading.
+  mecha and shared on a task with no reading; a look-up made from
+  mail stays Yours with no offer even under a harness-written name,
+  because `lane_of` gives the name's guarantee to `reach-someone`
+  alone.
 - **Unbuilt in §8 and §13:** the live turn and tool on a
   run card; the no-model pre-check for schedules, which has no design; a
   harness-sourced pick for a run's question; and the rest of the
