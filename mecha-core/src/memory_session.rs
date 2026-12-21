@@ -145,18 +145,7 @@ impl SessionMemory {
         authority::initialize(request)
     }
     pub fn open(request: &SessionMemoryRequest, workspace: &Path) -> Result<Self> {
-        Self::open_with_wait(request, workspace, true)
-    }
-    /// A contended home store must not hold up a board run.
-    pub fn open_for_board(request: &SessionMemoryRequest, workspace: &Path) -> Result<Self> {
-        Self::open_with_wait(request, workspace, false)
-    }
-    fn open_with_wait(
-        request: &SessionMemoryRequest,
-        workspace: &Path,
-        wait: bool,
-    ) -> Result<Self> {
-        let (authority, storage) = authority::open(request, Some(workspace), wait)?;
+        let (authority, storage) = authority::open(request, Some(workspace))?;
         Ok(Self {
             request: request.clone(),
             workspace: Some(workspace.canonicalize()?),
@@ -167,7 +156,7 @@ impl SessionMemory {
     /// Opens existing storage for sealed-input retry and explicit forgetting only.
     /// A recovery handle cannot start a run, finalize a new capture, or expose tools.
     pub fn open_for_recovery(request: &SessionMemoryRequest) -> Result<Self> {
-        let (authority, storage) = authority::open(request, None, true)?;
+        let (authority, storage) = authority::open(request, None)?;
         Ok(Self {
             request: request.clone(),
             workspace: None,

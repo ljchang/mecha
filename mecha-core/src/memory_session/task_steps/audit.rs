@@ -27,7 +27,7 @@ pub(super) struct Source {
     digest: String,
 }
 
-fn checkpoint(memory: &SessionMemory, turn: &str) -> Result<PathBuf> {
+pub(super) fn checkpoint(memory: &SessionMemory, turn: &str) -> Result<PathBuf> {
     let (sid, _) = parse_writer_turn(turn).context("invalid steps writer")?;
     // Session-prefixed, so forget_session also removes an unfinished pin.
     Ok(memory.authority.root.join(format!(
@@ -37,9 +37,19 @@ fn checkpoint(memory: &SessionMemory, turn: &str) -> Result<PathBuf> {
     )))
 }
 
+pub(super) fn discard_checkpoint(memory: &SessionMemory, turn: &str) {
+    if let Ok(path) = checkpoint(memory, turn) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 impl Source {
     pub(super) fn start(native: &Session) -> Result<Self> {
         let meta = open_nofollow(&native.path, false)?.metadata()?;
+        ensure!(
+            meta.len() <= authority::SOURCE_MAX as u64,
+            StepFailure::TranscriptSize
+        );
         let bytes = authority::read(&native.path, authority::SOURCE_MAX)?;
         ensure!(
             meta.nlink() == 1 && bytes.len() as u64 == meta.len(),
@@ -58,6 +68,10 @@ impl Source {
     pub(super) fn close_range(&mut self) -> Result<()> {
         let file = open_nofollow(&self.path, false)?;
         self.end = usize::try_from(file.metadata()?.len())?;
+        ensure!(
+            self.end <= authority::SOURCE_MAX,
+            StepFailure::TranscriptSize
+        );
         Ok(())
     }
 
@@ -74,7 +88,10 @@ impl Source {
         );
         self.digest = authority::digest(&bytes);
         let path = checkpoint(memory, turn)?;
-        let calls = self.calls(turn, &bytes)?;
+        let calls = self.calls(turn, &bytes).map_err(|e| {
+            e.downcast::<StepFailure>()
+                .unwrap_or(StepFailure::Unverified)
+        })?;
         authority::write(&path, &serde_json::to_vec(self)?)?;
         Ok((path, calls))
     }
@@ -187,7 +204,7 @@ fn native_calls(messages: &[Message]) -> Result<Vec<Call>> {
                 .iter()
                 .take_while(|m| m.role != Role::Assistant || m.harness)
                 .find_map(|m| m.planning.as_ref())
-                .context("missing task feedback")?;
+                .context(StepFailure::Feedback)?;
             let steps = feedback
                 .steps
                 .iter()
@@ -197,14 +214,14 @@ fn native_calls(messages: &[Message]) -> Result<Vec<Call>> {
             let end = start + steps.len();
             ensure!(
                 feedback.steps.get(start..end) == Some(steps.as_slice()),
-                "mixed task feedback"
+                StepFailure::Order
             );
             let contribution = Feedback {
                 steps,
                 decisions: vec![feedback
                     .decisions
                     .get(decision)
-                    .context("missing task decision")?
+                    .context(StepFailure::Feedback)?
                     .clone()],
             };
             calls.push(Call {
@@ -265,7 +282,16 @@ pub(super) fn reconcile(
         }
         Ok((path, turn.clone(), attachment_digest(id, sid)))
     };
-    let (path, turn, digest) = verify().map_err(|_| StepFailure::Unverified)?;
+    let (path, turn, digest) = verify().map_err(|error| {
+        // A transient I/O error (including sync failure) is no evidence
+        // that the previous writer's transcript is lost.
+        match error.downcast_ref::<std::io::Error>().map(|e| e.kind()) {
+            Some(std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData) | None => {
+                StepFailure::Unverified
+            }
+            Some(_) => StepFailure::Unavailable,
+        }
+    })?;
     let proof = VerifiedPlanAudit::from_host_verified(session, task, &digest, &turn, entries)?;
     db.plan_reconcile_audit(session, task, &proof)?;
     std::fs::remove_file(path).context("clear task audit checkpoint")?;

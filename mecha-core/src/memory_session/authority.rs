@@ -271,7 +271,6 @@ pub(super) fn initialize(r: &SessionMemoryRequest) -> Result<()> {
 pub(super) fn open(
     r: &SessionMemoryRequest,
     w: Option<&Path>,
-    wait: bool,
 ) -> Result<(Authority, StorageAccess)> {
     validate_request(r)?;
     if let Some(w) = w {
@@ -289,7 +288,7 @@ pub(super) fn open(
     let storage = StorageAccess::load_key_file(&r.key_file, &policy)?;
     ensure!(storage.is_encrypted(), "ordinary storage must be encrypted");
     let storage = admit_home(r, storage)?;
-    let m = Memory::open_with_wait(&r.db, storage.clone(), wait)?;
+    let m = Memory::open_with_storage(&r.db, storage.clone())?;
     m.check_access(&Access {
         domain: r.domain.clone(),
         scopes: r.scopes.clone(),

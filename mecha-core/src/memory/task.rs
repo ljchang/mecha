@@ -56,6 +56,15 @@ pub struct TaskSession {
     pub(super) session_id: String,
     pub(super) access: Access,
 }
+#[derive(Debug)]
+pub(crate) struct TaskOperationConflict;
+impl std::fmt::Display for TaskOperationConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("task operation forgotten or conflicting")
+    }
+}
+impl std::error::Error for TaskOperationConflict {}
+
 pub struct TaskOperationId(String);
 impl TaskOperationId {
     pub fn new(value: &str) -> Result<Self> {
@@ -442,7 +451,7 @@ impl Memory {
         if let Some((state, saved)) = existing {
             ensure!(
                 state == "active" && saved.as_deref() == Some(&payload),
-                "task operation forgotten or conflicting"
+                TaskOperationConflict
             );
             let receipt = receipt(&tx, &key)?;
             authorize(

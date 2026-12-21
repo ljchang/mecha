@@ -111,6 +111,8 @@ mod ordinary_observation_tests;
 mod task_tests;
 
 mod task;
+#[cfg(feature = "memory-prototype")]
+pub(crate) use task::TaskOperationConflict;
 pub use task::{
     TaskCommit, TaskDraft, TaskOperation, TaskOperationId, TaskReceipt, TaskRef, TaskRevision,
     TaskSession, TaskStatus, TaskView,

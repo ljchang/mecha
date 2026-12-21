@@ -9,7 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- With memory and planning enabled, board task runs now save their steps across sessions, including when a question is answered.
+- With memory and planning enabled, board task runs now save their steps
+  across sessions, including when a question is answered. Re-listing a
+  step keeps its original frozen check in memory. If an interrupted write
+  cannot be verified, the next run starts a new stored list and tells you.
+  The transcript keeps the run's own steps. A failure to save steps still
+  leaves the retry command visible for a pending recording.
 
 - With memory enabled, fresh **Contact someone** and **Gather material
   and draft** tasks start with matching evidence from earlier runs.
