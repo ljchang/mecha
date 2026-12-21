@@ -203,6 +203,18 @@ pub(crate) struct StoredTaint {
     untrusted: bool,
 }
 
+/// The same rule for a store whose taint is optional: an absent key stays
+/// `None` (unknown, which each reader arms), and a present object arms the
+/// axes it does not state.
+pub(crate) fn stored_taint_opt<'de, D>(d: D) -> Result<Option<Taint>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    struct Stored(#[serde(deserialize_with = "StoredTaint::deserialize")] Taint);
+    Ok(Option::<Stored>::deserialize(d)?.map(|s| s.0))
+}
+
 pub(crate) fn unknown_taint() -> Taint {
     Taint {
         private: true,

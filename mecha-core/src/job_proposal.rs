@@ -81,7 +81,8 @@ pub struct JobProposal {
     pub session_id: String,
     /// The conversation's taint when it was proposed; absent is unknown, and
     /// [`armed`](JobProposal::armed) reads unknown as untrusted.
-    #[serde(default)]
+    /// A recorded object that states only one axis reads the other as armed.
+    #[serde(default, deserialize_with = "crate::questions::stored_taint_opt")]
     pub taint: Option<Taint>,
     pub proposed_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -641,6 +642,31 @@ mod tests {
         // Not fooled by a gap that is only tight once a day.
         assert!(said("0 9,10 * * *").is_ok());
         assert!(said("30 9 * * *").is_ok());
+    }
+
+    #[test]
+    fn a_recorded_taint_arms_the_axis_it_does_not_state() {
+        let (s, dir) = store("partial-taint");
+        let p = s
+            .propose(
+                asked("lamp-count", "@daily"),
+                chrono_tz::UTC,
+                "chat-1",
+                clean(),
+                now(),
+            )
+            .unwrap();
+        let read = |taint: serde_json::Value| -> JobProposal {
+            let mut v = serde_json::to_value(&p).unwrap();
+            v["taint"] = taint;
+            serde_json::from_value(v).unwrap()
+        };
+        assert!(read(serde_json::json!({"private": true})).armed());
+        assert!(read(serde_json::json!({})).armed());
+        assert!(read(serde_json::Value::Null).taint.is_none());
+        // A clean record stated in full stays clean.
+        assert!(!read(serde_json::json!({"private": false, "untrusted": false})).armed());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -77,7 +77,8 @@ pub struct FollowUp {
     /// unknown as untrusted.
     ///
     /// [`armed`]: FollowUp::armed
-    #[serde(default)]
+    /// A recorded object that states only one axis reads the other as armed.
+    #[serde(default, deserialize_with = "crate::questions::stored_taint_opt")]
     pub taint: Option<Taint>,
     pub proposed_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1093,6 +1094,23 @@ mod tests {
         }))
         .unwrap();
         assert!(f.taint.is_none() && f.armed());
+    }
+
+    #[test]
+    fn a_recorded_taint_arms_the_axis_it_does_not_state() {
+        let read = |taint: serde_json::Value| -> FollowUp {
+            serde_json::from_value(serde_json::json!({
+                "id": "x", "status": "proposed", "what": "x",
+                "due_at": "2026-12-24T00:00:00Z", "session_id": "s",
+                "proposed_at": "2026-12-24T00:00:00Z", "taint": taint
+            }))
+            .unwrap()
+        };
+        assert!(read(serde_json::json!({"private": true})).armed());
+        assert!(read(serde_json::json!({})).armed());
+        assert!(read(serde_json::Value::Null).taint.is_none());
+        // A clean record stated in full stays clean.
+        assert!(!read(serde_json::json!({"private": false, "untrusted": false})).armed());
     }
 
     #[test]
