@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `mecha features enable graph` now installs the graph server the task
+  board needs for a task's notes, "now" mark and sharing lane. Run it again
+  to update a graph server mecha installed. The new server upgrades your
+  graph database when it first opens it, so back up `~/.mecha-graph/graph.db`
+  first.
+
 - With memory enabled, fresh **Contact someone** and **Gather material
   and draft** tasks start with matching evidence from earlier runs.
   Outside evidence blocks page fetches for the run. Web search still
