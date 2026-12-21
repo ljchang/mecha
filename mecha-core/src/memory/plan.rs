@@ -560,6 +560,12 @@ impl Memory {
         Ok(result)
     }
     #[cfg(all(test, feature = "memory-prototype"))]
+    pub(crate) fn reserve_board_write(&mut self) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+        self.conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+    }
+
+    #[cfg(all(test, feature = "memory-prototype"))]
     pub(crate) fn fail_board_write(&self, boundary: &str) -> Result<()> {
         let op = match boundary {
             "bind" => "INSERT ON task_operation",

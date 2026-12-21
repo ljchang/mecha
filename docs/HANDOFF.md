@@ -133,8 +133,8 @@ order for both designs from here. Open work:
   answered with Approve or with the owner's changes; the outbox
   refuses to stage it. A task to gather and draft is shared and
   carries an offer, and its run is told to propose a plan first and
-  to send nothing. Steps stay in the run's transcript: the move to
-  the memory task store is not built (Unbuilt, below). Not
+  to send nothing. The card still reads steps from the run's
+  transcript (`serve::board::task_plan`). Not
   checked: any real run proposing a plan, and the plan on the card in
   a browser, because no such task is on the live board. Open in it:
   no task-log event for a plan proposed, approved or edited, or for a
@@ -183,17 +183,15 @@ order for both designs from here. Open work:
   the shim beside `Taint` in `agent.rs`.
   A checkpoint in a session file follows the same rule (the change
   after #1194; `ARCHITECTURE.md` has what stays as it was).
-- **Unbuilt in §8 and §13:** the live turn and tool on a
-  run card; the no-model pre-check for schedules, which has no design; a
-  harness-sourced pick for a run's question; **the step list in the
-  memory task store**; and everything after the work manager's step 6
-  (offers for the other shapes, the owner's setting per shape, the
-  manager starting runs). The step list's move was scoped on
-  2026-12-21 and put off: the store (`memory/task.rs`,
-  `memory/plan.rs`) is written only by `chat --memory-task`, a board
-  task has no link to a `TaskRef`, a stored step carries no taint,
-  and the server has no reader. The two parts to build first are that
-  taint and that link.
+- **Open in §8 and §13** are the live turn and tool on a run card,
+  the no-model pre-check for schedules (still undesigned), a harness-sourced
+  pick for a run's question, **reading stored steps on the card and
+  attaching them to chat**, and everything after the work manager's
+  step 6 (offers for the other shapes, the owner's setting per shape,
+  the manager starting runs). On the #1201 branch, task runs and answered
+  questions save ordinary `todo` writes when memory and planning are on
+  (`SessionMemory::bind_task_steps`, `TaskSteps::finish`). The workflow
+  keeps the link in `memory_steps`.
   Nothing constructs `StartedBy::Manager` outside a
   test.
 - **D2 and D3 of `AUTOPILOT-DESIGN.md` §9 are settled and installed.**

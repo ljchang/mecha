@@ -13,8 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   across sessions, including when a question is answered. Re-listing a
   step keeps its original frozen check in memory. If an interrupted write
   cannot be verified, the next run starts a new stored list and tells you.
-  The transcript keeps the run's own steps. A failure to save steps still
-  leaves the retry command visible for a pending recording.
+  The transcript keeps the run's own steps. Saving steps now waits briefly
+  for other writers. If saving steps and recording the run fail for different
+  reasons, you see both. A pending recording still shows its retry command.
 
 - With memory enabled, fresh **Contact someone** and **Gather material
   and draft** tasks start with matching evidence from earlier runs.

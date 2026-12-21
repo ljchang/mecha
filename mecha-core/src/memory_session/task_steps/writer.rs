@@ -164,6 +164,8 @@ impl SessionMemory {
         ctx: &ToolCtx,
         workflows: &WorkflowStore,
     ) -> Result<Option<TaskSteps>, StepFailure> {
+        // Binding (including recovery of a previous run) delays the run's
+        // first turn, so only this connection skips the SQLite busy wait.
         let mut db = self.memory_with_wait(false)?;
         if db.session_schema_version()? < 10 {
             return Ok(None);
@@ -293,7 +295,9 @@ impl TaskSteps {
         }
         self.lease.validate()?;
         self.native_lease.validate()?;
-        let mut db = self.memory.memory_with_wait(false)?;
+        // The host joins this worker after presenting the answer. Let both
+        // commits and reconciliation wait out a short-lived competing writer.
+        let mut db = self.memory.memory()?;
         if db.session_schema_version()? < 10 {
             return Err(StepFailure::Disabled);
         }

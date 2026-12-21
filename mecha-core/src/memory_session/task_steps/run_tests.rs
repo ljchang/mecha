@@ -2,7 +2,7 @@ use super::{tests::fixture, *};
 use crate::{
     agent::scripted_board_agent,
     memory::{plan::PlanView, TaskSession},
-    message::Block,
+    message::{Block, Message},
     notification::StartedBy,
     planning::{Feedback, Verification},
     session::{
@@ -29,6 +29,16 @@ struct Board {
     memory: SessionMemory,
     workflows: WorkflowStore,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scenario {
+    Ordinary,
+    Reverse,
+    Contended,
+    Compact,
+    MissingTail,
+}
+
 impl Board {
     fn new() -> Result<Self> {
         let (home, memory) = fixture()?;
@@ -68,15 +78,25 @@ impl Board {
         let (session, task) = self.task()?;
         Ok(self.memory.memory()?.plan_read(&session, &task)?.unwrap())
     }
-    async fn run(&self, s: &Session, inputs: Vec<Value>, enabled: bool) -> Result<Run> {
-        self.run_batch(s, inputs, enabled, false).await
+    fn rows(&self, s: &Session, run: &Run) -> Result<Vec<PlanView>> {
+        let (session, task) = self.task()?;
+        self.memory.memory()?.plan_turn_entries(
+            &session,
+            &task,
+            &attachment_digest(ID, &s.meta.id),
+            &run.turn,
+        )
     }
-    async fn run_batch(
+    async fn run(&self, s: &Session, inputs: Vec<Value>, enabled: bool) -> Result<Run> {
+        self.run_scenario(s, inputs, enabled, Scenario::Ordinary)
+            .await
+    }
+    async fn run_scenario(
         &self,
         s: &Session,
         inputs: Vec<Value>,
         enabled: bool,
-        reverse: bool,
+        scenario: Scenario,
     ) -> Result<Run> {
         let guard = self.workflows.start_task(
             ID,
@@ -96,12 +116,13 @@ impl Board {
                 input,
             })
             .collect();
-        let registered: Arc<dyn Tool> = if reverse {
+        let registered: Arc<dyn Tool> = if scenario == Scenario::Reverse {
             Arc::new(DelayFirst(tool.clone()))
         } else {
             tool.clone()
         };
-        let agent = scripted_board_agent(uses, vec![registered, Arc::new(Check)]);
+        let compact = matches!(scenario, Scenario::Compact | Scenario::MissingTail);
+        let agent = scripted_board_agent(uses, vec![registered, Arc::new(Check)], compact);
         let mut cx = (**agent.context()).clone();
         cx.tools = Arc::new(ToolCtx {
             workspace: s.meta.workspace.clone(),
@@ -128,6 +149,19 @@ impl Board {
         tokio::task::yield_now().await;
         let outcome = agent.run_in(&cx, &mut convo, None).await?;
         assert_eq!(outcome.text, "Lamps counted");
+        if compact {
+            assert_eq!(outcome.compactions, 1);
+            if scenario == Scenario::MissingTail {
+                // Simulate a rewrite that lost the second batch. Its sink
+                // snapshot and execution metadata alone cannot prove it.
+                let second = convo
+                    .messages
+                    .iter()
+                    .position(|m| m.tool_uses().iter().any(|u| u.0 == "lamp-1"))
+                    .unwrap();
+                convo.messages.truncate(second);
+            }
+        }
         // Freeze only the harness call UUID and clock for byte comparisons.
         // The provider's call IDs, messages, outcomes and feedback stay real.
         if before.is_empty() {
@@ -157,12 +191,31 @@ impl Board {
         s.append(&Record::Outcome(stats))?;
         let bytes = fs::read(&s.path)?;
         let restarted = matches!(&writer, Ok(Some(w)) if w.restarted());
-        let result = writer.and_then(|w| w.map_or(Ok(0), |w| w.finish()?.join().unwrap()));
+        let turn = writer_turn(&s.meta.id, guard.run_id())?;
+        let result = if scenario == Scenario::Contended {
+            use std::time::{Duration, Instant};
+            let pin = audit::checkpoint(&self.memory, &turn)?;
+            let mut other = self.memory.memory()?;
+            let lock = other.reserve_board_write()?;
+            let worker = writer?.unwrap().finish()?;
+            // BEGIN IMMEDIATE permits the worker's reads. Wait for it to
+            // pin the transcript before timing the collision at plan_commit.
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !pin.exists() && !worker.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(pin.exists() && !worker.is_finished());
+            lock.commit()?;
+            worker.join().unwrap()
+        } else {
+            writer.and_then(|w| w.map_or(Ok(0), |w| w.finish()?.join().unwrap()))
+        };
         assert_eq!(bytes, fs::read(&s.path)?);
         self.workflows
             .finish_task(ID, guard.run_id(), false, vec![], vec![], date())?;
         Ok(Run {
-            turn: writer_turn(&s.meta.id, guard.run_id())?,
+            turn,
             result,
             restarted,
             transcript: bytes,
@@ -347,14 +400,108 @@ async fn fresh_runs_keep_frozen_checks_only_in_storage() -> Result<()> {
 }
 
 #[tokio::test]
+async fn a_short_write_lock_during_flush_preserves_the_whole_list() -> Result<()> {
+    let b = Board::new()?;
+    let s = b.session("contended")?;
+    let inputs = vec![lamps("in_progress"), lamps("completed")];
+    let run = b
+        .run_scenario(&s, inputs.clone(), true, Scenario::Contended)
+        .await?;
+    run.result?;
+    let rows = b.rows(&s, &run)?;
+    assert_eq!(rows.len(), inputs.len());
+    for (row, input) in rows.iter().zip(inputs) {
+        assert!(row.audited);
+        assert_eq!(row.value.request.input_json, input.to_string());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn compaction_audits_only_this_runs_writes_once_and_requires_the_rewritten_tail() -> Result<()>
+{
+    for scenario in [Scenario::Compact, Scenario::MissingTail] {
+        let b = Board::new()?;
+        let s = b.session("compact")?;
+        // Leave enough history to summarise, then a prior todo with a
+        // reused provider id that survives in the six-message tail.
+        s.append_messages(&[
+            Message::user("Open the store"),
+            Message::assistant(vec![Block::text("Open")]),
+            Message::user("Check the shelves"),
+            Message::assistant(vec![Block::text("Checked")]),
+        ])?;
+        let prior = b.run(&s, vec![crates()], false).await?;
+        let inputs = vec![lamps("in_progress"), lamps("completed")];
+        let run = b.run_scenario(&s, inputs.clone(), true, scenario).await?;
+        let records =
+            crate::memory_session::recording::records(&run.transcript[prior.transcript.len()..])?;
+        let rewrites: Vec<_> = records
+            .iter()
+            .filter_map(|r| match r {
+                Record::Rewrite { messages } => Some(messages),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rewrites.len(), 1);
+        let retained: Vec<_> = rewrites[0]
+            .iter()
+            .flat_map(Message::tool_uses)
+            .filter(|u| u.1 == "todo")
+            .map(|u| u.2.clone())
+            .collect();
+        let expected = if scenario == Scenario::Compact {
+            run.result?;
+            &inputs[..]
+        } else {
+            assert_eq!(run.result, Err(StepFailure::Unverified));
+            &inputs[..1]
+        };
+        assert_eq!(retained[0], crates());
+        assert_eq!(&retained[1..], expected);
+        let rows = b.rows(&s, &run)?;
+        assert_eq!(rows.len(), expected.len());
+        for (i, (row, input)) in rows.iter().zip(expected).enumerate() {
+            assert!(row.audited);
+            let request = &row.value.request;
+            assert_eq!(request.occurrence.ordinal, i as u32);
+            assert_eq!(request.provider_call_id, format!("lamp-{i}"));
+            assert_eq!(request.input_json, input.to_string());
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn extending_a_parked_user_turn_preserves_the_following_write() -> Result<()> {
+    let b = Board::new()?;
+    let s = b.session("extend")?;
+    s.append_messages(&[Message::user("Which lamps?")])?;
+    let run = b.run(&s, vec![lamps("pending")], true).await?;
+    run.result?;
+    let records = crate::memory_session::recording::records(&run.transcript)?;
+    assert!(records
+        .iter()
+        .any(|r| matches!(r, Record::Extend { index: 0, .. })));
+    let rows = b.rows(&s, &run)?;
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].audited);
+    assert_eq!(
+        rows[0].value.request.input_json,
+        lamps("pending").to_string()
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn reversed_batch_never_commits_a_snapshot_to_the_wrong_call() -> Result<()> {
     let b = Board::new()?;
     let run = b
-        .run_batch(
+        .run_scenario(
             &b.session("reverse")?,
             vec![lamps("pending"), crates()],
             true,
-            true,
+            Scenario::Reverse,
         )
         .await?;
     assert_eq!(run.result, Err(StepFailure::Order));

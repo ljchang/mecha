@@ -3391,7 +3391,10 @@ impl Drop for TaskMemory {
                     "memory: recording is pending. Retry with `mecha memory-session retry {id}`"
                 );
             }
-            Some(RecordingWarning::Failed(reason)) if self.failure.is_none() => {
+            Some(RecordingWarning::Failed(reason))
+                if self.failure != Some(StepFailure::Unavailable)
+                    || reason != "the store is unavailable" =>
+            {
                 eprintln!("memory: this run was not recorded ({reason})");
             }
             _ => {}
@@ -4979,7 +4982,7 @@ mod tests {
 
     #[cfg(feature = "memory-prototype")]
     #[test]
-    fn task_steps_report_one_plain_line_per_failed_run() -> Result<()> {
+    fn task_steps_report_both_failures_unless_the_store_is_unavailable_to_both() -> Result<()> {
         use mecha_core::memory_session::StepFailure::*;
         const CHILD: &str = "MECHA_TEST_STEP_ERRORS";
         if std::env::var_os(CHILD).is_some() {
@@ -4988,6 +4991,7 @@ mod tests {
             bind.warning = Some(RecordingWarning::Failed("the store is unavailable".into()));
             drop(bind);
             for reason in [
+                Unavailable,
                 Disabled,
                 Unverified,
                 Oversize,
@@ -5001,7 +5005,13 @@ mod tests {
             ] {
                 let mut run = TaskMemory::default();
                 run.worker = Some(std::thread::spawn(move || Err(reason)));
-                run.warning = Some(RecordingWarning::Failed("observation failed too".into()));
+                run.warning = match reason {
+                    Unavailable => Some(RecordingWarning::Failed(
+                        "the source could not be verified".into(),
+                    )),
+                    Busy => Some(RecordingWarning::Failed("the store is unavailable".into())),
+                    _ => None,
+                };
             }
             let mut pending = TaskMemory::default();
             pending.worker = Some(std::thread::spawn(|| Err(Unavailable)));
@@ -5021,10 +5031,13 @@ mod tests {
             String::from_utf8(child.stderr)?,
             concat!(
                 "memory: steps were not stored (the store is unavailable)\n",
+                "memory: steps were not stored (the store is unavailable)\n",
+                "memory: this run was not recorded (the source could not be verified)\n",
                 "memory: steps were not stored (planning is not enabled in the store)\n",
                 "memory: steps were not stored (the step write could not be verified)\n",
                 "memory: steps were not stored (the list is larger than the store keeps)\n",
                 "memory: steps were not stored (another writer holds this task's list)\n",
+                "memory: this run was not recorded (the store is unavailable)\n",
                 "memory: steps were not stored (the step list belongs to a different conversation)\n",
                 "memory: steps were not stored (the workflow changed)\n",
                 "memory: steps were not stored (the stored list could not be identified)\n",
