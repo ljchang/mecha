@@ -16211,7 +16211,11 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   `RunState::tool_created` still means a model-facing reader was bound,
   so `Walk::tracked_recall` still requires receipts for its calls.
   `TaskOpening::fresh` freezes both possible seeds. Only a verified
-  attempt zero selects the one with the fetch warning. `Walk::task_open`
+  attempt zero selects the one with the fetch warning. Both seeds are
+  frozen before the store is read, so the warning rides on every
+  delivery, including one whose records are all local and which arms
+  private data alone; that run is told it can do less than it can.
+  `Walk::task_open`
   checks the exact second block and `Walk::delivery` spends that attempt,
   checks the packet again and adds its references to `consulted`. The
   packet supplies no fresh passage. Missing receipts, changed text or
