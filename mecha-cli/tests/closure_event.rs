@@ -554,6 +554,11 @@ fn a_row_past_a_truncated_board_is_refused_as_unknown_not_missing() {
     } else {
         "task-1"
     };
+    let read = f.command(&["tasks", "read", hidden], None);
+    refused(
+        &read,
+        &format!("The board returned only part of the list, so task {hidden} could not be found."),
+    );
     let out = f.command(&["tasks", "set", hidden, "--status", "done"], None);
     refused(&out, "truncated");
     assert!(!String::from_utf8_lossy(&out.stderr).contains("no such task"));
@@ -1040,6 +1045,18 @@ fn mail_capture_keeps_prose_in_the_label_and_saves_a_typed_reading() {
         assert_eq!(owner["due_at"], "2026-12-24");
         assert!(owner["shape"].is_null());
     }
+}
+
+#[test]
+fn tasks_read_names_a_missing_id_on_one_line() {
+    let Some(f) = Fixture::new("") else { return };
+    let out = f.command(&["tasks", "read", "task-lamps"], None);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "mecha: No open task matches task-lamps.\n"
+    );
 }
 
 #[test]
