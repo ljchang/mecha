@@ -121,7 +121,7 @@ test('only a known clean run shows steps without a warning', () => {
   });
   for (const task of [live, { ...live, run: {} }, { ...live, run: { taint: null } }]) {
     assert.deepEqual(planGate(task), {
-      badge: 'unknown', warning: 'mecha cannot tell what this run read.', show: false,
+      badge: 'unknown', warning: 'This run is still going, and mecha has not yet recorded what it read.', show: false,
     });
   }
   const revealed = { session: live.session, badge: 'unknown' };
@@ -147,7 +147,7 @@ test('a warning keeps all step words out of the card until requested', () => {
   for (const task of [outside, live, { ...live, run: { taint: null } }]) {
     const html = draw(task, { plan });
     assert.match(html, /3 steps: 1 done, 1 in progress, 1 to do/);
-    assert.match(html, task === outside ? /someone else’s instructions/ : /cannot tell what this run read/);
+    assert.match(html, task === outside ? /someone else’s instructions/ : /has not yet recorded what it read/);
     assert.match(html, /Show steps/);
     assert.doesNotMatch(html, /lamps|crates|gaskets/);
   }
