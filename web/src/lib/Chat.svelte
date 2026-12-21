@@ -379,7 +379,7 @@
     if (!request) return null;
     return () => {
       offerJobDraft(jobDraftFrom(request));
-      location.hash = 'jobs/new';
+      location.hash = 'autopilot/schedules/new';
     };
   }
 

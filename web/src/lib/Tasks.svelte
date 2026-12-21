@@ -5,8 +5,6 @@
   import Dictate from './Dictate.svelte';
   import { features } from './features.svelte.js';
   import { featureOff, opens } from './features.js';
-  import Workflows from './Workflows.svelte';
-  import Background from './Background.svelte';
   import { isActionable, isJob, placeMove } from './home-view.js';
   import { taskSort } from './task-sort.svelte.js';
   import { verbOf, isHeldRepeat } from './keymap.js';
@@ -27,7 +25,7 @@
   let error = $state(null);
   // The appraisal of the task just closed, when there was one (S8).
   let closureNote = $state(null);
-  // The view comes from the route (`#tasks/waiting`, `#tasks/workflows`),
+  // The view comes from the route (`#tasks/waiting`, `#tasks/jobs`),
   // so home can land on one and Back returns to the last. Derived, never
   // copied into state: App does not remount this component on a hash change
   // (Review.svelte records the trap), and every view chip navigates.
@@ -198,15 +196,6 @@
     ['waiting', (t) => t.status === 'waiting', 'blocked on someone else'],
     ['done', (t) => t.status === 'done' || t.status === 'dropped', 'finished or dropped'],
   ];
-  // Not a filter over tasks: the follow-through the assistant is carrying,
-  // which home opens from its one line (Workflows.svelte).
-  const WORKFLOWS = 'workflows';
-  // Not a filter either: every unattended run in one place — triggers,
-  // woken follow-ups, delegated runs, and the machine's scheduled jobs
-  // (Background.svelte; the Tasks tab is the hub for background work).
-  const BACKGROUND = 'background';
-  // The two views that are not filters over the board's tasks.
-  const OWN_VIEWS = [WORKFLOWS, BACKGROUND];
   // Review's agent jobs: every open delegated task, whatever its status,
   // and the questions runs asked (`#tasks/jobs`).
   const JOBS = 'jobs';
@@ -215,8 +204,8 @@
   let resultCount = $state(null);
   const LABEL = { actionable: 'Next', working: 'Working', scheduled: 'Scheduled', waiting: 'Waiting', done: 'Done' };
   const view = $derived(taskView(initial, taskSort.by));
-  const filter = $derived(OWN_VIEWS.includes(initial) ? initial : scope === 'jobs' || initial === JOBS ? JOBS : view.list);
-  const todo = $derived(!OWN_VIEWS.includes(filter) && filter !== JOBS);
+  const filter = $derived(scope === 'jobs' || initial === JOBS ? JOBS : view.list);
+  const todo = $derived(filter !== JOBS);
   const board = $derived(todo && view.board);
 
   function change(patch, replace = false) {
@@ -229,13 +218,10 @@
     if (!next.board && next.whose === 'mecha' && (patch.whose || patch.board === false)) next.list = 'waiting';
     navigate(taskRoute(next), { replace });
   }
-  // Background reads its own server feed. On leaving that view, reload
-  // the board even when this same Tasks component remains mounted.
-  const needsBoard = $derived(filter !== BACKGROUND);
   const planView = $derived(initial === PLAN_VIEW);
   $effect(() => {
     if (planView) return watchTaskPlans((planId) => load({ planId }));
-    if (needsBoard) load();
+    load();
   });
   const visible = $derived((data?.items ?? []).filter((t) => t.id !== heldTask?.id && !closing.has(t.id)));
   const filtered = $derived(filterTasks(visible, view));
@@ -423,7 +409,6 @@
     return () => window.removeEventListener('pagehide', flushOnLeave);
   });
   function onKey(e) {
-    if (OWN_VIEWS.includes(filter)) return;
     // Not while the capture sheet is open: a key that leaves its box (a
     // click on the sheet takes the focus off it) must not reach the board,
     // where `a` or ⌫ would close a task hidden behind the scrim (found in
@@ -672,7 +657,7 @@
       let quiet = 0;
       for (let i = 0; i < 240; i++) {
         await new Promise((r) => setTimeout(r, 5000));
-        if (left || !needsBoard) break;
+        if (left) break;
         await load({ poll: true });
         // An open card follows the steps. A collapsed card uses only
         // the presence of a plan to tell planning from working.
@@ -695,7 +680,6 @@
   // plan has to arrive with the first paint, or the card reads `planning`
   // for a run that is well past it.
   $effect(() => {
-    if (!needsBoard) return;
     const live = (data?.items ?? []).filter(running);
     if (!live.length) return;
     for (const t of live) if (!planFor(t)) loadPlan(t);
@@ -851,9 +835,6 @@
   <header class="views">
     {#if filter === JOBS}
       <span class="lede">Runs mecha is working on, has finished, or stopped on a question — <kbd>↵</kbd> accepts a finished one as done, <kbd>⌫</kbd> drops, <kbd>e</kbd> opens.</span>
-    {:else if OWN_VIEWS.includes(filter)}
-      <!-- Running now and Workflows are Jobs' chips now (Work.svelte). -->
-      <span class="lede">{filter === BACKGROUND ? 'Every run mecha has going or finished this week — scheduled jobs, woken follow-ups, delegated tasks.' : 'What mecha said it would follow up on, and where each stands.'}</span>
     {:else}
       <TaskControls {view} {change} />
       {#if !board}
@@ -888,11 +869,11 @@
       <!-- The run can leave the list it started in. Keep the way back. -->
       <div class="noteline holding" role="status">
         <span class="grow">{handed}</span>
-        <button class="undo" onclick={() => navigate('tasks/background')}>Running now</button>
+        <button class="undo" onclick={() => navigate('autopilot')}>Autopilot</button>
         <button class="undo" onclick={() => (handed = null)} aria-label="dismiss">✕</button>
       </div>
     {/if}
-    {#if data === null && !error && !OWN_VIEWS.includes(filter)}
+    {#if data === null && !error}
       <div class="empty">reaching the graph…</div>
     {/if}
     <!-- Questions whose task is not on this board — asked without one, or
@@ -927,11 +908,7 @@
         {@render questionCard(q, q.task ? `task ${q.task}` : 'asked outside the board')}
       {/each}
     {/if}
-    {#if filter === WORKFLOWS}
-      <Workflows {navigate} />
-    {:else if filter === BACKGROUND}
-      <Background {navigate} />
-    {:else if board}
+    {#if board}
       {#if data}<TaskBoard {columns} {card} move={holdStatus} />{/if}
     {:else}
       {#if data !== null && !tasks.length && filter !== JOBS}
@@ -969,7 +946,7 @@
   </div>
 
   <!-- Capture belongs to To do, where the new task will appear. -->
-  {#if !OWN_VIEWS.includes(filter) && filter !== JOBS}
+  {#if todo}
   <button class="fab" onclick={() => (adding = true)} title="capture a task">
     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="var(--void)" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
   </button>

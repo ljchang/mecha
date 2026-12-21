@@ -866,7 +866,7 @@
       {:else if picked.kind === 'job'}
         <div class="dline">Runs {whenLine(picked, zone).replace(/ – .*$/, '')}</div>
         <div class="dline muted">The scheduled job “{picked.job}”, not an event.</div>
-        <div class="dacts"><button class="pg word" onclick={() => navigate('jobs')}>Open Scheduled jobs</button></div>
+        <div class="dacts"><button class="pg word" onclick={() => navigate('autopilot/schedules')}>Open Schedules</button></div>
       {:else}
       <div class="dline">{whenLine(picked, zone)}</div>
       <div class="dline muted">{picked.account} · {picked.calendar_name}{#if NOTED.includes(picked.status)} · {picked.status}{/if}</div>

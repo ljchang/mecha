@@ -136,8 +136,8 @@ t('a refusal says not running, with the reason', notRunningLine('the model is bu
   t('nor is one that ends on a question', handoverOutcome('x', false, JSON.stringify({ released: true, error: 'is the outbox set up?' })).note.text === '“x” was not handed over — is the outbox set up? Its conversation is on its card.');
   const ok = handoverOutcome('Book the room', true, JSON.stringify({ ok: true, started: true, note: 'handed over' }));
   t('a started hand-over goes to the board with nothing to add', ok.go === 'tasks' && ok.note === null);
-  const slow = handoverOutcome('Book the room', true, JSON.stringify({ ok: true, started: false, note: 'still starting — look in Running now' }));
-  t('a still-starting hand-over goes to Running now with the server\'s words', slow.go === 'tasks/background' && slow.note.warn === false && slow.note.text.includes('still starting — look in Running now'));
+  const slow = handoverOutcome('Book the room', true, JSON.stringify({ ok: true, started: false, note: 'still starting — look in Autopilot' }));
+  t('a still-starting hand-over goes to the board with the server\'s words', slow.go === 'tasks' && slow.note.warn === false && slow.note.text.includes('still starting — look in Autopilot'));
   t('an older bare acknowledgement reads as started', handoverOutcome('x', true, '').go === 'tasks');
   t('an empty refusal still says something', handoverOutcome('x', false, '').stay.length > 0);
 }

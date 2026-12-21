@@ -171,6 +171,6 @@ export function handoverOutcome(name, ok, body) {
   } catch {
     // An older server's bare acknowledgement.
   }
-  if (said?.started === false) return { go: 'tasks/background', note: { warn: false, text: handedLine(name, said) } };
+  if (said?.started === false) return { go: 'tasks', note: { warn: false, text: handedLine(name, said) } };
   return { go: 'tasks', note: null };
 }

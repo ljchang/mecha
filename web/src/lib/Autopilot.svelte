@@ -4,15 +4,24 @@
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { runVerb } from './keymap.js';
+  import { sectionOf } from './background.js';
   import { RECENT, alertsClosedWith, hasMoreUnread, runListUnread, runsOf } from './autopilot.js';
   import { openChatHref } from './background.js';
   import { pauseSchedules, questionActions, questionState, readQuestions } from './run-actions.js';
   import { chatHref } from './question-resume.js';
   import Jobs from './Jobs.svelte';
   import RunCard from './RunCard.svelte';
+  import SystemTimers from './SystemTimers.svelte';
+  import Workflows from './Workflows.svelte';
 
-  let { sub, navigate, listing, markRead } = $props();
+  // Three views: Runs (`#autopilot`, and `#autopilot/<alert>` for a bell
+  // target), Schedules and Follow-ups. The last two were the Tasks tab's
+  // Jobs sub-tab until 2026-12-21; `item` is `new` when a link opens the
+  // schedule form (`#autopilot/schedules/new`).
+  let { sub, item = null, navigate, listing, markRead } = $props();
   const schedules = $derived(sub === 'schedules');
+  const followups = $derived(sub === 'followups');
+  const runsView = $derived(!schedules && !followups);
   const boardOn = $derived(isShown(features.rows, 'tasks'));
   let body = $state(null);
   let questions = $state();
@@ -25,7 +34,7 @@
   let longer = $state(null);
   $effect(() => {
     longer = null;
-    if (schedules || !hasMoreUnread(listing)) return;
+    if (!runsView || !hasMoreUnread(listing)) return;
     const ctl = new AbortController();
     fetch('/api/notifications?limit=200', { signal: ctl.signal })
       .then((res) => res.ok ? res.json() : null)
@@ -121,7 +130,7 @@
 
   $effect(() => {
     // A new bell target can arrive between polls while Runs is open.
-    const definitions = sub === 'schedules';
+    const definitions = !runsView;
     const refresh = () => {
       if (document.visibilityState !== 'visible') return;
       reload();
@@ -136,7 +145,7 @@
     };
   });
 
-  const target = $derived(schedules || !sub ? null : sub);
+  const target = $derived(!runsView || !sub ? null : sub);
   const fallback = $derived(openChatHref(notices?.items?.find((n) => encodeURIComponent(n.id) === target)));
   const sections = $derived([
     ['Needs you', runs.needs],
@@ -155,7 +164,7 @@
   });
 
   function onKey(e) {
-    if (schedules || document.querySelector('.bell[aria-expanded=true]')) return;
+    if (!runsView || document.querySelector('.bell[aria-expanded=true]')) return;
     const verb = runVerb(e);
     if (!verb) return;
     const cards = [...page.querySelectorAll('article')];
@@ -175,8 +184,9 @@
 
 <header>
   <h1>Autopilot</h1>
-  <button class:on={!schedules} aria-pressed={!schedules} onclick={() => navigate('autopilot')}>Runs</button>
+  <button class:on={runsView} aria-pressed={runsView} onclick={() => navigate('autopilot')}>Runs</button>
   <button class:on={schedules} aria-pressed={schedules} onclick={() => navigate('autopilot/schedules')}>Schedules</button>
+  <button class:on={followups} aria-pressed={followups} onclick={() => navigate('autopilot/followups')}>Follow-ups</button>
   {#if pause}
     <div class="pause" role="status">
       <span>{pause.since ? `Schedules are paused since ${new Date(pause.since).toLocaleString()}` : `Schedules are paused. Cannot read the pause file. ${pause.error}`}</span>
@@ -192,7 +202,11 @@
 <main bind:this={page}>
   {#if schedules}
     {#if runListUnread(body)}<p class="warn">The run list could not be read, so a schedule's last outcome shows only what its ledger recorded.</p>{/if}
-    <Jobs autopilot paused={!!pause} triggers={body?.triggers} {navigate} />
+    <Jobs sub={item} paused={!!pause} triggers={body?.triggers} {navigate} />
+    <SystemTimers jobs={body ? sectionOf(body, 'jobs') : null} {now} />
+  {:else if followups}
+    <p class="lead">What mecha said it would follow up on, and where each stands.</p>
+    <Workflows {navigate} />
   {:else if body === null || questions === undefined}
     <p>Reading the runs…</p>
   {:else}

@@ -2912,7 +2912,7 @@ export const mailRulesLedger = {
   ],
 };
 
-// Jobs → Scheduled (`GET /api/jobs`): the morning briefing as it runs, and
+// Autopilot → Schedules (`GET /api/jobs`): the morning briefing as it runs, and
 // a paused Friday sweep running by hand. Invented content.
 export function jobs(now = runTime) {
   const ago = (mins) => new Date(now - mins * 60000).toISOString();
