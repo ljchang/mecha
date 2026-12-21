@@ -94,7 +94,10 @@ pub struct MailboxMessage {
     /// **untrusted** at delivery: unknown provenance fails closed, the same
     /// rule the learning store applies. A recorded object that states only
     /// one axis reads the other as armed, for the same reason.
-    #[serde(default, deserialize_with = "crate::agent::StoredTaint::deserialize")]
+    #[serde(
+        default = "crate::agent::unknown_taint",
+        deserialize_with = "crate::agent::StoredTaint::deserialize"
+    )]
     pub taint: Taint,
     /// True when `taint` was actually recorded rather than defaulted in.
     /// Serialised so the fail-closed rule above has something to key on.
@@ -1228,6 +1231,13 @@ mod tests {
         assert_eq!(read(r#"{"private":true}"#), (true, true));
         assert_eq!(read(r#"{"untrusted":false}"#), (true, false));
         assert_eq!(read("{}"), (true, true));
+        // Marked recorded, with the object itself gone: nothing was stated.
+        let gone: MailboxMessage = serde_json::from_str(
+            r#"{"id":"y","status":"pending","from":"a","to":"chat","body":"hi",
+                "created_at":"","taint_recorded":true}"#,
+        )
+        .unwrap();
+        assert!(gone.effective_taint().trifecta_armed());
         // What the sender recorded in full is kept, clean included.
         assert_eq!(
             read(r#"{"private":false,"untrusted":false}"#),
