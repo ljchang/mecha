@@ -126,11 +126,23 @@ impl Commitment {
         self.follow_up_at.is_some_and(|at| at <= now)
     }
 }
+
+/// Cache of the steps Task's revision reference. A build without memory
+/// preserves the link, and a reader must still authorize the reference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepsLink {
+    pub object: String,
+    pub revision: String,
+    pub generation: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Workflow {
     pub id: String,
     pub title: String,
     pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_steps: Option<StepsLink>,
     pub session_id: Option<String>,
     pub workspace: PathBuf,
     #[serde(default)]
@@ -357,6 +369,7 @@ impl Workflow {
             workspace,
             outbox_root: None,
             task_id: None,
+            memory_steps: None,
             session_id: None,
             created_at: now,
             updated_at: now,
@@ -1264,6 +1277,38 @@ mod tests {
     }
     fn at(s: &str) -> DateTime<Utc> {
         s.parse().unwrap()
+    }
+    #[test]
+    fn memory_steps_round_trip_with_old_and_new_workflow_files() -> Result<()> {
+        let h = Home::new();
+        let store = h.store();
+        let w = Workflow::new("task-lamps".into(), "Lamps".into(), h.0.clone(), Utc::now());
+        store.create(w)?;
+        let path = store.path("task-lamps")?;
+        let old = fs::read(&path)?;
+        assert!(serde_json::from_slice::<serde_json::Value>(&old)?
+            .get("memory_steps")
+            .is_none());
+        let mut w = store.get("task-lamps")?;
+        assert_eq!(w.memory_steps, None);
+        assert_eq!(serde_json::to_vec_pretty(&w)?, old);
+
+        let link = StepsLink {
+            object: uuid::Uuid::new_v4().to_string(),
+            revision: uuid::Uuid::new_v4().to_string(),
+            generation: 2,
+        };
+        w.memory_steps = Some(link.clone());
+        store.write(&w)?;
+        let linked = fs::read(&path)?;
+        assert_eq!(store.get(&w.id)?.memory_steps.as_ref(), Some(&link));
+        let mut newer: serde_json::Value = serde_json::from_slice(&linked)?;
+        newer["memory_steps"]["extra"] = serde_json::json!("gaskets");
+        fs::write(&path, serde_json::to_vec(&newer)?)?;
+        let loaded = store.get(&w.id)?;
+        assert_eq!(loaded.memory_steps, Some(link));
+        assert_eq!(serde_json::to_vec_pretty(&loaded)?, linked);
+        Ok(())
     }
     #[test]
     fn rejected_draft_does_not_block_its_delivered_replacement_or_count_as_delivery() {

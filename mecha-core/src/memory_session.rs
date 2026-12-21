@@ -15,6 +15,8 @@ pub use recall::{
 };
 mod recording;
 mod task;
+#[cfg_attr(not(test), allow(dead_code))] // No board run reads or writes steps yet.
+pub(crate) mod task_steps;
 pub use task::TaskOpening;
 pub mod router;
 pub mod surface;

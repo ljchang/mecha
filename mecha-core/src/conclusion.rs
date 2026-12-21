@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::{Conversation, StopCause, Taint};
 use crate::session::call::{BlockedBy, Call, Disposition};
-use crate::session::{Record, RunStats, Session};
+use crate::session::{Record, RunStats, Session, TaintCheckpoints};
 use crate::trigger::{RunRecord, RunStatus};
 
 /// The only delivery signal a trigger's final answer can give.
@@ -333,6 +333,7 @@ impl Turn {
         }
         const FRONT: &str = "{\"record\":\"";
         let mut turn = Self::default();
+        let mut taint = TaintCheckpoints::default();
         let mut calls = Calls::default();
         let mut run = None;
         let file = std::fs::File::open(path)?;
@@ -401,11 +402,12 @@ impl Turn {
                     calls = Calls::default();
                     run = None;
                 }
-                Ok(Record::Taint(t)) => turn.taint.get_or_insert_default().merge(t),
+                Ok(Record::Taint(t)) => taint.record(t),
                 Err(_) => turn.skipped = true,
                 Ok(_) => {}
             }
         }
+        turn.taint = taint.merged;
         if first {
             turn.calls = calls;
         }
