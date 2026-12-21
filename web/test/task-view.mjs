@@ -285,6 +285,16 @@ test('one answer box, with the warning, even with more than one open question', 
   assert.doesNotMatch(html, /Start run|Steer run|aria-label="Comment"/);
 });
 
+test('a run in flight with no reading yet says so, and stays hidden', () => {
+  const live = { id: 'x', status: 'next', waiting_on: 'mecha', run: { taint: null } };
+  assert.equal(running(live), true);
+  const gate = planGate(live, null);
+  assert.equal(gate.show, false);
+  assert.match(gate.warning, /still going/);
+  const ended = planGate({ id: 'x', status: 'next', run: { taint: null } }, null);
+  assert.match(ended.warning, /cannot tell/);
+});
+
 test('a cached plan is drawn only for the conversation it came from', () => {
   const plans = { t1: { session: 'a', items: [{ content: 'count the lamps', status: 'pending' }] } };
   assert.equal(cachedPlan(plans, { id: 't1', session: 'a' }).length, 1);

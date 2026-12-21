@@ -188,7 +188,11 @@ export function planGate(t, revealed) {
   if (badge === null) return { badge, warning: null, show: true };
   const warning = badge === 'outside'
     ? 'This run read outside content. These steps may carry someone else’s instructions.'
-    : 'mecha cannot tell what this run read.';
+    // What a run read is recorded when it ends, so a first run in
+    // flight has no reading yet. It stays hidden; only the reason differs.
+    : running(t)
+      ? 'This run is still going, and mecha has not yet recorded what it read.'
+      : 'mecha cannot tell what this run read.';
   // A poll can change the conversation or the warning on the same card.
   const show = revealed?.badge === badge && revealed.session === t.session;
   return { badge, warning, show };
