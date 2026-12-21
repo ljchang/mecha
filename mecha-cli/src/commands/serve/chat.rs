@@ -1019,7 +1019,7 @@ impl ChatState {
             loop {
                 tokio::select! {
                     _ = chat.stopping.cancelled() => break,
-                    _ = tokio::time::sleep(std::time::Duration::from_secs(3)) => {
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(10)) => {
                         chat.land_browse_answers().await;
                     }
                 }
@@ -4664,6 +4664,8 @@ fn land_browse_answer(
             // `browse`'s own reach: pages, and nothing of the owner's.
             caps: Some(mecha_core::tool::Capabilities::default().untrusted()),
             spill_dir: None,
+            // Whatever `[security] mark_untrusted_output` says: this chat
+            // holds private data, and the answer is from pages.
             mark_untrusted: true,
         },
         run: 0,

@@ -3589,8 +3589,8 @@ pub fn register_proposed_jobs(
 /// Give the agent `propose_browse`, over the owner's store of proposed
 /// browses (`BROWSER-DESIGN.md` §8 item 3, BR4).
 ///
-/// Only beside `browse` itself: where the browser is off, withheld or cannot
-/// start, a release could not run. And only from the web chat, whose process
+/// Only beside `browse` itself: where the browser is off, turned off in
+/// `[tools]` or cannot start, a release could not run. And only from the web chat, whose process
 /// lands the answer in the conversation that asked
 /// (`serve::chat::spawn_browse_answers`); a surface that could not bring the
 /// answer back must not offer to ask.

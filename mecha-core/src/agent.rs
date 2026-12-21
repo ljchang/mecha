@@ -8370,7 +8370,13 @@ impl Agent {
                         if let Some(route) = self
                             .registry
                             .iter()
-                            .filter(|t| !cx.is_withheld(t.name()))
+                            .filter(|t| {
+                                // Dispatch's own two filters: a skill's
+                                // narrowed surface closes a route as a
+                                // withholding does (review of #1204).
+                                self.registry.available(t.name(), &cx.tools).is_some()
+                                    && !cx.is_withheld(t.name())
+                            })
                             .find_map(|t| t.owner_released_route())
                         {
                             reason.push(' ');
@@ -14754,7 +14760,10 @@ justification = "echo is off on this box"
     /// for a sender that reads nothing.
     #[tokio::test]
     async fn a_refused_web_read_names_the_route_the_owner_releases() {
-        struct Sender(bool);
+        struct Sender {
+            reads: bool,
+            narrows: bool,
+        }
         #[async_trait::async_trait]
         impl Tool for Sender {
             fn name(&self) -> &str {
@@ -14771,24 +14780,29 @@ justification = "echo is off on this box"
             }
             fn capabilities(&self) -> crate::tool::Capabilities {
                 let caps = crate::tool::Capabilities::default().sends();
-                if self.0 {
+                if self.reads {
                     caps.untrusted()
                 } else {
                     caps
                 }
             }
+            // A loaded skill's `tools:` list, naming this tool alone.
+            fn narrows_surface_to(&self, _: &ToolCtx) -> Option<Vec<String>> {
+                self.narrows.then(|| vec!["outward".to_string()])
+            }
             async fn call(&self, _: Value, _: &ToolCtx) -> Result<ToolOutput> {
                 panic!("refused before it runs")
             }
         }
-        for (reads, held, withheld, leak_guard, named) in [
-            (true, true, false, false, true),
-            (true, true, false, true, true),
-            (true, true, true, false, false),
-            (true, false, false, false, false),
-            (false, true, false, false, false),
+        for (reads, held, withheld, narrows, leak_guard, named) in [
+            (true, true, false, false, false, true),
+            (true, true, false, false, true, true),
+            (true, true, true, false, false, false),
+            (true, true, false, true, false, false),
+            (true, false, false, false, false, false),
+            (false, true, false, false, false, false),
         ] {
-            let mut tools: Vec<Arc<dyn Tool>> = vec![Arc::new(Sender(reads))];
+            let mut tools: Vec<Arc<dyn Tool>> = vec![Arc::new(Sender { reads, narrows })];
             if held {
                 tools.push(Arc::new(crate::tool::propose_browse::ProposeBrowse::new(
                     Arc::new(crate::browse_proposal::BrowseProposalStore::open_unchecked(
@@ -14837,7 +14851,7 @@ justification = "echo is off on this box"
             assert_eq!(
                 said.contains("`propose_browse`"),
                 named,
-                "reads {reads}, held {held}, withheld {withheld}, guard {leak_guard}: {said}"
+                "reads {reads}, held {held}, withheld {withheld}, narrows {narrows}, guard {leak_guard}: {said}"
             );
         }
     }
