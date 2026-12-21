@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runBadge } from '../src/lib/background.js';
-import { alertsClosedWith, hasMoreUnread, lastOutcome, resultLine, runKey, runListUnread, runsOf, runTitle } from '../src/lib/autopilot.js';
+import {
+  RECENT, alertsClosedWith, emptyLine, finishedTitle, finishedView, hasMoreUnread, lastOutcome,
+  resultLine, runKey, runListUnread, runsOf, runTitle, scheduleNames, starterLabel,
+} from '../src/lib/autopilot.js';
 import { pauseSchedules, markResultRead, draftRoute, questionActions, questionState, scheduleAction, stopTask } from '../src/lib/run-actions.js';
 import { bounceFor, featureOf } from '../src/lib/features.js';
 import { runVerb } from '../src/lib/keymap.js';
@@ -386,4 +389,115 @@ test('closing a question never marks read an alert that also carries a staged dr
   assert.deepEqual(alertsClosedWith(notices, 'q1'), ['ask']);
   assert.deepEqual(alertsClosedWith({ items: [notices.items[0]] }, 'q1'), []);
   assert.deepEqual(alertsClosedWith(undefined, 'q1'), []);
+});
+
+const finished = (...rows) => runsOf(feed(rows), [], bell()).finished;
+const stamp = n => new Date(Date.parse('2026-12-24T00:00:00Z') + n * 60000).toISOString();
+const attempt = (name, n, conclusion = 'done', extra = {}) => ({
+  kind: 'trigger', state: 'done', started_at: stamp(n), finished_at: stamp(n + 1), name, conclusion, ...extra,
+});
+
+test('empty sections share one line and never claim an all-clear on a partial read', () => {
+  const empty = runsOf(feed(), [], bell());
+  assert.equal(emptyLine(empty), 'Nothing needs you. Nothing is running.');
+  assert.equal(emptyLine({ ...empty, running: [{}] }), 'Nothing needs you.');
+  assert.equal(emptyLine({ ...empty, needs: [{}] }), 'Nothing is running.');
+  assert.equal(emptyLine({ ...empty, needs: [{}], running: [{}] }), '');
+  const partial = runsOf({}, null, null);
+  assert.match(emptyLine(partial), /could not check/i);
+  assert.doesNotMatch(emptyLine(partial), /nothing/i);
+});
+
+test('only the same trigger folds, across intervening names, sessions and manual starts', () => {
+  const tasks = ['a', 'b'].map(task => ({ kind: 'task', name: 'lamps', task, state: 'done', conclusion: 'done' }));
+  const follow = ['a', 'b'].map(workflow => ({ kind: 'follow_up', name: 'lamps', workflow, state: 'done', conclusion: 'done' }));
+  const rows = runsOf(feed([
+    attempt('lamps', 1, 'done', { session: 'a', started_by: 'schedule' }),
+    attempt('crates', 2), attempt('lamps', 3, 'done', { session: 'b', started_by: 'owner' }),
+  ], tasks, follow), [], bell()).finished;
+  const { groups } = finishedView(rows.reverse(), { expanded: true });
+  assert.equal(groups.length, 6);
+  assert.deepEqual(groups[0].rows.map(r => r.session), ['b', 'a']);
+  assert.deepEqual(groups.slice(1).map(g => g.rows.length), [1, 1, 1, 1, 1]);
+  assert.deepEqual(scheduleNames(rows), ['crates', 'lamps']);
+});
+
+test('a later success cannot hide the worst unread outcome, even after the bell was read', () => {
+  const latest = attempt('lamps', 5);
+  const early = attempt('lamps', 3, 'incomplete');
+  const failed = attempt('lamps', 1, 'failed', { result: { unread: true } });
+  const rows = runsOf(feed([latest, early, failed]), [], bell(alert(failed, true))).finished;
+  const group = finishedView(rows).groups[0];
+  assert.equal(group.rows[0].key, runKey(latest));
+  assert.equal(group.worst.key, runKey(failed));
+  const read = { ...failed, result: { unread: false } };
+  assert.equal(finishedView(finished(latest, early, read)).groups[0].worst.key, runKey(early));
+  const dismissed = { ...early, question_dismissed: true };
+  assert.equal(finishedView(finished(latest, dismissed, read)).groups[0].worst, null);
+});
+
+test('problems come first, then newest in each tier, without promoting dismissed questions', () => {
+  const rows = finished(attempt('crates', 9), attempt('lamps', 2, 'failed'),
+    attempt('gaskets', 5, 'incomplete'), attempt('boxes', 8, 'needs-you', { question_dismissed: true }),
+    attempt('sockets', 1, 'delivery-failed'), attempt('sockets', 7));
+  const { groups } = finishedView(rows);
+  assert.deepEqual(groups.map(g => g.rows[0].name), ['sockets', 'gaskets', 'lamps', 'crates', 'boxes']);
+  assert.equal(rows[0].name, 'crates');
+});
+
+test('outcome, schedule and trimmed name search intersect before grouping', () => {
+  const rows = finished(...['failed', 'incomplete', 'blocked', 'delivery-failed', 'needs-you', 'done', 'unknown', 'stopped']
+    .map((end, i) => attempt('lamps', i, end)), attempt('lamps-west', 10, 'failed'));
+  const { groups, count } = finishedView(rows, { outcome: 'Problems', schedule: 'lamps', query: '  LAmP ' });
+  assert.equal(count, 5);
+  assert.equal(groups.length, 1);
+  assert.deepEqual(groups[0].rows.map(r => r.conclusion), ['needs-you', 'delivery-failed', 'blocked', 'incomplete', 'failed']);
+  assert.equal(finishedView(rows, { outcome: 'Done' }).count, 1);
+  assert.equal(finishedView(rows, { schedule: 'lamps', query: 'west' }).count, 0);
+});
+
+test('name search and schedule options never read follow-up words, mail titles or run prose', () => {
+  const task = { kind: 'task', task: 't', name: 'Sort crates', state: 'done', conclusion: 'done' };
+  const follow = { kind: 'follow_up', workflow: 'w-42', state: 'done', conclusion: 'done' };
+  const mail = { ...task, task: 'm', name: 'Mail from gaskets@example.com on 2026-12-24' };
+  const rows = runsOf(feed([attempt('lamps', 1)], [task, mail], [follow]), [], bell()).finished;
+  for (const row of rows) {
+    const fields = ['mail_title', 'answer', 'summary', 'detail', 'expectation'];
+    if (row.kind === 'follow_up') fields.push('name');
+    for (const field of fields) Object.defineProperty(row, field, { get() { assert.fail(field); } });
+  }
+  assert.deepEqual(scheduleNames(rows), ['lamps']);
+  assert.equal(finishedView(rows, { query: 'CRATES' }).count, 1);
+  assert.equal(finishedView(rows, { query: 'Follow-up' }).count, 0);
+  assert.equal(finishedView(rows, { query: '42' }).count, 0);
+  assert.equal(finishedView(rows, { query: 'gaskets' }).count, 0);
+  assert.equal(finishedTitle(rows.find(r => r.kind === 'follow_up')), 'Follow-up 42');
+});
+
+test('RECENT counts groups, filters show every match, and expansion restores all groups', () => {
+  const rows = finished(...Array.from({ length: RECENT + 2 }, (_, i) => attempt('lamp-' + i, i)),
+    attempt('lamp-1', 20), attempt('lamp-1', 21));
+  const first = finishedView(rows, { query: '  ' });
+  assert.equal(first.groups.length, RECENT);
+  assert.equal(first.groups[0].rows.length, 3);
+  assert.equal(first.older, 2);
+  assert.equal(finishedView(rows, { expanded: true }).groups.length, RECENT + 2);
+  for (const filter of [{ query: 'lamp' }, { outcome: 'Done' }]) {
+    const view = finishedView(rows, filter);
+    assert.equal(view.groups.length, RECENT + 2);
+    assert.equal(view.older, 0);
+  }
+});
+
+test('starter chips use closed labels and the demo includes grouped history beyond RECENT', () => {
+  assert.deepEqual(['owner', 'schedule', 'manager', 'follow-up', 'toString'].map(starterLabel),
+    ['manual', 'scheduled', 'manager', 'follow-up', 'starter unknown']);
+  const get = path => ROUTES.find(([verb, re]) => verb === 'GET' && re.test(path))[2]();
+  const rows = runsOf(get('/api/background'), questions.items, notifications()).finished;
+  const view = finishedView(rows);
+  assert.ok(view.older > 0);
+  const lamps = view.groups.find(g => g.rows[0].name === 'lamps');
+  assert.equal(lamps.rows.length, 3);
+  assert.equal(lamps.rows[0].started_by, 'owner');
+  assert.ok(lamps.rows[0].taint.untrusted);
 });

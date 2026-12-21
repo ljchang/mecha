@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Autopilot now groups repeat runs, puts problems first and lets you filter or search Finished by name.
 - With memory enabled, fresh **Contact someone** and **Gather material
   and draft** tasks start with matching evidence from earlier runs.
   Outside evidence blocks page fetches for the run. Web search still

@@ -1038,7 +1038,7 @@ export function background(now = runTime) {
   const outside = { private: true, untrusted: true };
   const clean = { private: false, untrusted: false };
   const schedule = (name, conclusion, mins, extra = {}) => ({
-    kind: 'trigger', name, state: conclusion === 'failed' ? 'failed' : 'done', conclusion,
+    kind: 'trigger', name, started_by: 'schedule', state: conclusion === 'failed' ? 'failed' : 'done', conclusion,
     started_at: ago(mins + 4), finished_at: ago(mins), session: 'sweep-' + mins, taint: clean, ...extra,
   });
   return {
@@ -1047,9 +1047,11 @@ export function background(now = runTime) {
         { kind: 'task', task: tasks.items[1].id, name: tasks.items[1].name, session: tasks.items[1].session,
           state: 'waiting', conclusion: 'needs-you', question: 'q-77', taint: clean },
         { kind: 'task', task: 'tsk-3401', name: 'Index the files', state: 'running', session: 'demo-index' },
-        { kind: 'task', task: 'tsk-3402', name: 'Sort the files', state: 'failed', conclusion: 'incomplete',
+        { kind: 'task', task: 'tsk-3402', name: 'Sort the files', started_by: 'owner', state: 'failed', conclusion: 'incomplete',
           session: 'demo-sort', finished_at: ago(145), taint: clean },
-        { kind: 'task', task: 'tsk-3403', name: 'Check totals', state: 'unknown', conclusion: 'unknown', session: 'demo-totals' },
+        { kind: 'task', task: 'tsk-3403', name: 'Check totals', started_by: 'manager', state: 'unknown', conclusion: 'unknown', session: 'demo-totals' },
+        { kind: 'task', task: 'tsk-crates', name: 'Count the crates', started_by: 'owner', state: 'done', conclusion: 'done',
+          session: 'demo-crates', finished_at: ago(350), taint: clean },
       ],
     },
     triggers: {
@@ -1061,21 +1063,26 @@ export function background(now = runTime) {
         }),
         schedule('morning', 'delivery-failed', 500),
         schedule('friday-sweep', 'failed', 850),
-        schedule('morning', 'done', 1626, { session: '20260828T070000-a3c2', taint: outside }),
+        schedule('morning', 'done', 1200, { quiet: true }),
+        schedule('morning', 'incomplete', 1626, { session: '20260828T070000-a3c2', taint: outside }),
         schedule('morning', 'stopped', 3000),
         schedule('morning', 'done', 4500),
         schedule('morning', 'failed', 6000),
+        schedule('lamps', 'done', 30, { started_by: 'owner', taint: outside }),
+        schedule('lamps', 'done', 1100, { quiet: true }),
+        schedule('lamps', 'incomplete', 1500),
+        schedule('gaskets', 'done', 80),
       ],
     },
     follow_ups: {
       rows: [
         { kind: 'follow_up', workflow: 'followup-35ac', name: 'Check the export', state: 'running',
           session: 'demo-export', started_at: ago(4) },
-        { kind: 'follow_up', workflow: 'followup-442a', name: 'Check the archive', state: 'done',
+        { kind: 'follow_up', workflow: 'followup-442a', name: 'Check the archive', started_by: 'follow-up', state: 'done',
           conclusion: 'blocked', session: 'demo-archive', started_at: ago(63), finished_at: ago(60), taint: outside },
         { kind: 'follow_up', workflow: 'followup-66ca', name: 'Check the schedule', state: 'waiting',
           conclusion: 'needs-you', question: 'q-82', session: 'demo-review', finished_at: ago(230), taint: clean },
-        { kind: 'follow_up', workflow: 'followup-nightly', name: 'Check the nightly build', state: 'done',
+        { kind: 'follow_up', workflow: 'followup-nightly', name: 'Check the nightly build', started_by: 'follow-up', state: 'done',
           conclusion: 'done', session: '20260827T160000-c9d4', started_at: ago(400), finished_at: ago(398), taint: clean },
       ],
     },
