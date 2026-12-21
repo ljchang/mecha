@@ -617,6 +617,7 @@ Records these wrote still load.
 - Parked questions now treat missing privacy or outside-content flags as set, preserving warnings when the source is unknown.
 - Staged drafts now treat missing privacy or outside-content flags as set, so the review warning shows before a send when the source is unknown. A draft stored with no such record is no longer counted as a clean exemplar.
 - Messages between sessions, follow-ups, job proposals and the scheduled jobs made from them now treat a privacy or outside-content flag their record does not state as set.
+- A taint checkpoint in a session file that states one flag now reads the other as set, on resume and when deciding whether a reflection came from a clean conversation.
 - A task run now stops if it cannot save a proposed plan for approval.
 - `mecha questions list` now shows the task ID beside each task’s proposed plan.
 - `mecha tasks read <id>` now names the missing task and exits with an error when no open task matches.
