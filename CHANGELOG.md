@@ -20,7 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The engine is pinned to llama.cpp b13523.** Measured against b13129
   on every model the GB10 serves: the same tool-call and vision results,
   and no measurable change in speed on Qwen4. Recall on long documents
-  was the same except on Gemma, where it varied by seed on both builds.
+  was the same except on Gemma, where two runs a build scored 0 and 8 of
+  8 on the new one against 4 and 5 of 8 on the old. That row is not
+  settled.
 - **Intel Macs are no longer offered llama.cpp.** It stopped publishing a
   macOS build for Intel processors, so on one `mecha setup chat` declines,
   and so does enabling a feature that needs the embeddings or OCR server.

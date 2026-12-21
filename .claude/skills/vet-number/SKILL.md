@@ -28,6 +28,13 @@ For a ballpark the owner asked for, one run is enough: answer questions 4 and
   router and the speech server. `mecha system admit --need 24G && ./bench …`
   makes the machine hold that line: it exits non-zero when the memory is
   not there.
+- **A chat model is measured on the live router, never on a second server
+  beside it.** `admit` counts free memory; it does not count a server that
+  has not loaded yet. On 2026-12-20 one private `llama-server` beside the
+  resident model left the GPU driver unable to start the on-demand
+  embeddings server, and the graph nightly's `embed` step failed. Add the
+  candidate as a preset, or swap the `llama-server` link, so one model is
+  resident at a time.
 - **Mark the runs.** `MECHA_SESSION_KIND=test` on anything that touches the
   real store, or the corpus measures your benchmark.
 

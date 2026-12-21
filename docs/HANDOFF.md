@@ -31,7 +31,8 @@ start after 03:15 UTC; not checked since). Open work:
   matches the release, and the Intel refusal is tested in code only.
 - **Gemma's long-document recall on b13523 is unsettled**: two seeds a
   build, 0 and 8 of 8 against 4 and 5 of 8. Qwen3.8's decode speed was
-  taken once, under contention, and is not a result.
+  taken once on each build, under contention (25.9 against 17.9 tok/s
+  on code), and is not a result.
 - **`price_engine` recognises the Intel refusal by comparing the message
   to `INTEL_MAC`.** A review nit: a typed refusal would not depend on the
   wording.

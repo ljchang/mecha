@@ -69,7 +69,7 @@ Traps worth keeping:
   `vet-number` skill carries that rule as "one benchmark server at a
   time"). One is still too many beside a resident model: on a machine
   with on-demand servers the count that matters includes the ones not
-  running yet.
+  running yet. The skill now says so.
   Compare engines by swapping the link under the live router.
 - **A router this machine runs by hand is not offered `mecha model add`.**
   The catalog lists the model as available and the command declines, so
