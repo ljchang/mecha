@@ -244,7 +244,7 @@
 <style>
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 14px var(--gutter-gear) 12px var(--gutter); border-bottom: 1px solid var(--accent-900); }
   h1 { font-size: 17px; font-weight: 600; margin: 0 6px 0 0; }
-  button { background: none; border: 1px solid var(--accent-900); color: var(--text-muted); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; min-height: 40px; cursor: pointer; }
+  button { background: none; border: 1px solid var(--accent-900); color: var(--text-muted); border-radius: var(--radius); padding: 6px 12px; font: inherit; font-size: 13px; min-height: 40px; cursor: pointer; }
   .pause { display: flex; gap: 10px; width: 100%; align-items: center; justify-content: space-between; padding: 6px 12px; background: var(--accent-900); border-radius: var(--radius); font-size: 14px; overflow-wrap: anywhere; }
   .pause button { color: var(--text); border-color: var(--accent-400); }
   button.on, button:hover { background: var(--accent-900); border-color: var(--accent-500); color: var(--text); }
