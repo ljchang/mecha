@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - With `memory-prototype` and `[features] memory = true`, fresh
   `mecha tasks work` runs save observations in the encrypted home store.
-  The opening instruction counts as outside content. Parked and resumed
+  The opening instruction counts as outside content. Instructions delivered
+  through `tasks steer` count as the owner's words. Parked and resumed
   runs are excluded. An unavailable store does not stop the task.
 
 - `mecha tasks list` keeps source labels on one line, removes invisible

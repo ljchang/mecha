@@ -503,7 +503,56 @@ impl SessionMemory {
             storage: self.storage.clone(),
         }))
     }
+    /// Release a live one-shot's unfinished recording. A seal, even a
+    /// partial one, belongs to recovery. Only the begin handle can do this.
+    pub fn abandon_unsealed(&self, run: &SessionMemoryRun) -> Result<()> {
+        self.execution_workspace()?;
+        ensure!(
+            run.authority == self.authority.identity,
+            "ordinary run authority changed"
+        );
+        let mut state = run
+            .state
+            .lock()
+            .map_err(|_| anyhow::anyhow!("ordinary run unavailable"))?;
+        let file = |suffix: &str| self.authority.file(&run.id, suffix);
+        if state.sealed
+            || authority::claim_exists(&file("seal")?)?
+            || authority::claim_exists(&file("seal-hash")?)?
+        {
+            return Ok(());
+        }
+        // Validates the begin digest and the session pointer back to this run.
+        let frozen = self.authority.frozen(&run.id)?;
+        state.sealed = true;
+        let remove = |suffix: &str| -> Result<()> {
+            let path = file(suffix)?;
+            if authority::claim_exists(&path)? {
+                std::fs::remove_file(path)?;
+            }
+            Ok(())
+        };
+        for i in 0..state.next {
+            remove(&format!("attempt-{i}"))?;
+            remove(&format!("result-{i}"))?;
+        }
+        remove("overflow")?;
+        remove("begin")?;
+        let session = authority::digest(frozen.session_id.as_bytes());
+        std::fs::remove_file(self.authority.file(&session, "session")?)?;
+        Ok(())
+    }
+
     pub fn finish(&self, run: &SessionMemoryRun) -> SessionMemoryReport {
+        self.finish_with_steers(run, vec![])
+    }
+
+    /// Supply only owner instructions the host delivered to this run.
+    pub fn finish_with_steers(
+        &self,
+        run: &SessionMemoryRun,
+        steers: Vec<String>,
+    ) -> SessionMemoryReport {
         if self.workspace.is_none() || run.authority != self.authority.identity {
             return SessionMemoryReport::new(
                 &run.id,
@@ -529,15 +578,14 @@ impl SessionMemory {
             self.authority.check_prefix(&frozen)?;
             let source = authority::read(&frozen.source, authority::SOURCE_MAX)?;
             let attempts = self.authority.attempts(&run.id)?;
-            let memory = self.memory()?;
             let payload = recording::capture(
                 &frozen,
                 &source,
                 &attempts,
-                &memory,
-                &self.access(),
+                self,
                 &run.id,
                 state.tool_created,
+                steers,
             )?;
             let seal = Seal {
                 frozen_digest: run.id.clone(),

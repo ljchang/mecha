@@ -379,7 +379,18 @@ mod tests {
                 assert_eq!(passages[2]["external"], false);
             }
 
-            let (_, later) = begin(SessionKind::Run, "Check the crates");
+            // Abandoning a task removes only its own incomplete recording,
+            // including the tracked reader's input and result.
+            let files = || {
+                std::fs::read_dir(&request.authority)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name())
+                    .collect::<std::collections::BTreeSet<_>>()
+            };
+            let sealed = files();
+            memory.abandon_unsealed(&run).unwrap();
+            assert_eq!(files(), sealed);
+            let (_, later) = begin(SessionKind::Task, "Check the crates");
             let tool = memory.goal_memory(&later).unwrap();
             let ctx = ToolCtx::default().with_workspace(workspace);
             let out = tool
@@ -402,6 +413,17 @@ mod tests {
             );
             assert!(taint.private);
             assert_eq!(taint.untrusted, outside);
+            assert!(request
+                .authority
+                .join(format!("{}.result-0", later.run_id()))
+                .exists());
+            memory.abandon_unsealed(&later).unwrap();
+            assert_eq!(files(), sealed);
+            assert!(tool.call(json!({}), &ctx).await.is_err());
+            assert_eq!(
+                memory.retry(run.run_id()).status,
+                SessionMemoryStatus::Retained
+            );
         }
     }
 

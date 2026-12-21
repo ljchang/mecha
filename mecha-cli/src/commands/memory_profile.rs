@@ -13,9 +13,35 @@ use std::path::Path;
 pub(super) struct RunMemory {
     memory: SessionMemory,
     run: SessionMemoryRun,
+    task: bool,
+}
+
+impl Drop for RunMemory {
+    fn drop(&mut self) {
+        // Includes every early return between attaching and finishing a task.
+        if self.task {
+            if let Err(error) = self.memory.abandon_unsealed(&self.run) {
+                tracing::warn!(%error, "could not clean up unfinished task memory");
+            }
+        }
+    }
 }
 
 impl RunMemory {
+    pub(super) fn start(
+        memory: SessionMemory,
+        session: &Session,
+        prompt: &str,
+        goal: &mecha_core::goal::GoalRef,
+    ) -> Result<Self> {
+        let run = memory.begin(session, prompt, goal)?;
+        Ok(Self {
+            memory,
+            run,
+            task: session.meta.kind == Some(SessionKind::Task),
+        })
+    }
+
     pub(super) fn begin(
         memory: SessionMemory,
         prepared: &mut crate::setup::Prepared,
@@ -27,17 +53,16 @@ impl RunMemory {
         let agent = &mut prepared.agent;
         let ctx = &agent.context().tools;
         memory.validate_session_grants(session, &ctx.grants.all())?;
-        let run = memory.begin(
+        let attached = Self::start(
+            memory,
             session,
             prompt,
             goal.context("ordinary memory requires a confirmed goal")?,
         )?;
-        let attached = Self { memory, run };
-        let task = session.meta.kind == Some(SessionKind::Task);
         // Registry::insert replaces by name. A task's existing GoalContext
         // answers about the board goal, and TrackedTool refuses all calls
         // with legacy examples. Keep the original surface in either case.
-        if task
+        if attached.task
             && (agent.registry().get("goal_context").is_some()
                 || agent
                     .registry()
@@ -49,7 +74,7 @@ impl RunMemory {
         }
         let tool = match attached.memory.goal_memory(&attached.run) {
             Ok(tool) => tool,
-            Err(_) if task => {
+            Err(_) if attached.task => {
                 eprintln!("memory: recall is unavailable for this run");
                 return Ok(attached);
             }
@@ -69,6 +94,10 @@ impl RunMemory {
 
     pub(super) fn finish(&self) -> SessionMemoryReport {
         self.memory.finish(&self.run)
+    }
+
+    pub(super) fn finish_with_steers(&self, steers: Vec<String>) -> SessionMemoryReport {
+        self.memory.finish_with_steers(&self.run, steers)
     }
 }
 

@@ -150,6 +150,11 @@ fn task_memory_fresh_task_keeps_one_outside_request_and_resume_adds_nothing() {
             .root
             .join(".mecha/sessions")
             .join(format!("{id}.jsonl"));
+        // The rest of work must leave the entire sealed session intact.
+        assert_eq!(
+            seal["source_digest"],
+            mecha_core::fetch::sha256_file(&path).unwrap()
+        );
         let records: Vec<Value> = fs::read_to_string(path)
             .unwrap()
             .lines()

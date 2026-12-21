@@ -13,8 +13,12 @@ pub(super) fn surface(names: &[String]) -> Result<()> {
     check_surface(names, true)
 }
 
-// A board run may keep its own goal tool or examples and record without
-// recall. Tool names still have to be unambiguous.
+// A task may keep its own goal tool or examples. Once the host binds a
+// reader, even a task must record the recall tool on its surface.
+fn require_recall(kind: Option<SessionKind>, tool_created: bool) -> bool {
+    kind != Some(SessionKind::Task) || tool_created
+}
+
 fn check_surface(names: &[String], require_recall: bool) -> Result<()> {
     ensure!(
         (!require_recall
@@ -240,7 +244,7 @@ pub(super) fn initial(
                     owner == 0 && c.workspace.canonicalize()? == workspace,
                     "ordinary configuration unavailable"
                 );
-                check_surface(&c.tools, session.meta.kind != Some(SessionKind::Task))?;
+                check_surface(&c.tools, require_recall(session.meta.kind, false))?;
                 config += 1;
             }
             Record::GoalAnchor { goal: g } => {
@@ -846,10 +850,10 @@ pub(super) fn capture(
     f: &Frozen,
     bytes: &[u8],
     attempts: &[Attempt],
-    memory: &Memory,
-    access: &Access,
+    session: &SessionMemory,
     id: &str,
     tool_created: bool,
+    steers: Vec<String>,
 ) -> Result<HostCapture> {
     let mut meta = 0;
     let mut config = 0;
@@ -859,16 +863,19 @@ pub(super) fn capture(
     let mut ended = false;
     // A one-shot run is a whole conversation, so it starts having taken
     // in nothing.
+    let memory = session.memory()?;
+    let access = session.access();
     let mut walk = Walk::new(
         &f.request.account,
         &f.session_id,
         &f.prompt,
         attempts,
-        memory,
-        access,
+        &memory,
+        &access,
         Intake::starting(false),
         vec![],
     );
+    walk.expect_steers(steers);
     for (line, r) in records(bytes)?.into_iter().enumerate() {
         ensure!(!ended, "ordinary transcript appended after outcome");
         match r {
@@ -884,7 +891,7 @@ pub(super) fn capture(
                 // Only a task whose host never bound a reader may treat a
                 // goal_context result as a regular tool result. An empty
                 // attempt list alone is never proof of that.
-                walk.tracked_recall = !walk.board_seed || tool_created;
+                walk.tracked_recall = require_recall(m.kind, tool_created);
                 meta += 1;
             }
             Record::Config(c) => {
@@ -978,7 +985,12 @@ pub(super) fn capture(
         }
     }
     ensure!(
-        meta == 1 && config == 1 && walk.owner.is_some() && ended && walk.reconciled(),
+        meta == 1
+            && config == 1
+            && walk.owner.is_some()
+            && ended
+            && walk.reconciled()
+            && walk.steers.is_empty(),
         "ordinary recording incomplete"
     );
     let criterion = criterion_text(&f.prompt);
@@ -1056,6 +1068,7 @@ mod run_kind_tests {
     #[test]
     fn an_experiment_s_run_is_remembered_only_in_a_trial_home() {
         assert!(run_kind_in(Some(SessionKind::Run), false));
+        assert!(run_kind_in(Some(SessionKind::Task), false));
         assert!(run_kind_in(Some(SessionKind::Experiment), true));
         assert!(!run_kind_in(Some(SessionKind::Experiment), false));
         for kind in [Some(SessionKind::Test), Some(SessionKind::Chat), None] {

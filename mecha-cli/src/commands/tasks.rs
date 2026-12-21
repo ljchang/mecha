@@ -2613,6 +2613,14 @@ pub(crate) fn steer_pump(
     task_id: &str,
     queue: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
 ) -> std::sync::Arc<dyn Fn() + Send + Sync> {
+    steer_pump_recording(task_id, queue, None)
+}
+
+fn steer_pump_recording(
+    task_id: &str,
+    queue: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
+    record: Option<std::sync::mpsc::Sender<String>>,
+) -> std::sync::Arc<dyn Fn() + Send + Sync> {
     let id = task_id.to_string();
     let markers = markers().ok();
     std::sync::Arc::new(move || {
@@ -2620,10 +2628,23 @@ pub(crate) fn steer_pump(
         for text in markers.take_steer(&id) {
             eprintln!("mecha: steering — {}", text.trim());
             if let Ok(mut q) = queue.lock() {
+                if let Some(record) = &record {
+                    let _ = record.send(text.clone());
+                }
                 q.push_back(text);
             }
         }
     })
+}
+
+// After the pump joins, the FIFO tail is exactly what arrived too late.
+// Ignore blanks just as RunContext::take_queued_input does.
+#[cfg(feature = "memory-prototype")]
+fn delivered_steers(received: std::sync::mpsc::Receiver<String>, pending: usize) -> Vec<String> {
+    let mut steers: Vec<_> = received.try_iter().collect();
+    steers.truncate(steers.len().saturating_sub(pending));
+    steers.retain(|s| !s.trim().is_empty());
+    steers
 }
 
 /// The background pool: how many delegations may hold the model at once.
@@ -3215,17 +3236,23 @@ fn begin_task_memory(
 }
 
 #[cfg(feature = "memory-prototype")]
-fn finish_task_memory(memory: super::memory_profile::RunMemory, parked: bool) {
+fn finish_task_memory(
+    memory: super::memory_profile::RunMemory,
+    asker: &mecha_core::questions::ParkingAsker,
+    cause: Option<mecha_core::agent::StopCause>,
+    steers: Vec<String>,
+) {
     use mecha_core::memory_session::{SessionMemoryReason, SessionMemoryStatus};
     // Authority::check_seal checks the whole file. Answering the question
     // appends to that file and would invalidate every dependent recall.
-    if parked {
+    // The first cancellation wins, even if the asker later parks a question.
+    if !asker.parked().is_empty() || cause == Some(mecha_core::agent::StopCause::Parked) {
         eprintln!(
             "memory: this run was not recorded (answering the question will extend the session)"
         );
         return;
     }
-    let report = memory.finish();
+    let report = memory.finish_with_steers(steers);
     match report.status {
         SessionMemoryStatus::Retained => {}
         SessionMemoryStatus::Pending => eprintln!(
@@ -3727,6 +3754,12 @@ async fn work(
         setup::BRIEF_BOARD_TIMEOUT,
     )
     .await;
+    #[cfg(feature = "memory-prototype")]
+    let (sent, received) = std::sync::mpsc::channel();
+    #[cfg(feature = "memory-prototype")]
+    let pump = steer_pump_recording(task_id, steering.clone(), memory.as_ref().map(|_| sent));
+    #[cfg(not(feature = "memory-prototype"))]
+    let pump = steer_pump(task_id, steering);
     let outcome = crate::interrupt::run_interruptible_watching(
         &prepared.agent,
         &cx,
@@ -3740,7 +3773,7 @@ async fn work(
             let id = task_id.to_string();
             std::sync::Arc::new(move || m.cancel_requested(&id))
         }),
-        Some(steer_pump(task_id, steering)),
+        Some(pump),
     )
     .await;
     run_markers.clear(task_id);
@@ -3784,10 +3817,13 @@ async fn work(
     }
     #[cfg(feature = "memory-prototype")]
     if let Some(memory) = memory {
-        let parked = outcome
-            .as_ref()
-            .is_ok_and(|o| o.stop_cause == mecha_core::agent::StopCause::Parked);
-        finish_task_memory(memory, parked);
+        let pending = steering.lock().unwrap_or_else(|e| e.into_inner()).len();
+        finish_task_memory(
+            memory,
+            &asker,
+            outcome.as_ref().ok().map(|o| o.stop_cause),
+            delivered_steers(received, pending),
+        );
     }
     // Taint lives on the conversation and a tool cannot see it, so the
     // snapshot is stamped on afterwards. The run ended at the question, so
@@ -4706,6 +4742,117 @@ fn work_prompt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "memory-prototype")]
+    #[tokio::test]
+    async fn task_memory_keeps_owner_steers_but_never_seals_a_park_after_stop() -> Result<()> {
+        use super::super::memory_profile::RunMemory;
+        use mecha_core::{
+            agent::{append_owner_text, CancelReason, Conversation, StopCause},
+            memory_home,
+            memory_session::SessionMemory,
+            questions::{ParkingAsker, QuestionStore},
+            session::{Record, RunConfig, RunStats, Session, SessionKind, SessionMeta},
+            tool::{ask::Asker, ToolCtx},
+        };
+        use std::{fs, sync::Arc};
+
+        for park in [false, true] {
+            let home = crate::testenv::HomeGuard::new("task-recording");
+            let workspace = home.dir.join("work");
+            fs::create_dir(&workspace)?;
+            let request = memory_home::initialize(&home.dir)?;
+            let memory = SessionMemory::open(&request, &workspace)?;
+            let session = Session::create(
+                &home.dir.join("sessions"),
+                SessionMeta {
+                    id: Session::new_id(),
+                    created_at: chrono::Utc::now(),
+                    provider: "fixture".into(),
+                    model: "fixture".into(),
+                    workspace: workspace.clone(),
+                    title: None,
+                    kind: Some(SessionKind::Task),
+                },
+            )?;
+            let mut convo = Conversation::new();
+            convo.goal_anchor = Some("task:task-1".parse()?);
+            session.append(&Record::GoalAnchor {
+                goal: convo.goal_anchor.clone(),
+            })?;
+            let seed = "Count the crates";
+            let run =
+                RunMemory::start(memory, &session, seed, convo.goal_anchor.as_ref().unwrap())?;
+            session.append(&Record::Config(RunConfig {
+                workspace,
+                ..Default::default()
+            }))?;
+            let before = seed_the_run(&mut convo, &session, seed.into(), None, false)?;
+
+            let steer = "Only count green crates";
+            let queue = Arc::default();
+            let (sent, received) = std::sync::mpsc::channel();
+            let pump = steer_pump_recording("task-1", Arc::clone(&queue), Some(sent));
+            let markers = markers()?;
+            markers.mark_running("task-1", None)?;
+            assert!(markers.queue_steer("task-1", steer)?);
+            pump();
+            append_owner_text(
+                &mut convo.messages,
+                queue.lock().unwrap().pop_front().unwrap(),
+            );
+            assert!(markers.queue_steer("task-1", "Too late")?);
+            pump();
+
+            let asker = ParkingAsker::new(
+                Arc::new(QuestionStore::open(home.dir.join("questions"))?),
+                &session.meta.id,
+                Some("task-1".into()),
+            );
+            let ctx = ToolCtx {
+                cancel_reason: Some(Default::default()),
+                ..Default::default()
+            };
+            ctx.cancel_run(CancelReason::Stopped);
+            if park {
+                asker.ask_in(&ctx, "Include the empty ones?", &[]).await;
+                assert_eq!(asker.parked().len(), 1);
+            }
+            let cause = ctx
+                .cancel_reason
+                .unwrap()
+                .lock()
+                .unwrap()
+                .map(StopCause::from);
+            assert_eq!(cause, Some(StopCause::Stopped));
+            session.record_run(&before, &convo)?;
+            session.append(&Record::Taint(convo.taint))?;
+            session.append(&Record::Outcome(RunStats {
+                stop_cause: cause,
+                ..Default::default()
+            }))?;
+            let steers = delivered_steers(received, queue.lock().unwrap().len());
+            finish_task_memory(run, &asker, cause, steers);
+            let mut files = fs::read_dir(&request.authority)?.map(|e| e.unwrap().path());
+            if park {
+                assert!(
+                    files.all(|p| p.ends_with("identity")),
+                    "left an authority file"
+                );
+            } else {
+                let path = files
+                    .find(|p| p.extension().is_some_and(|s| s == "seal"))
+                    .unwrap();
+                let seal: Value = serde_json::from_slice(&fs::read(path)?)?;
+                let passages = &seal["payload"]["originals"];
+                assert_eq!(passages[0]["external"], true);
+                assert_eq!(passages[1]["text"], steer);
+                assert_eq!(passages[1]["kind"], "UserRequest");
+                assert_eq!(passages[1]["external"], false);
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn only_unattended_task_turns_ring_and_each_resume_has_its_own_id() {

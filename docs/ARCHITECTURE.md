@@ -16162,6 +16162,10 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   `Intake::board_seed` marks the entire `work_prompt` outside, including
   `--note`, because a mail rule or a model can write board fields. Model
   text and calls can repeat those words from the first turn.
+  Once the steering pump stops, `delivered_steers` excludes blank lines
+  and instructions still in the queue. `Walk::expect_steers` lets the
+  recorder keep each delivered instruction as a local `UserRequest`, just
+  as in chat. A missing match in the transcript prevents sealing.
 - **Task recall is on demand only.** Automatic delivery could arm private
   and untrusted before the first request and block `http_fetch` for the
   whole run. There is no delivery on error either. A task keeps its
@@ -16170,8 +16174,14 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   Either conflict leaves recording alone. `recording::capture` checks
   `RunState::tool_created` so it can record a builtin call without
   mistaking a missing recall receipt for one.
-- **One-shot seals cover the entire transcript** (`Authority::check_seal`).
-  A question answer appends to it, so a parked run is left unsealed.
+- **Nothing may append to the task session after `finish_task_memory` on
+  success** because the seal covers the whole file (`Authority::check_seal`)
+  and `move_task`, `notify_task_run` and `WorkflowStore::finish_task` write
+  other stores. Answering a question appends to the session, so a parked
+  run is left unsealed.
+  Check the asker's parked questions as well as the stop cause because
+  an earlier cancellation keeps its reason. Dropping an unsealed task
+  recording releases its begin claim and recall attempts.
   Neither an answer nor a continuation through `--resume` or `--pick-up`
   records another observation. Appending to a previously sealed session
   makes its earlier observation unavailable for recall.
