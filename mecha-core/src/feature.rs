@@ -2043,7 +2043,7 @@ fn browser_state(facts: &Facts) -> State {
         "in a Linux VM",
         "`mecha features enable browser` builds the browser's image; if it is \
          `container` that is missing, stopped or another version, install Apple's \
-         `container` 1.7.1 and start it (`container system start`) first",
+         `container` 1.8.0 and start it (`container system start`) first",
     );
     match &facts.browser {
         Some(Ok(path)) => on(format!("`browse`, with {} {wall}", path.display())),

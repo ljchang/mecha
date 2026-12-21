@@ -31,16 +31,16 @@ use sha2::{Digest, Sha256};
 use super::inside::{Inside, INSIDE_ENV};
 
 /// The `container` release this is measured against (§12.2).
-pub const CONTAINER_VERSION: &str = "1.7.1";
+pub const CONTAINER_VERSION: &str = "1.8.0";
 /// Where an administrator's install puts it: Apple's package, then
 /// Homebrew's. Never `PATH`.
 pub const CONTAINER_PATHS: [&str; 2] = ["/usr/local/bin/container", "/opt/homebrew/bin/container"];
-/// The kernel `container` 1.7.1 installs as its default, identified by its
+/// The kernel `container` 1.8.0 installs as its default, identified by its
 /// own bytes: Kata 4.3.1's `vmlinux-6.18.56-208-debug`.
 pub const KERNEL_NAME: &str = "vmlinux-6.18.56-208-debug";
 pub const KERNEL_SHA256: &str = "98a1005f8cc395e99b85775b9dce2b239190520b102bf549f4225104dcd7f511";
 /// The VM's init, by digest: a tag can be moved, a digest cannot.
-pub const VMINIT: &str = "ghcr.io/apple/containerization/vminit:0.54.0@sha256:ab76bf71fbedcbf67a54dc5f37b0acefd68b1ba090d93f752f8e27c9961a685c";
+pub const VMINIT: &str = "ghcr.io/apple/containerization/vminit:0.60.1@sha256:30b01c0bc96b66d49db90bbd47e9e50b7f095cbf9a9c4bff0a6a84717ee998b9";
 /// The image's repository; its tag is the hash of the build context.
 pub const IMAGE_REPOSITORY: &str = "mecha-browser";
 /// Where the image puts the browser, the dictionaries and the inside
@@ -841,11 +841,39 @@ mod mac {
         }
     }
 
-    /// Build the browser's image, unless it is built. Its build is the one
-    /// step with a network (§12.3). Progress goes to this terminal.
+    /// Pull the pinned init image, unless `container` holds it. Left to the
+    /// first `container run`, the pull (61.5 MB) counts against that VM's
+    /// [`BOOT_TIMEOUT`]: the first run on 1.8.0 was refused at 60 s with the
+    /// pull at 82% (2026-12-21). Presence is asked of `container` alone, so
+    /// a Mac that holds it asks no registry.
+    pub(super) fn hold_vminit(container: &Path) -> Result<()> {
+        let held = command(container)
+            .args(["image", "inspect", VMINIT])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .context("running `container image inspect`")?;
+        if held.success() {
+            return Ok(());
+        }
+        let status = command(container)
+            .args(["image", "pull", VMINIT])
+            .status()
+            .context("running `container image pull`")?;
+        anyhow::ensure!(
+            status.success(),
+            "pulling the VM's init image ({VMINIT}) failed ({status})"
+        );
+        Ok(())
+    }
+
+    /// Pull the VM's init image and build the browser's, each unless it is
+    /// here. They are the one step with a network (§12.3). Progress goes to
+    /// this terminal.
     pub fn build_image() -> Result<String> {
         let container = pinned_container().map_err(anyhow::Error::msg)?;
         service_running(&container).map_err(anyhow::Error::msg)?;
+        hold_vminit(&container)?;
         let context = BuildContext::new()?;
         let tag = context.tag();
         if image_present(&container, &tag).map_err(anyhow::Error::msg)? {
@@ -1181,7 +1209,8 @@ mod mac_tests {
     use std::path::{Path, PathBuf};
 
     use super::mac::{
-        kernel_is_pinned, pinned_container_among, process_started, service_running, with_the_image,
+        hold_vminit, kernel_is_pinned, pinned_container_among, process_started, service_running,
+        with_the_image,
     };
     use super::Unready;
     use crate::testdir::TestDir;
@@ -1293,6 +1322,36 @@ esac"#,
         }
     }
 
+    /// The init image is pulled by its pin when `container` does not hold
+    /// it, never when it does, and a pull that fails is an error.
+    #[test]
+    fn the_init_image_is_pulled_only_when_not_held() {
+        let dir = TestDir::new("browser-vm");
+        let asked = |name: &str, held: u8, pulls: u8| {
+            let log = dir.join(format!("{name}.log"));
+            let fake = script(
+                &dir,
+                name,
+                &format!(
+                    "echo \"$*\" >> '{}'\n[ \"$2\" = inspect ] && exit {held}\nexit {pulls}",
+                    log.display()
+                ),
+            );
+            let got = hold_vminit(&fake);
+            (got, std::fs::read_to_string(log).unwrap())
+        };
+        let inspect = format!("image inspect {}\n", super::VMINIT);
+        let pull = format!("image pull {}\n", super::VMINIT);
+        let (got, said) = asked("held", 0, 1);
+        got.unwrap();
+        assert_eq!(said, inspect);
+        let (got, said) = asked("absent", 1, 0);
+        got.unwrap();
+        assert_eq!(said, format!("{inspect}{pull}"));
+        let (got, _) = asked("offline", 1, 1);
+        assert!(got.unwrap_err().to_string().contains("init image"));
+    }
+
     #[test]
     fn condition_1_only_the_pinned_container_is_taken() {
         let dir = TestDir::new("browser-vm");
@@ -1311,13 +1370,13 @@ esac"#,
         let other = script(
             &dir,
             "other",
-            "echo 'container CLI version 1.7.10 (build: release)'",
+            "echo 'container CLI version 1.8.01 (build: release)'",
         );
         // BRM8: another version is `Version`, which a start goes on
         // without `browse` for; everything else about the CLI is the
         // wall's, and refuses.
         match pinned_container_among(&[other]).unwrap_err() {
-            Unready::Version(why) => assert!(why.contains("is not `container` 1.7.1"), "{why}"),
+            Unready::Version(why) => assert!(why.contains("is not `container` 1.8.0"), "{why}"),
             got => panic!("another version is Version: {got:?}"),
         }
         match pinned_container_among(&[dir.join("absent")]).unwrap_err() {

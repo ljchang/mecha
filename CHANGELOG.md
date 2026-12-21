@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Browsing on a Mac now needs Apple's `container` 1.8.0**, which fixes
+  nine security advisories. Install Apple's signed package from its
+  releases page if Homebrew does not have it yet, then run
+  `container system start` and `mecha features enable browser`. With
+  1.7.1, mecha starts without `browse` and says so. Enabling the browser
+  now also downloads the VM's init image, so the first browse no longer
+  times out on it.
+
 - With memory enabled, fresh **Contact someone** and **Gather material
   and draft** tasks start with matching evidence from earlier runs.
   Outside evidence blocks page fetches for the run. Web search still
