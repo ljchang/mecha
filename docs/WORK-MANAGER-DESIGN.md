@@ -611,6 +611,14 @@ that design, it says so, and it is built once.
    built ahead of steps and the plan. **Start** launches one background
    run to find contact details or stage a draft for the owner to send.
    `assemble-and-draft` waits for the plan.
+   **2026-12-21.** By the owner's ruling, steps stay in the run's
+   transcript for now and a plan is approved through a parked question
+   answered from the card. `assemble-and-draft` has its offer. A plan's
+   proposal, approval and edit are in the question store with their
+   times, and a step's state changes are in the transcript, so the task
+   log gains no event for them yet; they move to the log with the steps'
+   move to the memory store. Task runs recording to memory is the next
+   piece.
 7. **Asks as one list**, and their listing in the morning briefing. The
    bell is the channel (W5); the briefing only lists what is still open
    (W9). This is the Needs you section

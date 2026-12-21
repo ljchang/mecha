@@ -1511,9 +1511,17 @@ mod tests {
         use serde_json::json;
         let lookup = "mecha can look this up and say where it found the answer.";
         let contact = "mecha can find the contact details or draft the message for you to send.";
+        let draft = "mecha can gather the material and write a draft, after you approve its plan.";
         for (shape, lane, mail_name, words) in [
             ("look-up", "mecha", None, lookup),
             ("reach-someone", "shared", None, contact),
+            ("assemble-and-draft", "shared", None, draft),
+            (
+                "assemble-and-draft",
+                "shared",
+                Some("Mail from parts@example.com"),
+                draft,
+            ),
             (
                 "reach-someone",
                 "shared",
@@ -1541,7 +1549,6 @@ mod tests {
                 ),
                 ("lane", json!("yours")),
                 ("lane", json!("future")),
-                ("shape", json!("assemble-and-draft")),
                 ("shape", json!("decide")),
                 ("shape", json!("future")),
                 ("shape", json!(null)),
@@ -1563,6 +1570,8 @@ mod tests {
                 Some("Mail from parts@example.com open crates"),
             ),
             ("reach-someone", "shared", None),
+            ("assemble-and-draft", "shared", Some("Open the crates")),
+            ("assemble-and-draft", "shared", None),
         ] {
             let mut task = json!({"status":"next","shape":shape,"lane":lane,"offer":"untrusted",
                                   "name":name,"captured_from":{"kind":"mail"}});

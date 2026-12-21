@@ -46,7 +46,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Serialize;
 
-use mecha_core::questions::{Question, QuestionStore};
+use mecha_core::questions::{ProposedPlan, Question, QuestionKind, QuestionStore};
 
 use super::review::verb;
 
@@ -67,6 +67,9 @@ pub struct Row {
     handle: String,
     id: String,
     question: String,
+    kind: QuestionKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan: Option<ProposedPlan>,
     options: Vec<String>,
     /// The conversation that asked — the way into it from the drawer.
     session: String,
@@ -102,6 +105,12 @@ impl From<&Question> for Row {
             handle: QuestionStore::short(&q.id).to_string(),
             id: q.id.clone(),
             question: q.question.trim().to_string(),
+            kind: q.kind,
+            plan: if q.kind == QuestionKind::Plan {
+                q.plan.clone()
+            } else {
+                None
+            },
             options: q.options.clone(),
             session: q.session_id.clone(),
             task: q.task_id.clone(),
@@ -180,7 +189,7 @@ pub async fn answer(State(state): St, Json(body): Json<AnswerBody>) -> Response 
     // conversation with a user turn saying nothing, which is worse than not
     // resuming — the model would guess, which is the measured `ask_user`
     // failure this whole store exists to avoid.
-    let answer = body.answer.trim();
+    let mut answer = body.answer.trim();
     if id.is_empty() {
         return (StatusCode::BAD_REQUEST, "which question?\n").into_response();
     }
@@ -200,6 +209,10 @@ pub async fn answer(State(state): St, Json(body): Json<AnswerBody>) -> Response 
             Ok(q) => {
                 if let Err(why) = q.ensure_answerable() {
                     return (StatusCode::CONFLICT, format!("{why}\n")).into_response();
+                }
+                // Only the exact word "Approve" approves a plan.
+                if q.kind == QuestionKind::Plan {
+                    answer = &body.answer;
                 }
                 // **A chat question is answered here, in this process, never by
                 // a detached child** (A2): the conversation comes back into the
@@ -295,6 +308,8 @@ mod tests {
         Question {
             id: id.into(),
             status: "open".into(),
+            kind: Default::default(),
+            plan: None,
             question: "  Which mailing address should the letter go to?  ".into(),
             options: vec!["the department".into(), "the home address on file".into()],
             session_id: "20260826-abcdef".into(),
@@ -311,6 +326,29 @@ mod tests {
             goal: None,
             resume: Default::default(),
             trigger: None,
+        }
+    }
+
+    #[test]
+    fn only_a_plan_row_carries_the_proposal_beside_the_summary() {
+        let mut wire = serde_json::to_value(question("crates", true)).unwrap();
+        wire["kind"] = serde_json::json!("plan");
+        wire["question"] = serde_json::json!("A plan with 1 step waits for your approval.");
+        wire["options"] = serde_json::json!(["Approve"]);
+        wire["plan"] =
+            serde_json::json!({"steps":[{"text":"Count crates","by":"mecha"}],"questions":[]});
+        for (kind, expected) in [("plan", "plan"), ("future", "ask"), ("ask", "ask")] {
+            wire["kind"] = serde_json::json!(kind);
+            let q: Question = serde_json::from_value(wire.clone()).unwrap();
+            let row = serde_json::to_value(Row::from(&q)).unwrap();
+            assert_eq!(row["kind"], expected);
+            assert_eq!(row["question"], wire["question"]);
+            assert_eq!(row["tainted"], true);
+            if expected == "plan" {
+                assert_eq!(row["plan"], wire["plan"]);
+            } else {
+                assert!(row.get("plan").is_none());
+            }
         }
     }
 

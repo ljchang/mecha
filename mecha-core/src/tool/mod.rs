@@ -22,6 +22,7 @@ pub mod image_view;
 pub mod library;
 pub mod pattern;
 pub mod persona_propose;
+pub mod plan;
 pub mod profile;
 pub mod propose_job;
 pub mod recall;

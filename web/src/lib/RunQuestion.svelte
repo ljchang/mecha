@@ -1,16 +1,20 @@
 <script>
   import { HOLD_MS } from './keymap.js';
   import Dictate from './Dictate.svelte';
-  import { chatHref, resumesInChat } from './question-resume.js';
+  import { chatHref, resumesInChat, openTaskPlan } from './question-resume.js';
 
-  let { q, actions, more = 0, onRun = false } = $props();
+  let { q, actions, more = 0, onRun = false, onCard = false, openCard, planShown = false } = $props();
   const replies = $derived(actions.state);
   const resuming = $derived(q.id in replies.resuming);
   const dismissing = $derived(q.id in replies.dismissing);
   const busy = $derived(dismissing || resuming || replies.sending[q.id]);
+  const plan = $derived(q.kind === 'plan');
+  const canReply = $derived(!plan || onCard);
+  const answer = $derived(replies.answers[q.id] ?? '');
+  const canSubmit = $derived(!busy && answer.trim() && (!plan || planShown || answer !== 'Approve'));
 </script>
 
-{#if q.tainted}
+{#if !plan && q.tainted}
   <!-- A plausible question can be a stranger's instruction. Warn before
        the owner chooses an option or supplies their own words. -->
   <div class="warn">
@@ -30,27 +34,36 @@
 {#if resuming}
   <div class="note" role="status">Resuming. This card closes when the run starts.</div>
 {/if}
-{#if q.options?.length}
+{#if plan && !onCard}
+  <div class="options">
+    <button class="option" onclick={() => openCard ? openCard() : openTaskPlan(q)}>Open task card</button>
+  </div>
+{:else if !plan && q.options?.length}
   <div class="options">
     {#each q.options as opt}
       <button class="option" disabled={busy} onclick={() => actions.answer(q, opt)}>{opt}</button>
     {/each}
   </div>
 {/if}
-<div class="words">
-  <input
-    placeholder="or answer in your own words"
-    bind:value={replies.answers[q.id]}
-    disabled={busy}
-    onkeydown={(e) => { if (e.key === 'Enter' && !e.isComposing && !e.repeat) actions.answer(q); }}
-  />
-  <Dictate onText={(text, err) => {
-    if (text) replies.answers[q.id] = replies.answers[q.id] ? `${replies.answers[q.id]} ${text}` : text;
-    if (err) actions.report(err);
-  }} />
-</div>
+{#if canReply}
+  <div class="words">
+    <input
+      aria-label={plan ? 'Change the plan or answer its questions' : 'Answer in your own words'}
+      placeholder={plan ? 'Change the plan or answer its questions' : 'or answer in your own words'}
+      bind:value={replies.answers[q.id]}
+      disabled={busy}
+      onkeydown={(e) => { if (canSubmit && e.key === 'Enter' && !e.isComposing && !e.repeat) actions.answer(q); }}
+    />
+    <Dictate onText={(text, err) => {
+      if (text) replies.answers[q.id] = replies.answers[q.id] ? `${replies.answers[q.id]} ${text}` : text;
+      if (err) actions.report(err);
+    }} />
+  </div>
+{/if}
 <div class="buttons">
-  <button class="answer" disabled={busy || !(replies.answers[q.id] ?? '').trim()} onclick={() => actions.answer(q)}>answer &amp; resume</button>
+  {#if canReply}
+    <button class="answer" disabled={!canSubmit} onclick={() => actions.answer(q)}>answer &amp; resume</button>
+  {/if}
   {#if !onRun && q.session}
     <button onclick={() => (location.hash = chatHref(q.session))}>open the conversation</button>
   {/if}

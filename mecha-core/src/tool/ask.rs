@@ -92,6 +92,18 @@ pub trait Asker: Send + Sync {
         options: &[String],
         goal: Option<&GoalHypothesis>,
     ) -> Option<Reply>;
+
+    /// Interactive askers show the plan itself. An asker that stores a
+    /// question must keep the model's words separate from the summary.
+    async fn ask_plan(
+        &self,
+        ctx: &ToolCtx,
+        plan: &super::plan::ProposedPlan,
+    ) -> Result<Option<Reply>> {
+        Ok(self
+            .ask_about(ctx, &plan.display(), &[super::plan::APPROVE.into()], None)
+            .await)
+    }
 }
 
 /// What came back from an [`Asker`] — the text the tool hands the model

@@ -1218,9 +1218,16 @@ run an instruction.
 
 The shapes are `list-item`, `reach-someone`, `assemble-and-draft`,
 `look-up`, `decide`, `wait-for`, `owner-only` and `unknown`. A
-`look-up` outside mail defaults to `mecha`. A `reach-someone` task defaults
-to `shared`. For mail, that requires the default name mecha gives the
-task. All other tasks default to `yours`.
+`look-up` outside mail defaults to `mecha`. Both `reach-someone` and
+`assemble-and-draft` default to `shared`. For mail, that requires
+the default name mecha gives the task. All other tasks default to `yours`.
+
+For `assemble-and-draft`, the card offers to gather material and prepare
+a draft. The run calls `propose_plan` first. The terminal shows counts.
+Open **Plan to approve** on the web task card to review the steps and
+questions, then choose **Approve plan** or reply with changes. Approving
+the plan sends nothing.
+
 Only you can correct a reading or change who takes the task. Neither
 command starts a run.
 

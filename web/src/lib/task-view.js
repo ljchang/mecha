@@ -67,7 +67,7 @@ export const SHAPES = [
 export function defaultLane(t) {
   const mail = t.captured_from?.kind === 'mail';
   if (t.shape === 'look-up' && !mail) return 'mecha';
-  if (t.shape === 'reach-someone' && (!mail || isHarnessMailName(t.name))) return 'shared';
+  if (['reach-someone', 'assemble-and-draft'].includes(t.shape) && (!mail || isHarnessMailName(t.name))) return 'shared';
   return 'yours';
 }
 
@@ -183,19 +183,25 @@ export function cachedPlan(plans, t) {
   return cached && cached.session === t.session ? cached.items : undefined;
 }
 
-export function planGate(t, revealed) {
-  const badge = taintBadge(t.run);
+function wordsGate(badge, revealed, live = false) {
   if (badge === null) return { badge, warning: null, show: true };
   const warning = badge === 'outside'
     ? 'This run read outside content. These steps may carry someone else’s instructions.'
-    // What a run read is recorded when it ends, so a first run in
-    // flight has no reading yet. It stays hidden; only the reason differs.
-    : running(t)
+    : live
       ? 'This run is still going, and mecha has not yet recorded what it read.'
       : 'mecha cannot tell what this run read.';
-  // A poll can change the conversation or the warning on the same card.
-  const show = revealed?.badge === badge && revealed.session === t.session;
-  return { badge, warning, show };
+  return { badge, warning, show: revealed?.badge === badge };
+}
+
+// A poll can change the conversation or the warning on the same card.
+export function planGate(t, revealed) {
+  return wordsGate(taintBadge(t.run), revealed?.session === t.session ? revealed : null, running(t));
+}
+
+// One conversation can ask twice. Revealing one proposal never reveals another.
+export function proposalGate(q, revealed) {
+  const badge = q.tainted === false ? null : q.tainted === true ? 'outside' : 'unknown';
+  return wordsGate(badge, q.id && revealed?.id === q.id ? revealed : null);
 }
 
 export function stateOf(t, questions, plan) {

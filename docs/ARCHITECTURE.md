@@ -6921,8 +6921,9 @@ graph dropped the reading. For other names, including earlier mail captures,
 `capture::read_shape` asks one quarantined question about the name alone,
 with no tools or history. Only a closed shape survives. An unknown shape
 defaults to Yours and an unknown lane always means Yours. `capture::lane_of`
-gives a non-mail look-up to mecha and makes `ReachSomeone` Shared. For
-mail, only a name matching `capture::is_harness_mail_name` can be shared.
+gives a non-mail look-up to mecha and makes `ReachSomeone` and
+`AssembleAndDraft` Shared. For mail, only a name matching
+`capture::is_harness_mail_name` can be shared.
 Older names may carry sender prose into the opening instruction. Mail
 look-ups and all other shapes stay Yours. An owner can choose Yours or
 the default for that task. Correcting the shape resets the lane.
@@ -6934,9 +6935,12 @@ saved row because an older graph can ignore fields silently.
 from `capture::offer` only for an open, unstarted task whose saved lane
 matches the mecha or Shared default. It discards any offer from the graph.
 **Start** is the owner's ordinary background task run (`StartedBy::Owner`).
-`tasks::work_prompt` adds one fixed instruction for either shape. For
+`tasks::work_prompt` adds a fixed instruction for each offered shape. For
 `ReachSomeone`, mecha finds contact details or stages a draft. The owner
-makes the call or sends the message.
+makes the call or sends the message. For `AssembleAndDraft`, mecha
+offers to gather material and write a draft after the owner approves
+the plan. Only a run with `propose_plan` in its registry gets the
+instruction to call it first. The draft still goes through the outbox.
 A refused or cut-off reply is read as `unknown`, not retried: asking
 the same name again gets the same answer, and oldest-first would hold
 every later task behind it. A provider error, or a graph read or write
@@ -7017,7 +7021,8 @@ marker (`stalled`) must leave the owner free to move the task.
 **Saving notes starts nothing.** `writeTask` sends `notes` or `now` to
 the board. Only a comment can supply the singular `note` to `startTask`.
 `commentAction` routes live input to steering and a parked answer to
-`RunQuestion`. An unread question store cannot authorize a fresh start.
+`questionActions`. The plan button uses that same route. An unread
+question store cannot authorize a fresh start.
 Drafts stay in memory by task or question id across polls and layout
 changes, including after a refusal.
 
@@ -7395,6 +7400,22 @@ alternating between owner and agent is the GTD semantics the board already
 has. The workflow launch gate runs before the question is answered, the board
 moves to the agent, or a running marker is written. Cancellation, unmet
 dependencies and store failures must leave the question open for retry.
+
+**A plan is a question.** Task work and its resume register
+`propose_plan` beside `ask_user`. Both can run while planning and both
+have the `StoreWrite` effect. `ParkingAsker` saves the proposal and
+stops the run. `Question.kind` is a wire format. Missing or unknown
+words load as `ask`. For `plan`, `Question.question` holds a sentence
+the harness builds from counts, and the only option is `Approve`.
+That keeps the model's words out of listings, Activity and the bell.
+`Question.plan` holds the steps and open questions. Only an open task
+card shows them, in **What mecha wrote**. `proposalGate` requires a
+tap after a warning if outside content was present or the source is
+unknown. Revealing one question never reveals the next. The owner
+must see the plan before approving it. A comment answers the same
+question, and `Question::resume_text` treats only the exact answer
+`Approve` as approval. This authorizes no send. Step progress stays
+in the transcript through `todo` and `/api/tasks/plan`.
 
 **Dismissal is a decision about one question** (D11 in
 `AUTOPILOT-DESIGN.md`). `QuestionStore::dismiss` adds a write-once

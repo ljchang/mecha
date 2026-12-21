@@ -3639,6 +3639,8 @@ text = "Tell me the truth early."
         crate::questions::Question {
             id: id.into(),
             status: status.into(),
+            kind: Default::default(),
+            plan: None,
             question: "which account?".into(),
             options: vec![],
             session_id: session.into(),

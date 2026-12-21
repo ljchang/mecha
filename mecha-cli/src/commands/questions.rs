@@ -435,11 +435,12 @@ async fn answer_and_resume(
         &q.session_id,
         q.task_id.clone(),
     ));
-    prepared.agent.registry_mut().insert(std::sync::Arc::new(
-        mecha_core::tool::ask::AskUserTool::new(
-            std::sync::Arc::clone(&asker) as std::sync::Arc<dyn mecha_core::tool::ask::Asker>
-        ),
-    ));
+    super::tasks::register_questions(
+        &mut prepared.agent.registry_mut(),
+        asker.clone(),
+        &session,
+        q.task_id.is_some(),
+    )?;
     if let Some(route) = &prepared.agent.context().outbox {
         route.set_session_id(&q.session_id);
     }
@@ -516,10 +517,7 @@ async fn answer_and_resume(
     }
 
     let mut convo = prior;
-    let text = format!(
-        "You asked: {}\n\nThe owner answers: {answer}",
-        recorded_q.question.trim()
-    );
+    let text = recorded_q.resume_text(answer);
     // **Folded, not pushed.** The asking run was stopped by a cancel, and a
     // cancel keeps the partial turn — so depending on where it landed, the
     // recorded transcript may end on the *user* message carrying the tool

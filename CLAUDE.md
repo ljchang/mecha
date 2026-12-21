@@ -182,6 +182,7 @@ mail_events.rs a thread's arrival and its reply through mecha, as appended lines
 mail_write.rs a new email from the owner's instruction: a quarantined pass into the
              compose form; it stages nothing
 tool/        Tool trait, Registry, Approver, builtin.rs
+tool/plan.rs propose_plan: a task's steps and questions for the owner to approve or change
 tool/pattern.rs bounded arrangements of finished calls, their canonical bytes and
              bindings, checked against tool::concepts and unused by runs
 tool/code.rs `code`: a model's program over read-only tool results, as text it may print and

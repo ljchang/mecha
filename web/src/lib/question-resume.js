@@ -26,3 +26,17 @@ export function answeredChat(reply) {
 
 /// Where *Open chat* goes: the chat route, by session id.
 export const chatHref = (session) => `#chat/${encodeURIComponent(session)}`;
+
+// Only the view goes into the hash. Carry the selection across navigation
+// in memory, without putting task ids or model words in browser history.
+let pendingPlan;
+export function openTaskPlan(q) {
+  pendingPlan = q.id;
+  location.hash = '#tasks/waiting?whose=both';
+}
+
+export function takeTaskPlan() {
+  const id = pendingPlan;
+  pendingPlan = undefined;
+  return id;
+}

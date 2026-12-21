@@ -2,11 +2,11 @@
   import { AGENT } from './background.js';
   import { conclusionOf } from './notifications.js';
   import { chatHref } from './question-resume.js';
-  import { closed, columnOf, commentAction, planGate, planSummary, running, stateOf, COLUMNS, taskTitle, readingOf, SHAPES } from './task-view.js';
+  import { closed, columnOf, commentAction, planGate, proposalGate, planSummary, running, stateOf, COLUMNS, taskTitle, readingOf, SHAPES } from './task-view.js';
   import RunQuestion from './RunQuestion.svelte';
 
   let { t, open, toggle, board = false, drag, move, up, down, setStatus,
-    busy, starting, plan, questions, actions, review, stopMecha, askMecha, runInBackground,
+    busy, starting, plan, questions, actions, review, preferredQuestion = null, stopMecha, askMecha, runInBackground,
     source, toggleSource, draft, editNote, comment, editComment, send, save, saving, problem, feedback } = $props();
   const note = $derived(draft ?? t.notes ?? '');
   const live = $derived(running(t));
@@ -19,8 +19,12 @@
   const turn = $derived(t.run?.turn ?? (!t.run?.recorded ? t.run?.turns : null));
   const tool = $derived(t.run?.current_tool ?? t.run?.tool);
   let revealed = $state(null);
+  let revealedProposal = $state(null);
   let questionId = $state(null);
-  const question = $derived(questions?.find((q) => q.id === questionId) ?? questions?.[0]);
+  const question = $derived(questions?.find((q) => q.id === (questionId ?? preferredQuestion)) ?? questions?.[0]);
+  const proposal = $derived(action === 'answer' && question?.kind === 'plan' ? question.plan : null);
+  const approval = $derived(proposal?.steps?.length ? proposalGate(question, revealedProposal) : null);
+  const replies = $derived(actions.state);
   const MARK = { completed: '[x]', in_progress: '[~]', pending: '[ ]' };
   const SOURCE_WORD = { mail: 'email', frontdoor: 'request', session: 'conversation' };
   const sourceWord = (t) => SOURCE_WORD[t.captured_from?.kind] ?? 'source';
@@ -81,6 +85,14 @@
   <svg viewBox="0 0 24 24" width={size} height={size} style="flex-shrink: 0" fill="none" stroke="var(--hazard)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
     <path d="M12 4l9 16H3z" /><path d="M12 11v4M12 17.5v.5" />
   </svg>
+{/snippet}
+
+{#snippet sourceBadge(badge)}
+  {#if badge === 'outside'}
+    <span class="chip broke">outside content</span>
+  {:else if badge === 'unknown'}
+    <span class="chip">source unknown</span>
+  {/if}
 {/snippet}
 
 <div class="rowline" class:board>
@@ -205,40 +217,65 @@
           {/if}
         </div>
       </section>
-      {#if plan?.length}
-        {@const gate = planGate(t, revealed)}
+      {#if approval || plan?.length}
         <section>
-          <div class="meta">
-            <h3>What mecha wrote</h3>
-            {#if gate.badge === 'outside'}
-              <span class="chip broke">outside content</span>
-            {:else if gate.badge === 'unknown'}
-              <span class="chip">source unknown</span>
-            {/if}
-          </div>
-          <div class="note">A model wrote these steps. Activity shows what mecha recorded.</div>
-          {#if gate.warning}
-            <div class="warn">{@render hazardGlyph()}<span>{gate.warning}</span></div>
-          {/if}
-          {#if gate.show}
-            <ul class="plan">
-              {#each plan as item}
-                <li class:pdone={item.status === 'completed'} class:pnow={item.status === 'in_progress'}>
-                  <span class="pmark">{MARK[item.status] ?? '[ ]'}</span>{item.content}
-                </li>
-              {/each}
-            </ul>
-          {:else}
-            <div class="actions">
-              <button class="statusbtn askbtn" onclick={() => revealed = { session: t.session, badge: gate.badge }}>Show steps</button>
+          <h3>What mecha wrote</h3>
+          {#if approval}
+            <div class="meta">
+              <h4>Plan to approve</h4>
+              {@render sourceBadge(approval.badge)}
             </div>
+            {#if approval.warning}
+              <div class="warn">{@render hazardGlyph()}<span>{approval.warning}</span></div>
+            {/if}
+            {#if approval.show}
+              <ol>
+                {#each proposal.steps as step}
+                  <li><strong>{step.by === 'owner' ? 'you' : 'mecha'}</strong> · <bdi>{step.text}</bdi></li>
+                {/each}
+              </ol>
+              {#if proposal.questions?.length}
+                <div>mecha could not answer:</div>
+                <ul>{#each proposal.questions as text}<li><bdi>{text}</bdi></li>{/each}</ul>
+              {/if}
+            {:else}
+              <div class="actions">
+                <button class="statusbtn askbtn" onclick={() => revealedProposal = { id: question.id, badge: approval.badge }}>Show plan</button>
+              </div>
+            {/if}
+            <div class="actions">
+              <button class="statusbtn askbtn"
+                disabled={!approval.show || replies.sending[question.id] || question.id in replies.resuming || question.id in replies.dismissing}
+                onclick={() => actions.answer(question, 'Approve')}>Approve plan</button>
+            </div>
+          {/if}
+          {#if plan?.length}
+            {@const gate = planGate(t, revealed)}
+            {#if gate.badge}<div class="meta">{@render sourceBadge(gate.badge)}</div>{/if}
+            <div class="note">A model wrote these steps. Activity shows what mecha recorded.</div>
+            {#if gate.warning}
+              <div class="warn">{@render hazardGlyph()}<span>{gate.warning}</span></div>
+            {/if}
+            {#if gate.show}
+              <ul class="plan">
+                {#each plan as item}
+                  <li class:pdone={item.status === 'completed'} class:pnow={item.status === 'in_progress'}>
+                    <span class="pmark">{MARK[item.status] ?? '[ ]'}</span>{item.content}
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <div class="actions">
+                <button class="statusbtn askbtn" onclick={() => revealed = { session: t.session, badge: gate.badge }}>Show steps</button>
+              </div>
+            {/if}
           {/if}
         </section>
       {/if}
     {/if}
     {#if open || (review && question)}
       <section class:parked={action === 'answer'}>
-        <h3>Comment</h3>
+        <h3>{open && proposal ? 'Change the plan or answer its questions' : 'Comment'}</h3>
         {#if action === 'answer'}
           {#if questions.length > 1}
             <select aria-label="Question to answer" value={question.id} onchange={(e) => questionId = e.currentTarget.value}>
@@ -248,7 +285,8 @@
             <span>Answer &amp; resume · {question.handle}</span>
           {/if}
           {#key question.id}
-            <RunQuestion q={question} {actions} more={questions.length} onRun={open && t.session === question.session} />
+            <RunQuestion q={question} {actions} more={questions.length} onCard={open} openCard={toggle}
+              planShown={approval?.show === true} onRun={open && t.session === question.session} />
           {/key}
         {:else if action === 'unavailable'}
           <span>Check for open questions before starting a run.</span>
@@ -333,7 +371,8 @@
   section { display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--text-muted); }
   section, .lifecycle { border-top: 1px solid var(--accent-900); padding-top: 10px; }
   section.parked { border-color: var(--accent-400); }
-  h3 { font: 600 13px var(--sans); color: var(--text); margin: 0 auto 0 0; }
+  ol, ul { margin: 0; padding-left: 22px; }
+  h3, h4 { font: 600 13px var(--sans); color: var(--text); margin: 0 auto 0 0; }
   textarea, select { font: 14px var(--sans); color: var(--text); background: var(--surface); border: 1px solid var(--accent-900); border-radius: var(--radius); padding: 8px; min-height: 40px; max-width: 100%; }
   textarea { width: 100%; resize: vertical; line-height: 1.45; }
   label textarea { display: block; margin-top: 8px; }

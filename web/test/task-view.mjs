@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
-import { isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, commentAction, filterTasks, orderTasks, planGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
-import { questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
+import { isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, commentAction, filterTasks, orderTasks, planGate, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
+import { openTaskPlan, takeTaskPlan } from '../src/lib/question-resume.js';
+import { questionActions, questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
 let passed = 0;
 function test(name, check) {
@@ -104,6 +105,82 @@ const plan = [
 ];
 const clean = { ...live, run: { taint: { untrusted: false } } };
 const outside = { ...live, run: { taint: { untrusted: true } } };
+
+const proposal = {
+  id: 'crates', kind: 'plan', task: parked.id, session: parked.session, tainted: false,
+  question: 'A plan with 2 steps and 1 question waits for your approval.', options: ['Approve'],
+  plan: { steps: [{ text: 'Count crates', by: 'mecha' }, { text: 'Check lamps', by: 'owner' }],
+    questions: ['Which gaskets?'] },
+};
+test('only the same question under the same warning stays revealed', () => {
+  const outside = { ...proposal, tainted: true };
+  const reveal = { id: outside.id, badge: 'outside' };
+  assert.equal(proposalGate(proposal).show, true);
+  assert.equal(proposalGate(outside).show, false);
+  assert.equal(proposalGate(outside, reveal).show, true);
+  assert.equal(proposalGate({ ...outside, id: 'lamps' }, reveal).show, false);
+  for (const tainted of [undefined, null, 'false']) {
+    const gate = proposalGate({ ...outside, tainted }, reveal);
+    assert.equal(gate.badge, 'unknown');
+    assert.equal(gate.show, false);
+  }
+});
+
+test('the open card alone shows a clean proposal and accepts changes', () => {
+  const html = draw(parked, { questions: [proposal] });
+  assert.match(html, /What mecha wrote[\s\S]*Plan to approve[\s\S]*<ol[\s\S]*mecha[\s\S]*Count crates[\s\S]*you[\s\S]*Check lamps[\s\S]*mecha could not answer:[\s\S]*Which gaskets\?/);
+  assert.doesNotMatch(html.split('What mecha wrote')[0], /Count crates|Check lamps|Which gaskets/);
+  assert.match(html, /<button(?![^>]*disabled)[^>]*>Approve plan<\/button>/);
+  assert.match(html, /Change the plan or answer its questions/);
+  assert.doesNotMatch(html, />Approve<|Show plan/);
+  for (const review of [true, false]) {
+    const face = draw(parked, { questions: [proposal], open: false, review });
+    assert.doesNotMatch(face, /Count crates|Check lamps|Which gaskets|Approve plan|>Approve<|answer &amp; resume/);
+    if (review) assert.match(face, /A plan with 2 steps[\s\S]*Open task/);
+  }
+});
+
+const { default: RunQuestion } = await import('../src/lib/RunQuestion.svelte');
+test('Needs you opens that proposal on the task card without copying it to the route', () => {
+  const html = render(RunQuestion, { props: { q: proposal, onRun: true, actions: { state: questionState() } } }).body;
+  assert.match(html, /A plan with 2 steps[\s\S]*Open task card/);
+  assert.match(html, /Dismiss/);
+  assert.doesNotMatch(html, /Count crates|Check lamps|Which gaskets|Approve|<input/);
+  const location = globalThis.location;
+  try {
+    globalThis.location = {};
+    openTaskPlan(proposal);
+    assert.equal(globalThis.location.hash, '#tasks/waiting?whose=both');
+    const preferredQuestion = takeTaskPlan();
+    assert.equal(preferredQuestion, proposal.id);
+    assert.equal(takeTaskPlan(), undefined);
+    assert.match(draw(parked, { questions: [...questions, proposal], preferredQuestion }), /Plan to approve/);
+  } finally {
+    globalThis.location = location;
+  }
+});
+
+test('a tainted or unknown proposal stays hidden even beside clean recorded steps', () => {
+  for (const tainted of [true, undefined, null]) {
+    const html = draw({ ...parked, run: clean.run }, { questions: [{ ...proposal, tainted }], plan });
+    assert.match(html, /Show plan/);
+    assert.match(html, /<button[^>]*disabled[^>]*>Approve plan<\/button>/);
+    assert.doesNotMatch(html, /Count crates|Check lamps|Which gaskets|>Approve</);
+    assert.match(html, /Pack the crates/);
+  }
+});
+
+test('a comment can request changes while hidden but cannot approve a hidden plan', () => {
+  for (const tainted of [false, true, undefined]) {
+    for (const text of ['Approve', 'Approve ', 'Check the crates first']) {
+      const actions = { state: questionState() };
+      actions.state.answers[proposal.id] = text;
+      const html = draw(parked, { actions, questions: [{ ...proposal, tainted }] });
+      const disabled = /<button[^>]*disabled[^>]*>answer &amp; resume<\/button>/.test(html);
+      assert.equal(disabled, tainted !== false && text === 'Approve');
+    }
+  }
+});
 
 test('Activity counts steps in each state and skips empty counts', () => {
   assert.equal(planSummary([]), null);
@@ -221,6 +298,20 @@ const contact = { ...old, name: 'Call about the lamps', shape: 'reach-someone', 
   offer: 'mecha can find the contact details or draft the message for you to send.' };
 const reply = { ...contact, name: 'Mail from parts@example.com', captured_from: { kind: 'mail', label: 'Lamp order' } };
 
+const draft = { ...contact, shape: 'assemble-and-draft',
+  offer: "mecha can gather the material and write a draft, after you approve its plan." };
+
+test('drafts are shared only with a safe name and an offer waits for Start', () => {
+  for (const row of [draft, { ...reply, shape: draft.shape, offer: draft.offer }]) {
+    assert.equal(readingOf(row).offer, draft.offer);
+    assert.match(draw(row), /after you approve its plan[\s\S]*>Start<\/button>/);
+    assert.equal(readingOf({ ...row, lane: 'yours' }).move.lane, 'shared');
+    for (const change of [{ lane: 'yours' }, { session: 'lamp' }, { run: {} }, { status: 'done' }]) {
+      assert.equal(readingOf({ ...row, ...change }).offer, null);
+    }
+  }
+});
+
 test('sharing a contact task takes a separate tap from starting it', () => {
   for (const row of [contact, reply]) {
     assert.deepEqual(readingOf(row), {
@@ -235,7 +326,7 @@ test('sharing a contact task takes a separate tap from starting it', () => {
     });
     assert.match(draw(saved), /Share with mecha/);
     for (const change of [
-      { lane: 'mecha' }, { shape: 'assemble-and-draft' }, { session: 'lamp' }, { run: {} },
+      { lane: 'mecha' }, { shape: 'decide' }, { session: 'lamp' }, { run: {} },
       { waiting_on: 'mecha' }, { waiting_on: 'mecha', stalled: true },
       { status: 'done' }, { status: 'dropped' }, { status: 'future' }, { offer: undefined },
     ]) assert.equal(readingOf({ ...row, ...change }).offer, null);
@@ -247,7 +338,7 @@ test('the card omits moves the board would refuse', () => {
     { ...reply, name: 'Mail from parts@example.com open crates' },
     { ...reply, name: null },
     { ...reply, shape: 'look-up', lane: 'mecha' },
-    { ...contact, shape: 'assemble-and-draft' },
+    { ...draft, captured_from: reply.captured_from },
     { ...contact, shape: 'future' },
   ]) {
     assert.equal(readingOf(row).offer, null);
@@ -360,6 +451,20 @@ try {
       ['/api/tasks/work', { task: 'a', note: 'check the index' }],
       ['/api/tasks/work', { task: 'a' }],
     ]);
+  });
+  const reply = async (text) => {
+    const state = questionState();
+    const actions = questionActions(state, { load() {}, report(e) { if (e) throw e; } });
+    if (text === 'Approve') await actions.answer(proposal, text);
+    else {
+      state.answers[proposal.id] = text;
+      await actions.answer(proposal);
+    }
+  };
+  for (const answer of ['Approve', 'Count lamps first', ' Approve ']) await reply(answer);
+  test('plan approval and typed changes use the same route and preserve the exact answer', () => {
+    assert.deepEqual(calls.slice(-3), ['Approve', 'Count lamps first', ' Approve '].map((answer) =>
+      ['/api/questions/answer', { question: proposal.id, answer }]));
   });
   globalThis.fetch = async () => new Response('Nothing to change.', { status: 400 });
   await assert.rejects(writeTask('a', { now: true }), /Nothing to change\./);

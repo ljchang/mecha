@@ -155,6 +155,7 @@ pub const READ_ONLY_WRITERS: &[&str] = &[
     // Writes a proposal to the job proposal store; no trigger exists until
     // it is accepted.
     "propose_job",
+    "propose_plan",
     // Renders a clip and writes it under `videos/`, with its record under
     // the mecha home.
     "video_generate",
@@ -1667,6 +1668,12 @@ mod tests {
                 "mecha-core/src/tool/ask.rs",
                 "AskUserTool",
                 Some("ask_user"),
+                WRITES,
+            ),
+            (
+                "mecha-core/src/tool/plan.rs",
+                "ProposePlan",
+                Some("propose_plan"),
                 WRITES,
             ),
             (
