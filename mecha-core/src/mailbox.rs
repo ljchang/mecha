@@ -94,10 +94,7 @@ pub struct MailboxMessage {
     /// **untrusted** at delivery: unknown provenance fails closed, the same
     /// rule the learning store applies. A recorded object that states only
     /// one axis reads the other as armed, for the same reason.
-    #[serde(
-        default,
-        deserialize_with = "crate::questions::StoredTaint::deserialize"
-    )]
+    #[serde(default, deserialize_with = "crate::agent::StoredTaint::deserialize")]
     pub taint: Taint,
     /// True when `taint` was actually recorded rather than defaulted in.
     /// Serialised so the fail-closed rule above has something to key on.

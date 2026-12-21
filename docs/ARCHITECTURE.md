@@ -12132,7 +12132,7 @@ Decisions, each a bug if undone:
   is deferred, and must arm `private_data` when it lands, as the brief does
   (R35): an exemplar is sent mail. Only a `Clean` one could be served.
 - **A draft's missing taint reads as armed.** `OutboxItem::taint` loads
-  through `questions::StoredTaint`: an absent key or a missing axis reads
+  through `agent::StoredTaint`: an absent key or a missing axis reads
   as armed, and an explicit value, clean included, is kept. An item file
   with the field deleted by hand is therefore not an exemplar and shows
   the review warning. Every item the outbox has written carries both

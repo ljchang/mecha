@@ -146,8 +146,8 @@ pub struct Question {
     /// does on a staged draft — the outbox warns before a send, and this
     /// warns before an answer.
     #[serde(
-        default = "unknown_taint",
-        deserialize_with = "StoredTaint::deserialize"
+        default = "crate::agent::unknown_taint",
+        deserialize_with = "crate::agent::StoredTaint::deserialize"
     )]
     pub taint: Taint,
     pub asked_at: String,
@@ -193,34 +193,6 @@ pub const OPEN: &str = "open";
 pub const ANSWERED: &str = "answered";
 pub const ABANDONED: &str = "abandoned";
 pub const DISMISSED: &str = "dismissed";
-
-// Only stored records (a parked question, a staged draft) default missing
-// axes to armed. A new conversation still starts with Taint::default().
-#[derive(Deserialize)]
-#[serde(remote = "Taint", default = "unknown_taint")]
-pub(crate) struct StoredTaint {
-    private: bool,
-    untrusted: bool,
-}
-
-/// The same rule for a store whose taint is optional: an absent key stays
-/// `None` (unknown, which each reader arms), and a present object arms the
-/// axes it does not state.
-pub(crate) fn stored_taint_opt<'de, D>(d: D) -> Result<Option<Taint>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    struct Stored(#[serde(deserialize_with = "StoredTaint::deserialize")] Taint);
-    Ok(Option::<Stored>::deserialize(d)?.map(|s| s.0))
-}
-
-pub(crate) fn unknown_taint() -> Taint {
-    Taint {
-        private: true,
-        untrusted: true,
-    }
-}
 
 impl Question {
     /// Answer in the next user turn, beside the parked tool result.
@@ -824,7 +796,7 @@ impl ParkingAsker {
             &self.session_id,
             self.task_id.clone(),
             workspace,
-            taint.unwrap_or_else(unknown_taint),
+            taint.unwrap_or_else(crate::agent::unknown_taint),
             self.trigger.clone(),
         )?;
         if let Ok(mut p) = self.parked.lock() {

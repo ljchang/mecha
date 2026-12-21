@@ -78,7 +78,7 @@ pub struct FollowUp {
     ///
     /// [`armed`]: FollowUp::armed
     /// A recorded object that states only one axis reads the other as armed.
-    #[serde(default, deserialize_with = "crate::questions::stored_taint_opt")]
+    #[serde(default, deserialize_with = "crate::agent::stored_taint_opt")]
     pub taint: Option<Taint>,
     pub proposed_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
