@@ -2,6 +2,8 @@
 
 Design draft · 2026-11-04 · original proposal retained below.
 
+**Task-run addendum, 2026-12-21:** Fresh `tasks work` runs now use §31.22 with the home memory switch, an outside seed and on-demand recall where available. Parked and resumed runs are excluded.
+
 **Task/planning ownership decision, 2026-11-10:** Mecha-owned todos, tasks and
 plans will use this memory database as their authoritative store, rather than
 mecha-graph. Reuse existing tool/planning interfaces through a core storage API;

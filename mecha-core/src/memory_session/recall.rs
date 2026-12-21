@@ -130,6 +130,13 @@ impl Tool for TrackedTool {
         // A tracking failure never changes a tool result already obtained. The
         // durable pending attempt makes later retention unavailable.
         if let Ok(attempt) = tracked {
+            // A late result must not recreate an abandoned run's files.
+            let Ok(state) = self.state.lock() else {
+                return Ok(output);
+            };
+            if state.sealed {
+                return Ok(output);
+            }
             let _ = authority::write(
                 &self.authority.file(&self.id, &format!("result-{index}"))?,
                 &serde_json::to_vec(&attempt)?,

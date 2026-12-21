@@ -10,10 +10,21 @@ use std::collections::BTreeMap;
 /// no name twice. Which other tools run is the session's own business; the
 /// recorder stores what each returned beside where it came from.
 pub(super) fn surface(names: &[String]) -> Result<()> {
+    check_surface(names, true)
+}
+
+// A task may keep its own goal tool or examples. Once the host binds a
+// reader, even a task must record the recall tool on its surface.
+fn require_recall(kind: Option<SessionKind>, tool_created: bool) -> bool {
+    kind != Some(SessionKind::Task) || tool_created
+}
+
+fn check_surface(names: &[String], require_recall: bool) -> Result<()> {
     ensure!(
-        names
-            .iter()
-            .any(|n| n == "goal_context" || n == recall::SEARCH_NAME)
+        (!require_recall
+            || names
+                .iter()
+                .any(|n| n == "goal_context" || n == recall::SEARCH_NAME))
             && names.iter().collect::<BTreeSet<_>>().len() == names.len(),
         "ordinary memory requires its recall tool among uniquely named tools"
     );
@@ -32,8 +43,8 @@ pub(super) fn closed_surface(names: &[String]) -> Result<()> {
     );
     Ok(())
 }
-/// A one-shot run's header: an ordinary run, or one an experiment started
-/// in a trial home. The experiment's mark hides the session from every
+/// A one-shot run's header: an ordinary run, board task, or run started
+/// by an experiment in a trial home. The experiment's mark hides the session from every
 /// corpus reader; the store it is remembered in is the trial home's own,
 /// which no real session shares.
 ///
@@ -46,7 +57,7 @@ fn run_kind(kind: Option<SessionKind>) -> bool {
 }
 fn run_kind_in(kind: Option<SessionKind>, experiment_home: bool) -> bool {
     match kind {
-        Some(SessionKind::Run) => true,
+        Some(SessionKind::Run | SessionKind::Task) => true,
         Some(SessionKind::Experiment) => experiment_home,
         _ => false,
     }
@@ -233,7 +244,7 @@ pub(super) fn initial(
                     owner == 0 && c.workspace.canonicalize()? == workspace,
                     "ordinary configuration unavailable"
                 );
-                surface(&c.tools)?;
+                check_surface(&c.tools, require_recall(session.meta.kind, false))?;
                 config += 1;
             }
             Record::GoalAnchor { goal: g } => {
@@ -277,6 +288,8 @@ pub(super) struct Walk<'a> {
     account: &'a str,
     session_id: &'a str,
     owner_text: &'a str,
+    board_seed: bool,
+    tracked_recall: bool,
     attempts: &'a [Attempt],
     memory: &'a Memory,
     access: &'a Access,
@@ -330,6 +343,8 @@ impl<'a> Walk<'a> {
             account,
             session_id,
             owner_text,
+            board_seed: false,
+            tracked_recall: true,
             attempts,
             memory,
             access,
@@ -542,7 +557,11 @@ impl<'a> Walk<'a> {
                     {
                         self.owner =
                             Some(((line + 1) as u64, format!("{base}/content/{index}/text")));
-                        external = self.intake.owner();
+                        external = if self.board_seed {
+                            self.intake.board_seed()
+                        } else {
+                            self.intake.owner()
+                        };
                         call = None;
                         (PassageKind::UserRequest, "text", text)
                     } else if let Some(at) = self
@@ -647,7 +666,7 @@ impl<'a> Walk<'a> {
                     let searched =
                         (name == recall::SEARCH_NAME).then(|| recall::search_as_recall(input));
                     let input: &serde_json::Value = searched.as_ref().unwrap_or(&*input);
-                    if name == "goal_context" || searched.is_some() {
+                    if self.tracked_recall && (name == "goal_context" || searched.is_some()) {
                         // An outside result is wrapped under the name of the
                         // tool that was called; the packet's readers know
                         // the tracked tool's.
@@ -831,9 +850,10 @@ pub(super) fn capture(
     f: &Frozen,
     bytes: &[u8],
     attempts: &[Attempt],
-    memory: &Memory,
-    access: &Access,
+    session: &SessionMemory,
     id: &str,
+    tool_created: bool,
+    steers: Vec<String>,
 ) -> Result<HostCapture> {
     let mut meta = 0;
     let mut config = 0;
@@ -843,16 +863,19 @@ pub(super) fn capture(
     let mut ended = false;
     // A one-shot run is a whole conversation, so it starts having taken
     // in nothing.
+    let memory = session.memory()?;
+    let access = session.access();
     let mut walk = Walk::new(
         &f.request.account,
         &f.session_id,
         &f.prompt,
         attempts,
-        memory,
-        access,
+        &memory,
+        &access,
         Intake::starting(false),
         vec![],
     );
+    walk.expect_steers(steers);
     for (line, r) in records(bytes)?.into_iter().enumerate() {
         ensure!(!ended, "ordinary transcript appended after outcome");
         match r {
@@ -864,6 +887,11 @@ pub(super) fn capture(
                         && m.workspace.canonicalize()? == f.workspace,
                     "ordinary run header unavailable"
                 );
+                walk.board_seed = m.kind == Some(SessionKind::Task);
+                // Only a task whose host never bound a reader may treat a
+                // goal_context result as a regular tool result. An empty
+                // attempt list alone is never proof of that.
+                walk.tracked_recall = require_recall(m.kind, tool_created);
                 meta += 1;
             }
             Record::Config(c) => {
@@ -871,7 +899,7 @@ pub(super) fn capture(
                     walk.messages == 0 && c.workspace.canonicalize()? == f.workspace,
                     "ordinary configuration unavailable"
                 );
-                surface(&c.tools)?;
+                check_surface(&c.tools, walk.tracked_recall)?;
                 walk.configured.extend(c.tools);
                 config += 1;
             }
@@ -957,7 +985,12 @@ pub(super) fn capture(
         }
     }
     ensure!(
-        meta == 1 && config == 1 && walk.owner.is_some() && ended && walk.reconciled(),
+        meta == 1
+            && config == 1
+            && walk.owner.is_some()
+            && ended
+            && walk.reconciled()
+            && walk.steers.is_empty(),
         "ordinary recording incomplete"
     );
     let criterion = criterion_text(&f.prompt);
@@ -1035,6 +1068,7 @@ mod run_kind_tests {
     #[test]
     fn an_experiment_s_run_is_remembered_only_in_a_trial_home() {
         assert!(run_kind_in(Some(SessionKind::Run), false));
+        assert!(run_kind_in(Some(SessionKind::Task), false));
         assert!(run_kind_in(Some(SessionKind::Experiment), true));
         assert!(!run_kind_in(Some(SessionKind::Experiment), false));
         for kind in [Some(SessionKind::Test), Some(SessionKind::Chat), None] {

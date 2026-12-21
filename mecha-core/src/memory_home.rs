@@ -278,6 +278,155 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "memory-prototype")]
+    #[tokio::test]
+    async fn task_memory_seed_arms_recall_but_the_same_run_prompt_stays_local() {
+        use crate::{
+            agent::Taint,
+            jobs,
+            memory_session::{SessionMemory, SessionMemoryStatus},
+            message::{Block, Message},
+            session::{Record, RunConfig, Session, SessionKind, SessionMeta},
+            tool::ToolCtx,
+        };
+        use serde_json::{json, Value};
+
+        for (kind, outside) in [(SessionKind::Run, false), (SessionKind::Task, true)] {
+            let scratch = Scratch::new();
+            let home = scratch.0.canonicalize().unwrap();
+            let workspace = home.join("work");
+            std::fs::create_dir(&workspace).unwrap();
+            let request = initialize(&home).unwrap();
+            let memory = SessionMemory::open(&request, &workspace).unwrap();
+            let goal: crate::goal::GoalRef = "task:task-1".parse().unwrap();
+            let begin = |kind, prompt: &str| {
+                let session = Session::create(
+                    &home.join("sessions"),
+                    SessionMeta {
+                        id: Session::new_id(),
+                        created_at: chrono::Utc::now(),
+                        provider: "fixture".into(),
+                        model: "fixture".into(),
+                        workspace: workspace.clone(),
+                        title: None,
+                        kind: Some(kind),
+                    },
+                )
+                .unwrap();
+                session
+                    .append(&Record::GoalAnchor {
+                        goal: Some(goal.clone()),
+                    })
+                    .unwrap();
+                let run = memory.begin(&session, prompt, &goal).unwrap();
+                session
+                    .append(&Record::Config(RunConfig {
+                        workspace: workspace.clone(),
+                        tools: vec!["goal_context".into()],
+                        ..Default::default()
+                    }))
+                    .unwrap();
+                session
+                    .append(&Record::Message(Message::user(prompt)))
+                    .unwrap();
+                (session, run)
+            };
+            let (session, run) = begin(kind, "Count the gaskets");
+            if kind == SessionKind::Task {
+                // The task kept the builtin. It has no tracked attempt.
+                session
+                    .append(&Record::Message(Message::assistant(vec![Block::ToolUse {
+                        id: "check".into(),
+                        name: "goal_context".into(),
+                        input: json!({}),
+                    }])))
+                    .unwrap();
+                let mut answer = Message::user("");
+                answer.content = vec![Block::ToolResult {
+                    tool_use_id: "check".into(),
+                    content: "task:task-1".into(),
+                    is_error: false,
+                }];
+                answer.tool_provenance.insert("check".into(), false);
+                session.append(&Record::Message(answer)).unwrap();
+            }
+            session
+                .append(&Record::Message(Message::assistant(vec![Block::text(
+                    "Three.",
+                )])))
+                .unwrap();
+            session
+                .append(&Record::Taint(Taint {
+                    private: outside,
+                    untrusted: false,
+                }))
+                .unwrap();
+            session
+                .append(&Record::Outcome(Default::default()))
+                .unwrap();
+            assert_eq!(memory.finish(&run).status, SessionMemoryStatus::Retained);
+            let seal: Value = serde_json::from_slice(
+                &std::fs::read(request.authority.join(format!("{}.seal", run.run_id()))).unwrap(),
+            )
+            .unwrap();
+            let passages = seal["payload"]["originals"].as_array().unwrap();
+            assert_eq!(passages[0]["kind"], "UserRequest");
+            assert_eq!(passages[0]["external"], outside);
+            assert_eq!(passages.last().unwrap()["external"], outside);
+            if kind == SessionKind::Task {
+                assert_eq!(passages[1]["external"], true);
+                assert_eq!(passages[2]["kind"], "ToolResult");
+                assert_eq!(passages[2]["external"], false);
+            }
+
+            // Abandoning a task removes only its own incomplete recording,
+            // including the tracked reader's input and result.
+            let files = || {
+                std::fs::read_dir(&request.authority)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name())
+                    .collect::<std::collections::BTreeSet<_>>()
+            };
+            let sealed = files();
+            memory.abandon_unsealed(&run).unwrap();
+            assert_eq!(files(), sealed);
+            let (_, later) = begin(SessionKind::Task, "Check the crates");
+            let tool = memory.goal_memory(&later).unwrap();
+            let ctx = ToolCtx::default().with_workspace(workspace);
+            let out = tool
+                .call(json!({"memory":{"query":"gaskets"}}), &ctx)
+                .await
+                .unwrap();
+            assert!(
+                !out.is_error && out.content.contains("Count the gaskets"),
+                "{}",
+                out.content
+            );
+            let mut taint = Taint::default();
+            jobs::arm(
+                &out,
+                &jobs::Terms {
+                    caps: Some(tool.capabilities()),
+                    ..Default::default()
+                },
+                &mut taint,
+            );
+            assert!(taint.private);
+            assert_eq!(taint.untrusted, outside);
+            assert!(request
+                .authority
+                .join(format!("{}.result-0", later.run_id()))
+                .exists());
+            memory.abandon_unsealed(&later).unwrap();
+            assert_eq!(files(), sealed);
+            assert!(tool.call(json!({}), &ctx).await.is_err());
+            assert_eq!(
+                memory.retry(run.run_id()).status,
+                SessionMemoryStatus::Retained
+            );
+        }
+    }
+
     #[test]
     fn the_three_paths_never_contain_one_another() {
         let home = Path::new("/h/.mecha");

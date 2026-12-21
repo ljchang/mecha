@@ -16130,7 +16130,8 @@ live controls include both a correct and an incorrect incoming weekday.
 
 `memory` is default-off; qualification uses authored data rather than the owner's
 private corpus. The core owns
-capture/retrieval/evaluation; CLI adapters discover no live stores. Commands with explicit local endpoint/model arguments manage their own
+capture, retrieval and evaluation. Board work can use the home store.
+Explicit manifests still select the store for one-shot runs and CLI chat. Commands with explicit local endpoint/model arguments manage their own
 resident-only inference; they bypass generic/default-provider setup and never
 load global configuration for that inference. The explicit `run --memory-context` adapter uses
 ordinary run setup and replaces only its already-available `goal_context`.
@@ -16152,11 +16153,38 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   authority builds one, for a request whose database is in this process's
   own home store. A rule by spelling admitted `mecha memory`'s synthetic
   fixture surface to the live store too (review of #862).
-- **`memory` is a registered feature whose switch gates nothing yet**
-  (`Feature::Memory`, `gated() == false`): the row reads the build
-  (`memory_home::BUILT`), the switch and the store's three files, never an
-  open. Attachment is still an explicit `--episodic-memory`; `gated` turns
-  `true` in the change that attaches the home store to an ordinary session.
+- **Fresh board work shares the home store with chat.** In a
+  `memory-prototype` build with `[features] memory = true`, `tasks::work`
+  opens `memory_home::request` for attended and unattended starts.
+  `RunMemory::begin` binds the seed after the goal anchor and before
+  `Record::Config`. The same one-shot recorder as `run --episodic-memory`
+  finishes after `record_outcome`. A store failure costs only the observation.
+  `Intake::board_seed` marks the entire `work_prompt` outside, including
+  `--note`, because a mail rule or a model can write board fields. Model
+  text and calls can repeat those words from the first turn.
+  Once the steering pump stops, `delivered_steers` excludes blank lines
+  and instructions still in the queue. `Walk::expect_steers` lets the
+  recorder keep each delivered instruction as a local `UserRequest`, just
+  as in chat. A missing match in the transcript prevents sealing.
+- **Task recall is on demand only.** Automatic delivery could arm private
+  and untrusted before the first request and block `http_fetch` for the
+  whole run. There is no delivery on error either. A task keeps its
+  existing `goal_context` because `Registry::insert` would replace it.
+  `recall::TrackedTool` also refuses legacy `ToolCtx::goal_examples`.
+  Either conflict leaves recording alone. `recording::capture` checks
+  `RunState::tool_created` so it can record a builtin call without
+  mistaking a missing recall receipt for one.
+- **Nothing may append to the task session after `finish_task_memory` on
+  success** because the seal covers the whole file (`Authority::check_seal`)
+  and `move_task`, `notify_task_run` and `WorkflowStore::finish_task` write
+  other stores. Answering a question appends to the session, so a parked
+  run is left unsealed.
+  Check the asker's parked questions as well as the stop cause because
+  an earlier cancellation keeps its reason. Dropping an unsealed task
+  recording releases its begin claim and recall attempts.
+  Neither an answer nor a continuation through `--resume` or `--pick-up`
+  records another observation. Appending to a previously sealed session
+  makes its earlier observation unavailable for recall.
 - **Forgetting a session reaches the home store** (`forget::forget` →
   `memory_home::forget_session` → `SessionMemory::forget_session`). A
   session's records are found by what they say of themselves, a source id

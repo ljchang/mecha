@@ -179,6 +179,13 @@ impl Intake {
     pub fn owner(&self) -> Option<bool> {
         Some(false)
     }
+    /// A mail rule or model can write board fields. The whole opening
+    /// instruction, including an embedded owner note, can influence every
+    /// later model-authored passage.
+    pub(crate) fn board_seed(&mut self) -> Option<bool> {
+        self.outside = true;
+        Some(true)
+    }
     /// Anything the model wrote, or the harness read back from what the
     /// model wrote: text, a tool call's input, an artifact it produced.
     pub fn authored(&self) -> Option<bool> {

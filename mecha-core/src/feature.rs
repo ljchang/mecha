@@ -304,12 +304,9 @@ impl Feature {
             .unwrap_or(self)
     }
 
-    /// Whether switching this off turns something off *today* — its tools
-    /// are unregistered, its server is not started, its web routes answer
-    /// `feature_off` and its verbs refuse ([`refusal`]). Every feature is
-    /// guarded since step 3b; 3a guarded the first seven, and 3b Slack,
-    /// personas, voice, incognito, the front door (its queue and its
-    /// publishing server together) and messages, each whole. The upgrade
+    /// Whether switching this off disables a capability in this build.
+    /// The scope depends on the feature and can cover tools, servers,
+    /// web routes, verbs ([`refusal`]) or just recording. The upgrade
     /// notice calls off only what this says is off, so a feature added with
     /// its guards still to come answers `false` until they land (found on
     /// review of #445). Exhaustive: a new feature decides.
@@ -349,11 +346,10 @@ impl Feature {
             // Off, the picture cards' routes refuse, so no verdict is
             // written and no picture pinned.
             | Feature::ImageLearning => true,
-            // Its guards are still to come: today the switch says only that
-            // the owner wants the home store, and every attachment is an
-            // explicit `--episodic-memory`. Answers `true` in the change
-            // that makes an ordinary session attach the home store.
-            Feature::Memory => false,
+            // In a memory build this gates only fresh board-task recording.
+            // `mecha run --episodic-memory` and chat memory each keep
+            // their own explicit opt-in.
+            Feature::Memory => crate::memory_home::BUILT,
             Feature::Incognito
             | Feature::Tasks
             | Feature::Ocr

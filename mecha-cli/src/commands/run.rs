@@ -478,34 +478,17 @@ pub async fn execute(
     seed_goal_anchor(&mut convo, args.goal, session.as_ref())?;
     #[cfg(feature = "memory-prototype")]
     let ordinary_run = ordinary_memory
-        .as_ref()
         .map(|memory| {
-            let recorded = session
-                .as_ref()
-                .context("ordinary memory requires a recorded session")?;
-            memory
-                .validate_session_grants(recorded, &prepared.agent.context().tools.grants.all())?;
-            let run = memory.begin(
-                recorded,
-                &prompt,
-                convo
-                    .goal_anchor
+            super::memory_profile::RunMemory::begin(
+                memory,
+                &mut prepared,
+                session
                     .as_ref()
-                    .context("ordinary memory requires a confirmed goal")?,
-            )?;
-            // One tool under one name. Invited, it is the plain name and
-            // the older one leaves the registry: a withheld tool is still
-            // listed, and two names for one memory is not the test.
-            let tool = memory.goal_memory(&run)?;
-            if args.memory_invite {
-                prepared.agent.registry_mut().remove("goal_context");
-                prepared.agent.registry_mut().insert(std::sync::Arc::new(
-                    mecha_core::memory_session::SearchTool { inner: tool },
-                ));
-            } else {
-                prepared.agent.registry_mut().insert(tool);
-            }
-            Ok::<_, anyhow::Error>((memory, run))
+                    .context("ordinary memory requires a recorded session")?,
+                &prompt,
+                convo.goal_anchor.as_ref(),
+                args.memory_invite,
+            )
         })
         .transpose()?;
     // The harness's own recall, made for the task before the model is asked
@@ -1060,10 +1043,10 @@ pub async fn execute(
 
     #[cfg(feature = "memory-prototype")]
     if result.is_err() {
-        if let Some((memory, run)) = &ordinary_run {
+        if let Some(memory) = &ordinary_run {
             // There is no native Outcome on a provider error. The ordinary
             // recorder refuses the incomplete source and keeps its run identity.
-            print_memory_status(&memory.finish(run));
+            print_memory_status(&memory.finish());
         }
     }
     // A run that failed still reached its points: wait for the one in
@@ -1162,7 +1145,7 @@ pub async fn execute(
     }
 
     #[cfg(feature = "memory-prototype")]
-    let memory_report = ordinary_run.map(|(memory, run)| memory.finish(&run));
+    let memory_report = ordinary_run.map(|memory| memory.finish());
 
     if args.json {
         let value = result_json(
