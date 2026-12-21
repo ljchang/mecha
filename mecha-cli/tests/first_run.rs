@@ -1032,7 +1032,7 @@ fn questions_list_points_to_show_and_show_warns_before_the_clean_plan() {
         dir.join("q-lamps.json"),
         r#"{"id":"q-lamps","status":"open","kind":"plan","session_id":"crates",
         "question":"A plan with 2 steps and 1 question waits for your approval.",
-        "options":["Approve"],"asked_at":"2026-12-01T00:00:00Z",
+        "task_id":"task-crates","options":["Approve"],"asked_at":"2026-12-24",
         "plan":{"steps":[{"by":"mecha","text":"Count\ncr\u202eates"},
                          {"by":"owner","text":"Check\u001blamps"}],
                 "questions":["Which\tgas\u200bkets?"]}}"#,
@@ -1041,7 +1041,7 @@ fn questions_list_points_to_show_and_show_warns_before_the_clean_plan() {
     let list = mecha(&home, &["questions", "list"]);
     assert!(list.status.success(), "{list:?}");
     let line = String::from_utf8(list.stdout).unwrap();
-    assert!(line.contains("A plan with 2 steps and 1 question waits for your approval. (see `mecha questions show lamps`)"), "{line}");
+    assert!(line.contains("A plan with 2 steps and 1 question waits for your approval.  (task-crates) (see `mecha questions show lamps`)"), "{line}");
     assert!(!line.contains("Approve") && !line.contains("Count"));
 
     let show = mecha(&home, &["questions", "show", "lamps"]);

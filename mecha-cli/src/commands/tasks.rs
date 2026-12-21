@@ -890,6 +890,13 @@ async fn read_tasks(
     let rows = board["items"]
         .as_array()
         .context("The board did not return a task list.")?;
+    if let Some(id) = task.filter(|id| !rows.iter().any(|row| row["id"] == *id)) {
+        let id = clean_label(id);
+        if board["truncated"] == true {
+            bail!("The board returned only part of the list, so task {id} could not be found.");
+        }
+        bail!("No open task matches {id}.");
+    }
     let mut pending: Vec<_> = rows
         .iter()
         .filter(|row| {
@@ -902,10 +909,6 @@ async fn read_tasks(
                 && (!recent || created(row).is_some_and(|at| week.contains(&at)))
         })
         .collect();
-    if board["truncated"] == true && task.is_some_and(|id| !rows.iter().any(|row| row["id"] == id))
-    {
-        bail!("The board returned only part of the list, so the task could not be found.");
-    }
     pending.sort_by_key(|row| created(row));
     pending.truncate(limit);
     let Some(first) = pending.first() else {

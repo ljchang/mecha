@@ -202,9 +202,13 @@ impl Tool for ProposePlan {
             Ok(None) => {
                 ToolOutput::err("The owner did not answer. Stop and leave the plan unapproved.")
             }
-            Err(e) => ToolOutput::err(format!(
-                "The plan could not be stored ({e:#}). Stop and report the problem."
-            )),
+            Err(e) => {
+                // Nothing was parked for the owner to answer.
+                ctx.cancel_run(crate::agent::CancelReason::Shutdown);
+                ToolOutput::err(format!(
+                    "The plan was NOT saved. Do not carry out its steps. Stop and report the problem ({e:#})."
+                ))
+            }
         })
     }
 }
@@ -293,6 +297,31 @@ mod tests {
             result.content,
             "The owner approved the plan. Do your steps now."
         );
+    }
+
+    #[tokio::test]
+    async fn a_failed_plan_save_stops_the_run_without_claiming_a_park() {
+        let dir = crate::testdir::TestDir::new("unsaved-plan");
+        let store = Arc::new(QuestionStore::open(dir.as_path()).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+        let asker = Arc::new(ParkingAsker::new(store, "lamps", None));
+        let ctx = ToolCtx {
+            cancel: Some(Default::default()),
+            cancel_reason: Some(Default::default()),
+            ..Default::default()
+        };
+        let tool = ProposePlan::new(asker.clone(), &[]);
+        let result = tool.call(proposal(), &ctx).await.unwrap();
+        assert!(result.is_error && !result.external);
+        assert!(asker.parked().is_empty());
+        assert!(ctx.cancel.unwrap().is_cancelled());
+        assert_eq!(
+            *ctx.cancel_reason.unwrap().lock().unwrap(),
+            Some(crate::agent::CancelReason::Shutdown)
+        );
+        assert!(result
+            .content
+            .starts_with("The plan was NOT saved. Do not carry out its steps."));
     }
 
     #[tokio::test]

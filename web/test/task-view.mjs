@@ -282,13 +282,13 @@ test('generated mail names match the Rust grammar', () => {
   assert.deepEqual(taskTitle(mailRow('\u200b ')), { title: 'Mail on 2026-12-18', secondary: null });
 });
 
-test('the card shows a mail label above the generated name only', () => {
-  const mail = { ...old, name: 'Mail on 2026-12-18', captured_from: { kind: 'mail', label: 'Check the lamps' } };
+test('the card shows a mail label above the muted generated name only', () => {
+  const mail = { ...old, name: 'Mail on 2026-12-24', captured_from: { kind: 'mail', label: 'Check the lamps' } };
   const html = draw(mail);
-  assert.match(html, /Check the lamps[\s\S]*Mail on 2026-12-18/);
+  assert.match(html, /Check the lamps[\s\S]*<span class="evline[^"]*">Mail on 2026-12-24/);
   assert.doesNotMatch(draw({ ...mail, name: 'Count the gaskets' }), /Check the lamps/);
   assert.doesNotMatch(draw({ ...mail, captured_from: { kind: 'session', label: 'Crates' } }), /Crates/);
-  assert.match(draw({ ...mail, captured_from: { kind: 'mail' } }), /Mail on 2026-12-18/);
+  assert.match(draw({ ...mail, captured_from: { kind: 'mail' } }), /Mail on 2026-12-24/);
 });
 
 const { default: RunCard } = await import('../src/lib/RunCard.svelte');

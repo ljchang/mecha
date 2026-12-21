@@ -147,7 +147,7 @@ pub(super) fn plan_line(q: &Question) -> Option<String> {
     (q.kind == QuestionKind::Plan).then(|| {
         format!(
             "{} (see `mecha questions show {}`)",
-            q.asked(),
+            q.summary(),
             short(&q.id)
         )
     })

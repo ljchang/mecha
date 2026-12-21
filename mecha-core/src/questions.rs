@@ -57,7 +57,7 @@ pub enum QuestionKind {
 enum Prompt<'a> {
     Ask(
         &'a str,
-        &'a [String],
+        Vec<String>,
         Option<&'a crate::goal::GoalHypothesis>,
     ),
     Plan(&'a ProposedPlan),
@@ -145,7 +145,10 @@ pub struct Question {
     /// dream, so an armed snapshot has to reach the person the same way it
     /// does on a staged draft — the outbox warns before a send, and this
     /// warns before an answer.
-    #[serde(default = "unknown_taint")]
+    #[serde(
+        default = "unknown_taint",
+        deserialize_with = "StoredTaint::deserialize"
+    )]
     pub taint: Taint,
     pub asked_at: String,
     #[serde(default)]
@@ -190,6 +193,15 @@ pub const OPEN: &str = "open";
 pub const ANSWERED: &str = "answered";
 pub const ABANDONED: &str = "abandoned";
 pub const DISMISSED: &str = "dismissed";
+
+// Only stored questions default missing axes to armed. A new conversation
+// still starts with Taint::default().
+#[derive(Deserialize)]
+#[serde(remote = "Taint", default = "unknown_taint")]
+struct StoredTaint {
+    private: bool,
+    untrusted: bool,
+}
 
 fn unknown_taint() -> Taint {
     Taint {
@@ -526,7 +538,7 @@ impl QuestionStore {
     ) -> Result<Question> {
         self.park_prompt(
             resume,
-            Prompt::Ask(question, &options, goal.as_ref()),
+            Prompt::Ask(question, options, goal.as_ref()),
             session_id,
             task_id,
             workspace,
@@ -550,7 +562,7 @@ impl QuestionStore {
             Prompt::Ask(text, options, goal) => (
                 QuestionKind::Ask,
                 text.to_owned(),
-                options.to_vec(),
+                options,
                 goal.cloned(),
                 None,
             ),
@@ -837,7 +849,7 @@ impl crate::tool::ask::Asker for ParkingAsker {
     /// caller that never routes through `ask_in`, which no front-end here does.
     async fn ask(&self, question: &str, options: &[String]) -> Option<String> {
         Some(
-            self.record(Prompt::Ask(question, options, None), None, None)
+            self.record(Prompt::Ask(question, options.to_vec(), None), None, None)
                 .unwrap_or_else(Self::unstored),
         )
     }
@@ -849,7 +861,7 @@ impl crate::tool::ask::Asker for ParkingAsker {
         options: &[String],
     ) -> Option<String> {
         Some(
-            self.park_in(ctx, Prompt::Ask(question, options, None))
+            self.park_in(ctx, Prompt::Ask(question, options.to_vec(), None))
                 .unwrap_or_else(Self::unstored),
         )
     }
@@ -866,7 +878,7 @@ impl crate::tool::ask::Asker for ParkingAsker {
         goal: Option<&crate::goal::GoalHypothesis>,
     ) -> Option<crate::tool::ask::Reply> {
         Some(crate::tool::ask::Reply::Parked(
-            self.park_in(ctx, Prompt::Ask(question, options, goal))
+            self.park_in(ctx, Prompt::Ask(question, options.to_vec(), goal))
                 .unwrap_or_else(Self::unstored),
         ))
     }
@@ -891,6 +903,44 @@ mod tests {
         let dir = crate::testdir::TestDir::new(&format!("questions-test-{name}"));
         let store = QuestionStore::open(dir.as_path()).unwrap();
         (dir, std::sync::Arc::new(store))
+    }
+
+    #[test]
+    fn a_stored_question_arms_only_the_missing_taint_axes() {
+        use serde_json::json;
+        for (taint, private, untrusted) in [
+            (json!({"private": true}), true, true),
+            (json!({"private": false}), false, true),
+            (json!({"untrusted": false}), true, false),
+            (json!({}), true, true),
+            (json!({"private": false, "untrusted": false}), false, false),
+        ] {
+            let q: Question = serde_json::from_value(json!({
+                "id":"q-lamps", "status":"open", "session_id":"crates",
+                "question":"Which lamps?", "asked_at":"2026-12-24", "taint":taint
+            }))
+            .unwrap();
+            assert_eq!(q.taint, Taint { private, untrusted }, "{taint}");
+        }
+    }
+
+    #[test]
+    fn parking_reuses_the_owned_options() {
+        let (_dir, s) = store("options");
+        let options = vec!["Lamps".into(), "Crates".into()];
+        let allocation = options.as_ptr();
+        let q = s
+            .park(
+                "Which items?",
+                options,
+                "lamps",
+                None,
+                None,
+                Taint::default(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(q.options.as_ptr(), allocation);
     }
 
     #[test]

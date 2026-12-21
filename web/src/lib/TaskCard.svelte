@@ -102,7 +102,7 @@
   <div class="card row">
     <button class="cardhead" aria-expanded={open} onclick={toggle}>
       <span class="name">{heading.title}</span>
-      {#if heading.secondary}<span class="nowline">{heading.secondary}</span>{/if}
+      {#if heading.secondary}<span class="evline">{heading.secondary}</span>{/if}
       <span class="meta">
         {#if t.now}<span class="chip now">Now</span>{/if}
         <span class="chip">{t.status}</span>
