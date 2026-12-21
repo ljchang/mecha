@@ -2196,7 +2196,8 @@ pub(crate) fn readdressed_reply() -> OutboxItem {
         "id":"d1", "session_id":"s1", "call_id":"c1", "tool":"mail__mail_reply",
         "status":"sent", "args":args, "args_before":args, "summary":"a reply",
         "created_at":"2026-09-20T12:00:00Z", "resolved_at":"2026-09-20T13:00:00Z",
-        "edited_by":"owner", "resolved_by":"owner"
+        "edited_by":"owner", "resolved_by":"owner",
+        "taint":{"private":false, "untrusted":false}
     }))
     .unwrap();
     item.args["recipients"] = serde_json::json!({

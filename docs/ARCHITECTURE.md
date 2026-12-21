@@ -12131,10 +12131,13 @@ Decisions, each a bug if undone:
   `exemplars.served: false`). A lever that serves exemplars to drafting runs
   is deferred, and must arm `private_data` when it lands, as the brief does
   (R35): an exemplar is sent mail. Only a `Clean` one could be served.
-- **One known softness.** `OutboxItem::taint` is `#[serde(default)]`, so an
-  item file with the field deleted by hand loads as clean. Every item the
-  outbox has written carries it (the field is as old as the store), and
-  `reflect`'s edit pass reads the same field on the same terms.
+- **A draft's missing taint reads as armed.** `OutboxItem::taint` loads
+  through `questions::StoredTaint`: an absent key or a missing axis reads
+  as armed, and an explicit value, clean included, is kept. An item file
+  with the field deleted by hand is therefore not an exemplar and shows
+  the review warning. Every item the outbox has written carries both
+  axes, and `reflect`'s edit pass reads the same field on the same terms.
+  It loaded as clean until 2026-12-21.
 
 Contrast evidence for the reflector (2e-4b-2) was built behind a lever
 that shipped off and removed on 2026-12-14. Left for a later row: staged
