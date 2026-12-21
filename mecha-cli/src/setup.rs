@@ -3874,7 +3874,7 @@ impl mecha_core::tool::ask::Asker for NoOneToAsk {
 /// `mecha trigger run` installs it too, after `prepare`, so the replaying
 /// process still does not hold it.)
 ///
-/// Five qualify; the first three, measured, account for the store:
+/// Six qualify; the first three, measured, account for the store:
 ///
 /// | tool | registered by | sessions it blocked |
 /// |---|---|---|
@@ -3883,6 +3883,7 @@ impl mecha_core::tool::ask::Asker for NoOneToAsk {
 /// | `show_file` | a front-end with a thread attached | 55 |
 /// | `propose_follow_up` | the web chat and the TUI, since 2026-11-18 | new |
 /// | `propose_job` | the web chat and the TUI, beside it | new |
+/// | `propose_plan` | delegated task runs and their resumes | new |
 ///
 /// Together they take the store from **22% replayable to 76%**, measured by
 /// comparing each session's recorded tool list against the surface
@@ -3920,6 +3921,10 @@ pub fn surface_only_registry() -> Registry {
     r.insert(Arc::new(mecha_core::tool::ask::AskUserTool::new(Arc::new(
         NoOneToAsk,
     ))));
+    r.insert(Arc::new(mecha_core::tool::plan::ProposePlan::new(
+        Arc::new(NoOneToAsk),
+        &[],
+    )));
     // Named for what it is, not for a session: see the note above on why an
     // inert argument beats a plausible one.
     r.insert(Arc::new(mecha_core::tool::recall::Recall::new(
@@ -4077,6 +4082,7 @@ mod surface_only_tests {
                 "ask_user",
                 "propose_follow_up",
                 "propose_job",
+                "propose_plan",
                 "recall",
                 "show_file"
             ]

@@ -5084,6 +5084,8 @@ mod tests {
         let q = crate::questions::Question {
             id: id.into(),
             status: status.into(),
+            kind: Default::default(),
+            plan: None,
             question: "Which address should the letter go to?".into(),
             options: vec![],
             session_id: "sess-1".into(),

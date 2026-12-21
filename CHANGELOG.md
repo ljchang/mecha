@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `mecha tasks list` keeps source labels on one line, removes invisible
+  formatting marks and clips the name under a mail title.
 - **Tasks you create from mail** show the summary or subject above the
   name mecha uses to start a run. By default that name includes only the
   sender's address, arrival date and request type when available. Use
@@ -47,6 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no text. A program written in a run that ended clean now counts as clean.
 
 ### Added
+
+- **Gather material and draft** tasks now offer to start with a plan.
+  Open the task card or run `mecha questions show <id>` to see who does
+  each step before you approve the plan or answer with changes. You still
+  review the draft before sending.
 
 - Task cards now offer to look up answers or help you contact someone.
   On a **Shared** task, mecha can find contact details or prepare a draft

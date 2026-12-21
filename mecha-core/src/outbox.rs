@@ -1011,6 +1011,9 @@ impl OutboxStore {
         from: Provenance,
         answering: Option<Answering>,
     ) -> Result<OutboxItem> {
+        // Even an explicit route cannot turn an inbound plan question into
+        // an outbound draft. Refuse it here, never fall back to execution.
+        anyhow::ensure!(tool != crate::tool::plan::NAME, "A plan must be answered on its task card. Remove `propose_plan` from `[outbox] tools`.");
         let Provenance {
             anticipation,
             session_id,
@@ -2239,6 +2242,22 @@ mod tests {
         let p = Prediction::new(item.args_before.clone(), evidence, Source::Owner, true);
         item.predictions.push(p.into());
         item
+    }
+
+    #[test]
+    fn a_plan_is_never_an_outbox_draft() {
+        let root = scratch("plan");
+        let store = OutboxStore::open(&root).unwrap();
+        assert!(store
+            .stage(
+                "propose_plan",
+                OutboxKind::Message,
+                serde_json::json!({"steps":[{"text":"Count crates","by":"mecha"}],"questions":[]}),
+                Taint::default(),
+                Provenance::default()
+            )
+            .is_err());
+        assert!(store.items().unwrap().is_empty());
     }
 
     #[test]

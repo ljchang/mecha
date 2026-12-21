@@ -26,3 +26,35 @@ export function answeredChat(reply) {
 
 /// Where *Open chat* goes: the chat route, by session id.
 export const chatHref = (session) => `#chat/${encodeURIComponent(session)}`;
+
+// Only the view goes into the hash. Carry the selection across navigation
+// in memory, without putting task ids or model words in browser history.
+export const PLAN_VIEW = 'waiting?whose=both';
+let pendingPlan;
+let reloadPlan;
+
+// The board takes the request before fetching, even if either read fails.
+export function watchTaskPlans(load) {
+  reloadPlan = load;
+  load(takeTaskPlan());
+  return () => { reloadPlan = undefined; };
+}
+
+export function openTaskPlan(q) {
+  const target = `#tasks/${PLAN_VIEW}`;
+  if (location.hash === target) {
+    pendingPlan = undefined;
+    reloadPlan?.(q.id);
+    return;
+  }
+  pendingPlan = q.id;
+  location.hash = target;
+  // Drop the request if navigation never reached the board (e.g. feature off).
+  window.addEventListener('hashchange', () => queueMicrotask(takeTaskPlan), { once: true });
+}
+
+export function takeTaskPlan() {
+  const id = pendingPlan;
+  pendingPlan = undefined;
+  return id;
+}

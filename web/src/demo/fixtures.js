@@ -872,6 +872,7 @@ export const find = {
 // --- the task board ------------------------------------------------------
 
 export const taskOffers = {
+  'assemble-and-draft': 'mecha can gather the material and write a draft, after you approve its plan.',
   'look-up': 'mecha can look this up and say where it found the answer.',
   'reach-someone': 'mecha can find the contact details or draft the message for you to send.',
 };
@@ -936,6 +937,11 @@ export const tasks = {
     {
       id: 'tsk-3402', name: 'Which form does the lamp order need?', status: 'next',
       shape: 'look-up', lane: 'mecha', offer: taskOffers['look-up'],
+      notes: null, now: false, session: null, waiting_on: null,
+    },
+    {
+      id: 'tsk-3404', name: 'Draft the crate inventory note for the lamp order', status: 'next',
+      shape: 'assemble-and-draft', lane: 'shared', offer: taskOffers['assemble-and-draft'],
       notes: null, now: false, session: null, waiting_on: null,
     },
     {

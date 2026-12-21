@@ -20,6 +20,7 @@
 use anyhow::{bail, Context, Result};
 use mecha_core::capture::{self, Lane, Shape};
 use mecha_core::feature::Feature;
+use mecha_core::title::clean_label;
 use serde_json::{json, Value};
 
 use crate::closure_guard::owner_edit;
@@ -555,14 +556,8 @@ pub(crate) fn mail_title(name: &str, kind: Option<&str>, label: Option<&str>) ->
     if kind != Some("mail") || !capture::is_harness_mail_name(name) {
         return None;
     }
-    // Format characters too: an unpaired bidi mark reorders the whole row.
-    let title: String = label?
-        .chars()
-        .filter(|c| !mecha_core::title::is_format_char(*c))
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let title = title.trim();
-    (!title.is_empty()).then(|| title.to_owned())
+    let title = clean_label(label?);
+    (!title.is_empty()).then_some(title)
 }
 
 async fn list(global: &GlobalOpts, closed: bool, as_json: bool) -> Result<()> {
@@ -601,7 +596,7 @@ async fn list(global: &GlobalOpts, closed: bool, as_json: bool) -> Result<()> {
             t["id"].as_str().unwrap_or(""),
         );
         if title.is_some() {
-            println!("{:<32}{name}", "");
+            println!("{:<32}{}", "", clip(name, 52));
         }
         // The tail exists only when it says something. A row of empty columns
         // reads as data about a task that has none.
@@ -661,7 +656,7 @@ async fn list(global: &GlobalOpts, closed: bool, as_json: bool) -> Result<()> {
         if !t["captured_from"].is_null() {
             let p = &t["captured_from"];
             let at = |k: &str| p[k].as_str().unwrap_or_default();
-            let label = at("label");
+            let label = clean_label(at("label"));
             println!(
                 "{:<10}  from {} {}{}  ·  `mecha tasks source {}`",
                 "",
@@ -672,7 +667,7 @@ async fn list(global: &GlobalOpts, closed: bool, as_json: bool) -> Result<()> {
                 if label.is_empty() || title.is_some() {
                     String::new()
                 } else {
-                    format!(" — {}", clip(label, 44))
+                    format!(" — {}", clip(&label, 44))
                 },
                 t["id"].as_str().unwrap_or(""),
             );
@@ -3525,11 +3520,12 @@ async fn work(
         &session.meta.id,
         Some(task_id.to_string()),
     ));
-    prepared.agent.registry_mut().insert(std::sync::Arc::new(
-        mecha_core::tool::ask::AskUserTool::new(
-            std::sync::Arc::clone(&asker) as std::sync::Arc<dyn mecha_core::tool::ask::Asker>
-        ),
-    ));
+    register_questions(
+        &mut prepared.agent.registry_mut(),
+        asker.clone(),
+        &session,
+        true,
+    )?;
 
     // **After every registry mutation, not before.** `RunConfig::of` snapshots
     // the tool list at call time, so appending it earlier recorded a surface
@@ -3832,6 +3828,10 @@ async fn work(
         let s = if parked.len() == 1 { "" } else { "s" };
         println!("it needs an answer before it can go further:\n");
         for q in &parked {
+            if let Some(line) = super::questions::plan_line(q) {
+                println!("  {line}");
+                continue;
+            }
             // The question without the goal line above it, then the goal as
             // its own row: the shown text is two paragraphs when a goal was
             // put beside the question, and printing it whole dropped the
@@ -3886,6 +3886,26 @@ async fn work(
     Ok(())
 }
 
+/// Register after withholding and before the run's tool snapshot. A
+/// compaction can drop calls from the current conversation, so count
+/// proposals across the transcript, including the history it replaced.
+pub(super) fn register_questions(
+    registry: &mut mecha_core::tool::Registry,
+    asker: std::sync::Arc<dyn mecha_core::tool::ask::Asker>,
+    session: &mecha_core::session::Session,
+    task: bool,
+) -> Result<()> {
+    use mecha_core::tool::{ask::AskUserTool, plan::ProposePlan};
+    use std::sync::Arc;
+    if task {
+        let text = std::fs::read_to_string(&session.path)?;
+        let history = mecha_core::session::Session::messages_ever(&text);
+        registry.insert(Arc::new(ProposePlan::new(asker.clone(), &history)));
+    }
+    registry.insert(Arc::new(AskUserTool::new(asker)));
+    Ok(())
+}
+
 /// What this run can reach, resolved from its own tool surface (D4).
 ///
 /// **The seed points; it does not paste.** D4 proposed a context assembler —
@@ -3920,6 +3940,8 @@ async fn work(
 pub(crate) struct Reach {
     /// The mail-thread reader, if this surface has one.
     mail_thread: Option<String>,
+    /// Whether this run can ask the owner to approve a plan before drafting.
+    propose_plan: bool,
     /// The graph lookups present, in the order a run would reach for them.
     graph: Vec<String>,
     /// The tools this run may call without asking although nobody is at it,
@@ -3935,6 +3957,7 @@ impl Reach {
         let named = |bare: &str| find_tool(registry, bare).map(|t| t.name().to_string());
         Self {
             mail_thread: named("mail_get_thread"),
+            propose_plan: registry.get(mecha_core::tool::plan::NAME).is_some(),
             graph: ["kg_search", "kg_entity", "kg_related", "kg_timeline"]
                 .iter()
                 .filter_map(|bare| named(bare))
@@ -4403,6 +4426,7 @@ fn work_prompt(
     p.push_str(field("name").unwrap_or("(unnamed)"));
     p.push('\n');
     match field("shape") {
+        Some("assemble-and-draft") if reach.propose_plan => p.push_str("This is a task to gather material and write a draft. Before anything else, call `propose_plan` with the steps you will take, the steps only the owner can do, and any question you cannot answer, then wait. After the answer, do your steps and stage the draft for the owner. Send nothing.\n"),
         Some("look-up") => p.push_str("This is a look-up: find the answer and say where you found it.\n"),
         Some("reach-someone") => p.push_str("This is a task to reach someone: find the contact details, or draft the message and stage it for the owner. Send nothing.\n"),
         _ => {}
@@ -4710,6 +4734,7 @@ mod tests {
     fn reach() -> Reach {
         Reach {
             mail_thread: Some("mail__mail_get_thread".into()),
+            propose_plan: true,
             graph: vec!["graph__kg_search".into(), "graph__kg_entity".into()],
             unasked: Vec::new(),
         }
@@ -4874,7 +4899,7 @@ mod tests {
     }
 
     #[test]
-    fn only_lookup_and_reach_someone_add_a_fixed_instruction_after_the_task() {
+    fn only_offered_shapes_add_a_fixed_instruction_after_the_task() {
         let mut task = json!({"name":"lamp","captured_from":{"kind":"mail","id":"crates"}});
         let plain = work_prompt(&task, "", None, true, &reach());
         task["lane"] = json!("private lane");
@@ -4883,7 +4908,8 @@ mod tests {
         for (shape, instruction) in [
             ("look-up", "This is a look-up: find the answer and say where you found it.\n"),
             ("reach-someone", "This is a task to reach someone: find the contact details, or draft the message and stage it for the owner. Send nothing.\n"),
-            ("assemble-and-draft", ""),
+            ("assemble-and-draft", "This is a task to gather material and write a draft. Before anything else, call `propose_plan` with the steps you will take, the steps only the owner can do, and any question you cannot answer, then wait. After the answer, do your steps and stage the draft for the owner. Send nothing.\n"),
+            ("assemble-and-draft with extra words", ""),
             ("decide", ""),
             ("unknown", ""),
             ("look-up with extra words", ""),
@@ -4896,6 +4922,15 @@ mod tests {
                 "{shape}"
             );
         }
+    }
+
+    #[test]
+    fn the_seed_cannot_point_at_a_missing_plan_tool() {
+        let reach = Reach::of(&mecha_core::tool::Registry::new());
+        let mut task = json!({"name":"Draft the lamp inventory"});
+        let plain = work_prompt(&task, "", None, false, &reach);
+        task["shape"] = json!("assemble-and-draft");
+        assert_eq!(work_prompt(&task, "", None, false, &reach), plain);
     }
 
     /// D4: the seed is the record, and every field of it reaches the run.
@@ -6187,6 +6222,60 @@ mod tests {
         )
         .unwrap();
         (session, dir)
+    }
+
+    #[tokio::test]
+    async fn only_task_runs_offer_plans_and_compaction_does_not_reset_the_limit() {
+        use mecha_core::message::{Block, Message};
+        use mecha_core::questions::{ParkingAsker, QuestionStore};
+        use mecha_core::session::Record;
+        use mecha_core::tool::{Registry, ToolCtx};
+        use std::sync::Arc;
+
+        let (session, dir) = scratch_session();
+        let store = Arc::new(QuestionStore::open(dir.join("questions")).unwrap());
+        let asker = Arc::new(ParkingAsker::new(
+            store.clone(),
+            &session.meta.id,
+            Some("task-1".into()),
+        ));
+        let mut registry = Registry::new();
+        register_questions(&mut registry, asker.clone(), &session, false).unwrap();
+        assert!(registry.get("ask_user").is_some());
+        assert!(!Reach::of(&registry).propose_plan);
+
+        let input = json!({"steps":[{"text":"Count lamps","by":"mecha"}],"questions":[]});
+        for id in ["crates", "lamps"] {
+            register_questions(&mut registry, asker.clone(), &session, true).unwrap();
+            assert!(Reach::of(&registry).propose_plan);
+            let plan = registry.get("propose_plan").unwrap();
+            let result = plan.call(input.clone(), &ToolCtx::default()).await.unwrap();
+            assert!(!result.is_error);
+            let q = store.open_items().unwrap().pop().unwrap();
+            store.answer(&q.id, "Use the gasket list").unwrap();
+            session
+                .append_messages(&[Message::assistant(vec![Block::ToolUse {
+                    id: id.into(),
+                    name: plan.name().into(),
+                    input: input.clone(),
+                }])])
+                .unwrap();
+            session
+                .append(&Record::Rewrite {
+                    messages: vec![Message::user("Inventory")],
+                })
+                .unwrap();
+        }
+        register_questions(&mut registry, asker, &session, true).unwrap();
+        let plan = registry.get("propose_plan").unwrap();
+        assert!(
+            plan.call(input, &ToolCtx::default())
+                .await
+                .unwrap()
+                .is_error
+        );
+        assert!(store.open_items().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn message_records(session: &mecha_core::session::Session) -> usize {

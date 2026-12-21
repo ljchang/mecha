@@ -25,7 +25,7 @@
 //!   sort of store that reaches 6,434 items without anybody deciding to let it,
 //!   which is the incident `/queues` exists because of.
 //!
-//! Deliberately **not** a second approval surface: nothing here is approved.
+//! Approving a plan answers a question. It never releases an outbox draft.
 //! It is a question store, and the only thing a person does to an item is
 //! answer it or close it without an answer.
 //!
@@ -41,6 +41,27 @@ use std::path::{Path, PathBuf};
 
 use crate::agent::Taint;
 use crate::session::Session;
+pub use crate::tool::plan::ProposedPlan;
+use crate::tool::plan::APPROVE;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QuestionKind {
+    Plan,
+    #[default]
+    #[serde(other)]
+    Ask,
+}
+
+// Only the store constructs the public sentence and option for a plan.
+enum Prompt<'a> {
+    Ask(
+        &'a str,
+        &'a [String],
+        Option<&'a crate::goal::GoalHypothesis>,
+    ),
+    Plan(&'a ProposedPlan),
+}
 
 /// How an answered question goes back into its conversation
 /// (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Unattended runs ask, A2).
@@ -88,7 +109,11 @@ pub struct Question {
     /// Only OPEN can be answered. Keep this a string so newer words
     /// load as closed on older readers too.
     pub status: String,
-    /// The question as the model put it.
+    #[serde(default)]
+    pub kind: QuestionKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<ProposedPlan>,
+    /// The model's question, or only harness words for a plan.
     pub question: String,
     /// Concrete choices, when the model was confident the answer is one of
     /// them. Never exhaustive — the tool's own description says so, and an
@@ -120,7 +145,7 @@ pub struct Question {
     /// dream, so an armed snapshot has to reach the person the same way it
     /// does on a staged draft — the outbox warns before a send, and this
     /// warns before an answer.
-    #[serde(default)]
+    #[serde(default = "unknown_taint")]
     pub taint: Taint,
     pub asked_at: String,
     #[serde(default)]
@@ -166,7 +191,25 @@ pub const ANSWERED: &str = "answered";
 pub const ABANDONED: &str = "abandoned";
 pub const DISMISSED: &str = "dismissed";
 
+fn unknown_taint() -> Taint {
+    Taint {
+        private: true,
+        untrusted: true,
+    }
+}
+
 impl Question {
+    /// Answer in the next user turn, beside the parked tool result.
+    pub fn resume_text(&self, answer: &str) -> String {
+        match self.kind {
+            QuestionKind::Plan => ProposedPlan::response(answer),
+            QuestionKind::Ask => format!(
+                "You asked: {}\n\nThe owner answers: {answer}",
+                self.question.trim()
+            ),
+        }
+    }
+
     pub fn is_open(&self) -> bool {
         self.status == OPEN
     }
@@ -469,10 +512,50 @@ impl QuestionStore {
         goal: Option<crate::goal::GoalHypothesis>,
         trigger: Option<String>,
     ) -> Result<Question> {
+        self.park_prompt(
+            resume,
+            Prompt::Ask(question, &options, goal.as_ref()),
+            session_id,
+            task_id,
+            workspace,
+            taint,
+            trigger,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn park_prompt(
+        &self,
+        resume: Resume,
+        prompt: Prompt<'_>,
+        session_id: &str,
+        task_id: Option<String>,
+        workspace: Option<PathBuf>,
+        taint: Taint,
+        trigger: Option<String>,
+    ) -> Result<Question> {
+        let (kind, question, options, goal, plan) = match prompt {
+            Prompt::Ask(text, options, goal) => (
+                QuestionKind::Ask,
+                text.to_owned(),
+                options.to_vec(),
+                goal.cloned(),
+                None,
+            ),
+            Prompt::Plan(plan) => (
+                QuestionKind::Plan,
+                plan.summary(),
+                vec![APPROVE.into()],
+                None,
+                Some(plan.clone()),
+            ),
+        };
         let q = Question {
+            kind,
+            plan,
             id: Session::new_id(),
             status: OPEN.into(),
-            question: question.to_string(),
+            question,
             options,
             session_id: session_id.to_string(),
             task_id,
@@ -687,12 +770,10 @@ impl ParkingAsker {
 
     fn record(
         &self,
-        question: &str,
-        options: &[String],
+        prompt: Prompt<'_>,
         workspace: Option<PathBuf>,
         taint: Option<Taint>,
-        goal: Option<&crate::goal::GoalHypothesis>,
-    ) -> String {
+    ) -> Result<String> {
         // **Unknown taint is untrusted, at the moment of writing.** The stamp
         // that follows the run is a refinement, and everything between park
         // and stamp — two `?` on session writes, a kill, a full disk — would
@@ -701,43 +782,39 @@ impl ParkingAsker {
         // zero in `/queues`. Every other unknown in this codebase reads as
         // untrusted (`distill::corrections_for`, `Session::taint_timeline`);
         // so does this one.
-        let taint = taint.unwrap_or(Taint {
-            private: true,
-            untrusted: true,
-        });
-        match self.store.park_as(
+        let q = self.store.park_prompt(
             self.resume,
-            question,
-            options.to_vec(),
+            prompt,
             &self.session_id,
             self.task_id.clone(),
             workspace,
-            taint,
-            goal.cloned(),
+            taint.unwrap_or_else(unknown_taint),
             self.trigger.clone(),
-        ) {
-            Ok(q) => {
-                if let Ok(mut p) = self.parked.lock() {
-                    p.push(q.id.clone());
-                }
-                format!(
-                    "Put to the owner as question {}. This run is ending here — it resumes with \
-                     their answer as the next turn, so there is nothing further to do now. Use \
-                     your last words to say where you got to.",
-                    q.id
-                )
-            }
-            // Fails **open** toward the model, which is the opposite of the
-            // outbox's staging rule and right for the opposite reason. A send
-            // that cannot be staged must not execute, so it fails closed. A
-            // question that cannot be stored is already lost; ending the run
-            // as well would discard the work with no record of why, so the
-            // model is told plainly and left to report.
-            Err(e) => format!(
-                "The question could not be stored ({e:#}), so nobody will see it. Do not wait \
-                 on an answer — carry on if you can, and say what you needed if you cannot."
-            ),
+        )?;
+        if let Ok(mut p) = self.parked.lock() {
+            p.push(q.id.clone());
         }
+        Ok(format!(
+            "Put to the owner as question {}. This run is ending here — it resumes with \
+             their answer as the next turn, so there is nothing further to do now. Use \
+             your last words to say where you got to.",
+            q.id
+        ))
+    }
+
+    // Ordinary questions can leave the run alive to report a failed park.
+    // A plan needs an explicit error, never advice to proceed without approval.
+    fn unstored(e: anyhow::Error) -> String {
+        format!(
+            "The question could not be stored ({e:#}), so nobody will see it. Do not wait \
+                 on an answer — carry on if you can, and say what you needed if you cannot."
+        )
+    }
+
+    fn park_in(&self, ctx: &crate::tool::ToolCtx, prompt: Prompt<'_>) -> Result<String> {
+        let note = self.record(prompt, Some(ctx.workspace.clone()), ctx.taint)?;
+        ctx.cancel_run(crate::agent::CancelReason::Parked);
+        Ok(note)
     }
 }
 
@@ -747,7 +824,10 @@ impl crate::tool::ask::Asker for ParkingAsker {
     /// so the question is stored and the run carries on. Reachable only from a
     /// caller that never routes through `ask_in`, which no front-end here does.
     async fn ask(&self, question: &str, options: &[String]) -> Option<String> {
-        Some(self.record(question, options, None, None, None))
+        Some(
+            self.record(Prompt::Ask(question, options, None), None, None)
+                .unwrap_or_else(Self::unstored),
+        )
     }
 
     async fn ask_in(
@@ -756,7 +836,10 @@ impl crate::tool::ask::Asker for ParkingAsker {
         question: &str,
         options: &[String],
     ) -> Option<String> {
-        Some(self.park_in(ctx, question, options, None))
+        Some(
+            self.park_in(ctx, Prompt::Ask(question, options, None))
+                .unwrap_or_else(Self::unstored),
+        )
     }
 
     /// The one asker that keeps the goal: a parked question is the record
@@ -771,35 +854,18 @@ impl crate::tool::ask::Asker for ParkingAsker {
         goal: Option<&crate::goal::GoalHypothesis>,
     ) -> Option<crate::tool::ask::Reply> {
         Some(crate::tool::ask::Reply::Parked(
-            self.park_in(ctx, question, options, goal),
+            self.park_in(ctx, Prompt::Ask(question, options, goal))
+                .unwrap_or_else(Self::unstored),
         ))
     }
-}
 
-impl ParkingAsker {
-    /// Store the question and stop the run — the shared body of both
-    /// `Asker` entry points.
-    fn park_in(
+    async fn ask_plan(
         &self,
         ctx: &crate::tool::ToolCtx,
-        question: &str,
-        options: &[String],
-        goal: Option<&crate::goal::GoalHypothesis>,
-    ) -> String {
-        let before = self.parked().len();
-        let answer = self.record(
-            question,
-            options,
-            Some(ctx.workspace.clone()),
-            ctx.taint,
-            goal,
-        );
-        // Only stop if it actually landed. A question that failed to store
-        // leaves the run alive to report, per `record`.
-        if self.parked().len() > before {
-            ctx.cancel_run(crate::agent::CancelReason::Parked);
-        }
-        answer
+        plan: &ProposedPlan,
+    ) -> Result<Option<crate::tool::ask::Reply>> {
+        let note = self.park_in(ctx, Prompt::Plan(plan))?;
+        Ok(Some(crate::tool::ask::Reply::Parked(note)))
     }
 }
 
@@ -838,6 +904,31 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_from_a_newer_writer_still_lists_and_resumes() {
+        let (_dir, store) = store("future-plan");
+        std::fs::write(
+            store.path("q-crates").unwrap(),
+            r#"{"id":"q-crates","status":"open","kind":"plan","session_id":"lamps",
+            "question":"A plan with 1 step waits for your approval.","options":["Approve"],
+            "asked_at":"2026-12-01T00:00:00Z","plan":{"extra":true,
+            "steps":[{"text":"Count crates","by":"packer","extra":1}]}}"#,
+        )
+        .unwrap();
+        let q = store.get("q-crates").unwrap();
+        assert_eq!(store.items().unwrap()[0].id, q.id);
+        let plan = q.plan.unwrap();
+        assert!(plan.questions.is_empty());
+        assert!(plan.display().contains("1. unassigned · Count crates"));
+        store.answer(&q.id, APPROVE).unwrap();
+        let saved = store.get(&q.id).unwrap();
+        assert_eq!(saved.session_id, "lamps");
+        assert_eq!(
+            saved.resume_text(saved.answer.as_deref().unwrap()),
+            "The owner approved the plan. Do your steps now."
+        );
+    }
+
+    #[test]
     fn dismissing_a_legacy_question_preserves_the_ask_and_never_begins_a_turn() {
         let (_dir, store) = store("dismiss");
         std::fs::write(
@@ -852,6 +943,13 @@ mod tests {
         }
         let old = store.open_items().unwrap().pop().unwrap();
         assert_eq!(old.resume, Resume::Background);
+        assert_eq!(old.kind, QuestionKind::Ask);
+        assert!(old.plan.is_none());
+        assert!(old.taint.untrusted);
+        assert_eq!(
+            old.resume_text("lamps"),
+            "You asked: Which file?\n\nThe owner answers: lamps"
+        );
         assert!(old.dismissed_at.is_none());
         assert!(store.dismiss("").is_err());
         let dismissed = store.dismiss("old").unwrap();

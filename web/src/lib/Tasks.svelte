@@ -17,7 +17,7 @@
   import TaskCard from './TaskCard.svelte';
   import { handedLine, notRunningLine, takeBoardNote } from './job-handoff.js';
   import Results from './Results.svelte';
-  import { chatHref } from './question-resume.js';
+  import { chatHref, PLAN_VIEW, watchTaskPlans } from './question-resume.js';
   import { questionActions, questionState, readQuestions, RESUME_GRACE_POLLS, startTask, steerTask, stopTask, writeTask } from './run-actions.js';
   import RunQuestion from './RunQuestion.svelte';
   // The GTD board, over `mecha tasks …` — which reaches the graph's own
@@ -36,6 +36,7 @@
   // still open (`isJob`) and the questions runs asked (Work.svelte).
   let { initial = null, navigate = () => {}, scope = 'todo' } = $props();
   let selected = $state(null);
+  let preferredQuestion = $state(null);
   let adding = $state(false);
   let moreFields = $state(false);
   let addName = $state('');
@@ -50,7 +51,7 @@
   // never skipped, or a task just completed reappears as open (review).
   let ordering = 0;
   let generation = 0;
-  async function load({ poll = false } = {}) {
+  async function load({ poll = false, planId } = {}) {
     const before = generation;
     try {
       const res = await fetch('/api/tasks');
@@ -69,6 +70,19 @@
       error = String(e?.message ?? e);
     }
     await loadQuestions();
+    if (planId && !left && initial === PLAN_VIEW && data && questions && !error) {
+      const q = questions.find((q) => q.id === planId && q.kind === 'plan');
+      const task = q && data.items.find((t) => t.id === q.task);
+      if (task) {
+        // A task can have moved since the run parked.
+        const list = filters.find(([, matches]) => matches(task))?.[0] ?? 'waiting';
+        if (filter !== list) change({ list, whose: 'both' }, true);
+        preferredQuestion = planId;
+        selected = task.id;
+        cursor = { id: task.id, index: 0 };
+        loadPlan(task);
+      }
+    }
   }
   // **What a delegated run got stuck on** (D13). A run that needed a decision
   // ended rather than waiting, and until this the only place to answer was a
@@ -219,7 +233,9 @@
   // Background reads its own server feed. On leaving that view, reload
   // the board even when this same Tasks component remains mounted.
   const needsBoard = $derived(filter !== BACKGROUND);
+  const planView = $derived(initial === PLAN_VIEW);
   $effect(() => {
+    if (planView) return watchTaskPlans((planId) => load({ planId }));
     if (needsBoard) load();
   });
   const visible = $derived((data?.items ?? []).filter((t) => t.id !== heldTask?.id && !closing.has(t.id)));
@@ -803,7 +819,7 @@
       up={canOrder && i > 0 ? () => reorder(t.id, i - 1) : undefined}
       down={canOrder && i < tasks.length - 1 ? () => reorder(t.id, i + 1) : undefined}
       {setStatus} {busy} {starting} plan={planFor(t)} questions={questions && questionsFor(t)}
-      {actions} review={filter === JOBS} {stopMecha} {askMecha} {runInBackground}
+      {actions} {preferredQuestion} review={filter === JOBS} {stopMecha} {askMecha} {runInBackground}
       source={openSource === t.id ? sources[t.id] : null} toggleSource={() => toggleSource(t)}
       draft={notes[t.id]} editNote={(text) => notes[t.id] = text}
       comment={comments[t.id] ?? ''} editComment={(text) => comments[t.id] = text}

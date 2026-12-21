@@ -304,6 +304,7 @@ impl Situation {
         "ask_user",
         "propose_follow_up",
         "propose_job",
+        "propose_plan",
         "recall",
         "show_file",
     ];

@@ -46,12 +46,15 @@ begin one background run.
 - **Shared** — Try “Contact the supplier about the gaskets.” For **Contact
   someone**, mecha can find contact details or leave a message in
   **Drafts** for your review. You make the call or send the message.
+- **Shared** — Try “Draft the crate inventory note for the lamp order.”
+  For **Gather material and draft**, mecha proposes a plan first. Once
+  you approve it, mecha gathers the material and prepares a draft.
 
 Use **Kind of task** to correct a reading. Each correction resets who
 takes the task. Choose **Keep it mine** to take it back. To see the offer
 again, choose **Hand to mecha** for a look-up or **Share with mecha** for
-a contact task. You can also share an earlier contact task that still
-says **Yours**. Changing who takes a task starts no work.
+a contact or drafting task, including one that still says **Yours**.
+Changing who takes a task starts no work.
 
 When you make a task from mail, the card shows the summary or subject
 above the name mecha will give the run. By default mecha sets the kind
@@ -161,6 +164,14 @@ task as not running and cleans up the marker. A new run clears any leftover
 cancel or steer file before it starts, so an old request cannot affect it.
 
 ## Parked questions
+
+A task run can use `propose_plan` up to twice in one conversation.
+Open **What mecha wrote** on the task card to see **Plan to approve**.
+Each step says **mecha** or **you**. If you see a warning, choose
+**Show plan** to read the steps and questions before approving.
+Choose **Approve plan** to let mecha do its steps, or type changes
+and answers in **Change the plan or answer its questions**. Either
+answer resumes the run. Sending the draft still needs your review.
 
 A delegated run has an `ask_user` tool. It does not wait for your answer.
 Instead, it saves the question to `~/.mecha/questions/` and ends the run. The

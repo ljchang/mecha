@@ -898,7 +898,13 @@ fn lane_corrections_allow_only_yours_or_the_lane_for_this_task() {
         ("reach-someone", Some(old), "yours"),
         ("look-up", None, "mecha"),
         ("look-up", Some("Mail"), "yours"),
-        ("assemble-and-draft", None, "yours"),
+        ("assemble-and-draft", None, "shared"),
+        (
+            "assemble-and-draft",
+            Some("Mail from parts@example.com"),
+            "shared",
+        ),
+        ("assemble-and-draft", Some(old), "yours"),
         ("unknown", None, "yours"),
     ] {
         let mut row = json!({"id":"task-1","name":mail_name.unwrap_or("Check the lamps"),
@@ -918,6 +924,33 @@ fn lane_corrections_allow_only_yours_or_the_lane_for_this_task() {
             }
         }
     }
+}
+
+#[test]
+fn task_list_cleans_secondary_labels_and_clips_secondary_names() {
+    let Some(f) = Fixture::new("") else { return };
+    let name = format!("Mail from {}@example.com", "lamp".repeat(14));
+    let tasks = json!([
+        {"id":"task-1","name":"Count the lamps","status":"next",
+         "captured_from":{"kind":"mail","id":"lamps","label":"La\u{202e}mps\nordered"}},
+        {"id":"task-2","name":name,"status":"next",
+         "captured_from":{"kind":"mail","id":"crates","label":"Count the crates"}}
+    ]);
+    std::fs::write(
+        f.root.join("board/board.json"),
+        json!({"v":1,"next":3,"tasks":tasks}).to_string(),
+    )
+    .unwrap();
+    let list = f.command(&["tasks", "list"], None);
+    ok(&list);
+    let text = String::from_utf8(list.stdout).unwrap();
+    assert!(text.contains(" — Lamps ordered  ·"), "{text}");
+    let second = text
+        .lines()
+        .find(|line| line.trim_start().starts_with("Mail from"))
+        .unwrap();
+    assert_eq!(second.trim().chars().count(), 52);
+    assert!(second.ends_with('…'));
 }
 
 #[test]

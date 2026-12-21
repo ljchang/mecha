@@ -65,8 +65,9 @@ export function questionActions(state, { load, watch, report, resolved = () => {
   async function submit(q, dismiss, text, keepalive = false) {
     const id = q.id;
     if (state.sending[id] || id in state.resuming || id in state.dismissing) return;
-    const answer = (text ?? state.answers[id] ?? '').trim();
-    if (!dismiss && !answer) return;
+    const words = text ?? state.answers[id] ?? '';
+    if (!dismiss && !words.trim()) return;
+    const answer = q.kind === 'plan' ? words : words.trim();
     state.sending[id] = true;
     try {
       const reply = dismiss
