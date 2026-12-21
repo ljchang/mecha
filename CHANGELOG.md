@@ -88,7 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   schedules and retries. **Resume** or `mecha trigger resume` applies
   each schedule's usual catch-up rule. Manual runs still work.
 - **Nothing to report.** A clean scheduled run can now finish quietly.
-  It stays in Finished as a collapsed, read card, skips delivery and
+  It appears as read in Finished, skips delivery and
   leaves the last real answer available to the next run.
 - **Scheduled runs can try again** when the harness knows the model
   never answered and no tool ran. Retries are due 5, 15 and 30 minutes

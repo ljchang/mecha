@@ -6,13 +6,13 @@
   import { isShown } from './features.js';
   import { runVerb } from './keymap.js';
   import {
-    alertsClosedWith, emptyLine, finishedTitle, finishedView, hasMoreUnread,
+    alertsClosedWith, bellTargetTracker, emptyLine, finishedTitle, finishedView, hasMoreUnread, pruneOpenRows,
     resultLine, runListUnread, runsOf, scheduleNames, starterLabel,
   } from './autopilot.js';
   import { KIND_WORDS, openChatHref, runBadge, taintBadge, when } from './background.js';
   import { startedBy } from './notifications.js';
   import {
-    draftRoute, markResultRead, pauseSchedules, questionActions, questionState, readQuestions, scheduleAction,
+    pauseSchedules, questionActions, questionState, readQuestions, runActions,
   } from './run-actions.js';
   import { chatHref } from './question-resume.js';
   import Jobs from './Jobs.svelte';
@@ -49,6 +49,12 @@
   const names = $derived(scheduleNames(runs.finished));
   const history = $derived(finishedView(runs.finished, { outcome, schedule, query, expanded }));
   const openRows = new SvelteSet();
+  $effect(() => {
+    // A failed poll says nothing about which runs have left the feed.
+    if (!body || !Object.keys(body).length) return;
+    const finished = runs.finished;
+    untrack(() => pruneOpenRows(openRows, finished));
+  });
 
   function clearFilters() {
     outcome = 'All';
@@ -165,14 +171,12 @@
   ]);
   const destination = $derived(target && sections.find(([, rows]) => rows.some((r) => encodeURIComponent(r.key) === target))?.[0]);
 
-  // A bell tap can mark the alert read while the page is opening. Follow
-  // the card into Finished once, without snapping back on every poll.
+  const newBellTarget = bellTargetTracker();
   $effect(() => {
-    if (!target || !destination) return;
+    if (body === null || questions === undefined || !newBellTarget(target, destination)) return;
     const id = `run-${target}`;
     if (destination === 'Finished') {
       expanded = true;
-      // Only a new destination should override the owner's filters or folds.
       untrack(() => {
         const containsTarget = r => encodeURIComponent(r.key) === target;
         const findGroup = () => history.groups.find(g => g.rows.some(containsTarget));
@@ -187,46 +191,12 @@
     tick().then(() => document.getElementById(id)?.scrollIntoView({ block: 'center' }));
   });
 
-  // Finished rows can move between groups on a poll. Keep action feedback
-  // with the individual attempt, including while its group is folded.
   const feedback = $state({});
-  function seenAlert(row) {
-    if (row.notice?.read === false) markRead(row.notice.id);
-  }
-
-  function seen(row) {
-    seenAlert(row);
-    if (row.result?.unread) {
-      markResultRead(row.result.id).then(reload).catch(() => {
-        feedback[row.key] ??= {};
-        feedback[row.key].error = 'Could not mark this result read.';
-      });
-    }
-  }
-
-  async function act(row, action) {
-    if (feedback[row.key]?.busy) return;
-    feedback[row.key] = { busy: true };
-    const status = feedback[row.key];
-    try {
-      if (action === 'drafts') {
-        const route = await draftRoute(row);
-        seenAlert(row);
-        if (route === 'drafts') status.note = 'No draft from this run is waiting. Open the run to see what it asked.';
-        else navigate(route);
-      } else {
-        await scheduleAction(row, 'run');
-        status.note = 'Requested another run.';
-        seenAlert(row);
-        await reload();
-      }
-    } catch {
-      status.error = action === 'drafts' ? 'Could not find the draft. Check Drafts.' :
-        'Could not start another run. Check the schedule in Schedules.';
-    } finally {
-      status.busy = false;
-    }
-  }
+  const controls = runActions(feedback, {
+    markRead: id => markRead(id),
+    navigate: route => navigate(route),
+    reload,
+  });
 
   function onKey(e) {
     if (schedules || document.querySelector('.bell[aria-expanded=true]')) return;
@@ -326,18 +296,21 @@
             <article class="row" class:child={i > 0} class:targeted={target === encodeURIComponent(row.key)}
               tabindex="-1" id={`run-${encodeURIComponent(row.key)}`}>
               <button class="summary" aria-expanded={open} onclick={() => open ? openRows.delete(key) : openRows.add(key)}>
-                <span aria-hidden="true">{open ? '▾' : '▸'}</span>
-                <span class="name">{finishedTitle(row)}</span>
-                {#if !i && group.rows.length > 1}<span class="count">{group.rows.length} runs</span>{/if}
+                <span class="identity">
+                  <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+                  <span class="name">{finishedTitle(row)}</span>
+                  {#if !i && group.rows.length > 1}<span class="count">{group.rows.length} runs</span>{/if}
+                </span>
                 {#if earlier}
                   <span class="chip broke prior">earlier {runBadge(group.worst).word}</span>
                 {/if}
-                <span class="chip {badge.cls}" class:latest={earlier}>{badge.word}</span>
+                <span class="chip {badge.cls}">{badge.word}</span>
                 <span class="chip starter" title={startedBy(row.started_by)}>{starterLabel(row.started_by)}</span>
-                {#if taint === 'outside'}
-                  <span class="chip broke taint"><span aria-hidden="true">⚠</span><span>outside content</span></span>
-                {:else if taint === 'unknown'}
-                  <span class="chip taint"><span aria-hidden="true">?</span><span>taint unknown</span></span>
+                {#if taint}
+                  {@const label = taint === 'outside' ? 'outside content' : 'taint unknown'}
+                  <span class="chip taint" class:broke={taint === 'outside'} role="img" title={label} aria-label={label}>
+                    <span aria-hidden="true">{taint === 'outside' ? '⚠' : '?'}</span><span>{label}</span>
+                  </span>
                 {/if}
               </button>
               <div class="result">
@@ -345,15 +318,15 @@
                 <span class="when">{stamp}</span>
               </div>
               <div class="actions">
-                {#if href}<button class="open" onclick={() => { seen(row); navigate(href.slice(1)); }}>Open</button>{/if}
+                {#if href}<button class="open" onclick={() => { controls.seen(row); navigate(href.slice(1)); }}>Open</button>{/if}
                 {#if row.kind === 'trigger'}
-                  <button disabled={status?.busy || !!status?.note} onclick={() => act(row, 'run')}>Run again</button>
+                  <button disabled={status?.busy || status?.requested === 'run'} onclick={() => controls.act(row, 'run')}>Run again</button>
                 {/if}
                 {#if row.conclusion === 'needs-you' && !row.question}
-                  <button disabled={status?.busy} onclick={() => act(row, 'drafts')}>Drafts</button>
+                  <button disabled={status?.busy} onclick={() => controls.act(row, 'drafts')}>Drafts</button>
                 {/if}
                 {#if row.notice?.read === false || row.result?.unread}
-                  <button onclick={() => seen(row)}>Mark read</button>
+                  <button onclick={() => controls.seen(row)}>Mark read</button>
                 {/if}
               </div>
               {#if status?.note}<p role="status">{status.note}</p>{/if}
@@ -401,7 +374,7 @@
 
 {#snippet cards(rows)}
   {#each rows as row (row.key)}
-    <RunCard {row} {actions} {now} {reload} {navigate} {markRead} targeted={target === encodeURIComponent(row.key)} />
+    <RunCard {row} {actions} {now} {controls} {navigate} status={feedback[row.key]} targeted={target === encodeURIComponent(row.key)} />
   {/each}
 {/snippet}
 
@@ -422,7 +395,7 @@
   .more { align-self: center; color: var(--accent-400); }
   .quiet { margin-bottom: 14px; }
   .finished { container-type: inline-size; }
-  .controls, .layouts, .summary, .result, .actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .controls, .layouts, .summary, .identity, .result, .actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .controls { flex-wrap: wrap; }
   .layouts { gap: 0; }
   .finished button, select, .search { min-height: 44px; min-width: 44px; }
@@ -436,6 +409,7 @@
   .row.child { border-left: 2px solid var(--accent-700); padding-left: 10px; background: var(--bg); }
   .row.targeted, .row:focus { outline: 1px solid var(--accent-400); }
   .summary { padding: 0; border: none; border-radius: var(--radius-chip); white-space: nowrap; text-align: left; }
+  .identity { flex-grow: 1; }
   .name, .sentence, .when { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .when { flex-shrink: 0; max-width: 100%; }
   .name { color: var(--text); font-weight: 500; max-width: 16ch; margin-right: auto; }
@@ -466,14 +440,14 @@
     .layouts button { flex: 1; }
     select, .search { flex: 1 1 0; }
     .search { font-size: 16px; }
-    .summary { gap: 4px; }
+    .summary, .identity { gap: 4px; }
+    .summary:has(.prior) { flex-wrap: wrap; padding: 4px 0; }
+    .summary:has(.prior) .identity { flex-basis: 100%; }
     .chip { padding: 2px 4px; }
-    .latest { display: none; }
-    .prior, .starter { white-space: normal; text-align: center; }
-    .prior { max-width: 12ch; }
+    .summary .chip { white-space: normal; text-align: center; }
     .starter { max-width: 11ch; }
     .taint span:first-child { display: inline; }
-    .taint span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .taint span:last-child { display: none; }
     .actions { gap: 2px; }
     .actions button { padding: 4px; }
     .result { gap: 4px; }

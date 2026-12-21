@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runBadge } from '../src/lib/background.js';
 import {
-  RECENT, alertsClosedWith, emptyLine, finishedTitle, finishedView, hasMoreUnread, lastOutcome,
-  resultLine, runKey, runListUnread, runsOf, runTitle, scheduleNames, starterLabel,
+  RECENT, alertsClosedWith, bellTargetTracker, emptyLine, finishedTitle, finishedView, hasMoreUnread, lastOutcome,
+  pruneOpenRows, resultLine, runKey, runListUnread, runsOf, runTitle, scheduleNames, starterLabel,
 } from '../src/lib/autopilot.js';
-import { pauseSchedules, markResultRead, draftRoute, questionActions, questionState, scheduleAction, stopTask } from '../src/lib/run-actions.js';
+import { pauseSchedules, markResultRead, draftRoute, questionActions, questionState, runActions, scheduleAction, stopTask } from '../src/lib/run-actions.js';
 import { bounceFor, featureOf } from '../src/lib/features.js';
 import { runVerb } from '../src/lib/keymap.js';
 import { background, notifications, questions, jobs } from '../src/demo/fixtures.js';
@@ -222,6 +222,20 @@ test('reading one demo alert moves its card to Finished under the same key', () 
   assert.ok(after.finished.some((r) => r.key === key));
 });
 
+test('a failed poll and recovery cannot repeat a bell tap and clear the owner’s filters', () => {
+  const newTarget = bellTargetTracker();
+  const first = encodeURIComponent(runKey(schedule(1)));
+  const next = encodeURIComponent(runKey(schedule(2)));
+  assert.equal(newTarget(first, undefined), false); // Still loading.
+  assert.equal(newTarget(first, 'Finished'), true);
+  assert.equal(newTarget(first, undefined), false); // Failed poll.
+  assert.equal(newTarget(first, 'Finished'), false);
+  assert.equal(newTarget(next, 'Finished'), true); // Same section, different run.
+  assert.equal(newTarget(next, 'Needs you'), false);
+  assert.equal(newTarget(null, null), false);
+  assert.equal(newTarget(next, 'Finished'), true); // Left the target and returned.
+});
+
 test('keys leave answer fields and focused buttons alone', () => {
   assert.equal(runVerb({ key: 'j' }), 'next');
   assert.equal(runVerb({ key: 'Enter', repeat: true }), null);
@@ -312,6 +326,34 @@ test('only a pending draft belonging to the selected run opens directly', async 
   assert.equal(await draftRoute({ kind: 'task', session: 's', task: 't' }), 'drafts/d');
 });
 
+test('cards and rows share read marks, action feedback and one in-flight request per run', async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    calls.push([path, JSON.parse(init.body)]);
+    return Response.json({});
+  });
+  const feedback = {};
+  const { seen, act } = runActions(feedback, {
+    markRead: id => calls.push(['bell', id]), reload: () => calls.push('reload'),
+    navigate: () => assert.fail('no waiting draft'),
+  });
+  const row = { ...schedule(1), key: 'one', notice: { id: 'alert', read: false }, result: { id: 'answer', unread: true } };
+  await seen(row);
+  await Promise.all([act(row, 'run'), act(row, 'run')]);
+  assert.deepEqual(calls, [
+    ['bell', 'alert'], ['/api/results/read', { id: 'answer' }], 'reload',
+    ['/api/jobs/run', { name: 'sweep' }], ['bell', 'alert'], 'reload',
+  ]);
+  await act({ kind: 'task', task: 'box', key: 'two' }, 'stop');
+  assert.deepEqual(calls.slice(-2), [['/api/tasks/stop', { task: 'box' }], 'reload']);
+  await act({ key: 'three' }, 'drafts');
+  assert.match(feedback.one.note, /another run/);
+  assert.equal(feedback.one.requested, 'run');
+  assert.match(feedback.two.note, /stop/);
+  assert.equal(feedback.two.requested, 'stop');
+  assert.match(feedback.three.note, /No draft/);
+});
+
 test('a schedules section that answered an error is said, as a failed fetch is', () => {
   assert.equal(runListUnread(null), false);
   assert.equal(runListUnread({}), true);
@@ -322,8 +364,10 @@ test('a schedules section that answered an error is said, as a failed fetch is',
 
 test('a quiet run stays in Finished with a fixed line and a chat', () => {
   const row = { ...schedule(2), session: 'chat', quiet: true, summary: 'untrusted', result: { unread: false } };
-  const { finished, needs } = runsOf(feed([row]), [], bell());
+  const { finished, needs, running } = runsOf(feed([row]), [], bell());
   assert.equal(needs.length, 0);
+  assert.equal(running.length, 0);
+  assert.equal(finished.length, 1);
   assert.equal(finished[0].session, 'chat');
   assert.equal(resultLine(finished[0]), 'nothing to report');
   assert.equal(lastOutcome({ name: row.name, last: { session: 'chat' } }, { rows: [row] }), 'nothing to report');
@@ -406,6 +450,7 @@ test('empty sections share one line and never claim an all-clear on a partial re
   const partial = runsOf({}, null, null);
   assert.match(emptyLine(partial), /could not check/i);
   assert.doesNotMatch(emptyLine(partial), /nothing/i);
+  assert.equal(emptyLine({ ...partial, needs: [{}] }), 'Nothing is running.');
 });
 
 test('only the same trigger folds, across intervening names, sessions and manual starts', () => {
@@ -471,22 +516,38 @@ test('name search and schedule options never read follow-up words, mail titles o
   assert.equal(finishedView(rows, { query: 'Follow-up' }).count, 0);
   assert.equal(finishedView(rows, { query: '42' }).count, 0);
   assert.equal(finishedView(rows, { query: 'gaskets' }).count, 0);
+  assert.equal(finishedTitle(rows.find(r => r.task === 'm')), mail.name);
   assert.equal(finishedTitle(rows.find(r => r.kind === 'follow_up')), 'Follow-up 42');
 });
 
-test('RECENT counts groups, filters show every match, and expansion restores all groups', () => {
+test('RECENT limits groups, older counts their hidden runs, and filters show every match', () => {
   const rows = finished(...Array.from({ length: RECENT + 2 }, (_, i) => attempt('lamp-' + i, i)),
-    attempt('lamp-1', 20), attempt('lamp-1', 21));
+    attempt('lamp-1', 20), attempt('lamp-1', 21), attempt('lamp-0', -1), attempt('lamp-0', -2));
   const first = finishedView(rows, { query: '  ' });
   assert.equal(first.groups.length, RECENT);
   assert.equal(first.groups[0].rows.length, 3);
-  assert.equal(first.older, 2);
-  assert.equal(finishedView(rows, { expanded: true }).groups.length, RECENT + 2);
+  assert.equal(first.count, rows.length);
+  assert.equal(first.older, 4);
+  const all = finishedView(rows, { expanded: true });
+  assert.deepEqual(all.groups.slice(RECENT).map(g => g.rows.length), [1, 3]);
+  assert.equal(all.older, first.older);
   for (const filter of [{ query: 'lamp' }, { outcome: 'Done' }]) {
     const view = finishedView(rows, filter);
     assert.equal(view.groups.length, RECENT + 2);
     assert.equal(view.older, 0);
   }
+});
+
+test('open groups and attempts expire only when they leave the unfiltered feed', () => {
+  const rows = finished(attempt('boxes', 1), attempt('boxes', 2), attempt('lights', 3));
+  const [lights, boxes] = finishedView(rows).groups;
+  const open = new Set([lights.key, boxes.key, boxes.rows[1].key]);
+  pruneOpenRows(open, rows);
+  assert.equal(open.size, 3);
+  pruneOpenRows(open, [boxes.rows[0]]);
+  assert.deepEqual([...open], [boxes.key]);
+  pruneOpenRows(open, rows);
+  assert.deepEqual([...open], [boxes.key]);
 });
 
 test('starter chips use closed labels and the demo includes grouped history beyond RECENT', () => {

@@ -61,9 +61,20 @@ export function scheduleNames(rows) {
 }
 
 export function emptyLine({ needs, running, gaps, lead }) {
-  if (needs.length && running.length) return '';
-  if (gaps.length) return needs.length ? 'No active runs in the available records.' : lead;
+  if (gaps.length && !needs.length) return lead;
   return [!needs.length && 'Nothing needs you.', !running.length && 'Nothing is running.'].filter(Boolean).join(' ');
+}
+
+// A target can arrive before its run. Once found, a missing poll or a
+// move between sections must not replay the bell tap.
+export function bellTargetTracker() {
+  let last;
+  return (target, destination) => {
+    if (!target) last = null;
+    if (!target || !destination || target === last) return false;
+    last = target;
+    return true;
+  };
 }
 
 export function resultLine(r) {
@@ -124,9 +135,24 @@ function priority(row) {
   return severity(row);
 }
 
-// Filter individual runs first so a matching earlier attempt can lead
-// its group. RunRow.name is the trigger store key (also used by Run again).
-// Sessions and start times identify attempts. Other kinds never fold.
+// RunRow.name is the trigger store key. Other kinds never fold.
+function groupKey(row) {
+  return row.kind === 'trigger' && row.name ? `trigger:${row.name}` : row.key;
+}
+
+// A fold can belong to a schedule or to one of its individual attempts.
+// Use the whole feed so filtering or hiding older groups keeps both.
+export function pruneOpenRows(openRows, finished) {
+  if (!openRows.size) return;
+  const keys = new Set();
+  for (const row of finished) {
+    keys.add(groupKey(row));
+    keys.add(row.key);
+  }
+  for (const key of openRows) if (!keys.has(key)) openRows.delete(key);
+}
+
+// Filter individual runs first so a matching earlier attempt can lead its group.
 export function finishedView(rows, { outcome = 'All', schedule = '', query = '', expanded = false } = {}) {
   const term = query.trim().toLowerCase();
   const active = !!(term || schedule || outcome !== 'All');
@@ -140,7 +166,7 @@ export function finishedView(rows, { outcome = 'All', schedule = '', query = '',
   });
   const byKey = new Map();
   for (const row of matches.sort((a, b) => time(b) - time(a))) {
-    const key = row.kind === 'trigger' && row.name ? `trigger:${row.name}` : row.key;
+    const key = groupKey(row);
     if (!byKey.has(key)) byKey.set(key, { key, rows: [], worst: null });
     const group = byKey.get(key);
     // Reading the bell need not read the result. Without either mark,
@@ -152,7 +178,7 @@ export function finishedView(rows, { outcome = 'All', schedule = '', query = '',
   // Map insertion order breaks ties by the newest matching run.
   const problem = group => !!group.worst || priority(group.rows[0]) > 0;
   const groups = [...byKey.values()].sort((a, b) => Number(problem(b)) - Number(problem(a)));
-  const older = active ? 0 : Math.max(0, groups.length - RECENT);
+  const older = active ? 0 : groups.slice(RECENT).reduce((sum, group) => sum + group.rows.length, 0);
   return { groups: older && !expanded ? groups.slice(0, RECENT) : groups, older, active, count: matches.length };
 }
 
