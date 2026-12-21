@@ -194,16 +194,16 @@ pub const ANSWERED: &str = "answered";
 pub const ABANDONED: &str = "abandoned";
 pub const DISMISSED: &str = "dismissed";
 
-// Only stored questions default missing axes to armed. A new conversation
-// still starts with Taint::default().
+// Only stored records (a parked question, a staged draft) default missing
+// axes to armed. A new conversation still starts with Taint::default().
 #[derive(Deserialize)]
 #[serde(remote = "Taint", default = "unknown_taint")]
-struct StoredTaint {
+pub(crate) struct StoredTaint {
     private: bool,
     untrusted: bool,
 }
 
-fn unknown_taint() -> Taint {
+pub(crate) fn unknown_taint() -> Taint {
     Taint {
         private: true,
         untrusted: true,
