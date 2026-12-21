@@ -28,7 +28,7 @@ for (const sub of [null, 'xyz', 'workflows']) {
 }
 const work = fs.readFileSync(new URL('../src/lib/Work.svelte', import.meta.url), 'utf8');
 t('Drafts has left the Tasks tab', !work.includes('<Outbox') && !REVIEW_PANES.includes('outbox') && !REVIEW_CHIPS.some(([, path]) => path === 'review/outbox'));
-t('every other review pane is Review', ['graph', 'frontdoor', 'rules', 'entities', 'followups', 'proposedjobs'].every((s) => workTab('review', s) === 'review'));
+t('every other review pane is Review', ['graph', 'frontdoor', 'rules', 'entities', 'followups', 'proposedjobs', 'browses'].every((s) => workTab('review', s) === 'review'));
 t('a proposal store lights Proposals', reviewChip('review', 'rules') === 'review/rules' && reviewChip('review', 'entities') === 'review/rules' && reviewChip('review', 'followups') === 'review/rules' && reviewChip('review', 'proposedjobs') === 'review/rules');
 t('each Jobs chip lights itself', JOBS_CHIPS.every(([, route]) => jobsChip(...route.split('/')) === route));
 t('every Jobs chip route lands on Jobs', JOBS_CHIPS.every(([, route]) => workTab(...route.split('/')) === 'jobs'));

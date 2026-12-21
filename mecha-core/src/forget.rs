@@ -57,6 +57,7 @@ pub struct Roots {
     /// Jobs a conversation proposed (`crate::job_proposal`): each record
     /// holds the conversation's words as a prompt, and goes with it.
     pub job_proposals: PathBuf,
+    pub browse_proposals: PathBuf,
     pub messages: PathBuf,
     pub learning: PathBuf,
     pub harness: PathBuf,
@@ -107,6 +108,7 @@ impl Roots {
             questions: crate::questions::QuestionStore::default_root()?,
             followups: crate::followup::FollowUpStore::default_root()?,
             job_proposals: crate::job_proposal::JobProposalStore::default_root()?,
+            browse_proposals: crate::browse_proposal::BrowseProposalStore::default_root()?,
             messages: crate::mailbox::MailboxStore::default_root()?,
             learning: crate::learning::LearningStore::default_root()?,
             harness: crate::learning::LearningStore::default_root()?.join("harness"),
@@ -136,6 +138,7 @@ impl Roots {
             questions: home.join("questions"),
             followups: home.join("followups"),
             job_proposals: home.join("job-proposals"),
+            browse_proposals: home.join("browse-proposals"),
             messages: home.join("messages"),
             learning: home.join("learning"),
             harness: home.join("learning").join("harness"),
@@ -661,10 +664,16 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
             "proposed jobs",
             remove_items(&roots.job_proposals, |v| field_is(v, "session_id", id)).map(|v| v.len()),
         );
+        // One still running writes nothing back: its record is gone.
+        report.attempt(
+            "proposed browses",
+            remove_items(&roots.browse_proposals, |v| field_is(v, "session_id", id))
+                .map(|v| v.len()),
+        );
     } else {
         report.errors.push(
-            "outbox, questions, follow-ups and proposed jobs: kept until the stores above \
-             finish, for the retry"
+            "outbox, questions, follow-ups, proposed jobs and proposed browses: kept until \
+             the stores above finish, for the retry"
                 .into(),
         );
     }
@@ -1273,6 +1282,7 @@ fn still_naming(roots: &Roots, id: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
         &roots.questions,
         &roots.followups,
         &roots.job_proposals,
+        &roots.browse_proposals,
         &roots.messages,
         &roots.learning,
         &roots.harness,

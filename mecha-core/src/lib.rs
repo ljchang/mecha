@@ -62,6 +62,7 @@ pub mod browser;
 #[cfg(feature = "memory-prototype")]
 pub mod control;
 
+pub mod browse_proposal;
 pub mod build_source;
 pub mod cache_lens;
 pub mod call_report;

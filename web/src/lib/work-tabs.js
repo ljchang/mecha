@@ -26,7 +26,7 @@ export const REVIEW_TASK_SUBS = ['jobs'];
 export const JOBS_TASK_SUBS = ['workflows', 'background'];
 
 /** Review's panes (Review.svelte's `panes`). */
-export const REVIEW_PANES = ['graph', 'frontdoor', 'rules', 'entities', 'followups', 'proposedjobs'];
+export const REVIEW_PANES = ['graph', 'frontdoor', 'rules', 'entities', 'followups', 'proposedjobs', 'browses'];
 
 /** 'todo' | 'review' | 'jobs' for a route. */
 export function workTab(view, sub) {
@@ -65,7 +65,7 @@ export function jobsChip(view, sub) {
 /** The proposal stores, which all live under the one Proposals chip. */
 // Pinned against Review.svelte by test/work-tabs.mjs, so a new store lights
 // its chip or fails the test.
-export const PROPOSAL_STORES = ['rules', 'entities', 'followups', 'proposedjobs'];
+export const PROPOSAL_STORES = ['rules', 'entities', 'followups', 'proposedjobs', 'browses'];
 
 /** Which Review chip a route lights, by its route. */
 export function reviewChip(view, sub) {

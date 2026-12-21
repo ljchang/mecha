@@ -5564,6 +5564,22 @@ The open browser, signed in nowhere, on Linux and on a Mac (step 7).
   `Lever::Browse`, which `mecha eval` throws and an experiment refuses to
   force on. Never on a persona's list.
 
+**A conversation holding private data proposes a browse and never makes
+one** (BR4; `BROWSER-DESIGN.md` §8 item 3). `propose_browse` declares no
+egress because it has none: it writes `~/.mecha/browse-proposals/`
+(`browse_proposal::BrowseProposalStore`). `BrowseProposalStore::start` is the
+one way out of `proposed` that runs anything, and `commands::browses::accept`,
+the owner's verb, is its one caller. **Do not give it a second**: the owner's
+read of the whole task is what makes the run's clean taint true, so an auto
+path, a chat setting or a model-reachable caller would launder private data
+through the task text. `accept` calls the `browse` tool with the stored text
+(no outer model), built by `clean_opts`; a new source of the owner's data in
+`setup::prepare` must be switched off there. A run holds a file lock for its
+life, so one whose process died is settled as failed. Only `serve` lands an
+answer (`ChatState::land_browse_answers`), in an idle chat it holds,
+claimed before it lands; `late::land_browse` records the taint before the
+text. `forget` removes a session's proposals and answers.
+
 ## mecha-mail
 
 `mecha-mail/` is a **library plus four thin MCP binaries**, and it is how

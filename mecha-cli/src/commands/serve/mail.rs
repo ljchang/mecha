@@ -803,7 +803,7 @@ pub(super) fn spawn_detached_child(argv: &[String]) -> std::io::Result<()> {
 /// How long a detached run is given to say it started, or why it did not.
 /// Sized for what stands between the spawn and the run marker: provider
 /// preflight, every MCP server's startup, one board read.
-const START_WINDOW: std::time::Duration = std::time::Duration::from_secs(20);
+pub(super) const START_WINDOW: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// What became of a detached child inside its start window.
 #[derive(Debug, PartialEq, Eq)]

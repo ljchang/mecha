@@ -141,6 +141,7 @@
     'mail rules': 'Mail rules',
     'follow-ups': 'Follow-ups',
     'proposed jobs': 'Proposed jobs',
+    'proposed browses': 'Proposed browses',
     'run results': 'Job results',
     'image candidates': 'Image library',
   };
@@ -160,6 +161,7 @@
     'graph entities': 'review/entities',
     'follow-ups': 'review/followups',
     'proposed jobs': 'review/proposedjobs',
+    'proposed browses': 'review/browses',
     'image candidates': 'library/candidates',
   };
 </script>

@@ -1253,6 +1253,46 @@ fn a_proposed_jobs_record_goes_and_the_job_it_became_is_kept_and_said() {
     assert!(holding(&roots.job_proposals, CANARY).is_empty());
 }
 
+/// A proposed browse goes with its conversation, task and answer; another
+/// conversation's stays, and one still running has nowhere to write.
+#[test]
+fn a_conversations_proposed_browses_go_with_it() {
+    use crate::browse_proposal::{Answer, BrowseProposalStore};
+    let home = scratch("proposed-browses");
+    let roots = Roots::under(&home.0);
+    session(&roots, GONE, &home.0.join("work/web/chat-gone"), CANARY);
+    let now = chrono::Utc::now();
+    let store = BrowseProposalStore::open(&roots.browse_proposals).unwrap();
+    let propose = |task: &str, session: &str| {
+        store
+            .propose(task.into(), session, "call-1", Default::default(), now)
+            .unwrap()
+    };
+    let gone = propose(CANARY, GONE);
+    let kept = propose("the weather", KEPT);
+    let (_, run) = store.start(&gone.id, now).unwrap();
+
+    let report = forget(
+        &roots,
+        GONE,
+        &Graph::answering(vec![Ok(GraphOutcome::Absent)]),
+    )
+    .unwrap();
+    assert!(report.complete, "{:?}", report.errors);
+    assert!(report
+        .removed
+        .contains(&("proposed browses".to_string(), 1)));
+    let late = Answer {
+        text: CANARY.into(),
+        is_error: false,
+        external: true,
+    };
+    assert!(store.finish(run, late, now).is_err());
+    assert!(store.get(&kept.id).is_ok());
+    assert!(holding(&roots.browse_proposals, GONE).is_empty());
+    assert!(holding(&roots.browse_proposals, CANARY).is_empty());
+}
+
 /// The episode file a home without the memory store keeps: the forgotten
 /// session's lines go and another's stay.
 #[test]

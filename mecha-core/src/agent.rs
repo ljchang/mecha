@@ -8354,10 +8354,29 @@ impl Agent {
                     // The cause, not just the fact: a remedy phrased
                     // against the interlock is false when the leak guard
                     // is what fired. See `DenialCause`.
-                    let reason = match tool.denial_remedy(cause) {
+                    let mut reason = match tool.denial_remedy(cause) {
                         Some(remedy) => format!("{reason} {remedy}"),
                         None => reason,
                     };
+                    // The route a person opens by reading what would go
+                    // (`propose_browse`). Said last, because it is the one
+                    // thing here the model can do itself, and without it a
+                    // refused web read ended with the model asking the user
+                    // to open the page (measured, 2026-12-21). For a reader
+                    // of the web only: no release makes a `shell` call. It
+                    // stands under the leak guard too, for the outbox's
+                    // reason: nothing goes that the owner has not read.
+                    if caps.untrusted_input && tool.read_only() {
+                        if let Some(route) = self
+                            .registry
+                            .iter()
+                            .filter(|t| !cx.is_withheld(t.name()))
+                            .find_map(|t| t.owner_released_route())
+                        {
+                            reason.push(' ');
+                            reason.push_str(route);
+                        }
+                    }
                     tracing::warn!(tool = %name, "blocked outbound call: trifecta armed");
                     emit(
                         events,
@@ -14730,6 +14749,99 @@ justification = "echo is off on this box"
     /// `trifecta = "allow"`, which waives the interlock over `http_fetch`,
     /// `mail_send`, Slack and an unconfined `shell` at once. So when a blind
     /// route is registered, the refusal says so. Fails on the old text.
+    /// A refused web read names `propose_browse` where the run holds it, with
+    /// the leak guard on or off, and not where it is absent or withheld, nor
+    /// for a sender that reads nothing.
+    #[tokio::test]
+    async fn a_refused_web_read_names_the_route_the_owner_releases() {
+        struct Sender(bool);
+        #[async_trait::async_trait]
+        impl Tool for Sender {
+            fn name(&self) -> &str {
+                "outward"
+            }
+            fn description(&self) -> &str {
+                "Reaches out."
+            }
+            fn input_schema(&self) -> Value {
+                json!({"type": "object"})
+            }
+            fn read_only(&self) -> bool {
+                true
+            }
+            fn capabilities(&self) -> crate::tool::Capabilities {
+                let caps = crate::tool::Capabilities::default().sends();
+                if self.0 {
+                    caps.untrusted()
+                } else {
+                    caps
+                }
+            }
+            async fn call(&self, _: Value, _: &ToolCtx) -> Result<ToolOutput> {
+                panic!("refused before it runs")
+            }
+        }
+        for (reads, held, withheld, leak_guard, named) in [
+            (true, true, false, false, true),
+            (true, true, false, true, true),
+            (true, true, true, false, false),
+            (true, false, false, false, false),
+            (false, true, false, false, false),
+        ] {
+            let mut tools: Vec<Arc<dyn Tool>> = vec![Arc::new(Sender(reads))];
+            if held {
+                tools.push(Arc::new(crate::tool::propose_browse::ProposeBrowse::new(
+                    Arc::new(crate::browse_proposal::BrowseProposalStore::open_unchecked(
+                        "(never called)".into(),
+                    )),
+                    Arc::new(crate::clock::SystemClock),
+                )));
+            }
+            let (mut agent, _) = agent_with_tools(
+                vec![
+                    assistant(
+                        vec![Block::ToolUse {
+                            id: "a".into(),
+                            name: "outward".into(),
+                            input: json!({}),
+                        }],
+                        StopReason::ToolUse,
+                    ),
+                    assistant(vec![Block::text("stopped")], StopReason::EndTurn),
+                ],
+                tools,
+                PermissionMode::Allow,
+            );
+            agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
+            agent.ctx_mut().security.block_sends_after_private = leak_guard;
+            let mut cx = (**agent.context()).clone();
+            if withheld {
+                cx.withheld = Arc::from(vec!["propose_browse".to_string()]);
+            }
+            let mut convo = Conversation::user("look it up");
+            convo.taint = Taint {
+                private: true,
+                untrusted: true,
+            };
+            let run = agent.run_in(&cx, &mut convo, None).await.unwrap();
+            assert_eq!(run.blocked_sends, 1);
+            let said = convo
+                .messages
+                .iter()
+                .flat_map(|m| &m.content)
+                .find_map(|b| match b {
+                    Block::ToolResult { content, .. } => Some(content.clone()),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(
+                said.contains("`propose_browse`"),
+                named,
+                "reads {reads}, held {held}, withheld {withheld}, guard {leak_guard}: {said}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn the_armed_refusal_names_the_blind_route_that_is_still_open() {
         let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));

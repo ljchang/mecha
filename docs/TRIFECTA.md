@@ -311,6 +311,25 @@ with every unrouted sending tool withheld, and a woken turn's own proposals
 are never accepted automatically (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md`
 §Step 3).
 
+## A proposed browse — a task written beside private data
+
+`browse` is refused in a conversation holding private data, because the task
+text could carry it out. `propose_browse` lets that conversation write the
+task down instead.
+
+**Owned by: the owner's read of the whole task, alone.** Both surfaces print
+every word before the accept, say that all of it leaves the machine, and warn
+again where the conversation had also read outside content. There is no auto
+acceptance (BR4), unlike a proposed job. The released run is the browser
+driver with nothing else in its registry, started clean because a person read
+its one input. Its answer is outside content and arms the asking conversation,
+which holds private data already, so from then on every tool that chooses a
+destination is refused there.
+
+**Residue:** a person can miss something in a long task, so it is capped at
+`browse_proposal::TASK_MAX_CHARS` and refused if any character would not
+render as itself.
+
 ## Scheduled pushes — a way out with no model in it
 
 Two timers send private data off the machine on a schedule, with no review

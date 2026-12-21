@@ -3586,6 +3586,38 @@ pub fn register_proposed_jobs(
     }
 }
 
+/// Give the agent `propose_browse`, over the owner's store of proposed
+/// browses (`BROWSER-DESIGN.md` §8 item 3, BR4).
+///
+/// Only beside `browse` itself: where the browser is off, withheld or cannot
+/// start, a release could not run. And only from the web chat, whose process
+/// lands the answer in the conversation that asked
+/// (`serve::chat::spawn_browse_answers`); a surface that could not bring the
+/// answer back must not offer to ask.
+pub fn register_proposed_browses(
+    agent: &mut Agent,
+    cfg: &mecha_core::config::Config,
+) -> Option<String> {
+    let name = mecha_core::tool::propose_browse::NAME;
+    if agent.registry().get("browse").is_none() || !cfg.tools.registers(name) {
+        return None;
+    }
+    match mecha_core::browse_proposal::BrowseProposalStore::open_default() {
+        Ok(store) => {
+            agent.registry_mut().insert(Arc::new(
+                mecha_core::tool::propose_browse::ProposeBrowse::new(
+                    Arc::new(store),
+                    Arc::new(mecha_core::clock::SystemClock),
+                ),
+            ));
+            None
+        }
+        Err(e) => Some(format!(
+            "proposed browses are unavailable: the store could not be opened ({e:#})"
+        )),
+    }
+}
+
 /// `@path` reads from a file; anything else is the literal value. Lets
 /// `--system @prompts/reviewer.md` work without a second flag.
 pub fn read_maybe_file(value: &str) -> Result<String> {
@@ -3874,7 +3906,7 @@ impl mecha_core::tool::ask::Asker for NoOneToAsk {
 /// `mecha trigger run` installs it too, after `prepare`, so the replaying
 /// process still does not hold it.)
 ///
-/// Six qualify; the first three, measured, account for the store:
+/// Seven qualify; the first three, measured, account for the store:
 ///
 /// | tool | registered by | sessions it blocked |
 /// |---|---|---|
@@ -3883,6 +3915,7 @@ impl mecha_core::tool::ask::Asker for NoOneToAsk {
 /// | `show_file` | a front-end with a thread attached | 55 |
 /// | `propose_follow_up` | the web chat and the TUI, since 2026-11-18 | new |
 /// | `propose_job` | the web chat and the TUI, beside it | new |
+/// | `propose_browse` | the web chat, where `browse` is | new |
 /// | `propose_plan` | delegated task runs and their resumes | new |
 ///
 /// Together they take the store from **22% replayable to 76%**, measured by
@@ -3950,6 +3983,16 @@ pub fn surface_only_registry() -> Registry {
         Arc::new(mecha_core::clock::SystemClock),
         None,
     )));
+    r.insert(Arc::new(
+        mecha_core::tool::propose_browse::ProposeBrowse::new(
+            Arc::new(
+                mecha_core::browse_proposal::BrowseProposalStore::open_unchecked(
+                    std::path::PathBuf::from("(no store — a replay never calls this)"),
+                ),
+            ),
+            Arc::new(mecha_core::clock::SystemClock),
+        ),
+    ));
     r
 }
 
@@ -4080,6 +4123,7 @@ mod surface_only_tests {
             names,
             [
                 "ask_user",
+                "propose_browse",
                 "propose_follow_up",
                 "propose_job",
                 "propose_plan",

@@ -3,8 +3,8 @@
   import { refuses } from './features.js';
   import { apiFetch as fetch } from './api.js';
   // The proposal stores on the phone: rule proposals,
-  // the graph's entity proposals, and the follow-ups and scheduled jobs a
-  // conversation proposed. One pane over four stores, because they
+  // the graph's entity proposals, and the follow-ups, scheduled jobs and web
+  // browses a conversation proposed. One pane over five stores, because they
   // answer the same shape and take the same verbs — the same argument the
   // TUI's `/queues` review level is built on.
   //
@@ -16,7 +16,7 @@
 
   // Short enough to sit three-across on a phone. The store's own word for
   // itself ("rule proposals") comes from the API and heads the list.
-  const shortName = { rules: 'Rules', entities: 'Entities', followups: 'Follow-ups', proposedjobs: 'Jobs' };
+  const shortName = { rules: 'Rules', entities: 'Entities', followups: 'Follow-ups', proposedjobs: 'Jobs', browses: 'Browses' };
 
   let stores = $state(null);
   let listing = $state(null); // { label, rows }
@@ -163,7 +163,7 @@
     <div class="chips">
       <!-- The entities store is the graph's: with the graph off its routes
            answer `feature_off`, so it is not offered. -->
-      {#each (stores ?? [{ store: 'rules' }, { store: 'entities' }, { store: 'followups' }, { store: 'proposedjobs' }]).filter((s) => s.store !== 'entities' || !refuses(features.rows, 'graph')) as s}
+      {#each (stores ?? [{ store: 'rules' }, { store: 'entities' }, { store: 'followups' }, { store: 'proposedjobs' }, { store: 'browses' }]).filter((s) => s.store !== 'entities' || !refuses(features.rows, 'graph')) as s}
         <button class="chipbtn" class:active={s.store === store} onclick={() => pick(s.store)}>
           {shortName[s.store] ?? s.store}
           <span class="chipcount">{dash(s.depth)}</span>
@@ -244,6 +244,9 @@
         {:else if store === 'proposedjobs'}
           Accepting makes it a job, switched on: it runs on its schedule, reads only, and holds
           anything it would send in Drafts. Edit, pause or delete it in Tasks → Jobs.
+        {:else if store === 'browses'}
+          Accepting sends exactly this task to a new browser, signed in nowhere. The websites it
+          visits can see these words. The answer goes back to the chat that asked.
         {:else}
           Decided here exactly as the command line decides it.
         {/if}
