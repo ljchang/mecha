@@ -534,6 +534,13 @@ pub enum Record {
         index: usize,
         blocks: Vec<crate::message::Block>,
     },
+    /// The exact owner block for a plan approval. Its model-facing rendering
+    /// is a fixed sentence which does not contain the word "Approve".
+    /// Audit only, never replayed into the conversation.
+    #[cfg(feature = "memory-prototype")]
+    TaskApproval {
+        block: crate::message::Block,
+    },
     /// The harness's notes for the run that follows (`RunContext::notes`,
     /// PERSONA-CONTEXT-DESIGN.md §5.1): sent on every request of that run,
     /// never part of the conversation. Recorded so a reader can still see
@@ -3170,6 +3177,8 @@ impl Session {
                 // What a run's programs read: never part of the conversation
                 // this rebuilds, so never in a model's context. Its reader is
                 // `Session::programs_ever`.
+                #[cfg(feature = "memory-prototype")]
+                Ok(Record::TaskApproval { .. }) => {}
                 Ok(Record::Program { .. }) => {}
                 // Diagnostic: the errored run's messages, if the host kept
                 // them, are already above as messages.

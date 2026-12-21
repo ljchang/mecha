@@ -9,11 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- With `memory-prototype` and `[features] memory = true`, fresh
-  `mecha tasks work` runs save observations in the encrypted home store.
-  The opening instruction counts as outside content. Instructions delivered
-  through `tasks steer` count as the owner's words. Parked and resumed
-  runs are excluded. An unavailable store does not stop the task.
+- With `memory-prototype` and `[features] memory = true`, board tasks
+  now save a separate observation for each run, including runs that park
+  a question, answers, `--resume` and `--pick-up`. Continuing a new task
+  session preserves earlier observations. Seeds, notes and echoed questions
+  count as outside content. Answers and delivered steers count as the
+  owner's words. A recording failure leaves the task running.
 
 - `mecha tasks list` keeps source labels on one line, removes invisible
   formatting marks and clips the name under a mail title.

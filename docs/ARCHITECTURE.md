@@ -16153,15 +16153,40 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   authority builds one, for a request whose database is in this process's
   own home store. A rule by spelling admitted `mecha memory`'s synthetic
   fixture surface to the live store too (review of #862).
-- **Fresh board work shares the home store with chat.** In a
-  `memory-prototype` build with `[features] memory = true`, `tasks::work`
-  opens `memory_home::request` for attended and unattended starts.
-  `RunMemory::begin` binds the seed after the goal anchor and before
-  `Record::Config`. The same one-shot recorder as `run --episodic-memory`
-  finishes after `record_outcome`. A store failure costs only the observation.
-  `Intake::board_seed` marks the entire `work_prompt` outside, including
-  `--note`, because a mail rule or a model can write board fields. Model
-  text and calls can repeat those words from the first turn.
+- **Board work records one observation per run in the home store.**
+  With `memory-prototype` and `[features] memory = true`, attended and
+  unattended starts use `SessionMemory::begin_task` after the goal anchor
+  and before the one `Record::Config` for this range. This includes
+  `--resume`, `--pick-up` and `questions answer`. A range starts at byte
+  zero or the previous seal's endpoint and ends with its own
+  `Record::Outcome`, even when the run parked a question. **Nothing may
+  append between that outcome and the seal.** Keep the writer marker
+  through `finish_task_memory`. The recorder refuses a trailing record.
+  `Seal::length` bounds the digest and the source read, including for
+  `learning::tool_binding`. The begin record pins device, inode, initial
+  length and digest. Later appends leave older prefixes intact.
+- **Only one start can claim an endpoint.** The first exclusive claim
+  uses the original `.session` name. Each later `.task-range-<offset>`
+  points to its own begin record. `SessionMemory::task_range` checks the
+  chain of previous run IDs, endpoints, seals and retained projections.
+  Each range depends on its predecessor's projection so withdrawal
+  follows what the model could have read. Forget follows every claim.
+  Earlier messages are context only. `Walk::hold` remembers their calls
+  and the opening's exact blocks locate the boundary in a message, an
+  extension of the parked tail or a rewrite. A rewrite may change the
+  earlier history without making that history fresh evidence.
+- **A task seed is outside for the rest of the conversation.**
+  `Intake::board_opening` treats fresh, hand-over and pick-up instructions
+  and their notes as outside because mail rules and models can write board
+  fields. A later range carries the recorded taint (unknown is outside)
+  and the first seed's origin even when the interlock recorded clean.
+  Only the owner can pass the actor check in `answer_and_resume`.
+  `TaskOpening::owner_answer` freezes that answer and the surrounding
+  blocks. Only the exact answer block is local. The question echo is
+  outside and plan boilerplate is omitted. Exact `Approve` has its own
+  audit-only `Record::TaskApproval` text block because the sentence sent
+  to the model contains no such word. The recorder declines answers over
+  `MAX_PASSAGE_BYTES` because an excerpt would lose the exact answer.
   Once the steering pump stops, `delivered_steers` excludes blank lines
   and instructions still in the queue. `Walk::expect_steers` lets the
   recorder keep each delivered instruction as a local `UserRequest`, just
@@ -16169,22 +16194,22 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
 - **Task recall is on demand only.** Automatic delivery could arm private
   and untrusted before the first request and block `http_fetch` for the
   whole run. There is no delivery on error either. A task keeps its
-  existing `goal_context` because `Registry::insert` would replace it.
-  `recall::TrackedTool` also refuses legacy `ToolCtx::goal_examples`.
+  existing `goal_context` or `memory_search` because `Registry::insert`
+  would replace a tool with the same name. `recall::TrackedTool` also refuses legacy `ToolCtx::goal_examples`.
   Either conflict leaves recording alone. `recording::capture` checks
   `RunState::tool_created` so it can record a builtin call without
   mistaking a missing recall receipt for one.
-- **Nothing may append to the task session after `finish_task_memory` on
-  success** because the seal covers the whole file (`Authority::check_seal`)
-  and `move_task`, `notify_task_run` and `WorkflowStore::finish_task` write
-  other stores. Answering a question appends to the session, so a parked
-  run is left unsealed.
-  Check the asker's parked questions as well as the stop cause because
-  an earlier cancellation keeps its reason. Dropping an unsealed task
-  recording releases its begin claim and recall attempts.
-  Neither an answer nor a continuation through `--resume` or `--pick-up`
-  records another observation. Appending to a previously sealed session
-  makes its earlier observation unavailable for recall.
+  A task's reader excludes its session at the source guard, including
+  when earlier ranges support a derived result.
+- **Memory failures cost the observation.** Test sessions and runs that
+  error without an outcome are never recorded. Dropping `RunMemory`
+  removes only its own unfinished claim and attempts. A partial seal
+  belongs to recovery. A gap after a seal or an unverifiable predecessor
+  prevents extending the chain. An absent or unknown length keeps the
+  whole-file check used by ordinary one-shots and old task seals. Old
+  task sessions cannot start a range because the previous whole-file
+  projection would become unavailable on the first append. The task still
+  runs and the recorder reports why it declined.
 - **Forgetting a session reaches the home store** (`forget::forget` →
   `memory_home::forget_session` → `SessionMemory::forget_session`). A
   session's records are found by what they say of themselves, a source id

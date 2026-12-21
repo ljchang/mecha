@@ -922,7 +922,10 @@ impl SessionMemory {
                 let Some(suffix) = name.strip_prefix(&own).and_then(|s| s.strip_prefix('.')) else {
                     continue;
                 };
-                if suffix == "session" || suffix.starts_with("chat-turn-") {
+                if suffix == "session"
+                    || suffix.starts_with("chat-turn-")
+                    || suffix.starts_with("task-range-")
+                {
                     // The pointer is the only way back to the run's own files,
                     // and those hold sealed passages: one that does not name a
                     // run stops the forget, since deleting it would leave them

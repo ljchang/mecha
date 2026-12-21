@@ -186,6 +186,28 @@ impl Intake {
         self.outside = true;
         Some(true)
     }
+    /// The earlier board seed remains outside even if the conversation's
+    /// own interlock never saw an external tool. Recording cannot change
+    /// that interlock. Unknown checkpoints are outside too.
+    pub(crate) fn continuing_task(recorded: Option<bool>) -> Self {
+        let mut intake = Self::starting(recorded != Some(false));
+        intake.board_seed();
+        intake
+    }
+
+    /// A seed (including its note) or a question echo is outside. Only
+    /// the separately authenticated answer is local. Plan boilerplate
+    /// has no passage at all.
+    pub(crate) fn board_opening(&mut self, answer: bool, plan: bool) -> Option<bool> {
+        if answer {
+            self.owner()
+        } else if plan {
+            None
+        } else {
+            self.board_seed()
+        }
+    }
+
     /// Anything the model wrote, or the harness read back from what the
     /// model wrote: text, a tool call's input, an artifact it produced.
     pub fn authored(&self) -> Option<bool> {

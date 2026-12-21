@@ -200,13 +200,25 @@ fn unknown_taint() -> Taint {
 
 impl Question {
     /// Answer in the next user turn, beside the parked tool result.
+    #[cfg(not(feature = "memory-prototype"))]
     pub fn resume_text(&self, answer: &str) -> String {
+        self.resume_blocks(answer).concat()
+    }
+
+    /// The exact owner's answer has its own block. For approval the
+    /// visible text is entirely harness prose, as before.
+    #[cfg(feature = "memory-prototype")]
+    pub fn resume_text(&self, answer: &str) -> Vec<String> {
+        self.resume_blocks(answer)
+    }
+
+    pub(crate) fn resume_blocks(&self, answer: &str) -> Vec<String> {
         match self.kind {
-            QuestionKind::Plan => ProposedPlan::response(answer),
-            QuestionKind::Ask => format!(
-                "You asked: {}\n\nThe owner answers: {answer}",
-                self.question.trim()
-            ),
+            QuestionKind::Plan => ProposedPlan::response_blocks(answer),
+            QuestionKind::Ask => vec![
+                format!("You asked: {}\n\nThe owner answers: ", self.question.trim()),
+                answer.into(),
+            ],
         }
     }
 
@@ -923,8 +935,8 @@ mod tests {
         let saved = store.get(&q.id).unwrap();
         assert_eq!(saved.session_id, "lamps");
         assert_eq!(
-            saved.resume_text(saved.answer.as_deref().unwrap()),
-            "The owner approved the plan. Do your steps now."
+            saved.resume_blocks(saved.answer.as_deref().unwrap()),
+            ["The owner approved the plan. Do your steps now."]
         );
     }
 
@@ -947,8 +959,8 @@ mod tests {
         assert!(old.plan.is_none());
         assert!(old.taint.untrusted);
         assert_eq!(
-            old.resume_text("lamps"),
-            "You asked: Which file?\n\nThe owner answers: lamps"
+            old.resume_blocks("lamps"),
+            ["You asked: Which file?\n\nThe owner answers: ", "lamps"]
         );
         assert!(old.dismissed_at.is_none());
         assert!(store.dismiss("").is_err());

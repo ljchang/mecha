@@ -2609,6 +2609,7 @@ async fn stage_follow_up(
 /// site. Errors are swallowed by construction — a poller on a two-second tick
 /// has nowhere to report to, and a marker directory that cannot be read is
 /// the same as no steer, which is the safe direction.
+#[cfg(not(feature = "memory-prototype"))]
 pub(crate) fn steer_pump(
     task_id: &str,
     queue: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
@@ -2616,7 +2617,7 @@ pub(crate) fn steer_pump(
     steer_pump_recording(task_id, queue, None)
 }
 
-fn steer_pump_recording(
+pub(super) fn steer_pump_recording(
     task_id: &str,
     queue: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
     record: Option<std::sync::mpsc::Sender<String>>,
@@ -2640,7 +2641,10 @@ fn steer_pump_recording(
 // After the pump joins, the FIFO tail is exactly what arrived too late.
 // Ignore blanks just as RunContext::take_queued_input does.
 #[cfg(feature = "memory-prototype")]
-fn delivered_steers(received: std::sync::mpsc::Receiver<String>, pending: usize) -> Vec<String> {
+pub(super) fn delivered_steers(
+    received: std::sync::mpsc::Receiver<String>,
+    pending: usize,
+) -> Vec<String> {
     let mut steers: Vec<_> = received.try_iter().collect();
     steers.truncate(steers.len().saturating_sub(pending));
     steers.retain(|s| !s.trim().is_empty());
@@ -3205,10 +3209,10 @@ fn what_to_continue(
 }
 
 #[cfg(feature = "memory-prototype")]
-fn begin_task_memory(
+pub(super) fn begin_task_memory(
     prepared: &mut setup::Prepared,
     session: &mecha_core::session::Session,
-    seed: &str,
+    opening: mecha_core::memory_session::TaskOpening,
     goal: Option<&mecha_core::goal::GoalRef>,
 ) -> Option<super::memory_profile::RunMemory> {
     use mecha_core::{memory_home, memory_session::SessionMemory};
@@ -3222,7 +3226,7 @@ fn begin_task_memory(
         SessionMemory::open(&request, &prepared.workspace)
     };
     match open().and_then(|memory| {
-        super::memory_profile::RunMemory::begin(memory, prepared, session, seed, goal, false)
+        super::memory_profile::RunMemory::begin_task(memory, prepared, session, opening, goal)
     }) {
         Ok(run) => Some(run),
         Err(error) => {
@@ -3236,22 +3240,8 @@ fn begin_task_memory(
 }
 
 #[cfg(feature = "memory-prototype")]
-fn finish_task_memory(
-    memory: super::memory_profile::RunMemory,
-    asker: &mecha_core::questions::ParkingAsker,
-    cause: Option<mecha_core::agent::StopCause>,
-    steers: Vec<String>,
-) {
+pub(super) fn finish_task_memory(memory: super::memory_profile::RunMemory, steers: Vec<String>) {
     use mecha_core::memory_session::{SessionMemoryReason, SessionMemoryStatus};
-    // Authority::check_seal checks the whole file. Answering the question
-    // appends to that file and would invalidate every dependent recall.
-    // The first cancellation wins, even if the asker later parks a question.
-    if !asker.parked().is_empty() || cause == Some(mecha_core::agent::StopCause::Parked) {
-        eprintln!(
-            "memory: this run was not recorded (answering the question will extend the session)"
-        );
-        return;
-    }
     let report = memory.finish_with_steers(steers);
     match report.status {
         SessionMemoryStatus::Retained => {}
@@ -3641,11 +3631,12 @@ async fn work(
         &reach,
     );
     #[cfg(feature = "memory-prototype")]
-    let memory = if resume.is_none() {
-        begin_task_memory(&mut prepared, &session, &seed, convo.goal_anchor.as_ref())
-    } else {
-        None
-    };
+    let memory = begin_task_memory(
+        &mut prepared,
+        &session,
+        mecha_core::memory_session::TaskOpening::seed(&seed, noted.as_deref()),
+        convo.goal_anchor.as_ref(),
+    );
 
     // **After every registry mutation, not before.** `RunConfig::of` snapshots
     // the tool list at call time, so appending it earlier recorded a surface
@@ -3776,6 +3767,7 @@ async fn work(
         Some(pump),
     )
     .await;
+    #[cfg(not(feature = "memory-prototype"))]
     run_markers.clear(task_id);
     // Not `?`. The status was moved to `waiting` before the run, and every
     // early return between here and the restore below leaves the board saying
@@ -3818,13 +3810,11 @@ async fn work(
     #[cfg(feature = "memory-prototype")]
     if let Some(memory) = memory {
         let pending = steering.lock().unwrap_or_else(|e| e.into_inner()).len();
-        finish_task_memory(
-            memory,
-            &asker,
-            outcome.as_ref().ok().map(|o| o.stop_cause),
-            delivered_steers(received, pending),
-        );
+        finish_task_memory(memory, delivered_steers(received, pending));
     }
+    // Keep the writer marker through the seal. An answer may already be waiting.
+    #[cfg(feature = "memory-prototype")]
+    run_markers.clear(task_id);
     // Taint lives on the conversation and a tool cannot see it, so the
     // snapshot is stamped on afterwards. The run ended at the question, so
     // this *is* the question's taint — and where a question shared a turn
@@ -4745,7 +4735,7 @@ mod tests {
 
     #[cfg(feature = "memory-prototype")]
     #[tokio::test]
-    async fn task_memory_keeps_owner_steers_but_never_seals_a_park_after_stop() -> Result<()> {
+    async fn task_memory_keeps_owner_steers_even_when_a_question_parks_after_stop() -> Result<()> {
         use super::super::memory_profile::RunMemory;
         use mecha_core::{
             agent::{append_owner_text, CancelReason, Conversation, StopCause},
@@ -4832,24 +4822,17 @@ mod tests {
                 ..Default::default()
             }))?;
             let steers = delivered_steers(received, queue.lock().unwrap().len());
-            finish_task_memory(run, &asker, cause, steers);
+            finish_task_memory(run, steers);
             let mut files = fs::read_dir(&request.authority)?.map(|e| e.unwrap().path());
-            if park {
-                assert!(
-                    files.all(|p| p.ends_with("identity")),
-                    "left an authority file"
-                );
-            } else {
-                let path = files
-                    .find(|p| p.extension().is_some_and(|s| s == "seal"))
-                    .unwrap();
-                let seal: Value = serde_json::from_slice(&fs::read(path)?)?;
-                let passages = &seal["payload"]["originals"];
-                assert_eq!(passages[0]["external"], true);
-                assert_eq!(passages[1]["text"], steer);
-                assert_eq!(passages[1]["kind"], "UserRequest");
-                assert_eq!(passages[1]["external"], false);
-            }
+            let path = files
+                .find(|p| p.extension().is_some_and(|s| s == "seal"))
+                .unwrap();
+            let seal: Value = serde_json::from_slice(&fs::read(path)?)?;
+            let passages = &seal["payload"]["originals"];
+            assert_eq!(passages[0]["external"], true);
+            assert_eq!(passages[1]["text"], steer);
+            assert_eq!(passages[1]["kind"], "UserRequest");
+            assert_eq!(passages[1]["external"], false);
         }
         Ok(())
     }

@@ -906,6 +906,8 @@ fn exhaustive(record: &Record) {
         // Ignored on purpose: an errored run is not an outcome, so it is in
         // no rate here. Its reader is the call report.
         Record::RunError { .. } => {}
+        #[cfg(feature = "memory-prototype")]
+        Record::TaskApproval { .. } => {}
     }
 }
 

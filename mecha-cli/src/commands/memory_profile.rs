@@ -8,8 +8,8 @@ use mecha_core::{
 };
 use std::path::Path;
 
-/// A fresh one-shot attachment. The same begin claim and seal serve explicit
-/// runs and board work. Only explicit runs may replace a registered tool.
+/// One run, either an explicit invocation or a range of board work.
+/// Only explicit runs may replace a registered tool.
 pub(super) struct RunMemory {
     memory: SessionMemory,
     run: SessionMemoryRun,
@@ -50,19 +50,44 @@ impl RunMemory {
         goal: Option<&mecha_core::goal::GoalRef>,
         invite: bool,
     ) -> Result<Self> {
-        let agent = &mut prepared.agent;
-        let ctx = &agent.context().tools;
-        memory.validate_session_grants(session, &ctx.grants.all())?;
+        memory.validate_session_grants(session, &prepared.agent.context().tools.grants.all())?;
         let attached = Self::start(
             memory,
             session,
             prompt,
             goal.context("ordinary memory requires a confirmed goal")?,
         )?;
+        attached.bind(prepared, invite)
+    }
+
+    pub(super) fn begin_task(
+        memory: SessionMemory,
+        prepared: &mut crate::setup::Prepared,
+        session: &Session,
+        opening: mecha_core::memory_session::TaskOpening,
+        goal: Option<&mecha_core::goal::GoalRef>,
+    ) -> Result<Self> {
+        memory.validate_session_grants(session, &prepared.agent.context().tools.grants.all())?;
+        let run = memory.begin_task(
+            session,
+            opening,
+            goal.context("ordinary memory requires a confirmed goal")?,
+        )?;
+        Self {
+            memory,
+            run,
+            task: true,
+        }
+        .bind(prepared, false)
+    }
+
+    fn bind(self, prepared: &mut crate::setup::Prepared, invite: bool) -> Result<Self> {
+        let agent = &mut prepared.agent;
+        let ctx = &agent.context().tools;
         // Registry::insert replaces by name. A task's existing GoalContext
         // answers about the board goal, and TrackedTool refuses all calls
         // with legacy examples. Keep the original surface in either case.
-        if attached.task
+        if self.task
             && (agent.registry().get("goal_context").is_some()
                 || agent
                     .registry()
@@ -70,13 +95,13 @@ impl RunMemory {
                     .is_some()
                 || !ctx.goal_examples.is_empty())
         {
-            return Ok(attached);
+            return Ok(self);
         }
-        let tool = match attached.memory.goal_memory(&attached.run) {
+        let tool = match self.memory.goal_memory(&self.run) {
             Ok(tool) => tool,
-            Err(_) if attached.task => {
+            Err(_) if self.task => {
                 eprintln!("memory: recall is unavailable for this run");
-                return Ok(attached);
+                return Ok(self);
             }
             Err(error) => return Err(error),
         };
@@ -89,7 +114,7 @@ impl RunMemory {
         } else {
             agent.registry_mut().insert(tool);
         }
-        Ok(attached)
+        Ok(self)
     }
 
     pub(super) fn finish(&self) -> SessionMemoryReport {
