@@ -265,6 +265,19 @@ impl Tool for GoalMemory {
         if self.native_recall.is_some() {
             return self.controlled_call(input, ctx).await;
         }
+        self.read(input, ctx, true).await
+    }
+}
+
+impl GoalMemory {
+    /// A board opening never calls the legacy composer. Its examples
+    /// have no dependency authority in the memory store.
+    pub(crate) async fn opening(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
+        ensure!(input.get("memory").is_some(), "missing opening query");
+        self.read(input, ctx, false).await
+    }
+
+    async fn read(&self, input: Value, ctx: &ToolCtx, compose_goal: bool) -> Result<ToolOutput> {
         let chat_version = if self.chat_context {
             if input.get("serves").is_some() {
                 return Ok(ToolOutput::err("chat memory does not accept serves"));
@@ -344,17 +357,21 @@ impl Tool for GoalMemory {
                 )))
             }
         };
-        // Also name the goal on a context constructed outside Agent::run, where
-        // GoalTrack may be absent. This is the host's goal, never a memory claim.
-        let mut base_input = input;
-        if !self.chat_context {
-            base_input["serves"] = json!(self.situation.goal);
-        }
-        let base = GoalContext.call(base_input, ctx).await?;
-        if base.is_error {
-            return Ok(base);
-        }
-        let mut answer: Value = serde_json::from_str(&base.content)?;
+        let mut answer = if compose_goal {
+            // Also name the goal on a context constructed outside Agent::run, where
+            // GoalTrack may be absent. This is the host's goal, never a memory claim.
+            let mut base_input = input;
+            if !self.chat_context {
+                base_input["serves"] = json!(self.situation.goal);
+            }
+            let base = GoalContext.call(base_input, ctx).await?;
+            if base.is_error {
+                return Ok(base);
+            }
+            serde_json::from_str::<Value>(&base.content)?
+        } else {
+            json!({})
+        };
         // The result is from outside when any record in it is: a passage a
         // capture recorded as third-party, one whose origin nobody recorded,
         // or anything a model derived. A packet of the owner's own words and

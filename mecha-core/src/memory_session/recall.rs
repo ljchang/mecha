@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 pub(super) struct TrackedTool {
     pub inner: crate::tool::goal_memory::GoalMemory,
+    pub opening: bool,
     pub authority: Arc<Authority>,
     pub id: String,
     pub state: Arc<Mutex<RunState>>,
@@ -31,29 +32,9 @@ impl Tool for TrackedTool {
         self.inner.effect()
     }
     async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
-        let index = {
-            let mut state = self
-                .state
-                .lock()
-                .map_err(|_| anyhow::anyhow!("ordinary tracking unavailable"))?;
-            ensure!(
-                !state.sealed && !self.authority.file(&self.id, "seal")?.try_exists()?,
-                "ordinary run already finalized"
-            );
-            if state.next >= 32 {
-                authority::write(&self.authority.file(&self.id, "overflow")?, b"overflow")?;
-                anyhow::bail!("ordinary recall attempt limit reached");
-            }
-            let i = state.next;
-            state.next += 1;
-            let bytes = serde_json::to_vec(&input)?;
-            ensure!(bytes.len() <= 8192, "ordinary recall input oversized");
-            authority::write(
-                &self.authority.file(&self.id, &format!("attempt-{i}"))?,
-                &bytes,
-            )?;
-            i
-        };
+        // A model call is always an attempt, including an invalid one.
+        // A host lookup stays private until it has a packet to hand over.
+        let index = (!self.opening).then(|| self.reserve(&input)).transpose()?;
         let frozen = self.authority.frozen(&self.id)?;
         self.authority.check_prefix(&frozen)?;
         // These four stores have independent authority. Refuse before calling the
@@ -75,6 +56,9 @@ impl Tool for TrackedTool {
                 .is_some_and(|g| g.to_string() != frozen.goal)
         {
             ToolOutput::err("ordinary memory is bound to the confirmed goal")
+        } else if self.opening {
+            ensure!(delivery_shaped(&input), "invalid task delivery");
+            self.inner.opening(input.clone(), ctx).await?
         } else if !ctx.goal_examples.is_empty() {
             ToolOutput::err("ordinary memory cannot deliver legacy goal evidence")
         } else {
@@ -127,6 +111,31 @@ impl Tool for TrackedTool {
                 references,
             })
         })();
+        if self.opening {
+            let attempt = tracked?;
+            // A clipped packet would have no verifiable delivery. Do not
+            // publish it, even to the run's spill directory.
+            if attempt.is_error
+                || attempt.references.is_empty()
+                || attempt.output.len()
+                    > ctx.output_budget_bytes.max(crate::tool::SPILL_FLOOR_BYTES)
+            {
+                return Ok(ToolOutput::ok(""));
+            }
+            // Publish both files before any evidence leaves this tool.
+            let index = self.reserve(&attempt.input)?;
+            let state = self
+                .state
+                .lock()
+                .map_err(|_| anyhow::anyhow!("ordinary tracking unavailable"))?;
+            ensure!(!state.sealed, "ordinary run already finalized");
+            authority::write(
+                &self.authority.file(&self.id, &format!("result-{index}"))?,
+                &serde_json::to_vec(&attempt)?,
+            )?;
+            return Ok(output);
+        }
+        let index = index.expect("model attempt reserved");
         // A tracking failure never changes a tool result already obtained. The
         // durable pending attempt makes later retention unavailable.
         if let Ok(attempt) = tracked {
@@ -143,6 +152,31 @@ impl Tool for TrackedTool {
             );
         }
         Ok(output)
+    }
+}
+impl TrackedTool {
+    fn reserve(&self, input: &Value) -> Result<usize> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| anyhow::anyhow!("ordinary tracking unavailable"))?;
+        ensure!(
+            !state.sealed && !self.authority.file(&self.id, "seal")?.try_exists()?,
+            "ordinary run already finalized"
+        );
+        if state.next >= 32 {
+            authority::write(&self.authority.file(&self.id, "overflow")?, b"overflow")?;
+            anyhow::bail!("ordinary recall attempt limit reached");
+        }
+        let i = state.next;
+        state.next += 1;
+        let bytes = serde_json::to_vec(input)?;
+        ensure!(bytes.len() <= 8192, "ordinary recall input oversized");
+        authority::write(
+            &self.authority.file(&self.id, &format!("attempt-{i}"))?,
+            &bytes,
+        )?;
+        Ok(i)
     }
 }
 /// The line a recall the harness made is delivered under, in the owner's

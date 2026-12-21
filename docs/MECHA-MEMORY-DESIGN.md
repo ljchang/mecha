@@ -2,6 +2,8 @@
 
 Design draft · 2026-11-04 · original proposal retained below.
 
+**Task delivery addendum, 2026-12-21.** Only fresh recorded `reach-someone` and `assemble-and-draft` runs search by name and shape at startup. A match enters as a recall dependency and outside evidence blocks page fetches.
+
 **Task-range addendum, 2026-12-21:** Board work extends §31.22 with chained prefix seals through each outcome, including parked runs, answers, hand-overs and pick-ups. Only the owner’s answer block is local in a resumed opening.
 
 **Task-run addendum, 2026-12-21:** Fresh `tasks work` runs now use §31.22 with the home memory switch, an outside seed and on-demand recall where available. Parked and resumed runs are excluded.

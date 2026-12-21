@@ -199,6 +199,9 @@ its conversation is stored as outside. The cost of the narrower rule is that
 it rests on the record being right — a passage wrongly stored as local would
 come back unarmed — which is why unknown always reads as outside
 (`ARCHITECTURE.md` §Experimental memory prototype).
+By the owner's ruling on 2026-12-21, a fresh `reach-someone` or
+`assemble-and-draft` task starts armed when memory delivers outside
+evidence. That run cannot use `http_fetch` and retains restricted web search.
 
 **The code library can also return outside content.** Only clean helpers
 are listed in the cached description. When an outside helper is available,

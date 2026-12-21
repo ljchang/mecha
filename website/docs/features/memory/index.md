@@ -64,13 +64,18 @@ The opening instruction counts as outside content, including your `--note`,
 because a mail rule or a model can also write the board fields it contains.
 `mecha run` and CLI chat still select a store with `--episodic-memory FILE`.
 
-A task can ask for memory through `goal_context` when both that name and
-`memory_search` are free and there are no existing goal examples. It cannot
-recall earlier runs from its own session. If the run already has the usual goal
-tool or examples, it keeps them and only records. Nothing is delivered
-automatically at the start or on errors. Reading private and outside
-content together would block tools such as `http_fetch` for the rest of
-the run.
+When recording starts for a new **Contact someone** or **Gather material
+and draft** task, mecha searches earlier work using the task's name and
+kind. The run starts with what earlier runs found. If that includes
+outside information, mecha cannot fetch web pages during that run.
+It can still search the web with restrictions. If nothing matches, the
+run starts as usual.
+
+Look-ups and other kinds of tasks only search memory on demand.
+Continuing a task or answering a question does not trigger another search.
+A task cannot recall its own session. It keeps its usual goal tool and
+examples. It can ask for memory through `goal_context` when both that
+name and `memory_search` are free and there are no existing goal examples.
 
 A run that parks a question is saved. Answering, using `--resume` or
 picking the task back up with `--pick-up` saves another observation.

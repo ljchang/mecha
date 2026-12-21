@@ -101,7 +101,10 @@ impl SessionMemoryReport {
 #[derive(Default)]
 struct RunState {
     next: usize,
+    // A model-bound reader and a host delivery are independent. A board
+    // goal_context call must never have to match a host receipt.
     tool_created: bool,
+    delivery: Option<task::Delivery>,
     sealed: bool,
     task_started: bool,
     task_live: Option<std::sync::Weak<chat::task_plan::LivePlanTurn>>,
@@ -495,6 +498,10 @@ impl SessionMemory {
         })
     }
     pub fn goal_memory(&self, run: &SessionMemoryRun) -> Result<Arc<dyn Tool>> {
+        self.reader(run, None)
+    }
+
+    fn reader(&self, run: &SessionMemoryRun, opening_query: Option<&str>) -> Result<Arc<dyn Tool>> {
         self.execution_workspace()?;
         ensure!(
             run.authority == self.authority.identity,
@@ -505,11 +512,44 @@ impl SessionMemory {
             .lock()
             .map_err(|_| anyhow::anyhow!("ordinary run unavailable"))?;
         ensure!(
-            !state.tool_created && !state.sealed,
+            !state.sealed
+                && if opening_query.is_some() {
+                    state.next == 0 && state.delivery.is_none()
+                } else {
+                    !state.tool_created
+                },
             "ordinary memory tool already bound"
         );
         let frozen = self.authority.frozen(&run.id)?;
         self.authority.check_prefix(&frozen)?;
+        if opening_query.is_some() {
+            ensure!(
+                frozen
+                    .range
+                    .as_ref()
+                    .is_some_and(|r| r.previous.is_none() && r.opening.delivery_seed.is_some()),
+                "task opening unavailable"
+            );
+        }
+        let tool = self.goal_reader(frozen, opening_query)?;
+        if opening_query.is_none() {
+            state.tool_created = true;
+        }
+        Ok(Arc::new(recall::TrackedTool {
+            inner: tool,
+            opening: opening_query.is_some(),
+            authority: self.authority.clone(),
+            id: run.id.clone(),
+            state: run.state.clone(),
+            storage: self.storage.clone(),
+        }))
+    }
+
+    fn goal_reader(
+        &self,
+        frozen: Frozen,
+        opening_query: Option<&str>,
+    ) -> Result<crate::tool::goal_memory::GoalMemory> {
         let reader: Arc<dyn ExternalSourceGuard> = if frozen.range.is_some() {
             Arc::new(Authority {
                 exclude_session: Some(frozen.session_id),
@@ -518,27 +558,20 @@ impl SessionMemory {
         } else {
             self.authority.clone()
         };
-        let tool = crate::tool::goal_memory::GoalMemory::open_with_storage_and_source_guard(
+        crate::tool::goal_memory::GoalMemory::open_with_storage_and_source_guard(
             &self.request.db,
             self.storage.clone(),
             self.access(),
             self.request.account.clone(),
             crate::memory::context::Situation {
-                event: frozen.prompt,
+                event: opening_query.map(str::to_owned).unwrap_or(frozen.prompt),
                 goal: frozen.goal,
                 needs: None,
             },
             reader,
-        )?;
-        state.tool_created = true;
-        Ok(Arc::new(recall::TrackedTool {
-            inner: tool,
-            authority: self.authority.clone(),
-            id: run.id.clone(),
-            state: run.state.clone(),
-            storage: self.storage.clone(),
-        }))
+        )
     }
+
     /// Release a live one-shot's unfinished recording. A seal, even a
     /// partial one, belongs to recovery. Only the begin handle can do this.
     pub fn abandon_unsealed(&self, run: &SessionMemoryRun) -> Result<()> {
@@ -613,15 +646,8 @@ impl SessionMemory {
             self.authority.check_prefix(&frozen)?;
             let source = authority::read(&frozen.source, authority::SOURCE_MAX)?;
             let attempts = self.authority.attempts(&run.id)?;
-            let payload = recording::capture(
-                &frozen,
-                &source,
-                &attempts,
-                self,
-                &run.id,
-                state.tool_created,
-                steers,
-            )?;
+            let payload =
+                recording::capture(&frozen, &source, &attempts, self, &run.id, &state, steers)?;
             let seal = Seal {
                 frozen_digest: run.id.clone(),
                 source_digest: authority::digest(&source),

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- With memory enabled, fresh **Contact someone** and **Gather material
+  and draft** tasks start with matching evidence from earlier runs.
+  Outside evidence blocks page fetches for the run. Web search still
+  works with restrictions. Older task sessions now explain in plain
+  words why recording cannot start partway through.
+
 - With `memory-prototype` and `[features] memory = true`, board tasks
   now save a separate observation for each run, including runs that park
   a question, answers, `--resume` and `--pick-up`. Continuing a new task

@@ -304,6 +304,7 @@ pub(super) struct Walk<'a> {
     session_id: &'a str,
     owner_text: &'a str,
     opening: Option<&'a TaskOpening>,
+    task_delivery: Option<&'a str>,
     // Where append_user_text would fold an answer into the previous tail.
     parked_tail: Option<usize>,
     tracked_recall: bool,
@@ -361,6 +362,7 @@ impl<'a> Walk<'a> {
             session_id,
             owner_text,
             opening: None,
+            task_delivery: None,
             parked_tail: None,
             tracked_recall: true,
             attempts,
@@ -532,7 +534,19 @@ impl<'a> Walk<'a> {
                 answer,
             );
         }
-        self.folded(line, base, start + opening.blocks.len(), blocks.collect());
+        let mut next = start + opening.blocks.len();
+        if let Some(text) = self.task_delivery {
+            // Only this exact block in the opening can spend attempt zero.
+            // A board goal_context later in the transcript is still the board's.
+            ensure!(
+                blocks.next() == Some(Block::text(text))
+                    && self.delivery(text)?
+                    && self.delivered.contains(&0),
+                "task delivery changed"
+            );
+            next += 1;
+        }
+        self.folded(line, base, next, blocks.collect());
         self.messages += 1;
         Ok(())
     }
@@ -701,7 +715,7 @@ impl<'a> Walk<'a> {
                         external = self.intake.owner();
                         call = None;
                         (PassageKind::UserRequest, "text", text)
-                    } else if self.delivery(&text)? {
+                    } else if self.opening.is_none() && self.delivery(&text)? {
                         continue;
                     } else {
                         // Any other user-role text is the harness's or
@@ -977,7 +991,7 @@ pub(super) fn capture(
     attempts: &[Attempt],
     session: &SessionMemory,
     id: &str,
-    tool_created: bool,
+    state: &RunState,
     steers: Vec<String>,
 ) -> Result<HostCapture> {
     let mut meta = 0;
@@ -1032,7 +1046,24 @@ pub(super) fn capture(
             .into_iter()
             .collect(),
     );
-    walk.opening = f.range.as_ref().map(|r| &r.opening);
+    let tool_created = state.tool_created;
+    let mut opening = f.range.as_ref().map(|r| r.opening.clone());
+    if let Some(delivery) = &state.delivery {
+        let seed = opening
+            .as_mut()
+            .filter(|o| o.blocks.len() == 1 && o.answer.is_none())
+            .ok_or_else(|| anyhow::anyhow!("unexpected task delivery"))?;
+        ensure!(
+            start == 0 && attempts.first() == Some(&delivery.attempt),
+            "task delivery attempt changed"
+        );
+        seed.blocks[0] = seed
+            .delivery_seed
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("missing delivery seed"))?;
+        walk.task_delivery = Some(&delivery.block);
+    }
+    walk.opening = opening.as_ref();
     if let Some(prior) = &prior {
         walk.hold(&prior.messages)?;
         walk.parked_tail = prior
