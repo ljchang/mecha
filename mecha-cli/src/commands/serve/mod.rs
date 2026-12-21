@@ -226,6 +226,9 @@ pub(crate) async fn start_detached(args: &[String], announced: impl Fn() -> bool
     let mut cmd = tokio::process::Command::new(program);
     // Its own group, so closing the terminal that asked does not end it.
     cmd.args(argv).process_group(0);
+    if let Some(dir) = child_cwd() {
+        cmd.current_dir(dir);
+    }
     match mail::spawn_watched(cmd, mail::START_WINDOW, |_| announced()).await? {
         mail::Start::Started => Ok(true),
         mail::Start::StillStarting => Ok(false),

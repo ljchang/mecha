@@ -11627,6 +11627,19 @@ mod wake_tests {
         let on_file = Session::read(&path).unwrap();
         assert!(on_file.convo.taint.private && on_file.convo.taint.untrusted);
         assert_eq!(on_file.pending_notes.len(), 1, "landed once");
+        // The checkpoint that covers the answer is on file too, not only the
+        // conversation's own arming.
+        let at = on_file
+            .convo
+            .messages
+            .iter()
+            .position(|m| {
+                let answers = |b: &Block| matches!(b, Block::ToolResult { tool_use_id, .. } if tool_use_id == "b1");
+                m.content.iter().any(answers)
+            })
+            .unwrap();
+        let covering = Session::taint_timeline(&path).unwrap().covering(at);
+        assert!(covering.is_some_and(|t| t.private && t.untrusted));
         // The note names the result and never quotes a page.
         assert!(!on_file.pending_notes[0].contains(page));
         let result = on_file

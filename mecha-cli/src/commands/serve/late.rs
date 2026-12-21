@@ -286,6 +286,12 @@ pub(super) fn land_browse(
             }) {
                 tracing::warn!("a browse's answer was not recorded: {e:#}");
             }
+            // And again after it: a replayed `LateResult` drops the
+            // checkpoints written before it from the taint timeline, so the
+            // one above leaves the answer itself of unknown provenance.
+            if let Err(e) = session.append(&Record::Taint(convo.taint)) {
+                tracing::warn!("a browse's taint was not recorded: {e:#}");
+            }
             arrived_note(&late.tool, &out.content, out.external)
         }
         // The call was compacted away or rolled back. The answer is still in

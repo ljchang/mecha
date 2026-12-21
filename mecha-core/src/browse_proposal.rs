@@ -332,7 +332,8 @@ impl BrowseProposalStore {
         Ok(())
     }
 
-    /// Record a task the caller has already [`admit`]ted.
+    /// Record a task, by [`admit`]'s rule: what is stored is what `show`
+    /// prints and what goes out.
     pub fn propose(
         &self,
         task: String,
@@ -345,6 +346,7 @@ impl BrowseProposalStore {
             !session_id.is_empty() && !call_id.is_empty(),
             "a proposed browse needs the conversation and the call its answer returns to"
         );
+        let task = admit(&task).map_err(anyhow::Error::msg)?;
         let p = BrowseProposal {
             id: crate::session::Session::new_id(),
             status: PROPOSED.into(),
@@ -632,5 +634,17 @@ mod tests {
         v["answer"] = serde_json::json!({"text": "x"});
         let p: BrowseProposal = serde_json::from_value(v).unwrap();
         assert!(p.read_outside() && p.answer.unwrap().external);
+    }
+
+    /// The store holds the rule itself, whoever calls it.
+    #[test]
+    fn a_task_that_would_not_show_as_it_is_never_reaches_the_store() {
+        let dir = crate::testdir::TestDir::new("browse-unshowable");
+        let s = BrowseProposalStore::open(dir.join("p")).unwrap();
+        let task = "read \u{202e}a page".to_string();
+        assert!(s
+            .propose(task, "s", "c", Taint::default(), Utc::now())
+            .is_err());
+        assert!(s.items_counting().unwrap().0.is_empty());
     }
 }
