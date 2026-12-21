@@ -3283,6 +3283,8 @@ pub(super) fn begin_task_memory(
     match super::memory_profile::RunMemory::begin_task(memory, prepared, session, opening, goal) {
         Ok(run) => Some(run),
         Err(error) => {
+            // The plain reason is for the owner; the cause stays findable.
+            tracing::debug!(%error, "task memory recording did not begin");
             eprintln!(
                 "memory: this run was not recorded ({})",
                 recording_reason(&error)
