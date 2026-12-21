@@ -36,36 +36,67 @@ order for both designs from here. Open work:
   notes, the "now" mark and the working status was exercised on a
   scratch schema-33 graph only. The bell, the page and the board were
   seen in a browser on the live server, read-only.
-- **Installed at `a64794237` on 2026-12-20, with the graph at schema 34
-  (mecha-graph #50):** Pause all and the quiet token (#1175), a failed
-  manual run ringing the bell, Dismiss on a parked question (#1176),
+- **Installed at `33ae65735` on 2026-12-20 (23:47 UTC), with the graph
+  at schema 34 (mecha-graph #50):** names for mail tasks (#1181) and
+  the offer on a task to reach someone (#1182), both below, on top of
+  Pause all and the quiet token (#1175), a failed manual run ringing
+  the bell, Dismiss on a parked question (#1176),
   answering a question as the owner only and the pause time on the
   owner's clock (#1177), and the first part of the work manager's
   step 5 (#1178, below). No question is parked: the old ones were
   abandoned earlier. The Autopilot, Results and question pages have not
   been walked in a browser against the install, and the second machine
   still runs an older scheduler, which ignores a pause set here.
-- **A capture is read, and only a look-up is offered** (#1178,
+- **A capture is read, and a look-up is offered** (#1178,
   `capture::read_shape`, `lane_of`, `offer`). `mecha tasks read` reads the
   name of an open, unread task into a closed shape, and the
   scheduler's sweep every fifth minute (`CAPTURE_SWEEP_MINUTES`) does
-  the same for tasks made in the last seven days (`--recent`); the graph keeps the shape and the lane and logs each
+  the same for tasks made in the last seven days (`--recent`); the
+  graph keeps the shape and the lane and logs each
   change. Checked on the install: one real reading on the local model
   saved `reach-someone` and `yours`, and the board showed the lane on
   that card. Not checked: a look-up's offer and Start in a browser,
   and the sweep itself, because no open task on the live board is
-  under seven days old. Open in it: a task made from a mail thread gets
-  no offer until the harness writes its name; the capture markers for
-  mine and yours have no syntax in the design; only `look-up` has an
-  offer; a shape or lane cannot go back to unread; a graph that takes
+  under seven days old. The capture markers for mine and yours are
+  buttons on the card only, by the owner's ruling of 2026-12-20. Open
+  in it: a shape or lane cannot go back to unread; a graph that takes
   the fields and drops them fails every sweep with no trace, and the
   doctor does not say so; `mecha tasks read` with an id it cannot find
   exits 0 in silence.
+- **A task made from mail is named from typed fields** (#1181,
+  `capture::mail_task_name`, `is_harness_mail_name`, `mail_shape`).
+  `mecha mail task` names the task from the sender's address, the day
+  and the verdict's request type; the summary a model wrote goes in
+  the pointer's label, which people see as the card's title
+  (`tasks::mail_title`, `taskTitle` in the web) and no run prompt
+  carries. A thread whose verdict proposes a reply is saved as
+  `reach-someone` without a model reading the name. Not checked on the
+  install: a task made from a real thread. Open in it: the address is
+  bounded in length and characters and is still text the sender chose;
+  tasks named before this keep their old names; the fixed name on the
+  web card uses the live-run colour; `tasks list` does not clip its
+  second line.
+- **A task to reach someone is shared and carries an offer** (#1182,
+  `capture::lane_of`, `offer`, `board::attach_reading`). The offer is
+  to find the contact details or draft the message, and Start begins
+  one run told to stage the draft and send nothing; the outbox is what
+  holds that, not the sentence. A task from mail qualifies only under
+  a harness-written name. Seen on the install: the one real task of
+  this shape still reads Yours, because its lane was saved under the
+  old rule, and its opened card shows "Share with mecha". Not
+  checked: Start on it, so whether the run stages a useful draft is
+  unknown. Open in it: a lane saved before this is never recomputed,
+  so such a task takes a tap to become Shared; `tasks lane` refuses
+  mecha and shared on a task with no reading; a look-up made from
+  mail stays Yours with no offer even under a harness-written name,
+  because `lane_of` gives the name's guarantee to `reach-someone`
+  alone.
 - **Unbuilt in §8 and §13:** the live turn and tool on a
   run card; the no-model pre-check for schedules, which has no design; a
   harness-sourced pick for a run's question; and the rest of the
-  work manager's step 5 and everything after it (offers for the other
-  shapes, the owner's setting per shape, the manager starting runs).
+  work manager's steps 5 and 6 and everything after it (steps and the
+  plan, the `assemble-and-draft` offer, offers for the other shapes,
+  the owner's setting per shape, the manager starting runs).
   Nothing constructs `StartedBy::Manager` outside a
   test.
 - **D2 and D3 of `AUTOPILOT-DESIGN.md` §9 are settled and installed.**
@@ -6230,6 +6261,10 @@ the mechanism and every decision. What it left standing:
     that a delegated run's subject line is attacker-influenced. Pre-existing
     since capture shipped 2026-08-26; nothing regressed, and it is written
     down here because `CLAUDE.md` previously read as though the boundary held.
+    **Closed for new tasks by #1181 (2026-12-20):** the default name is
+    built from typed fields (`capture::mail_task_name`) and the summary
+    is a label no prompt carries. `--name` is still the owner's own
+    words, and a task captured earlier keeps the name it had.
   - **The seed's bullet order is now pinned by a test, and the reason it
     moved did not survive its own measurement.** The pointer bullets first
     shipped directly beneath *"do not ask what you can find out"*, so the
