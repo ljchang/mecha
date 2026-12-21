@@ -2779,13 +2779,13 @@ impl Session {
         // cost a full deserialization per line on a route that is polled.
         // A line that matches and is not a checkpoint fails the parse and is
         // skipped.
-        let mut taint: Option<Taint> = None;
+        let mut taint = TaintCheckpoints::default();
         for line in text.lines().filter(|l| l.contains("\"record\":\"taint\"")) {
             if let Ok(Record::Taint(t)) = serde_json::from_str::<Record>(line) {
-                taint.get_or_insert_with(Taint::default).merge(t);
+                taint.record(t);
             }
         }
-        Ok((outcome, taint))
+        Ok((outcome, taint.merged))
     }
 
     /// The answer of the **first run** recorded in a transcript: the last
@@ -3944,6 +3944,60 @@ impl Marks {
 /// header, the file, and whether the header recorded a kind at all.
 pub type Header = (SessionMeta, PathBuf, bool);
 
+/// Every checkpoint of a session file, merged: taint only rises within a
+/// conversation, so a later checkpoint cannot lower an earlier one. A run
+/// summary and a step writer both read this. Neither has a clean default.
+#[derive(Default)]
+pub(crate) struct TaintCheckpoints {
+    pub(crate) merged: Option<Taint>,
+}
+
+impl TaintCheckpoints {
+    pub(crate) fn record(&mut self, checkpoint: Taint) {
+        self.merged.get_or_insert_default().merge(checkpoint);
+    }
+}
+
+/// Provenance of step text across all the sessions that wrote it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StepTaint {
+    Clean,
+    Unknown,
+    Outside,
+}
+
+impl StepTaint {
+    pub fn join(self, other: Self) -> Self {
+        self.max(other)
+    }
+
+    /// A malformed line could itself have been the last checkpoint. Unlike
+    /// the polled run summary we cannot skip it and certify a clean writer.
+    pub fn of_session(path: &Path) -> Self {
+        use std::io::{BufRead, BufReader};
+        let Ok(file) = std::fs::File::open(path) else {
+            return Self::Unknown;
+        };
+        let mut taint = TaintCheckpoints::default();
+        for line in BufReader::new(file).lines() {
+            let Ok(line) = line else { return Self::Unknown };
+            if line.trim().is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<Record>(&line) {
+                Ok(Record::Taint(t)) => taint.record(t),
+                Ok(_) => {}
+                Err(_) => return Self::Unknown,
+            }
+        }
+        match taint.merged {
+            None => Self::Unknown,
+            Some(t) if t.untrusted => Self::Outside,
+            Some(_) => Self::Clean,
+        }
+    }
+}
+
 /// Where each taint checkpoint sits relative to the messages — built by
 /// [`Session::taint_timeline`], consumed by provenance classification in
 /// `learning`.
@@ -4360,6 +4414,59 @@ mod tests {
 
     fn tmpdir() -> crate::testdir::TestDir {
         crate::testdir::TestDir::new("session")
+    }
+
+    #[test]
+    fn step_taint_requires_a_readable_transcript_and_merges_its_checkpoints() -> Result<()> {
+        use StepTaint::*;
+        let dir = tmpdir();
+        let path = dir.join("lamps.jsonl");
+        assert_eq!(StepTaint::of_session(&path), Unknown);
+        let session = Session::create(&dir, meta_with_id("lamps"))?;
+        assert_eq!(StepTaint::of_session(&path), Unknown);
+        let clean = Record::Taint(Taint {
+            private: true,
+            untrusted: false,
+        });
+        session.append(&clean)?;
+        assert_eq!(StepTaint::of_session(&path), Clean);
+        session.append(&Record::Taint(Taint {
+            private: false,
+            untrusted: true,
+        }))?;
+        assert_eq!(StepTaint::of_session(&path), Outside);
+        // A later clean checkpoint does not lower what the session read.
+        session.append(&clean)?;
+        assert_eq!(StepTaint::of_session(&path), Outside);
+        // A run badge carries both axes across the whole conversation too.
+        let turn = crate::conclusion::Turn::read(&path, None)?;
+        assert_eq!(
+            turn.taint,
+            Some(Taint {
+                private: true,
+                untrusted: true
+            })
+        );
+        assert_eq!(Session::last_outcome_and_taint(&path)?.1, turn.taint);
+        std::fs::write(&path, format!("{}\n{{", serde_json::to_string(&clean)?))?;
+        assert_eq!(StepTaint::of_session(&path), Unknown);
+        Ok(())
+    }
+
+    #[test]
+    fn step_taint_join_keeps_the_least_trusted_writer_in_either_order() {
+        use StepTaint::*;
+        for (a, b, expected) in [
+            (Clean, Clean, Clean),
+            (Clean, Unknown, Unknown),
+            (Unknown, Unknown, Unknown),
+            (Outside, Clean, Outside),
+            (Outside, Unknown, Outside),
+            (Outside, Outside, Outside),
+        ] {
+            assert_eq!(a.join(b), expected);
+            assert_eq!(b.join(a), expected);
+        }
     }
 
     fn meta_with_id(id: &str) -> SessionMeta {

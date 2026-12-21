@@ -16622,6 +16622,11 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   operation. Forgetting scrubs receipt content through the same closure purge
   and retains opaque tombstones. Task outcomes must not create a dependency
   cycle back into their own Task object.
+- **Board steps belong to the board task across sessions.** In
+  `memory_session::task_steps`, the Task is keyed by `board-task-<task id>`
+  and holds only the id and a fixed harness sentence. Each plan writer
+  names its session and workflow run in `PlanOccurrence.turn_id`. Nothing
+  calls this adapter yet.
 - **A durable todo publishes all effects together.** `tool::todo_memory` stages
   tracker state, declarations, counters, goal deltas, feedback and exact echo
   before committing. Publishing only the cloned tracker leaves other shared

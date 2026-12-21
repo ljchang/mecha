@@ -475,36 +475,72 @@ impl Memory {
         task: &TaskRef,
     ) -> Result<Option<PlanView>> {
         let tx = self.conn.unchecked_transaction()?;
+        let result = self.read_plan_in(&tx, session, task)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    /// The history and its authorized head must come from the same snapshot.
+    fn read_plan_in(
+        &self,
+        tx: &Connection,
+        session: &TaskSession,
+        task: &TaskRef,
+    ) -> Result<Option<PlanView>> {
         require(
-            &tx,
+            tx,
             &self.instance,
             session,
             task,
             false,
             self.source_guard.as_deref(),
         )?;
-        let result = if let Some(reference) = plan_head(&tx, task)? {
+        if let Some(reference) = plan_head(tx, task)? {
             let operation: String = tx.query_row(
                 "SELECT operation_key FROM plan_operation WHERE after_revision=?1",
                 [&reference.revision],
                 |r| r.get(0),
             )?;
-            let result = view(&tx, &operation)?;
+            let result = view(tx, &operation)?;
             ensure!(
                 result.value.task == *task
                     && authorized_with_guard(
-                        &tx,
+                        tx,
                         &reference,
                         &session.access,
                         self.source_guard.as_deref()
                     )?
-                    && fresh(&tx, &reference, i64::MAX)?,
+                    && fresh(tx, &reference, i64::MAX)?,
                 "plan unavailable"
             );
-            Some(result)
+            Ok(Some(result))
         } else {
-            None
-        };
+            Ok(None)
+        }
+    }
+
+    /// Every writer, including pending commits, in order of first revision.
+    #[cfg_attr(not(test), allow(dead_code))] // Board steps have no reader yet.
+    pub(crate) fn plan_writers(
+        &self,
+        session: &TaskSession,
+        task: &TaskRef,
+    ) -> Result<Vec<String>> {
+        let tx = self.conn.unchecked_transaction()?;
+        ensure!(
+            task::version(&tx)? >= 10,
+            "planning is not enabled in the store"
+        );
+        self.read_plan_in(&tx, session, task)?;
+        let result = tx
+            .prepare(
+                "SELECT p.turn_id FROM plan_operation p
+             JOIN revision r ON r.id = p.after_revision
+             WHERE p.task_object = ?1 AND p.state IN ('pending', 'audited')
+             GROUP BY p.turn_id ORDER BY min(r.seq)",
+            )?
+            .query_map([&task.reference.object], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         tx.commit()?;
         Ok(result)
     }
