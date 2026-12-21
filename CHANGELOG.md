@@ -591,6 +591,11 @@ Records these wrote still load.
 
 ### Fixed
 
+- **Task cards** now show step descriptions only under **What mecha
+  wrote** on the open card. **Activity** counts steps by state. If the
+  run read outside content or mecha cannot tell what it read, you see
+  a warning before you can reveal the steps.
+
 - **Autopilot flags cut-off answers as incomplete.** When the model
   hits the output cap on its final answer, mecha keeps the text and
   records `truncated`. Previously the run appeared complete and the

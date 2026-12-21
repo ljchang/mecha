@@ -586,6 +586,9 @@ that design, it says so, and it is built once.
 3. **The card**: notes, activity, the comment box over the three routes
    that exist. With step 7 this is step 5 of the Autopilot design
    (actions on the card).
+   **2026-12-21.** The step words moved out of Activity into their own
+   part of the card, behind the warning when the run read outside
+   content (§6).
 4. **The item view**: filter, order, list and board, over the owner's
    tasks and mecha's runs. Autopilot's read-only page is this view with
    one filter, which is step 4 of that design; the Schedules view is
