@@ -1,9 +1,10 @@
 //! Exercise tasks work with a real board and encrypted store. Stop at the
 //! token budget before the first provider request, even without a socket.
-#![cfg(feature = "memory-prototype")]
 
 use mecha_core::{memory_home, testdir::TestDir};
-use serde_json::{json, Value};
+use serde_json::json;
+#[cfg(feature = "memory-prototype")]
+use serde_json::Value;
 use std::{fs, path::PathBuf, process::Command};
 
 struct Board {
@@ -76,10 +77,12 @@ MECHA_FIXTURE_DIR = {root:?}
         cmd
     }
 
+    #[cfg(feature = "memory-prototype")]
     fn authority(&self) -> PathBuf {
         memory_home::authority(&self.root.join(".mecha"))
     }
 
+    #[cfg(feature = "memory-prototype")]
     fn seals(&self) -> Vec<(String, Value)> {
         let mut seals: Vec<_> = self
             .files()
@@ -96,6 +99,7 @@ MECHA_FIXTURE_DIR = {root:?}
         seals
     }
 
+    #[cfg(feature = "memory-prototype")]
     fn verify(&self, count: usize) {
         let seals = self.seals();
         assert_eq!(seals.len(), count);
@@ -148,6 +152,7 @@ MECHA_FIXTURE_DIR = {root:?}
         }
     }
 
+    #[cfg(feature = "memory-prototype")]
     fn files(&self) -> Vec<PathBuf> {
         let mut files: Vec<_> = fs::read_dir(self.authority())
             .unwrap()
@@ -165,6 +170,7 @@ fn success(cmd: &mut Command) -> (String, String) {
     (String::from_utf8(out.stdout).unwrap(), stderr)
 }
 
+#[cfg(feature = "memory-prototype")]
 #[test]
 fn task_memory_fresh_resume_and_pick_up_keep_separate_outside_requests() {
     for unattended in [false, true] {
@@ -248,6 +254,7 @@ fn task_memory_fresh_resume_and_pick_up_keep_separate_outside_requests() {
     }
 }
 
+#[cfg(feature = "memory-prototype")]
 #[test]
 fn task_memory_only_the_enabled_fresh_task_reports_an_unopenable_store() {
     for (enabled, test) in [(false, false), (true, true), (true, false)] {
@@ -274,6 +281,7 @@ fn task_memory_only_the_enabled_fresh_task_reports_an_unopenable_store() {
     }
 }
 
+#[cfg(feature = "memory-prototype")]
 #[test]
 fn question_resume_keeps_only_the_authenticated_answer_local() {
     use mecha_core::questions::{QuestionKind, QuestionStore};
@@ -358,6 +366,7 @@ fn question_resume_keeps_only_the_authenticated_answer_local() {
     }
 }
 
+#[cfg(feature = "memory-prototype")]
 #[test]
 fn failed_task_leaves_no_claim() {
     let board = Board::new(true, "fs_read");
@@ -383,4 +392,227 @@ fn failed_task_leaves_no_claim() {
         "{stderr}"
     );
     assert_eq!(board.files(), before);
+}
+
+impl Board {
+    fn task(&self, name: &str, shape: Option<&str>) {
+        fs::write(
+            self.root.join("board.json"),
+            json!({"v":1,"next":2,"tasks":[
+                {"id":"task-1","name":name,"shape":shape,"status":"next"}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    fn fresh(&self) -> (Value, Vec<Value>) {
+        let before = self.seals();
+        let (_, stderr) = success(self.command().args([
+            "tasks",
+            "work",
+            "task-1",
+            "--unattended",
+            "--note",
+            "Check the crates",
+        ]));
+        assert!(!stderr.contains("memory:"), "{stderr}");
+        let (id, seal) = self
+            .seals()
+            .into_iter()
+            .find(|(id, _)| !before.iter().any(|(old, _)| old == id))
+            .unwrap();
+        let sid = seal["payload"]["identity"]["session_id"].as_str().unwrap();
+        let records = fs::read_to_string(self.root.join(format!(".mecha/sessions/{sid}.jsonl")))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        success(self.command().args([
+            "memory-session",
+            "sources",
+            "--workspace",
+            ".",
+            "--run-id",
+            &id,
+        ]));
+        (seal, records)
+    }
+}
+
+#[cfg(feature = "memory-prototype")]
+#[test]
+fn only_fresh_contact_and_draft_tasks_receive_earlier_evidence() {
+    let board = Board::new(true, "goal_context");
+    success(board.command().args(["memory-session", "init"]));
+    for (shape, query) in [
+        ("reach-someone", None),
+        ("look-up", None),
+        ("", None),
+        ("reach-someone", Some("count the lamps reach someone")),
+        (
+            "assemble-and-draft",
+            Some("count the lamps assemble and draft"),
+        ),
+    ] {
+        board.task("Count the lamps", (!shape.is_empty()).then_some(shape));
+        let (seal, records) = board.fresh();
+        let opening = records.iter().find(|r| r["record"] == "message").unwrap()["content"]
+            .as_array()
+            .unwrap();
+        let taint = records.iter().find(|r| r["record"] == "taint").unwrap();
+        let delivered = query.is_some();
+        assert_eq!(opening.len(), if delivered { 2 } else { 1 }, "{shape}");
+        assert_eq!(
+            opening[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Memory from earlier runs was handed to you above"),
+            delivered
+        );
+        assert_eq!(taint["private"], delivered, "{taint}");
+        assert_eq!(taint["untrusted"], delivered, "{taint}");
+        assert_eq!(seal["payload"]["originals"].as_array().unwrap().len(), 1);
+        assert_eq!(seal["payload"]["originals"][0]["text"], opening[0]["text"]);
+        if let Some(query) = query {
+            let block = opening[1]["text"].as_str().unwrap();
+            assert!(block.starts_with(mecha_core::memory_session::DELIVERY_STEM));
+            assert!(block.contains("Count the lamps"));
+            let attempt = &seal["attempts"][0];
+            assert_eq!(attempt["input"], json!({"memory":{"query":query}}));
+            assert_eq!(attempt["external"], true);
+            assert!(!attempt["references"].as_array().unwrap().is_empty());
+            assert_eq!(seal["payload"]["consulted"], attempt["references"]);
+        } else {
+            assert_eq!(seal["attempts"], json!([]));
+        }
+    }
+}
+
+#[test]
+fn a_disabled_store_keeps_the_original_opening_and_an_old_session_explains_why() {
+    let board = Board::new(false, "goal_context");
+    board.task("Count the lamps", Some("reach-someone"));
+    let sessions = board.root.join(".mecha/sessions");
+    let run = || {
+        let (_, stderr) =
+            success(
+                board
+                    .command()
+                    .args(["tasks", "work", "task-1", "--unattended"]),
+            );
+        assert!(!stderr.contains("memory:"), "{stderr}");
+        let sid = stderr
+            .lines()
+            .find_map(|line| line.split_once(" · session ").map(|(_, id)| id.to_owned()))
+            .unwrap();
+        let t = mecha_core::session::Session::read(&sessions.join(format!("{sid}.jsonl"))).unwrap();
+        let opening = t.convo.messages[0].clone();
+        assert_eq!(opening.content.len(), 1);
+        assert!(!opening.text().contains("Memory from earlier runs"));
+        (sid, opening)
+    };
+    let (sid, original) = run();
+    let config = board.root.join(".mecha/config.toml");
+    let disabled = fs::read_to_string(&config).unwrap();
+    fs::write(&config, disabled.replace("memory = false", "memory = true")).unwrap();
+    #[cfg(feature = "memory-prototype")]
+    success(board.command().args(["memory-session", "init"]));
+    board.task("Count the lamps", Some("reach-someone"));
+    assert_eq!(run().1, original);
+    let (_, stderr) = success(
+        board
+            .command()
+            .args(["tasks", "work", "task-1", "--resume", &sid]),
+    );
+    if cfg!(feature = "memory-prototype") {
+        assert!(stderr.lines().any(|line| line == "memory: this run was not recorded (this task's earlier runs were not recorded, so later ones cannot be)"),"{stderr}");
+    } else {
+        assert!(!stderr.contains("memory:"), "{stderr}");
+        assert!(!memory_home::dir(&board.root.join(".mecha")).exists());
+    }
+    // Switch off again with a matching observation now in the store.
+    fs::write(&config, disabled).unwrap();
+    board.task("Count the lamps", Some("reach-someone"));
+    assert_eq!(run().1, original);
+}
+
+#[cfg(feature = "memory-prototype")]
+#[test]
+fn continuing_a_contact_task_does_not_repeat_delivery() {
+    let board = Board::new(true, "fs_read");
+    success(board.command().args(["memory-session", "init"]));
+    board.fresh();
+    board.task("Count the lamps", Some("reach-someone"));
+    let (seal, _) = board.fresh();
+    assert_eq!(seal["attempts"].as_array().unwrap().len(), 1);
+    let sid = seal["payload"]["identity"]["session_id"].as_str().unwrap();
+    let path = board.root.join(format!(".mecha/sessions/{sid}.jsonl"));
+    let store =
+        mecha_core::questions::QuestionStore::open(board.root.join(".mecha/questions")).unwrap();
+    let workspace = mecha_core::session::Session::read(&path)
+        .unwrap()
+        .meta
+        .workspace;
+    let check = |command: &mut Command| {
+        let before = fs::read_to_string(&path).unwrap();
+        let (_, stderr) = success(command);
+        assert!(!stderr.contains("memory:"), "{stderr}");
+        let after = fs::read_to_string(&path).unwrap();
+        let tail = after.strip_prefix(&before).unwrap();
+        assert!(tail.contains("\"record\":\"outcome\""));
+        let seal = board
+            .seals()
+            .into_iter()
+            .find(|(_, s)| {
+                s["payload"]["identity"]["session_id"] == sid && s["length"] == after.len()
+            })
+            .unwrap()
+            .1;
+        assert_eq!(seal["attempts"], json!([]));
+        let transcript = mecha_core::session::Session::read(&path).unwrap();
+        let deliveries = transcript
+            .convo
+            .messages
+            .iter()
+            .flat_map(|m| &m.content)
+            .filter(|b| {
+                matches!(b, mecha_core::message::Block::Text { text }
+                if text.starts_with(mecha_core::memory_session::DELIVERY_STEM))
+            })
+            .count();
+        assert_eq!(deliveries, 1);
+        assert!(transcript.convo.taint.trifecta_armed());
+    };
+    check(
+        board
+            .command()
+            .args(["tasks", "work", "task-1", "--resume", sid]),
+    );
+    check(board.command().args([
+        "tasks",
+        "work",
+        "task-1",
+        "--resume",
+        sid,
+        "--pick-up",
+        "--unattended",
+    ]));
+    let question = store
+        .park(
+            "Which lamps?",
+            vec![],
+            sid,
+            Some("task-1".into()),
+            Some(workspace),
+            Default::default(),
+            None,
+        )
+        .unwrap();
+    check(
+        board
+            .command()
+            .args(["questions", "answer", &question.id, "The lamps in crates"]),
+    );
 }

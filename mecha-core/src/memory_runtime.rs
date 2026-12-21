@@ -217,14 +217,7 @@ async fn dispatch_read(
             .min(cx.tools.program_room.unwrap_or(usize::MAX)),
         guard,
     }));
-    let agent = Agent::new(
-        Box::new(NoInference),
-        registry,
-        narrowed.approver.clone(),
-        (*narrowed.tools).clone(),
-        AgentConfig::default(),
-        None,
-    )?;
+    let agent = host_reader(registry, &narrowed)?;
     let result = agent
         .dispatch_one(&narrowed, conversation, "fs_read", input, &None)
         .await;
@@ -356,6 +349,19 @@ impl Tool for BoundRead {
         }
         FsRead.call(input, &bounded).await
     }
+}
+
+/// A private registry for a harness read. The caller dispatches with
+/// the run's context, including its hooks, approver and security settings.
+pub(crate) fn host_reader(registry: Registry, cx: &RunContext) -> Result<Agent> {
+    Agent::new(
+        Box::new(NoInference),
+        registry,
+        cx.approver.clone(),
+        (*cx.tools).clone(),
+        AgentConfig::default(),
+        None,
+    )
 }
 
 /// Agent construction requires a provider, but this path never requests a turn.

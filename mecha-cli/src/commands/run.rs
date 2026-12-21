@@ -491,36 +491,9 @@ pub async fn execute(
             )
         })
         .transpose()?;
-    // The harness's own recall, made for the task before the model is asked
-    // anything (`--memory-deliver`). Through `dispatch_one`, so it meets the
-    // gates a model's call meets and arms the conversation with what it
-    // returned; through the run's tracked tool, so the recorder holds the
-    // attempt and finds it again in the owner's message. Delivered whatever
-    // it returned: an empty packet or a refusal is what memory had.
     #[cfg(feature = "memory-prototype")]
     let delivered = match (&ordinary_run, args.memory_deliver) {
-        (Some(_), true) => match mecha_core::memory_session::delivery_input(&prompt) {
-            Some(input) => {
-                let cx = mecha_core::agent::RunContext::clone(prepared.agent.context());
-                let dispatched = prepared
-                    .agent
-                    .dispatch_one(&cx, &mut convo, "goal_context", input, &None)
-                    .await;
-                eprintln!(
-                    "mecha: memory delivered {} bytes{}",
-                    dispatched.content.len(),
-                    if dispatched.is_error {
-                        " (an error)"
-                    } else {
-                        ""
-                    }
-                );
-                Some(mecha_core::memory_session::delivery_text(
-                    &dispatched.content,
-                ))
-            }
-            None => None,
-        },
+        (Some(run), true) => run.deliver(&prepared.agent, &mut convo, &prompt).await,
         _ => None,
     };
     #[cfg(not(feature = "memory-prototype"))]

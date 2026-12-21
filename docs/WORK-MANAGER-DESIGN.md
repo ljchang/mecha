@@ -618,7 +618,7 @@ that design, it says so, and it is built once.
    times, and a step's state changes are in the transcript, so the task
    log gains no event for them yet; they move to the log with the steps'
    move to the memory store.
-   **2026-12-21.** With memory enabled, fresh board runs now record observations in the home store, except when parked. Resumes add none.
+   **2026-12-21.** Each board run can now record an observation, including parked and resumed runs. Only fresh `reach-someone` and `assemble-and-draft` runs get earlier evidence automatically, at the cost of page fetches when it includes outside content.
 7. **Asks as one list**, and their listing in the morning briefing. The
    bell is the channel (W5); the briefing only lists what is still open
    (W9). This is the Needs you section

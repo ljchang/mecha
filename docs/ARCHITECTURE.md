@@ -16191,16 +16191,31 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   and instructions still in the queue. `Walk::expect_steers` lets the
   recorder keep each delivered instruction as a local `UserRequest`, just
   as in chat. A missing match in the transcript prevents sealing.
-- **Task recall is on demand only.** Automatic delivery could arm private
-  and untrusted before the first request and block `http_fetch` for the
-  whole run. There is no delivery on error either. A task keeps its
-  existing `goal_context` or `memory_search` because `Registry::insert`
-  would replace a tool with the same name. `recall::TrackedTool` also refuses legacy `ToolCtx::goal_examples`.
-  Either conflict leaves recording alone. `recording::capture` checks
-  `RunState::tool_created` so it can record a builtin call without
-  mistaking a missing recall receipt for one.
-  A task's reader excludes its session at the source guard, including
-  when earlier ranges support a derived result.
+- **Only fresh contact and drafting tasks get automatic recall** (owner's
+  ruling, 2026-12-21). After recording begins, `tasks::work` searches for
+  `reach-someone` and `assemble-and-draft` using only the name and shape.
+  Earlier work can supply contact details or material for a draft. A
+  look-up may need to fetch a page. It and every other shape, including a
+  missing shape, keep recall on demand where available. Resumes, pick-ups,
+  answers and errors trigger no delivery. `Authority::exclude_session`
+  excludes the task's own session, including support for a derived result.
+  A nonempty packet arms private data before the first request and any
+  outside or unknown record also arms untrusted input. With both present,
+  `http_fetch` is refused for the run and web search stays restricted.
+  An empty lookup changes neither the opening nor its taint.
+- **A harness delivery has its own receipt.** `RunMemory::deliver` uses
+  the same query builder and stem as `run --memory-deliver`.
+  `SessionMemory::task_delivery` dispatches a `recall::TrackedTool` through
+  `dispatch_one` in a separate registry with the run's gates. The reader
+  skips the legacy goal composer. The board keeps its tool and examples.
+  `RunState::tool_created` still means a model-facing reader was bound,
+  so `Walk::tracked_recall` still requires receipts for its calls.
+  `TaskOpening::fresh` freezes both possible seeds. Only a verified
+  attempt zero selects the one with the fetch warning. `Walk::task_open`
+  checks the exact second block and `Walk::delivery` spends that attempt,
+  checks the packet again and adds its references to `consulted`. The
+  packet supplies no fresh passage. Missing receipts, changed text or
+  missing taint prevent sealing.
 - **Memory failures cost the observation.** Test sessions and runs that
   error without an outcome are never recorded. Dropping `RunMemory`
   removes only its own unfinished claim and attempts. A partial seal

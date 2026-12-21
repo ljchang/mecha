@@ -3209,6 +3209,53 @@ fn what_to_continue(
 }
 
 #[cfg(feature = "memory-prototype")]
+fn recording_reason(error: &anyhow::Error) -> &'static str {
+    match error.to_string().as_str() {
+        "ordinary begin is not fresh" | "the asking run has no task seal" => {
+            "this task's earlier runs were not recorded, so later ones cannot be"
+        }
+        "this task session has a whole-file seal" => {
+            "this task was recorded by an older version that cannot add later runs"
+        }
+        "the task transcript has an unsealed tail" => {
+            "part of this task's history was not recorded"
+        }
+        "a task recording is already in progress or unfinished"
+        | "ordinary session already begun" => "another recording for this task has not finished",
+        "the answer exceeds the memory passage limit" => "the answer is too long to record",
+        "ordinary memory prompt unavailable" => "the task instructions are missing or too long",
+        "ordinary memory requires a confirmed goal" | "ordinary goal changed" => {
+            "the task's goal could not be confirmed"
+        }
+        "ordinary authority overlaps workspace"
+        | "ordinary authority aliases workspace"
+        | "ordinary workspace overlaps storage" => {
+            "the run has access to files that must stay private"
+        }
+        "ordinary authority must be private"
+        | "ordinary authority aliases or permissions refused"
+        | "ordinary file aliases refused" => "the recording files could not be kept private",
+        "task range chain changed"
+        | "task range missing"
+        | "task continuation changed"
+        | "task source changed"
+        | "task source replaced, aliased or truncated"
+        | "task source prefix changed"
+        | "ordinary finalized source changed"
+        | "ordinary seal changed"
+        | "ordinary source withdrawn"
+        | "ordinary run header unavailable"
+        | "ordinary configuration unavailable"
+        | "ordinary transcript incomplete"
+        | "ordinary transcript malformed"
+        | "ordinary transcript unknown or lossy fields" => {
+            "this task's history could not be verified"
+        }
+        _ => "the recording could not be started",
+    }
+}
+
+#[cfg(feature = "memory-prototype")]
 pub(super) fn begin_task_memory(
     prepared: &mut setup::Prepared,
     session: &mecha_core::session::Session,
@@ -3225,14 +3272,20 @@ pub(super) fn begin_task_memory(
         let request = memory_home::request(&mecha_core::work::mecha_home()?)?;
         SessionMemory::open(&request, &prepared.workspace)
     };
-    match open().and_then(|memory| {
-        super::memory_profile::RunMemory::begin_task(memory, prepared, session, opening, goal)
-    }) {
+    let memory = match open() {
+        Ok(memory) => memory,
+        Err(error) => {
+            tracing::debug!(%error, "task memory store unavailable");
+            eprintln!("memory: this run was not recorded (the store is unavailable)");
+            return None;
+        }
+    };
+    match super::memory_profile::RunMemory::begin_task(memory, prepared, session, opening, goal) {
         Ok(run) => Some(run),
         Err(error) => {
             eprintln!(
                 "memory: this run was not recorded ({})",
-                error.to_string().replace(['\r', '\n'], " ")
+                recording_reason(&error)
             );
             None
         }
@@ -3300,6 +3353,10 @@ async fn work(
     // worked, and that is a reason to start a new conversation, said on
     // stderr. One that could not be read does refuse. From here on
     // `pick_up` is true only with a transcript to continue.
+    // Even a pick-up that falls back to a new transcript was requested
+    // as a continuation.
+    #[cfg(feature = "memory-prototype")]
+    let fresh = resume.is_none() && !pick_up;
     let (resume, pick_up) = what_to_continue(
         resume,
         pick_up,
@@ -3631,12 +3688,33 @@ async fn work(
         &reach,
     );
     #[cfg(feature = "memory-prototype")]
-    let memory = begin_task_memory(
-        &mut prepared,
-        &session,
-        mecha_core::memory_session::TaskOpening::seed(&seed, noted.as_deref()),
-        convo.goal_anchor.as_ref(),
-    );
+    let (memory, seed, second) = {
+        use mecha_core::memory_session::TaskOpening;
+        let lookup = task_query(fresh, &task).map(|query| {
+            (
+                query,
+                work_prompt_with_delivery(&task, today, note, unattended, &reach, true),
+            )
+        });
+        let opening = match &lookup {
+            Some((_, warned)) => TaskOpening::fresh(&seed, warned.clone()),
+            None => TaskOpening::seed(&seed, noted.as_deref()),
+        };
+        let memory =
+            begin_task_memory(&mut prepared, &session, opening, convo.goal_anchor.as_ref());
+        let delivery = match (&memory, lookup) {
+            (Some(run), Some((query, warned))) => run
+                .deliver(&prepared.agent, &mut convo, &query)
+                .await
+                .map(|block| (warned, Some(block))),
+            _ => None,
+        };
+        let (seed, second) = delivery.unwrap_or((seed, noted));
+        (memory, seed, second)
+    };
+
+    #[cfg(not(feature = "memory-prototype"))]
+    let second = noted;
 
     // **After every registry mutation, not before.** `RunConfig::of` snapshots
     // the tool list at call time, so appending it earlier recorded a surface
@@ -3712,7 +3790,7 @@ async fn work(
 
     // Both continuing seeds fold: a chat stopped mid-turn and then handed
     // over ends on its tool results exactly as a stopped run does.
-    let recorded = seed_the_run(&mut convo, &session, seed, noted, resume.is_some())?;
+    let recorded = seed_the_run(&mut convo, &session, seed, second, resume.is_some())?;
 
     // Steering, for a run nobody is sitting in front of. The queue is the
     // same one the TUI's typed input goes into; only the door differs.
@@ -4337,22 +4415,24 @@ fn seed_the_run(
     convo: &mut mecha_core::agent::Conversation,
     session: &mecha_core::session::Session,
     seed: String,
-    owners_note: Option<String>,
+    second: Option<String>,
     fold: bool,
 ) -> Result<Vec<mecha_core::message::Message>> {
     let before = convo.messages.clone();
     if fold {
         drop_unanswered_seed(&mut convo.messages);
         mecha_core::agent::append_user_text(&mut convo.messages, seed);
+        // A continuing note is the owner's, even on a harness-marked tail.
+        if let Some(note) = second {
+            mecha_core::agent::append_owner_text(&mut convo.messages, note);
+        }
     } else {
-        convo.push(mecha_core::message::Message::user(seed));
-    }
-    // After the seed, in the same message, as a block of its own. Through
-    // the door that unmarks a harness-marked tail: the seed can fold onto a
-    // follow-up's wake nobody answered, and a marked message's text is
-    // nobody's to the readers that look for the owner's.
-    if let Some(note) = owners_note {
-        mecha_core::agent::append_owner_text(&mut convo.messages, note);
+        // Fresh notes are inside the seed. Only recalled evidence rides beside it.
+        let mut message = mecha_core::message::Message::user(seed);
+        message
+            .content
+            .extend(second.map(mecha_core::message::Block::text));
+        convo.push(message);
     }
     // One writer for all of it: a pushed seed is an appended message, a
     // fold an extension, and a superseded seed a rewrite.
@@ -4522,6 +4602,44 @@ fn work_prompt(
     unattended: bool,
     reach: &Reach,
 ) -> String {
+    work_prompt_with_delivery(
+        task,
+        today,
+        note,
+        unattended,
+        reach,
+        #[cfg(feature = "memory-prototype")]
+        false,
+    )
+}
+
+#[cfg(feature = "memory-prototype")]
+fn task_query(fresh: bool, task: &Value) -> Option<String> {
+    if !fresh {
+        return None;
+    }
+    let shape = delivery_shape(task)?;
+    Some(format!(
+        "{} {shape}",
+        task["name"].as_str().unwrap_or_default()
+    ))
+}
+
+#[cfg(feature = "memory-prototype")]
+fn delivery_shape(task: &Value) -> Option<&str> {
+    task["shape"]
+        .as_str()
+        .filter(|shape| matches!(*shape, "reach-someone" | "assemble-and-draft"))
+}
+
+fn work_prompt_with_delivery(
+    task: &Value,
+    today: &str,
+    note: Option<&str>,
+    unattended: bool,
+    reach: &Reach,
+    #[cfg(feature = "memory-prototype")] delivered: bool,
+) -> String {
     let field = |k: &str| task[k].as_str().filter(|v| !v.is_empty());
     let mut p =
         String::from("You have been handed one task from the owner's task board.\n\nTask: ");
@@ -4612,6 +4730,10 @@ fn work_prompt(
                 tools.join(", ")
             ));
         }
+    }
+    #[cfg(feature = "memory-prototype")]
+    if delivered && delivery_shape(task).is_some() {
+        p.push_str("\nMemory from earlier runs was handed to you above, so this run cannot fetch web pages; web search still works. Plan around that.\n");
     }
     p.push_str(
         "\nWork this task as far as you can. How this run works, so you can plan around it:\n\n\
@@ -5102,6 +5224,51 @@ mod tests {
             created(&json!({"created_at":"2026-12-18T11:20:00+01:00"}))
         );
         assert_eq!(None, created(&json!({"created_at":"later"})));
+    }
+
+    #[test]
+    fn task_memory_changes_only_the_delivery_paragraph() {
+        let reach = Reach::default();
+        let today = "2026-12-24";
+        let mut row = json!({"name":"Count lamps"});
+        let plain = work_prompt(&row, today, None, true, &reach);
+        let instruction = "This is a task to reach someone: find the contact details, or draft the message and stage it for the owner. Send nothing.\n";
+        let original = plain.replace("Today:", &format!("{instruction}Today:"));
+        row["shape"] = json!("reach-someone");
+        assert_eq!(work_prompt(&row, today, None, true, &reach), original);
+        #[cfg(feature = "memory-prototype")]
+        {
+            let with =
+                |row: &Value| work_prompt_with_delivery(row, today, None, true, &reach, true);
+            let warning = "Memory from earlier runs was handed to you above, so this run cannot fetch web pages; web search still works. Plan around that.";
+            assert_eq!(
+                with(&row),
+                original.replace(
+                    "\nWork this task",
+                    &format!("\n{warning}\n\nWork this task")
+                )
+            );
+            assert_eq!(
+                task_query(true, &row).as_deref(),
+                Some("Count lamps reach-someone")
+            );
+            assert_eq!(task_query(false, &row), None);
+            row["shape"] = json!("look-up");
+            assert_eq!(
+                with(&row),
+                plain.replace(
+                    "Today:",
+                    "This is a look-up: find the answer and say where you found it.\nToday:"
+                )
+            );
+            for shape in mecha_core::capture::Shape::WORDS {
+                row["shape"] = json!(shape);
+                assert_eq!(
+                    task_query(true, &row).is_some(),
+                    matches!(shape, "reach-someone" | "assemble-and-draft")
+                );
+            }
+        }
     }
 
     #[test]

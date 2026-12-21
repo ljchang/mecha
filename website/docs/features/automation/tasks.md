@@ -50,6 +50,12 @@ begin one background run.
   For **Gather material and draft**, mecha proposes a plan first. Once
   you approve it, mecha gathers the material and prepares a draft.
 
+With [memory](/docs/features/memory) enabled, fresh **Contact someone**
+and **Gather material and draft** runs start with what earlier runs found
+for the task. If those results include outside information, mecha cannot
+fetch web pages during that run. It can still search the web. A look-up
+starts without this search of earlier work so it can open pages.
+
 Use **Kind of task** to correct a reading. Each correction resets who
 takes the task. Choose **Keep it mine** to take it back. To see the offer
 again, choose **Hand to mecha** for a look-up or **Share with mecha** for
