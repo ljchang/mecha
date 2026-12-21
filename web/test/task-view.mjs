@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
-import { isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, commentAction, filterTasks, orderTasks, planGate, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
+import { isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, capturesTask, commentAction, filterTasks, orderTasks, planGate, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
 import { openTaskPlan, takeTaskPlan, watchTaskPlans } from '../src/lib/question-resume.js';
 import { questionActions, questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
@@ -410,6 +410,19 @@ test('a run in flight with no reading yet says so, and stays hidden', () => {
   assert.match(gate.warning, /still going/);
   const ended = planGate({ id: 'x', status: 'next', run: { taint: null } }, null);
   assert.match(ended.warning, /cannot tell/);
+});
+
+test('n opens capture, and so does ⌘N where the browser hands it over', () => {
+  assert.equal(capturesTask({ key: 'n' }, false), true);
+  assert.equal(capturesTask({ key: 'n' }, true), false, 'an n typed into a box is a letter');
+  assert.equal(capturesTask({ key: 'n', metaKey: true }, true), true);
+  assert.equal(capturesTask({ key: 'N', metaKey: true }, false), true);
+  assert.equal(capturesTask({ key: 'n', ctrlKey: true }, true), false, 'Ctrl+N moves the cursor in a Mac text box');
+  assert.equal(capturesTask({ key: 'n', ctrlKey: true }, false), true);
+  assert.equal(capturesTask({ key: 'n', repeat: true }, false), false);
+  assert.equal(capturesTask({ key: 'n', altKey: true }, false), false);
+  assert.equal(capturesTask({ key: 'N', shiftKey: true }, false), false);
+  assert.equal(capturesTask({ key: 'm' }, false), false);
 });
 
 test('a cached plan is drawn only for the conversation it came from', () => {
