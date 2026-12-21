@@ -571,7 +571,10 @@ mod mac {
     }
 
     /// The VM once the wall is found, or why not. **Only an image that
-    /// `container` says it does not hold is `Image`**, the one case a start
+    /// `container` says it does not hold is `Image`**: the browser's, or the
+    /// VM's init image, which moves with its pin and not with the browser's
+    /// tag, so an upgrade can leave the first current and the second absent
+    /// (review of #1202). `enable` gets both. It is the one case a start
     /// goes on without `browse` (BRM4); a list that fails or cannot be read
     /// is the wall's, and refuses the start.
     pub(super) fn with_the_image(
@@ -579,10 +582,18 @@ mod mac {
         kernel: PathBuf,
         image: String,
     ) -> std::result::Result<Vm, Unready> {
-        if !image_present(&container, &image).map_err(Unready::Wall)? {
+        let held = images_held(&container).map_err(Unready::Wall)?;
+        if !held.contains(&browser_image(&image)) {
             return Err(Unready::Image(format!(
                 "the browser's image {image} is not built (`mecha features enable browser` builds it)"
             )));
+        }
+        if !held.contains(&vminit_image()) {
+            return Err(Unready::Image(
+                "the VM's init image is not downloaded (`mecha features enable browser` \
+                 downloads it)"
+                    .into(),
+            ));
         }
         Ok(Vm {
             container,
@@ -591,8 +602,20 @@ mod mac {
         })
     }
 
-    /// Whether the image is built.
-    fn image_present(container: &Path, image: &str) -> std::result::Result<bool, String> {
+    /// The browser's image as the list names it.
+    fn browser_image(tag: &str) -> String {
+        format!("docker.io/library/{tag}")
+    }
+
+    /// The init image as the list names it: by digest, without the tag.
+    pub(super) fn vminit_image() -> String {
+        let (tagged, digest) = VMINIT.split_once('@').unwrap_or((VMINIT, ""));
+        let name = tagged.rsplit_once(':').map_or(tagged, |(name, _)| name);
+        format!("{name}@{digest}")
+    }
+
+    /// The name of every image `container` holds.
+    fn images_held(container: &Path) -> std::result::Result<Vec<String>, String> {
         let out = command(container)
             .args(["image", "list", "--format", "json"])
             .output()
@@ -602,15 +625,16 @@ mod mac {
         }
         let listed: serde_json::Value = serde_json::from_slice(&out.stdout)
             .map_err(|e| format!("`container image list` said something unreadable: {e}"))?;
-        let want = format!("docker.io/library/{image}");
         // Anything but a list is not an answer: read as "not held", it
         // would skip `browse` where the wall's rule refuses the start.
         let images = listed
             .as_array()
             .ok_or("`container image list` did not answer with a list")?;
-        Ok(images.iter().any(|i| {
-            i.pointer("/configuration/name").and_then(|r| r.as_str()) == Some(want.as_str())
-        }))
+        Ok(images
+            .iter()
+            .filter_map(|i| i.pointer("/configuration/name")?.as_str())
+            .map(str::to_owned)
+            .collect())
     }
 
     /// Every VM `container` lists, read and never changed, for `doctor`.
@@ -672,7 +696,7 @@ mod mac {
         /// The pinned `container`, its service, the pinned kernel and the
         /// browser's image, or the reason a browser cannot start here.
         /// Asked once per process (§12.3); the answer is kept, except an
-        /// image not built yet, which is asked again: a long `mecha serve`
+        /// image `container` does not hold, which is asked again: a long `mecha serve`
         /// must see the image `mecha features enable browser` builds. What
         /// is asked again is the image alone, one `container image list`:
         /// the rest, the kernel's hash with it, is kept from the first ask.
@@ -847,13 +871,8 @@ mod mac {
     /// pull at 82% (2026-12-21). Presence is asked of `container` alone, so
     /// a Mac that holds it asks no registry.
     pub(super) fn hold_vminit(container: &Path) -> Result<()> {
-        let held = command(container)
-            .args(["image", "inspect", VMINIT])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .context("running `container image inspect`")?;
-        if held.success() {
+        let held = images_held(container).map_err(anyhow::Error::msg)?;
+        if held.contains(&vminit_image()) {
             return Ok(());
         }
         let status = command(container)
@@ -876,7 +895,10 @@ mod mac {
         hold_vminit(&container)?;
         let context = BuildContext::new()?;
         let tag = context.tag();
-        if image_present(&container, &tag).map_err(anyhow::Error::msg)? {
+        if images_held(&container)
+            .map_err(anyhow::Error::msg)?
+            .contains(&browser_image(&tag))
+        {
             return Ok(tag);
         }
         let dir = std::env::temp_dir().join(format!(
@@ -1210,7 +1232,7 @@ mod mac_tests {
 
     use super::mac::{
         hold_vminit, kernel_is_pinned, pinned_container_among, process_started, service_running,
-        with_the_image,
+        vminit_image, with_the_image,
     };
     use super::Unready;
     use crate::testdir::TestDir;
@@ -1306,8 +1328,19 @@ esac"#,
                 "mecha-browser:abc".into(),
             )
         };
-        let held = r#"echo '[{"configuration":{"name":"docker.io/library/mecha-browser:abc"}}]'"#;
-        assert!(ask(held).is_ok());
+        let browser = r#"{"configuration":{"name":"docker.io/library/mecha-browser:abc"}}"#;
+        let init = format!(r#"{{"configuration":{{"name":"{}"}}}}"#, vminit_image());
+        assert!(ask(&format!("echo '[{browser},{init}]'")).is_ok());
+        // An upgrade that moved the init's pin and not the browser's tag.
+        let old = init.replace("@sha256:", "@sha256:0");
+        for list in [format!("[{browser}]"), format!("[{browser},{old}]")] {
+            match ask(&format!("echo '{list}'")) {
+                Err(Unready::Image(why)) => {
+                    assert!(why.contains("init image") && why.contains("features enable browser"))
+                }
+                got => panic!("an init image not held is Image: {got:?}"),
+            }
+        }
         let other = r#"echo '[{"configuration":{"name":"docker.io/library/mecha-browser:old"}}]'"#;
         match ask(other) {
             Err(Unready::Image(why)) => assert!(why.contains("features enable browser"), "{why}"),
@@ -1327,29 +1360,34 @@ esac"#,
     #[test]
     fn the_init_image_is_pulled_only_when_not_held() {
         let dir = TestDir::new("browser-vm");
-        let asked = |name: &str, held: u8, pulls: u8| {
+        let init = format!(r#"[{{"configuration":{{"name":"{}"}}}}]"#, vminit_image());
+        let asked = |name: &str, list: &str, pulls: u8| {
             let log = dir.join(format!("{name}.log"));
             let fake = script(
                 &dir,
                 name,
                 &format!(
-                    "echo \"$*\" >> '{}'\n[ \"$2\" = inspect ] && exit {held}\nexit {pulls}",
+                    "echo \"$*\" >> '{}'\n[ \"$2\" = list ] && echo '{list}' && exit 0\nexit {pulls}",
                     log.display()
                 ),
             );
             let got = hold_vminit(&fake);
             (got, std::fs::read_to_string(log).unwrap())
         };
-        let inspect = format!("image inspect {}\n", super::VMINIT);
+        let query = "image list --format json\n";
         let pull = format!("image pull {}\n", super::VMINIT);
-        let (got, said) = asked("held", 0, 1);
+        let (got, said) = asked("held", &init, 1);
         got.unwrap();
-        assert_eq!(said, inspect);
-        let (got, said) = asked("absent", 1, 0);
+        assert_eq!(said, query);
+        let (got, said) = asked("absent", "[]", 0);
         got.unwrap();
-        assert_eq!(said, format!("{inspect}{pull}"));
-        let (got, _) = asked("offline", 1, 1);
+        assert_eq!(said, format!("{query}{pull}"));
+        let (got, _) = asked("offline", "[]", 1);
         assert!(got.unwrap_err().to_string().contains("init image"));
+        // A list that cannot be read is not "absent".
+        let (got, said) = asked("unreadable", "{}", 0);
+        assert!(got.is_err());
+        assert_eq!(said, query);
     }
 
     #[test]

@@ -953,9 +953,10 @@ what narrow the first step; nothing here removes the second.
      is not BRM4's case, which is only what mecha itself builds. `vminit`
      is named to `container` by digest (`vm::VMINIT`) and pulled by `mecha
      features enable browser` when `container` does not hold it
-     (`vm::hold_vminit`). A start that finds it missing has `container`
-     pull it inside that VM's boot, which can pass the boot limit and
-     refuse the call;
+     (`vm::hold_vminit`). A start that finds it missing goes on without
+     `browse` and names that command, as for a browser image not built
+     (BRM4's case): left to `container`, the pull runs inside the VM's
+     boot and can pass the boot limit;
   2. its service is running, and its image list answers; an image that
      list says it does not hold is BRM4's one case, which starts without
      `browse` instead of refusing;
