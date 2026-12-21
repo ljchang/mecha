@@ -11,7 +11,15 @@ use std::{
 use uuid::Uuid;
 
 pub(super) fn configure(conn: &Connection) -> Result<()> {
-    conn.busy_timeout(Duration::from_secs(3))?;
+    configure_with_wait(conn, true)
+}
+
+pub(super) fn configure_with_wait(conn: &Connection, wait: bool) -> Result<()> {
+    conn.busy_timeout(if wait {
+        Duration::from_secs(3)
+    } else {
+        Duration::ZERO
+    })?;
     conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY;")?;
     let pragma = |name| conn.pragma_query_value(None, name, |row| row.get::<_, i64>(0));
     let journal: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;

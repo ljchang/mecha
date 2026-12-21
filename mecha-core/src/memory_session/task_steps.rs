@@ -3,6 +3,13 @@ use super::{authority, SessionMemory};
 use crate::memory::{TaskDraft, TaskOperationId, TaskRef};
 use anyhow::{ensure, Result};
 
+mod audit;
+#[cfg(test)]
+mod run_tests;
+mod writer;
+pub(crate) use writer::{board_request, StepSink};
+pub use writer::{StepFailure, TaskSteps};
+
 const PREFIX: &str = "board-task-";
 const LIMIT: usize = 128;
 
@@ -48,7 +55,7 @@ pub(crate) fn attachment_digest(task_id: &str, session_id: &str) -> String {
 /// The exact draft and operation id are part of the retry contract. A task
 /// rename or a different run must reproduce the original create receipt.
 pub(crate) fn steps_task(memory: &SessionMemory, account: &str, task_id: &str) -> Result<TaskRef> {
-    let mut db = memory.memory()?;
+    let mut db = memory.memory_with_wait(false)?;
     ensure!(
         db.session_schema_version()? >= 10,
         "planning is not enabled in the store"
@@ -120,7 +127,7 @@ mod tests {
         Ok(())
     }
 
-    fn fixture() -> Result<(TestDir, SessionMemory)> {
+    pub(super) fn fixture() -> Result<(TestDir, SessionMemory)> {
         let home = TestDir::new("board-steps");
         let request = crate::memory_home::initialize(&home.canonicalize()?)?;
         let workspace = home.join("lamps");

@@ -9095,8 +9095,24 @@ pub(crate) fn emit(events: &Option<UnboundedSender<AgentEvent>>, event: AgentEve
     }
 }
 
+#[cfg(all(test, feature = "memory-prototype"))]
+pub(crate) use tests::scripted_board_agent;
+
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "memory-prototype")]
+    pub(crate) fn scripted_board_agent(calls: Vec<Block>, tools: Vec<Arc<dyn Tool>>) -> Agent {
+        agent_with_tools(
+            vec![
+                assistant(calls, StopReason::ToolUse),
+                assistant(vec![Block::text("Lamps counted")], StopReason::EndTurn),
+            ],
+            tools,
+            PermissionMode::Allow,
+        )
+        .0
+    }
+
     include!("agent_completion_tests.rs");
     include!("agent_call_tests.rs");
     #[cfg(feature = "memory-prototype")]

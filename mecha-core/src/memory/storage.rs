@@ -364,7 +364,19 @@ pub(super) fn connect_existing(
     access: &StorageAccess,
     flags: OpenFlags,
 ) -> Result<Connection> {
+    connect_with_wait(path, access, flags, true)
+}
+
+pub(super) fn connect_with_wait(
+    path: &Path,
+    access: &StorageAccess,
+    flags: OpenFlags,
+    wait: bool,
+) -> Result<Connection> {
     let conn = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+    if !wait {
+        conn.busy_timeout(std::time::Duration::ZERO)?;
+    }
     if let Some(secret) = &access.0 {
         let version: String = conn
             .query_row("PRAGMA cipher_version", [], |row| row.get(0))

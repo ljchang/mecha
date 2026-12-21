@@ -616,3 +616,68 @@ fn continuing_a_contact_task_does_not_repeat_delivery() {
             .args(["questions", "answer", &question.id, "The lamps in crates"]),
     );
 }
+
+#[cfg(feature = "memory-prototype")]
+#[test]
+fn board_steps_bind_even_when_the_asking_run_has_no_observation() {
+    use mecha_core::{questions::QuestionStore, session::Session};
+    use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
+
+    let board = Board::new(true, "todo");
+    let home = board.root.join(".mecha");
+    let only_warning = |stderr: &str, reason: &str| {
+        let lines: Vec<_> = stderr
+            .lines()
+            .filter(|s| s.starts_with("memory:"))
+            .collect();
+        assert_eq!(
+            lines,
+            [format!("memory: steps were not stored ({reason})")],
+            "{stderr}"
+        );
+    };
+    let (_, stderr) = success(board.command().args(["tasks", "work", "task-1"]));
+    only_warning(&stderr, "the store is unavailable");
+    let (session, _) = Session::list(&home.join("sessions"))
+        .unwrap()
+        .pop()
+        .unwrap();
+    let questions = QuestionStore::open(home.join("questions")).unwrap();
+    let question = questions
+        .park(
+            "Which lamps?",
+            vec![],
+            &session.id,
+            Some("task-1".into()),
+            Some(session.workspace),
+            Default::default(),
+            None,
+        )
+        .unwrap();
+
+    // The answer has no observation seal to continue. A competing writer
+    // makes the independent bind observable without any provider request.
+    success(board.command().args(["memory-session", "init"]));
+    success(board.command().args(["memory-session", "enable-planning"]));
+    let key = board.root.join("key");
+    fs::write(&key, "board-task-task-1").unwrap();
+    let digest = mecha_core::fetch::sha256_file(&key).unwrap();
+    let lock = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(board.authority().join(format!("{digest}.chat-lock")))
+        .unwrap();
+    // SAFETY: the owned file stays open through both child runs.
+    assert_eq!(
+        unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+        0
+    );
+    for args in [
+        ["questions", "answer", &question.id, "The green lamps"].as_slice(),
+        ["tasks", "work", "task-1", "--resume", &session.id].as_slice(),
+    ] {
+        let (_, stderr) = success(board.command().args(args));
+        only_warning(&stderr, "another writer holds this task's list");
+    }
+}

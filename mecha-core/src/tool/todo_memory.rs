@@ -81,11 +81,12 @@ impl TodoTool {
         let view = binding.read()?;
         let tracked = view
             .as_ref()
-            .map(|v| restore(&v.value.request))
+            .map(|v| restore_head(&v.value.request, binding.board_steps(v)?))
             .transpose()?
             .unwrap_or_default();
         Ok(Self {
             lists: Mutex::default(),
+            step_sink: Mutex::default(),
             memory: Some(TodoMemory {
                 binding,
                 state: Mutex::new(State {
@@ -100,7 +101,7 @@ impl TodoTool {
         })
     }
 }
-fn snapshot(tracked: &Tracked) -> PlanSnapshot {
+pub(super) fn snapshot(tracked: &Tracked) -> PlanSnapshot {
     PlanSnapshot {
         serves: tracked.plan.goal.as_ref().map(ToString::to_string),
         items: tracked
@@ -138,9 +139,16 @@ pub(crate) fn validate_durable_request(request: &PlanCommitRequest) -> Result<()
     restore(request).map(|_| ())
 }
 fn restore(request: &PlanCommitRequest) -> Result<Tracked> {
+    restore_head(request, false)
+}
+fn restore_head(request: &PlanCommitRequest, board: bool) -> Result<Tracked> {
     request.snapshot.validate()?;
     request.feedback.validate()?;
-    crate::planning::durable_feedback(request.feedback.text(), &request.provider_call_id)?;
+    if board && crate::memory_session::task_steps::board_request(request) {
+        crate::planning::board_feedback(request.feedback.text(), &request.provider_call_id)?;
+    } else {
+        crate::planning::durable_feedback(request.feedback.text(), &request.provider_call_id)?;
+    }
     let raw = json!({"items":request.snapshot.items,"serves":request.snapshot.serves});
     let plan = TodoTool::parse_plan(&raw).map_err(|e| anyhow::anyhow!("stored plan: {e}"))?;
     let mut tracked = Tracked {
@@ -172,6 +180,44 @@ fn restore(request: &PlanCommitRequest) -> Result<Tracked> {
     );
     Ok(tracked)
 }
+#[cfg(test)]
+pub(crate) fn check_board_restore(request: &PlanCommitRequest) -> Result<()> {
+    let tracked = restore_head(request, true)?;
+    assert_eq!(snapshot(&tracked), request.snapshot);
+    assert!(tracked.observations.is_empty());
+    assert!(restore(request).is_err());
+    let mut changed = request.clone();
+    changed.goal_version = 1;
+    assert!(restore_head(&changed, true).is_err());
+    changed = request.clone();
+    changed.goal_decision_digest = "a".repeat(64);
+    assert!(restore_head(&changed, true).is_err());
+    changed = request.clone();
+    changed.occurrence.turn_id = "lamps".into();
+    assert!(restore_head(&changed, true).is_err());
+    let mut feedback: Feedback = serde_json::from_str(request.feedback.text())?;
+    feedback.steps[0].criterion = Some(crate::mismatch::CriterionFeedback {
+        id: "lamps".into(),
+        artifact: "lamps.json".into(),
+        pointer: "/count".into(),
+        context: None,
+    });
+    changed = request.clone();
+    for status in [
+        crate::planning::Verification::Failed,
+        crate::planning::Verification::Pending,
+    ] {
+        feedback.steps[0].verification = status;
+        changed.feedback = StoredPlanFeedback::from_host_text(serde_json::to_string(&feedback)?)?;
+        assert_eq!(
+            restore_head(&changed, true).is_ok(),
+            status == crate::planning::Verification::Failed
+        );
+        assert!(restore(&changed).is_err());
+    }
+    Ok(())
+}
+
 impl Staged {
     fn build(
         mut tracked: Tracked,

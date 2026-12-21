@@ -115,6 +115,31 @@ pub(super) fn reconcile(
     let proof = VerifiedPlanAudit::from_host_verified(&session, task, &f.attachment, id, entries)?;
     db.plan_reconcile_audit(&session, task, &proof)
 }
+pub(in crate::memory_session) fn unique_result<'a>(
+    result: &'a crate::message::Message,
+    call_id: &str,
+) -> Result<(usize, &'a String, bool)> {
+    let results = result
+        .content
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| {
+            if let Block::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+            } = b
+            {
+                (tool_use_id == call_id).then_some((i, content, *is_error))
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    ensure!(results.len() == 1, "task missing/duplicate result");
+    Ok(results[0])
+}
+
 pub(super) fn validate_native(
     a: &Attachment,
     f: &Turn,
@@ -208,25 +233,7 @@ pub(super) fn validate_native(
                 ids.insert(call_id) && ordinal < 256,
                 "task duplicate call or occurrence bound"
             );
-            let results = result
-                .content
-                .iter()
-                .enumerate()
-                .filter_map(|(i, b)| {
-                    if let Block::ToolResult {
-                        tool_use_id,
-                        content,
-                        is_error,
-                    } = b
-                    {
-                        (tool_use_id == call_id).then_some((i, content, *is_error))
-                    } else {
-                        None
-                    }
-                })
-                .collect::<Vec<_>>();
-            ensure!(results.len() == 1, "task missing/duplicate result");
-            let (result_index, content, is_error) = results[0];
+            let (result_index, content, is_error) = unique_result(result, call_id)?;
             let audits = result
                 .plan_results
                 .iter()

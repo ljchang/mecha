@@ -1354,6 +1354,21 @@ impl GoalDecisionStamp {
 /// Strict runtime crossing for durable feedback. Lenient historical readers do
 /// not establish this profile's evidence or permit executable checks.
 pub(crate) fn durable_feedback(text: &str, call_id: &str) -> anyhow::Result<Feedback> {
+    let feedback = board_feedback(text, call_id)?;
+    anyhow::ensure!(
+        feedback.steps.iter().all(|s| s.criterion.is_none()
+            && matches!(
+                s.verification,
+                Verification::NotDeclared | Verification::Skipped
+            )),
+        "unsupported durable verification"
+    );
+    Ok(feedback)
+}
+
+/// Ordinary task checks have settled before storage. Their historical
+/// verdicts never seed the chat controller's live verification set.
+pub(crate) fn board_feedback(text: &str, call_id: &str) -> anyhow::Result<Feedback> {
     anyhow::ensure!(text.len() <= 65536, "plan feedback exceeds bound");
     let feedback: Feedback = serde_json::from_str(text)?;
     anyhow::ensure!(
@@ -1369,11 +1384,7 @@ pub(crate) fn durable_feedback(text: &str, call_id: &str) -> anyhow::Result<Feed
             .steps
             .iter()
             .all(|s| s.call_id.as_deref() == Some(call_id)
-                && s.criterion.is_none()
-                && matches!(
-                    s.verification,
-                    Verification::NotDeclared | Verification::Skipped
-                )),
+                && s.verification != Verification::Pending),
         "unsupported durable verification"
     );
     Ok(feedback)

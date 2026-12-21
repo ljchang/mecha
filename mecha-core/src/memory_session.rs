@@ -15,9 +15,9 @@ pub use recall::{
 };
 mod recording;
 mod task;
-#[cfg_attr(not(test), allow(dead_code))] // No board run reads or writes steps yet.
 pub(crate) mod task_steps;
 pub use task::TaskOpening;
+pub use task_steps::{StepFailure, TaskSteps};
 pub mod router;
 pub mod surface;
 use crate::{
@@ -121,6 +121,7 @@ impl SessionMemoryRun {
         &self.id
     }
 }
+#[derive(Clone)]
 pub struct SessionMemory {
     request: SessionMemoryRequest,
     workspace: Option<PathBuf>,
@@ -144,7 +145,18 @@ impl SessionMemory {
         authority::initialize(request)
     }
     pub fn open(request: &SessionMemoryRequest, workspace: &Path) -> Result<Self> {
-        let (authority, storage) = authority::open(request, Some(workspace))?;
+        Self::open_with_wait(request, workspace, true)
+    }
+    /// A contended home store must not hold up a board run.
+    pub fn open_for_board(request: &SessionMemoryRequest, workspace: &Path) -> Result<Self> {
+        Self::open_with_wait(request, workspace, false)
+    }
+    fn open_with_wait(
+        request: &SessionMemoryRequest,
+        workspace: &Path,
+        wait: bool,
+    ) -> Result<Self> {
+        let (authority, storage) = authority::open(request, Some(workspace), wait)?;
         Ok(Self {
             request: request.clone(),
             workspace: Some(workspace.canonicalize()?),
@@ -155,7 +167,7 @@ impl SessionMemory {
     /// Opens existing storage for sealed-input retry and explicit forgetting only.
     /// A recovery handle cannot start a run, finalize a new capture, or expose tools.
     pub fn open_for_recovery(request: &SessionMemoryRequest) -> Result<Self> {
-        let (authority, storage) = authority::open(request, None)?;
+        let (authority, storage) = authority::open(request, None, true)?;
         Ok(Self {
             request: request.clone(),
             workspace: None,
@@ -221,8 +233,11 @@ impl SessionMemory {
         }
     }
     fn memory(&self) -> Result<Memory> {
+        self.memory_with_wait(true)
+    }
+    fn memory_with_wait(&self, wait: bool) -> Result<Memory> {
         self.authority.validate()?;
-        let m = Memory::open_with_storage(&self.request.db, self.storage.clone())?
+        let m = Memory::open_with_wait(&self.request.db, self.storage.clone(), wait)?
             .with_source_guard(self.authority.clone());
         m.check_access(&self.access())?;
         ensure!(

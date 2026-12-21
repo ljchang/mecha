@@ -238,6 +238,9 @@ pub struct Plan {
 pub struct TodoTool {
     #[cfg(feature = "memory-prototype")]
     memory: Option<memory::TodoMemory>,
+    #[cfg(feature = "memory-prototype")]
+    pub(crate) step_sink:
+        Mutex<Option<std::sync::Weak<crate::memory_session::task_steps::StepSink>>>,
     lists: Mutex<HashMap<PlanKey, Tracked>>,
 }
 
@@ -1858,6 +1861,20 @@ impl Tool for TodoTool {
                     &mut verified,
                     ctx.step_checks.is_some(),
                 );
+                // Keep the snapshot and its place in this batch together under
+                // the ordinary list lock. No store access on the tool path.
+                #[cfg(feature = "memory-prototype")]
+                if let Some(sink) = self
+                    .step_sink
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .and_then(std::sync::Weak::upgrade)
+                {
+                    sink.observe(ctx, &input, &feedback, &contribution, || {
+                        memory::snapshot(tracked)
+                    });
+                }
                 feedback.steps.extend(contribution.steps);
                 feedback.decisions.extend(contribution.decisions);
                 findings.extend(guidance);

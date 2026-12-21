@@ -16622,11 +16622,17 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   operation. Forgetting scrubs receipt content through the same closure purge
   and retains opaque tombstones. Task outcomes must not create a dependency
   cycle back into their own Task object.
-- **Board steps belong to the board task across sessions.** In
-  `memory_session::task_steps`, the Task is keyed by `board-task-<task id>`
-  and holds only the id and a fixed harness sentence. Each plan writer
-  names its session and workflow run in `PlanOccurrence.turn_id`. Nothing
-  calls this adapter yet.
+- **Board steps belong to the board task across sessions.** With memory
+  and planning enabled, task work and answered questions mirror ordinary
+  `todo` writes to one `board-task-<task id>` Task. `TaskSteps` keeps the
+  snapshot and frozen checks in write order. Once the harness settles the
+  checks, each revision carries the actual call id, input, result and feedback.
+  A version-zero writer digest marks the absence of chat goal ingress.
+  The session and workflow run identify the writer. A temporary fingerprint
+  pins that run's transcript range for audit, including recovery at the next
+  bind. A failure stops mirroring and reports once. The run and transcript
+  continue unchanged. Forgetting any writer removes the entire Task because
+  every later revision depends on its predecessors.
 - **A durable todo publishes all effects together.** `tool::todo_memory` stages
   tracker state, declarations, counters, goal deltas, feedback and exact echo
   before committing. Publishing only the cloned tracker leaves other shared

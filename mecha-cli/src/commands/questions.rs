@@ -478,10 +478,10 @@ async fn answer_and_resume(
     let mut workflow = None;
     let run_markers = super::tasks::markers()?;
     #[cfg(feature = "memory-prototype")]
-    let mut memory = None;
+    let mut memory = super::tasks::TaskMemory::default();
     let recorded_q = questions.answer_with(&q.id, answer, |_locked| {
         #[cfg(feature = "memory-prototype")]
-        {
+        if q.task_id.is_some() {
             memory = super::tasks::begin_task_memory(
                 &mut prepared,
                 &session,
@@ -574,7 +574,7 @@ async fn answer_and_resume(
     // Only a recording task needs separate native blocks. In particular
     // the feature-off transcript keeps its original single block.
     #[cfg(feature = "memory-prototype")]
-    let split = memory.is_some();
+    let split = memory.recording.is_some();
     #[cfg(not(feature = "memory-prototype"))]
     mecha_core::agent::append_user_text(&mut convo.messages, text);
     #[cfg(feature = "memory-prototype")]
@@ -583,11 +583,11 @@ async fn answer_and_resume(
         if let Err(error) = session.append(&Record::TaskApproval {
             block: mecha_core::message::Block::text(answer),
         }) {
-            eprintln!(
+            memory.warning = Some(format!(
                 "memory: this run was not recorded ({})",
                 error.to_string().replace(['\r', '\n'], " ")
-            );
-            memory = None;
+            ));
+            memory.recording = None;
         }
     }
     #[cfg(feature = "memory-prototype")]
@@ -619,10 +619,18 @@ async fn answer_and_resume(
         cx.budget.max_turns = Some(super::tasks::TASK_MAX_TURNS);
     }
     #[cfg(feature = "memory-prototype")]
+    if let Some((_, id, guard)) = &workflow {
+        memory.bind_task_steps(&prepared, &session, id, guard);
+    }
+    #[cfg(feature = "memory-prototype")]
     let (sent, received) = std::sync::mpsc::channel();
     #[cfg(feature = "memory-prototype")]
     let pump = q.task_id.as_deref().map(|task| {
-        super::tasks::steer_pump_recording(task, steering.clone(), memory.as_ref().map(|_| sent))
+        super::tasks::steer_pump_recording(
+            task,
+            steering.clone(),
+            memory.recording.as_ref().map(|_| sent),
+        )
     });
     #[cfg(not(feature = "memory-prototype"))]
     let pump = q
@@ -666,9 +674,16 @@ async fn answer_and_resume(
         }
     }
     #[cfg(feature = "memory-prototype")]
-    if let Some(memory) = memory {
+    if let Some(run) = memory.recording.take() {
         let pending = steering.lock().unwrap_or_else(|e| e.into_inner()).len();
-        super::tasks::finish_task_memory(memory, super::tasks::delivered_steers(received, pending));
+        memory.warning = super::tasks::finish_task_memory(
+            run,
+            super::tasks::delivered_steers(received, pending),
+        );
+    }
+    #[cfg(feature = "memory-prototype")]
+    if let Some((store, _, _)) = &workflow {
+        memory.finish_task_steps(store);
     }
     #[cfg(feature = "memory-prototype")]
     if let Some(task) = q.task_id.as_deref() {

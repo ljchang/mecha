@@ -54,6 +54,31 @@ impl PlanBinding {
         ensure!(digest == self.attachment, "task attachment changed");
         Ok(lease)
     }
+    // The digest pair is a format marker, never proof of origin. Require
+    // this exact audited receipt under the board writer's attachment.
+    pub(crate) fn board_steps(&self, head: &PlanView) -> Result<bool> {
+        use crate::memory_session::task_steps::{
+            attachment_digest, board_request, parse_steps_key, parse_writer_turn,
+        };
+        let request = &head.value.request;
+        if !head.audited || !board_request(request) {
+            return Ok(false);
+        }
+        let Some(id) = parse_steps_key(&self.session_id) else {
+            return Ok(false);
+        };
+        let turn = &request.occurrence.turn_id;
+        let Some((native, _)) = parse_writer_turn(turn) else {
+            return Ok(false);
+        };
+        let entries = self.memory.memory()?.plan_turn_entries(
+            &self.session,
+            &self.task,
+            &attachment_digest(id, native),
+            turn,
+        )?;
+        Ok(entries.contains(head))
+    }
     pub(crate) fn read(&self) -> Result<Option<PlanView>> {
         let _lease = self.authenticate()?;
         self.memory.memory()?.plan_read(&self.session, &self.task)
@@ -197,6 +222,25 @@ pub(crate) mod tests {
         },
     };
     use serde_json::json;
+    // Test the reader with a real lease and the already authorized board
+    // Task. No production chat attachment or live turn is created for it.
+    pub(crate) fn restore_board(chat: &ChatMemory, task: TaskRef) -> Result<TodoTool> {
+        let id = &chat.attachment.session_id;
+        let session = chat.memory.memory()?.task_session(
+            &chat.memory.request.account,
+            id,
+            chat.memory.access(),
+        )?;
+        TodoTool::with_memory(Arc::new(PlanBinding {
+            memory: chat.memory.clone(),
+            lease: Arc::downgrade(&chat.lease),
+            attachment: chat.digest.clone(),
+            session,
+            task,
+            session_id: id.clone(),
+        }))
+    }
+
     pub(crate) struct Fixture {
         root: PathBuf,
         pub(crate) chat: ChatMemory,

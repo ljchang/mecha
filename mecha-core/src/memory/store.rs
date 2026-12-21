@@ -89,17 +89,23 @@ impl Memory {
     }
 
     pub fn open_with_storage(path: &Path, storage: StorageAccess) -> Result<Self> {
+        Self::open_with_wait(path, storage, true)
+    }
+
+    pub(crate) fn open_with_wait(path: &Path, storage: StorageAccess, wait: bool) -> Result<Self> {
         let path = validate_existing_path(path, &storage)?;
-        let probe = connect_existing(&path, &storage, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let probe =
+            storage::connect_with_wait(&path, &storage, OpenFlags::SQLITE_OPEN_READ_ONLY, wait)?;
         let expected = identity(&probe)?;
         drop(probe);
-        let conn = connect_existing(&path, &storage, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let conn =
+            storage::connect_with_wait(&path, &storage, OpenFlags::SQLITE_OPEN_READ_WRITE, wait)?;
         let (instance, domain) = identity(&conn)?;
         ensure!(
             instance == expected.0 && domain == expected.1,
             "memory store changed during writable open"
         );
-        configure(&conn)?;
+        configure_with_wait(&conn, wait)?;
         Ok(Self {
             conn,
             source_guard: None,
