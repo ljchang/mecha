@@ -3987,7 +3987,17 @@ impl StepTaint {
             match serde_json::from_str::<Record>(&line) {
                 Ok(Record::Taint(t)) => taint.record(t),
                 Ok(_) => {}
-                Err(_) => return Self::Unknown,
+                // A whole line of a kind this build does not know is the
+                // transcript's forward-compatible case, and is skipped. A
+                // torn line, or a taint record that will not read, could
+                // have been the checkpoint that mattered.
+                Err(_) => match serde_json::from_str::<serde_json::Value>(&line) {
+                    Ok(serde_json::Value::Object(o))
+                        if o.get("record")
+                            .and_then(|r| r.as_str())
+                            .is_some_and(|r| r != "taint") => {}
+                    _ => return Self::Unknown,
+                },
             }
         }
         match taint.merged {
@@ -4449,6 +4459,21 @@ mod tests {
         );
         assert_eq!(Session::last_outcome_and_taint(&path)?.1, turn.taint);
         std::fs::write(&path, format!("{}\n{{", serde_json::to_string(&clean)?))?;
+        assert_eq!(StepTaint::of_session(&path), Unknown);
+        // A record kind a newer build wrote is skipped; a taint record that
+        // will not read, or a line with no kind, is not.
+        let line = serde_json::to_string(&clean)?;
+        std::fs::write(
+            &path,
+            format!("{line}\n{{\"record\":\"crate_count\",\"n\":3}}\n"),
+        )?;
+        assert_eq!(StepTaint::of_session(&path), Clean);
+        std::fs::write(
+            &path,
+            format!("{line}\n{{\"record\":\"taint\",\"private\":3}}\n"),
+        )?;
+        assert_eq!(StepTaint::of_session(&path), Unknown);
+        std::fs::write(&path, format!("{line}\n{{\"n\":3}}\n"))?;
         assert_eq!(StepTaint::of_session(&path), Unknown);
         Ok(())
     }
