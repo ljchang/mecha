@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
-import { isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, captureDue, capturesTask, commentAction, filterTasks, orderTasks, planGate, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
+import { isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, captureDue, capturesTask, sheetAction, commentAction, filterTasks, orderTasks, planGate, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
 import { openTaskPlan, takeTaskPlan, watchTaskPlans } from '../src/lib/question-resume.js';
 import { questionActions, questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
@@ -432,6 +432,17 @@ test('a due date typed in its box beats the one read out of the sentence', () =>
   assert.equal(captureDue('  ', when, true), null, 'a dismissed chip sends nothing');
   assert.equal(captureDue('+3d', null, false), '+3d');
   assert.equal(captureDue('', null, false), null);
+});
+
+test('in the capture sheet Esc closes, ↵ in a box captures, and ↵ on a button is the button\'s', () => {
+  const box = { closest: (sel) => (sel === '.sheet input' ? {} : null) };
+  const button = { closest: () => null };
+  assert.equal(sheetAction({ key: 'Escape', target: button }, false), 'close');
+  assert.equal(sheetAction({ key: 'Enter', target: box }, false), 'capture');
+  assert.equal(sheetAction({ key: 'Enter', target: button }, false), null);
+  assert.equal(sheetAction({ key: 'Enter', target: box }, true), null, 'not while an add is in flight');
+  assert.equal(sheetAction({ key: 'Enter', target: box, isComposing: true }, false), null);
+  assert.equal(sheetAction({ key: 'a', target: box }, false), null);
 });
 
 test('the capture sheet shows due and label without a click', () => {

@@ -171,6 +171,8 @@ export function handoverOutcome(name, ok, body) {
   } catch {
     // An older server's bare acknowledgement.
   }
-  if (said?.started === false) return { go: 'tasks', note: { warn: false, text: handedLine(name, said) } };
+  // The server's words name Autopilot, where the run will show. The board
+  // draws the note, so the note carries the way there.
+  if (said?.started === false) return { go: 'tasks', note: { warn: false, text: handedLine(name, said), go: 'autopilot' } };
   return { go: 'tasks', note: null };
 }

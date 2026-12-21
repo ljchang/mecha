@@ -1,6 +1,6 @@
 // The run feed's words: every unattended run in one place
 // (docs/ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Tasks → Background, ruling B1).
-// The pane it was written for, Tasks → Jobs → Running now, was removed on
+// The pane it was written for, Autopilot → Schedules → Running now, was removed on
 // 2026-12-21; Autopilot reads the same feed through these.
 //
 // GET /api/background supplies one section per run source, plus timers.

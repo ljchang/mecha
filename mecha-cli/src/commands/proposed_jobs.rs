@@ -119,7 +119,7 @@ fn show(p: &JobProposal) -> String {
             }
         ));
         out.push_str(
-            "if accepted   a read-only job, switched on, in Tasks → Jobs; anything it would \
+            "if accepted   a read-only job, switched on, in Autopilot → Schedules; anything it would \
              send waits in Drafts\n",
         );
     }
@@ -377,7 +377,7 @@ pub fn settle_auto(
 pub fn accepted_line(p: &JobProposal) -> String {
     let mut line = format!(
         "Job accepted automatically (auto is on): `{}` — \"{}\", {} ({}). It is switched on in \
-         Tasks → Jobs.",
+         Autopilot → Schedules.",
         p.name,
         p.description,
         next_run(p),
@@ -506,7 +506,7 @@ pub fn run(args: Args) -> Result<()> {
         Cmd::Accept { id } => {
             let p = accept(&store()?, &TriggerStore::open_default()?, &id)?;
             println!(
-                "Accepted {}: `{}` is a job now, switched on — {} ({}). Tasks → Jobs, or `mecha \
+                "Accepted {}: `{}` is a job now, switched on — {} ({}). Autopilot → Schedules, or `mecha \
                  trigger show {}`.",
                 job_proposal::short(&p.id),
                 p.name,
@@ -688,7 +688,7 @@ mod tests {
         assert_eq!(ids, want);
         for done in &s.accepted {
             assert_eq!(done.accepted_by, Some(Acceptance::Auto));
-            assert!(accepted_line(done).contains("Tasks → Jobs"));
+            assert!(accepted_line(done).contains("Autopilot → Schedules"));
         }
         // The clean one is the job it always was; the tainted one's runs
         // start as having read outside content, and its chat line says so.

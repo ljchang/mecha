@@ -4,9 +4,8 @@
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { runVerb } from './keymap.js';
-  import { sectionOf } from './background.js';
   import { RECENT, alertsClosedWith, hasMoreUnread, runListUnread, runsOf } from './autopilot.js';
-  import { openChatHref } from './background.js';
+  import { openChatHref, sectionOf } from './background.js';
   import { pauseSchedules, questionActions, questionState, readQuestions } from './run-actions.js';
   import { chatHref } from './question-resume.js';
   import Jobs from './Jobs.svelte';
@@ -131,9 +130,14 @@
   $effect(() => {
     // A new bell target can arrive between polls while Runs is open.
     const definitions = !runsView;
+    // Follow-ups draws nothing from the run feed but the pause banner, and
+    // its list polls its own route: read the feed once there, not on a timer.
+    const idle = followups;
+    let first = true;
     const refresh = () => {
       if (document.visibilityState !== 'visible') return;
-      reload();
+      if (first || !idle) reload();
+      first = false;
       if (!definitions && !resuming) refreshQuestions();
     };
     untrack(refresh);

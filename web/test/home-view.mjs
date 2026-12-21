@@ -159,7 +159,7 @@ const views = [...board.matchAll(/^\s*\['(\w+)', (?:\(t\) =>|isActionable,)/gm)]
 views.push(board.match(/const JOBS = '(\w+)'/)[1]);
 assert.ok(['actionable', 'waiting', 'jobs'].every((v) => views.includes(v)), `Tasks views parsed as ${views}`);
 const targets = [...read('Home.svelte').matchAll(/'tasks\/(\w+)'/g)].map((m) => m[1]);
-assert.ok(targets.length >= 1, 'home links into the board');
+assert.ok(targets.length >= 2, 'home links into the board from at least two places');
 for (const t of targets) assert.ok(views.includes(t), `home links to tasks/${t}, which Tasks does not have (${views})`);
 
 // Narrower than "home stays counts": home does read mail, tasks and today

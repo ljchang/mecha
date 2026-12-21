@@ -9,7 +9,7 @@
   import { taskSort } from './task-sort.svelte.js';
   import { verbOf, isHeldRepeat } from './keymap.js';
   import { HOLD_MS } from './mail-queue.svelte.js';
-  import { boardColumns, cachedPlan, captureDue, capturesTask, closed, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView } from './task-view.js';
+  import { boardColumns, cachedPlan, captureDue, capturesTask, closed, sheetAction, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView } from './task-view.js';
   import TaskControls from './TaskControls.svelte';
   import TaskBoard from './TaskBoard.svelte';
   import TaskCard from './TaskCard.svelte';
@@ -782,13 +782,11 @@
   // and Esc closes, so `n`, a sentence and ↵ is a whole capture.
   const focusOnOpen = (node) => node.focus();
   function sheetKey(e) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      adding = false;
-    } else if (e.key === 'Enter' && !e.isComposing && e.target?.closest?.('.sheet input') && !busy) {
-      e.preventDefault();
-      add();
-    }
+    const act = sheetAction(e, busy);
+    if (!act) return;
+    e.preventDefault();
+    if (act === 'close') adding = false;
+    else add();
   }
 
   function toggle(t, i) {
@@ -862,6 +860,7 @@
       <div class={arrived.warn ? 'warnline' : 'noteline holding'} role={arrived.warn ? 'alert' : 'status'}>
         {#if arrived.warn}{@render hazardGlyph()}{/if}
         <span class="grow">{arrived.text}</span>
+        {#if arrived.go}<button class="undo" onclick={() => navigate(arrived.go)}>Autopilot</button>{/if}
         <button class="undo" onclick={() => (arrived = null)} aria-label="dismiss">✕</button>
       </div>
     {/if}
