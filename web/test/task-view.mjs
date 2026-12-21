@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
 import { isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, commentAction, filterTasks, orderTasks, planGate, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
-import { openTaskPlan, takeTaskPlan } from '../src/lib/question-resume.js';
+import { openTaskPlan, takeTaskPlan, watchTaskPlans } from '../src/lib/question-resume.js';
 import { questionActions, questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
 let passed = 0;
@@ -141,21 +141,47 @@ test('the open card alone shows a clean proposal and accepts changes', () => {
 });
 
 const { default: RunQuestion } = await import('../src/lib/RunQuestion.svelte');
+test('a plan without steps keeps the question warning and offers no approval', () => {
+  for (const plan of [undefined, { steps: [] }]) {
+    const q = { ...proposal, tainted: true, plan };
+    const html = draw(parked, { questions: [q] });
+    assert.match(html, /This run read third-party content\. Someone else may have suggested this question\./);
+    assert.doesNotMatch(html, /Approve/);
+  }
+});
+
+test('an unfamiliar assignee makes no claim about who will do the step', () => {
+  const q = { ...proposal, plan: { steps: [{ by: 'packer', text: 'Count crates' }] } };
+  assert.match(draw(parked, { questions: [q] }), /unassigned<\/strong> · <bdi[^>]*>Count crates/);
+});
+
 test('Needs you opens that proposal on the task card without copying it to the route', () => {
   const html = render(RunQuestion, { props: { q: proposal, onRun: true, actions: { state: questionState() } } }).body;
   assert.match(html, /A plan with 2 steps[\s\S]*Open task card/);
   assert.match(html, /Dismiss/);
   assert.doesNotMatch(html, /Count crates|Check lamps|Which gaskets|Approve|<input/);
   const location = globalThis.location;
+  const window = globalThis.window;
   try {
     globalThis.location = {};
+    globalThis.window = new EventTarget();
     openTaskPlan(proposal);
     assert.equal(globalThis.location.hash, '#tasks/waiting?whose=both');
-    const preferredQuestion = takeTaskPlan();
+    const loads = [];
+    const leave = watchTaskPlans((id) => loads.push(id));
+    const [preferredQuestion] = loads;
     assert.equal(preferredQuestion, proposal.id);
     assert.equal(takeTaskPlan(), undefined);
     assert.match(draw(parked, { questions: [...questions, proposal], preferredQuestion }), /Plan to approve/);
+    openTaskPlan({ ...proposal, id: 'lamps' });
+    assert.deepEqual(loads, [proposal.id, 'lamps']);
+    assert.equal(takeTaskPlan(), undefined);
+    leave();
+    openTaskPlan(proposal);
+    assert.equal(takeTaskPlan(), undefined);
+    assert.equal(loads.length, 2);
   } finally {
+    globalThis.window = window;
     globalThis.location = location;
   }
 });

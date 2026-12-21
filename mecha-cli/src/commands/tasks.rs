@@ -20,6 +20,7 @@
 use anyhow::{bail, Context, Result};
 use mecha_core::capture::{self, Lane, Shape};
 use mecha_core::feature::Feature;
+use mecha_core::title::clean_label;
 use serde_json::{json, Value};
 
 use crate::closure_guard::owner_edit;
@@ -557,16 +558,6 @@ pub(crate) fn mail_title(name: &str, kind: Option<&str>, label: Option<&str>) ->
     }
     let title = clean_label(label?);
     (!title.is_empty()).then_some(title)
-}
-
-fn clean_label(label: &str) -> String {
-    // Format characters too: an unpaired bidi mark reorders the whole row.
-    let title: String = label
-        .chars()
-        .filter(|c| !mecha_core::title::is_format_char(*c))
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    title.trim().to_owned()
 }
 
 async fn list(global: &GlobalOpts, closed: bool, as_json: bool) -> Result<()> {
@@ -3837,6 +3828,10 @@ async fn work(
         let s = if parked.len() == 1 { "" } else { "s" };
         println!("it needs an answer before it can go further:\n");
         for q in &parked {
+            if let Some(line) = super::questions::plan_line(q) {
+                println!("  {line}");
+                continue;
+            }
             // The question without the goal line above it, then the goal as
             // its own row: the shown text is two paragraphs when a goal was
             // put beside the question, and printing it whole dropped the
@@ -3945,6 +3940,7 @@ pub(super) fn register_questions(
 pub(crate) struct Reach {
     /// The mail-thread reader, if this surface has one.
     mail_thread: Option<String>,
+    /// Whether this run can ask the owner to approve a plan before drafting.
     propose_plan: bool,
     /// The graph lookups present, in the order a run would reach for them.
     graph: Vec<String>,

@@ -17,7 +17,7 @@
   import TaskCard from './TaskCard.svelte';
   import { handedLine, notRunningLine, takeBoardNote } from './job-handoff.js';
   import Results from './Results.svelte';
-  import { chatHref, takeTaskPlan } from './question-resume.js';
+  import { chatHref, PLAN_VIEW, watchTaskPlans } from './question-resume.js';
   import { questionActions, questionState, readQuestions, RESUME_GRACE_POLLS, startTask, steerTask, stopTask, writeTask } from './run-actions.js';
   import RunQuestion from './RunQuestion.svelte';
   // The GTD board, over `mecha tasks …` — which reaches the graph's own
@@ -51,7 +51,7 @@
   // never skipped, or a task just completed reappears as open (review).
   let ordering = 0;
   let generation = 0;
-  async function load({ poll = false } = {}) {
+  async function load({ poll = false, planId } = {}) {
     const before = generation;
     try {
       const res = await fetch('/api/tasks');
@@ -70,15 +70,14 @@
       error = String(e?.message ?? e);
     }
     await loadQuestions();
-    if (data && questions && todo && !poll) {
-      const id = takeTaskPlan();
-      const q = id && questions.find((q) => q.id === id && q.kind === 'plan');
+    if (planId && !left && initial === PLAN_VIEW && data && questions && !error) {
+      const q = questions.find((q) => q.id === planId && q.kind === 'plan');
       const task = q && data.items.find((t) => t.id === q.task);
       if (task) {
         // A task can have moved since the run parked.
         const list = filters.find(([, matches]) => matches(task))?.[0] ?? 'waiting';
         if (filter !== list) change({ list, whose: 'both' }, true);
-        preferredQuestion = id;
+        preferredQuestion = planId;
         selected = task.id;
         cursor = { id: task.id, index: 0 };
         loadPlan(task);
@@ -234,7 +233,9 @@
   // Background reads its own server feed. On leaving that view, reload
   // the board even when this same Tasks component remains mounted.
   const needsBoard = $derived(filter !== BACKGROUND);
+  const planView = $derived(initial === PLAN_VIEW);
   $effect(() => {
+    if (planView) return watchTaskPlans((planId) => load({ planId }));
     if (needsBoard) load();
   });
   const visible = $derived((data?.items ?? []).filter((t) => t.id !== heldTask?.id && !closing.has(t.id)));

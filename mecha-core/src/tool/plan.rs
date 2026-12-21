@@ -4,6 +4,7 @@
 use super::ask::{Asker, Reply};
 use super::{Capabilities, Tool, ToolCtx, ToolOutput};
 use crate::message::{Message, Role};
+use crate::title::clean_label;
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -15,14 +16,13 @@ pub const NAME: &str = "propose_plan";
 pub const APPROVE: &str = "Approve";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProposedPlan {
     pub steps: Vec<Step>,
+    #[serde(default)]
     pub questions: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Step {
     pub text: String,
     pub by: By,
@@ -33,16 +33,31 @@ pub struct Step {
 pub enum By {
     Mecha,
     Owner,
+    #[serde(other)]
+    Unknown,
 }
 
 impl ProposedPlan {
     fn parse(input: Value) -> Result<Self, &'static str> {
         const SHAPE: &str = "Pass only `steps` (objects with `text` and `by` set to `mecha` or `owner`) and `questions` (an array of strings, empty if none).";
-        // Serde also accepts positional structs and object-form enum tags.
-        // The tool accepts only the object and string forms in its schema.
-        let steps = input.get("steps").and_then(Value::as_array).ok_or(SHAPE)?;
-        if steps.iter().any(|step| !step["by"].is_string()) {
+        // Stored plans tolerate new fields and assignees. Tool calls must
+        // match the schema, including the required (possibly empty) questions.
+        let fields = input.as_object().ok_or(SHAPE)?;
+        if fields
+            .keys()
+            .any(|k| !matches!(k.as_str(), "steps" | "questions"))
+            || !input["questions"].is_array()
+        {
             return Err(SHAPE);
+        }
+        let steps = input.get("steps").and_then(Value::as_array).ok_or(SHAPE)?;
+        for step in steps {
+            let fields = step.as_object().ok_or(SHAPE)?;
+            if fields.keys().any(|k| !matches!(k.as_str(), "text" | "by"))
+                || !matches!(step["by"].as_str(), Some("mecha" | "owner"))
+            {
+                return Err(SHAPE);
+            }
         }
         let plan: Self = serde_json::from_value(input).map_err(|_| SHAPE)?;
         if !(1..=12).contains(&plan.steps.len()) || plan.questions.len() > 5 {
@@ -72,20 +87,22 @@ impl ProposedPlan {
         format!("A plan with {steps} {noun}{questions} waits for your approval.")
     }
 
-    pub(crate) fn display(&self) -> String {
+    /// Keep each step and question on its own terminal line.
+    pub fn display(&self) -> String {
         use std::fmt::Write;
         let mut text = self.summary();
         for (i, step) in self.steps.iter().enumerate() {
             let who = match step.by {
                 By::Owner => "you",
                 By::Mecha => "mecha",
+                By::Unknown => "unassigned",
             };
-            let _ = write!(text, "\n{}. {who} · {}", i + 1, step.text);
+            let _ = write!(text, "\n{}. {who} · {}", i + 1, clean_label(&step.text));
         }
         if !self.questions.is_empty() {
             text.push_str("\nmecha could not answer:");
             for question in &self.questions {
-                let _ = write!(text, "\n- {question}");
+                let _ = write!(text, "\n- {}", clean_label(question));
             }
         }
         text

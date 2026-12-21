@@ -13,7 +13,7 @@
 //! start a run.
 
 use anyhow::{bail, Context, Result};
-use mecha_core::questions::{ParkingAsker, Question, QuestionStore};
+use mecha_core::questions::{ParkingAsker, Question, QuestionKind, QuestionStore};
 use mecha_core::session::{Record, Session};
 
 use crate::setup::{staged_ids, withhold_tool};
@@ -151,6 +151,17 @@ fn list(all: bool) -> Result<()> {
 /// it: a `chat` question is answered in the web app, as `show` says.
 const WEB_ONLY: &str = "web";
 
+/// Keep approval out of every summary until the owner can see the steps.
+pub(super) fn plan_line(q: &Question) -> Option<String> {
+    (q.kind == QuestionKind::Plan).then(|| {
+        format!(
+            "{} (see `mecha questions show {}`)",
+            q.asked(),
+            short(&q.id)
+        )
+    })
+}
+
 /// One question, one line of `questions list`.
 fn list_line(q: &Question) -> String {
     // The taint marker is not decoration. A question is composed by a
@@ -170,20 +181,33 @@ fn list_line(q: &Question) -> String {
         q.status,
         mark,
         web,
-        q.summary()
+        plan_line(q).unwrap_or_else(|| q.summary())
     )
 }
 
 fn show(id: &str) -> Result<()> {
     let q = store()?.find(id)?;
-    warn_if_tainted(&q);
-    // The question without the goal line rendered above it — the goal is
-    // printed once, as its typed row below, rather than twice.
-    println!("{}\n", q.asked());
-    for opt in &q.options {
+    let options = if q.kind == QuestionKind::Plan {
+        if q.taint.untrusted {
+            eprintln!("{TAINT_WARNING}");
+        }
+        if let Some(plan) = q.plan.as_ref().filter(|p| !p.steps.is_empty()) {
+            println!("{}\n", plan.display());
+            q.options.as_slice()
+        } else {
+            println!("{}\n", q.asked());
+            &[]
+        }
+    } else {
+        warn_if_tainted(&q);
+        // The goal is printed once, as its typed row below.
+        println!("{}\n", q.asked());
+        q.options.as_slice()
+    };
+    for opt in options {
         println!("  - {opt}");
     }
-    if !q.options.is_empty() {
+    if !options.is_empty() {
         println!();
     }
     println!("id       {}", q.id);
@@ -225,6 +249,9 @@ fn show(id: &str) -> Result<()> {
     Ok(())
 }
 
+const TAINT_WARNING: &str =
+    "⚠ third-party content was in this conversation when the question was asked.";
+
 /// Say so when the asking conversation held third-party content.
 ///
 /// **A question is an inbound request for information, and an injected model
@@ -242,7 +269,7 @@ fn show(id: &str) -> Result<()> {
 fn warn_if_tainted(q: &Question) {
     if q.taint.untrusted {
         eprintln!(
-            "⚠ third-party content was in this conversation when the question was asked.\n\
+            "{TAINT_WARNING}\n\
              \x20 Read the question itself as possibly not the assistant's own — an injected\n\
              \x20 run asks well-formed questions too.\n"
         );
@@ -692,7 +719,8 @@ async fn answer_and_resume(
     }
     if let Some(next) = asker.parked().first() {
         if let Ok(nq) = questions.get(next) {
-            println!("it needs another answer:\n\n  {}\n", nq.question.trim());
+            let line = plan_line(&nq).unwrap_or_else(|| nq.question.trim().to_owned());
+            println!("it needs another answer:\n\n  {line}\n");
             println!("  mecha questions answer {} \"...\"", short(&nq.id));
             return Ok(());
         }

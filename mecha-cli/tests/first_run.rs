@@ -118,6 +118,7 @@ fn run(home: &Home, args: &[&str], with_key: bool, hosted: bool) -> Output {
         .env_remove("MECHA_MAIL_DIR")
         .env_remove("MECHA_GOOGLE_DIR")
         .env_remove("MECHA_OUTLOOK_DIR")
+        .env_remove("MECHA_QUESTIONS_DIR")
         // A developer's own key would make `provider-credential` disappear
         // and the test pass for the wrong reason on their machine and fail
         // in CI. Removed rather than blanked: an empty value is a
@@ -1019,6 +1020,37 @@ fn a_workspace_containing_the_mecha_home_is_refused_with_a_reason() {
         said.contains("project directory"),
         "and say what to do instead: {said}"
     );
+}
+
+#[test]
+fn questions_list_points_to_show_and_show_warns_before_the_clean_plan() {
+    let home = Home::new("questions-plan");
+    let dir = home.path().join("questions");
+    std::fs::create_dir(&dir).unwrap();
+    // No taint snapshot. The warning must survive an older writer too.
+    std::fs::write(
+        dir.join("q-lamps.json"),
+        r#"{"id":"q-lamps","status":"open","kind":"plan","session_id":"crates",
+        "question":"A plan with 2 steps and 1 question waits for your approval.",
+        "options":["Approve"],"asked_at":"2026-12-01T00:00:00Z",
+        "plan":{"steps":[{"by":"mecha","text":"Count\ncr\u202eates"},
+                         {"by":"owner","text":"Check\u001blamps"}],
+                "questions":["Which\tgas\u200bkets?"]}}"#,
+    )
+    .unwrap();
+    let list = mecha(&home, &["questions", "list"]);
+    assert!(list.status.success(), "{list:?}");
+    let line = String::from_utf8(list.stdout).unwrap();
+    assert!(line.contains("A plan with 2 steps and 1 question waits for your approval. (see `mecha questions show lamps`)"), "{line}");
+    assert!(!line.contains("Approve") && !line.contains("Count"));
+
+    let show = mecha(&home, &["questions", "show", "lamps"]);
+    assert!(show.status.success(), "{show:?}");
+    assert!(String::from_utf8(show.stderr)
+        .unwrap()
+        .contains("⚠ third-party content was in this conversation when the question was asked."));
+    let body = String::from_utf8(show.stdout).unwrap();
+    assert!(body.contains("1. mecha · Count crates\n2. you · Check lamps\nmecha could not answer:\n- Which gaskets?\n\n  - Approve"), "{body}");
 }
 
 #[test]

@@ -7408,8 +7408,12 @@ stops the run. `Question.kind` is a wire format. Missing or unknown
 words load as `ask`. For `plan`, `Question.question` holds a sentence
 the harness builds from counts, and the only option is `Approve`.
 That keeps the model's words out of listings, Activity and the bell.
-`Question.plan` holds the steps and open questions. Only an open task
-card shows them, in **What mecha wrote**. `proposalGate` requires a
+`Question.plan` loads tolerantly so a new field or assignee cannot strand
+a parked run. An unknown `By` displays as `unassigned`, while
+`ProposedPlan::parse` checks tool input strictly. `mecha questions show`
+prints the steps and open questions after warning about untrusted or
+unknown sources. On the web, only an open task card shows them, in
+**What mecha wrote**. `proposalGate` requires a
 tap after a warning if outside content was present or the source is
 unknown. Revealing one question never reveals the next. The owner
 must see the plan before approving it. A comment answers the same

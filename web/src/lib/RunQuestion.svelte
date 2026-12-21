@@ -14,7 +14,7 @@
   const canSubmit = $derived(!busy && answer.trim() && (!plan || planShown || answer !== 'Approve'));
 </script>
 
-{#if !plan && q.tainted}
+{#if q.tainted && !(plan && q.plan?.steps?.length)}
   <!-- A plausible question can be a stranger's instruction. Warn before
        the owner chooses an option or supplies their own words. -->
   <div class="warn">

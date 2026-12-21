@@ -313,6 +313,16 @@ pub fn tidy(raw: &str) -> Option<String> {
     Some(format!("{}…", cut.trim_end()))
 }
 
+/// Keep a label on one terminal line. An unpaired bidi mark can reorder the whole row.
+pub fn clean_label(label: &str) -> String {
+    let title: String = label
+        .chars()
+        .filter(|c| !is_format_char(*c))
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    title.trim().to_owned()
+}
+
 /// Unicode format characters (`Cf`) that survive [`char::is_control`].
 ///
 /// The bidi controls and isolates, the zero-width set, the byte-order mark,

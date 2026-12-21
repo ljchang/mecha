@@ -51,8 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Gather material and draft** tasks now offer to start with a plan.
-  Open the task card to see who does each step, approve the plan or
-  answer with changes. You still review the draft before sending.
+  Open the task card or run `mecha questions show <id>` to see who does
+  each step before you approve the plan or answer with changes. You still
+  review the draft before sending.
 
 - Task cards now offer to look up answers or help you contact someone.
   On a **Shared** task, mecha can find contact details or prepare a draft

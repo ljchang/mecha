@@ -904,6 +904,31 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_from_a_newer_writer_still_lists_and_resumes() {
+        let (_dir, store) = store("future-plan");
+        std::fs::write(
+            store.path("q-crates").unwrap(),
+            r#"{"id":"q-crates","status":"open","kind":"plan","session_id":"lamps",
+            "question":"A plan with 1 step waits for your approval.","options":["Approve"],
+            "asked_at":"2026-12-01T00:00:00Z","plan":{"extra":true,
+            "steps":[{"text":"Count crates","by":"packer","extra":1}]}}"#,
+        )
+        .unwrap();
+        let q = store.get("q-crates").unwrap();
+        assert_eq!(store.items().unwrap()[0].id, q.id);
+        let plan = q.plan.unwrap();
+        assert!(plan.questions.is_empty());
+        assert!(plan.display().contains("1. unassigned · Count crates"));
+        store.answer(&q.id, APPROVE).unwrap();
+        let saved = store.get(&q.id).unwrap();
+        assert_eq!(saved.session_id, "lamps");
+        assert_eq!(
+            saved.resume_text(saved.answer.as_deref().unwrap()),
+            "The owner approved the plan. Do your steps now."
+        );
+    }
+
+    #[test]
     fn dismissing_a_legacy_question_preserves_the_ask_and_never_begins_a_turn() {
         let (_dir, store) = store("dismiss");
         std::fs::write(

@@ -231,7 +231,7 @@
             {#if approval.show}
               <ol>
                 {#each proposal.steps as step}
-                  <li><strong>{step.by === 'owner' ? 'you' : 'mecha'}</strong> · <bdi>{step.text}</bdi></li>
+                  <li><strong>{step.by === 'owner' ? 'you' : step.by === 'mecha' ? 'mecha' : 'unassigned'}</strong> · <bdi>{step.text}</bdi></li>
                 {/each}
               </ol>
               {#if proposal.questions?.length}
