@@ -617,8 +617,8 @@ that design, it says so, and it is built once.
    proposal, approval and edit are in the question store with their
    times, and a step's state changes are in the transcript, so the task
    log gains no event for them yet; they move to the log with the steps'
-   move to the memory store. Task runs recording to memory is the next
-   piece.
+   move to the memory store.
+   **2026-12-21.** With memory enabled, fresh board runs now record observations in the home store, except when parked. Resumes add none.
 7. **Asks as one list**, and their listing in the morning briefing. The
    bell is the channel (W5); the briefing only lists what is still open
    (W9). This is the Needs you section

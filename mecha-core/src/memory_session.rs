@@ -537,6 +537,7 @@ impl SessionMemory {
                 &memory,
                 &self.access(),
                 &run.id,
+                state.tool_created,
             )?;
             let seal = Seal {
                 frozen_digest: run.id.clone(),

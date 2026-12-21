@@ -1,8 +1,76 @@
-//! Shared fail-closed profile for explicit ordinary memory surfaces.
+//! Explicit memory profiles and the shared one-shot recording lifecycle.
 use crate::GlobalOpts;
 use anyhow::{Context, Result};
-use mecha_core::{config::Config, memory_session::SessionMemory, session::SessionKind};
+use mecha_core::{
+    config::Config,
+    memory_session::{SessionMemory, SessionMemoryReport, SessionMemoryRun},
+    session::{Session, SessionKind},
+};
 use std::path::Path;
+
+/// A fresh one-shot attachment. The same begin claim and seal serve explicit
+/// runs and board work. Only explicit runs may replace a registered tool.
+pub(super) struct RunMemory {
+    memory: SessionMemory,
+    run: SessionMemoryRun,
+}
+
+impl RunMemory {
+    pub(super) fn begin(
+        memory: SessionMemory,
+        prepared: &mut crate::setup::Prepared,
+        session: &Session,
+        prompt: &str,
+        goal: Option<&mecha_core::goal::GoalRef>,
+        invite: bool,
+    ) -> Result<Self> {
+        let agent = &mut prepared.agent;
+        let ctx = &agent.context().tools;
+        memory.validate_session_grants(session, &ctx.grants.all())?;
+        let run = memory.begin(
+            session,
+            prompt,
+            goal.context("ordinary memory requires a confirmed goal")?,
+        )?;
+        let attached = Self { memory, run };
+        let task = session.meta.kind == Some(SessionKind::Task);
+        // Registry::insert replaces by name. A task's existing GoalContext
+        // answers about the board goal, and TrackedTool refuses all calls
+        // with legacy examples. Keep the original surface in either case.
+        if task
+            && (agent.registry().get("goal_context").is_some()
+                || agent
+                    .registry()
+                    .get(mecha_core::memory_session::SEARCH_NAME)
+                    .is_some()
+                || !ctx.goal_examples.is_empty())
+        {
+            return Ok(attached);
+        }
+        let tool = match attached.memory.goal_memory(&attached.run) {
+            Ok(tool) => tool,
+            Err(_) if task => {
+                eprintln!("memory: recall is unavailable for this run");
+                return Ok(attached);
+            }
+            Err(error) => return Err(error),
+        };
+        if invite {
+            // One tool under one name, as the invitation promises.
+            agent.registry_mut().remove("goal_context");
+            agent.registry_mut().insert(std::sync::Arc::new(
+                mecha_core::memory_session::SearchTool { inner: tool },
+            ));
+        } else {
+            agent.registry_mut().insert(tool);
+        }
+        Ok(attached)
+    }
+
+    pub(super) fn finish(&self) -> SessionMemoryReport {
+        self.memory.finish(&self.run)
+    }
+}
 
 pub(crate) struct GraphSelection {
     pub server: mecha_core::config::McpServerConfig,

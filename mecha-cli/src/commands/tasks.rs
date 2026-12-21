@@ -3183,6 +3183,69 @@ fn what_to_continue(
     }
 }
 
+#[cfg(feature = "memory-prototype")]
+fn begin_task_memory(
+    prepared: &mut setup::Prepared,
+    session: &mecha_core::session::Session,
+    seed: &str,
+    goal: Option<&mecha_core::goal::GoalRef>,
+) -> Option<super::memory_profile::RunMemory> {
+    use mecha_core::{memory_home, memory_session::SessionMemory};
+    if session.meta.kind != Some(mecha_core::session::SessionKind::Task)
+        || !mecha_core::feature::switched_on(&prepared.config, Feature::Memory)
+    {
+        return None;
+    }
+    let open = || -> Result<_> {
+        let request = memory_home::request(&mecha_core::work::mecha_home()?)?;
+        SessionMemory::open(&request, &prepared.workspace)
+    };
+    match open().and_then(|memory| {
+        super::memory_profile::RunMemory::begin(memory, prepared, session, seed, goal, false)
+    }) {
+        Ok(run) => Some(run),
+        Err(error) => {
+            eprintln!(
+                "memory: this run was not recorded ({})",
+                error.to_string().replace(['\r', '\n'], " ")
+            );
+            None
+        }
+    }
+}
+
+#[cfg(feature = "memory-prototype")]
+fn finish_task_memory(memory: super::memory_profile::RunMemory, parked: bool) {
+    use mecha_core::memory_session::{SessionMemoryReason, SessionMemoryStatus};
+    // Authority::check_seal checks the whole file. Answering the question
+    // appends to that file and would invalidate every dependent recall.
+    if parked {
+        eprintln!(
+            "memory: this run was not recorded (answering the question will extend the session)"
+        );
+        return;
+    }
+    let report = memory.finish();
+    match report.status {
+        SessionMemoryStatus::Retained => {}
+        SessionMemoryStatus::Pending => eprintln!(
+            "memory: recording is pending. Retry with `mecha memory-session retry {}`",
+            report.run_id
+        ),
+        SessionMemoryStatus::Unavailable | SessionMemoryStatus::Forgotten => {
+            let reason = match report.reason {
+                Some(SessionMemoryReason::SourceUnavailable) => "the source could not be verified",
+                Some(SessionMemoryReason::RecordingUnavailable) => {
+                    "the recording could not be verified"
+                }
+                Some(SessionMemoryReason::AdmissionUnavailable) => "the store is unavailable",
+                Some(SessionMemoryReason::Withdrawn) | None => "the recording is unavailable",
+            };
+            eprintln!("memory: this run was not recorded ({reason})");
+        }
+    }
+}
+
 /// Hand one task to the agent: a seeded run whose subject is the task.
 ///
 /// The shape is `mail draft`'s, one noun over — a fresh `Conversation`, a
@@ -3527,6 +3590,36 @@ async fn work(
         true,
     )?;
 
+    // Freeze the seed after withholding the update and adding questions.
+    // The optional reader is read-only and supplies no Reach pointer.
+    let mut reach = Reach::of(prepared.agent.registry());
+    if setup::works_unasked(&opts, !unattended, prepared.config.tools.permission_mode) {
+        reach.unasked = Reach::unasked_in(
+            prepared.agent.registry(),
+            &setup::work_folder_approver(&prepared.config),
+        );
+    }
+    // **What the owner just did, said to the run.** A hand-over is a change of
+    // posture, not a new task: the plan is already above this in the same
+    // conversation, so restating it would replace what was agreed with a
+    // paraphrase of it — the compaction lesson, arriving through a door where
+    // nothing was even under pressure.
+    let today = board["today"].as_str().unwrap_or_default();
+    let (seed, noted) = seed_for(
+        Opening::of(resume.is_some(), pick_up),
+        &task,
+        today,
+        note,
+        unattended,
+        &reach,
+    );
+    #[cfg(feature = "memory-prototype")]
+    let memory = if resume.is_none() {
+        begin_task_memory(&mut prepared, &session, &seed, convo.goal_anchor.as_ref())
+    } else {
+        None
+    };
+
     // **After every registry mutation, not before.** `RunConfig::of` snapshots
     // the tool list at call time, so appending it earlier recorded a surface
     // that never existed — one still holding `kg_task_update` and still
@@ -3599,30 +3692,6 @@ async fn work(
     );
     eprintln!("{name}");
 
-    // **After every registry mutation**, for the same reason `RunConfig::of`
-    // is: what the seed may point at is what the run can actually dispatch,
-    // and this surface has had a tool taken off it (D6) and one added (D13).
-    let mut reach = Reach::of(prepared.agent.registry());
-    if setup::works_unasked(&opts, !unattended, prepared.config.tools.permission_mode) {
-        reach.unasked = Reach::unasked_in(
-            prepared.agent.registry(),
-            &setup::work_folder_approver(&prepared.config),
-        );
-    }
-    // **What the owner just did, said to the run.** A hand-over is a change of
-    // posture, not a new task: the plan is already above this in the same
-    // conversation, so restating it would replace what was agreed with a
-    // paraphrase of it — the compaction lesson, arriving through a door where
-    // nothing was even under pressure.
-    let today = board["today"].as_str().unwrap_or_default();
-    let (seed, noted) = seed_for(
-        Opening::of(resume.is_some(), pick_up),
-        &task,
-        today,
-        note,
-        unattended,
-        &reach,
-    );
     // Both continuing seeds fold: a chat stopped mid-turn and then handed
     // over ends on its tool results exactly as a stopped run does.
     let recorded = seed_the_run(&mut convo, &session, seed, noted, resume.is_some())?;
@@ -3712,6 +3781,13 @@ async fn work(
         if let Err(e) = session.record_outcome(o) {
             eprintln!("warning: this run's outcome was not recorded: {e:#}");
         }
+    }
+    #[cfg(feature = "memory-prototype")]
+    if let Some(memory) = memory {
+        let parked = outcome
+            .as_ref()
+            .is_ok_and(|o| o.stop_cause == mecha_core::agent::StopCause::Parked);
+        finish_task_memory(memory, parked);
     }
     // Taint lives on the conversation and a tool cannot see it, so the
     // snapshot is stamped on afterwards. The run ended at the question, so

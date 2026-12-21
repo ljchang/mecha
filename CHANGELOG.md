@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- With `memory-prototype` and `[features] memory = true`, fresh
+  `mecha tasks work` runs save observations in the encrypted home store.
+  The opening instruction counts as outside content. Parked and resumed
+  runs are excluded. An unavailable store does not stop the task.
+
 - `mecha tasks list` keeps source labels on one line, removes invisible
   formatting marks and clips the name under a mail title.
 - **Tasks you create from mail** show the summary or subject above the
