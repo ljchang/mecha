@@ -18,7 +18,7 @@ static ENV: Mutex<()> = Mutex::new(());
 /// list `mecha_core::work::tests` keeps, for the same reason: a developer
 /// with one exported would otherwise run a moved-home test against a real
 /// store.
-const STORE_OVERRIDES: [&str; 8] = [
+const STORE_OVERRIDES: [&str; 9] = [
     "MECHA_OUTBOX_DIR",
     "MECHA_QUESTIONS_DIR",
     // Tasks → Background's endpoint test reads the default trigger store
@@ -31,6 +31,7 @@ const STORE_OVERRIDES: [&str; 8] = [
     // exported, the two halves would land in different places (review of
     // #952).
     "MECHA_JOB_PROPOSALS_DIR",
+    "MECHA_BROWSE_PROPOSALS_DIR",
     "MECHA_LEARNING_DIR",
     // The comparison store's (#357): exported, every test that
     // moves the home would share one real directory outside it.

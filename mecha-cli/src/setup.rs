@@ -3590,8 +3590,8 @@ pub fn register_proposed_jobs(
 /// browses (`BROWSER-DESIGN.md` §8 item 3, BR4).
 ///
 /// Only beside `browse` itself: where the browser is off, turned off in
-/// `[tools]` or cannot start, a release could not run. And only from the web chat, whose process
-/// lands the answer in the conversation that asked
+/// `[tools]` or cannot start, a release could not run. And only from the web
+/// chat, whose process lands the answer in the conversation that asked
 /// (`serve::chat::spawn_browse_answers`); a surface that could not bring the
 /// answer back must not offer to ask.
 pub fn register_proposed_browses(
@@ -4098,6 +4098,63 @@ mod file_embedder_tests {
         assert!(file_embedder(&cfg).is_some());
         cfg.features.0.insert("documents".into(), false);
         assert!(file_embedder(&cfg).is_none(), "switched off");
+    }
+}
+
+#[cfg(test)]
+mod proposed_browse_tests {
+    use super::*;
+
+    struct Named(&'static str);
+    #[async_trait::async_trait]
+    impl mecha_core::tool::Tool for Named {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn description(&self) -> &str {
+            "a stand-in"
+        }
+        fn input_schema(&self) -> serde_json::Value {
+            serde_json::json!({"type": "object"})
+        }
+        async fn call(
+            &self,
+            _: serde_json::Value,
+            _: &mecha_core::tool::ToolCtx,
+        ) -> Result<mecha_core::tool::ToolOutput> {
+            unreachable!("never called")
+        }
+    }
+
+    /// Offered beside `browse` and nowhere else: without the browser a
+    /// release could not run.
+    #[test]
+    fn a_browse_is_proposed_only_where_one_could_run() {
+        let _home = crate::testenv::HomeGuard::new("proposed-browse-offer");
+        for (beside, offered) in [("browse", true), ("fs_read", false)] {
+            let mut agent = crate::commands::serve::test_agent();
+            agent.registry_mut().insert(Arc::new(Named(beside)));
+            assert_eq!(
+                register_proposed_browses(&mut agent, &Config::default()),
+                None
+            );
+            let held = agent.registry().get("propose_browse").is_some();
+            assert_eq!(held, offered, "beside {beside}");
+        }
+    }
+
+    /// Only `serve` lands an answer, so only `serve` may offer the asking. A
+    /// terminal chat that proposed one would never hear back.
+    #[test]
+    fn no_terminal_surface_offers_to_propose_a_browse() {
+        assert!(include_str!("commands/serve/chat.rs").contains("register_proposed_browses("));
+        for source in [
+            include_str!("tui/mod.rs"),
+            include_str!("commands/chat.rs"),
+            include_str!("commands/run.rs"),
+        ] {
+            assert!(!source.contains("register_proposed_browses"));
+        }
     }
 }
 

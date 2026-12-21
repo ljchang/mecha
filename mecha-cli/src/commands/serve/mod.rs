@@ -208,6 +208,9 @@ struct WebState {
     gate: Arc<gate::Gate>,
 }
 
+#[cfg(test)]
+pub(crate) use chat::test_agent;
+
 /// Start this binary on `args` as a process that outlives this one, and wait
 /// a short while for `announced`: whether it came true, or an error carrying
 /// the child's own reason when the child refused. For a command that starts

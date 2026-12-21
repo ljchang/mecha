@@ -219,10 +219,23 @@ async fn accept(opts: &GlobalOpts, id: &str) -> Result<BrowseProposal> {
 /// released the proposal or refused to.
 async fn accept_in_background(id: &str) -> Result<String> {
     let store = BrowseProposalStore::open_default()?;
-    let id = store.find(id)?.id;
+    let p = store.find(id)?;
+    // Asked here, because the watch below takes "no longer proposed" as the
+    // child's doing: an item decided earlier would read as released now.
+    ensure!(
+        p.is_proposed(),
+        "{} was already decided ({})",
+        browse_proposal::short(&p.id),
+        p.status
+    );
+    let id = p.id;
     let started = super::serve::start_detached(
         &["browses".into(), "accept".into(), "--".into(), id.clone()],
-        || store.get(&id).is_ok_and(|p| !p.is_proposed()),
+        || {
+            store
+                .get(&id)
+                .is_ok_and(|p| !p.is_proposed() && p.status != browse_proposal::REJECTED)
+        },
     )
     .await?;
     let short = browse_proposal::short(&id);
@@ -348,6 +361,24 @@ mod tests {
         assert!(!said.contains("had also read content from outside"));
         assert!(show(&proposed("x", true)).contains("had also read content from outside"));
         assert!(title(&p).chars().count() <= TITLE_CHARS + 1);
+    }
+
+    /// A second click is told so, and starts no process.
+    #[tokio::test]
+    async fn a_decided_browse_is_not_reported_as_released() {
+        let _home = crate::testenv::HomeGuard::new("browses-twice");
+        let store = BrowseProposalStore::open_default().unwrap();
+        let taint = Taint {
+            private: true,
+            untrusted: false,
+        };
+        let task = browse_proposal::admit("x").unwrap();
+        let p = store
+            .propose(task, "chat-1", "call-1", taint, Utc::now())
+            .unwrap();
+        store.reject(&p.id, "no", Utc::now()).unwrap();
+        let e = accept_in_background(&p.id).await.unwrap_err().to_string();
+        assert!(e.contains("already decided (rejected)"), "{e}");
     }
 
     #[test]

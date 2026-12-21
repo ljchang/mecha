@@ -3984,17 +3984,6 @@ mod tests {
     /// No store is no finding, and neither is a proposal left waiting; a
     /// record that cannot be read is one, because it stops every new proposal.
     #[test]
-    fn a_browse_proposal_store_is_a_finding_only_when_it_cannot_be_read_whole() {
-        let dir = crate::testdir::TestDir::new("doctor-browses");
-        let root = dir.join("browse-proposals");
-        assert!(check_browse_proposals(&root).is_empty());
-        crate::browse_proposal::BrowseProposalStore::open(&root).unwrap();
-        assert!(check_browse_proposals(&root).is_empty());
-        std::fs::write(root.join("x.json"), "{").unwrap();
-        assert_eq!(check_browse_proposals(&root).len(), 1);
-    }
-
-    #[test]
     fn the_job_proposal_store_is_a_finding_only_when_it_cannot_be_read_whole() {
         let root = std::env::temp_dir().join(format!("mecha-doctor-jp-{}", uuid::Uuid::new_v4()));
         assert!(check_job_proposals(&root).is_empty());
@@ -4014,6 +4003,18 @@ mod tests {
             .summary
             .contains("1 proposed job record could not be read"));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The same for the proposed browses.
+    #[test]
+    fn a_browse_proposal_store_is_a_finding_only_when_it_cannot_be_read_whole() {
+        let dir = crate::testdir::TestDir::new("doctor-browses");
+        let root = dir.join("browse-proposals");
+        assert!(check_browse_proposals(&root).is_empty());
+        crate::browse_proposal::BrowseProposalStore::open(&root).unwrap();
+        assert!(check_browse_proposals(&root).is_empty());
+        std::fs::write(root.join("x.json"), "{").unwrap();
+        assert_eq!(check_browse_proposals(&root).len(), 1);
     }
 
     /// FileVault off is a finding where the Mac's vault is installed, and

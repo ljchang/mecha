@@ -9485,6 +9485,22 @@ pub(super) async fn test_workspace(chat: &ChatState, key: &str) -> PathBuf {
         .clone()
 }
 
+/// An agent holding no tools, for a test of what gets registered on one.
+#[cfg(test)]
+pub(crate) fn test_agent() -> Agent {
+    Agent::new(
+        Box::new(Answers("ok")),
+        mecha_core::tool::Registry::new(),
+        Arc::new(mecha_core::tool::ModeApprover {
+            mode: PermissionMode::ReadOnly,
+        }),
+        ToolCtx::default(),
+        answering_config(true).agent,
+        Some("m".into()),
+    )
+    .unwrap()
+}
+
 /// What a switch looks like to a chat's next turn: its follower now holds a
 /// new binding — `model`, behind a loopback URL or (`local` false) a cloud
 /// one — under the next generation, as `Follower::follow` would install it.
