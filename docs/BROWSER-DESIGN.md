@@ -963,8 +963,9 @@ what narrow the first step; nothing here removes the second.
      install other bytes under the pinned version, the pin wins, the start stays
      refused, and the remedy is a new pin in mecha, not a command of the
      owner's. `mecha features enable browser` asks the same before it
-     builds (`Vm::all_but_the_image`). So a missing kernel refuses the start and
-     is not BRM4's case, which is only what mecha itself builds. `vminit`
+     builds (`Vm::all_but_the_image`). So a missing kernel refuses the start:
+     the owner's own command supplies it. BRM4's case is only what `mecha
+     features enable browser` supplies, built or pulled. `vminit`
      is named to `container` by digest (`vm::VMINIT`) and pulled by `mecha
      features enable browser` when `container` does not hold it
      (`vm::hold_vminit`). A start that finds it missing goes on without

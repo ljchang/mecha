@@ -854,6 +854,10 @@ browser's image, its default kernel, which is 1.7.1's byte for byte, and
 - **New: the first `run` after a pin move pulls `vminit`**, 61.5 MB,
   inside that run. It was at 82% at 52 s, so the browser's 60 s boot limit
   refused the start. `mecha features enable browser` pulls it now.
+- An image pulled by tag and digest is listed without its tag. `container
+  image list --format json` names this one, in `configuration.name`,
+  `ghcr.io/apple/containerization/vminit@sha256:30b01c0bc96b66d49db90bbd47e9e50b7f095cbf9a9c4bff0a6a84717ee998b9`.
+  `vm::vminit_image` rests on that; check it at the next pin move.
 - **The VM gateway's address (`192.168.64.1`) is on the Mac only while a
   networked VM runs**, seen by starting and deleting one.
 - Not run again: M-C7's vsock port scan. The browser's own filter, which
