@@ -74,18 +74,21 @@ Traps from these:
   version could not record the run every plan parks on. Before reusing
   a recorder, ask what its seal covers and whether the thing it covers
   can still grow.
-- **The suite that runs on every push does not build the feature.** The
-  ordinary checks compile without `memory-prototype`, so a green full
-  suite said nothing about any of the memory changes. The `memory`
-  workflow is started by hand; it was run on each of the three
-  branches before merging. A check that does not build the code under
-  review is not evidence about it.
+- **The suite that runs on every push builds the feature but never runs
+  its tests.** `clippy` compiles `memory-prototype` on every push
+  (`--all-features`), so a break in compilation is caught; nothing runs
+  the feature's tests, and nothing builds `prototypes/memory` at all.
+  The `memory` workflow is started by hand; it was run on each of the
+  three branches before merging. A check that compiles the code under
+  review is not evidence that it behaves.
 - **`cmd; cmd; git push` pushes a failing tree.** One commit of #1184
   went up with two tests still expecting old wording, because the
   chain used `;`. Chain the tests and the push with `&&`.
 - **A default that reads clean hides in a partly written record.** Five
   stores armed an absent taint and none armed an object stating one
-  axis, because `Taint` fills a missing field with false. Three review
+  axis, because `Taint` fills a missing field with false; the sixth,
+  the outbox, read an absent taint as clean too, and it is the one
+  that warns before a send. Three review
   passes each found the next store. When a rule is "unknown is never
   clean", test the half-written record as well as the missing one, in
   every store that holds the type.
