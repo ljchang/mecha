@@ -541,16 +541,22 @@
   // the agent is working it. Cached per task so reopening a card is instant
   // and a board of twenty tasks does not read twenty transcripts.
   let plans = $state({});
-  async function loadPlan(t) {
-    if (!t.session) return;
+  // Never show an earlier conversation's steps under this one's warning.
+  function planFor(t) {
+    const cached = plans[t.id];
+    return cached?.session === t.session ? cached?.items : undefined;
+  }
+
+  async function loadPlan({ id, session }) {
+    if (!session) return;
     try {
       const res = await fetch('/api/tasks/plan', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ session: t.session }),
+        body: JSON.stringify({ session }),
       });
       if (!res.ok) return;
-      plans[t.id] = (await res.json()).todo ?? [];
+      plans[id] = { session, items: (await res.json()).todo ?? [] };
     } catch {
       // A plan that will not load is not a task without one; the card simply
       // shows no plan rather than claiming there is none.
@@ -648,11 +654,8 @@
         await new Promise((r) => setTimeout(r, 5000));
         if (left || !needsBoard) break;
         await load({ poll: true });
-        // While a run is in flight its plan is the thing worth watching, so
-        // an open card follows it rather than showing where it started.
-        // Every task in flight, not only the open one: the collapsed card
-        // now shows the `[~]` item and tells `planning` from `working`, and
-        // both read from this. There is rarely more than one.
+        // An open card follows the steps. A collapsed card uses only
+        // the presence of a plan to tell planning from working.
         for (const t of (data?.items ?? []).filter(running)) {
           await loadPlan(t);
         }
@@ -675,7 +678,7 @@
     if (!needsBoard) return;
     const live = (data?.items ?? []).filter(running);
     if (!live.length) return;
-    for (const t of live) if (!plans[t.id]) loadPlan(t);
+    for (const t of live) if (!planFor(t)) loadPlan(t);
     watch();
   });
 
@@ -802,7 +805,7 @@
       move={(task, status) => { pointAt(i); holdStatus(task, status); }}
       up={canOrder && i > 0 ? () => reorder(t.id, i - 1) : undefined}
       down={canOrder && i < tasks.length - 1 ? () => reorder(t.id, i + 1) : undefined}
-      {setStatus} {busy} {starting} plan={plans[t.id]} questions={questions && questionsFor(t)}
+      {setStatus} {busy} {starting} plan={planFor(t)} questions={questions && questionsFor(t)}
       {actions} review={filter === JOBS} {stopMecha} {askMecha} {runInBackground}
       source={openSource === t.id ? sources[t.id] : null} toggleSource={() => toggleSource(t)}
       draft={notes[t.id]} editNote={(text) => notes[t.id] = text}

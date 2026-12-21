@@ -55,12 +55,9 @@ assert.equal(AGENT, 'mecha');
 assert.deepEqual(CLOSED_STATUSES, ['done', 'dropped']);
 assert.deepEqual(QUIET_STOPS, ['interrupted', 'parked', 'stopped', 'shutdown']);
 const board = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/lib/task-view.js'), 'utf8');
-assert.match(
-  board,
-  /import \{ AGENT, CLOSED_STATUSES, QUIET_STOPS \} from '\.\/background\.js'/,
-  'Tasks imports the shared words',
-);
-for (const name of ['AGENT', 'CLOSED_STATUSES', 'QUIET_STOPS']) {
+const shared = board.match(/import \{([^}]+)\} from '\.\/background\.js'/)?.[1].split(',').map((s) => s.trim());
+for (const name of ['AGENT', 'CLOSED_STATUSES', 'QUIET_STOPS', 'taintBadge']) {
+  assert.ok(shared?.includes(name), 'Tasks imports ' + name);
   assert.doesNotMatch(board, new RegExp(`const ${name}\\s*=`), `Tasks keeps its own ${name}`);
 }
 assert.doesNotMatch(board, /\['interrupted', 'parked'/, 'Tasks spells the quiet stops out again');

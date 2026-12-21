@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
-import { isHarnessMailName, taskTitle, boardColumns, columnOf, commentAction, filterTasks, orderTasks, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
+import { isHarnessMailName, taskTitle, boardColumns, columnOf, commentAction, filterTasks, orderTasks, planGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
 import { questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
 let passed = 0;
@@ -96,6 +96,62 @@ const { default: Card } = await import('../src/lib/TaskCard.svelte');
 const draw = (t, extra = {}) => render(Card, {
   props: { t, open: true, questions: [], actions: { state: questionState() }, comment: '', starting: null, ...extra },
 }).body;
+
+const plan = [
+  { status: 'completed', content: 'Count the lamps' },
+  { status: 'in_progress', content: 'Pack the crates' },
+  { status: 'pending', content: 'Check the gaskets' },
+];
+const clean = { ...live, run: { taint: { untrusted: false } } };
+const outside = { ...live, run: { taint: { untrusted: true } } };
+
+test('Activity counts steps in each state and skips empty counts', () => {
+  assert.equal(planSummary([]), null);
+  assert.equal(planSummary([plan[0]]), '1 step: 1 done');
+  assert.equal(planSummary([plan[1]]), '1 step: 1 in progress');
+  assert.equal(planSummary([plan[2]]), '1 step: 1 to do');
+  assert.equal(planSummary(plan), '3 steps: 1 done, 1 in progress, 1 to do');
+  assert.equal(planSummary([plan[2], plan[0], plan[0]]), '3 steps: 2 done, 1 to do');
+});
+
+test('only a known clean run shows steps without a warning', () => {
+  assert.deepEqual(planGate(clean), { badge: null, warning: null, show: true });
+  assert.deepEqual(planGate(outside), {
+    badge: 'outside', warning: 'This run read outside content. These steps may carry someone else’s instructions.', show: false,
+  });
+  for (const task of [live, { ...live, run: {} }, { ...live, run: { taint: null } }]) {
+    assert.deepEqual(planGate(task), {
+      badge: 'unknown', warning: 'mecha cannot tell what this run read.', show: false,
+    });
+  }
+  const revealed = { session: live.session, badge: 'unknown' };
+  assert.equal(planGate(live, revealed).show, true);
+  assert.equal(planGate(outside, revealed).show, false);
+  assert.equal(planGate({ ...live, session: 'lamps' }, revealed).show, false);
+});
+
+test('step words appear only in What mecha wrote on an open card', () => {
+  for (const board of [false, true]) {
+    const face = draw(clean, { board, plan, open: false });
+    assert.match(face, /mecha is on it/);
+    assert.doesNotMatch(face, /Pack the crates/);
+    const html = draw(clean, { board, plan });
+    assert.match(html, /Activity[\s\S]*3 steps: 1 done, 1 in progress, 1 to do[\s\S]*What mecha wrote[\s\S]*Pack the crates[\s\S]*Comment/);
+    assert.doesNotMatch(html, /Show steps/);
+    assert.doesNotMatch(html.split('What mecha wrote')[0], /lamps|crates|gaskets/);
+  }
+  assert.doesNotMatch(draw(live, { plan: [] }), /What mecha wrote|Show steps|0 steps/);
+});
+
+test('a warning keeps all step words out of the card until requested', () => {
+  for (const task of [outside, live, { ...live, run: { taint: null } }]) {
+    const html = draw(task, { plan });
+    assert.match(html, /3 steps: 1 done, 1 in progress, 1 to do/);
+    assert.match(html, task === outside ? /someone else’s instructions/ : /cannot tell what this run read/);
+    assert.match(html, /Show steps/);
+    assert.doesNotMatch(html, /lamps|crates|gaskets/);
+  }
+});
 
 test('generated mail names match the Rust grammar', () => {
   // Same cases in capture::tests::harness_mail_name_grammar.

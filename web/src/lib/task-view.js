@@ -1,4 +1,4 @@
-import { AGENT, CLOSED_STATUSES, QUIET_STOPS } from './background.js';
+import { AGENT, CLOSED_STATUSES, QUIET_STOPS, taintBadge } from './background.js';
 import { byMine, compareDue, isJob } from './home-view.js';
 
 // Mirror capture::is_harness_mail_name and mail_triage::REQUEST_TYPES.
@@ -162,6 +162,29 @@ export function taskRoute(view) {
   if (view.whoseChosen) params.set('whose', view.whose);
   params.set('order', view.order);
   return `tasks/${view.board ? 'board' : view.list}?${params}`;
+}
+
+// Activity reads only the states, even when the step words are visible.
+export function planSummary(plan) {
+  if (!plan?.length) return null;
+  const parts = [];
+  for (const [status, label] of [['completed', 'done'], ['in_progress', 'in progress'], ['pending', 'to do']]) {
+    const count = plan.filter((item) => item.status === status).length;
+    if (count) parts.push(`${count} ${label}`);
+  }
+  const total = `${plan.length} ${plan.length === 1 ? 'step' : 'steps'}`;
+  return parts.length ? `${total}: ${parts.join(', ')}` : total;
+}
+
+export function planGate(t, revealed) {
+  const badge = taintBadge(t.run);
+  if (badge === null) return { badge, warning: null, show: true };
+  const warning = badge === 'outside'
+    ? 'This run read outside content. These steps may carry someone else’s instructions.'
+    : 'mecha cannot tell what this run read.';
+  // A poll can change the conversation or the warning on the same card.
+  const show = revealed?.badge === badge && revealed.session === t.session;
+  return { badge, warning, show };
 }
 
 export function stateOf(t, questions, plan) {

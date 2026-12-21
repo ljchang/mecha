@@ -2,7 +2,7 @@
   import { AGENT } from './background.js';
   import { conclusionOf } from './notifications.js';
   import { chatHref } from './question-resume.js';
-  import { closed, columnOf, commentAction, running, stateOf, COLUMNS, taskTitle, readingOf, SHAPES } from './task-view.js';
+  import { closed, columnOf, commentAction, planGate, planSummary, running, stateOf, COLUMNS, taskTitle, readingOf, SHAPES } from './task-view.js';
   import RunQuestion from './RunQuestion.svelte';
 
   let { t, open, toggle, board = false, drag, move, up, down, setStatus,
@@ -16,9 +16,9 @@
   const state = $derived(stateOf(t, questions, plan));
   const action = $derived(commentAction(t, questions));
   const outcome = $derived(t.run?.question_dismissed ? 'question dismissed' : conclusionOf(t.run?.conclusion).replaceAll('-', ' '));
-  const current = $derived(plan?.find((i) => i.status === 'in_progress')?.content);
   const turn = $derived(t.run?.turn ?? (!t.run?.recorded ? t.run?.turns : null));
   const tool = $derived(t.run?.current_tool ?? t.run?.tool);
+  let revealed = $state(null);
   let questionId = $state(null);
   const question = $derived(questions?.find((q) => q.id === questionId) ?? questions?.[0]);
   const MARK = { completed: '[x]', in_progress: '[~]', pending: '[ ]' };
@@ -111,7 +111,6 @@
         {/if}
       </span>
       {#if !open}
-        {#if current}<span class="nowline">{current}</span>{/if}
         {#if state === 'unknown'}
           <span class="evline broke">This run never recorded how it ended. Open the chat to see how far it got.</span>
         {:else if evidence(t)}
@@ -192,15 +191,7 @@
         {#if !live && evidence(t)}
           <div class="evline" class:broke={state === 'failed'}>{evidence(t)}</div>
         {/if}
-        {#if plan?.length}
-          <ul class="plan">
-            {#each plan as item}
-              <li class:pdone={item.status === 'completed'} class:pnow={item.status === 'in_progress'}>
-                <span class="pmark">{MARK[item.status] ?? '[ ]'}</span>{item.content}
-              </li>
-            {/each}
-          </ul>
-        {/if}
+        {#if plan?.length}<div>{planSummary(plan)}</div>{/if}
         <div class="actions">
           {#if live}
             <button class="statusbtn stopbtn" disabled={locked} onclick={() => stopMecha(t.id)}>Stop</button>
@@ -214,6 +205,36 @@
           {/if}
         </div>
       </section>
+      {#if plan?.length}
+        {@const gate = planGate(t, revealed)}
+        <section>
+          <div class="meta">
+            <h3>What mecha wrote</h3>
+            {#if gate.badge === 'outside'}
+              <span class="chip broke">outside content</span>
+            {:else if gate.badge === 'unknown'}
+              <span class="chip">source unknown</span>
+            {/if}
+          </div>
+          <div class="note">A model wrote these steps. Activity shows what mecha recorded.</div>
+          {#if gate.warning}
+            <div class="warn">{@render hazardGlyph()}<span>{gate.warning}</span></div>
+          {/if}
+          {#if gate.show}
+            <ul class="plan">
+              {#each plan as item}
+                <li class:pdone={item.status === 'completed'} class:pnow={item.status === 'in_progress'}>
+                  <span class="pmark">{MARK[item.status] ?? '[ ]'}</span>{item.content}
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <div class="actions">
+              <button class="statusbtn askbtn" onclick={() => revealed = { session: t.session, badge: gate.badge }}>Show steps</button>
+            </div>
+          {/if}
+        </section>
+      {/if}
     {/if}
     {#if open || (review && question)}
       <section class:parked={action === 'answer'}>
@@ -346,7 +367,9 @@
   .srcbody { font-family: var(--mono); font-size: 11.5px; line-height: 1.6; color: var(--text-muted); margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 46vh; overflow-y: auto; }
   .srcnote { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
   .srcnote.err { color: var(--hazard); }
-  .plan { list-style: none; margin: 10px 0 0; padding: 0; text-align: left; }
+  .note, .warn { font-size: 11.5px; line-height: 1.45; }
+  .warn { display: flex; gap: 8px; color: var(--hazard); }
+  .plan { list-style: none; margin: 0; padding: 0; text-align: left; }
   .plan li { font-size: 12px; line-height: 1.65; color: var(--text); }
   .pmark { font-family: var(--mono); color: var(--text-muted); margin-right: 7px; }
   .plan li.pdone { color: var(--text-muted); }
