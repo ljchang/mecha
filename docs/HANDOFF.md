@@ -56,8 +56,14 @@ order for both designs from here. Open work:
   notes, the "now" mark and the working status was exercised on a
   scratch schema-33 graph only. The bell, the page and the board were
   seen in a browser on the live server, read-only.
-- **Installed at `33ae65735` on 2026-12-20 (23:47 UTC), with the graph
-  at schema 34 (mecha-graph #50):** names for mail tasks (#1181) and
+- **Installed at `c24ce2ddf` on 2026-12-21 (12:52 UTC), built with
+  `memory-prototype`, with the graph at schema 34 (mecha-graph #50):**
+  a model's step words in their own part of the card (#1184), a plan
+  the owner approves (#1186), task runs recorded in memory (#1187,
+  #1188) and memory handed to two shapes of task at their start
+  (#1189, #1190), all below. Merged and **not installed**: the small
+  fixes of #1192 and #1193, below. Before that, at `33ae65735` on
+  2026-12-20: names for mail tasks (#1181) and
   the offer on a task to reach someone (#1182), both below, on top of
   Pause all and the quiet token (#1175), a failed manual run ringing
   the bell, Dismiss on a parked question (#1176),
@@ -81,8 +87,10 @@ order for both designs from here. Open work:
   buttons on the card only, by the owner's ruling of 2026-12-20. Open
   in it: a shape or lane cannot go back to unread; a graph that takes
   the fields and drops them fails every sweep with no trace, and the
-  doctor does not say so; `mecha tasks read` with an id it cannot find
-  exits 0 in silence.
+  doctor does not say so (it has no local record to compare, so it
+  would take a call to the graph server or a saved marker). `mecha
+  tasks read` with an id it cannot find now names the id and exits
+  non-zero (#1192, not installed).
 - **A task made from mail is named from typed fields** (#1181,
   `capture::mail_task_name`, `is_harness_mail_name`, `mail_shape`).
   `mecha mail task` names the task from the sender's address, the day
@@ -93,9 +101,9 @@ order for both designs from here. Open work:
   `reach-someone` without a model reading the name. Not checked on the
   install: a task made from a real thread. Open in it: the address is
   bounded in length and characters and is still text the sender chose;
-  tasks named before this keep their old names; the fixed name on the
-  web card uses the live-run colour; `tasks list` does not clip its
-  second line.
+  tasks named before this keep their old names. `tasks list` clips
+  its second line since #1186, and the fixed name on the web card is
+  muted since #1192 (not installed).
 - **A task to reach someone is shared and carries an offer** (#1182,
   `capture::lane_of`, `offer`, `board::attach_reading`). The offer is
   to find the contact details or draft the message, and Start begins
@@ -111,12 +119,80 @@ order for both designs from here. Open work:
   mail stays Yours with no offer even under a harness-written name,
   because `lane_of` gives the name's guarantee to `reach-someone`
   alone.
+- **A model's step words sit in their own part of the card** (#1184,
+  `planSummary`, `planGate`, `cachedPlan` in `web/src/lib/task-view.js`).
+  Activity shows only a count of steps; the words are under "What
+  mecha wrote", behind a warning and a button when the run read
+  outside content or its taint is unknown, and a run still going says
+  so instead of "cannot tell". Not seen in a browser with a real
+  plan.
+- **A run proposes a plan and the owner approves it on the card**
+  (#1186, `ProposePlan` and `ProposedPlan` in `tool/plan.rs`,
+  `QuestionKind::Plan`, `tasks::register_questions`). `propose_plan`
+  exists only in a board-task run, parks like a question, and is
+  answered with Approve or with the owner's changes; the outbox
+  refuses to stage it. A task to gather and draft is shared and
+  carries an offer, and its run is told to propose a plan first and
+  to send nothing. Steps stay in the run's transcript: the move to
+  the memory task store is not built (Unbuilt, below). Not
+  checked: any real run proposing a plan, and the plan on the card in
+  a browser, because no such task is on the live board. Open in it:
+  no task-log event for a plan proposed, approved or edited, or for a
+  step's change; a plan row under Needs you shows the count sentence
+  and a button only, and its words are on the card alone.
+- **A board-task run is recorded in memory, one sealed range per run**
+  (#1187, #1188; `tasks::begin_task_memory`, `finish_task_memory`,
+  `memory_profile::RunMemory`, `Intake::board_seed`,
+  `Intake::board_opening`, `SessionMemory::abandon_unsealed`,
+  `memory_session/task.rs`). With `[features] memory` on, which it is
+  here, every non-test `tasks work` run seals its own stretch of the
+  session file by prefix, so a parked, answered, resumed or picked-up
+  run is recorded and a later run does not break an earlier seal. A
+  run's opening is stored as outside content; only the owner's answer
+  to a parked question is stored as the owner's words, as its own
+  block (`Record::TaskApproval` keeps the word when a plan is
+  approved). A task does not recall its own session
+  (`exclude_session` on the source guard). The transcript is written
+  as before: the owner's ruling of 2026-12-21 is that chat and task
+  transcripts stay, and memory is an addition. **Not checked: any
+  real task run against the live store**; test sessions are not
+  recorded, so the first proof is the owner's next task. Open in it:
+  a task session that ran before the install prints one line on each
+  later run and is never recorded; an answer over the passage limit
+  reaches the run and is not recorded; a run that errors with no
+  outcome is not recorded; the answer reaches the model as two blocks
+  only when recording began; task runs arm no controller.
+- **Two shapes of task start with what earlier runs recorded** (#1189,
+  #1190; `RunMemory::deliver`, `SessionMemory::task_delivery`,
+  `tasks::task_query`, `delivery_shape`, `recording_reason`). A fresh
+  `reach-someone` or `assemble-and-draft` run makes one recall on the
+  task's name and shape and puts what it found in its opening
+  message; a look-up, any other shape, and a resumed or answered run
+  get nothing. A delivery arms private data, and outside content when
+  any record is outside or unknown, so such a run is refused
+  `http_fetch`; it is told so in one fixed sentence, which also rides
+  on an all-local delivery that does not in fact lose the fetch. Not
+  checked: a real delivery.
+- **Small fixes, merged and not installed** (#1192, #1193). A parked
+  question and a staged draft read a taint axis their record does not
+  state as armed (`StoredTaint`), so the warning before an answer or a
+  send is not lost to a hand edit; a plan that could not be saved
+  stops its run; a plan's row in `mecha questions list` names its
+  task. #1194, open, does the same for a message between sessions, a
+  follow-up, a job proposal and a trigger's carried taint.
+  `Record::Taint` in a session file is left as it is on purpose: an
+  absent record there loads clean so old transcripts stay usable.
 - **Unbuilt in §8 and §13:** the live turn and tool on a
   run card; the no-model pre-check for schedules, which has no design; a
-  harness-sourced pick for a run's question; and the rest of the
-  work manager's steps 5 and 6 and everything after it (steps and the
-  plan, the `assemble-and-draft` offer, offers for the other shapes,
-  the owner's setting per shape, the manager starting runs).
+  harness-sourced pick for a run's question; **the step list in the
+  memory task store**; and everything after the work manager's step 6
+  (offers for the other shapes, the owner's setting per shape, the
+  manager starting runs). The step list's move was scoped on
+  2026-12-21 and put off: the store (`memory/task.rs`,
+  `memory/plan.rs`) is written only by `chat --memory-task`, a board
+  task has no link to a `TaskRef`, a stored step carries no taint,
+  and the server has no reader. The two parts to build first are that
+  taint and that link.
   Nothing constructs `StartedBy::Manager` outside a
   test.
 - **D2 and D3 of `AUTOPILOT-DESIGN.md` §9 are settled and installed.**
@@ -3056,6 +3132,17 @@ binary is absent |
 `cargo clippy --all-targets` is clean and should stay that way.
 
 ## Environment as left
+
+**2026-12-21, task memory:** `mecha` is installed from `c24ce2ddf` with
+`--features memory-prototype` since 12:52Z (`mecha --version`, and a
+`strings` probe for a sentence #1189 added); `mecha-slack`,
+`mecha-triggers`, `mecha-drain`, `mecha-voice-worker` and `mecha-serve`
+were restarted then and each start line was read. The web bundle is the
+one built at `3a96c2d23` (02:38Z); nothing since changed the web until
+#1192, which is not installed. `[features] memory` is on, so a non-test
+task run now writes to `~/.mecha/memory`. `deployed-local` names
+`c24ce2ddf`. Main is ahead of it by #1192 and #1193. Verified
+2026-12-21.
 
 **2026-12-20, the engine and Glimmer:** the `llama-server` link on the
 GB10 points at b13523 since 03:15Z, with b13129 kept as

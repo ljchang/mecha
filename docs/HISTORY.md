@@ -14,6 +14,81 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### A plan the owner approves, and task runs in memory (2026-12-21)
+
+Six changes, all installed at `c24ce2ddf` on 2026-12-21 at 12:52 UTC
+on a `memory-prototype` build, after two earlier installs the same day
+(`3a96c2d23` at 02:38 and `8dacfed17` at 06:06). None has been
+exercised by a real task run.
+
+**A model's step words moved to their own part of the card** (#1184).
+Activity is harness words only, so it shows a count of steps
+(`planSummary`); the words are under "What mecha wrote", gated by
+`planGate` on the run's taint badge. A cached plan is drawn only for
+its own session (`cachedPlan`).
+
+**A plan is a question** (#1186). `ProposePlan` takes typed steps, each
+marked as mecha's or the owner's, and up to five questions, and parks
+them through the question store as `QuestionKind::Plan`; the owner
+answers Approve or writes changes. The tool is registered only for a
+board-task run, the outbox refuses to stage it, and a stored plan
+loads tolerantly so a newer word cannot strand a parked run. A
+question file with no taint key now reads as armed. A task to gather
+and draft became shared, with an offer.
+
+**A board-task run is recorded in memory** (#1187, #1188). The first
+change recorded a fresh run only, sealed against the whole session
+file, which left a parked run unrecorded and made a resumed task's
+earlier record unreadable. The second seals each run's range by
+prefix: a task seal carries the length it covers, a later range is
+claimed against the range before it, and a seal with no length keeps
+the whole-file check, so `mecha run --episodic-memory` did not move.
+Every opening is stored as outside content except the owner's answer
+to a parked question, which became its own block so the record can
+point at the exact bytes. The owner's rulings: recording uses the
+same store as chat and the existing switch; errored runs are not
+recorded; a task does not recall its own earlier ranges; transcripts
+stay beside memory.
+
+**Two shapes of task are handed memory at their start** (#1189,
+#1190). The harness makes one recall for a fresh `reach-someone` or
+`assemble-and-draft` run and puts it in the opening message. A task
+run already holds the board's `goal_context`, so the delivery goes
+through a separate registry holding the tracked recall tool
+(`SessionMemory::task_delivery`) and the recorder accounts for it as
+attempt zero; no recorder check was loosened. The owner accepted the
+cost: such a run starts armed and cannot fetch a page.
+
+**The small fixes that followed** (#1192, #1193; merged, not
+installed at the time of writing). A stored record that does not
+state a taint axis reads it as armed, for a parked question and a
+staged draft; a plan that cannot be saved stops its run;
+`mecha tasks read` names an id it cannot find.
+
+Traps from these:
+
+- **A seal over a whole file cannot outlive the next append.** The
+  one-shot recorder sealed the session file's digest, which was right
+  while a session was one run. A task session is several, so the first
+  version could not record the run every plan parks on. Before reusing
+  a recorder, ask what its seal covers and whether the thing it covers
+  can still grow.
+- **The suite that runs on every push does not build the feature.** The
+  ordinary checks compile without `memory-prototype`, so a green full
+  suite said nothing about any of the memory changes. The `memory`
+  workflow is started by hand; it was run on each of the three
+  branches before merging. A check that does not build the code under
+  review is not evidence about it.
+- **`cmd; cmd; git push` pushes a failing tree.** One commit of #1184
+  went up with two tests still expecting old wording, because the
+  chain used `;`. Chain the tests and the push with `&&`.
+- **A default that reads clean hides in a partly written record.** Five
+  stores armed an absent taint and none armed an object stating one
+  axis, because `Taint` fills a missing field with false. Three review
+  passes each found the next store. When a rule is "unknown is never
+  clean", test the half-written record as well as the missing one, in
+  every store that holds the type.
+
 ### Muse Glimmer 1.5 in the catalog, and the engine on b13523 (2026-12-20)
 
 #1174 (merged `dfc20892e`, deployed 2026-12-20 at 12:30 UTC) adds Meta's
