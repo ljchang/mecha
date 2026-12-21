@@ -22,6 +22,26 @@ maps which document holds what.
 
 ## Where the work is
 
+**Muse Glimmer 1.5 and the engine on b13523 (2026-12-20).** #1174 is
+merged and installed; HISTORY has the entry. On the GB10 the model is
+selectable as provider `glimmer`, and the router, the embeddings server
+and the OCR server run llama.cpp b13523 (the OCR server from its next cold
+start after 03:15 UTC; not checked since). Open work:
+- **Nothing in #1174 was run on a Mac.** The Apple silicon archive's pin
+  matches the release, and the Intel refusal is tested in code only.
+- **Gemma's long-document recall on b13523 is unsettled**: two seeds a
+  build, 0 and 8 of 8 against 4 and 5 of 8. Qwen3.8's decode speed was
+  taken once on each build, under contention (25.9 against 17.9 tok/s
+  on code), and is not a result.
+- **`price_engine` recognises the Intel refusal by comparing the message
+  to `INTEL_MAC`.** A review nit: a typed refusal would not depend on the
+  wording.
+- **The graph nightly of 2026-12-20 ran without its embeddings**: the
+  `embed` step failed twice and its precheck was skipped (HISTORY has
+  why). Nothing was rerun by hand; the queue waits for the next nightly.
+- **No uncensored build of the model is in the catalog.** The owner chose
+  to wait for a better one; look again around 2026-12-22.
+
 **Autopilot and the work manager (2026-12-18).** Steps 1 to 5 of
 `AUTOPILOT-DESIGN.md` §8 are merged (#1160, then #1161 and #1164),
 and so are the retry of a scheduled run (#1170) and the removal of
@@ -3036,6 +3056,15 @@ binary is absent |
 `cargo clippy --all-targets` is clean and should stay that way.
 
 ## Environment as left
+
+**2026-12-20, the engine and Glimmer:** the `llama-server` link on the
+GB10 points at b13523 since 03:15Z, with b13129 kept as
+`llama-server.prev` and a line in `llama-server.upgrades`. `mecha` was
+installed from `dfc20892e` (#1174) at 12:30Z and the router restarted once
+at 12:27Z; it lists `muse-glimmer-1.5-30b`, and `~/.mecha/config.toml`
+has a hand-written `[providers.glimmer]` with `context_window = 262144`
+and no `reasoning_effort` (the preset carries it). Later deploys that day
+are under "Where the work is". Verified 2026-12-20 from `mecha model list`.
 
 **2026-12-10 deploys:** two on the GB10. At 04:47Z `mecha` was installed
 from `0115e4785` (#969 to #972), built with the `memory-prototype`

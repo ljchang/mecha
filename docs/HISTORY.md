@@ -14,6 +14,74 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Muse Glimmer 1.5 in the catalog, and the engine on b13523 (2026-12-20)
+
+#1174 (merged `dfc20892e`, deployed 2026-12-20 at 12:30 UTC) adds Meta's
+Muse Glimmer 1.5 30B to the chat catalog as `muse-glimmer-1.5-30b`, with
+its vision projector and its DFlash-2 drafter, offered at 128 GB only
+(`GLIMMER_GEOMETRY` in `catalog.rs`: one slot of 262,144). The same change
+moves the engine pin to llama.cpp b13523. The entry's `min_engine_build`
+is that build because it is the one the model was measured on, not
+because an earlier one fails: the change that reads the projector is
+b13489, and no build between the two was run. The launcher has the matching section, tied to the entry by
+`the_scripts_glimmer_section_is_the_catalogs`.
+
+The preset carries `reasoning-effort = medium`. The model's template reads
+that one key, has no off, defaults to its highest level and ignores
+`enable_thinking`, so a provider entry cannot carry the level the way
+Qwen4's does: mecha's no-thinking passes send only `enable_thinking: false`.
+Measured on the GB10 on 2026-12-19 and 12-20 over code mode's 40 held-out tasks, one
+run a task, drafter depth 7: low 38 of 40 (16.5 s mean), medium 40 of 40
+(22.1 s), high 39 of 40 (25.4 s), xhigh 40 of 40 (26.3 s). What chose
+`medium` over `xhigh` was recall: asked for eight codes buried in a
+53k-token document, low and medium answered on 2 of 2 runs, high on 1 of
+2 and xhigh on 1 of 4, the misses copying the document into their
+reasoning until the 8,000-token cap and answering nothing. The comments
+on the entry hold the figures.
+
+The engine was compared on the live router, not on a second server: the
+`llama-server` link swapped between b13129 and b13523, five alternated
+rounds a side on `qwen4-35b-a3b-uncensored`, each switch checked from the
+process's own executable, no errors on either side. Prefill 2,127 against
+2,146 tok/s (median of 15), and decode within overlapping ranges on code,
+prose, explanation and chat (medians of 10; server per-request rates). No
+measurable difference, so b13523 was adopted. The script that ran it is
+outside the repository. Qwen3.8's decode on code read 25.9 against 17.9 tok/s, one
+contended run a build, and was set aside as no result. One row did move
+and was not settled: Gemma's
+recall on a 120k document scored 0 and 8 of 8 on two seeds of the new
+build against 4 and 5 of 8 on the old.
+
+**Intel Macs are refused llama.cpp** (the owner's ruling, 2026-12-20).
+llama.cpp publishes no macOS build for Intel processors after b13171, so
+the pin has none. `engine::choose` answers with `INTEL_MAC`, and
+`price_engine` in `install.rs` turns that one refusal into "not offered"
+for the engine and every model that needs it. There is no source build as
+a way round. `FEATURES-DESIGN.md` §10.3 has the rule.
+
+Traps worth keeping:
+- **One benchmark server beside the live router broke the embeddings
+  server.** A private `llama-server` holding a model beside the resident
+  chat model left the GPU driver unable to create a context for a new
+  process. `llama-embed` failed to start four times between 02:02 and
+  02:37 UTC on 2026-12-20 with `CUDA error: out of memory`, so the graph
+  nightly's `embed` step failed twice and its precheck was skipped. Three
+  benchmark servers at once had run the machine out of memory on
+  2026-12-10 and killed the router and the speech server (the
+  `vet-number` skill carries that rule as "one benchmark server at a
+  time"). One is still too many beside a resident model: on a machine
+  with on-demand servers the count that matters includes the ones not
+  running yet. The skill now says so.
+  Compare engines by swapping the link under the live router.
+- **A router this machine runs by hand is not offered `mecha model add`.**
+  The catalog lists the model as available and the command declines, so
+  the provider entry is written by hand; the preset comes from the
+  launcher in the main checkout, which means a new model is selectable
+  only after the merge, a pull and one router restart.
+- **A leftover job from an earlier chain raced the one that replaced it**
+  and wrote into the same results file. Kill a benchmark chain by its
+  process group, and move a partial file aside before the next run.
+
 ### The code library learns from programs written after outside content (2026-12-19)
 
 The code library admitted a helper only from clean evidence, and judged
