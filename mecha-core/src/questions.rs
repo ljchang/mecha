@@ -198,12 +198,12 @@ pub const DISMISSED: &str = "dismissed";
 // still starts with Taint::default().
 #[derive(Deserialize)]
 #[serde(remote = "Taint", default = "unknown_taint")]
-struct StoredTaint {
+pub(crate) struct StoredTaint {
     private: bool,
     untrusted: bool,
 }
 
-fn unknown_taint() -> Taint {
+pub(crate) fn unknown_taint() -> Taint {
     Taint {
         private: true,
         untrusted: true,

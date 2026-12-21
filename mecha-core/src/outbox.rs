@@ -259,7 +259,12 @@ pub struct OutboxItem {
     /// The conversation's taint at the moment of staging. An armed snapshot
     /// means third-party text was in context when this draft was written —
     /// review it as possibly an attacker's words, not the assistant's.
-    #[serde(default)]
+    /// A stored draft with no snapshot, or one missing an axis, reads that
+    /// part as armed: unknown is never clean, and this warns before a send.
+    #[serde(
+        default = "crate::questions::unknown_taint",
+        deserialize_with = "crate::questions::StoredTaint::deserialize"
+    )]
     pub taint: Taint,
     /// What a harness-staged reply answers ([`Answering`]); `None` for
     /// every other item, which the source join or the arguments describe.
@@ -2370,6 +2375,46 @@ mod tests {
             summarize("t", &json!({"to": "", "body": "x"})),
             r#"t {"to":"","body":"x"}"#
         );
+    }
+
+    #[test]
+    fn a_stored_draft_arms_whatever_its_taint_does_not_say() {
+        let item = |taint: Option<serde_json::Value>| -> OutboxItem {
+            let mut v = serde_json::json!({
+                "id": "ob-lamps", "status": "pending", "tool": "mail_send",
+                "args_before": {}, "args": {}, "summary": "a reply",
+                "created_at": "2026-12-24",
+            });
+            if let Some(t) = taint {
+                v["taint"] = t;
+            }
+            serde_json::from_value(v).unwrap()
+        };
+        let read = |t| {
+            let i = item(t);
+            (i.taint.private, i.taint.untrusted)
+        };
+        // No snapshot at all, or one missing an axis: the review warning shows.
+        assert_eq!(read(None), (true, true));
+        assert_eq!(read(Some(serde_json::json!({}))), (true, true));
+        assert_eq!(
+            read(Some(serde_json::json!({"private": true}))),
+            (true, true)
+        );
+        assert_eq!(
+            read(Some(serde_json::json!({"untrusted": false}))),
+            (true, false)
+        );
+        // What a writer said is kept, clean included.
+        assert_eq!(
+            read(Some(
+                serde_json::json!({"private": false, "untrusted": false})
+            )),
+            (false, false)
+        );
+        assert!(item(Some(serde_json::json!({"private": true})))
+            .taint
+            .trifecta_armed());
     }
 
     #[test]

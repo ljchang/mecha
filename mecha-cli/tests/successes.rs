@@ -63,6 +63,7 @@ fn home() -> Root {
             "args": args, "summary": "a reply", "session_id": SESSION,
             "created_at": "2026-09-20T09:00:00Z", "resolved_at": sent,
             "resolved_by": "owner",
+            "taint": {"private": false, "untrusted": false},
         })
     };
     for (id, sent, args) in [
