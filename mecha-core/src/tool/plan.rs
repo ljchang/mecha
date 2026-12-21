@@ -109,10 +109,18 @@ impl ProposedPlan {
     }
 
     pub fn response(answer: &str) -> String {
+        Self::response_blocks(answer).concat()
+    }
+
+    pub(crate) fn response_blocks(answer: &str) -> Vec<String> {
         if answer == APPROVE {
-            "The owner approved the plan. Do your steps now.".into()
+            vec!["The owner approved the plan. Do your steps now.".into()]
         } else {
-            format!("The owner answered the plan with:\n{answer}\nFollow it. Do not propose another plan unless they ask for one.")
+            vec![
+                "The owner answered the plan with:\n".into(),
+                answer.into(),
+                "\nFollow it. Do not propose another plan unless they ask for one.".into(),
+            ]
         }
     }
 }
@@ -319,11 +327,18 @@ mod tests {
         let saved = store.answer(&q.id, "Approve").unwrap();
         assert!(saved.answered_at.is_some());
         assert_eq!(
-            saved.resume_text(saved.answer.as_deref().unwrap()),
-            "The owner approved the plan. Do your steps now."
+            saved.resume_blocks(saved.answer.as_deref().unwrap()),
+            ["The owner approved the plan. Do your steps now."]
         );
         for change in ["approve", "Approve ", "Use the gasket list"] {
-            assert_eq!(q.resume_text(change), format!("The owner answered the plan with:\n{change}\nFollow it. Do not propose another plan unless they ask for one."));
+            assert_eq!(
+                q.resume_blocks(change),
+                [
+                    "The owner answered the plan with:\n",
+                    change,
+                    "\nFollow it. Do not propose another plan unless they ask for one."
+                ]
+            );
         }
     }
 

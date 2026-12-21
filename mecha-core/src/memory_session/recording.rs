@@ -221,8 +221,23 @@ pub(super) fn initial(
     prompt: &str,
     goal: &GoalRef,
     workspace: &Path,
+    range: Option<&task::Range>,
 ) -> Result<()> {
     let rs = records(bytes)?;
+    if range.is_some_and(|r| r.previous.is_some()) {
+        // task_range verified the exact prior seal and its receipt. No
+        // startup records for this run have been written yet.
+        let prior = Session::parse(&session.path, std::str::from_utf8(bytes)?)?;
+        ensure!(
+            matches!(rs.last(), Some(Record::Outcome(_)))
+                && serde_json::to_value(&prior.meta)? == serde_json::to_value(&session.meta)?
+                && prior.meta.workspace.canonicalize()? == workspace
+                && prior.convo.goal_anchor.as_ref() == Some(goal)
+                && prior.chat_memory.is_none(),
+            "task continuation changed"
+        );
+        return Ok(());
+    }
     let mut meta = 0;
     let mut config = 0;
     let mut anchor = 0;
@@ -288,7 +303,9 @@ pub(super) struct Walk<'a> {
     account: &'a str,
     session_id: &'a str,
     owner_text: &'a str,
-    board_seed: bool,
+    opening: Option<&'a TaskOpening>,
+    // Where append_user_text would fold an answer into the previous tail.
+    parked_tail: Option<usize>,
     tracked_recall: bool,
     attempts: &'a [Attempt],
     memory: &'a Memory,
@@ -343,7 +360,8 @@ impl<'a> Walk<'a> {
             account,
             session_id,
             owner_text,
-            board_seed: false,
+            opening: None,
+            parked_tail: None,
             tracked_recall: true,
             attempts,
             memory,
@@ -409,6 +427,10 @@ impl<'a> Walk<'a> {
     /// turn's first tool round it is folded into the owner's own message,
     /// and the transcript records that fold as an extension.
     pub(super) fn extension(&mut self, line: usize, blocks: Vec<Block>) {
+        self.folded(line, "/blocks", 0, blocks);
+    }
+
+    fn folded(&mut self, line: usize, base: &str, start: usize, blocks: Vec<Block>) {
         let folded = crate::message::Message {
             role: Role::User,
             content: blocks,
@@ -431,7 +453,7 @@ impl<'a> Walk<'a> {
                 continue;
             };
             self.steers.remove(at);
-            let pointer = format!("/blocks/{index}/text");
+            let pointer = format!("{base}/{}/text", start + index);
             self.steered
                 .push(((line + 1) as u64, pointer.clone(), text.clone()));
             self.units.push((
@@ -453,9 +475,75 @@ impl<'a> Walk<'a> {
             ));
         }
     }
+    fn task_request(&mut self, line: usize, pointer: String, text: String, answer: bool) {
+        let opening = self.opening.expect("task opening");
+        let Some(external) = self.intake.board_opening(answer, opening.plan) else {
+            return;
+        };
+        let line = (line + 1) as u64;
+        if answer || opening.answer.is_none() && self.owner.is_none() {
+            self.owner = Some((line, pointer.clone()));
+        }
+        let (text, source_bytes) = excerpt(text);
+        self.units.push((
+            OriginalPassage {
+                source: SourceKey {
+                    connector: "host-session-field-v1".into(),
+                    account: self.account.into(),
+                    id: format!("{}:{line}:{pointer}", self.session_id),
+                },
+                line,
+                pointer,
+                text,
+                source_bytes,
+                external: Some(external),
+                kind: PassageKind::UserRequest,
+                occurred_at: None,
+            },
+            None,
+        ));
+    }
+
+    // Message and Extend start at block zero. A Rewrite also lists the
+    // earlier context, including the parked tail before these blocks.
+    fn task_open(
+        &mut self,
+        line: usize,
+        base: &str,
+        start: usize,
+        blocks: Vec<Block>,
+    ) -> Result<()> {
+        let opening = self.opening.expect("task opening");
+        let mut blocks = blocks.into_iter().skip(start);
+        for (i, expected) in opening.blocks.iter().enumerate() {
+            ensure!(
+                blocks.next() == Some(Block::text(expected)),
+                "task opening changed"
+            );
+            let answer = i == 1 && opening.answer.is_some();
+            ensure!(
+                !answer || opening.answer.as_ref() == Some(expected),
+                "task answer changed"
+            );
+            self.task_request(
+                line,
+                format!("{base}/{}/text", start + i),
+                expected.clone(),
+                answer,
+            );
+        }
+        self.folded(line, base, start + opening.blocks.len(), blocks.collect());
+        self.messages += 1;
+        Ok(())
+    }
+
     /// One message record. The first of a span may open with the owner's
     /// request.
     pub(super) fn message(&mut self, line: usize, m: crate::message::Message) -> Result<()> {
+        if self.opening.is_some() && self.messages == 0 {
+            ensure!(m.role == Role::User, "task opening missing");
+            return self.task_open(line, "/content", 0, m.content);
+        }
         let owner_at = (self.messages == 0).then_some(0);
         self.messages += 1;
         self.blocks(line, String::new(), m, false, owner_at)
@@ -479,15 +567,53 @@ impl<'a> Walk<'a> {
         line: usize,
         messages: Vec<crate::message::Message>,
     ) -> Result<()> {
-        // An owner's line folded into the tail is that message's last block.
-        let folded = self.messages == 0 && self.owner.is_none();
-        self.messages += 1;
+        // A task opening can span several blocks and be followed by new
+        // messages in this very rewrite. A previous occurrence of the same
+        // prompt is never proof that this range received it.
+        let folded = self.opening.is_none() && self.messages == 0 && self.owner.is_none();
         let digests = messages
             .iter()
             .map(|m| Ok(digest(&serde_json::to_vec(m)?)))
             .collect::<Result<Vec<_>>>()?;
         let owner_text = self.owner_text;
-        let anchor = if folded {
+        let anchor = if let Some(opening) = self.opening {
+            let expected: Vec<_> = opening.blocks.iter().map(Block::text).collect();
+            let index = self.earlier.len() - usize::from(self.parked_tail.is_some());
+            let found = messages
+                .get(index)
+                .filter(|m| m.role == Role::User)
+                .and_then(|m| {
+                    // A new seed may replace an unanswered seed in the tail.
+                    // An answer only appends at the previous block count.
+                    let start = if opening.answer.is_some() {
+                        self.parked_tail.unwrap_or(0)
+                    } else {
+                        m.content
+                            .windows(expected.len())
+                            .rposition(|w| w == expected)?
+                    };
+                    m.content
+                        .get(start..)?
+                        .starts_with(&expected)
+                        .then_some(start)
+                });
+            let Some(start) = found else {
+                // Compaction may have removed the boundary. Do not read
+                // changed historical text as new passages in its absence.
+                ensure!(self.messages > 0, "task opening missing from rewrite");
+                self.intake.unplaced();
+                return Ok(());
+            };
+            if self.messages == 0 {
+                self.task_open(
+                    line,
+                    &format!("/messages/{index}/content"),
+                    start,
+                    messages[index].content.clone(),
+                )?;
+            }
+            Some(index + 1)
+        } else if folded {
             messages
                 .len()
                 .checked_sub(1)
@@ -501,6 +627,9 @@ impl<'a> Walk<'a> {
                         .any(|b| matches!(b, Block::Text { text } if text == owner_text))
             })
         };
+        if self.opening.is_none() {
+            self.messages += 1;
+        }
         let known: Vec<String> = match anchor {
             Some(_) => self.walked.clone(),
             None => self.earlier.iter().chain(&self.walked).cloned().collect(),
@@ -557,11 +686,7 @@ impl<'a> Walk<'a> {
                     {
                         self.owner =
                             Some(((line + 1) as u64, format!("{base}/content/{index}/text")));
-                        external = if self.board_seed {
-                            self.intake.board_seed()
-                        } else {
-                            self.intake.owner()
-                        };
+                        external = self.intake.owner();
                         call = None;
                         (PassageKind::UserRequest, "text", text)
                     } else if let Some(at) = self
@@ -861,8 +986,28 @@ pub(super) fn capture(
     let mut taint = false;
     let mut recorded_untrusted = None;
     let mut ended = false;
-    // A one-shot run is a whole conversation, so it starts having taken
-    // in nothing.
+    let span = records(bytes)?;
+    let endpoint = f.range.as_ref().map_or(0, |r| r.prefix_start as usize);
+    let start = bytes[..endpoint].iter().filter(|b| **b == b'\n').count();
+    let prior = if endpoint > 0 {
+        let prior = Session::parse(&f.source, std::str::from_utf8(&bytes[..endpoint])?)?;
+        authority::exclude_grants(&f.request, Some(&f.source), &prior.convo.grants)?;
+        ensure!(
+            prior.meta.id == f.session_id
+                && prior.meta.kind == Some(SessionKind::Task)
+                && prior
+                    .convo
+                    .goal_anchor
+                    .as_ref()
+                    .is_some_and(|g| g.to_string() == f.goal),
+            "task continuation changed"
+        );
+        meta = 1;
+        anchors = 1;
+        Some(prior.convo)
+    } else {
+        None
+    };
     let memory = session.memory()?;
     let access = session.access();
     let mut walk = Walk::new(
@@ -872,11 +1017,33 @@ pub(super) fn capture(
         attempts,
         &memory,
         &access,
-        Intake::starting(false),
-        vec![],
+        if prior.is_some() {
+            Intake::continuing_task(span[..start].iter().rev().find_map(|r| match r {
+                Record::Taint(t) => Some(t.untrusted),
+                Record::Outcome(o) => Some(o.taint.untrusted),
+                _ => None,
+            }))
+        } else {
+            Intake::starting(false)
+        },
+        f.range
+            .as_ref()
+            .and_then(|r| r.dependency.clone())
+            .into_iter()
+            .collect(),
     );
+    walk.opening = f.range.as_ref().map(|r| &r.opening);
+    if let Some(prior) = &prior {
+        walk.hold(&prior.messages)?;
+        walk.parked_tail = prior
+            .messages
+            .last()
+            .filter(|m| m.role == Role::User)
+            .map(|m| m.content.len());
+        walk.tracked_recall = tool_created;
+    }
     walk.expect_steers(steers);
-    for (line, r) in records(bytes)?.into_iter().enumerate() {
+    for (line, r) in span.into_iter().enumerate().skip(start) {
         ensure!(!ended, "ordinary transcript appended after outcome");
         match r {
             Record::Meta(m) => {
@@ -887,7 +1054,10 @@ pub(super) fn capture(
                         && m.workspace.canonicalize()? == f.workspace,
                     "ordinary run header unavailable"
                 );
-                walk.board_seed = m.kind == Some(SessionKind::Task);
+                ensure!(
+                    (m.kind == Some(SessionKind::Task)) == f.range.is_some(),
+                    "task range missing"
+                );
                 // Only a task whose host never bound a reader may treat a
                 // goal_context result as a regular tool result. An empty
                 // attempt list alone is never proof of that.
@@ -933,6 +1103,7 @@ pub(super) fn capture(
             // Nothing here is content the model read that a message or a
             // result does not also carry: what a run cost, a title, the
             // audit of a recall decision, the class of a failed run.
+            Record::RunError { .. } if f.range.is_some() => anyhow::bail!("task run failed"),
             Record::Summary { .. }
             | Record::Title { .. }
             | Record::Call { .. }
@@ -968,9 +1139,33 @@ pub(super) fn capture(
                 ensure!(taint, "ordinary run incomplete");
                 ended = true;
             }
-            Record::Extend { blocks, .. } => {
+            Record::TaskApproval { block } => {
+                ensure!(
+                    !taint
+                        && config == 1
+                        && walk.messages == 0
+                        && walk.owner.is_none()
+                        && walk.opening.is_some_and(TaskOpening::approval)
+                        && block == Block::text(&f.prompt),
+                    "task approval changed"
+                );
+                walk.task_request(line, "/block/text".into(), f.prompt.clone(), true);
+            }
+            Record::Extend { index, blocks } => {
                 ensure!(!taint, "ordinary inline extension unavailable");
-                walk.extension(line, blocks);
+                if walk.opening.is_some() && walk.messages == 0 {
+                    ensure!(
+                        config == 1
+                            && prior
+                                .as_ref()
+                                .is_some_and(|p| p.messages.len().checked_sub(1) == Some(index)
+                                    && p.messages[index].role == Role::User),
+                        "task extension does not address the parked tail"
+                    );
+                    walk.task_open(line, "/blocks", 0, blocks)?;
+                } else {
+                    walk.extension(line, blocks);
+                }
             }
             Record::Message(m) => {
                 ensure!(

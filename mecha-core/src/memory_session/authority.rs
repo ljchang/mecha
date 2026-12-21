@@ -177,6 +177,8 @@ pub(super) struct Authority {
     pub identity: String,
     pub request: SessionMemoryRequest,
     pub instance: String,
+    // Only the reader of a live task excludes its own conversation.
+    pub exclude_session: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -190,6 +192,8 @@ pub(super) struct Frozen {
     pub goal: String,
     pub prefix: Vec<u8>,
     pub nonce: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<task::Range>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -205,8 +209,27 @@ pub(super) struct Attempt {
 pub(super) struct Seal {
     pub frozen_digest: String,
     pub source_digest: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_length"
+    )]
+    pub length: Option<u64>,
     pub attempts: Vec<Attempt>,
     pub payload: HostCapture,
+}
+// Anything but a known byte count gets the original whole-file check.
+fn optional_length<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<u64>, D::Error> {
+    Ok(serde_json::Value::deserialize(de)?.as_u64())
+}
+
+impl Seal {
+    pub fn source(&self, f: &Frozen) -> Result<Vec<u8>> {
+        match (&f.range, self.length) {
+            (Some(range), Some(length)) => range.read(&f.source, length),
+            _ => read(&f.source, SOURCE_MAX),
+        }
+    }
 }
 /// The one place a store under a live mecha home is admitted: a request that
 /// *is* this process's own home-store request (`memory_home::request`), whole
@@ -280,6 +303,7 @@ pub(super) fn open(
             identity: i.id,
             request: r.clone(),
             instance: i.instance,
+            exclude_session: None,
         },
         storage,
     ))
@@ -318,12 +342,7 @@ impl Authority {
             "ordinary begin authority changed"
         );
         ensure!(
-            read(
-                &self
-                    .root
-                    .join(format!("{}.session", digest(f.session_id.as_bytes()))),
-                128
-            )? == id.as_bytes(),
+            read(&f.claim(), 128)? == id.as_bytes(),
             "ordinary session admission changed"
         );
         Ok(f)
@@ -335,6 +354,10 @@ impl Authority {
     }
     fn check_source_prefix(&self, f: &Frozen) -> Result<()> {
         self.validate()?;
+        if let Some(range) = &f.range {
+            range.read(&f.source, range.start_length)?;
+            return Ok(());
+        }
         let source = open_nofollow(&f.source, false)?;
         ensure!(
             source.metadata()?.nlink() == 1,
@@ -384,7 +407,7 @@ impl Authority {
         );
         Ok((serde_json::from_slice(&bytes)?, revision))
     }
-    pub fn check_seal(&self, id: &str, s: &Seal) -> Result<()> {
+    pub fn check_seal(&self, id: &str, s: &Seal) -> Result<Frozen> {
         let f = self.frozen(id)?;
         ensure!(
             !self.file(id, "withdrawn")?.try_exists()?,
@@ -400,11 +423,10 @@ impl Authority {
             "ordinary seal changed"
         );
         ensure!(
-            digest(&read(&f.source, SOURCE_MAX)?) == s.source_digest
-                && self.attempts(id)? == s.attempts,
+            digest(&s.source(&f)?) == s.source_digest && self.attempts(id)? == s.attempts,
             "ordinary finalized source changed"
         );
-        Ok(())
+        Ok(f)
     }
 }
 impl ExternalSourceGuard for Authority {
@@ -420,7 +442,11 @@ impl ExternalSourceGuard for Authority {
             }
             let (seal, revision) = self.seal(&b.locator)?;
             ensure!(revision == b.revision, "ordinary seal mismatch");
-            self.check_seal(&b.locator, &seal)
+            ensure!(
+                self.exclude_session.as_ref() != Some(&seal.payload.identity.session_id),
+                "task recall excludes its own session"
+            );
+            self.check_seal(&b.locator, &seal).map(|_| ())
         })();
         if checked.is_ok() {
             SourceStatus::Checked

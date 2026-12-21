@@ -167,8 +167,7 @@ impl SessionMemory {
         let mut sealed = Vec::new();
         for source in sources {
             let (mut seal, revision) = self.authority.seal(&source.run_id)?;
-            self.authority.check_seal(&source.run_id, &seal)?;
-            let frozen = self.authority.frozen(&source.run_id)?;
+            let frozen = self.authority.check_seal(&source.run_id, &seal)?;
             authority::exclude_path(&frozen.source, workspace)?;
             seal.payload.binding.revision = revision;
             let receipt = memory.retained_ordinary_capture(&seal.payload, &self.access())?;
@@ -415,22 +414,29 @@ fn tool_binding(
     ) {
         return Ok((None, None));
     }
-    let bytes = authority::read(&frozen.source, authority::SOURCE_MAX)?;
+    let bytes = seal.source(frozen)?;
     let records = authenticated_tool_records(&bytes, &seal.source_digest)?;
     let payload = &seal.payload;
-    let Some(crate::session::Record::Message(message)) = records.get(
+    let record = records.get(
         usize::try_from(passage.line)?
             .checked_sub(1)
             .context("invalid original line")?,
-    ) else {
-        anyhow::bail!("original message unavailable")
+    );
+    let pointer = passage.pointer.split('/').collect::<Vec<_>>();
+    let (message, block) = match (record, pointer.as_slice()) {
+        (Some(crate::session::Record::Message(message)), [_, _, block, ..]) => (message, block),
+        (
+            Some(crate::session::Record::Rewrite { messages }),
+            ["", "messages", index, "content", block, _],
+        ) if frozen.range.is_some() => (
+            messages
+                .get(index.parse::<usize>()?)
+                .context("original message unavailable")?,
+            block,
+        ),
+        _ => anyhow::bail!("original message unavailable"),
     };
-    let index = passage
-        .pointer
-        .split('/')
-        .nth(2)
-        .context("original block pointer unavailable")?
-        .parse::<usize>()?;
+    let index = block.parse::<usize>()?;
     let id = match message.content.get(index) {
         Some(crate::message::Block::ToolUse { id, .. }) => id,
         Some(crate::message::Block::ToolResult { tool_use_id, .. }) => tool_use_id,

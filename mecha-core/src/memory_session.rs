@@ -1,4 +1,4 @@
-//! Explicit encrypted episodic retention for a single fresh ordinary run.
+//! Explicit encrypted episodic retention for ordinary runs and board task ranges.
 //! This host API never executes an action or a provider; retry only admits a seal.
 mod appraisal;
 mod authority;
@@ -14,6 +14,8 @@ pub use recall::{
     SEARCH_NAME,
 };
 mod recording;
+mod task;
+pub use task::TaskOpening;
 pub mod router;
 pub mod surface;
 use crate::{
@@ -431,6 +433,19 @@ impl SessionMemory {
         prompt: &str,
         goal: &GoalRef,
     ) -> Result<SessionMemoryRun> {
+        if session.meta.kind == Some(crate::session::SessionKind::Task) {
+            return self.begin_task(session, TaskOpening::seed(prompt, None), goal);
+        }
+        self.begin_recording(session, prompt, goal, None)
+    }
+
+    fn begin_recording(
+        &self,
+        session: &Session,
+        prompt: &str,
+        goal: &GoalRef,
+        opening: Option<TaskOpening>,
+    ) -> Result<SessionMemoryRun> {
         let workspace = self.execution_workspace()?;
         self.authority.validate()?;
         ensure!(
@@ -438,8 +453,11 @@ impl SessionMemory {
             "ordinary memory prompt unavailable"
         );
         let bytes = authority::read(&session.path, authority::SOURCE_MAX)?;
-        recording::initial(&bytes, session, prompt, goal, workspace)?;
         authority::exclude_path(&session.path, workspace)?;
+        let range = opening
+            .map(|o| self.task_range(session, &bytes, o))
+            .transpose()?;
+        recording::initial(&bytes, session, prompt, goal, workspace, range.as_ref())?;
         let frozen = Frozen {
             request: self.request.clone(),
             authority: self.authority.identity.clone(),
@@ -448,18 +466,28 @@ impl SessionMemory {
             workspace: workspace.to_path_buf(),
             prompt: prompt.into(),
             goal: goal.to_string(),
-            prefix: bytes,
+            // A range pins its starting bytes by digest. Copying every
+            // previous transcript into each begin would also copy thinking.
+            prefix: if range.is_none() { bytes } else { vec![] },
+            range,
             nonce: uuid::Uuid::new_v4().to_string(),
         };
         let bytes = serde_json::to_vec(&frozen)?;
         let id = authority::digest(&bytes);
-        let claim = self.authority.root.join(format!(
-            "{}.session",
-            authority::digest(session.meta.id.as_bytes())
-        ));
-        ensure!(!claim.try_exists()?, "ordinary session already begun");
+        let claim = frozen.claim();
+        ensure!(
+            !authority::claim_exists(&claim)?,
+            "ordinary session already begun"
+        );
         authority::write(&claim, id.as_bytes())?;
-        authority::write(&self.authority.file(&id, "begin")?, &bytes)?;
+        if let Err(error) = authority::write(&self.authority.file(&id, "begin")?, &bytes) {
+            if frozen.range.is_some()
+                && !authority::claim_exists(&self.authority.file(&id, "begin")?)?
+            {
+                std::fs::remove_file(claim)?;
+            }
+            return Err(error);
+        }
         Ok(SessionMemoryRun {
             id,
             authority: self.authority.identity.clone(),
@@ -482,6 +510,14 @@ impl SessionMemory {
         );
         let frozen = self.authority.frozen(&run.id)?;
         self.authority.check_prefix(&frozen)?;
+        let reader: Arc<dyn ExternalSourceGuard> = if frozen.range.is_some() {
+            Arc::new(Authority {
+                exclude_session: Some(frozen.session_id),
+                ..(*self.authority).clone()
+            })
+        } else {
+            self.authority.clone()
+        };
         let tool = crate::tool::goal_memory::GoalMemory::open_with_storage_and_source_guard(
             &self.request.db,
             self.storage.clone(),
@@ -492,7 +528,7 @@ impl SessionMemory {
                 goal: frozen.goal,
                 needs: None,
             },
-            self.authority.clone(),
+            reader,
         )?;
         state.tool_created = true;
         Ok(Arc::new(recall::TrackedTool {
@@ -538,8 +574,7 @@ impl SessionMemory {
         }
         remove("overflow")?;
         remove("begin")?;
-        let session = authority::digest(frozen.session_id.as_bytes());
-        std::fs::remove_file(self.authority.file(&session, "session")?)?;
+        std::fs::remove_file(frozen.claim())?;
         Ok(())
     }
 
@@ -590,10 +625,16 @@ impl SessionMemory {
             let seal = Seal {
                 frozen_digest: run.id.clone(),
                 source_digest: authority::digest(&source),
+                length: frozen.range.as_ref().map(|_| source.len() as u64),
                 attempts,
                 payload,
             };
             let bytes = serde_json::to_vec(&seal)?;
+            if let Some(range) = &frozen.range {
+                // This must still be the entire file at publication. Only
+                // after the seal may a later run append to the transcript.
+                range.verify_current(&frozen.source, &source)?;
+            }
             authority::write(&self.authority.file(&run.id, "seal")?, &bytes)?;
             authority::write(
                 &self.authority.file(&run.id, "seal-hash")?,
@@ -614,14 +655,15 @@ impl SessionMemory {
         self.retry(&run.id)
     }
     pub fn retry(&self, run_id: &str) -> SessionMemoryReport {
-        let prepared = (|| -> Result<HostCapture> {
+        let prepared = (|| -> Result<_> {
             let (seal, revision) = self.authority.seal(run_id)?;
-            self.authority.check_seal(run_id, &seal)?;
+            let frozen = self.authority.check_seal(run_id, &seal)?;
             let mut payload = seal.payload;
             payload.binding.revision = revision;
-            Ok(payload)
+            let prior = frozen.range.and_then(|r| r.dependency);
+            Ok((payload, prior))
         })();
-        let payload = match prepared {
+        let (payload, prior) = match prepared {
             Ok(p) => p,
             Err(_) => {
                 return SessionMemoryReport::new(
@@ -643,9 +685,20 @@ impl SessionMemory {
                 )
             }
         };
-        if memory
-            .validate_delivered_context(&payload.consulted, &[], &self.access())
-            .is_err()
+        // A preceding projection is a dependency root, never a delivery.
+        // Reauthorize its entire closure, and still require every delivered
+        // packet to contain its own complete closure.
+        let roots = prior.as_slice();
+        let delivered = payload.consulted.strip_prefix(roots);
+        if (!roots.is_empty()
+            && memory
+                .validate_dependency_roots(roots, &self.access())
+                .is_err())
+            || delivered.is_none_or(|refs| {
+                memory
+                    .validate_delivered_context(refs, &[], &self.access())
+                    .is_err()
+            })
         {
             return SessionMemoryReport::new(
                 run_id,

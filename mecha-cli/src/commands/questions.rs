@@ -72,15 +72,6 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             "Only the owner can close a question without answering it."
         );
     }
-    // An answer is the owner's words to a waiting run. A model that could
-    // type it would be answering its own question in the owner's name, and
-    // an approved shell call is a yes to the command, not the sentence.
-    if matches!(args.cmd, Some(Cmd::Answer { .. })) {
-        anyhow::ensure!(
-            super::actor::acting_actor() == mecha_core::closure::Actor::Owner,
-            "Only the owner can answer a question."
-        );
-    }
     match args.cmd.unwrap_or(Cmd::List { all: false }) {
         Cmd::List { all } => list(all),
         Cmd::Show { question } => show(&question),
@@ -282,6 +273,13 @@ async fn answer_and_resume(
     answer: &str,
     unattended: bool,
 ) -> Result<()> {
+    // An answer is the owner's words to a waiting run. A model that could
+    // type it would be answering its own question in the owner's name, and
+    // an approved shell call is a yes to the command, not the sentence.
+    anyhow::ensure!(
+        super::actor::acting_actor() == mecha_core::closure::Actor::Owner,
+        "Only the owner can answer a question."
+    );
     let store = store()?;
     let q = store.find(id)?;
     q.ensure_answerable()?;
@@ -479,7 +477,18 @@ async fn answer_and_resume(
     // lock before claiming the task, then release it before any board RPC.
     let mut workflow = None;
     let run_markers = super::tasks::markers()?;
-    let recorded_q = questions.answer_with(&q.id, answer, |_| {
+    #[cfg(feature = "memory-prototype")]
+    let mut memory = None;
+    let recorded_q = questions.answer_with(&q.id, answer, |_locked| {
+        #[cfg(feature = "memory-prototype")]
+        {
+            memory = super::tasks::begin_task_memory(
+                &mut prepared,
+                &session,
+                mecha_core::memory_session::TaskOpening::owner_answer(_locked, answer),
+                prior.goal_anchor.as_ref(),
+            );
+        }
         mecha_core::archive::reopened(&session.path, &session.meta.id);
         // After the withhold and the insert, never before: `RunConfig::of` reads
         // the registry at call time, so an earlier append records a surface that
@@ -562,7 +571,29 @@ async fn answer_and_resume(
     // mechanism compaction relies on, used here for the same reason: the file
     // must not be able to disagree with the conversation.
     let recorded = convo.messages.clone();
+    // Only a recording task needs separate native blocks. In particular
+    // the feature-off transcript keeps its original single block.
+    #[cfg(feature = "memory-prototype")]
+    let split = memory.is_some();
+    #[cfg(not(feature = "memory-prototype"))]
     mecha_core::agent::append_user_text(&mut convo.messages, text);
+    #[cfg(feature = "memory-prototype")]
+    if split && recorded_q.kind == QuestionKind::Plan && answer == mecha_core::tool::plan::APPROVE {
+        // The model sees only the established approval sentence.
+        if let Err(error) = session.append(&Record::TaskApproval {
+            block: mecha_core::message::Block::text(answer),
+        }) {
+            eprintln!(
+                "memory: this run was not recorded ({})",
+                error.to_string().replace(['\r', '\n'], " ")
+            );
+            memory = None;
+        }
+    }
+    #[cfg(feature = "memory-prototype")]
+    for block in if split { text } else { vec![text.concat()] } {
+        mecha_core::agent::append_user_text(&mut convo.messages, block);
+    }
 
     eprintln!("resuming {} with the answer", q.session_id);
     // Steerable for the same reason the first pass is: this run is just as
@@ -587,6 +618,17 @@ async fn answer_and_resume(
     if cx.budget.max_turns.is_none() {
         cx.budget.max_turns = Some(super::tasks::TASK_MAX_TURNS);
     }
+    #[cfg(feature = "memory-prototype")]
+    let (sent, received) = std::sync::mpsc::channel();
+    #[cfg(feature = "memory-prototype")]
+    let pump = q.task_id.as_deref().map(|task| {
+        super::tasks::steer_pump_recording(task, steering.clone(), memory.as_ref().map(|_| sent))
+    });
+    #[cfg(not(feature = "memory-prototype"))]
+    let pump = q
+        .task_id
+        .as_deref()
+        .map(|task| super::tasks::steer_pump(task, steering));
     let outcome = crate::interrupt::run_interruptible_watching(
         &prepared.agent,
         &cx,
@@ -598,11 +640,10 @@ async fn answer_and_resume(
             std::sync::Arc::new(move || m.as_ref().is_some_and(|m| m.cancel_requested(&id)))
                 as std::sync::Arc<dyn Fn() -> bool + Send + Sync>
         }),
-        q.task_id
-            .as_deref()
-            .map(|task| super::tasks::steer_pump(task, steering)),
+        pump,
     )
     .await;
+    #[cfg(not(feature = "memory-prototype"))]
     if let Some(task) = q.task_id.as_deref() {
         run_markers.clear(task);
     }
@@ -623,6 +664,15 @@ async fn answer_and_resume(
                 eprintln!("warning: this run's outcome was not recorded: {e:#}");
             }
         }
+    }
+    #[cfg(feature = "memory-prototype")]
+    if let Some(memory) = memory {
+        let pending = steering.lock().unwrap_or_else(|e| e.into_inner()).len();
+        super::tasks::finish_task_memory(memory, super::tasks::delivered_steers(received, pending));
+    }
+    #[cfg(feature = "memory-prototype")]
+    if let Some(task) = q.task_id.as_deref() {
+        run_markers.clear(task);
     }
     if let Some((store, id, guard)) = &workflow {
         super::tasks::notify_task_run(

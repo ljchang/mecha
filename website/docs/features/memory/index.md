@@ -56,7 +56,7 @@ is, and unready with a repair instruction when only some are or they cannot be
 read. In a build without `memory-prototype` the row reads as not in this
 build.
 
-**Fresh board tasks use the home store.** With the switch on in a
+**Board tasks use the home store.** With the switch on in a
 `memory-prototype` build, `mecha tasks work <id>` saves what happened,
 including for `--unattended`. Chat and later runs attached to that store
 can recall the opening instruction, model replies, tool calls and results.
@@ -64,17 +64,28 @@ The opening instruction counts as outside content, including your `--note`,
 because a mail rule or a model can also write the board fields it contains.
 `mecha run` and CLI chat still select a store with `--episodic-memory FILE`.
 
-A task can ask for memory through `goal_context` when that name is free and
-there are no existing goal examples. If the run already has the usual goal
+A task can ask for memory through `goal_context` when both that name and
+`memory_search` are free and there are no existing goal examples. It cannot
+recall earlier runs from its own session. If the run already has the usual goal
 tool or examples, it keeps them and only records. Nothing is delivered
 automatically at the start or on errors. Reading private and outside
 content together would block tools such as `http_fetch` for the rest of
 the run.
 
-A run that parks a question leaves no observation. Answering the question,
-`--resume` and `--pick-up` continue the transcript without recording another
-observation. Continuing a previously recorded session makes its earlier
-observation unavailable because the store checks the entire transcript.
+A run that parks a question is saved. Answering, using `--resume` or
+picking the task back up with `--pick-up` saves another observation.
+Each observation checks the transcript through its own outcome, so
+continuing preserves earlier observations. A new opening and its note
+still count as outside content. When you answer a question, only your
+exact answer counts as your words. The echoed question counts as outside.
+Answers over 4,096 bytes still reach the run, but cannot be saved as one
+exact passage, so the recorder skips that run.
+
+Test sessions and runs that end in an error without an outcome leave no
+observation. Recording needs an unbroken chain. Start a fresh task session
+if a previous run went unrecorded or the session uses an older whole-file
+seal. Continuing an old session makes that older observation unavailable.
+
 If the store cannot open, the task continues and prints a warning. For a
 pending recording, use the printed `mecha memory-session retry <run_id>`
 command to retry storage without running the task again.
