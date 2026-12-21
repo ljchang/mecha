@@ -4758,7 +4758,7 @@ fn begin_turn(
                      store ({error:#}); revoke the grant it names, then send again"
                 )));
             }
-            memory.begin(session, key, owner_inputs.first())
+            memory.begin(session, key, owner_inputs.first(), bound.todo.as_deref())
         }
         _ => None,
     };
@@ -9953,6 +9953,9 @@ async fn an_assistant_route_never_creates_a_persona_chat() {
     assert!(sessions.is_empty());
 }
 
+#[cfg(all(test, feature = "memory-prototype"))]
+mod step_tests;
+
 #[cfg(test)]
 mod held_tests {
     use super::*;
@@ -10532,7 +10535,7 @@ mod held_tests {
 
     /// An incognito chat as the session map holds one: a room, and no
     /// transcript.
-    fn incognito_slot(room: super::super::incognito::Room) -> ChatSlot {
+    pub(super) fn incognito_slot(room: super::super::incognito::Room) -> ChatSlot {
         let workspace = room.workspace.clone();
         let (events, _) = broadcast::channel(4);
         ChatSlot::Ordinary(Box::new(WebSession {

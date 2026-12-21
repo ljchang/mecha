@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     memory::{plan::*, TaskSession},
     memory_session::chat::{Lease, LeaseBusy},
-    planning::Feedback,
+    planning::{Feedback, GoalDecisionStamp},
     session::Session,
     tool::{
         todo::{PlanKey, TodoTool},
@@ -12,7 +12,10 @@ use crate::{
     },
     workflow::{StepsLink, WorkflowStore},
 };
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, Weak},
+};
 
 /// SHA-256 of "mecha-board-steps-writer-v1". A board run has no goal
 /// ingress. Both digest slots identify this writer at version zero, never
@@ -50,7 +53,8 @@ impl From<anyhow::Error> for StepFailure {
     }
 }
 
-struct Write {
+pub(in crate::memory_session) struct Write {
+    goal: Option<GoalDecisionStamp>,
     call: String,
     input: String,
     snapshot: PlanSnapshot,
@@ -59,13 +63,66 @@ struct Write {
 }
 
 #[derive(Default)]
-struct Pending {
-    writes: Vec<Write>,
-    failure: Option<StepFailure>,
+pub(in crate::memory_session) struct Pending {
+    pub writes: Vec<Write>,
+    pub failure: Option<StepFailure>,
 }
 
-pub(crate) struct StepSink {
+/// The registry outlives a run. Dropping the binding removes its route even
+/// on early return, without holding the routing lock while taking snapshots.
+#[derive(Clone, Default)]
+pub(crate) struct StepRoutes(Arc<Mutex<HashMap<PlanKey, Weak<StepSink>>>>);
+
+pub(in crate::memory_session) struct Binding {
+    routes: StepRoutes,
     key: PlanKey,
+    sink: Arc<StepSink>,
+}
+
+impl StepRoutes {
+    pub(crate) fn get(&self, key: &PlanKey) -> Option<Arc<StepSink>> {
+        self.0.lock().ok()?.get(key)?.upgrade()
+    }
+
+    pub(in crate::memory_session) fn bind(&self, key: PlanKey) -> Result<Binding, StepFailure> {
+        let mut routes = self.0.lock().map_err(|_| StepFailure::Unavailable)?;
+        if routes.contains_key(&key) {
+            return Err(StepFailure::Busy);
+        }
+        let sink = Arc::new(StepSink::default());
+        routes.insert(key.clone(), Arc::downgrade(&sink));
+        Ok(Binding {
+            routes: self.clone(),
+            key,
+            sink,
+        })
+    }
+}
+
+impl Drop for Binding {
+    fn drop(&mut self) {
+        self.routes
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.key);
+    }
+}
+
+impl Binding {
+    pub(in crate::memory_session) fn take(&self) -> Result<Pending, StepFailure> {
+        Ok(std::mem::take(
+            &mut *self
+                .sink
+                .pending
+                .lock()
+                .map_err(|_| StepFailure::Unavailable)?,
+        ))
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct StepSink {
     pending: Mutex<Pending>,
 }
 
@@ -78,9 +135,6 @@ impl StepSink {
         added: &Feedback,
         snapshot: impl FnOnce() -> PlanSnapshot,
     ) {
-        if PlanKey::of(ctx) != self.key {
-            return;
-        }
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         if pending.failure.is_some() {
             return;
@@ -107,6 +161,7 @@ impl StepSink {
         }
         let start = batch.steps.len();
         pending.writes.push(Write {
+            goal: ctx.goal_decision.lock().ok().and_then(|g| g.clone()),
             call: call.clone(),
             input,
             snapshot,
@@ -119,7 +174,7 @@ impl StepSink {
 /// A per-run owner. Dropping it disconnects the weak sink on the registered
 /// tool, even when a host returns early.
 pub struct TaskSteps {
-    sink: Arc<StepSink>,
+    sink: Binding,
     memory: SessionMemory,
     lease: Lease,
     native_lease: Lease,
@@ -166,18 +221,7 @@ impl SessionMemory {
         let permit =
             PlanTurnPermit::from_host(&session, &task, &attachment_digest(id, sid), &turn)?;
         let source = audit::Source::start(native)?;
-        let sink = Arc::new(StepSink {
-            key: PlanKey::of(ctx),
-            pending: Mutex::default(),
-        });
-        let mut slot = tool
-            .step_sink
-            .lock()
-            .map_err(|_| StepFailure::Unavailable)?;
-        if slot.as_ref().and_then(std::sync::Weak::upgrade).is_some() {
-            return Err(StepFailure::Busy);
-        }
-        *slot = Some(Arc::downgrade(&sink));
+        let sink = tool.step_sink.bind(PlanKey::of(ctx))?;
         Ok(Some(TaskSteps {
             sink,
             memory: self.clone(),
@@ -212,13 +256,7 @@ impl TaskSteps {
     }
 
     fn flush(mut self, workflows: &WorkflowStore) -> Result<(), StepFailure> {
-        let pending = std::mem::take(
-            &mut *self
-                .sink
-                .pending
-                .lock()
-                .map_err(|_| StepFailure::Unavailable)?,
-        );
+        let pending = self.sink.take()?;
         if pending.writes.is_empty() {
             return pending.failure.map_or(Ok(()), Err);
         }
@@ -233,7 +271,8 @@ impl TaskSteps {
         let written = (|| {
             for (index, write) in pending.writes.into_iter().enumerate() {
                 let call = calls.get(index).ok_or(StepFailure::Unverified)?;
-                let request = self.request(index as u32, write, call)?;
+                let request =
+                    write.request(&self.turn, index as u32, self.head.as_ref(), call, None)?;
                 let result = db.plan_commit(
                     &self.session,
                     &self.permit,
@@ -264,57 +303,6 @@ impl TaskSteps {
         written
     }
 
-    fn request(
-        &self,
-        ordinal: u32,
-        write: Write,
-        call: &audit::Call,
-    ) -> Result<PlanCommitRequest, StepFailure> {
-        if write.call != call.id
-            || write.input != call.input
-            || write.decision != call.decision
-            || write.steps != call.steps
-        {
-            return Err(StepFailure::Unverified);
-        }
-        let mut snapshot = write.snapshot;
-        // Only the stored copy inherits the chain. Never change a fresh
-        // working list, substitute a command, or run a historical check.
-        if let Some(head) = &self.head {
-            for (key, prior) in &head.value.request.snapshot.declarations {
-                if let Some(item) = snapshot.items.iter().find(|i| &i.content == key) {
-                    if prior.frozen {
-                        if item.check.as_ref() != Some(&prior.check) {
-                            return Err(StepFailure::Unverified);
-                        }
-                        snapshot.declarations.insert(key.clone(), prior.clone());
-                    }
-                } else {
-                    snapshot.declarations.insert(key.clone(), prior.clone());
-                }
-            }
-        }
-        let feedback = StoredPlanFeedback::from_host_text(call.feedback.clone())
-            .map_err(|_| StepFailure::Oversize)?;
-        crate::planning::board_feedback(feedback.text(), &write.call)?;
-        let request = PlanCommitRequest {
-            occurrence: PlanOccurrence {
-                turn_id: self.turn.clone(),
-                ordinal,
-            },
-            snapshot,
-            goal_version: 0,
-            goal_decision_digest: WRITER_DIGEST.into(),
-            goal_version_digest: WRITER_DIGEST.into(),
-            provider_call_id: write.call,
-            input_json: write.input,
-            result_text: call.result.clone(),
-            feedback,
-        };
-        request.validate().map_err(|_| StepFailure::Oversize)?;
-        Ok(request)
-    }
-
     fn cache(&self, workflows: &WorkflowStore) -> Result<()> {
         let reference = &self.task.reference;
         workflows.update(&self.id, |w| {
@@ -339,6 +327,64 @@ impl TaskSteps {
     }
 }
 
+impl Write {
+    pub(in crate::memory_session) fn request(
+        self,
+        turn: &str,
+        ordinal: u32,
+        head: Option<&PlanView>,
+        call: &audit::Call,
+        goal: Option<&GoalDecisionStamp>,
+    ) -> Result<PlanCommitRequest, StepFailure> {
+        if goal.is_some_and(|stamp| self.goal.as_ref() != Some(stamp))
+            || self.call != call.id
+            || self.input != call.input
+            || self.decision != call.decision
+            || self.steps != call.steps
+        {
+            return Err(StepFailure::Unverified);
+        }
+        let mut snapshot = self.snapshot;
+        // Only the stored copy inherits the chain. Never change a fresh
+        // working list, substitute a command, or run a historical check.
+        if let Some(head) = head {
+            for (key, prior) in &head.value.request.snapshot.declarations {
+                if let Some(item) = snapshot.items.iter().find(|i| &i.content == key) {
+                    if prior.frozen {
+                        if item.check.as_ref() != Some(&prior.check) {
+                            return Err(StepFailure::Unverified);
+                        }
+                        snapshot.declarations.insert(key.clone(), prior.clone());
+                    }
+                } else {
+                    snapshot.declarations.insert(key.clone(), prior.clone());
+                }
+            }
+        }
+        let feedback = StoredPlanFeedback::from_host_text(call.feedback.clone())
+            .map_err(|_| StepFailure::Oversize)?;
+        crate::planning::board_feedback(feedback.text(), &self.call)?;
+        let request = PlanCommitRequest {
+            occurrence: PlanOccurrence {
+                turn_id: turn.into(),
+                ordinal,
+            },
+            snapshot,
+            goal_version: goal.map_or(0, |g| g.version),
+            goal_decision_digest: goal
+                .map_or_else(|| WRITER_DIGEST.into(), |g| g.decision_digest.clone()),
+            goal_version_digest: goal
+                .map_or_else(|| WRITER_DIGEST.into(), |g| g.version_digest.clone()),
+            provider_call_id: self.call,
+            input_json: self.input,
+            result_text: call.result.clone(),
+            feedback,
+        };
+        request.validate().map_err(|_| StepFailure::Oversize)?;
+        Ok(request)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,18 +399,14 @@ mod tests {
             ..Default::default()
         };
         let key = PlanKey::of(&ctx);
-        let sink = Arc::new(StepSink {
-            key: key.clone(),
-            pending: Mutex::default(),
-        });
-        *tool.step_sink.lock().unwrap() = Some(Arc::downgrade(&sink));
+        let binding = tool.step_sink.bind(key.clone())?;
         for i in 0..258 {
             ctx.call_id = Some(format!("lamp-{i}"));
             let value = json!({"items":[{"content":format!("Crate {i}"),"status":"pending"}]});
             assert!(!tool.call(value, &ctx).await?.is_error);
         }
         assert_eq!(tool.items_in(&key)[0].content, "Crate 257");
-        let pending = sink.pending.lock().unwrap();
+        let pending = binding.take()?;
         assert_eq!(pending.writes.len(), 256);
         assert_eq!(pending.writes[255].call, "lamp-255");
         assert_eq!(pending.failure, Some(StepFailure::Oversize));

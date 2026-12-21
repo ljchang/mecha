@@ -3,11 +3,11 @@ use super::{authority, SessionMemory};
 use crate::memory::{TaskDraft, TaskOperationId, TaskRef};
 use anyhow::{ensure, Result};
 
-mod audit;
+pub(super) mod audit;
 #[cfg(test)]
 mod run_tests;
-mod writer;
-pub(crate) use writer::{board_request, StepSink};
+pub(super) mod writer;
+pub(crate) use writer::{board_request, StepRoutes};
 pub use writer::{StepFailure, TaskSteps};
 
 const PREFIX: &str = "board-task-";

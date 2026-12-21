@@ -16633,6 +16633,17 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   bind. A failure stops mirroring and reports once. The run and transcript
   continue unchanged. Forgetting any writer removes the entire Task because
   every later revision depends on its predecessors.
+- **A remembered web turn saves steps under its native session id.**
+  The server shares one `TodoTool`, so `OrdinaryMemory::begin` routes its
+  observer by `PlanKey::Conversation` only for a remembered turn. Resumed
+  chats can share a workspace. Incognito, task-card and persona chats
+  have no such binding. `WebSteps` shares the attachment's exclusive lease
+  and queues recovery and writes in order, outside the answer path. Each
+  writer names the session and `ChatMemoryTurn::run_id`. Only that turn's
+  sealed span can attest its calls, results, settled feedback and goal
+  decisions. An unverifiable pending row blocks later writes until recovery
+  succeeds. Forgetting the session removes its plan. The panel still
+  restores from the transcript.
 - **A durable todo publishes all effects together.** `tool::todo_memory` stages
   tracker state, declarations, counters, goal deltas, feedback and exact echo
   before committing. Publishing only the cloned tracker leaves other shared

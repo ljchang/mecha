@@ -56,6 +56,18 @@ pub struct TaskSession {
     pub(super) session_id: String,
     pub(super) access: Access,
 }
+impl TaskSession {
+    fn operation_key(&self, operation: &TaskOperationId) -> Result<String> {
+        hash(&(
+            "session-task-operation-v1",
+            &self.instance,
+            &self.account,
+            &self.session_id,
+            &operation.0,
+        ))
+    }
+}
+
 pub struct TaskOperationId(String);
 impl TaskOperationId {
     pub fn new(value: &str) -> Result<Self> {
@@ -356,6 +368,28 @@ impl Memory {
         tx.commit()?;
         Ok(session)
     }
+    /// Find an earlier create without making an empty Task on every chat.
+    #[cfg(feature = "memory-prototype")]
+    pub(crate) fn created_task(
+        &self,
+        session: &TaskSession,
+        operation: &TaskOperationId,
+    ) -> Result<Option<TaskRef>> {
+        let tx = self.conn.unchecked_transaction()?;
+        session_check(&tx, &self.instance, session)?;
+        let key = session.operation_key(operation)?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_operation WHERE operation_key=?1 AND state='active' AND operation='create')",
+            [&key], |row| row.get(0))?;
+        if !exists {
+            return Ok(None);
+        }
+        let task = receipt(&tx, &key)?.task;
+        authorize(&tx, session, &task.reference, self.source_guard.as_deref())?;
+        tx.commit()?;
+        Ok(Some(task))
+    }
+
     pub fn task_create(
         &mut self,
         session: &TaskSession,
@@ -424,13 +458,7 @@ impl Memory {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         session_check(&tx, &self.instance, session)?;
         request.validate()?;
-        let key = hash(&(
-            "session-task-operation-v1",
-            &self.instance,
-            &session.account,
-            &session.session_id,
-            &operation_id.0,
-        ))?;
+        let key = session.operation_key(operation_id)?;
         let payload = payload_hash(&request)?;
         let existing: Option<(String, Option<String>)> = tx
             .query_row(

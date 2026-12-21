@@ -13,11 +13,14 @@ use mecha_core::{
     goal_context::OwnerInput,
     grant::Grant,
     memory_session::{
-        chat::{ChatAttachMode, ChatMemory, ChatMemoryReport, ChatMemoryTurn},
+        chat::{
+            ChatAttachMode, ChatMemory, ChatMemoryReport, ChatMemoryTurn, WebStepTurn, WebSteps,
+        },
         router::RecallRouter,
         SessionMemory, SessionMemoryRequest, SessionMemoryStatus,
     },
     session::Session,
+    tool::todo::TodoTool,
 };
 use std::{
     collections::HashMap,
@@ -32,6 +35,7 @@ pub(super) struct OrdinaryMemory {
     path: PathBuf,
     request: SessionMemoryRequest,
     pub(super) router: Arc<RecallRouter>,
+    steps: WebSteps,
     /// By session id. A conversation is in here from the moment its memory
     /// attaches until the server closes or forgets it; the attachment
     /// holds its lease.
@@ -42,6 +46,7 @@ pub(super) struct OrdinaryMemory {
 pub(super) struct Remembered {
     chat: Arc<Mutex<ChatMemory>>,
     turn: ChatMemoryTurn,
+    steps: Option<WebStepTurn>,
     conversation: String,
 }
 
@@ -63,6 +68,7 @@ impl OrdinaryMemory {
             request,
             router: RecallRouter::of(schema.as_ref()),
             chats: Mutex::new(HashMap::new()),
+            steps: WebSteps::default(),
         }))
     }
     /// Attach a conversation: a new one before anything but its header is
@@ -107,6 +113,7 @@ impl OrdinaryMemory {
     /// lease and store handle go with it, so another process may attach.
     pub(super) fn detach(&self, session_id: &str, conversation: &str) {
         self.router.release(conversation);
+        self.steps.drain();
         if let Ok(mut chats) = self.chats.lock() {
             chats.remove(session_id);
         }
@@ -120,21 +127,24 @@ impl OrdinaryMemory {
         session: &Session,
         conversation: &str,
         owner: Option<&OwnerInput>,
+        todo: Option<&TodoTool>,
     ) -> Option<Remembered> {
         // Whatever the last turn left bound is not this turn's.
         self.router.release(conversation);
         let chat = self.chat(session)?;
         let owner = owner?;
-        let begun = (|| -> Result<ChatMemoryTurn> {
+        let begun = (|| -> Result<_> {
             let mut memory = chat
                 .lock()
                 .map_err(|_| anyhow::anyhow!("web memory unavailable"))?;
             let turn = memory.begin_open_web_turn(session, owner)?;
             self.router.bind(conversation, memory.goal_memory(&turn)?)?;
-            Ok(turn)
+            let steps = todo.and_then(|tool| self.steps.begin(&memory, &turn, tool, conversation));
+            Ok((turn, steps))
         })();
         match begun {
-            Ok(turn) => Some(Remembered {
+            Ok((turn, steps)) => Some(Remembered {
+                steps,
                 chat,
                 turn,
                 conversation: conversation.into(),
@@ -155,6 +165,9 @@ impl OrdinaryMemory {
             .lock()
             .ok()
             .map(|mut memory| memory.finish_turn(&remembered.turn))?;
+        if let Some(steps) = remembered.steps {
+            self.steps.finish(steps);
+        }
         if report.status == SessionMemoryStatus::Retained {
             tracing::debug!(conversation = %report.conversation_id, turn = report.turn_ordinal, "turn remembered");
         } else {
