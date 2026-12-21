@@ -52,7 +52,8 @@ def write_file(path, data):
 def draft(i):
     return dict(id=f"appraisal-review-{i}", status="pending", tool="fixture_review_only",
                 args_before={}, args={}, summary=f"Synthetic review item {i}",
-                created_at="2026-09-09T00:00:00Z")
+                created_at="2026-09-09T00:00:00Z",
+                taint=dict(private=False, untrusted=False))
 
 
 def setup(case):

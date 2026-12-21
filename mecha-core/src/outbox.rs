@@ -262,8 +262,8 @@ pub struct OutboxItem {
     /// A stored draft with no snapshot, or one missing an axis, reads that
     /// part as armed: unknown is never clean, and this warns before a send.
     #[serde(
-        default = "crate::questions::unknown_taint",
-        deserialize_with = "crate::questions::StoredTaint::deserialize"
+        default = "crate::agent::unknown_taint",
+        deserialize_with = "crate::agent::StoredTaint::deserialize"
     )]
     pub taint: Taint,
     /// What a harness-staged reply answers ([`Answering`]); `None` for

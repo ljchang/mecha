@@ -92,8 +92,12 @@ pub struct MailboxMessage {
     /// hop carries its history. A missing field (a message written by an
     /// older build) deserialises to the default and is then treated as
     /// **untrusted** at delivery: unknown provenance fails closed, the same
-    /// rule the learning store applies.
-    #[serde(default)]
+    /// rule the learning store applies. A recorded object that states only
+    /// one axis reads the other as armed, for the same reason.
+    #[serde(
+        default = "crate::agent::unknown_taint",
+        deserialize_with = "crate::agent::StoredTaint::deserialize"
+    )]
     pub taint: Taint,
     /// True when `taint` was actually recorded rather than defaulted in.
     /// Serialised so the fail-closed rule above has something to key on.
@@ -1211,6 +1215,35 @@ mod tests {
         .unwrap();
         assert!(!old.taint_recorded);
         assert!(old.effective_taint().trifecta_armed());
+    }
+
+    #[test]
+    fn a_recorded_taint_arms_the_axis_it_does_not_state() {
+        let hop = |taint: &str| -> Taint {
+            let msg: MailboxMessage = serde_json::from_str(&format!(
+                r#"{{"id":"y","status":"pending","from":"a","to":"chat","body":"hi",
+                    "created_at":"","taint_recorded":true,"taint":{taint}}}"#
+            ))
+            .unwrap();
+            msg.effective_taint()
+        };
+        let read = |t: &str| (hop(t).private, hop(t).untrusted);
+        assert_eq!(read(r#"{"private":true}"#), (true, true));
+        assert_eq!(read(r#"{"untrusted":false}"#), (true, false));
+        assert_eq!(read("{}"), (true, true));
+        // Marked recorded, with the object itself gone: nothing was stated.
+        let gone: MailboxMessage = serde_json::from_str(
+            r#"{"id":"y","status":"pending","from":"a","to":"chat","body":"hi",
+                "created_at":"","taint_recorded":true}"#,
+        )
+        .unwrap();
+        assert!(gone.effective_taint().trifecta_armed());
+        // What the sender recorded in full is kept, clean included.
+        assert_eq!(
+            read(r#"{"private":false,"untrusted":false}"#),
+            (false, false)
+        );
+        assert_eq!(read(r#"{"private":true,"untrusted":false}"#), (true, false));
     }
 
     #[test]
