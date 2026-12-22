@@ -42,6 +42,9 @@ pub struct ReplyFile {
 pub struct Reply {
     pub text: String,
     pub is_error: bool,
+    /// Some requested data was unavailable. A useful partial answer in
+    /// chat cannot serve as a complete sample for a task check.
+    pub partial: bool,
     /// Also serialized into text for MCP clients that only read content.
     pub structured_content: Option<Value>,
     /// Refused before any provider request — an absent argument, an account
@@ -64,6 +67,7 @@ impl Reply {
             is_error: true,
             structured_content: None,
             not_dispatched: true,
+            partial: false,
             files: Vec::new(),
         }
     }
@@ -74,6 +78,7 @@ impl Reply {
             structured_content: Some(content),
             is_error,
             not_dispatched: false,
+            partial: false,
             files: Vec::new(),
         }
     }
@@ -96,6 +101,7 @@ impl From<(String, bool)> for Reply {
             is_error,
             structured_content: None,
             not_dispatched: false,
+            partial: false,
             files: Vec::new(),
         }
     }
@@ -130,6 +136,9 @@ pub fn result_json(reply: &Reply) -> Value {
     });
     if reply.not_dispatched {
         result["_meta"] = json!({ DISPATCHED_KEY: false });
+    }
+    if reply.partial {
+        result["_meta"]["mecha-factory.ai/partial"] = json!(true);
     }
     if let Some(content) = &reply.structured_content {
         result["structuredContent"] = content.clone();

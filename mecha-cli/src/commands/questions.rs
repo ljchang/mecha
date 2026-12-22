@@ -479,8 +479,10 @@ async fn answer_and_resume(
         &q.session_id,
         q.task_id.clone(),
     ));
+    let checker = prepared.agent.wait_checker();
     super::tasks::register_questions(
         &mut prepared.agent.registry_mut(),
+        checker,
         asker.clone(),
         &session,
         q.task_id.is_some(),

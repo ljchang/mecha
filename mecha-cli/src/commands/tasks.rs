@@ -35,6 +35,8 @@ pub struct Args {
 
 #[derive(clap::Subcommand, Debug)]
 pub enum Cmd {
+    #[command(hide = true)]
+    CheckWait { task: String, token: String },
     /// The board: actionable statuses first, then by due date (default).
     List {
         /// Also show done and dropped tasks — the history.
@@ -258,6 +260,11 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
         closed: false,
         json: false,
     }) {
+        Cmd::CheckWait { task, token } => {
+            let sample = check_wait(global, &task, &token).await;
+            println!("{}", serde_json::to_string(&sample)?);
+            Ok(())
+        }
         Cmd::List { closed, json } => list(global, closed, json).await,
         Cmd::Add {
             name,
@@ -390,20 +397,68 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             // Also covers a refusal after serve's start window closed.
             if let (Err(e), Some(token)) = (&result, wake_wait) {
                 tracing::warn!("could not start {task}: {e:#}");
-                let questions = mecha_core::questions::QuestionStore::open(
-                    mecha_core::questions::QuestionStore::default_root()?,
-                )?;
-                mecha_core::workflow::WorkflowStore::default_store()?.refuse_wake(
-                    &task,
-                    &token,
-                    &questions,
-                    chrono::Utc::now(),
-                    |n| n.post_best_effort(),
-                )?;
+                let refuse = || -> Result<()> {
+                    let questions = mecha_core::questions::QuestionStore::open(
+                        mecha_core::questions::QuestionStore::default_root()?,
+                    )?;
+                    mecha_core::workflow::WorkflowStore::default_store()?.refuse_wake(
+                        &task,
+                        &token,
+                        &questions,
+                        chrono::Utc::now(),
+                        |n| n.post_best_effort(),
+                    )
+                };
+                // The start's own failure is the one to report.
+                if let Err(e) = refuse() {
+                    tracing::warn!("could not record the refusal for {task}: {e:#}");
+                }
             }
             result
         }
     }
+}
+
+async fn check_wait(
+    global: &GlobalOpts,
+    task: &str,
+    token: &str,
+) -> Option<mecha_core::wait::CheckOutcome> {
+    use mecha_core::{trigger::TriggerStore, wait::Failure, workflow::WorkflowStore};
+    async fn run(
+        global: &GlobalOpts,
+        task: &str,
+        token: &str,
+    ) -> Result<Option<mecha_core::wait::CheckOutcome>> {
+        let store = WorkflowStore::default_store()?;
+        let Some(_lock) = store.lock_check(task)? else {
+            return Ok(None);
+        };
+        let Some((wait, workspace)) = store.pending_check(task, token)? else {
+            return Ok(None);
+        };
+        if TriggerStore::paused_default().is_some() {
+            return Ok(None);
+        }
+        let opts = GlobalOpts {
+            workspace: Some(workspace),
+            surface: Some(mecha_core::session::SessionKind::Task),
+            run_posture: Some(mecha_core::closure::RunPosture::Delegated),
+            goal: super::run::structural_pointer(format!("task:{task}")),
+            global_config_only: true,
+            no_code_library: true,
+            no_browse: true,
+            ..global.clone()
+        };
+        let prepared = setup::prepare_check(&opts, &wait).await?;
+        if TriggerStore::paused_default().is_some() || store.pending_check(task, token)?.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(prepared.agent.run_wait_check(&wait).await))
+    }
+    run(global, task, token)
+        .await
+        .unwrap_or(Some(Err(Failure::Unavailable)))
 }
 
 /// Call one `kg_task_*` tool and return its parsed answer.
@@ -633,7 +688,7 @@ pub(super) fn attach_waits(board: &mut Value, store: &mecha_core::workflow::Work
             if let Some(wait) = w.wait {
                 row["wait"] = json!({"id":wait.id,"kind":wait.kind,"what":wait.what,
                     "what_name":names.get(&wait.what),"since":wait.since,"deadline":wait.deadline,
-                    "state":wait.state,"checked":wait.checked,"line":wait.line(),"taint":wait.taint,"then":wait.then});
+                    "state":wait.state,"program":wait.program,"checked":wait.checked,"line":wait.line(),"taint":wait.taint,"then":wait.then});
             }
         }
     }
@@ -3946,8 +4001,10 @@ async fn work(
         &session.meta.id,
         Some(task_id.to_string()),
     ));
+    let checker = prepared.agent.wait_checker();
     register_questions(
         &mut prepared.agent.registry_mut(),
+        checker,
         asker.clone(),
         &session,
         true,
@@ -4410,6 +4467,7 @@ async fn work(
 /// proposals across the transcript, including the history it replaced.
 pub(super) fn register_questions(
     registry: &mut mecha_core::tool::Registry,
+    checker: Option<mecha_core::tool::code::Checker>,
     asker: std::sync::Arc<mecha_core::questions::ParkingAsker>,
     session: &mecha_core::session::Session,
     task: bool,
@@ -4419,10 +4477,13 @@ pub(super) fn register_questions(
     if task {
         let text = std::fs::read_to_string(&session.path)?;
         let history = mecha_core::session::Session::messages_ever(&text);
-        registry.insert(Arc::new(mecha_core::tool::wait_for::WaitFor::new(
-            asker.clone(),
-            mecha_core::workflow::WorkflowStore::default_store()?,
-        )));
+        registry.insert(Arc::new(
+            mecha_core::tool::wait_for::WaitFor::new(
+                asker.clone(),
+                mecha_core::workflow::WorkflowStore::default_store()?,
+            )
+            .with_checker(checker),
+        ));
         registry.insert(Arc::new(ProposePlan::new(asker.clone(), &history)));
     }
     registry.insert(Arc::new(AskUserTool::new(asker)));
@@ -7446,14 +7507,14 @@ mod tests {
             Some("task-1".into()),
         ));
         let mut registry = Registry::new();
-        register_questions(&mut registry, asker.clone(), &session, false).unwrap();
+        register_questions(&mut registry, None, asker.clone(), &session, false).unwrap();
         assert!(registry.get("ask_user").is_some());
         assert!(!Reach::of(&registry).propose_plan);
         assert!(registry.get("wait_for").is_none());
 
         let input = json!({"steps":[{"text":"Count lamps","by":"mecha"}],"questions":[]});
         for id in ["crates", "lamps"] {
-            register_questions(&mut registry, asker.clone(), &session, true).unwrap();
+            register_questions(&mut registry, None, asker.clone(), &session, true).unwrap();
             assert!(Reach::of(&registry).propose_plan);
             assert!(registry.get("wait_for").is_some());
             let plan = registry.get("propose_plan").unwrap();
@@ -7474,7 +7535,7 @@ mod tests {
                 })
                 .unwrap();
         }
-        register_questions(&mut registry, asker, &session, true).unwrap();
+        register_questions(&mut registry, None, asker, &session, true).unwrap();
         let plan = registry.get("propose_plan").unwrap();
         assert!(
             plan.call(input, &ToolCtx::default())

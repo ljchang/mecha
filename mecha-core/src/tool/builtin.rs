@@ -80,6 +80,10 @@ pub struct FsRead;
 
 #[async_trait]
 impl Tool for FsRead {
+    fn repeatable_read(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &str {
         "fs_read"
     }
@@ -128,6 +132,12 @@ impl Tool for FsRead {
             .and_then(Value::as_u64)
             .unwrap_or(1)
             .max(1);
+        // Skipped lines cost I/O outside the returned-byte budget.
+        if ctx.wait_check && offset > 1 {
+            return Ok(ToolOutput::err(
+                "A task check must read from the start of a file.",
+            ));
+        }
         let limit = input.get("limit").and_then(Value::as_u64);
         // A program's read goes to the program, not the context window the
         // turn cap protects (only what the program prints comes back), so it
@@ -167,6 +177,11 @@ impl Tool for FsRead {
             // first 24000 of 200068 bytes", and a model reading on through the
             // spill took its end for the file's. It reported a 1.5 MB log as
             // two days long with no failures in it (2026-11-01).
+            Ok((_, Some(_))) if ctx.wait_check => {
+                return Ok(ToolOutput::err(
+                    "The file exceeds the check's remaining tool bytes.",
+                ));
+            }
             Ok((text, Some(line))) => {
                 let size = tokio::fs::metadata(&path)
                     .await
@@ -524,6 +539,10 @@ pub struct FsList;
 
 #[async_trait]
 impl Tool for FsList {
+    fn repeatable_read(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &str {
         "fs_list"
     }
@@ -578,9 +597,23 @@ impl Tool for FsList {
         };
 
         let mut out = Vec::new();
+        let mut room = if ctx.wait_check {
+            ctx.program_room.unwrap_or(0)
+        } else {
+            usize::MAX
+        };
         while let Some(entry) = entries.next_entry().await? {
             let is_dir = entry.file_type().await.map(|t| t.is_dir()).unwrap_or(false);
             let name = entry.file_name().to_string_lossy().to_string();
+            // Bound the listing before collecting and sorting a whole
+            // directory a program cannot hold.
+            let bytes = name.len() + usize::from(is_dir) + usize::from(!out.is_empty());
+            let Some(left) = room.checked_sub(bytes) else {
+                return Ok(ToolOutput::err(
+                    "Directory listing exceeds the program's remaining tool bytes.",
+                ));
+            };
+            room = left;
             out.push(if is_dir { format!("{name}/") } else { name });
         }
         out.sort();

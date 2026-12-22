@@ -792,28 +792,59 @@ impl ParkingAsker {
 
     // Questions and waits can be called in one parallel batch. Serialize
     // both decisions so the task never parks in two different ways.
-    pub(crate) fn wait_for(
+    pub(crate) async fn wait_for(
         &self,
         store: &crate::workflow::WorkflowStore,
         input: serde_json::Value,
         ctx: &crate::tool::ToolCtx,
+        checker: Option<&crate::tool::code::Checker>,
     ) -> Result<()> {
-        let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
-        anyhow::ensure!(
-            !*waiting && self.parked().is_empty(),
-            "This run has already parked."
-        );
         let task = self
             .task_id
             .as_deref()
             .context("Only a board task can wait.")?;
-        let wait = crate::wait::Wait::parse(
+        let mut wait = crate::wait::Wait::parse(
             input,
             task,
             &self.session_id,
             ctx.taint.unwrap_or_else(crate::agent::unknown_taint),
             chrono::Utc::now(),
         )?;
+        // Before a sample is paid for, and again below under the lock: no
+        // store or parking lock is held across the interpreter or its gate.
+        anyhow::ensure!(
+            !self.waiting() && self.parked().is_empty(),
+            "This run has already parked."
+        );
+        if let Some(source) = &wait.program {
+            let checker = checker.context("This run does not offer code mode.")?;
+            let host = ctx.host_calls.as_ref().context("No code mode dispatch.")?;
+            let reading = checker
+                .run(source, host, ctx, None)
+                .await
+                .map_err(|failure| {
+                    anyhow::anyhow!(
+                        "{} Run the same program with `code` to see its full error.",
+                        failure.reason()
+                    )
+                })?;
+            wait.since = chrono::Utc::now();
+            anyhow::ensure!(wait.deadline > wait.since, "The deadline has passed.");
+            wait.check_roots = ctx
+                .grants
+                .standing_only()
+                .all()
+                .into_iter()
+                .map(|g| g.path)
+                .collect();
+            wait.check_servers = checker.servers_for(&reading.tools);
+            wait.set_baseline(reading);
+        }
+        let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        anyhow::ensure!(
+            !*waiting && self.parked().is_empty(),
+            "This run has already parked."
+        );
         let _lock = self.store.lock()?;
         store.update(task, |w| {
             if let Some(old) = w.wait.as_mut().filter(|a| !a.open()) {
