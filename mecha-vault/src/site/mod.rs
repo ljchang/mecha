@@ -1,0 +1,337 @@
+//! A signed-in site's browser: one browser, for one site, that reaches the
+//! site's hosts and nothing else (docs/SITE-SESSIONS-DESIGN.md).
+//!
+//! What starts it is the wall, and there is one per system ([`mac`]). What
+//! drives it is the same on both, and is mecha-core's own source, compiled
+//! here from the same files. **It is not linked**: the vault names no crate
+//! of the agent's (`tests/no_edge.rs`), and compiling the files keeps the
+//! proxy's one waiver, which lets a test serve pages on loopback, inside
+//! `cfg(test)`, where a shared crate would have to export it.
+
+#[path = "../../../mecha-core/src/browser/cdp.rs"]
+#[allow(dead_code)]
+mod cdp;
+#[path = "../../../mecha-core/src/browser/flags.rs"]
+mod flags;
+#[path = "../../../mecha-core/src/browser/inside.rs"]
+#[allow(dead_code, unused_imports)]
+mod inside;
+#[path = "../../../mecha-core/src/browser/proxy.rs"]
+#[allow(dead_code)]
+mod proxy;
+#[path = "../../../mecha-core/src/browser/relay.rs"]
+#[allow(dead_code)]
+mod relay;
+
+#[cfg(target_os = "macos")]
+pub mod mac;
+#[cfg(all(test, target_os = "macos", feature = "macos-vm-tests"))]
+mod vm_tests;
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio_util::sync::CancellationToken;
+
+use crate::HostPattern;
+use cdp::Cdp;
+use inside::{Inside, PROFILE, RELAY_PORT};
+use proxy::{Policy, Proxy};
+use relay::Driver;
+
+/// What the far side says once it can hear. **Nothing is sent before it.**
+/// Bytes written to a VM's console before the guest has opened it are lost
+/// (docs/SITE-SESSIONS-DESIGN.md §3.1), so the inside speaks first.
+pub const READY: &[u8] = b"MECHA-SITE-READY\n";
+/// The most read while waiting for [`READY`].
+const MAX_BEFORE_READY: usize = 4096;
+/// How long a wall has to come up, a VM's boot included.
+const START_LIMIT: Duration = Duration::from_secs(30);
+/// How long a browser has to close by itself, and a VM to write its disk
+/// out and power off, before it is killed.
+const END_LIMIT: Duration = Duration::from_secs(10);
+/// How much of what the wall said is kept for an error.
+const SAID: usize = 4096;
+
+/// The managed policy the browser runs under, as its image carries it.
+pub fn browser_policy() -> Value {
+    flags::policy()
+}
+
+/// A started wall: the process that is it, whose standard input and output
+/// are the one way in and out.
+pub struct Wall {
+    pub child: tokio::process::Child,
+    /// The browser, as the wall sees it.
+    pub browser: String,
+    pub dictionaries: Option<String>,
+    /// Chrome's own sandbox is dropped only by a wall that cannot hold it.
+    pub no_sandbox: bool,
+}
+
+/// A site's browser, running. Dropping it kills the wall.
+pub struct Browser {
+    cdp: Arc<Cdp>,
+    proxy: Arc<Proxy>,
+    stop: CancellationToken,
+    wall: Option<tokio::task::JoinHandle<bool>>,
+}
+
+impl Browser {
+    /// Drive the browser behind `wall`, letting it reach `hosts` and no
+    /// other. No hosts is refused: a site with an empty list is a mistake
+    /// and not a site that reaches nothing.
+    pub async fn start(wall: Wall, hosts: Vec<HostPattern>) -> Result<Browser> {
+        if hosts.is_empty() {
+            bail!("the site lists no hosts, so its browser could reach nothing");
+        }
+        Self::start_with(
+            wall,
+            Policy::only(move |host| hosts.iter().any(|h| h.matches(host))),
+        )
+        .await
+    }
+
+    async fn start_with(mut wall: Wall, policy: Policy) -> Result<Browser> {
+        let from = wall.child.stdout.take().context("the wall has no output")?;
+        let to = wall.child.stdin.take().context("the wall has no input")?;
+        let mut stderr = wall.child.stderr.take().context("the wall has no errors")?;
+        // The last of what it says is what explains a start that failed.
+        let said: Arc<Mutex<Vec<u8>>> = Arc::default();
+        tokio::spawn({
+            let said = said.clone();
+            async move {
+                let mut chunk = [0; 1024];
+                while let Ok(n @ 1..) = stderr.read(&mut chunk).await {
+                    let mut said = said.lock().unwrap_or_else(|e| e.into_inner());
+                    said.extend_from_slice(&chunk[..n]);
+                    let over = said.len().saturating_sub(SAID);
+                    said.drain(..over);
+                }
+            }
+        });
+        let started = tokio::time::timeout(START_LIMIT, Self::connect(wall, from, to, policy))
+            .await
+            .unwrap_or_else(|_| {
+                Err(anyhow::anyhow!(
+                    "the site's browser did not start within {} s",
+                    START_LIMIT.as_secs()
+                ))
+            });
+        match started {
+            Ok(browser) => Ok(browser),
+            Err(e) => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let said = said.lock().unwrap_or_else(|e| e.into_inner());
+                let text = String::from_utf8_lossy(&said)
+                    .trim()
+                    .escape_debug()
+                    .to_string();
+                Err(match text.is_empty() {
+                    true => e,
+                    false => anyhow::anyhow!("{e:#} (the wall said: \"{text}\")"),
+                })
+            }
+        }
+    }
+
+    async fn connect(
+        wall: Wall,
+        mut from: impl AsyncRead + Unpin + Send + 'static,
+        mut to: impl AsyncWrite + Unpin + Send + 'static,
+        policy: Policy,
+    ) -> Result<Browser> {
+        let Wall {
+            mut child,
+            browser,
+            dictionaries,
+            no_sandbox,
+        } = wall;
+        ready(&mut from).await?;
+        let told = serde_json::to_vec(&Inside {
+            browser,
+            args: flags::browser_args(RELAY_PORT, PROFILE, no_sandbox),
+            probe: !no_sandbox,
+            dictionaries,
+        })?;
+        to.write_all(&(told.len() as u32).to_be_bytes()).await?;
+        to.write_all(&told).await?;
+        to.flush().await?;
+
+        let stop = CancellationToken::new();
+        let proxy = Arc::new(Proxy::new(policy, stop.clone()));
+        let handler = proxy.clone();
+        let (driver, wire) =
+            Driver::outside_within(from, to, START_LIMIT, move |s| handler.serve(s)).await?;
+        let task = tokio::spawn({
+            let stop = stop.clone();
+            async move {
+                let asked = tokio::select! {
+                    _ = stop.cancelled() => false,
+                    _ = driver.run() => true,
+                };
+                stop.cancel();
+                // The pipe closing by itself is a browser that ended, and a
+                // VM then writes its disk out. Anything else is killed.
+                let ended = asked
+                    && matches!(
+                        tokio::time::timeout(END_LIMIT, child.wait()).await,
+                        Ok(Ok(status)) if status.success()
+                    );
+                if !ended {
+                    let _ = child.kill().await;
+                }
+                ended
+            }
+        });
+        let (from, to) = tokio::io::split(wire);
+        let browser = Browser {
+            cdp: Arc::new(Cdp::over(from, to)),
+            proxy,
+            stop,
+            wall: Some(task),
+        };
+        // Asked, not assumed: a browser that did not start says nothing.
+        browser
+            .call(None, "Browser.getVersion", json!({}))
+            .await
+            .context("the site's browser did not answer")?;
+        Ok(browser)
+    }
+
+    async fn call(&self, session: Option<&str>, method: &str, params: Value) -> Result<Value> {
+        self.cdp.call(session, method, params).await
+    }
+
+    /// The hosts it was refused since the last call, with why.
+    pub fn refusals(&self) -> Vec<(String, &'static str)> {
+        self.proxy
+            .refusals()
+            .into_iter()
+            .map(|r| (format!("{}:{}", r.host, r.port), r.reason.describe()))
+            .collect()
+    }
+
+    /// Close the browser and wait for its profile to be written out. An
+    /// error is a session that was killed instead, whose last moments may
+    /// not be on the disk.
+    pub async fn end(mut self) -> Result<()> {
+        let _ =
+            tokio::time::timeout(END_LIMIT, self.cdp.call(None, "Browser.close", json!({}))).await;
+        let mut wall = self.wall.take().context("the browser had already ended")?;
+        match tokio::time::timeout(END_LIMIT * 2, &mut wall).await {
+            Ok(Ok(true)) => Ok(()),
+            Ok(_) => bail!("the site's browser did not close by itself and was killed"),
+            Err(_) => {
+                wall.abort();
+                bail!("the site's browser did not close and was killed")
+            }
+        }
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        self.stop.cancel();
+        if let Some(wall) = self.wall.take() {
+            wall.abort();
+        }
+    }
+}
+
+/// Read up to and including [`READY`], a byte at a time, so that nothing
+/// after it is taken.
+async fn ready(from: &mut (impl AsyncRead + Unpin)) -> Result<()> {
+    let mut seen = Vec::new();
+    while !seen.ends_with(READY) {
+        if seen.len() >= MAX_BEFORE_READY {
+            bail!("the wall said something else where it says it is ready");
+        }
+        let byte = from
+            .read_u8()
+            .await
+            .context("the wall ended as it started")?;
+        seen.push(byte);
+    }
+    Ok(())
+}
+
+/// A site's name on this machine: what its profile is filed under. Closed
+/// to letters, digits and dashes, because it becomes a file's name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SiteId(String);
+
+impl SiteId {
+    pub fn parse(s: &str) -> Result<SiteId> {
+        let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+        if s.is_empty() || s.len() > 64 || s.starts_with('-') || !s.bytes().all(ok) {
+            bail!("a site's id is 1 to 64 lower-case letters, digits and dashes, and does not start with a dash");
+        }
+        Ok(SiteId(s.to_string()))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn file(&self, dir: &std::path::Path, extension: &str) -> std::path::PathBuf {
+        dir.join(format!("{}.{extension}", self.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sites_id_is_a_file_name_and_nothing_more() {
+        for good in ["a", "bank-1", &"x".repeat(64)] {
+            assert!(SiteId::parse(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            "-a",
+            "a/b",
+            "..",
+            "a.b",
+            "A",
+            "a b",
+            "a\0",
+            &"x".repeat(65),
+        ] {
+            assert!(SiteId::parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn nothing_after_ready_is_taken_with_it() {
+        let mut from: &[u8] = b"boot noise\r\nMECHA-SITE-READY\nrest";
+        ready(&mut from).await.unwrap();
+        assert_eq!(from, b"rest");
+        // A wall that ends, or that never stops talking, is an error.
+        assert!(ready(&mut &b"MECHA-SITE-REA"[..]).await.is_err());
+        assert!(ready(&mut &vec![b'x'; 9000][..]).await.is_err());
+    }
+}
+
+/// The disks' recipe and the open browser's image are built from the same
+/// pins, so moving one moves the other or this fails.
+#[cfg(test)]
+#[test]
+fn the_disks_and_the_open_browsers_image_have_the_same_pins() {
+    let pins = |recipe: &str| {
+        let mut pins: Vec<String> = recipe
+            .split_whitespace()
+            .filter(|w| w.contains("sha256:") || w.starts_with("https://"))
+            .map(String::from)
+            .collect();
+        pins.sort();
+        pins.dedup();
+        pins
+    };
+    let theirs = pins(include_str!(
+        "../../../mecha-core/src/browser/image/Containerfile"
+    ));
+    assert_eq!(theirs.len(), 6, "{theirs:?}");
+    assert_eq!(pins(include_str!("../../disk/Containerfile")), theirs);
+}

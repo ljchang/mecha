@@ -90,6 +90,9 @@ pub struct Refusal {
     pub reason: Reason,
 }
 
+/// Whether a site's own list names a host.
+type Names = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 type Resolve = Arc<dyn Fn(String, u16) -> BoxFuture<'static, Vec<SocketAddr>> + Send + Sync>;
 
 // The waiver exists only under `cfg(test)`: the Mac's VM tests are unit
@@ -105,6 +108,8 @@ pub struct Policy {
     blocked: Vec<String>,
     /// `[security] allowed_domains`: when not empty, only these.
     allowed: Vec<String>,
+    /// A site session's hosts, when it is one ([`Policy::only`]).
+    only: Option<Names>,
     resolve: Resolve,
     internal: fn(&IpAddr) -> bool,
     /// Hosts a test serves on loopback and admits by name. Exists only in
@@ -133,6 +138,7 @@ impl Policy {
             // of only such entries would be empty, and an empty list admits
             // everything. `http_fetch` takes the same input the same way.
             allowed: lower(allowed),
+            only: None,
             resolve: Arc::new(|host, port| {
                 Box::pin(async move {
                     match tokio::net::lookup_host((host.as_str(), port)).await {
@@ -145,6 +151,16 @@ impl Policy {
             #[cfg(test)]
             waived: None,
         }
+    }
+
+    /// A site session's: the hosts `names` says yes to and no other, so a
+    /// list with nothing on it admits nothing. The name is asked whole, in
+    /// lower case and with no trailing dot; what counts as under a name is
+    /// the caller's to say.
+    pub fn only(names: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
+        let mut policy = Policy::new(&[], &[]);
+        policy.only = Some(Arc::new(names));
+        policy
     }
 
     /// For this crate's tests with a real browser: names resolve as the
@@ -184,10 +200,29 @@ impl Policy {
     where
         F: std::future::Future<Output = Vec<SocketAddr>> + Send + 'static,
     {
-        let mut policy = Policy::new(&[], &[]);
-        policy.resolve = Arc::new(move |host, port| Box::pin(resolve(host, port)));
-        policy.waived = Some(Arc::new(waived));
-        policy
+        Policy::new(&[], &[]).serving(resolve, waived)
+    }
+
+    /// This policy with a test's names, so that a site's own list
+    /// ([`Policy::only`]) is still what admits them.
+    #[cfg(all(
+        test,
+        any(
+            target_os = "linux",
+            all(feature = "macos-vm-tests", target_os = "macos")
+        )
+    ))]
+    pub(crate) fn serving<F>(
+        mut self,
+        resolve: impl Fn(String, u16) -> F + Send + Sync + 'static,
+        waived: impl Fn(&str) -> bool + Send + Sync + 'static,
+    ) -> Self
+    where
+        F: std::future::Future<Output = Vec<SocketAddr>> + Send + 'static,
+    {
+        self.resolve = Arc::new(move |host, port| Box::pin(resolve(host, port)));
+        self.waived = Some(Arc::new(waived));
+        self
     }
 
     /// The addresses a connection to `host:port` may use, or why not.
@@ -207,6 +242,9 @@ impl Policy {
             return Err(Reason::Blocked);
         }
         if !self.allowed.is_empty() && !under(&self.allowed) {
+            return Err(Reason::NotAllowed);
+        }
+        if self.only.as_ref().is_some_and(|names| !names(&host)) {
             return Err(Reason::NotAllowed);
         }
         let addrs = (self.resolve)(host.clone(), port).await;

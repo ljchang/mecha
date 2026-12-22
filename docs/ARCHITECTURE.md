@@ -4810,6 +4810,39 @@ access list. The files it writes can be seen by any user with `--render`, and
 **Not on crates.io yet** (`publish = false`): a published version is
 forever, and this is a store with nothing in front of it.
 
+### A site's browser (`mecha-vault/src/site`)
+
+`docs/SITE-SESSIONS-DESIGN.md` is the design; this is what a change must
+not break. Nothing calls it yet: the service has no command, page or tool
+for a site, and the wall on Linux is not built.
+
+- **The browser modules are compiled, not linked.** `site/mod.rs` names
+  mecha-core's `relay`, `inside`, `proxy`, `cdp` and `flags` by `#[path]`,
+  so those files name nothing of either crate. The proxy's waiver, which
+  lets a test serve pages on loopback, stays inside `cfg(test)` for that
+  reason; a shared crate would have to export it.
+- **A site's list is `Policy::only`**, asked by whole name through
+  `HostPattern`. The open browser's `allowed_domains` admits every name
+  under an entry, and admits everything when it is empty; a site's must do
+  neither.
+- **The VM's devices are the ones `mecha-vault-vm` names**: two consoles,
+  three disks, a random source. It refuses to start one that would have a
+  network, socket or shared-folder device, whoever added it.
+- **The inside speaks first** (`site::READY`). Bytes sent to a VM's console
+  before its first program has opened it are lost.
+- **A site's disk is a signed-in session and is not sealed**: `0600`, the
+  vault's, kept out of Time Machine by an attribute the vault sets and
+  reads back at every start, and held by one session at a time (`flock`).
+- **The VM ends with its helper, and the helper with its parent**, which it
+  watches, because a Mac has no signal for it.
+- **`disk/init.rs` is the VM's first program** and does what `container`
+  does for the open browser's: mounts, loopback up, no capability, power
+  off after the profile is written out. The disks' pins and the open
+  browser image's are held together by a test.
+- **The VM tests run on no CI** (`--features macos-vm-tests`,
+  `MECHA_VAULT_DISKS`): build the disks with
+  `scripts/vault/build-disks-macos.sh`, then run them on a Mac.
+
 ## Code mode's interpreter
 
 `mecha-core/src/interpreter/` runs a model's program for code mode
