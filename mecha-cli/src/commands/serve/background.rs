@@ -468,6 +468,11 @@ fn delegated_row(
     row.set_ending(turn.ending(failure.is_some(), row.question.is_some()));
     if row.question.is_some() {
         row.state = RunState::Waiting;
+    } else if t["wait"]["state"] == "waiting" {
+        row.state = RunState::Waiting;
+        row.conclusion = Some(Conclusion::Waiting);
+        row.detail = t["wait"]["line"].as_str().map(str::to_owned);
+        row.blocked_by = None;
     } else if stalled {
         row.detail = Some("the board says mecha has it, and no run is alive".into());
         row.conclusion = Some(Conclusion::Unknown);
@@ -484,6 +489,7 @@ fn delegated_row(
         match stats.stop_cause {
             Some(
                 cause @ (StopCause::Interrupted
+                | StopCause::Waiting
                 | StopCause::Parked
                 | StopCause::Stopped
                 | StopCause::Shutdown),
@@ -1854,6 +1860,17 @@ mod tests {
         // Legacy task records may have only a question and a session link.
         std::fs::write(sessions.join("s.jsonl"), "").unwrap();
         assert!(rows(&task_rows(&board, now).unwrap())[0].question_dismissed);
+    }
+
+    #[test]
+    fn a_wait_is_quiet_even_if_the_transcript_has_no_outcome() {
+        let task = serde_json::json!({"id":"task-box", "status":"waiting",
+            "wait":{"state":"waiting","line":"Waiting for task-lamp"}});
+        let row = delegated_row(&task, &Turn::default(), None, None, false, false);
+        assert_eq!(row.state, RunState::Waiting);
+        assert_eq!(row.conclusion, Some(Conclusion::Waiting));
+        assert!(row.question.is_none());
+        assert_eq!(row.detail.as_deref(), Some("Waiting for task-lamp"));
     }
 
     #[test]

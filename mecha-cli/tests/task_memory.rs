@@ -215,7 +215,11 @@ fn task_memory_fresh_resume_and_pick_up_keep_separate_outside_requests() {
         let tools = config["tools"].as_array().unwrap();
         assert!(tools.contains(&json!("goal_context")));
         assert!(!tools.contains(&json!("kg_task_update")));
-        assert!(tools.contains(&json!("ask_user")) && tools.contains(&json!("propose_plan")));
+        assert!(
+            tools.contains(&json!("ask_user"))
+                && tools.contains(&json!("propose_plan"))
+                && tools.contains(&json!("wait_for"))
+        );
         assert_eq!(records.last().unwrap()["record"], "outcome");
         for (index, extra) in [
             vec!["--note", "Use the gaskets"],

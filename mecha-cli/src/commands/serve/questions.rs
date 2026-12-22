@@ -210,6 +210,9 @@ pub async fn answer(State(state): St, Json(body): Json<AnswerBody>) -> Response 
                 if let Err(why) = q.ensure_answerable() {
                     return (StatusCode::CONFLICT, format!("{why}\n")).into_response();
                 }
+                if q.kind == QuestionKind::Wait {
+                    return verb(&state, &["questions", "answer", &q.id, "--", answer]).await;
+                }
                 // Only the exact word "Approve" approves a plan.
                 if q.kind == QuestionKind::Plan {
                     answer = &body.answer;

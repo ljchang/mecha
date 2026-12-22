@@ -191,6 +191,7 @@ pub fn spawn(mut rx: UnboundedReceiver<AgentEvent>, opts: RenderOpts) -> JoinHan
                             // or the process ending. Reported plainly, no fix.
                             StopCause::Interrupted
                             | StopCause::Parked
+                            | StopCause::Waiting
                             | StopCause::Stopped
                             | StopCause::Shutdown => {
                                 format!(
@@ -219,6 +220,7 @@ pub fn spawn(mut rx: UnboundedReceiver<AgentEvent>, opts: RenderOpts) -> JoinHan
                                     StopCause::Completed
                                     | StopCause::Interrupted
                                     | StopCause::Parked
+                                    | StopCause::Waiting
                                     | StopCause::Stopped
                                     | StopCause::Shutdown => "",
                                 };

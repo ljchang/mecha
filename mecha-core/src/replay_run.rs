@@ -159,6 +159,7 @@ pub const READ_ONLY_WRITERS: &[&str] = &[
     // it is accepted.
     "propose_job",
     "propose_plan",
+    "wait_for",
     // Renders a clip and writes it under `videos/`, with its record under
     // the mecha home.
     "video_generate",
@@ -1671,6 +1672,12 @@ mod tests {
                 "mecha-core/src/tool/ask.rs",
                 "AskUserTool",
                 Some("ask_user"),
+                WRITES,
+            ),
+            (
+                "mecha-core/src/tool/wait_for.rs",
+                "WaitFor",
+                Some("wait_for"),
                 WRITES,
             ),
             (

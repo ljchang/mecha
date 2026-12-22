@@ -1018,6 +1018,10 @@ impl OutboxStore {
     ) -> Result<OutboxItem> {
         // Even an explicit route cannot turn an inbound plan question into
         // an outbound draft. Refuse it here, never fall back to execution.
+        anyhow::ensure!(
+            tool != crate::tool::wait_for::NAME,
+            "A task wait cannot be staged. Remove `wait_for` from `[outbox] tools`."
+        );
         anyhow::ensure!(tool != crate::tool::plan::NAME, "A plan must be answered on its task card. Remove `propose_plan` from `[outbox] tools`.");
         let Provenance {
             anticipation,
@@ -2254,6 +2258,15 @@ mod tests {
     fn a_plan_is_never_an_outbox_draft() {
         let root = scratch("plan");
         let store = OutboxStore::open(&root).unwrap();
+        assert!(store
+            .stage(
+                "wait_for",
+                OutboxKind::Message,
+                serde_json::json!({}),
+                Taint::default(),
+                Provenance::default()
+            )
+            .is_err());
         assert!(store
             .stage(
                 "propose_plan",

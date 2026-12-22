@@ -7492,6 +7492,47 @@ rule for the same field: `stopped` is a person, `parked` a question to the
 owner, `shutdown` the process, and the older `interrupted` did not say
 which — none is the harness ending the work.
 
+## Task waits
+
+**Only a delegated board task can set a wait.** `tasks::register_questions`
+adds `WaitFor` to task runs and their question resumes. A date uses an
+RFC 3339 timestamp. A task uses a different task id. `Workflow::set_wait`
+checks the runner and session under the workflow lock. `ParkingAsker`
+serializes this decision with asking a question and signals
+`CancelReason::Waiting` only after a successful write. Otherwise the
+model would stop for an event the harness cannot know about.
+`StopCause::Waiting` has a quiet `Conclusion::Waiting`. A question
+has its own stop cause and asks the owner to act.
+
+**Check in serve and claim before launching.** `board::wake_waits`
+uses one board read in the follow-up minute pass. Missing or ambiguous
+status means the harness cannot check. An unreadable source task also
+prevents a start. Pause all and background capacity hold starts. The
+oldest waits go first, with at most three starts per pass.
+`WorkflowStore::check_wait` writes `fired` and a new claim token under
+the workflow lock. A crash there can leave work for a manual Start.
+Retrying an ambiguous launch could repeat work in a detached child.
+A known refusal gives back only its own token. `begin_wake` consumes
+it before the model runs. After five wakes, another needs an owner
+decision. An owner start, comment, answer or confirmed draft release
+resets the count. An owner start supersedes an open wait. Otherwise a
+second automatic run could repeat the work the owner just requested.
+
+**Continue the recorded task session.** `start_wait` releases held
+copies through `chat::release_for_task_run` and uses the card's pickup
+path. The child's `tasks::work` refuses a fresh conversation on a wake.
+An unattended instruction quoting the model's earlier words must carry
+their taint. `Wait::opening` merges it with the transcript's taint.
+The wake uses `StartedBy::FollowUp` and withholds unrouted senders.
+
+**Take the question lock before the workflow lock.** An answer and a
+check that finds the event can race. The workflow names one question
+before it is published so a retry can finish that write. An event
+withdraws the open question. The question stores the answer first.
+A later check can apply that decision if the workflow write failed. `WorkflowStore::answer_wait` extends the
+wait, queues a continuation for serve, or cancels it. A question child
+cannot safely resume a conversation still held by serve.
+
 ## The unified queue — `/queues`
 
 Four stores accumulate work for the owner, and each grew its own verb: the
@@ -10015,9 +10056,9 @@ project configuration. The trigger tick refreshes linked events and runs the sam
 deterministic reminder computation as `workflow tick --dry-run`. In-app reminders
 are coalesced and persisted, with timezone-aware quiet hours, snoozing and daily
 deduplication. The daily view still shows overdue work during a snooze. Nothing
-here sends a notification to another service, and nothing starts an agent with
-one exception: `mecha serve` wakes an accepted follow-up's conversation when
-its time comes (below).
+here sends a notification to another service, and nothing starts an agent except
+the two wakes in `mecha serve`. It continues a due accepted follow-up
+(below) or a task whose wait fires (Task waits).
 
 **A model proposes follow-ups; only the owner makes them workflows**
 (`followup.rs`, `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Model-proposed
@@ -10468,7 +10509,8 @@ and `Scheduled::claim` checks again under the store lock, since another
 run can take minutes between preview and claim. No skipped slots are
 written during a pause. Resume leaves `Trigger::due` and the retry window
 to decide as usual. Manual runs bypass the clock, and an attempt already
-claimed finishes and writes its row. Tasks and follow-ups keep running.
+claimed finishes and writes its row. Explicit task starts and accepted
+chat follow-ups keep running. Pause all holds automatic task wakes.
 
 **The token can quiet only a clean scheduled answer.** The trigger's first
 user turn carries the instruction, including on a manual run, keeping the

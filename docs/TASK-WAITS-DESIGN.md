@@ -1,7 +1,7 @@
 # Waits: a task that stops until something happens
 
-**Status: 2026-12-22, agreed with the owner in conversation, nothing
-built.** The owner's words: "tasks might require emailing and waiting for
+**Status as of 2026-12-22.** The owner agreed to this design in
+conversation. Part 1 has a backend in this branch. The card is still open. The owner's words: "tasks might require emailing and waiting for
 a response"; a custom check is "just a trigger doing something conditional
 on the check is different"; and "it makes sense to have prebuilt ones for
 common tasks that can be typed. Also custom things that we didn't think
@@ -183,7 +183,11 @@ before the owner is asked.
 ## 8. Build order
 
 1. The record, `date` and `task`, the deadline's question, the wake, the
-   tool, and the line on the card.
+   tool, and the line on the card. **Backend implemented.** `WaitFor`,
+   `WorkflowStore::check_wait`, `board::wake_waits` and
+   `WorkflowStore::answer_wait` cover the run and its decisions.
+   `tasks::attach_waits` supplies the CLI and board API. The card,
+   its controls and the other web views remain for the next change.
 2. Custom checks over code mode's reach, then the fixed web address.
 3. `reply`: the thread a sent message landed on, the arrival, the match.
    A new Outlook message is sent today by a call that returns no thread

@@ -3906,7 +3906,7 @@ impl mecha_core::tool::ask::Asker for NoOneToAsk {
 /// `mecha trigger run` installs it too, after `prepare`, so the replaying
 /// process still does not hold it.)
 ///
-/// Seven qualify; the first three, measured, account for the store:
+/// Eight qualify; the first three, measured, account for the store:
 ///
 /// | tool | registered by | sessions it blocked |
 /// |---|---|---|
@@ -3916,6 +3916,7 @@ impl mecha_core::tool::ask::Asker for NoOneToAsk {
 /// | `propose_follow_up` | the web chat and the TUI, since 2026-11-18 | new |
 /// | `propose_job` | the web chat and the TUI, beside it | new |
 /// | `propose_browse` | the web chat, where `browse` is | new |
+/// | `wait_for` | delegated task runs and their resumes | new |
 /// | `propose_plan` | delegated task runs and their resumes | new |
 ///
 /// Together they take the store from **22% replayable to 76%**, measured by
@@ -3954,6 +3955,7 @@ pub fn surface_only_registry() -> Registry {
     r.insert(Arc::new(mecha_core::tool::ask::AskUserTool::new(Arc::new(
         NoOneToAsk,
     ))));
+    r.insert(Arc::new(mecha_core::tool::wait_for::WaitFor::default()));
     r.insert(Arc::new(mecha_core::tool::plan::ProposePlan::new(
         Arc::new(NoOneToAsk),
         &[],
@@ -4185,7 +4187,8 @@ mod surface_only_tests {
                 "propose_job",
                 "propose_plan",
                 "recall",
-                "show_file"
+                "show_file",
+                "wait_for"
             ]
         );
     }

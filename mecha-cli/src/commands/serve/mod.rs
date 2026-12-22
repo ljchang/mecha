@@ -310,7 +310,6 @@ pub async fn execute(args: Args, dynamic_goals: bool) -> Result<()> {
             };
             let c = Arc::new(c);
             c.spawn_incognito_reaper();
-            c.spawn_follow_up_waker();
             c.spawn_browse_answers();
             Some(c)
         }
@@ -335,6 +334,9 @@ pub async fn execute(args: Args, dynamic_goals: bool) -> Result<()> {
         features_at_start: features::switched_at_start(&config),
         gate: Arc::new(gate::Gate::Live),
     };
+    if let Some(chat) = &state.chat {
+        chat.spawn_follow_up_waker(state.clone());
+    }
     // 127.0.0.1 by construction — the address is not configurable.
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let listener = tokio::net::TcpListener::bind(addr)

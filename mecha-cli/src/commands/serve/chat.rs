@@ -1029,7 +1029,7 @@ impl ChatState {
     /// §Step 2). This process is the only waker: it holds the web chats, and
     /// a second writer on a transcript forks it. The trigger tick goes on
     /// raising the reminder and never starts a run.
-    pub fn spawn_follow_up_waker(self: &Arc<Self>) {
+    pub(super) fn spawn_follow_up_waker(self: &Arc<Self>, state: super::WebState) {
         let chat = Arc::clone(self);
         tokio::spawn(async move {
             loop {
@@ -1037,6 +1037,9 @@ impl ChatState {
                     _ = chat.stopping.cancelled() => break,
                     _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {
                         chat.wake_due_follow_ups().await;
+                        if let Err(e) = super::board::wake_waits(&state).await {
+                            tracing::warn!("checking task waits: {e:#}");
+                        }
                     }
                 }
             }

@@ -54,6 +54,8 @@ pub enum Conclusion {
     Done,
     /// It parked a question or staged something for the owner's approval.
     NeedsYou,
+    /// Task waiting for an event without an owner decision.
+    Waiting,
     /// It finished, and the harness refused something it needed: a send the
     /// leak guard or the interlock blocked, or all of two or more calls.
     Blocked,
@@ -82,6 +84,7 @@ impl Conclusion {
         match self {
             Conclusion::Done => "done",
             Conclusion::NeedsYou => "needs you",
+            Conclusion::Waiting => "waiting",
             Conclusion::Blocked => "blocked",
             Conclusion::Failed => "failed",
             Conclusion::DeliveryFailed => "delivery failed",
@@ -153,6 +156,7 @@ impl Facts {
             // why: a person, a shutdown or a timeout, and the record cannot
             // tell which, so neither can this.
             None | Some(StopCause::Interrupted) => return Conclusion::Unknown,
+            Some(StopCause::Waiting) => return Conclusion::Waiting,
             Some(StopCause::Parked) => return Conclusion::NeedsYou,
             Some(StopCause::Stopped) => return Conclusion::Stopped,
             Some(StopCause::NoOutput) => return Conclusion::Failed,

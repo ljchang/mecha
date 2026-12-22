@@ -2044,6 +2044,8 @@ fn program_usage(trace: &[ToolCallTrace]) -> Usage {
 pub enum CancelReason {
     /// A question was parked to the owner; see [`StopCause::Parked`].
     Parked,
+    /// Task parked for an event, with no question for the owner.
+    Waiting,
     /// A person stopped the run; see [`StopCause::Stopped`].
     Stopped,
     /// The process or a limit ended it; see [`StopCause::Shutdown`].
@@ -2054,6 +2056,7 @@ impl From<CancelReason> for StopCause {
     fn from(r: CancelReason) -> StopCause {
         match r {
             CancelReason::Parked => StopCause::Parked,
+            CancelReason::Waiting => StopCause::Waiting,
             CancelReason::Stopped => StopCause::Stopped,
             CancelReason::Shutdown => StopCause::Shutdown,
         }
@@ -2129,6 +2132,8 @@ pub enum StopCause {
     /// and ended so the answer can arrive as a later run. The mechanism
     /// working; never an error.
     Parked,
+    /// Task parked for an event, with no question for the owner.
+    Waiting,
     /// A person stopped it — Ctrl-C, a stop button, `tasks stop`, a
     /// trigger cancelled by request. The owner's verdict on the run in
     /// flight, which is why the appraisal reads it and reads `Parked` not.
@@ -2205,6 +2210,7 @@ impl StopCause {
             StopCause::OutputTokenBudget => "hit the output-token budget",
             StopCause::CostBudget => "hit the cost budget",
             StopCause::Interrupted => "was interrupted",
+            StopCause::Waiting => "waiting for an event",
             StopCause::Parked => "parked a question to the owner",
             StopCause::Stopped => "was stopped",
             StopCause::Shutdown => "was shut down",
@@ -2269,8 +2275,7 @@ pub const UNATTENDED_TERMS: &str =
           Say where you got to in your last words: they are what you will be reading when \
           you come back.\n";
 
-/// Whether `text` is a task run's continuing seed: the hand-over's or the
-/// pick-up's.
+/// Whether `text` is the harness opening for a handover, pickup or wake.
 ///
 /// Public for `serve/chat.rs` `transcript_entries_with`, which marks such a
 /// block as a harness turn when it reads a transcript back. That reader had
@@ -2278,7 +2283,9 @@ pub const UNATTENDED_TERMS: &str =
 /// unrecognised there (review of #945).
 pub fn is_continuing_seed(text: &str) -> bool {
     let text = text.trim_start();
-    text.starts_with(HANDOVER_STEM) || text.starts_with(PICK_UP_STEM)
+    text.starts_with(HANDOVER_STEM)
+        || text.starts_with(PICK_UP_STEM)
+        || text.starts_with(crate::wait::WAKE_STEM)
 }
 
 /// What the model is told after a turn that produced nothing.
@@ -2402,7 +2409,7 @@ pub(crate) fn is_harness_voice(text: &str) -> bool {
         // A persona's scene (IMAGE-SCENE-DESIGN.md §5.5): the harness's note
         // of what her last picture showed, never the owner's words.
         || crate::scene::stem_of(text).is_some()
-        // A delegated task's two continuing seeds (`mecha tasks work
+        // A delegated task's continuing seeds (`mecha tasks work
         // --resume`, with and without `--pick-up`): what the harness tells
         // a run as it takes a conversation over. They land mid-conversation
         // — pushed after an assistant turn, or folded beside a stopped
@@ -2410,8 +2417,7 @@ pub(crate) fn is_harness_voice(text: &str) -> bool {
         // or a steer, and where appraisal reads the owner coming back.
         // Unregistered, every hand-over was mined as the owner's own
         // intervention (review of #945).
-        || text.starts_with(HANDOVER_STEM)
-        || text.starts_with(PICK_UP_STEM)
+        || is_continuing_seed(text)
         // A persona's today-block (PERSONA-LIFE-DESIGN.md §4.5): the
         // harness's note of what her sampled day has her doing now.
         || crate::persona::today::stem_of(text).is_some()

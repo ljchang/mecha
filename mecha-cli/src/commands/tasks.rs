@@ -246,6 +246,9 @@ pub enum Cmd {
         /// owner asked for the task to be worked, not for that file.
         #[arg(long, requires_all = ["resume", "unattended"])]
         pick_up: bool,
+        /// One claimed task wait. Its words never travel on the command line.
+        #[arg(long, hide = true, requires = "pick_up", conflicts_with = "note")]
+        wake_wait: Option<String>,
     },
 }
 
@@ -345,6 +348,15 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             // does not exist" as "queued". `queue_steer` writes nothing when
             // nothing is running, so this is the whole of it.
             if markers()?.queue_steer(&task, &text)? {
+                if super::actor::acting_actor() == mecha_core::closure::Actor::Owner {
+                    let store = mecha_core::workflow::WorkflowStore::default_store()?;
+                    if store.get(&task).is_ok() {
+                        store.update(&task, |w| {
+                            w.owner_acted();
+                            Ok(())
+                        })?;
+                    }
+                }
                 println!("queued for the run on {task} — it arrives with its next tool results");
                 Ok(())
             } else {
@@ -358,9 +370,10 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             unattended,
             resume,
             pick_up,
+            wake_wait,
         } => {
             let note = (!note.is_empty()).then(|| note.join(" "));
-            work(
+            let result = work(
                 global,
                 &task,
                 note.as_deref(),
@@ -368,8 +381,14 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
                 unattended,
                 resume.as_deref(),
                 pick_up,
+                wake_wait.as_deref(),
             )
-            .await
+            .await;
+            // Also covers a refusal after serve's start window closed.
+            if let (Err(_), Some(token)) = (&result, wake_wait) {
+                mecha_core::workflow::WorkflowStore::default_store()?.return_wake(&task, &token)?;
+            }
+            result
         }
     }
 }
@@ -560,9 +579,31 @@ pub(crate) fn mail_title(name: &str, kind: Option<&str>, label: Option<&str>) ->
     (!title.is_empty()).then_some(title)
 }
 
+pub(super) fn attach_waits(board: &mut Value, store: &mecha_core::workflow::WorkflowStore) {
+    for row in board["items"].as_array_mut().into_iter().flatten() {
+        let Some(task) = row["id"].as_str() else {
+            continue;
+        };
+        let workflow = store.get(task);
+        if let Some(fields) = row.as_object_mut() {
+            fields.remove("wait");
+        }
+        if let Ok(w) = workflow {
+            if let Some(wait) = w.wait {
+                row["wait"] = json!({"kind":wait.kind,"what":wait.what,"since":wait.since,"deadline":wait.deadline,
+                    "state":wait.state,"checked":wait.checked,"line":wait.line(),"taint":wait.taint,"then":wait.then});
+            }
+        }
+    }
+}
+
 async fn list(global: &GlobalOpts, closed: bool, as_json: bool) -> Result<()> {
     let mut board = call(global, "kg_task_list", json!({ "include_closed": closed })).await?;
     board_defaults(&mut board);
+    attach_waits(
+        &mut board,
+        &mecha_core::workflow::WorkflowStore::default_store()?,
+    );
     if as_json {
         println!("{board}");
         return Ok(());
@@ -639,6 +680,9 @@ async fn list(global: &GlobalOpts, closed: bool, as_json: bool) -> Result<()> {
                 .map(|v| format!("{label} {v}"))
         })
         .collect();
+        if let Some(line) = t["wait"]["line"].as_str() {
+            tail.push(clean_label(line));
+        }
         if t["now"] == true {
             tail.push("now".into());
         }
@@ -1165,6 +1209,16 @@ async fn set(
     if begun.record.kind != mecha_core::closure::Move::Close {
         begun.finish(None).await;
         return Ok(());
+    }
+    if let Ok(store) = mecha_core::workflow::WorkflowStore::default_store() {
+        if store.get(task).is_ok_and(|w| w.wait.is_some()) {
+            if let Err(e) = store.update(task, |w| {
+                w.cancel_wait();
+                Ok(())
+            }) {
+                eprintln!("Could not cancel the task wait: {e:#}");
+            }
+        }
     }
     // §5.4 — appraise the medium-tier goal at the moment the *owner* closes
     // it. Never a run with nobody present (`closure::decide`, above): every
@@ -3481,6 +3535,7 @@ pub(super) fn finish_task_memory(
 /// - **The seed is built here, from the record** (D4). No model writes it. A
 ///   model-written seed is an unreviewed instruction entering a privileged
 ///   run, which is the front door's argument arriving through another door.
+#[allow(clippy::too_many_arguments)]
 async fn work(
     global: &GlobalOpts,
     task_id: &str,
@@ -3489,6 +3544,7 @@ async fn work(
     unattended: bool,
     resume: Option<&str>,
     pick_up: bool,
+    wake_wait: Option<&str>,
 ) -> Result<()> {
     // Refuse unsupported history before a permit, workspace, or MCP setup.
     // Keep the later writer check and reread: this is only a preflight.
@@ -3512,6 +3568,18 @@ async fn work(
         },
         |id| can_pick_up(&mecha_core::session::Session::default_dir()?, id, task_id),
     )?;
+
+    let workflows = mecha_core::workflow::WorkflowStore::default_store()?;
+    let wake = wake_wait
+        .map(|token| {
+            // A manual Start may fall back to a new session. A wake never can.
+            anyhow::ensure!(
+                pick_up && unattended,
+                "A wait requires its original conversation."
+            );
+            workflows.claimed_wait(task_id, resume.context("Missing wait transcript")?, token)
+        })
+        .transpose()?;
 
     // **A seat, if this run is a background one.** Unattended delegations
     // queue against each other so the owner's own turn never does: throughput
@@ -3789,6 +3857,13 @@ async fn work(
         super::run::seed_goal_anchor(&mut convo, task_goal, Some(&session))?;
     }
 
+    if let Some(wait) = &wake {
+        anyhow::ensure!(
+            wait.session == session.meta.id,
+            "The wait belongs to a different conversation."
+        );
+    }
+
     // **D13.** `ask_user` is registered here, and only here, because this is
     // the front-end that owns the human — asynchronously. The asker does not
     // block on an answer; it stores the question and ends the run, so the
@@ -3825,14 +3900,18 @@ async fn work(
     // paraphrase of it — the compaction lesson, arriving through a door where
     // nothing was even under pressure.
     let today = board["today"].as_str().unwrap_or_default();
-    let (seed, noted) = seed_for(
-        Opening::of(resume.is_some(), pick_up),
-        &task,
-        today,
-        note,
-        unattended,
-        &reach,
-    );
+    let (seed, noted) = if let Some(wait) = &wake {
+        (wait.opening(&mut convo.taint), None)
+    } else {
+        seed_for(
+            Opening::of(resume.is_some(), pick_up),
+            &task,
+            today,
+            note,
+            unattended,
+            &reach,
+        )
+    };
     #[cfg(feature = "memory-prototype")]
     let (mut memory, seed, second) = {
         use mecha_core::memory_session::TaskOpening;
@@ -3888,13 +3967,18 @@ async fn work(
     // live run owns this session — the cross-process half of "one
     // conversation, one writer", which every `resume` surface needs and none
     // of them could see.
-    let workflows = mecha_core::workflow::WorkflowStore::default_store()?;
     let _workflow_run = workflows.start_task(
         task_id,
         &name,
         &session.meta.id,
         &prepared.workspace,
-        mecha_core::notification::StartedBy::Owner,
+        if wake.is_some() {
+            mecha_core::notification::StartedBy::FollowUp
+        } else if super::actor::acting_actor() == mecha_core::closure::Actor::Owner {
+            mecha_core::notification::StartedBy::Owner
+        } else {
+            mecha_core::notification::StartedBy::Unknown
+        },
         chrono::Utc::now(),
     )?;
     workflows.update(task_id, |w| {
@@ -3942,6 +4026,23 @@ async fn work(
     let mut cx = (**prepared.agent.context())
         .clone()
         .with_queued_input(std::sync::Arc::clone(&steering));
+    if wake.is_some() {
+        // As for a chat follow-up, even a read can send to a chosen host.
+        let withheld = prepared
+            .agent
+            .registry()
+            .iter()
+            .filter(|t| t.capabilities().egress != mecha_core::tool::Egress::None)
+            .filter(|t| !cx.outbox.as_ref().is_some_and(|r| r.routes(t.name())))
+            .map(|t| t.name().to_owned());
+        cx.withheld = cx
+            .withheld
+            .iter()
+            .cloned()
+            .chain(withheld)
+            .collect::<Vec<_>>()
+            .into();
+    }
     // Delegated work gets a delegation's ceiling rather than the terminal's.
     if cx.budget.max_turns.is_none() {
         cx.budget.max_turns = Some(TASK_MAX_TURNS);
@@ -3987,6 +4088,9 @@ async fn work(
     );
     #[cfg(not(feature = "memory-prototype"))]
     let pump = steer_pump(task_id, steering);
+    if let Some(token) = wake_wait {
+        workflows.begin_wake(task_id, _workflow_run.run_id(), token, chrono::Utc::now())?;
+    }
     let outcome = crate::interrupt::run_interruptible_watching(
         &prepared.agent,
         &cx,
@@ -4121,7 +4225,7 @@ async fn work(
         &tctx,
         task_id,
         "waiting",
-        OWNER,
+        if asker.waiting() { "" } else { OWNER },
         None,
     )
     .await
@@ -4164,6 +4268,10 @@ async fn work(
         .iter()
         .filter_map(|id| questions.get(id).ok())
         .collect();
+    if asker.waiting() {
+        println!("{task_id} is waiting for an event.");
+        return Ok(());
+    }
     if let Some(first) = parked.first() {
         let s = if parked.len() == 1 { "" } else { "s" };
         println!("it needs an answer before it can go further:\n");
@@ -4231,7 +4339,7 @@ async fn work(
 /// proposals across the transcript, including the history it replaced.
 pub(super) fn register_questions(
     registry: &mut mecha_core::tool::Registry,
-    asker: std::sync::Arc<dyn mecha_core::tool::ask::Asker>,
+    asker: std::sync::Arc<mecha_core::questions::ParkingAsker>,
     session: &mecha_core::session::Session,
     task: bool,
 ) -> Result<()> {
@@ -4240,6 +4348,10 @@ pub(super) fn register_questions(
     if task {
         let text = std::fs::read_to_string(&session.path)?;
         let history = mecha_core::session::Session::messages_ever(&text);
+        registry.insert(Arc::new(mecha_core::tool::wait_for::WaitFor::new(
+            asker.clone(),
+            mecha_core::workflow::WorkflowStore::default_store()?,
+        )));
         registry.insert(Arc::new(ProposePlan::new(asker.clone(), &history)));
     }
     registry.insert(Arc::new(AskUserTool::new(asker)));
@@ -7220,11 +7332,13 @@ mod tests {
         register_questions(&mut registry, asker.clone(), &session, false).unwrap();
         assert!(registry.get("ask_user").is_some());
         assert!(!Reach::of(&registry).propose_plan);
+        assert!(registry.get("wait_for").is_none());
 
         let input = json!({"steps":[{"text":"Count lamps","by":"mecha"}],"questions":[]});
         for id in ["crates", "lamps"] {
             register_questions(&mut registry, asker.clone(), &session, true).unwrap();
             assert!(Reach::of(&registry).propose_plan);
+            assert!(registry.get("wait_for").is_some());
             let plan = registry.get("propose_plan").unwrap();
             let result = plan.call(input.clone(), &ToolCtx::default()).await.unwrap();
             assert!(!result.is_error);
