@@ -35,6 +35,8 @@
           ended();
           return;
         }
+        // Not listening yet: the next look asks again, with nothing to say.
+        if (res.status === 503 && !request) return;
         if (!res.ok) throw new Error();
         const next = await res.json();
         view = { ...next, picture: next.picture ?? view?.picture };

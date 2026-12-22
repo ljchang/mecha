@@ -146,10 +146,19 @@ impl Drop for Control {
 /// The model's turn at the page.
 #[derive(Debug)]
 pub struct Turn<'a> {
+    shared: &'a Shared,
     _page: tokio::sync::MutexGuard<'a, ()>,
     /// The owner acted since the model's last turn, so what it was shown is
     /// not the page there now.
     pub changed: bool,
+}
+
+impl Turn<'_> {
+    /// The model is shown the page as it now is. Until then every turn says
+    /// `changed`: a call can end before it reads (review of #1207).
+    pub fn shown(&self) {
+        self.shared.state().acted = false;
+    }
 }
 
 impl Control {
@@ -211,8 +220,9 @@ impl Control {
             let page = self.shared.page.lock().await;
             // Taken again while this waited for the page.
             if self.shared.mode() == Mode::Running {
-                let changed = std::mem::take(&mut self.shared.state().acted);
+                let changed = self.shared.state().acted;
                 return Ok(Turn {
+                    shared: &self.shared,
                     _page: page,
                     changed,
                 });
@@ -366,7 +376,11 @@ pub async fn ask(dir: &Path, request: &Request) -> Result<Option<Reply>> {
         Err(e)
             if matches!(
                 e.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                std::io::ErrorKind::NotFound
+                    | std::io::ErrorKind::ConnectionRefused
+                    // A path too long for a socket, which `serve` could not
+                    // listen at either.
+                    | std::io::ErrorKind::InvalidInput
             ) =>
         {
             return Ok(None)
@@ -435,6 +449,19 @@ mod tests {
             // Nothing was done to the page, so what the model read stands.
             assert!(!control.turn(None).await.unwrap().changed);
         }
+    }
+
+    #[tokio::test]
+    async fn the_notice_that_the_owner_acted_lasts_until_the_page_is_shown() {
+        let dir = Short::new();
+        let control = Control::serve(&dir.0).unwrap();
+        control.shared.state().acted = true;
+        // A turn that ended before it read the page has not spent it.
+        for _ in 0..2 {
+            assert!(control.turn(None).await.unwrap().changed);
+        }
+        control.turn(None).await.unwrap().shown();
+        assert!(!control.turn(None).await.unwrap().changed);
     }
 
     #[tokio::test]
