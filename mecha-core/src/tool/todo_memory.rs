@@ -12,6 +12,70 @@ use std::{
     sync::Arc,
 };
 
+pub(super) const CHECK_REQUIRED: &str =
+    "This step needs a check that cannot run here. Leave it open.";
+
+// Checks run after all sibling tools. Keep the proposed list out of the
+// shared tracker until the model's result can be settled, before its next
+// request. Only a write newly completing an inherited check waits here.
+#[derive(Default)]
+pub struct BoardCompletion(pub(super) Mutex<Option<Proposed>>);
+
+impl std::fmt::Debug for BoardCompletion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BoardCompletion")
+    }
+}
+
+pub(super) struct Proposed {
+    pub(super) call: String,
+    pub(super) required: Vec<String>,
+    pub(super) lists: Lists,
+    pub(super) key: PlanKey,
+    pub(super) next: Tracked,
+    pub(super) sink: Option<Arc<crate::memory_session::task_steps::StepSink>>,
+}
+
+impl BoardCompletion {
+    pub(crate) fn settle(&self, feedback: &Feedback, result: &mut Message) {
+        let Some(write) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+            return;
+        };
+        let passed = write.required.iter().all(|name| {
+            feedback.steps.iter().any(|step| {
+                step.call_id.as_ref() == Some(&write.call)
+                    && step.step == *name
+                    && step.verification == crate::planning::Verification::Passed
+            })
+        });
+        for block in &mut result.content {
+            if let Block::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+            } = block
+            {
+                if *tool_use_id != write.call {
+                    continue;
+                }
+                if passed && !*is_error {
+                    let mut lists = write.lists.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(tracked) = lists.get_mut(&write.key) {
+                        *tracked = write.next;
+                        return;
+                    }
+                }
+                *is_error = true;
+                *content = CHECK_REQUIRED.into();
+                break;
+            }
+        }
+        if let Some(sink) = write.sink {
+            sink.discard_completion(&write.call);
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct PlanCall {
     live: Arc<LivePlanTurn>,
@@ -77,6 +141,34 @@ struct Staged {
     rendered: String,
 }
 impl TodoTool {
+    /// Rebuild the full tracker, including declarations for trimmed steps.
+    /// Nothing becomes visible until the host has recorded the inherited taint.
+    pub(crate) fn pick_up_board(
+        &self,
+        key: &PlanKey,
+        request: &PlanCommitRequest,
+        inherited: &HashMap<String, String>,
+        checkpoint: impl FnOnce() -> Result<()>,
+    ) -> Result<usize, crate::memory_session::StepReadError> {
+        use crate::memory_session::StepReadError::{Checkpoint, Invalid};
+        if self.memory.is_some() {
+            return Err(Invalid);
+        }
+        let mut tracked = restore_head(request, true).map_err(|_| Invalid)?;
+        tracked.inherited_checks.clone_from(inherited);
+        let count = tracked.plan.items.len();
+        if count == 0 {
+            return Ok(0);
+        }
+        let mut lists = self.lists.lock().map_err(|_| Invalid)?;
+        if lists.contains_key(key) {
+            return Ok(0);
+        }
+        checkpoint().map_err(|_| Checkpoint)?;
+        lists.insert(key.clone(), tracked);
+        Ok(count)
+    }
+
     pub(crate) fn with_memory(binding: Arc<PlanBinding>) -> Result<Self> {
         let view = binding.read()?;
         let tracked = view
@@ -85,7 +177,7 @@ impl TodoTool {
             .transpose()?
             .unwrap_or_default();
         Ok(Self {
-            lists: Mutex::default(),
+            lists: Default::default(),
             step_sink: Default::default(),
             memory: Some(TodoMemory {
                 binding,

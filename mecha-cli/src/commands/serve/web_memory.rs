@@ -35,7 +35,7 @@ pub(super) struct OrdinaryMemory {
     path: PathBuf,
     request: SessionMemoryRequest,
     pub(super) router: Arc<RecallRouter>,
-    steps: WebSteps,
+    pub(super) steps: WebSteps,
     /// By session id. A conversation is in here from the moment its memory
     /// attaches until the server closes or forgets it; the attachment
     /// holds its lease.
@@ -124,14 +124,6 @@ impl OrdinaryMemory {
             chats.remove(session_id);
         }
         self.steps.drain(session_id)
-    }
-
-    pub(super) fn detaching(&self, session_id: &str) -> bool {
-        self.steps.detaching(session_id)
-    }
-
-    pub(super) fn detaching_prefix(&self, prefix: &str) -> bool {
-        self.steps.detaching_prefix(prefix)
     }
 
     /// Begin a typed turn. `None` when this conversation has no memory or

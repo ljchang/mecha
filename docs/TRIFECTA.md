@@ -34,6 +34,25 @@ could stop being refused ([`denial_remedy`](../mecha-core/src/tool/mod.rs)).
 A control that dead-ends its operator teaches them to weaken policy, which is
 the worst outcome of a control working correctly.
 
+### Picking up a board task’s steps
+
+A task chat, a background run or a run answering a question can pick up
+steps written in other sessions. The board step writer owns this entry
+point. The web run waits for the pickup decision before calling the model.
+Only the turn that owns the conversation can publish a list. A timed-out
+reader cannot do so later. Before the tracker can show the list,
+`TaskSteps::publish` records the joined taint and arms the running
+conversation with the same warning the card uses.
+The list is private even if all its writers were clean. If any writer
+read outside content or its record cannot establish what it read, the
+conversation also carries untrusted input. A failed checkpoint leaves
+the list out.
+
+With both legs armed, the usual interlock blocks sends to destinations the model chooses,
+including page fetches. The outbox can still hold a draft for the owner
+to review. Opening a fresh conversation and picking up the same list
+brings the same restrictions back.
+
 ## Channel 1 — local shell as the way out
 
 Unconfined, `shell` can `curl` anything anywhere, so it truthfully declares

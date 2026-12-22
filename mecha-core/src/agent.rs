@@ -3674,6 +3674,10 @@ impl Agent {
                 self.cfg.step_checks && self.registry.get("shell").is_none();
             tools.step_checks = (self.cfg.step_checks && self.registry.get("shell").is_some())
                 .then(|| Arc::new(std::sync::Mutex::new(Vec::new())));
+            #[cfg(feature = "memory-prototype")]
+            {
+                tools.board_completion = Arc::default();
+            }
             tools.step_counts = Some(Arc::new(crate::tool::StepCounts::default()));
             tools.goal_context_version = Arc::default();
             tools.goal_decision = Arc::default();
@@ -5392,6 +5396,8 @@ impl Agent {
                     result_message.content.extend(cued);
                     result_message.tool_provenance = provenance;
                     plan_batch.attach(&mut result_message);
+                    #[cfg(feature = "memory-prototype")]
+                    let batch_result = messages.len();
                     messages.push(result_message);
                     crate::planning::validate_plan_results(
                         messages.last().expect("just appended result"),
@@ -5601,6 +5607,10 @@ impl Agent {
                         let observed = std::mem::take(
                             &mut *feedback.lock().unwrap_or_else(|e| e.into_inner()),
                         );
+                        #[cfg(feature = "memory-prototype")]
+                        cx.tools
+                            .board_completion
+                            .settle(&observed, &mut messages[batch_result]);
                         if !observed.steps.is_empty() || !observed.decisions.is_empty() {
                             if let Some(last) = messages.last_mut() {
                                 last.planning = Some(observed);
@@ -9130,6 +9140,7 @@ mod tests {
         mut calls: Vec<Block>,
         tools: Vec<Arc<dyn Tool>>,
         compact: bool,
+        step_checks: bool,
     ) -> Agent {
         let mut turns = Vec::new();
         if compact {
@@ -9149,6 +9160,7 @@ mod tests {
             StopReason::EndTurn,
         ));
         let (mut agent, _) = agent_with_tools(turns, tools, PermissionMode::Allow);
+        agent.cfg.step_checks = step_checks;
         if compact {
             agent.cfg.compact_at_tokens = Some(500);
             agent.cfg.compact_keep_recent = 6;

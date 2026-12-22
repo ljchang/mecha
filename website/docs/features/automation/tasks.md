@@ -171,6 +171,34 @@ cancel or steer file before it starts, so an old request cannot affect it.
 
 ## Steps on the task card
 
+With memory and planning on, the chat you open from a task card and
+background runs share one step list. Handing over waits for the chat to
+finish saving. A new run, a chat or a run resuming after a question can
+pick up the saved steps if its conversation has never written a list.
+An empty list counts as a write. A resumed `tasks work` run that doesn’t
+pick up a list starts with an empty tracker.
+
+If a check came from another conversation and mecha can’t run checks
+here, the `todo` tool tells the model to leave that step open. It also
+refuses to remove or replace the check. When checks can run, the
+step stays open until that inherited check passes. The model must
+wait for the result before revising the list again. A run can still
+record its own steps with an unverified or failed check.
+
+Picking up the list makes the conversation private. If a writer read
+outside content or mecha can’t tell what it read, mecha holds outgoing
+drafts for review and blocks direct sends to destinations it chooses,
+including page requests. The terminal or server log reports the number
+of steps picked up. It stays quiet if there’s no saved list or the
+conversation has already written one. If reading the list times out,
+the chat continues without loading or saving steps that turn. It can
+try again on a later turn if it still has no list of its own.
+
+Forgetting a writer removes the whole saved list. A chat that picked
+it up can still show the steps already in use. It stops saving them
+so they can’t recreate the forgotten list. The server logs each reason
+for a failed pickup or save once per conversation until the server restarts.
+
 Open **What mecha wrote** to see the current conversation’s steps. With
 memory and planning enabled, the card can show saved steps if the current
 conversation has no recorded step update. Clearing the list keeps it empty.
@@ -178,7 +206,7 @@ conversation has no recorded step update. Clearing the list keeps it empty.
 session wrote the saved list. If you resume a conversation that wrote
 steps in a previous run, they still count as current.
 
-If a run that wrote the steps read outside content or mecha cannot tell
+If a chat or run that wrote the steps read outside content or mecha cannot tell
 what it read, choose **Show steps** after the warning. When the saved list
 changes, you’ll need to reveal the new version separately.
 

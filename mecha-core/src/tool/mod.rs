@@ -1114,6 +1114,9 @@ pub struct ToolCtx {
     pub goal_context_version: Arc<std::sync::Mutex<Option<crate::goal_context::ContextVersion>>>,
     pub goal_examples: Vec<crate::planning::Example>,
     pub step_checks: Option<std::sync::Arc<std::sync::Mutex<Vec<crate::step::CheckRequest>>>>,
+    /// A board write awaiting this batch's inherited check verdicts.
+    #[cfg(feature = "memory-prototype")]
+    pub board_completion: Arc<todo::memory::BoardCompletion>,
     /// Checks are enabled, but the run has no registered `shell`. Stamped
     /// by the agent each run; a missing queue alone can also mean that the
     /// configuration deliberately disabled checks and must not add guidance.
@@ -1442,6 +1445,8 @@ impl Default for ToolCtx {
             goal_context_version: Arc::default(),
             goal_examples: Vec::new(),
             step_checks: None,
+            #[cfg(feature = "memory-prototype")]
+            board_completion: Arc::default(),
             step_checks_unavailable: false,
             run_posture: None,
             shell_registry: None,

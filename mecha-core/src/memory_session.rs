@@ -232,9 +232,18 @@ impl SessionMemory {
         self.memory_with_wait(true)
     }
     fn memory_with_wait(&self, wait: bool) -> Result<Memory> {
+        self.checked_memory(|path, storage| Memory::open_with_wait(path, storage, wait))
+    }
+    fn read_steps_now(&self) -> Result<Memory> {
+        self.checked_memory(|path, storage| Memory::open_read_only_with_wait(path, storage, false))
+    }
+    fn checked_memory(
+        &self,
+        open: impl FnOnce(&Path, StorageAccess) -> Result<Memory>,
+    ) -> Result<Memory> {
         self.authority.validate()?;
-        let m = Memory::open_with_wait(&self.request.db, self.storage.clone(), wait)?
-            .with_source_guard(self.authority.clone());
+        let m =
+            open(&self.request.db, self.storage.clone())?.with_source_guard(self.authority.clone());
         m.check_access(&self.access())?;
         ensure!(
             m.snapshot()?.instance == self.authority.instance,

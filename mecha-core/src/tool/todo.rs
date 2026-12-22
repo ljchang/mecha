@@ -240,8 +240,10 @@ pub struct TodoTool {
     memory: Option<memory::TodoMemory>,
     #[cfg(feature = "memory-prototype")]
     pub(crate) step_sink: crate::memory_session::task_steps::StepRoutes,
-    lists: Mutex<HashMap<PlanKey, Tracked>>,
+    lists: Lists,
 }
+
+type Lists = std::sync::Arc<Mutex<HashMap<PlanKey, Tracked>>>;
 
 /// Which conversation a plan belongs to: the key every tool with
 /// per-conversation state shares ([`ConversationKey`], where the rule and its
@@ -265,6 +267,8 @@ pub type PlanKey = super::ConversationKey;
 #[derive(Default, Clone)]
 struct Tracked {
     plan: Plan,
+    #[cfg(feature = "memory-prototype")]
+    inherited_checks: HashMap<String, String>,
     /// Where each started step's span began, keyed by the item's content.
     ///
     /// Content is the only handle a plan write offers — items carry no id, and
@@ -1808,6 +1812,60 @@ impl Tool for TodoTool {
                 .filter(|i| i.status == Status::Completed)
                 .map(|i| i.content.clone())
                 .collect();
+            #[cfg(feature = "memory-prototype")]
+            let sink = self.step_sink.get(&PlanKey::of(ctx));
+            #[cfg(feature = "memory-prototype")]
+            let mut required = Vec::new();
+            #[cfg(feature = "memory-prototype")]
+            {
+                if ctx
+                    .board_completion
+                    .0
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_some()
+                {
+                    return Ok(ToolOutput::err(
+                        "Wait for the step check before revising the list.",
+                    ));
+                }
+                // A rehydrated tracker can have lost a trimmed declaration.
+                // Compare with the command's author at bind, even then.
+                if let Some(checks) = sink
+                    .as_ref()
+                    .and_then(|s| s.inherited.lock().unwrap_or_else(|e| e.into_inner()).take())
+                {
+                    tracked.inherited_checks = checks;
+                }
+                let can_check = ctx.step_checks.is_some()
+                    && ctx.plan_feedback.is_some()
+                    && ctx.call_id.is_some();
+                for item in &plan.items {
+                    let Some(command) = tracked.inherited_checks.get(&item.content) else {
+                        continue;
+                    };
+                    let completing =
+                        item.status == Status::Completed && !previous.contains(&item.content);
+                    let changed = item.check.as_ref() != Some(command);
+                    // With an executor, advance puts back a known declaration
+                    // on completion. Never run a substitute on an empty tracker.
+                    let effective = tracked
+                        .checks
+                        .get(&item.content)
+                        .map(|f| &f.check)
+                        .or(item.check.as_ref());
+                    if (!can_check && (completing || changed))
+                        || (completing && effective != Some(command))
+                    {
+                        return Ok(ToolOutput::err(memory::CHECK_REQUIRED));
+                    }
+                    if completing {
+                        required.push(item.content.clone());
+                    }
+                }
+            }
+            #[cfg(feature = "memory-prototype")]
+            let prior = (!required.is_empty()).then(|| tracked.clone());
             let findings = tracked.advance(
                 plan,
                 ctx.work,
@@ -1816,6 +1874,16 @@ impl Tool for TodoTool {
                 ctx.step_escalation.as_ref(),
                 ctx.step_counts.as_deref(),
             );
+            #[cfg(feature = "memory-prototype")]
+            for item in &tracked.plan.items {
+                if tracked
+                    .inherited_checks
+                    .get(&item.content)
+                    .is_some_and(|command| item.check.as_ref() != Some(command))
+                {
+                    tracked.inherited_checks.remove(&item.content);
+                }
+            }
             if let Some(queue) = &ctx.step_checks {
                 let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
                 for item in tracked
@@ -1850,8 +1918,6 @@ impl Tool for TodoTool {
                     "A declared plan check was not run; completion remains unverified.".into(),
                 );
             }
-            #[cfg(feature = "memory-prototype")]
-            let sink = self.step_sink.get(&PlanKey::of(ctx));
             if let Some(feedback) = &ctx.plan_feedback {
                 let mut feedback = feedback.lock().unwrap_or_else(|e| e.into_inner());
                 let mut verified = ctx.verified_steps.lock().unwrap_or_else(|e| e.into_inner());
@@ -1865,7 +1931,7 @@ impl Tool for TodoTool {
                 // Keep the snapshot and its place in this batch together under
                 // the ordinary list lock. No store access on the tool path.
                 #[cfg(feature = "memory-prototype")]
-                if let Some(sink) = sink {
+                if let Some(sink) = &sink {
                     sink.observe(ctx, &input, &feedback, &contribution, || {
                         memory::board_snapshot(tracked)
                     });
@@ -1875,12 +1941,27 @@ impl Tool for TodoTool {
                 findings.extend(guidance);
             } else {
                 #[cfg(feature = "memory-prototype")]
-                if let Some(sink) = sink {
+                if let Some(sink) = &sink {
                     sink.feedback_off(ctx);
                 }
                 tracked.observations.clear();
             }
-            (findings, tracked.plan.clone())
+            let rendered = tracked.plan.clone();
+            #[cfg(feature = "memory-prototype")]
+            if let Some(prior) = prior {
+                *ctx.board_completion
+                    .0
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = Some(memory::Proposed {
+                    call: ctx.call_id.clone().expect("checked before advancing"),
+                    required,
+                    lists: self.lists.clone(),
+                    key: PlanKey::of(ctx),
+                    next: std::mem::replace(tracked, prior),
+                    sink,
+                });
+            }
+            (findings, rendered)
         };
         Ok(ToolOutput::ok(Self::result_text(
             &rendered,

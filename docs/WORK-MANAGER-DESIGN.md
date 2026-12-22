@@ -625,6 +625,13 @@ that design, it says so, and it is built once.
    list. The warning covers every conversation that wrote that list.
    Steps that cannot be traced to the current session are labelled as
    earlier work and do not count as progress by the current run.
+
+   The card chat and background runs share one list per task. Handing
+   over waits for the chat to finish saving. A conversation with no step
+   update can pick up the checked list, including its saved checks.
+   Picking it up makes the conversation private. Outside content or
+   uncertainty in any writer’s record also brings the usual restrictions
+   on sending. Forgetting a writer removes the shared list.
 7. **Asks as one list**, and their listing in the morning briefing. The
    bell is the channel (W5); the briefing only lists what is still open
    (W9). This is the Needs you section

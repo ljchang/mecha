@@ -4,9 +4,12 @@ use super::{
     authority, parse_writer_turn, steps_key, steps_target, store_busy, writer::steps_link,
 };
 use crate::{
+    memory::{plan::PlanView, Memory},
     memory_home,
+    memory_session::SessionMemoryRequest,
     session::{Session, StepTaint},
     tool::todo::{memory::stored_plan, TodoItem},
+    workflow::StepsLink,
     workflow::WorkflowStore,
 };
 use std::{collections::BTreeSet, path::Path};
@@ -22,7 +25,7 @@ pub struct StoredSteps {
     pub writers: BTreeSet<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, thiserror::Error)]
 pub enum StepReadError {
     #[error("the store is unavailable")]
     Unavailable,
@@ -38,6 +41,8 @@ pub enum StepReadError {
     NoHead,
     #[error("the latest steps have not been verified")]
     Unaudited,
+    #[error("the session could not record where the steps came from")]
+    Checkpoint,
     #[error("the saved steps are invalid")]
     Invalid,
 }
@@ -66,22 +71,8 @@ pub fn read_task_steps(home: &Path, id: &str) -> Result<StoredSteps, StepReadErr
             _ => Unavailable,
         })?;
     let link = workflow.memory_steps.ok_or(NoLink)?;
-    let key = steps_key(id, link.generation).map_err(|_| MismatchedLink)?;
-    let (session, operation) = steps_target(&request, &db, &key)?;
-    let task = db
-        .created_task(&session, &operation)?
-        .ok_or(MismatchedLink)?;
-    if steps_link(&task, link.generation) != link {
-        return Err(MismatchedLink);
-    }
-    // The plan points back to this exact Task revision. Read and validate
-    // both in one snapshot, then release SQLite before walking transcripts.
-    let (head, turns) = db.plan_with_writers(&session, &task)?;
+    let (head, turns, _) = audited_head(&request, &db, id, &link)?;
     drop(db);
-    let head = head.ok_or(NoHead)?;
-    if !head.audited {
-        return Err(Unaudited);
-    }
     let items = stored_plan(&head.value.request.snapshot)
         .map_err(|_| Invalid)?
         .items;
@@ -101,7 +92,32 @@ pub fn read_task_steps(home: &Path, id: &str) -> Result<StoredSteps, StepReadErr
     })
 }
 
-fn writer_taint(dir: &Path, turns: &[String]) -> (BTreeSet<String>, StepTaint) {
+pub(super) fn audited_head(
+    request: &SessionMemoryRequest,
+    db: &Memory,
+    id: &str,
+    link: &StepsLink,
+) -> Result<(PlanView, Vec<String>, crate::memory::TaskSession), StepReadError> {
+    use StepReadError::*;
+    let key = steps_key(id, link.generation).map_err(|_| MismatchedLink)?;
+    let (session, operation) = steps_target(request, db, &key)?;
+    let task = db
+        .created_task(&session, &operation)?
+        .ok_or(MismatchedLink)?;
+    if steps_link(&task, link.generation) != *link {
+        return Err(MismatchedLink);
+    }
+    // The plan points back to this exact Task revision. Read and validate
+    // both in one snapshot, then release SQLite before walking transcripts.
+    let (head, turns) = db.plan_with_writers(&session, &task)?;
+    let head = head.ok_or(NoHead)?;
+    if !head.audited {
+        return Err(Unaudited);
+    }
+    Ok((head, turns, session))
+}
+
+pub(super) fn writer_taint(dir: &Path, turns: &[String]) -> (BTreeSet<String>, StepTaint) {
     let mut writers = BTreeSet::new();
     let mut taint = StepTaint::Clean;
     for turn in turns {

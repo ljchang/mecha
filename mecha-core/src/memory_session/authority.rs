@@ -288,6 +288,22 @@ fn open_checked(
     w: Option<&Path>,
     open_db: impl FnOnce(&Path, StorageAccess) -> Result<Memory>,
 ) -> Result<(Authority, Memory)> {
+    let (authority, storage) = credentials(r, w)?;
+    let m = open_db(&r.db, storage)?;
+    m.check_access(&r.access())?;
+    ensure!(
+        m.snapshot()?.instance == authority.instance,
+        "ordinary database changed"
+    );
+    Ok((authority, m))
+}
+
+// The board can take its leases before SQLite is available. Every database
+// open still checks access and instance, including a deferred worker open.
+pub(super) fn credentials(
+    r: &SessionMemoryRequest,
+    w: Option<&Path>,
+) -> Result<(Authority, StorageAccess)> {
     validate_request(r)?;
     if let Some(w) = w {
         exclude_workspace(r, w)?;
@@ -304,12 +320,6 @@ fn open_checked(
     let storage = StorageAccess::load_key_file(&r.key_file, &policy)?;
     ensure!(storage.is_encrypted(), "ordinary storage must be encrypted");
     let storage = admit_home(r, storage)?;
-    let m = open_db(&r.db, storage)?;
-    m.check_access(&r.access())?;
-    ensure!(
-        m.snapshot()?.instance == i.instance,
-        "ordinary database changed"
-    );
     Ok((
         Authority {
             root: r.authority.clone(),
@@ -318,7 +328,7 @@ fn open_checked(
             instance: i.instance,
             exclude_session: None,
         },
-        m,
+        storage,
     ))
 }
 impl Authority {

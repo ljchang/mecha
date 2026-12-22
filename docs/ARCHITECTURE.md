@@ -16658,19 +16658,52 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   and retains opaque tombstones. Task outcomes must not create a dependency
   cycle back into their own Task object.
 - **Board steps belong to the board task across sessions.** With memory
-  and planning enabled, task work and answered questions mirror ordinary
-  `todo` writes. `tasks::work` starts with an empty tracker. Each stored
-  write needs one real feedback decision. `Agent::run_in` always installs
+  and planning enabled, a conversation opened on the card, task work
+  and answered questions all mirror ordinary `todo` writes to the same
+  Task. Each turn names its native session and workflow run. It never
+  writes a second list under the chat id. Each stored write needs one
+  real feedback decision. `Agent::run_in` always installs
   feedback. `FeedbackOff` guards a manually constructed tool context
   that lacks it. The call id, input, result and
   settled feedback still describe what ran. A batch that reaches the
   tracker out of order stops at the first mismatch.
 
+  A `todo` write in the conversation, including a clear, rules out
+  picking up a list. Without a pickup, `tasks work` starts with an empty
+  tracker even on resume. Question resumes and the web keep their own
+  transcript restoration. A failed memory bind must leave all three alone.
+  Pickup uses the card's checked link, audited head and writer join.
+  `TodoTool::pick_up_board` rebuilds declarations with `restore_head`,
+  including frozen checks for trimmed steps. The board feedback format
+  requires the original audited receipt under the writer’s attachment.
+  Before publishing the tracker, `TaskSteps::publish` appends
+  `Record::Taint` and arms the very conversation the agent will run.
+  The list is private. Outside or unknown writers also arm untrusted.
+  A task observation accepts this extra private checkpoint before the
+  first message and still requires a final checkpoint that covers it.
+  No stored words enter the cached prefix.
+
+  `plan_check_origins` traces each current command back through contiguous
+  revisions. Repeating or freezing a check leaves its author unchanged.
+  Binding rebuilds the guard even when a transcript precludes pickup.
+  The store checks again after recovery. A writer can record its own
+  completion with skipped, failed or refused feedback. For another
+  session's declaration, a caller without an executor cannot withdraw
+  or replace the check or newly complete the step. Refuse the call before
+  advancing the tracker. Otherwise an open write could drop the check
+  and the next could complete the step. With an executor, a new completion
+  against an inherited check waits for a passing result for that command.
+  Checks run after sibling tools. Keep the proposed tracker separate
+  and refuse further revisions in that batch until the verdict. On
+  failure, mark the original tool result as an error before the next
+  model request and discard the proposed write. Resume then sees the
+  same open step as the live tracker.
+
   Never wait on SQLite to start the step writer. A reader or an unrelated
-  writer can block even the first create. On `SQLITE_BUSY` or `SQLITE_LOCKED`
-  during the schema check or Task lookup and creation, keep both leases,
-  the checked workflow link and the transcript start. Register the same
-  ordered sink.
+  writer can block even the first create. If an existing link needs a
+  declaration guard and the store is busy, skip binding this turn. When
+  only creation or an unlinked schema probe is blocked, keep both leases,
+  the workflow link and the transcript start. Register the ordered sink.
   After the native append the worker rechecks the workflow and resolves
   the same create operation with a bounded wait. Recovery, retirement and
   reading the head also run there, before the first new write. Report
@@ -16685,7 +16718,8 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   bytes, start a new list with the crossing write and report why. Keep
   its original transcript ordinal even mid-batch.
   An invalid or oversized live write leaves the previous list intact.
-  A version-zero writer digest marks the absence of chat goal ingress.
+  A version-zero digest identifies the board writer. Its evidence is
+  the native turn even when the web host also records goal decisions.
   The session and workflow run identify the writer. A temporary fingerprint
   pins that run's transcript range for audit by this worker or the next.
   If an earlier pending write cannot be verified, forget the entire steps
@@ -16742,12 +16776,41 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   id that matches a writer counts as current, including after resume.
   Otherwise the card labels the steps as earlier work and a live run
   stays in planning.
-- **A remembered web turn saves steps under its native session id.**
+  The card chat uses the home store independently of ordinary web recall.
+  `begin_turn` reserves the conversation. The spawned run awaits
+  `WebSteps::begin_task` before its first model call. Up to eight blocking
+  jobs prepare bindings and read transcripts outside the sessions lock.
+  After 500 ms the turn proceeds without a pickup or a writer. A late
+  job retains its permit until it exits and cannot publish anything.
+  A busy or unavailable store and a timeout allow another attempt.
+  A pickup, a transcript list, no stored list or a refused taint checkpoint
+  settles the decision. The server reports each failure reason once
+  per native task conversation and server process.
+
+  The chat closes its transcript range at the taint record and submits the
+  audit after sending the answer, before releasing the sessions lock.
+  Consecutive turns on that session share the leases while the queue
+  drains. A later turn may already have started. Check the earlier
+  workflow start and finish in the journal before publishing its link.
+  Handing over waits for that queue outside the sessions lock so the
+  detached run can acquire both leases. Release also drops the tracker
+  because a fresh conversation can reuse the same task key.
+
+  A chat that picks up a list pins its generation across queued turns.
+  The flush worker records just the generation under the native lease
+  so a handover or reopen still checks the original create tombstone.
+  Forgetting the picker sweeps this marker with its other session files.
+  If a writer is forgotten, the create tombstone stops those snapshots
+  from repopulating the next generation. Report the loss once and stop
+  storing this chat's steps. The worker leaves the tracker alone because
+  another turn may already be using it.
+
+- **An ordinary remembered web turn saves steps under its native session id.**
   The server shares one `TodoTool`, so `OrdinaryMemory::begin` routes its
   observer by `PlanKey::Conversation` only for a remembered turn. Resumed
-  chats can share a workspace. Incognito, task-card and persona chats
-  have no such binding. `WebSteps` shares the attachment's exclusive lease
-  and queues recovery and writes in order, outside the answer path.
+  chats can share a workspace. Task cards use the board writer above.
+  Incognito and persona chats have no binding. `WebSteps` shares the
+  attachment's exclusive lease and queues recovery and writes in order, outside the answer path.
   Register the sink immediately and use the board worker's bounded store
   wait for both jobs. Each native session has its own FIFO, with 64 jobs
   allowed across the server. Detach removes the route under the sessions

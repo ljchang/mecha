@@ -26,6 +26,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A task’s web chat and background runs now share saved steps when
+  memory and planning are on. Picking up a list carries its writers’
+  privacy and outside-content warnings. Without a check executor,
+  mecha refuses to remove or replace another session’s check or mark
+  that step done. When checks can run, an inherited check must pass
+  before the step closes. A chat skips loading and saving steps on a read
+  timeout and can retry on a later turn. Forgetting a writer removes
+  the saved list and stops a chat that picked it up from saving it again.
+
 - With memory and planning enabled, a task card can now show saved steps
   when the current conversation has no recorded step update. Clearing the
   list keeps it empty. **From an earlier run** marks steps mecha couldn't

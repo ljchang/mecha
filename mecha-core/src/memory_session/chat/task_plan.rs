@@ -57,9 +57,7 @@ impl PlanBinding {
     // The digest pair is a format marker, never proof of origin. Require
     // this exact audited receipt under the board writer's attachment.
     pub(crate) fn board_steps(&self, head: &PlanView) -> Result<bool> {
-        use crate::memory_session::task_steps::{
-            attachment_digest, board_request, parse_steps_key, parse_writer_turn,
-        };
+        use crate::memory_session::task_steps::{board_receipt, board_request, parse_steps_key};
         let request = &head.value.request;
         if !head.audited || !board_request(request) {
             return Ok(false);
@@ -67,17 +65,7 @@ impl PlanBinding {
         let Some(id) = parse_steps_key(&self.session_id) else {
             return Ok(false);
         };
-        let turn = &request.occurrence.turn_id;
-        let Some((native, _)) = parse_writer_turn(turn) else {
-            return Ok(false);
-        };
-        let entries = self.memory.memory()?.plan_turn_entries(
-            &self.session,
-            &self.task,
-            &attachment_digest(id, native),
-            turn,
-        )?;
-        Ok(entries.contains(head))
+        board_receipt(&self.memory.memory()?, &self.session, &self.task, id, head)
     }
     pub(crate) fn read(&self) -> Result<Option<PlanView>> {
         let _lease = self.authenticate()?;

@@ -9,7 +9,7 @@ use crate::{
     memory_session::task_steps::{
         audit::{call_failure, native_calls, recovery_failure, rewrite_start, Call},
         parse_writer_turn,
-        writer::{Binding, Pending, StepList},
+        writer::{Binding, BoardLeases, Pending, StepList},
         writer_turn,
     },
     message::Message,
@@ -33,6 +33,11 @@ struct Queue {
     jobs: VecDeque<Job>,
     running: Option<watch::Sender<()>>,
     detached: bool,
+    board: std::sync::Weak<BoardLeases>,
+    task: bool,
+    pickup_decided: bool,
+    picked: Arc<std::sync::OnceLock<crate::workflow::StepsLink>>,
+    pickup_warnings: BTreeSet<StepReadError>,
     warned: BTreeSet<StepFailure>,
 }
 
@@ -40,6 +45,23 @@ struct Queue {
 struct Queues {
     sessions: HashMap<String, Queue>,
     outstanding: usize,
+}
+
+impl Queue {
+    // A task can reopen under another web key in the same process. Keep
+    // only its warning history, never a lease or a decision to skip pickup.
+    fn detach(&mut self) -> bool {
+        if !self.task || (self.warned.is_empty() && self.pickup_warnings.is_empty()) {
+            return true;
+        }
+        *self = Self {
+            task: true,
+            warned: std::mem::take(&mut self.warned),
+            pickup_warnings: std::mem::take(&mut self.pickup_warnings),
+            ..Default::default()
+        };
+        false
+    }
 }
 
 /// A FIFO per native session, bounded across the server. A new turn's
@@ -95,7 +117,7 @@ impl WebSteps {
                 return;
             };
             let Some(job) = queue.jobs.pop_front() else {
-                if queue.detached {
+                if queue.detached && queue.detach() {
                     queues.sessions.remove(&id);
                 } else {
                     queue.running = None;
@@ -114,6 +136,143 @@ impl WebSteps {
                 };
                 Self::warn(queue, reason);
             }
+        }
+    }
+
+    /// The blocking job owns only reads and leases. A timeout drops the
+    /// result, even if the read finishes after this turn or a handover.
+    async fn bounded_read<T: Send + 'static>(
+        read: impl FnOnce() -> Result<T, StepFailure> + Send + 'static,
+    ) -> Result<T, StepFailure> {
+        static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
+        let permit = READS.try_acquire().map_err(|_| StepFailure::StoreBusy)?;
+        let job = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            read()
+        });
+        tokio::time::timeout(std::time::Duration::from_millis(500), job)
+            .await
+            .map_err(|_| StepFailure::Timeout)?
+            .map_err(|_| StepFailure::Unavailable)?
+    }
+
+    /// The task card uses the home store even on servers without ordinary
+    /// chat recall. Only this session's FIFO may extend its own leases.
+    pub async fn begin_task(
+        &self,
+        native: &Session,
+        convo: &mut crate::agent::Conversation,
+        history: Arc<[Message]>,
+        (id, run, workflows): (&str, &str, &crate::workflow::WorkflowStore),
+        tool: &TodoTool,
+        ctx: &crate::tool::ToolCtx,
+    ) -> Option<TaskSteps> {
+        if native.meta.kind != Some(SessionKind::Task)
+            || !native.meta.admitted_by_default()
+            || SessionKind::test_override().is_some()
+        {
+            return None;
+        }
+        let sid = &native.meta.id;
+        let (prior, first, picked) = {
+            let mut queues = self.queues.lock().unwrap_or_else(|e| e.into_inner());
+            let queue = queues.sessions.entry(sid.clone()).or_default();
+            queue.task = true;
+            if queue.detached || queue.warned.contains(&StepFailure::PickedUpForgotten) {
+                return None;
+            }
+            (
+                queue.board.clone(),
+                !queue.pickup_decided,
+                queue.picked.clone(),
+            )
+        };
+        let session = native.clone();
+        let grants = convo.grants.clone();
+        let ctx = ctx.clone();
+        let (id, run, workflows) = (id.to_owned(), run.to_owned(), workflows.clone());
+        let prepared = Self::bounded_read(move || {
+            let request = crate::memory_home::request(&crate::work::mecha_home()?)?;
+            let (authority, storage) = authority::credentials(&request, Some(&ctx.workspace))?;
+            let memory = SessionMemory {
+                request,
+                workspace: Some(ctx.workspace.clone()),
+                storage,
+                authority: Arc::new(authority),
+            };
+            memory.validate_session_grants(&session, &grants)?;
+            let Some(mut writer) =
+                memory.prepare_steps(&session, (&id, &run, &workflows), &ctx, Some(prior))?
+            else {
+                return Ok(None);
+            };
+            writer.picked = picked;
+            let seed = (first && TodoTool::from_transcript(&history).is_none())
+                .then(|| writer.read_pickup(&session));
+            Ok(Some((writer, seed)))
+        })
+        .await;
+        let bound = prepared.and_then(|ready| {
+            ready
+                .map(|(writer, seed)| Ok((writer.bind(tool)?, seed)))
+                .transpose()
+        });
+        let (steps, seed) = match bound {
+            Ok(Some(bound)) => bound,
+            Ok(None) => return None,
+            Err(reason) => {
+                let mut queues = self.queues.lock().unwrap_or_else(|e| e.into_inner());
+                Self::warn(queues.sessions.entry(sid.clone()).or_default(), reason);
+                return None;
+            }
+        };
+        // The turn still owns the conversation. Only it may checkpoint and
+        // publish, and it must finish both before the first model request.
+        let outcome = seed.map(|r| r.and_then(|ready| steps.publish(native, convo, tool, ready)));
+        let mut queues = self.queues.lock().unwrap_or_else(|e| e.into_inner());
+        let queue = queues.sessions.entry(sid.clone()).or_default();
+        queue.board = steps.leases();
+        queue.pickup_decided = match outcome {
+            None | Some(Ok(0) | Err(StepReadError::NoLink | StepReadError::NoHead)) => true,
+            Some(Ok(n)) => {
+                eprintln!("memory: picked up this task's stored steps ({n} steps)");
+                true
+            }
+            Some(Err(reason)) => {
+                if queue.pickup_warnings.insert(reason) {
+                    eprintln!("memory: stored steps were not picked up ({reason})");
+                }
+                reason == StepReadError::Checkpoint
+            }
+        };
+        Some(steps)
+    }
+
+    /// Freeze the endpoint before late results can land. Submit the job
+    /// after sending Done, while the session still excludes a handover.
+    pub fn seal_task(
+        &self,
+        sid: &str,
+        turn: TaskSteps,
+        recorded: bool,
+    ) -> impl FnOnce() + Send + 'static {
+        let job = if recorded {
+            turn.seal()
+        } else {
+            Err(StepFailure::TranscriptIncomplete)
+        };
+        let session = sid.to_owned();
+        let queue = Self {
+            queues: self.queues.clone(),
+        };
+        move || {
+            queue.submit(&session, move || {
+                let report = job?();
+                if let Some(reason) = report.restart {
+                    eprintln!("memory: this task's stored steps were started again ({reason})");
+                }
+                report.result.map(|_| ())
+            })
         }
     }
 
@@ -192,7 +351,7 @@ impl WebSteps {
         if let Some(queue) = queues.sessions.get_mut(session) {
             if queue.running.is_some() {
                 queue.detached = true;
-            } else {
+            } else if queue.detach() {
                 queues.sessions.remove(session);
             }
         }

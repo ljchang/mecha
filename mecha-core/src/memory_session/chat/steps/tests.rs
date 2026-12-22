@@ -108,7 +108,7 @@ impl Server {
                 input: input.clone(),
             })
             .collect();
-        let agent = scripted_board_agent(calls, vec![self.tool.clone(), reader], false)
+        let agent = scripted_board_agent(calls, vec![self.tool.clone(), reader], false, true)
             .with_dynamic_goals();
         let specs = serde_json::to_vec(&agent.registry().specs())?;
         // Hide the earlier seal from step recovery only. The ordinary
@@ -674,4 +674,26 @@ async fn web_detach_waits_only_for_its_queue_and_prunes_even_late_warnings() -> 
     steps.detach("fast");
     assert!(steps.queues.lock().unwrap().sessions.is_empty());
     Ok(())
+}
+
+#[tokio::test]
+async fn task_steps_report_a_bind_failure_once_even_on_reopen() {
+    let steps = WebSteps::default();
+    for _ in 0..2 {
+        {
+            let mut queues = steps.queues.lock().unwrap();
+            let queue = queues.sessions.entry("picker".into()).or_default();
+            queue.task = true;
+            queue.pickup_decided = true;
+            WebSteps::warn(queue, StepFailure::Busy);
+            WebSteps::warn(queue, StepFailure::Timeout);
+        }
+        steps.detach("picker");
+        assert_eq!(
+            steps.warnings("picker"),
+            BTreeSet::from([StepFailure::Busy, StepFailure::Timeout])
+        );
+        assert!(!steps.queues.lock().unwrap().sessions["picker"].pickup_decided);
+        assert!(!steps.detaching("picker"));
+    }
 }

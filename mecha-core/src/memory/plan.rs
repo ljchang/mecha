@@ -545,6 +545,65 @@ impl Memory {
         }
     }
 
+    /// The turn that declared each current command. Repeating it, freezing
+    /// it, or carrying it while the item is absent preserves its author.
+    /// Stop tracing a command at its first change or withdrawal.
+    pub(crate) fn plan_check_origins(
+        &self,
+        session: &TaskSession,
+        task: &TaskRef,
+    ) -> Result<BTreeMap<String, (String, String)>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let Some(head) = self.read_plan_in(&tx, session, task)? else {
+            return Ok(BTreeMap::new());
+        };
+        let mut origins = BTreeMap::new();
+        let mut turn = head.value.request.occurrence.turn_id;
+        let mut remaining = head.value.request.snapshot.declarations;
+        if remaining.is_empty() {
+            return Ok(origins);
+        }
+        let mut history = tx.prepare(
+            "SELECT p.after_revision FROM plan_operation p
+             JOIN revision r ON r.id = p.after_revision
+             WHERE p.plan_object = ?1 AND p.state IN ('pending', 'audited')
+             ORDER BY r.seq DESC",
+        )?;
+        let mut rows = history.query([&head.reference.object])?;
+        ensure!(
+            rows.next()?.context("missing head")?.get::<_, String>(0)? == head.reference.revision
+        );
+        while !remaining.is_empty() {
+            let Some(row) = rows.next()? else { break };
+            let prior = canonical(
+                &tx,
+                &RevisionRef {
+                    object: head.reference.object.clone(),
+                    revision: row.get(0)?,
+                },
+            )?;
+            ensure!(prior.task == *task, "foreign declaration history");
+            remaining.retain(|key, declaration| {
+                if prior
+                    .request
+                    .snapshot
+                    .declarations
+                    .get(key)
+                    .is_some_and(|d| d.check == declaration.check)
+                {
+                    return true;
+                }
+                origins.insert(key.clone(), (declaration.check.clone(), turn.clone()));
+                false
+            });
+            turn = prior.request.occurrence.turn_id;
+        }
+        for (key, declaration) in remaining {
+            origins.insert(key, (declaration.check, turn.clone()));
+        }
+        Ok(origins)
+    }
+
     /// Every writer, including pending commits, in order of first revision.
     #[cfg(test)]
     pub(crate) fn plan_writers(
