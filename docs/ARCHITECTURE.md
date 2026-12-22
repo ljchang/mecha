@@ -7502,7 +7502,8 @@ serializes this decision with asking a question and signals
 `CancelReason::Waiting` only after a successful write. Otherwise the
 model would stop for an event the harness cannot know about.
 `StopCause::Waiting` has a quiet `Conclusion::Waiting`, unless the run
-staged a draft: that is `NeedsYou` and rings. A question
+staged a draft or had a send refused: those keep the outcome a finished
+run would have, and ring. A question
 has its own stop cause and asks the owner to act.
 
 **Check in serve and claim before launching.** `board::wake_waits`
