@@ -241,7 +241,7 @@ owner's act or three consecutive failed checks bring the owner in.
    `tasks check-wait` without a model or seat. The card shows the program
    on request. See [Task waits](ARCHITECTURE.md#task-waits) for the limits
    and exclusions. **The fixed web address remains open.**
-3. **Reply waits built.** `what` is this task's staged mail id and
+3. **Reply waits built.** `draft` is this task's staged mail id and
    `from` one recipient. An optional `working_days` chooses 1–90
    working days. The clock starts at owner release. Gmail returns the
    thread directly and Outlook creates a draft before sending it.
