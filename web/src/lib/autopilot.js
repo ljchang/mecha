@@ -31,7 +31,7 @@ function noticeFor(row, items) {
 }
 
 // The heading is the name the owner knows the run by: the schedule's, the
-// board task's, the follow-up's, as the Running now pane has always shown
+// board task's, the follow-up's, as the old Running now pane showed
 // them. A key is the fallback, and what a run wrote (its summary, detail or
 // answer) stays in the chat.
 export function runTitle(r) {

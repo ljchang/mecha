@@ -223,7 +223,7 @@ pub fn admit(
     if prompt.chars().count() > PROMPT_MAX_CHARS {
         return Err(format!(
             "keep `prompt` to {PROMPT_MAX_CHARS} characters; a longer brief is the user's to write \
-             in Tasks → Jobs"
+             in Autopilot → Schedules"
         ));
     }
 
@@ -240,7 +240,7 @@ pub fn admit(
     if runs.windows(2).any(|w| w[1] - w[0] < MIN_GAP) {
         return Err(format!(
             "a proposed job may run at most once in {} minutes; the user can make one that runs \
-             more often in Tasks → Jobs",
+             more often in Autopilot → Schedules",
             MIN_GAP.num_minutes()
         ));
     }

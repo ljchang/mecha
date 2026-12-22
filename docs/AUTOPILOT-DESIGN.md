@@ -252,9 +252,13 @@ needs the parked question to hold more.
 | Review · Results | Finished and Needs you |
 | Jobs · Running now | Running |
 | Jobs · Scheduled | Schedules view |
-| Jobs · Workflows | Stays for now; follow-up runs appear as runs |
+| Jobs · Workflows | Follow-ups view |
 | To do (the board) | Stays a board of tasks; its runs appear as runs |
 | Outbox sub-tab | Not this design's to move; `DRAFTS-HOME-DESIGN.md` rules that drafts live in Mail |
+
+The three Jobs rows were carried out on 2026-12-21: the Jobs sub-tab is
+gone from Tasks, its hashes land in Autopilot, and the machine's systemd
+timers sit under Schedules. Review · Results is still in the Tasks tab.
 
 Mail triage, the graph review queue and the front door stay where they are.
 Needs you links to a staged draft but does not own it.

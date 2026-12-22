@@ -1,8 +1,7 @@
-// Tasks → Background: every unattended run in one place
+// The run feed's words: every unattended run in one place
 // (docs/ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Tasks → Background, ruling B1).
-//
-// A view, not a verb: it lists and links. Answering stays in Tasks → Review,
-// stopping a delegated run on its board card, dismissing on the workflow card.
+// The pane it was written for, Autopilot → Schedules → Running now, was removed on
+// 2026-12-21; Autopilot reads the same feed through these.
 //
 // GET /api/background supplies one section per run source, plus timers.
 //

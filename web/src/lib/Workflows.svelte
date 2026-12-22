@@ -3,10 +3,10 @@
   import { commitmentLine } from './commitment.js';
   import { workflowGroups } from './home-view.js';
   // The workflows `workflow today` reports — follow-through the assistant is
-  // carrying — as a view of the task board (`#tasks/workflows`). It lived on
-  // the home page until 2026-09-28, where a list of every open decision was
-  // what made home unusable; follow-through is work on tasks, so it sits
-  // with them, and home shows one line that opens it.
+  // carrying — as Autopilot's Follow-ups view (`#autopilot/followups`). It
+  // lived on the home page until 2026-09-28, where a list of every open
+  // decision was what made home unusable, then on the task board
+  // (`#tasks/workflows`) until 2026-12-21; home shows one line that opens it.
   //
   // Only workflows: the loose drafts and questions `workflow today` also
   // reports have their own places (Drafts, and this board's waiting

@@ -9,7 +9,7 @@
     alertsClosedWith, bellTargetTracker, emptyLine, finishedTitle, finishedView, hasMoreUnread, pruneOpenRows,
     resultLine, runListUnread, runsOf, scheduleNames, starterLabel,
   } from './autopilot.js';
-  import { KIND_WORDS, openChatHref, runBadge, taintBadge, when } from './background.js';
+  import { KIND_WORDS, openChatHref, runBadge, sectionOf, taintBadge, when } from './background.js';
   import { startedBy } from './notifications.js';
   import {
     pauseSchedules, questionActions, questionState, readQuestions, runActions,
@@ -17,9 +17,17 @@
   import { chatHref } from './question-resume.js';
   import Jobs from './Jobs.svelte';
   import RunCard from './RunCard.svelte';
+  import SystemTimers from './SystemTimers.svelte';
+  import Workflows from './Workflows.svelte';
 
-  let { sub, navigate, listing, markRead } = $props();
+  // Three views: Runs (`#autopilot`, and `#autopilot/<alert>` for a bell
+  // target), Schedules and Follow-ups. The last two were the Tasks tab's
+  // Jobs sub-tab until 2026-12-21; `item` is `new` when a link opens the
+  // schedule form (`#autopilot/schedules/new`).
+  let { sub, item = null, navigate, listing, markRead } = $props();
   const schedules = $derived(sub === 'schedules');
+  const followups = $derived(sub === 'followups');
+  const runsView = $derived(!schedules && !followups);
   const boardOn = $derived(isShown(features.rows, 'tasks'));
   let body = $state(null);
   let questions = $state();
@@ -32,7 +40,7 @@
   let longer = $state(null);
   $effect(() => {
     longer = null;
-    if (schedules || !hasMoreUnread(listing)) return;
+    if (!runsView || !hasMoreUnread(listing)) return;
     const ctl = new AbortController();
     fetch('/api/notifications?limit=200', { signal: ctl.signal })
       .then((res) => res.ok ? res.json() : null)
@@ -147,10 +155,15 @@
 
   $effect(() => {
     // A new bell target can arrive between polls while Runs is open.
-    const definitions = sub === 'schedules';
+    const definitions = !runsView;
+    // Follow-ups draws nothing from the run feed but the pause banner, and
+    // its list polls its own route: read the feed once there, not on a timer.
+    const idle = followups;
+    let first = true;
     const refresh = () => {
       if (document.visibilityState !== 'visible') return;
-      reload();
+      if (first || !idle) reload();
+      first = false;
       if (!definitions && !resuming) refreshQuestions();
     };
     untrack(refresh);
@@ -162,7 +175,7 @@
     };
   });
 
-  const target = $derived(schedules || !sub ? null : sub);
+  const target = $derived(!runsView || !sub ? null : sub);
   const fallback = $derived(openChatHref(notices?.items?.find((n) => encodeURIComponent(n.id) === target)));
   const sections = $derived([
     ['Needs you', runs.needs],
@@ -199,7 +212,7 @@
   });
 
   function onKey(e) {
-    if (schedules || document.querySelector('.bell[aria-expanded=true]')) return;
+    if (!runsView || document.querySelector('.bell[aria-expanded=true]')) return;
     const verb = runVerb(e);
     if (!verb) return;
     const cards = [...page.querySelectorAll('article')];
@@ -219,8 +232,9 @@
 
 <header>
   <h1>Autopilot</h1>
-  <button class:on={!schedules} aria-pressed={!schedules} onclick={() => navigate('autopilot')}>Runs</button>
+  <button class:on={runsView} aria-pressed={runsView} onclick={() => navigate('autopilot')}>Runs</button>
   <button class:on={schedules} aria-pressed={schedules} onclick={() => navigate('autopilot/schedules')}>Schedules</button>
+  <button class:on={followups} aria-pressed={followups} onclick={() => navigate('autopilot/followups')}>Follow-ups</button>
   {#if pause}
     <div class="pause" role="status">
       <span>{pause.since ? `Schedules are paused since ${new Date(pause.since).toLocaleString()}` : `Schedules are paused. Cannot read the pause file. ${pause.error}`}</span>
@@ -236,7 +250,11 @@
 <main bind:this={page}>
   {#if schedules}
     {#if runListUnread(body)}<p class="warn">The run list could not be read, so a schedule's last outcome shows only what its ledger recorded.</p>{/if}
-    <Jobs autopilot paused={!!pause} triggers={body?.triggers} {navigate} />
+    <Jobs sub={item} paused={!!pause} triggers={body?.triggers} {navigate} />
+    <SystemTimers jobs={body ? sectionOf(body, 'jobs') : null} {now} />
+  {:else if followups}
+    <p class="lead">What mecha said it would follow up on, and where each stands.</p>
+    <Workflows {navigate} />
   {:else if body === null || questions === undefined}
     <p>Reading the runs…</p>
   {:else}
@@ -381,7 +399,7 @@
 <style>
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 14px var(--gutter-gear) 12px var(--gutter); border-bottom: 1px solid var(--accent-900); }
   h1 { font-size: 17px; font-weight: 600; margin: 0 6px 0 0; }
-  button { background: none; border: 1px solid var(--accent-900); color: var(--text-muted); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; min-height: 40px; cursor: pointer; }
+  button { background: none; border: 1px solid var(--accent-900); color: var(--text-muted); border-radius: var(--radius); padding: 6px 12px; font: inherit; font-size: 13px; min-height: 40px; cursor: pointer; }
   .pause { display: flex; gap: 10px; width: 100%; align-items: center; justify-content: space-between; padding: 6px 12px; background: var(--accent-900); border-radius: var(--radius); font-size: 14px; overflow-wrap: anywhere; }
   .pause button { color: var(--text); border-color: var(--accent-400); }
   button.on, button:hover { background: var(--accent-900); border-color: var(--accent-500); color: var(--text); }

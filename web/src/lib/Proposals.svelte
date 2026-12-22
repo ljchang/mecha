@@ -243,7 +243,7 @@
           link back to the chat it came from.
         {:else if store === 'proposedjobs'}
           Accepting makes it a job, switched on: it runs on its schedule, reads only, and holds
-          anything it would send in Drafts. Edit, pause or delete it in Tasks → Jobs.
+          anything it would send in Drafts. Edit, pause or delete it in Autopilot → Schedules.
         {:else}
           Decided here exactly as the command line decides it.
         {/if}

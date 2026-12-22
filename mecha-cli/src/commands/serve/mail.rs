@@ -1007,8 +1007,8 @@ pub(super) fn start_response(start: std::io::Result<Start>, note: &str) -> Respo
 /// What the page is told when the window closes on a child that has neither
 /// announced a run nor exited: where the truth will show, and what its
 /// absence there means.
-const STILL_STARTING: &str = "still starting — it is taking longer than usual. Jobs → Running now \
-     shows it once it is going; if it never appears there, it did not start";
+const STILL_STARTING: &str = "still starting — it is taking longer than usual. Autopilot shows it \
+     under Running once it is going; if it never appears there, it did not start";
 
 /// Like review's `self_json`, but the child's stdout is prose to pass
 /// through. Mail verbs reach a provider (MCP startup, OAuth refresh), so the

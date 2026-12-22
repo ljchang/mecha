@@ -117,7 +117,7 @@ impl Tool for ProposeJob {
 
     async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
         const INSTEAD: &str = "Tell the user the schedule and the prompt instead; they can make \
-                               the job in Tasks → Jobs.";
+                               the job in Autopilot → Schedules.";
         let Some(session) = ctx.recorded_session.as_deref().filter(|s| !s.is_empty()) else {
             return Ok(ToolOutput::err(format!(
                 "This conversation is not recorded, so nothing it proposes is kept either. \
@@ -143,7 +143,7 @@ impl Tool for ProposeJob {
         if self.triggers.join(format!("{}.toml", asked.name)).exists() {
             return Ok(ToolOutput::err(format!(
                 "A job named `{}` already exists. Propose this one under another name, or tell \
-                 the user that job can be edited in Tasks → Jobs.",
+                 the user that job can be edited in Autopilot → Schedules.",
                 asked.name
             )));
         }
@@ -268,7 +268,11 @@ mod tests {
         let (_d, store, t) = tool();
         let out = t.call(weekday_summary(), &ctx(None, None)).await.unwrap();
         assert!(out.is_error);
-        assert!(out.content.contains("Tasks → Jobs"), "{}", out.content);
+        assert!(
+            out.content.contains("Autopilot → Schedules"),
+            "{}",
+            out.content
+        );
         assert!(store.items().unwrap().is_empty());
     }
 

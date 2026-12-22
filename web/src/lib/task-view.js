@@ -236,3 +236,14 @@ export function capturesTask(e, typing) {
 export function captureDue(typed, when, dismissed) {
   return (typed ?? '').trim() || (!dismissed && when?.due) || null;
 }
+
+/**
+ * What a keydown does while the capture sheet is open: Esc closes it, ↵ in
+ * one of its boxes captures, and anything else is left alone. ↵ on a button
+ * is that button's, or ↵ on Cancel would capture.
+ */
+export function sheetAction(e, busy) {
+  if (e?.key === 'Escape') return 'close';
+  if (e?.key === 'Enter' && !e.isComposing && !busy && e.target?.closest?.('.sheet input')) return 'capture';
+  return null;
+}
