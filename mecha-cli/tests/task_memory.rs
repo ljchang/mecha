@@ -285,6 +285,9 @@ fn task_memory_only_the_enabled_fresh_task_reports_an_unopenable_store() {
 #[test]
 fn handed_over_chat_only_warns_about_steps_when_the_store_will_not_open() {
     use mecha_core::session::{Session, SessionKind, SessionMeta};
+    // CI exports MECHA_SESSION_KIND=test. This process creates the header
+    // before Board::command clears the child's environment.
+    mecha_core::session::ignore_kind_env_for_tests();
     for builtin in ["fs_read", "todo"] {
         let board = Board::new(true, builtin);
         let session = Session::create(
@@ -300,6 +303,7 @@ fn handed_over_chat_only_warns_about_steps_when_the_store_will_not_open() {
             },
         )
         .unwrap();
+        assert_eq!(session.meta.kind, Some(SessionKind::Chat));
         let (_, stderr) = success(board.command().args([
             "tasks",
             "work",

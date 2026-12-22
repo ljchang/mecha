@@ -16,8 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   steps and tells you. The next run can also recover an interrupted restart
   or start fresh if an earlier write cannot be verified. The transcript
   keeps the run's own steps. If the store is busy at the start, the run
-  collects steps in order and retries saving in the background. Persistent
-  contention reports `the store was busy`. Saving also distinguishes
+  collects steps in order and retries saving in the background. The CLI
+  waits for the writer and reports any failure once before exiting.
+  Persistent contention reports `the store was busy`. Saving also distinguishes
   invalid updates, oversized lists and changed transcripts.
   With step feedback off, a run that writes steps tells you once that it
   could not save them. If the store cannot open, one warning tells you

@@ -73,8 +73,7 @@ struct ForgottenLink;
 fn store_busy(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<rusqlite::Error>()
-        .and_then(rusqlite::Error::sqlite_error_code)
-        == Some(rusqlite::ErrorCode::DatabaseBusy)
+        .is_some_and(crate::memory::sqlite_contention)
 }
 
 /// The exact draft and operation id are part of the retry contract. A task

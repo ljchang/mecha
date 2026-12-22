@@ -16637,9 +16637,10 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   tracker out of order stops at the first mismatch.
 
   Never wait on SQLite to start the step writer. A reader or an unrelated
-  writer can block even the first create. On `SQLITE_BUSY` during the
-  schema check or Task lookup and creation, keep both leases, the checked
-  workflow link and the transcript start. Register the same ordered sink.
+  writer can block even the first create. On `SQLITE_BUSY` or `SQLITE_LOCKED`
+  during the schema check or Task lookup and creation, keep both leases,
+  the checked workflow link and the transcript start. Register the same
+  ordered sink.
   After the native append the worker rechecks the workflow and resolves
   the same create operation with a bounded wait. Recovery, retirement and
   reading the head also run there, before the first new write. Report
@@ -16674,6 +16675,9 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   so the mirror reports once and writes nothing. Forgetting any writer
   removes that generation's Task because
   later revisions depend on it. The run and transcript continue unchanged.
+  A missing or unreadable store fails at bind. `TaskMemory::drop` finishes
+  any writer still bound on early return and joins the worker before
+  reporting, since the CLI can exit as soon as the command returns.
   If the store cannot open, one warning names both the lost observation
   and the lost steps when both were eligible. A handed-over chat can
   store steps but never qualifies for an observation.
