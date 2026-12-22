@@ -146,10 +146,19 @@ impl Drop for Control {
 /// The model's turn at the page.
 #[derive(Debug)]
 pub struct Turn<'a> {
+    shared: &'a Shared,
     _page: tokio::sync::MutexGuard<'a, ()>,
     /// The owner acted since the model's last turn, so what it was shown is
     /// not the page there now.
     pub changed: bool,
+}
+
+impl Turn<'_> {
+    /// The model is shown the page as it now is. Until then every turn says
+    /// `changed`: a call can end before it reads (review of #1207).
+    pub fn shown(&self) {
+        self.shared.state().acted = false;
+    }
 }
 
 impl Control {
@@ -211,8 +220,9 @@ impl Control {
             let page = self.shared.page.lock().await;
             // Taken again while this waited for the page.
             if self.shared.mode() == Mode::Running {
-                let changed = std::mem::take(&mut self.shared.state().acted);
+                let changed = self.shared.state().acted;
                 return Ok(Turn {
+                    shared: &self.shared,
                     _page: page,
                     changed,
                 });
@@ -366,7 +376,11 @@ pub async fn ask(dir: &Path, request: &Request) -> Result<Option<Reply>> {
         Err(e)
             if matches!(
                 e.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                std::io::ErrorKind::NotFound
+                    | std::io::ErrorKind::ConnectionRefused
+                    // A path too long for a socket, which `serve` could not
+                    // listen at either.
+                    | std::io::ErrorKind::InvalidInput
             ) =>
         {
             return Ok(None)
