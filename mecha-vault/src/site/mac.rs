@@ -39,23 +39,13 @@ pub struct Disks {
     pub sites: PathBuf,
 }
 
-/// A site's browser and the lock that keeps it the only one on its disk.
-pub struct Session {
-    pub browser: Browser,
-    _only: File,
-}
-
 impl Disks {
     /// Start `site`'s browser, making its disk if this is its first.
-    pub async fn open(&self, site: &SiteId, hosts: Vec<HostPattern>) -> Result<Session> {
-        let (wall, only) = self.wall(site)?;
-        Ok(Session {
-            browser: Browser::start(wall, hosts).await?,
-            _only: only,
-        })
+    pub async fn open(&self, site: &SiteId, hosts: Vec<HostPattern>) -> Result<Browser> {
+        Browser::start(self.wall(site)?, hosts).await
     }
 
-    pub(super) fn wall(&self, site: &SiteId) -> Result<(Wall, File)> {
+    pub(super) fn wall(&self, site: &SiteId) -> Result<Wall> {
         let only = self.only(site)?;
         let disk = self.disk(site)?;
         let child = tokio::process::Command::new(&self.helper)
@@ -67,13 +57,13 @@ impl Disks {
             .kill_on_drop(true)
             .spawn()
             .with_context(|| format!("starting {}", self.helper.display()))?;
-        let wall = Wall {
+        Ok(Wall {
             child,
             browser: BROWSER.into(),
             dictionaries: Some(DICTIONARIES.into()),
             no_sandbox: false,
-        };
-        Ok((wall, only))
+            only,
+        })
     }
 
     /// The site's lock, or a refusal while another session holds it. Two

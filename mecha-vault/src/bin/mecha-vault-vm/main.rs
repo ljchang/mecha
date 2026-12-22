@@ -62,6 +62,11 @@ mod mac {
         };
         // SAFETY: reads the parent's id, and cannot fail.
         let parent = unsafe { libc::getppid() };
+        // Already launchd's, so the vault died before this line and there is
+        // no parent left to watch.
+        if parent == 1 {
+            fail(5, "the vault that started this is gone");
+        }
         let url = |path: &str| NSURL::fileURLWithPath(&NSString::from_str(path));
         // SAFETY: each call is Apple's documented one for a configuration
         // built and started on the main thread, and every object is held by

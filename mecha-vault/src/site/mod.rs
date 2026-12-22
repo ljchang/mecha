@@ -70,6 +70,9 @@ pub struct Wall {
     pub dictionaries: Option<String>,
     /// Chrome's own sandbox is dropped only by a wall that cannot hold it.
     pub no_sandbox: bool,
+    /// What keeps this the only session on the site's profile. Let go only
+    /// once the wall's process has been waited for.
+    pub only: std::fs::File,
 }
 
 /// A site's browser, running. Dropping it kills the wall.
@@ -149,6 +152,7 @@ impl Browser {
             browser,
             dictionaries,
             no_sandbox,
+            only,
         } = wall;
         ready(&mut from).await?;
         let told = serde_json::to_vec(&Inside {
@@ -182,8 +186,10 @@ impl Browser {
                         Ok(Ok(status)) if status.success()
                     );
                 if !ended {
+                    // Killed and waited for.
                     let _ = child.kill().await;
                 }
+                drop(only);
                 ended
             }
         });
@@ -226,7 +232,7 @@ impl Browser {
             Ok(Ok(true)) => Ok(()),
             Ok(_) => bail!("the site's browser did not close by itself and was killed"),
             Err(_) => {
-                wall.abort();
+                self.stop.cancel();
                 bail!("the site's browser did not close and was killed")
             }
         }
@@ -235,10 +241,10 @@ impl Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
+        // Asked and not aborted: the task kills the wall, waits for it, and
+        // only then lets the profile go. If the process is ending instead,
+        // the wall ends with it.
         self.stop.cancel();
-        if let Some(wall) = self.wall.take() {
-            wall.abort();
-        }
     }
 }
 
@@ -257,6 +263,18 @@ async fn ready(from: &mut (impl AsyncRead + Unpin)) -> Result<()> {
         seen.push(byte);
     }
     Ok(())
+}
+
+/// The program in the VM is another build, which nothing here compiles, so
+/// the word both sides wait on is held together by this.
+#[cfg(test)]
+#[test]
+fn the_vms_first_program_says_the_ready_this_side_waits_for() {
+    let said = format!(
+        "const READY: &[u8] = b{:?};",
+        std::str::from_utf8(READY).unwrap()
+    );
+    assert!(include_str!("../../disk/init.rs").contains(&said), "{said}");
 }
 
 /// A site's name on this machine: what its profile is filed under. Closed

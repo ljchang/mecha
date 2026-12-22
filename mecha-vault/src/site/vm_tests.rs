@@ -87,9 +87,9 @@ fn policy(at: SocketAddr) -> Policy {
     )
 }
 
-async fn open(disks: &Disks, id: &str, at: SocketAddr) -> (Browser, std::fs::File) {
-    let (wall, only) = disks.wall(&SiteId::parse(id).unwrap()).unwrap();
-    (Browser::start_with(wall, policy(at)).await.unwrap(), only)
+async fn open(disks: &Disks, id: &str, at: SocketAddr) -> Browser {
+    let wall = disks.wall(&SiteId::parse(id).unwrap()).unwrap();
+    Browser::start_with(wall, policy(at)).await.unwrap()
 }
 
 /// Go to `url` in a tab of its own and give back the page's text.
@@ -137,7 +137,7 @@ async fn text_of(browser: &Browser, url: &str) -> String {
 async fn it_reaches_its_own_hosts_and_nothing_else() {
     let dir = tempfile::tempdir().unwrap();
     let (at, asked) = site().await;
-    let (browser, _only) = open(&disks(dir.path()), "bank", at).await;
+    let browser = open(&disks(dir.path()), "bank", at).await;
     let port = at.port();
     // The control: the listed name loads, from the same server.
     let page = text_of(&browser, &format!("http://bank.example:{port}/")).await;
@@ -176,14 +176,13 @@ async fn a_session_is_kept_for_its_site_and_no_other() {
     let disks = disks(dir.path());
     let (at, asked) = site().await;
     let url = format!("http://bank.example:{}/", at.port());
-    let (browser, only) = open(&disks, "one", at).await;
+    let browser = open(&disks, "one", at).await;
     assert_eq!(text_of(&browser, &url).await, "before: null");
     // One session at a time on a site's disk.
     assert!(disks.wall(&SiteId::parse("one").unwrap()).is_err());
     browser.end().await.unwrap();
-    drop(only);
 
-    let ((again, _a), (other, _b)) = tokio::join!(open(&disks, "one", at), open(&disks, "two", at));
+    let (again, other) = tokio::join!(open(&disks, "one", at), open(&disks, "two", at));
     asked.lock().unwrap().clear();
     assert_eq!(text_of(&again, &url).await, "before: signed in");
     let cookie = |asked: &[String]| asked.iter().any(|a| a.contains("session=kept"));
@@ -216,16 +215,31 @@ async fn a_dropped_session_or_a_killed_vault_leaves_no_vm() {
     let dir = tempfile::tempdir().unwrap();
     let disks = disks(dir.path());
     let (at, _) = site().await;
-    let (wall, _only) = disks.wall(&SiteId::parse("one").unwrap()).unwrap();
+    let wall = disks.wall(&SiteId::parse("one").unwrap()).unwrap();
     let pid = wall.child.id().unwrap();
     let browser = Browser::start_with(wall, policy(at)).await.unwrap();
     assert!(alive(pid));
     drop(browser);
-    assert!(gone(pid).await, "a dropped session's VM is still running");
+    // The profile is let go only after the VM has been waited for: whoever
+    // gets the lock next finds the last VM gone.
+    let id = SiteId::parse("one").unwrap();
+    let mut tries = 0;
+    let next = loop {
+        match disks.wall(&id) {
+            Ok(next) => break next,
+            Err(_) if tries < 60 => tries += 1,
+            Err(e) => panic!("the lock was never let go: {e:#}"),
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert!(!alive(pid), "the lock was let go while its VM was running");
+    // And what that one left is a disk the next can use.
+    let next = Browser::start_with(next, policy(at)).await.unwrap();
+    next.end().await.unwrap();
 
     // A parent that dies by SIGKILL, as the vault might: here a shell, which
     // says its child's id and waits.
-    let (wall, _only) = disks.wall(&SiteId::parse("two").unwrap()).unwrap();
+    let wall = disks.wall(&SiteId::parse("two").unwrap()).unwrap();
     drop(wall);
     let mut parent = tokio::process::Command::new("/bin/sh")
         .args([
