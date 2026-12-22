@@ -1,4 +1,4 @@
-//! Tasks → Jobs: the scheduled jobs, set up and run from the web
+//! Autopilot → Schedules: the scheduled jobs, set up and run from the web
 //! (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from the web, step 2).
 //!
 //! **A thin layer over the trigger store.** A job *is* a trigger — a file in

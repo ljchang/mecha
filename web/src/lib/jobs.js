@@ -1,4 +1,4 @@
-// Tasks → Jobs: the scheduled jobs (ASSISTANT-FOLLOW-THROUGH-DESIGN.md
+// Autopilot → Schedules: the scheduled jobs (ASSISTANT-FOLLOW-THROUGH-DESIGN.md
 // §Jobs from the web, step 2). Pure helpers for Jobs.svelte and
 // JobForm.svelte, tested in test/jobs.mjs.
 //

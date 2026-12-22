@@ -5,13 +5,11 @@
   import Dictate from './Dictate.svelte';
   import { features } from './features.svelte.js';
   import { featureOff, opens } from './features.js';
-  import Workflows from './Workflows.svelte';
-  import Background from './Background.svelte';
   import { isActionable, isJob, placeMove } from './home-view.js';
   import { taskSort } from './task-sort.svelte.js';
   import { verbOf, isHeldRepeat } from './keymap.js';
   import { HOLD_MS } from './mail-queue.svelte.js';
-  import { boardColumns, cachedPlan, closed, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView } from './task-view.js';
+  import { boardColumns, cachedPlan, captureDue, capturesTask, closed, sheetAction, tagChoices, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView } from './task-view.js';
   import TaskControls from './TaskControls.svelte';
   import TaskBoard from './TaskBoard.svelte';
   import TaskCard from './TaskCard.svelte';
@@ -27,7 +25,7 @@
   let error = $state(null);
   // The appraisal of the task just closed, when there was one (S8).
   let closureNote = $state(null);
-  // The view comes from the route (`#tasks/waiting`, `#tasks/workflows`),
+  // The view comes from the route (`#tasks/waiting`, `#tasks/jobs`),
   // so home can land on one and Back returns to the last. Derived, never
   // copied into state: App does not remount this component on a hash change
   // (Review.svelte records the trap), and every view chip navigates.
@@ -38,7 +36,6 @@
   let selected = $state(null);
   let preferredQuestion = $state(null);
   let adding = $state(false);
-  let moreFields = $state(false);
   let addName = $state('');
   let addDue = $state('');
   let addContext = $state('');
@@ -199,15 +196,6 @@
     ['waiting', (t) => t.status === 'waiting', 'blocked on someone else'],
     ['done', (t) => t.status === 'done' || t.status === 'dropped', 'finished or dropped'],
   ];
-  // Not a filter over tasks: the follow-through the assistant is carrying,
-  // which home opens from its one line (Workflows.svelte).
-  const WORKFLOWS = 'workflows';
-  // Not a filter either: every unattended run in one place — triggers,
-  // woken follow-ups, delegated runs, and the machine's scheduled jobs
-  // (Background.svelte; the Tasks tab is the hub for background work).
-  const BACKGROUND = 'background';
-  // The two views that are not filters over the board's tasks.
-  const OWN_VIEWS = [WORKFLOWS, BACKGROUND];
   // Review's agent jobs: every open delegated task, whatever its status,
   // and the questions runs asked (`#tasks/jobs`).
   const JOBS = 'jobs';
@@ -216,8 +204,8 @@
   let resultCount = $state(null);
   const LABEL = { actionable: 'Next', working: 'Working', scheduled: 'Scheduled', waiting: 'Waiting', done: 'Done' };
   const view = $derived(taskView(initial, taskSort.by));
-  const filter = $derived(OWN_VIEWS.includes(initial) ? initial : scope === 'jobs' || initial === JOBS ? JOBS : view.list);
-  const todo = $derived(!OWN_VIEWS.includes(filter) && filter !== JOBS);
+  const filter = $derived(scope === 'jobs' || initial === JOBS ? JOBS : view.list);
+  const todo = $derived(filter !== JOBS);
   const board = $derived(todo && view.board);
 
   function change(patch, replace = false) {
@@ -230,13 +218,10 @@
     if (!next.board && next.whose === 'mecha' && (patch.whose || patch.board === false)) next.list = 'waiting';
     navigate(taskRoute(next), { replace });
   }
-  // Background reads its own server feed. On leaving that view, reload
-  // the board even when this same Tasks component remains mounted.
-  const needsBoard = $derived(filter !== BACKGROUND);
   const planView = $derived(initial === PLAN_VIEW);
   $effect(() => {
     if (planView) return watchTaskPlans((planId) => load({ planId }));
-    if (needsBoard) load();
+    load();
   });
   const visible = $derived((data?.items ?? []).filter((t) => t.id !== heldTask?.id && !closing.has(t.id)));
   const filtered = $derived(filterTasks(visible, view));
@@ -424,13 +409,20 @@
     return () => window.removeEventListener('pagehide', flushOnLeave);
   });
   function onKey(e) {
-    if (OWN_VIEWS.includes(filter)) return;
-    // Not while the capture sheet is open: its box is not focused at first,
-    // and `a` or ⌫ would close a task hidden behind the scrim (found in
+    // Not while the capture sheet is open: a key that leaves its box (a
+    // click on the sheet takes the focus off it) must not reach the board,
+    // where `a` or ⌫ would close a task hidden behind the scrim (found in
     // review of #934; the Outbox and the desk gate their modes the same way).
-    if (adding) return;
+    if (adding) return sheetKey(e);
     const tg = e.target;
     const typing = tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT' || tg.isContentEditable);
+    // `n` opens capture wherever the + button is shown. ⌘N is bound too, but
+    // a browser keeps it for a new window and rarely hands it to the page.
+    if (todo && capturesTask(e, !!typing)) {
+      e.preventDefault();
+      adding = true;
+      return;
+    }
     if (typing) return;
     if (isHeldRepeat(e)) {
       e.preventDefault();
@@ -665,7 +657,7 @@
       let quiet = 0;
       for (let i = 0; i < 240; i++) {
         await new Promise((r) => setTimeout(r, 5000));
-        if (left || !needsBoard) break;
+        if (left) break;
         await load({ poll: true });
         // An open card follows the steps. A collapsed card uses only
         // the presence of a plan to tell planning from working.
@@ -688,7 +680,6 @@
   // plan has to arrive with the first paint, or the card reads `planning`
   // for a run that is well past it.
   $effect(() => {
-    if (!needsBoard) return;
     const live = (data?.items ?? []).filter(running);
     if (!live.length) return;
     for (const t of live) if (!planFor(t)) loadPlan(t);
@@ -768,7 +759,7 @@
           // Verbatim. The parsed token is not stripped out — the store holds
           // the owner's own intentions and this is where that is decided.
           name: addName.trim(),
-          due: (!whenDismissed && when?.due) || addDue.trim() || null,
+          due: captureDue(addDue, when, whenDismissed),
           context: addContext.trim() || null,
         }),
       });
@@ -785,6 +776,26 @@
     } finally {
       busy = false;
     }
+  }
+
+  // The sheet opens ready to type: the name box takes the focus, ↵ captures
+  // and Esc closes, so `n`, a sentence and ↵ is a whole capture.
+  const focusOnOpen = (node) => node.focus();
+  // A picked tag is no longer offered, so its chip leaves the page and takes
+  // the focus with it. Hand the focus to the tag box, or the next ↵ would
+  // land on the body and capture nothing.
+  let tagBox = $state();
+  const tagChips = $derived(tagChoices(data?.items, addContext));
+  function pickTag(tag) {
+    addContext = tag;
+    tagBox?.focus();
+  }
+  function sheetKey(e) {
+    const act = sheetAction(e, busy);
+    if (!act) return;
+    e.preventDefault();
+    if (act === 'close') adding = false;
+    else add();
   }
 
   function toggle(t, i) {
@@ -831,9 +842,6 @@
   <header class="views">
     {#if filter === JOBS}
       <span class="lede">Runs mecha is working on, has finished, or stopped on a question — <kbd>↵</kbd> accepts a finished one as done, <kbd>⌫</kbd> drops, <kbd>e</kbd> opens.</span>
-    {:else if OWN_VIEWS.includes(filter)}
-      <!-- Running now and Workflows are Jobs' chips now (Work.svelte). -->
-      <span class="lede">{filter === BACKGROUND ? 'Every run mecha has going or finished this week — scheduled jobs, woken follow-ups, delegated tasks.' : 'What mecha said it would follow up on, and where each stands.'}</span>
     {:else}
       <TaskControls {view} {change} />
       {#if !board}
@@ -844,7 +852,7 @@
           </button>
         {/each}
       {/if}
-      <span class="keyhint"><kbd>↵</kbd> done · <kbd>⌫</kbd> drop · <kbd>z</kbd> undo{#if canOrder} · drag or <kbd>⌥↑</kbd><kbd>⌥↓</kbd> to reorder{/if}</span>
+      <span class="keyhint"><kbd>n</kbd> new · <kbd>↵</kbd> done · <kbd>⌫</kbd> drop · <kbd>z</kbd> undo{#if canOrder} · drag or <kbd>⌥↑</kbd><kbd>⌥↓</kbd> to reorder{/if}</span>
     {/if}
   </header>
 
@@ -861,6 +869,7 @@
       <div class={arrived.warn ? 'warnline' : 'noteline holding'} role={arrived.warn ? 'alert' : 'status'}>
         {#if arrived.warn}{@render hazardGlyph()}{/if}
         <span class="grow">{arrived.text}</span>
+        {#if arrived.go}<button class="undo" onclick={() => navigate(arrived.go)}>Autopilot</button>{/if}
         <button class="undo" onclick={() => (arrived = null)} aria-label="dismiss">✕</button>
       </div>
     {/if}
@@ -868,11 +877,11 @@
       <!-- The run can leave the list it started in. Keep the way back. -->
       <div class="noteline holding" role="status">
         <span class="grow">{handed}</span>
-        <button class="undo" onclick={() => navigate('tasks/background')}>Running now</button>
+        <button class="undo" onclick={() => navigate('autopilot')}>Autopilot</button>
         <button class="undo" onclick={() => (handed = null)} aria-label="dismiss">✕</button>
       </div>
     {/if}
-    {#if data === null && !error && !OWN_VIEWS.includes(filter)}
+    {#if data === null && !error}
       <div class="empty">reaching the graph…</div>
     {/if}
     <!-- Questions whose task is not on this board — asked without one, or
@@ -907,11 +916,7 @@
         {@render questionCard(q, q.task ? `task ${q.task}` : 'asked outside the board')}
       {/each}
     {/if}
-    {#if filter === WORKFLOWS}
-      <Workflows {navigate} />
-    {:else if filter === BACKGROUND}
-      <Background {navigate} />
-    {:else if board}
+    {#if board}
       {#if data}<TaskBoard {columns} {card} move={holdStatus} />{/if}
     {:else}
       {#if data !== null && !tasks.length && filter !== JOBS}
@@ -949,7 +954,7 @@
   </div>
 
   <!-- Capture belongs to To do, where the new task will appear. -->
-  {#if !OWN_VIEWS.includes(filter) && filter !== JOBS}
+  {#if todo}
   <button class="fab" onclick={() => (adding = true)} title="capture a task">
     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="var(--void)" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
   </button>
@@ -964,7 +969,9 @@
            which broke the survey's own invariant: capture lands in Inbox and
            organization is deferred — no app makes you choose a project at
            capture time. Say when in the sentence and the chip below picks it
-           up; the two fields are behind `more` for the times you want them.
+           up. The due date and the label sit under it, optional and in
+           sight (owner, 2026-12-21: a click to reach them was a click too
+           many); the name box has the focus, so neither is in the way.
 
            This is also what makes dictation worth the button. A spoken
            capture arrives as ONE string with no second field to fill, so
@@ -974,13 +981,18 @@
       <input
         class="field"
         placeholder="Review the budget tomorrow"
+        aria-label="Task"
+        use:focusOnOpen
         bind:value={addName}
         oninput={(e) => parseWhen(e.currentTarget.value)}
       />
         <Dictate onText={(text, err) => { if (text) { addName = addName ? `${addName} ${text}` : text; parseWhen(addName); } if (err) error = err; }} />
       </div>
-      {#if when && !whenDismissed}
-        <!-- Dismissable, and the name is untouched either way. Todoist strips
+      {#if when && !whenDismissed && !addDue.trim()}
+        <!-- Shown only while it is the date that would be sent: a date
+             typed in the Due box overrules it (`captureDue`), and two live
+             due dates with nothing to say which wins would be the defect.
+             Dismissable, and the name is untouched either way. Todoist strips
              the token out of the title; Things keeps it. This is Things —
              a capture surface that silently edits what you said is the wrong
              default for a store meant to hold your own intentions. -->
@@ -990,13 +1002,27 @@
           </button>
         </div>
       {/if}
-      {#if moreFields}
-        <div class="fieldrow">
-          <input class="field" placeholder="due: today, +3d, 2026-09-05" bind:value={addDue} />
-          <input class="field" placeholder="@context" bind:value={addContext} />
+      <!-- The store calls the second field a context: one short tag per
+           task (`@phone`, `@errands`). It shows as a chip on the card, and
+           nothing sorts or filters by it. The tags already on the board are
+           chips under the box, narrowed as you type; one that is not there
+           is simply new. Chips and not a datalist: with the browser's own
+           popup open, ↵ on a suggestion also reached `sheetKey` and filed
+           the task, and Esc closed the whole sheet. -->
+      <div class="fieldrow">
+        <label class="opt"><span>Due <i>optional</i></span>
+          <input class="field" placeholder="today, +3d, 2026-09-05" bind:value={addDue} />
+        </label>
+        <label class="opt"><span>Tag <i>optional</i></span>
+          <input class="field" placeholder="@phone, @errands" autocomplete="off" bind:this={tagBox} bind:value={addContext} />
+        </label>
+      </div>
+      {#if tagChips.length}
+        <div class="tagrow" role="group" aria-label="Tags on the board">
+          {#each tagChips as tag (tag)}
+            <button class="tagchip" onclick={() => pickTag(tag)}>{tag}</button>
+          {/each}
         </div>
-      {:else}
-        <button class="morebtn" onclick={() => (moreFields = true)}>more — due, context</button>
       {/if}
       <div class="btnrow">
         <button class="btn" onclick={() => (adding = false)}>Cancel</button>
@@ -1043,7 +1069,11 @@
   /* The chip is a control, so it looks like one you can dismiss — not a
      label reporting a decision already made on your behalf. */
   .whenchip { font-family: var(--mono); font-size: 11px; color: var(--accent-400); background: var(--surface); border: 1px solid var(--accent-400); border-radius: var(--radius-chip); padding: 7px 10px; min-height: 40px; cursor: pointer; }
-  .morebtn { align-self: flex-start; background: none; border: none; color: var(--text-muted); font-size: 12px; padding: 4px 0; min-height: 40px; cursor: pointer; text-decoration: underline; }
+  .opt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); }
+  .opt i { font-style: normal; opacity: 0.7; }
+  .tagrow { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  .tagchip { font-family: var(--mono); font-size: 11px; color: var(--text-muted); background: var(--surface); border: 1px solid var(--accent-900); border-radius: var(--radius-chip); padding: 6px 10px; min-height: 40px; cursor: pointer; }
+  .tagchip:hover { color: var(--text); border-color: var(--accent-500); }
   .warnline { display: flex; gap: 8px; font-size: 12px; color: var(--hazard); line-height: 1.45; }
   .scrim { position: absolute; inset: 0; z-index: 5; background: rgba(0, 0, 0, 0.45); }
   .noteline { font-family: var(--mono); font-size: 11px; color: var(--text-muted); line-height: 1.45; }

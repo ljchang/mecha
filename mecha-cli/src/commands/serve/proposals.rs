@@ -1,10 +1,10 @@
 //! The proposal stores on the phone: rule proposals, the
-//! graph's entity proposals, and the follow-ups and scheduled jobs a
-//! conversation proposed.
+//! graph's entity proposals, and the follow-ups, scheduled jobs and browses
+//! a conversation proposed.
 //!
-//! Four stores, one surface — `commands::review::review_source` is the table
+//! Five stores, one surface — `commands::review::review_source` is the table
 //! and this file holds no list of its own, on the same argument the TUI's
-//! generic review level is built on: four stores that answer `list --json`
+//! generic review level is built on: five stores that answer `list --json`
 //! and take `show` / `accept` / `reject` are the same review with different
 //! nouns, and a copy per surface is a copy to keep correct.
 //!

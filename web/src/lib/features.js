@@ -15,7 +15,7 @@
 
 /**
  * The view each nav place belongs to. A view not named is core — home,
- * chat, drafts, review, autopilot, jobs and settings are there whatever
+ * chat, drafts, review, autopilot and settings are there whatever
  * is switched on. `factory` rides `frontdoor` so one switch hides both
  * and the two cannot disagree about whether one is here.
  * `calendar` rides `mail` the same way: the calendars are the mail
@@ -115,8 +115,8 @@ export const QUEUE_FEATURE = {
 
 /**
  * Routes that open whatever their view's feature says. A core pane that
- * happens to live in a feature's view — a delegated run's question and the
- * workflows, both on the board's page but read from core stores — and the
+ * happens to live in a feature's view — a delegated run's question, on the
+ * board's page but read from a core store — and the
  * landing of a queue card kept because something waits in it. Redirecting
  * these would keep the card and refuse the tap: the Questions card would
  * land on Home with its runs still waiting (found on review of #449). A
@@ -127,7 +127,7 @@ export const QUEUE_FEATURE = {
  * sub-views that open (`opens`), or its own controls would bounce the same
  * way one level in.
  */
-export const OPENS_ANYWAY = ['mail/drafts', 'tasks/jobs', 'tasks/workflows', 'tasks/background', 'library/voices'];
+export const OPENS_ANYWAY = ['mail/drafts', 'tasks/jobs', 'library/voices'];
 
 /** Whether `view/sub` opens even with its view's feature hidden. */
 export function opensAnyway(view, sub) {

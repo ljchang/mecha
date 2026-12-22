@@ -1391,7 +1391,7 @@ fn api() -> gate::Owned {
             Owner::Core,
             axum::routing::post(results::mark_read),
         )
-        // Tasks → Jobs: the scheduled jobs, set up from the web — a thin
+        // Autopilot → Schedules: the scheduled jobs, set up from the web — a thin
         // layer over the trigger store, core as Background is.
         .at("/api/jobs", Owner::Core, get(jobs::list))
         .at("/api/jobs/preview", Owner::Core, get(jobs::preview))

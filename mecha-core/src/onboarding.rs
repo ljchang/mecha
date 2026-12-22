@@ -1111,7 +1111,7 @@ pub fn blurb(f: crate::feature::Feature) -> &'static str {
              build passed. Each offer waits in Review until you accept it; an accepted one \
              reminds you at its time, in Tasks, with a link back to the chat. The same for \
              work you ask to recur: a conversation can propose a scheduled job, which waits in \
-             Review and becomes a job in Tasks → Jobs only when accepted."
+             Review and becomes a job in Autopilot → Schedules only when accepted."
         }
         Feature::Github => {
             "A board of the GitHub repositories you choose: what is failing on the default \

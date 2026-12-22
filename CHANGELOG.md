@@ -19,13 +19,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Browsing on a Mac now needs Apple's `container` 1.8.0**, which fixes
-  nine security advisories. Install Apple's signed package from its
-  releases page if Homebrew does not have it yet, then run
-  `container system start` and `mecha features enable browser`. With
-  1.7.1, mecha starts without `browse` and says so. Enabling the browser
-  now also downloads the VM's init image, so the first browse no longer
-  times out on it.
+- The web **Tasks** tab no longer has a **Jobs** sub-tab. Autopilot shows
+  what it held: **Schedules** (with the machine's system timers under
+  them), **Runs**, and a new **Follow-ups** view for workflows. Old
+  addresses (`#jobs`, `#jobs/new`, `#tasks/background`,
+  `#tasks/workflows`) open the matching Autopilot view.
+
+- On the web task board, `n` opens the capture sheet (⌘N too, in a
+  browser that hands it to the page). The sheet opens with the cursor in
+  the name box, Enter captures and Esc closes. The due date and the tag
+  are always shown, and the field once called `@context` is now **Tag**,
+  with the tags already on the board as chips under it.
 
 - Autopilot now groups repeat runs, puts problems first and lets you filter or search Finished by name.
 - With memory enabled, fresh **Contact someone** and **Gather material
@@ -57,6 +61,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was the same except on Gemma, where two runs a build scored 0 and 8 of
   8 on the new one against 4 and 5 of 8 on the old. That row is not
   settled.
+- **Browsing on a Mac now needs Apple's `container` 1.8.0**, which fixes
+  nine security advisories. Install Apple's signed package from its
+  releases page if Homebrew does not have it yet, then run
+  `container system start` and `mecha features enable browser`. With
+  1.7.1, mecha starts without `browse` and says so. Enabling the browser
+  now also downloads the VM's init image, so the first browse no longer
+  times out on it.
 - **Intel Macs are no longer offered llama.cpp.** It stopped publishing a
   macOS build for Intel processors, so on one `mecha setup chat` declines,
   and so does enabling a feature that needs the embeddings or OCR server.

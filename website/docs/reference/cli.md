@@ -1316,7 +1316,7 @@ when the proposing conversation had read content from outside.
 Scheduled jobs a conversation proposed with `propose_job`, waiting on your
 answer. A proposal is a name, a one-line description, a prompt and a
 schedule. Nothing is scheduled until you accept one: accepting creates the
-job, read-only and switched on, in Tasks → Jobs.
+job, read-only and switched on, in Autopilot → Schedules.
 
 ```bash
 mecha proposed-jobs list [--json] [--all]   # waiting on you (--all: decided too)
@@ -1329,7 +1329,7 @@ The tool is offered with `[features] followups` on, unless
 `[tools] disabled` names `propose_job`. `show` prints the whole prompt and
 warns when the proposing conversation had read content from outside. Accept
 refuses when a job of that name already exists. Edit or delete the job
-afterwards in Tasks → Jobs or with `mecha trigger`.
+afterwards in Autopilot → Schedules or with `mecha trigger`.
 
 ## `browses`
 

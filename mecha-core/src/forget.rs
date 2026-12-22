@@ -313,7 +313,7 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
     };
     // Proposed jobs: the records go, with the follow-ups, last. **A job an
     // accepted one became is kept**, and said: it is the owner's, by their
-    // own accept or their standing rule's, listed in Tasks → Jobs where it
+    // own accept or their standing rule's, listed in Autopilot → Schedules where it
     // can be read and deleted — and ending a schedule as a side effect of
     // forgetting a chat is not what forgetting asked for. Read now, while
     // the records that name those jobs are still here.
@@ -1437,7 +1437,7 @@ fn jobs_kept(roots: &Roots, id: &str) -> Vec<String> {
         match crate::trigger::TriggerStore::read_at(&roots.triggers, job) {
             Ok(t) if t.proposal.as_deref() == Some(proposal) => out.push(format!(
                 "the job `{job}`, which this conversation proposed, is kept: its prompt began \
-                 as this conversation's words. Delete it in Tasks → Jobs, or with `mecha \
+                 as this conversation's words. Delete it in Autopilot → Schedules, or with `mecha \
                  trigger rm {job}`, if it should go too"
             )),
             Ok(_) => {}

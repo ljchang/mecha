@@ -255,7 +255,7 @@
         <span class="chev" aria-hidden="true">›</span>
       </button>
     {/if}
-    <button class="card line" onclick={() => navigate('tasks/workflows')}>
+    <button class="card line" onclick={() => navigate('autopilot/followups')}>
       <span class="label">Follow-through</span>
       <span class="sub">
         {#if workflows === undefined}reading…{:else if workflows === null}could not be read{:else if workflows === 0}no workflow open{:else}{workflows} workflow{workflows === 1 ? '' : 's'} the assistant is carrying{/if}
