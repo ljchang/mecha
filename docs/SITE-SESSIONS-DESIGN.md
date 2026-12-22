@@ -66,14 +66,16 @@ input and output → the vault's proxy, which holds the site's host list.
   direct routes and QUIC) are passed as well.
 - **The same kernel** as the open browser's VM, pinned by sha256; the same
   build of Chrome to begin with, which then moves by itself (SS3); and the same inside program and frame layout
-  (`browser::inside`, `browser::relay`). The vault compiles those files
-  itself, as the browser image's build does, and links nothing of
-  `mecha-core` (`tests/no_edge.rs`). The new part inside is an init that
+  (`browser::inside`, `browser::relay`). The vault compiles mecha-core's own files, by
+  path and not from a copy, as the browser image's build does, and links
+  nothing of `mecha-core` (`tests/no_edge.rs`). One source, so the two
+  cannot drift; a test holds the VM's pins to the image's. The new part inside is an init that
   mounts the disks, drops to `nobody`, and starts that program.
 - **The vault's Seatbelt profile covers the helper**, because a child
   inherits it. The profile names the two programs the vault may run, so it
   gains one line, for the helper, and one for reading root's copies of the
-  disks and kernel.
+  disks and kernel. It is the vault's profile and so wider than the helper
+  needs (§6).
 - **A site's disk is a signed-in session, so it is kept out of Time
   Machine** as V21's key is. `/var/db` is backed up (`VAULT-DESIGN.md`
   §12.1 item 6), and unlike the store, a profile is not sealed. The service
@@ -173,6 +175,13 @@ holds the sites' profiles, `0700`. Closing the connection ends the
 instance and everything in it. The vault, which opens the connection, is
 what keeps a site to one session at a time.
 
+**Two sites run as one user there**, so `0700` does not keep one site's
+browser from another's profile, as two disks do on the Mac. Before it
+starts Chrome, the instance shuts itself out of every profile but the one
+it was started for (Landlock, which Chrome's processes inherit and cannot
+undo). A kernel without it refuses the session. Not measured, and a line
+of step 1's gate (§4).
+
 Inside is the same program as on the Mac, so the proxy, the host list and
 the frame layout are one for both. Not measured yet, and in step 1's gate:
 that Chrome runs with its own sandbox under that unit, and where the host's
@@ -187,7 +196,7 @@ have it and as V3 rules.
 
 | # | Step | What it gives | Gate, beside the two files' own for the same part |
 |---|---|---|---|
-| 1 | The wall: the vault's service starts a browser for a site and ends it, through the host-list proxy, and updates that browser itself. The service gains no web page and mecha no tool. | Nothing visible | §3.1's *not measured* list; a host off the list, and loopback, private and tailnet addresses, are refused by name and number; a killed service leaves no browser; the owner's user cannot read a site's disk; an update lands with no `sudo`, and one from another host, one whose host resolves to an internal address, one that fails the checks, or an older one is refused |
+| 1 | The wall: the vault's service starts a browser for a site and ends it, through the host-list proxy, and updates that browser itself. The service gains no web page and mecha no tool. | Nothing visible | §3.1's *not measured* list; a host off the list, and loopback, private and tailnet addresses, are refused by name and number; a killed service leaves no browser; the owner's user cannot read a site's disk; one site's browser cannot read another site's profile, with both running; an update lands with no `sudo`, and one from another host, one whose host resolves to an internal address, one that fails the checks, or an older one is refused |
 | 2 | The vault's own web page: its port, passkey enrolment, adding a password, enrolling a site, and the live view as the fallback. | Sites set up from any device | An unsigned request, and a signature from another origin, open nothing; no cookie is set; a session survives a restart |
 | 3 | Password fill, and codes from a stored seed. | Signing in needs nobody, on password sites | `VAULT-DESIGN.md` §9 step 2's fill lines; the account shown is checked against the enrolled one |
 | 4 | Emailed links and codes. | The same, for sites that email you | `VAULT-DESIGN.md` §9 step 3's |
@@ -242,6 +251,13 @@ exactly (2026-12-22). So a release needs no Swift build.
 ## 6. What this does not close
 
 - **Root on the Mac**, which can become the vault's user, as on Linux.
+- **The Mac's helper could read what the vault can.** It runs under the
+  vault's own profile, which reads the key and opens connections, where
+  Linux's browser unit can do neither (§3.3). Its code does neither, and
+  reads nothing the guest sends: it hands the VM its two descriptors. It
+  cannot drop the rest by itself: macOS refuses a second sandbox inside a
+  first (measured 2026-12-22; outside one, the same call takes both away).
+  Closing it takes a launchd service of the helper's own.
 - **A disk taken out of the Mac, with FileVault off.** A site's disk is a
   signed-in session in the clear, and FileVault is what covers it, as it
   covers the vault's key there (V21).
