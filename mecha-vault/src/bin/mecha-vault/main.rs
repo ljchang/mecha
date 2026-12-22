@@ -220,8 +220,12 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Command::BrowserPolicy => {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            println!("{:#}", mecha_vault::site::browser_policy());
-            Ok(())
+            {
+                println!("{:#}", mecha_vault::site::browser_policy());
+                Ok(())
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            Err("there is no site browser on this system".into())
         }
         Command::List => {
             let listing = connect(&socket)?.list().map_err(|e| e.to_string())?;

@@ -28,6 +28,8 @@ pub mod mac;
 #[cfg(all(test, target_os = "macos", feature = "macos-vm-tests"))]
 mod vm_tests;
 
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -61,6 +63,41 @@ pub fn browser_policy() -> Value {
     flags::policy()
 }
 
+/// A file held by one holder at a time, for as long as this lives.
+#[derive(Debug)]
+pub struct Lock(std::fs::File);
+
+impl Lock {
+    /// `None` when another holds it.
+    pub fn take(at: &std::path::Path) -> std::io::Result<Option<Lock>> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(at)?;
+        // SAFETY: the descriptor is open for the call.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(Some(Lock(file)));
+        }
+        match std::io::Error::last_os_error() {
+            e if e.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+            e => Err(e),
+        }
+    }
+}
+
+impl Drop for Lock {
+    /// Let go in words and not by closing: a child being started at this
+    /// moment has a copy of the descriptor until it runs its own program,
+    /// and would hold the lock that long.
+    fn drop(&mut self) {
+        // SAFETY: the descriptor is open for the call.
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
 /// A started wall: the process that is it, whose standard input and output
 /// are the one way in and out.
 pub struct Wall {
@@ -72,7 +109,7 @@ pub struct Wall {
     pub no_sandbox: bool,
     /// What keeps this the only session on the site's profile. Let go only
     /// once the wall's process has been waited for.
-    pub only: std::fs::File,
+    pub only: Lock,
 }
 
 /// A site's browser, running. Dropping it kills the wall.
@@ -98,10 +135,17 @@ impl Browser {
         .await
     }
 
-    async fn start_with(mut wall: Wall, policy: Policy) -> Result<Browser> {
-        let from = wall.child.stdout.take().context("the wall has no output")?;
-        let to = wall.child.stdin.take().context("the wall has no input")?;
-        let mut stderr = wall.child.stderr.take().context("the wall has no errors")?;
+    async fn start_with(wall: Wall, policy: Policy) -> Result<Browser> {
+        let Wall {
+            mut child,
+            browser,
+            dictionaries,
+            no_sandbox,
+            only,
+        } = wall;
+        let from = child.stdout.take().context("the wall has no output")?;
+        let to = child.stdin.take().context("the wall has no input")?;
+        let mut stderr = child.stderr.take().context("the wall has no errors")?;
         // The last of what it says is what explains a start that failed.
         let said: Arc<Mutex<Vec<u8>>> = Arc::default();
         tokio::spawn({
@@ -116,17 +160,55 @@ impl Browser {
                 }
             }
         });
-        let started = tokio::time::timeout(START_LIMIT, Self::connect(wall, from, to, policy))
-            .await
-            .unwrap_or_else(|_| {
-                Err(anyhow::anyhow!(
-                    "the site's browser did not start within {} s",
-                    START_LIMIT.as_secs()
-                ))
-            });
-        match started {
-            Ok(browser) => Ok(browser),
+        // One task has the wall and its lock from here on, whatever becomes
+        // of this start: a wall is ended by asking `stop`, and the lock goes
+        // only after its process has been waited for. The guard asks for a
+        // start that fails, or whose caller gives up on it.
+        let stop = CancellationToken::new();
+        let unless_started = stop.clone().drop_guard();
+        let mut wall = tokio::spawn({
+            let stop = stop.clone();
+            async move {
+                let ended = tokio::select! {
+                    _ = stop.cancelled() => None,
+                    status = child.wait() => status.ok(),
+                };
+                if ended.is_none() {
+                    // Killed and waited for.
+                    let _ = child.kill().await;
+                }
+                stop.cancel();
+                drop(only);
+                ended.is_some_and(|status| status.success())
+            }
+        });
+        let told = Inside {
+            browser,
+            args: flags::browser_args(RELAY_PORT, PROFILE, no_sandbox),
+            probe: !no_sandbox,
+            dictionaries,
+        };
+        let connected = tokio::time::timeout(
+            START_LIMIT,
+            Self::connect(from, to, told, policy, stop.clone()),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            Err(anyhow::anyhow!(
+                "the site's browser did not start within {} s",
+                START_LIMIT.as_secs()
+            ))
+        });
+        match connected {
+            Ok((cdp, proxy)) => Ok(Browser {
+                cdp,
+                proxy,
+                stop: unless_started.disarm(),
+                wall: Some(wall),
+            }),
             Err(e) => {
+                stop.cancel();
+                let _ = (&mut wall).await;
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 let said = said.lock().unwrap_or_else(|e| e.into_inner());
                 let text = String::from_utf8_lossy(&said)
@@ -142,72 +224,46 @@ impl Browser {
     }
 
     async fn connect(
-        wall: Wall,
         mut from: impl AsyncRead + Unpin + Send + 'static,
         mut to: impl AsyncWrite + Unpin + Send + 'static,
+        told: Inside,
         policy: Policy,
-    ) -> Result<Browser> {
-        let Wall {
-            mut child,
-            browser,
-            dictionaries,
-            no_sandbox,
-            only,
-        } = wall;
+        stop: CancellationToken,
+    ) -> Result<(Arc<Cdp>, Arc<Proxy>)> {
         ready(&mut from).await?;
-        let told = serde_json::to_vec(&Inside {
-            browser,
-            args: flags::browser_args(RELAY_PORT, PROFILE, no_sandbox),
-            probe: !no_sandbox,
-            dictionaries,
-        })?;
+        let told = serde_json::to_vec(&told)?;
         to.write_all(&(told.len() as u32).to_be_bytes()).await?;
         to.write_all(&told).await?;
         to.flush().await?;
 
-        let stop = CancellationToken::new();
-        let proxy = Arc::new(Proxy::new(policy, stop.clone()));
+        let carried = stop.child_token();
+        let proxy = Arc::new(Proxy::new(policy, carried.clone()));
         let handler = proxy.clone();
         let (driver, wire) =
             Driver::outside_within(from, to, START_LIMIT, move |s| handler.serve(s)).await?;
-        let task = tokio::spawn({
-            let stop = stop.clone();
-            async move {
-                let asked = tokio::select! {
-                    _ = stop.cancelled() => false,
-                    _ = driver.run() => true,
-                };
-                stop.cancel();
-                // The pipe closing by itself is a browser that ended, and a
-                // VM then writes its disk out. Anything else is killed.
-                let ended = asked
-                    && matches!(
-                        tokio::time::timeout(END_LIMIT, child.wait()).await,
-                        Ok(Ok(status)) if status.success()
-                    );
-                if !ended {
-                    // Killed and waited for.
-                    let _ = child.kill().await;
-                }
-                drop(only);
-                ended
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = stop.cancelled() => {}
+                _ = driver.run() => {}
             }
+            carried.cancel();
+            // The pipe closing by itself is a browser that ended, and a VM
+            // then writes its disk out. One that takes longer is killed.
+            let _ = tokio::time::timeout(END_LIMIT, stop.cancelled()).await;
+            stop.cancel();
         });
         let (from, to) = tokio::io::split(wire);
-        let browser = Browser {
-            cdp: Arc::new(Cdp::over(from, to)),
-            proxy,
-            stop,
-            wall: Some(task),
-        };
+        let cdp = Arc::new(Cdp::over(from, to));
         // Asked, not assumed: a browser that did not start says nothing.
-        browser
-            .call(None, "Browser.getVersion", json!({}))
+        cdp.call(None, "Browser.getVersion", json!({}))
             .await
             .context("the site's browser did not answer")?;
-        Ok(browser)
+        Ok((cdp, proxy))
     }
 
+    /// What drives a site comes later (design §4); until then only the
+    /// checks and tests call it.
+    #[allow(dead_code)]
     async fn call(&self, session: Option<&str>, method: &str, params: Value) -> Result<Value> {
         self.cdp.call(session, method, params).await
     }
@@ -300,6 +356,73 @@ impl SiteId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn alive(pid: u32) -> bool {
+        // SAFETY: signal 0 only asks.
+        unsafe { libc::kill(pid as i32, 0) == 0 }
+    }
+
+    /// A wall that is a shell, and the id of it.
+    fn shell(does: &str, at: &std::path::Path) -> (Wall, u32) {
+        let child = tokio::process::Command::new("/bin/sh")
+            .args(["-c", does])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let pid = child.id().unwrap();
+        let wall = Wall {
+            child,
+            browser: "/nonexistent".into(),
+            dictionaries: None,
+            no_sandbox: false,
+            only: Lock::take(at).unwrap().unwrap(),
+        };
+        (wall, pid)
+    }
+
+    /// Two VMs on one site's disk would destroy it, and a start that failed
+    /// is the one most likely to be tried again at once.
+    #[tokio::test]
+    async fn a_start_that_fails_or_is_given_up_lets_the_lock_go_after_the_wall_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("lock");
+        let says_other = "head -c 5000 /dev/zero; exec sleep 60";
+        let (wall, pid) = shell(says_other, &at);
+        assert!(Browser::start_with(wall, Policy::only(|_| false))
+            .await
+            .is_err());
+        assert!(!alive(pid), "the start failed and its wall is running");
+        assert!(Lock::take(&at).unwrap().is_some());
+
+        let (wall, pid) = shell("exec sleep 60", &at);
+        let start = Browser::start_with(wall, Policy::only(|_| false));
+        assert!(tokio::time::timeout(Duration::from_millis(100), start)
+            .await
+            .is_err());
+        let mut tries = 0;
+        while Lock::take(&at).unwrap().is_none() {
+            tries += 1;
+            assert!(tries < 200, "the lock was never let go");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!alive(pid), "the lock was let go and the wall is running");
+    }
+
+    /// A copy of the descriptor stands in for a child on its way to running
+    /// its own program.
+    #[test]
+    fn a_lock_let_go_is_free_though_a_copy_of_it_is_still_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("lock");
+        let held = Lock::take(&at).unwrap().unwrap();
+        assert!(Lock::take(&at).unwrap().is_none());
+        let _copy = held.0.try_clone().unwrap();
+        drop(held);
+        assert!(Lock::take(&at).unwrap().is_some());
+    }
 
     #[test]
     fn a_sites_id_is_a_file_name_and_nothing_more() {

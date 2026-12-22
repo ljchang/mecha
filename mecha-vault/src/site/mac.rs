@@ -5,13 +5,13 @@
 
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use anyhow::{bail, Context, Result};
 
-use super::{Browser, SiteId, Wall};
+use super::{Browser, Lock, SiteId, Wall};
 use crate::HostPattern;
 
 /// Where the browser and its dictionary are, inside the VM.
@@ -68,21 +68,11 @@ impl Disks {
 
     /// The site's lock, or a refusal while another session holds it. Two
     /// VMs writing one filesystem would destroy it.
-    fn only(&self, site: &SiteId) -> Result<File> {
+    fn only(&self, site: &SiteId) -> Result<Lock> {
         let at = site.file(&self.sites, "lock");
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&at)
-            .with_context(|| format!("opening {}", at.display()))?;
-        // SAFETY: the descriptor is open for the call.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            bail!("this site already has a session");
-        }
-        Ok(file)
+        Lock::take(&at)
+            .with_context(|| format!("opening {}", at.display()))?
+            .context("this site already has a session")
     }
 
     /// The site's disk, made if there is none, and in either case checked:

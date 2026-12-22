@@ -728,6 +728,32 @@ mod tests {
         }
     }
 
+    /// A signed-in site's list: whole names, as its caller matches them, an
+    /// empty one admits nothing, and being listed does not make an internal
+    /// address reachable.
+    #[tokio::test]
+    async fn a_sites_list_admits_its_names_and_nothing_else() {
+        let names: &[(&str, &[&str])] = &[
+            ("bank.example", &["93.184.216.34"]),
+            ("sub.bank.example", &["93.184.216.34"]),
+            ("inside.example", &["127.0.0.1"]),
+        ];
+        let listing = |listed: &'static [&'static str]| {
+            let mut site = policy(names, mecha_netguard::is_internal);
+            site.only = Policy::only(move |host| listed.contains(&host)).only;
+            site
+        };
+        let site = listing(&["bank.example", "inside.example"]);
+        assert!(site.vet("bank.example", 443).await.is_ok());
+        for other in ["sub.bank.example", "93.184.216.34", "127.0.0.1"] {
+            let got = site.vet(other, 443).await;
+            assert_eq!(got, Err(Reason::NotAllowed), "{other}");
+        }
+        assert_eq!(site.vet("inside.example", 443).await, Err(Reason::Internal));
+        let empty = listing(&[]).vet("bank.example", 443).await;
+        assert_eq!(empty, Err(Reason::NotAllowed));
+    }
+
     #[tokio::test]
     async fn the_owners_lists_are_kept() {
         let names: &[(&str, &[&str])] = &[
