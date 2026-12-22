@@ -74,7 +74,7 @@ t('mail rules waiting remain visible while disabled', queueCardShown(mailRulesOf
 
 console.log('routes that open anyway');
 t('a run\'s question opens on the board\'s page with the board off', opensAnyway('tasks', 'jobs'));
-t('so do the workflows', opensAnyway('tasks', 'workflows'));
+t('the workflows left the board\'s page for Autopilot, which is core', !opensAnyway('tasks', 'workflows') && !opensAnyway('tasks', 'background'));
 t('but not a queue card\'s landing, which goes flat when off', !opensAnyway('library', 'candidates'));
 t('the board itself does not', !opensAnyway('tasks', null) && !opensAnyway('tasks', 'actionable'));
 t('a hidden view offers only what opens', opens(rows, 'tasks', 'jobs') && !opens(new Map([['tasks', row('tasks', 'blocked', { on: 'graph' })]]), 'tasks', 'done'));
