@@ -781,6 +781,15 @@
   // The sheet opens ready to type: the name box takes the focus, ↵ captures
   // and Esc closes, so `n`, a sentence and ↵ is a whole capture.
   const focusOnOpen = (node) => node.focus();
+  // A picked tag is no longer offered, so its chip leaves the page and takes
+  // the focus with it. Hand the focus to the tag box, or the next ↵ would
+  // land on the body and capture nothing.
+  let tagBox = $state();
+  const tagChips = $derived(tagChoices(data?.items, addContext));
+  function pickTag(tag) {
+    addContext = tag;
+    tagBox?.focus();
+  }
   function sheetKey(e) {
     const act = sheetAction(e, busy);
     if (!act) return;
@@ -1005,13 +1014,13 @@
           <input class="field" placeholder="today, +3d, 2026-09-05" bind:value={addDue} />
         </label>
         <label class="opt"><span>Tag <i>optional</i></span>
-          <input class="field" placeholder="@phone, @errands" autocomplete="off" bind:value={addContext} />
+          <input class="field" placeholder="@phone, @errands" autocomplete="off" bind:this={tagBox} bind:value={addContext} />
         </label>
       </div>
-      {#if tagChoices(data?.items, addContext).length}
+      {#if tagChips.length}
         <div class="tagrow" role="group" aria-label="Tags on the board">
-          {#each tagChoices(data?.items, addContext) as tag (tag)}
-            <button class="tagchip" onclick={() => (addContext = tag)}>{tag}</button>
+          {#each tagChips as tag (tag)}
+            <button class="tagchip" onclick={() => pickTag(tag)}>{tag}</button>
           {/each}
         </div>
       {/if}
