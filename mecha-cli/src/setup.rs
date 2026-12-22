@@ -4361,7 +4361,7 @@ mod tests {
             "/../mecha-core/tests/fixtures/selected_graph_mcp.py"
         );
         let mut config = String::from("[features]\ncode=true\n");
-        for (server, prefix) in [("letters", false), ("paper", true), ("other", true)] {
+        for (server, prefix) in [("letters", false), ("folder", true), ("other", true)] {
             let marker = home.dir.join(server);
             config.push_str(&format!(
                 r#"
@@ -4391,8 +4391,8 @@ docs_read = "read"
             "id":"wait-basket","kind":"check","what":"the tally","then":"Recount.",
             "since":now,"deadline":now+chrono::Duration::days(2),
             "session":"session-basket","state":"waiting","program":"mail_search(query='other__mail_search')",
-            "baseline":"six", "check_tools":["mail_search","paper__docs_read"],
-            "check_servers":{"mail_search":"letters","paper__docs_read":"paper","other__mail_search":"other"}
+            "baseline":"six", "check_tools":["mail_search","folder__docs_read"],
+            "check_servers":{"mail_search":"letters","folder__docs_read":"folder","other__mail_search":"other"}
         })).unwrap();
         let tasks = super::prepare_tools_for(&opts, false, super::Carried::default(), Some(&wait))
             .await
@@ -4403,15 +4403,15 @@ docs_read = "read"
             std::fs::read_to_string(home.dir.join("letters")).unwrap(),
             "spawn\n"
         );
-        assert!(!home.dir.join("paper").exists() && !home.dir.join("other").exists());
+        assert!(!home.dir.join("folder").exists() && !home.dir.join("other").exists());
         drop(tasks);
-        wait.program = Some("paper__docs_read()".into());
+        wait.program = Some("folder__docs_read()".into());
         let tasks = super::prepare_tools_for(&opts, false, super::Carried::default(), Some(&wait))
             .await
             .unwrap();
         assert_eq!(tasks._mcp.len(), 1);
-        assert!(tasks.registry.get("paper__docs_read").is_some());
-        assert!(home.dir.join("paper").exists());
+        assert!(tasks.registry.get("folder__docs_read").is_some());
+        assert!(home.dir.join("folder").exists());
         assert!(!home.dir.join("other").exists());
         drop(tasks);
         std::fs::write(

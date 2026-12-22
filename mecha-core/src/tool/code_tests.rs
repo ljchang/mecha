@@ -4991,10 +4991,10 @@ async fn wait_check_mcp_reads_arm_both_samples_and_reject_provider_failures() {
     ] {
         assert!(!admission.contains(name), "{name}");
     }
-    let prefixed = registry_of(connect(config("paper", "seven", true)).await);
+    let prefixed = registry_of(connect(config("folder", "seven", true)).await);
     assert!(Admission::over(&prefixed, |_| false)
         .for_check(&prefixed)
-        .contains("paper__docs_read"));
+        .contains("folder__docs_read"));
     let mut agent = agent_over(registry, vec![]);
     let root = agent.context().tools.workspace.clone();
     let store = WorkflowStore::at(root.join("workflows"));
