@@ -35,8 +35,9 @@ pub const ID: &str = "graph-mcp";
 pub const PROGRAM: &str = "mecha-graph-mcp";
 /// The public repository it is built from.
 pub const REPO: &str = "https://github.com/ljchang/mecha-graph";
-/// The commit: mecha-graph's main on 2026-10-13.
-pub const REV: &str = "1368fba42ebe46be5947e7e5152fb8b2033bb6d8";
+/// The commit: mecha-graph's main on 2026-12-20, whose schema (34) holds what the task
+/// board and Autopilot read: a task's notes, "now" mark, shape and lane.
+pub const REV: &str = "e7b0ce75795ea5197ffba37722e74440e1fcf693";
 
 /// The tree cargo installs into: `bin/` under it holds the binary.
 pub fn root(mecha_home: &Path) -> PathBuf {

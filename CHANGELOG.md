@@ -77,6 +77,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   program in it, so one written before any outside content arrived supplied
   no text. A program written in a run that ended clean now counts as clean.
 
+- `mecha features enable graph` now installs the graph server the task
+  board needs for a task's notes, "now" mark and sharing lane. Run it again
+  to update a graph server mecha installed. The new server upgrades your
+  graph database when it first opens it, so back up `~/.mecha-graph/graph.db`
+  first.
+
 ### Added
 
 - **Gather material and draft** tasks now offer to start with a plan.

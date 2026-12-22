@@ -623,7 +623,11 @@ pub(super) async fn enable_unwired(
                 } else if *id == comfy::ID {
                     &turbo_line
                 } else if *id == mecha_core::graph_mcp::ID {
-                    ", built here with cargo from its pinned commit — a few minutes"
+                    // The migration is one-way, so it is said before the
+                    // yes and not only in a release note (review of #1203).
+                    ", built here with cargo from its pinned commit — a few minutes. A graph \
+                     you already have is upgraded when the new server first opens it, with no \
+                     way back: copy ~/.mecha-graph/graph.db first"
                 } else if *id == mecha_core::mail_mcp::ID {
                     ", built here with cargo from this mecha's own source — a few minutes"
                 } else {
@@ -1811,6 +1815,15 @@ fn render_plan(p: &sidecar::Plan, chat_here: bool) -> String {
             SidecarState::Installed => "installed by mecha".to_string(),
             // An unfinished install the machine no longer needs is not
             // resumed by `enable`, so the plan does not say it is.
+            // The graph server reads so too when it finished at an older
+            // pin, which is what an upgraded machine has.
+            SidecarState::Incomplete if s.id == mecha_core::graph_mcp::ID && not_needed.is_none() => {
+                format!(
+                    "unfinished, or built from an older commit than this mecha pins — `mecha \
+                     features enable {}` builds the pinned one; copy ~/.mecha-graph/graph.db first",
+                    p.feature.id()
+                )
+            }
             SidecarState::Incomplete => match not_needed {
                 Some(why) => format!("an unfinished install mecha no longer offers — {why}"),
                 None => format!(
