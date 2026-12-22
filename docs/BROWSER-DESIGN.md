@@ -594,8 +594,8 @@ A new feature starts at `ARCHITECTURE.md` §Features, *Adding a feature*.
 - The open browser on Intel Macs, on macOS 25 or earlier, or without
   Apple's `container` (§12.4).
 - Site sessions on macOS. §12 covers the open browser only. Site sessions
-  live in the vault's service, which has no macOS layout yet (the owner
-  wants one, 2026-12-15: its own design).
+  live in the vault's service, whose browser on a Mac is proposed in
+  `SITE-SESSIONS-DESIGN.md` (the owner asked for one, 2026-12-15).
 
 ## 12. macOS: the open browser in a Linux VM
 

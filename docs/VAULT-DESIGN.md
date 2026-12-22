@@ -1171,9 +1171,9 @@ the API route and nothing of a browser, so what a Mac changes is the
 layout of §3's first row (V13) and where its key comes from; the crate
 itself already builds and passes its tests there (97, 13, 7 and 5 on
 2026-12-16, with `tests/install.rs` compiled out, being Linux's). The
-browser route (step 2) on a Mac would run in the open browser's VM
-(as the open browser does on a Mac, in `BROWSER-DESIGN.md` §12, which
-#1101 adds) and is not designed here.
+browser route (step 2) on a Mac is not designed here: it cannot use the
+open browser's VM, which belongs to a login, and `SITE-SESSIONS-DESIGN.md`
+proposes the vault's own.
 
 ### 12.1 What was measured
 
