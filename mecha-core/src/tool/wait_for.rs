@@ -35,19 +35,25 @@ impl Tool for WaitFor {
 
     fn description(&self) -> &str {
         if self.checker.is_some() {
-            return "End this task run until a date, task completion or change. Call alone. Give what as an RFC 3339 timestamp with zone (date), another task id (task), or one line describing what you watch (check). For check, supply a Python program up to 8192 bytes, as in code mode. Checks can read available mail, calendars, documents, sheets, other read-only MCP tools without egress, and local files (fs_read from the beginning, fs_list, standing grants only). Use kind task for task completion because checks cannot read the board (kg_task_list). Up to 8 reads and 1 MiB total, no models or library. End with a nonempty string expression of at most 512 characters, not print. Return only the status that matters because a whole page changes on every read. Runs now and every five minutes. A change from the first result after trimming wakes you. Give then as one line of next steps and deadline as an RFC 3339 timestamp within 90 days when the owner should be asked. Only one open wait per task.";
+            return "End this task run and be woken in this same conversation when something happens. Call alone, and use this rather than sleeping. For a time use kind date with `at`. For another board task being done use kind task with `task` (a check cannot read the board, kg_task_list). For anything else use kind check: `watching` says in one line what you watch, and `program` is a Python program as in code mode, up to 8192 bytes. A check can read available mail, calendars, documents, sheets, other read-only MCP tools without egress, and local files (fs_read from the beginning, fs_list, standing grants only), with up to 8 reads and 1 MiB in total, no models and no library. End it with a nonempty string expression of at most 512 characters, not print, holding only the status that matters. It runs now and every five minutes, and you are woken when the result differs from the first one, so it must not hold the time, a count of seconds or a whole page. `then` is one line on what you do next. `deadline` is when to ask the owner instead, within 90 days, and a date needs none. Only one open wait per task.";
         }
-        "End this task run until a future date or another board task is done. Call alone. Give what as an RFC 3339 timestamp with zone or another task id, then as one line of next steps, and deadline as an RFC 3339 timestamp within 90 days when the owner should be asked. Only one open wait per task."
+        "End this task run and be woken in this same conversation when something happens. Call alone, and use this rather than sleeping. For a time use kind date with `at`. For another board task being done use kind task with `task`. `then` is one line on what you do next. `deadline` is when to ask the owner instead, within 90 days, and a date needs none. Only one open wait per task."
     }
 
     fn input_schema(&self) -> Value {
-        let mut schema = json!({"type":"object","additionalProperties":false,"required":["kind","what","then","deadline"],
-            "properties":{"kind":{"type":"string","enum":["date","task"]},"what":{"type":"string","minLength":1},
-            "then":{"type":"string","minLength":1,"maxLength":300},"deadline":{"type":"string","format":"date-time"}}});
+        let mut schema = json!({"type":"object","additionalProperties":false,"required":["kind","then"],
+            "properties":{
+                "kind":{"type":"string","enum":["date","task"]},
+                "at":{"type":"string","format":"date-time","description":"For kind date: the time to wake, with its zone, like 2027-01-05T09:00:00-05:00. Only the time, no words."},
+                "task":{"type":"string","minLength":1,"description":"For kind task: the id of the other task, like task-1a2b3c4d."},
+                "then":{"type":"string","minLength":1,"maxLength":300,"description":"One line on what you will do when woken."},
+                "deadline":{"type":"string","format":"date-time","description":"When to ask the owner if nothing has happened, with its zone. Not needed for a date."}}});
         if self.checker.is_some() {
             schema["properties"]["kind"]["enum"] = json!(["date", "task", "check"]);
-            schema["properties"]["program"] =
-                json!({"type":"string","minLength":1,"maxLength":crate::wait::PROGRAM_BYTES});
+            schema["properties"]["watching"] = json!({"type":"string","minLength":1,"maxLength":300,
+                "description":"For kind check: one line saying what the program watches."});
+            schema["properties"]["program"] = json!({"type":"string","minLength":1,"maxLength":crate::wait::PROGRAM_BYTES,
+                "description":"For kind check: the program. Its last line is the string that is compared."});
         }
         schema
     }

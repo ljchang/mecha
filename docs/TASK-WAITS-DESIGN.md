@@ -78,8 +78,11 @@ the first result as the baseline and the wait fires when a later result
 - **The program returns the part that matters**, a status or a price and
   not a page. The length is capped, and the tool's description says why: a
   whole page differs on every read.
-- **It runs once when the wait is set.** A program that fails then is
-  refused at the call, while the model can still fix it.
+- **It runs twice when the wait is set**, a second apart. A program that
+  fails then, or that gives two different results, is refused at the call,
+  while the model can still fix it. On the first live run (2026-12-22) a
+  program counted the seconds that had passed, so it would have woken the
+  task at its first check.
 - **A failure is never "no change".** It is `cannot check`. After several
   failures in a row the owner is asked, before the deadline.
 - **Admit only plain reads.** An MCP tool must pass code mode's admission
@@ -189,7 +192,10 @@ never reads "no reply" for a mailbox nobody could read.
 
 ## 6. Setting one
 
-One tool, `wait_for`, registered in a board-task run only. Calling it
+One tool, `wait_for`, registered in a board-task run only, with one named
+field for what each kind is about: `at`, `task`, or `watching` and
+`program`. They were one field, `what`, and the first live run put a
+description there seven times where a date wait wanted a time. Calling it
 records the wait and parks the run, as a question does. It needs no
 approval: it starts nothing but a later run of the same task under the same
 limits, §4 caps it, and a step that needs the owner's click is one that

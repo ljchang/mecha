@@ -828,6 +828,19 @@ impl ParkingAsker {
                         failure.reason()
                     )
                 })?;
+            // A program that reads a clock or a counter differs from itself,
+            // and would wake the task at its first check whatever it watches.
+            tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+            let again = checker
+                .run(source, host, ctx, None)
+                .await
+                .map_err(|failure| anyhow::anyhow!("{}", failure.reason()))?;
+            anyhow::ensure!(
+                again.text == reading.text,
+                "The program gave two different results a second apart, so it would wake you at \
+                 once. Return only the status that matters, with no time or counter in it. To \
+                 wait for a time use kind date."
+            );
             wait.since = chrono::Utc::now();
             anyhow::ensure!(wait.deadline > wait.since, "The deadline has passed.");
             wait.check_roots = ctx
