@@ -34,6 +34,27 @@ could stop being refused ([`denial_remedy`](../mecha-core/src/tool/mod.rs)).
 A control that dead-ends its operator teaches them to weaken policy, which is
 the worst outcome of a control working correctly.
 
+### Resuming after a task check
+
+A saved program can branch on private data every five minutes. It can
+read local files and call admitted MCP tools of class `Read` with
+egress `None`. Mail, calendar and document queries go to the owner's
+own providers. Every MCP read counts as private and external. The
+provider can see the query, including data copied from another read.
+An injection in mail can cause repeated searches of the owner's own
+mailbox and choose when the task wakes. Each sample has eight reads,
+1 MiB of tool results and 30 seconds. One read can query several accounts.
+Recording reads, tools with egress, pre-tool commands and model passes
+are excluded. An injected program can also choose files and encode a bit
+in whether the task wakes or asks for help. File access times can also
+be observable. A network mount or automounter can expose chosen path
+components even during path resolution. The local-only assumption
+therefore matters. A result may carry outside instructions.
+`Wait::opening` quotes both readings as outside
+data and merges the stored taint into the existing conversation before
+the first turn. The usual interlock, staging and automatic wake limit
+apply. See [Task waits](ARCHITECTURE.md#task-waits).
+
 ### Picking up a board task’s steps
 
 A task chat, a background run or a run answering a question can pick up

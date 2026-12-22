@@ -418,6 +418,8 @@ impl ProgramStats {
 /// computed over one registry, so two runs' sets can be compared.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Admission {
+    /// Present only for checks. Local tool name to its actual MCP owner.
+    check: Option<BTreeMap<String, String>>,
     tools: BTreeMap<String, (Capabilities, EffectClass)>,
     /// The admitted tools whose result a program gets as a list of `str`
     /// names rather than one `str` (`Tool::lists_names`, §3). Every live run opened with
@@ -448,7 +450,42 @@ impl Admission {
                 admitted.then(|| (t.name().to_string(), (t.capabilities(), class)))
             })
             .collect();
-        Admission { tools, listings }
+        Admission {
+            tools,
+            listings,
+            check: None,
+        }
+    }
+
+    pub(crate) fn for_check(mut self, registry: &Registry) -> Self {
+        // Start with ordinary code admission (including egress, approval
+        // and outbox restrictions). Recording a read on every tick distorts
+        // the graph, so only exact Read survives.
+        let mut servers = BTreeMap::new();
+        self.tools.retain(|name, (caps, class)| {
+            if *class != EffectClass::Read {
+                return false;
+            }
+            let Some(tool) = registry.get(name) else {
+                return false;
+            };
+            if let Some(server) = tool.mcp_server() {
+                servers.insert(name.clone(), server.to_owned());
+                // Forecast the wire result for sends in the same batch.
+                caps.private_data = true;
+                caps.untrusted_input = true;
+                true
+            } else {
+                tool.repeatable_read()
+            }
+        });
+        self.check = Some(servers);
+        self.listings.retain(|n| self.tools.contains_key(n));
+        self
+    }
+
+    pub(crate) fn is_check(&self) -> bool {
+        self.check.is_some()
     }
 
     /// §2's rule for one tool whose effect class is `class`: a plain read
@@ -526,6 +563,7 @@ impl Admission {
 /// `Agent::dispatch` and on no other. Only the loop can make one.
 #[derive(Clone)]
 pub struct HostCalls {
+    check: bool,
     tx: mpsc::UnboundedSender<HostRequest>,
     call_id: String,
     result_cap: usize,
@@ -551,6 +589,7 @@ pub(crate) enum HostRequest {
     },
     /// One host call, through the gate.
     Call {
+        check: bool,
         call_id: String,
         name: String,
         input: Value,
@@ -651,6 +690,7 @@ impl HostCalls {
         result_cap: usize,
     ) -> Self {
         HostCalls {
+            check: false,
             tx,
             call_id: call_id.to_string(),
             result_cap,
@@ -690,6 +730,7 @@ impl HostCalls {
         if self
             .tx
             .send(HostRequest::Call {
+                check: self.check,
                 call_id: self.call_id.clone(),
                 name: name.to_string(),
                 input,
@@ -822,8 +863,36 @@ impl CodeTool {
         host: &HostCalls,
         cancel: tokio_util::sync::CancellationToken,
     ) -> ToolOutput {
+        let (finished, mut state) = match self.drive(program, host, cancel, None).await {
+            Ok(done) => done,
+            Err(out) => return *out,
+        };
+        let stats = state.stats(Some(&finished.end));
+        let mut names: Vec<&str> = HOST_FUNCTIONS.to_vec();
+        names.extend(state.reach.iter().map(String::as_str));
+        let (content, is_error) = render(finished, host.result_cap, &shadowed(program, &names));
+        let content = with_import_hint(content, is_error, &names);
+        ToolOutput {
+            content,
+            is_error,
+            external: state.external,
+            program: Some(Box::new(stats)),
+            reads: std::mem::take(&mut state.recorded),
+            ..ToolOutput::ok("")
+        }
+    }
+
+    // Both consumers need the actual ending. Display text has already lost
+    // the distinction between a short value, a traceback and a clipped one.
+    async fn drive(
+        &self,
+        program: &str,
+        host: &HostCalls,
+        cancel: tokio_util::sync::CancellationToken,
+        ceiling: Option<&crate::wait::Wait>,
+    ) -> Result<(Finished, Run), Box<ToolOutput>> {
         let source = program;
-        let reach = match host.reach(&self.admission).await {
+        let mut reach = match host.reach(&self.admission).await {
             Ok(r) => r,
             // A program refused at its start is still a program, and a
             // failed one: without its numbers it counted in neither
@@ -831,10 +900,27 @@ impl CodeTool {
             Err(why) => {
                 let mut out = ToolOutput::refusal(why);
                 out.program = Some(Box::new(ProgramStats::default()));
-                return out;
+                return Err(Box::new(out));
             }
         };
-        let mut externals: Vec<String> = HOST_FUNCTIONS.iter().map(|s| s.to_string()).collect();
+        if let Some(wait) = ceiling {
+            reach.retain(|name| {
+                wait.permits_check_tool(
+                    name,
+                    self.admission
+                        .check
+                        .as_ref()
+                        .and_then(|m| m.get(name))
+                        .map(String::as_str),
+                )
+            });
+        }
+        let check = self.admission.is_check();
+        let mut externals: Vec<String> = HOST_FUNCTIONS
+            .iter()
+            .filter(|s| !check || (!SUBCALL_FUNCTIONS.contains(s) && **s != "helpers"))
+            .map(|s| s.to_string())
+            .collect();
         externals.extend(reach.iter().cloned());
         // The shims answer only what a tool answers in their shape: a
         // server's `fs_list` returns one string, so it is not walked.
@@ -871,7 +957,7 @@ impl CodeTool {
                     ToolOutput::err(format!("the interpreter could not run the program: {e:#}"));
                 out.external = state.external;
                 out.program = Some(Box::new(state.stats(None)));
-                return out;
+                return Err(Box::new(out));
             }
         };
         let finished = loop {
@@ -879,6 +965,13 @@ impl CodeTool {
                 Step::Done(f) => break f,
                 Step::Call(call) => call,
             };
+            // Fail closed even if a backend surfaces an unregistered call.
+            if check && !externals.contains(&call.name) {
+                return Err(Box::new(ToolOutput::refusal(
+                    "Unavailable in a task check.",
+                )));
+            }
+            let host_function = HOST_FUNCTIONS.contains(&call.name.as_str());
             let answer = if SUBCALL_FUNCTIONS.contains(&call.name.as_str()) {
                 state.query(host, &call, &cancel).await
             } else if HOST_FUNCTIONS.contains(&call.name.as_str()) {
@@ -886,6 +979,23 @@ impl CodeTool {
             } else {
                 state.read(host, &call, &cancel).await
             };
+            // A caught tool error must never look like an unchanged reading.
+            if check && answer.is_err() {
+                // Which kind of read, never what it said: a server's error is
+                // a third party's words.
+                let served = self
+                    .admission
+                    .check
+                    .as_ref()
+                    .is_some_and(|servers| servers.contains_key(&call.name));
+                return Err(Box::new(ToolOutput::err(if served {
+                    crate::wait::Failure::Provider.reason()
+                } else if host_function {
+                    crate::wait::Failure::Program.reason()
+                } else {
+                    crate::wait::Failure::LocalRead.reason()
+                })));
+            }
             let next = match answer {
                 Ok(v) => program.resume(v).await,
                 Err(raise) => {
@@ -901,7 +1011,7 @@ impl CodeTool {
                     out.external = state.external;
                     out.program = Some(Box::new(state.stats(None)));
                     out.reads = std::mem::take(&mut state.recorded);
-                    return out;
+                    return Err(Box::new(out));
                 }
             };
         };
@@ -909,19 +1019,96 @@ impl CodeTool {
         if let (End::Raised(raised), true) = (&mut finished.end, ahead > 0) {
             raised.traceback = relined(&raised.traceback, ahead);
         }
-        let stats = state.stats(Some(&finished.end));
-        let mut names: Vec<&str> = HOST_FUNCTIONS.to_vec();
-        names.extend(state.reach.iter().map(String::as_str));
-        let (content, is_error) = render(finished, host.result_cap, &shadowed(source, &names));
-        let content = with_import_hint(content, is_error, &names);
-        ToolOutput {
-            content,
-            is_error,
-            external: state.external,
-            program: Some(Box::new(stats)),
-            reads: std::mem::take(&mut state.recorded),
-            ..ToolOutput::ok("")
-        }
+        Ok((finished, state))
+    }
+}
+
+/// Code mode without a library or passes. Only an agent which actually
+/// offers code mode can hand this to wait_for.
+pub struct Checker(CodeTool);
+
+impl Checker {
+    pub(crate) fn new(
+        registry: &Registry,
+        routed: impl Fn(&str) -> bool,
+        interpreter: Arc<dyn Interpreter>,
+    ) -> Self {
+        let mut code = CodeTool::over(registry, routed, interpreter);
+        code.admission = code.admission.for_check(registry);
+        code.limits = HostLimits {
+            tool_reads: 8,
+            host_bytes: 1024 * 1024,
+            handle_operations: 128,
+            subcalls: 0,
+            ..HostLimits::default()
+        };
+        Self(code)
+    }
+
+    pub(crate) fn capabilities(&self) -> Capabilities {
+        self.0.admission.capabilities()
+    }
+
+    pub(crate) fn servers_for(&self, tools: &[String]) -> BTreeMap<String, String> {
+        let mut servers = self.0.admission.check.clone().expect("check admission");
+        servers.retain(|name, _| tools.contains(name));
+        servers
+    }
+
+    pub(crate) async fn run(
+        &self,
+        source: &str,
+        host: &HostCalls,
+        ctx: &ToolCtx,
+        ceiling: Option<&crate::wait::Wait>,
+    ) -> crate::wait::CheckOutcome {
+        use crate::wait::{Failure, Reading};
+        let cancel = ctx.cancel.clone().unwrap_or_default();
+        let host = HostCalls {
+            check: true,
+            ..host.clone()
+        };
+        let (finished, state) = tokio::time::timeout(
+            crate::wait::CHECK_TIMEOUT,
+            self.0.drive(source, &host, cancel, ceiling),
+        )
+        .await
+        .map_err(|_| Failure::Timeout)?
+        .map_err(|out| {
+            [Failure::Provider, Failure::LocalRead, Failure::Program]
+                .into_iter()
+                .find(|f| f.reason() == out.content)
+                .unwrap_or(Failure::Unavailable)
+        })?;
+        let text = match finished.end {
+            End::Complete {
+                value: Some(Value::String(s)),
+                ..
+            } => s,
+            End::Complete {
+                value: Some(Value::Null),
+                ..
+            } => return Err(Failure::Empty),
+            End::Complete { .. } => return Err(Failure::NotText),
+            End::Raised(_) => return Err(Failure::Program),
+            End::Backstop(_) => return Err(Failure::Limit),
+            End::Cancelled => return Err(Failure::Unavailable),
+        };
+        let private = state.recorded.iter().any(|r| {
+            self.0
+                .admission
+                .tools
+                .get(&r.tool)
+                .is_none_or(|(caps, _)| caps.private_data)
+        });
+        Ok(Reading {
+            text: crate::wait::result_text(&text)?.to_owned(),
+            taint: crate::agent::Taint {
+                private,
+                untrusted: state.external,
+            },
+            tools: state.reach.iter().cloned().collect(),
+        })
     }
 }
 
@@ -1531,7 +1718,7 @@ impl Run {
                 // admitted, §12): one that did would lose them here, silently.
                 debug_assert!(out.reads.is_empty(), "a host call carried reads");
                 self.external |= out.external;
-                let failed = out.is_error;
+                let failed = out.is_error || (host.check && (out.refusal || out.not_dispatched));
                 let bytes: Arc<str> = Arc::from(out.content);
                 // Recorded before any limit below can refuse the handle: the
                 // call ran and its result armed the run, so it is part of

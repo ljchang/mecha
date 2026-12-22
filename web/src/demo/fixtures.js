@@ -1009,6 +1009,19 @@ export const tasks = {
       run: { recorded: false, transcript: true, taint: { untrusted: false } },
     },
     {
+      id: 'tsk-3406', name: 'Review the packing slip', status: 'waiting',
+      notes: null, now: false, waiting_on: '', session: 'demo-slip',
+      run: { recorded: true, stop_cause: 'waiting', conclusion: 'waiting', taint: { untrusted: true } },
+      wait: {
+        id: 'w-2', kind: 'check', what: 'the packing slip status', state: 'waiting',
+        program: 'fs_read(path="slip-status.txt").strip()',
+        since: new Date(Date.now() - 75 * 60000).toISOString(),
+        deadline: new Date(Date.now() + 1440 * 60000).toISOString(),
+        checked: { at: new Date(Date.now() - 120000).toISOString(), result: 'not_yet' },
+        then: 'Check the new status against the shipment list.', taint: { private: true, untrusted: true },
+      },
+    },
+    {
       id: 'tsk-3405', name: 'Reorder the shelf labels', status: 'waiting',
       notes: null, now: false, waiting_on: '', session: 'demo-labels',
       run: { recorded: true, stop_cause: 'waiting', conclusion: 'waiting', turns: 4, tool_calls: 6, taint: { untrusted: false } },

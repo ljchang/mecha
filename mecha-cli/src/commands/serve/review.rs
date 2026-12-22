@@ -1050,7 +1050,7 @@ pub(super) async fn json_child_within(
         Ok::<_, std::io::Error>(output)
     })
     .await
-    .map_err(|_| anyhow::anyhow!("timed out"))??;
+    .map_err(|e| anyhow::Error::new(e).context("timed out"))??;
     group.0 = None;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

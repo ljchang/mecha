@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A task can wait for a change in mail, calendars, documents or files.** With code mode
+  on, mecha can write a short check and compare its result every five
+  minutes without using the model. Open **Show the check** on the task
+  card to inspect it. Three consecutive failures ask you what to do.
+
 - **A delegated task can wait for a date or for another task to finish.**
   `mecha serve` checks each minute and resumes the conversation when the
   event happens. Pause all holds automatic starts. At the deadline you

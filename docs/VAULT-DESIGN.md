@@ -547,7 +547,8 @@ browser doing one thing.
   browsers on different profiles. The stripped headless shell is not used,
   so that what a vendor sees is the browser a person would use. Chrome is
   found by the one function the mail renderer also uses (§3's leaf crate;
-  today `pdf::find_browser`), and is *provided, never installed over*.
+  today `pdf::find_browser`), and is *provided, never installed over*
+  (on Linux; on a Mac, `SITE-SESSIONS-DESIGN.md` §3).
 - **The proxy bounds TCP, and two more flags close what it does not.** The
   flags borrowed from the mail renderer were written for a browser that
   only ever opens a local file. This one runs a live page, and a page can

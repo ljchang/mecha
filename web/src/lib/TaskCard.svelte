@@ -12,7 +12,15 @@
   const live = $derived(running(t));
   const heading = $derived(taskTitle(t));
   const reading = $derived(readingOf(t));
-  const wait = $derived(live || closed(t) ? null : waitOf(t));
+  let revealedThen = $state(null);
+  let revealedCheck = $state(null);
+  const wait = $derived(live || closed(t) ? null : waitOf(t, open ? revealedThen : null));
+  $effect(() => {
+    if (!open || !wait) {
+      revealedThen = null;
+      revealedCheck = null;
+    }
+  });
   const locked = $derived(busy || starting === t.id);
   const state = $derived(stateOf(t, questions, plan));
   const action = $derived(commentAction(t, questions));
@@ -21,7 +29,6 @@
   const tool = $derived(t.run?.current_tool ?? t.run?.tool);
   let revealed = $state(null);
   let revealedProposal = $state(null);
-  let revealedThen = $state(null);
   let questionId = $state(null);
   const question = $derived(questions?.find((q) => q.id === (questionId ?? preferredQuestion)) ?? questions?.[0]);
   const proposal = $derived(action === 'answer' && question?.kind === 'plan' ? question.plan : null);
@@ -159,18 +166,29 @@
           <div>{wait.line}</div>
           <div class="evline">{wait.when}</div>
           {#if wait.trouble}<div class="warnline">{wait.trouble}</div>{/if}
-          {#if wait.then}
-            {#if wait.badge && revealedThen !== t.wait.id}
+          {#if wait.then || wait.check}
+            {#if wait.hidden}
               <div class="meta">{@render sourceBadge(wait.badge)}</div>
               <div class="actions">
-                <button class="statusbtn" onclick={() => revealedThen = t.wait.id}>Show what mecha plans to do next</button>
+                <button class="statusbtn" onclick={() => revealedThen = { id: t.wait.id, badge: wait.badge }}>{wait.check ? 'Show what mecha watches and plans to do next' : 'Show what mecha plans to do next'}</button>
               </div>
             {:else}
               <div class="meta">
-                <span>What mecha plans to do next: <bdi>{wait.then}</bdi></span>
+                {#if wait.then}<span>What mecha plans to do next: <bdi>{wait.then}</bdi></span>{/if}
                 {@render sourceBadge(wait.badge)}
               </div>
             {/if}
+          {/if}
+          {#if wait.program}
+            {@const shown = !!t.wait.id && revealedCheck?.id === t.wait.id && revealedCheck.badge === wait.badge}
+            <div class="actions">
+              <button class="statusbtn" aria-expanded={shown}
+                onclick={() => revealedCheck = shown ? null : { id: t.wait.id, badge: wait.badge }}>
+                {shown ? 'Hide the check' : 'Show the check'}
+              </button>
+              {@render sourceBadge(wait.badge)}
+            </div>
+            {#if shown}<pre class="srcbody">{wait.program}</pre>{/if}
           {/if}
           {#if state === 'waiting'}
             <div class="actions">

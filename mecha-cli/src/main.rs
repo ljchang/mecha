@@ -786,6 +786,7 @@ impl Command {
     /// review).
     fn runs_a_model(&self) -> bool {
         match self {
+            Command::Tasks(commands::tasks::Args { cmd: Some(commands::tasks::Cmd::CheckWait { .. }) }) => false,
             // The census and the call report read only local records. Even
             // observing the router would ask a server before the reader starts.
             Command::Sessions(
@@ -1194,6 +1195,15 @@ async fn dispatch() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wait_check_never_observes_or_holds_the_router() {
+        use clap::Parser;
+        let cli =
+            super::Cli::try_parse_from(["mecha", "tasks", "check-wait", "task-lamp", "token"])
+                .unwrap();
+        assert!(!cli.command.runs_a_model() && !cli.command.is_one_run());
+    }
+
     #[test]
     fn census_never_observes_or_holds_the_router() {
         use clap::Parser;
