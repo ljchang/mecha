@@ -64,8 +64,8 @@ input and output → the vault's proxy, which holds the site's host list.
 - **No UDP leaves**, whatever Chrome's flags say: the guest has nothing
   but `lo`. The vault's two flags for it (`VAULT-DESIGN.md` §4, WebRTC's
   direct routes and QUIC) are passed as well.
-- **The same kernel and the same browser** as the open browser's VM, both
-  already pinned by sha256, and the same inside program and frame layout
+- **The same kernel** as the open browser's VM, pinned by sha256; the same
+  build of Chrome to begin with, which then moves by itself (SS3); and the same inside program and frame layout
   (`browser::inside`, `browser::relay`). The vault compiles those files
   itself, as the browser image's build does, and links nothing of
   `mecha-core` (`tests/no_edge.rs`). The new part inside is an init that
@@ -87,7 +87,9 @@ input and output → the vault's proxy, which holds the site's host list.
 none.** `install-macos.sh`, already run with `sudo`, places the vault's
 binary, the helper, the kernel and the system disk, root's files that only
 root can replace. The kernel is proven by the sha256 mecha already pins, not
-by where it came from. No session,
+by where it came from. The first browser's disk is placed with them, built
+from the open browser's pin, so a new Mac has one before its first update,
+and that build is the oldest the vault will ever take. No session,
 sign-in or scheduled run asks for anything. The helper needs one
 entitlement, `com.apple.security.virtualization`, and an ad-hoc signature
 carries it, so no Apple developer account is needed.
@@ -134,7 +136,7 @@ end going first). And a console is a terminal until it is set raw, on a
 descriptor kept open.
 
 **Not measured, and in step 1's gate:** the whole of it at once, as
-`_mechavault`, under launchd and the profile, with both disks and after a
+`_mechavault`, under launchd and the profile, with all three disks and after a
 restart nobody logs in after; the current browser pin; a page over the
 relay and the vault's proxy; memory per VM under real sites; a VM across
 the Mac's sleep; and a power cut mid-session, which the profile's
@@ -166,7 +168,8 @@ service runs as a user of its own, not the vault's, with no network
 (`PrivateNetwork=yes`), no home, no capability and its own `/tmp`, and
 reads neither the vault's directory nor its key. Its own state directory
 holds the sites' profiles, `0700`. Closing the connection ends the
-instance and everything in it.
+instance and everything in it. The vault, which opens the connection, is
+what keeps a site to one session at a time.
 
 Inside is the same program as on the Mac, so the proxy, the host list and
 the frame layout are one for both. Not measured yet, and in step 1's gate:
@@ -200,7 +203,9 @@ step 2 adds one grant: its page's port, on loopback, behind `tailscale
 serve` as on Linux.
 
 Invoice recipes (`VAULT-DESIGN.md` §5) use the same service and page and
-can follow step 3. Nothing here changes them.
+can follow step 3. They run in this same
+browser: a recipe's steps are the vault's, and only the window moves out of
+its process.
 
 ## 5. Rulings
 
@@ -216,7 +221,7 @@ keeps current.
 
 | | Who could put a bad browser in front of your sessions | Cost |
 |---|---|---|
-| (a) **Google, directly.** The vault itself fetches the stable Chrome for Testing build from Google's own listing over HTTPS. **Recommended** | Google, as for anyone who runs Chrome | mecha has not tested that build first. A build that fails the vault's own checks (it boots, keeps its sandbox, asks for nothing the page did not) is dropped and the one before stays |
+| (a) **Google, directly.** The vault itself fetches the stable Chrome for Testing build from Google's own listing over HTTPS. **Recommended** | Google, or whoever could answer for Google's servers over HTTPS: no hash or signature of mecha's is over the bytes | mecha has not tested that build first. A build that fails the vault's own checks (it boots, keeps its sandbox, asks for nothing the page did not) is dropped and the one before stays |
 | (b) A mecha release, signed by its GitHub workflow | Whoever takes over the repository or its workflow | A browser fix waits for a mecha release; a key to keep |
 | (c) A key the owner holds | Whoever takes the key, which sits on a machine the owner's processes run on | The owner signs each update, which SS2 rules out |
 

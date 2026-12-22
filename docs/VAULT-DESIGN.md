@@ -457,7 +457,10 @@ is what stops a convenient import from eroding it.
 ## 4. The vendor service and its browser
 
 One long-lived service owns the vault and the browser. It is the only
-thing that speaks to either.
+thing that speaks to either. **The browser is not in its process**: what
+holds it on each system, and why the vault's own unit cannot, is
+`SITE-SESSIONS-DESIGN.md` §3, which this section's words on how Chrome is
+started give way to.
 
 **mecha reaches it through a relay, because mecha's MCP client only spawns
 a child and speaks stdio.** The `[[mcp]]` entry names a small relay binary
