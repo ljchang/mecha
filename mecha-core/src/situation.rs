@@ -302,6 +302,7 @@ impl Situation {
     /// pins it against what its front-ends actually insert.
     pub const FRONTEND_TOOLS: &[&str] = &[
         "ask_user",
+        "propose_browse",
         "propose_follow_up",
         "propose_job",
         "propose_plan",

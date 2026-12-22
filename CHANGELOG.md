@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A web chat that has read your private data can now ask to browse.**
+  `browse` is still refused there. The chat proposes the task instead, and
+  you read all of it in Review → Proposals → Browses (or `mecha browses`)
+  before you release or decline it. Exactly that text runs, in a new
+  browser signed in nowhere, and the answer goes back to the chat marked
+  as outside content. Nothing releases one automatically. It needs
+  `[features] browser`, on Linux or a Mac.
+
 ### Changed
 
 - With memory and planning enabled, board task runs now save their steps
@@ -67,6 +77,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was the same except on Gemma, where two runs a build scored 0 and 8 of
   8 on the new one against 4 and 5 of 8 on the old. That row is not
   settled.
+- **Browsing on a Mac now needs Apple's `container` 1.8.0**, which fixes
+  nine security advisories. Install Apple's signed package from its
+  releases page if Homebrew does not have it yet, then run
+  `container system start` and `mecha features enable browser`. With
+  1.7.1, mecha starts without `browse` and says so. Enabling the browser
+  now also downloads the VM's init image, so the first browse no longer
+  times out on it.
 - **Intel Macs are no longer offered llama.cpp.** It stopped publishing a
   macOS build for Intel processors, so on one `mecha setup chat` declines,
   and so does enabling a feature that needs the embeddings or OCR server.
@@ -92,6 +109,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mecha sessions consolidate` took a session's last recorded taint for every
   program in it, so one written before any outside content arrived supplied
   no text. A program written in a run that ended clean now counts as clean.
+
+- `mecha features enable graph` now installs the graph server the task
+  board needs for a task's notes, "now" mark and sharing lane. Run it again
+  to update a graph server mecha installed. The new server upgrades your
+  graph database when it first opens it, so back up `~/.mecha-graph/graph.db`
+  first.
 
 ### Added
 

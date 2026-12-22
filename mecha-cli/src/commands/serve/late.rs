@@ -254,6 +254,60 @@ pub(super) fn land(
     state.notes.push(note);
 }
 
+/// A decided browse's answer, or the owner's no, into the conversation that
+/// proposed it: in place of the proposing call's own result, by the loop's
+/// rule for `browse` ([`Delivered::settle`]), so page text is wrapped as data
+/// and arms `untrusted` before any later call is judged. The call's run ended
+/// long ago, so there is no run to book a failure against.
+///
+/// The conversation holds private data already (that is why the browse was
+/// proposed), so an answer from outside arms the whole interlock here, as it
+/// must.
+pub(super) fn land_browse(
+    state: &mut LateState,
+    session: &Session,
+    convo: &mut Conversation,
+    late: &Delivered,
+) {
+    let out = late.settle(&mut convo.taint);
+    // The taint first: a crash after it leaves a chat too careful, never one
+    // that holds a page and reads as clean.
+    if let Err(e) = session.append(&Record::Taint(convo.taint)) {
+        tracing::warn!("a browse's taint was not recorded: {e:#}");
+    }
+    let note = match convo.apply_late(&late.call_id, &out.content, out.is_error, out.external) {
+        Some(index) => {
+            if let Err(e) = session.append(&Record::LateResult {
+                index,
+                tool_use_id: late.call_id.clone(),
+                content: out.content.clone(),
+                is_error: out.is_error,
+                external: out.external,
+            }) {
+                tracing::warn!("a browse's answer was not recorded: {e:#}");
+            }
+            // And again after it: a replayed `LateResult` drops the
+            // checkpoints written before it from the taint timeline, so the
+            // one above leaves the answer itself of unknown provenance.
+            if let Err(e) = session.append(&Record::Taint(convo.taint)) {
+                tracing::warn!("a browse's taint was not recorded: {e:#}");
+            }
+            arrived_note(&late.tool, &out.content, out.external)
+        }
+        // The call was compacted away or rolled back. The answer is still in
+        // the owner's store, and saying so beats a silence.
+        None => format!(
+            "A browse this conversation proposed earlier has been decided, but the {} call is no \
+             longer in it. The user can read what came of it with `mecha browses list --all`.",
+            late.tool
+        ),
+    };
+    if let Err(e) = session.append(&Record::PendingNote { note: note.clone() }) {
+        tracing::warn!("a browse's note was not recorded: {e:#}");
+    }
+    state.notes.push(note);
+}
+
 /// Whether a `being made:` result of `name`'s may be an orphan the restart
 /// repair settles: a picture always (#583's guarantee, which holds whatever
 /// the image feature reads now), a tool that defers, and a tool this

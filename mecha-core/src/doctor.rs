@@ -802,11 +802,11 @@ pub fn browser_image_findings(unready: Option<crate::browser::vm::Unready>) -> V
         Some(crate::browser::vm::Unready::Image(why)) => vec![Finding {
             component: "browser".to_string(),
             severity: Severity::Attention,
-            summary: "the browser's image is not built, so every start goes without `browse`"
+            summary: "an image the browser needs is not here, so every start goes without `browse`"
                 .to_string(),
             detail: why,
             remedy: Some(Remedy {
-                description: "Build the browser's image (the feature stays on)".to_string(),
+                description: "Get the browser's images (the feature stays on)".to_string(),
                 argv: ["mecha", "features", "enable", "browser"]
                     .map(String::from)
                     .to_vec(),
@@ -981,6 +981,7 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
     findings.extend(check_notifications(home));
     findings.extend(check_followups(&home.join("followups"), now));
     findings.extend(check_job_proposals(&home.join("job-proposals")));
+    findings.extend(check_browse_proposals(&home.join("browse-proposals")));
     findings.extend(check_statements(home));
     findings.extend(check_frontdoor(&home.join("requests"), now, charter));
     findings.extend(check_triggers(&home.join("triggers"), now, charter));
@@ -1839,6 +1840,33 @@ fn check_job_proposals(root: &Path) -> Vec<Finding> {
         )),
     }
     out
+}
+
+/// Proposed browses (`browse_proposal.rs`): whether the store reads whole,
+/// the proposed jobs' rule.
+fn check_browse_proposals(root: &Path) -> Vec<Finding> {
+    if !root.is_dir() {
+        return Vec::new();
+    }
+    let store = crate::browse_proposal::BrowseProposalStore::open_unchecked(root.to_path_buf());
+    match store.items_counting() {
+        Ok((_, 0)) => Vec::new(),
+        Ok((_, skipped)) => vec![Finding::unreadable(
+            "proposed_browses",
+            &format!(
+                "{skipped} proposed browse record{} could not be read — no conversation can \
+                 propose another until {} fixed or removed",
+                if skipped == 1 { "" } else { "s" },
+                if skipped == 1 { "it is" } else { "they are" }
+            ),
+            root.display().to_string(),
+        )],
+        Err(e) => vec![Finding::unreadable(
+            "proposed_browses",
+            "the proposed browse store",
+            format!("{}: {e:#}", root.display()),
+        )],
+    }
 }
 
 /// Where the Mac vault's installer puts its daemon: its presence is what
@@ -3975,6 +4003,18 @@ mod tests {
             .summary
             .contains("1 proposed job record could not be read"));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The same for the proposed browses.
+    #[test]
+    fn a_browse_proposal_store_is_a_finding_only_when_it_cannot_be_read_whole() {
+        let dir = crate::testdir::TestDir::new("doctor-browses");
+        let root = dir.join("browse-proposals");
+        assert!(check_browse_proposals(&root).is_empty());
+        crate::browse_proposal::BrowseProposalStore::open(&root).unwrap();
+        assert!(check_browse_proposals(&root).is_empty());
+        std::fs::write(root.join("x.json"), "{").unwrap();
+        assert_eq!(check_browse_proposals(&root).len(), 1);
     }
 
     /// FileVault off is a finding where the Mac's vault is installed, and

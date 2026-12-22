@@ -39,7 +39,7 @@ export function movedRoute(path) {
 }
 
 /** Review's panes (Review.svelte's `panes`). */
-export const REVIEW_PANES = ['graph', 'frontdoor', 'rules', 'entities', 'followups', 'proposedjobs'];
+export const REVIEW_PANES = ['graph', 'frontdoor', 'rules', 'entities', 'followups', 'proposedjobs', 'browses'];
 
 /** 'todo' | 'review' for a route. */
 export function workTab(view, sub) {
@@ -63,7 +63,7 @@ export const REVIEW_CHIPS = [
 /** The proposal stores, which all live under the one Proposals chip. */
 // Pinned against Review.svelte by test/work-tabs.mjs, so a new store lights
 // its chip or fails the test.
-export const PROPOSAL_STORES = ['rules', 'entities', 'followups', 'proposedjobs'];
+export const PROPOSAL_STORES = ['rules', 'entities', 'followups', 'proposedjobs', 'browses'];
 
 /** Which Review chip a route lights, by its route. */
 export function reviewChip(view, sub) {

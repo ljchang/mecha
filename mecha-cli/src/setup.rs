@@ -3586,6 +3586,38 @@ pub fn register_proposed_jobs(
     }
 }
 
+/// Give the agent `propose_browse`, over the owner's store of proposed
+/// browses (`BROWSER-DESIGN.md` §8 item 3, BR4).
+///
+/// Only beside `browse` itself: where the browser is off, turned off in
+/// `[tools]` or cannot start, a release could not run. And only from the web
+/// chat, whose process lands the answer in the conversation that asked
+/// (`serve::chat::spawn_browse_answers`); a surface that could not bring the
+/// answer back must not offer to ask.
+pub fn register_proposed_browses(
+    agent: &mut Agent,
+    cfg: &mecha_core::config::Config,
+) -> Option<String> {
+    let name = mecha_core::tool::propose_browse::NAME;
+    if agent.registry().get("browse").is_none() || !cfg.tools.registers(name) {
+        return None;
+    }
+    match mecha_core::browse_proposal::BrowseProposalStore::open_default() {
+        Ok(store) => {
+            agent.registry_mut().insert(Arc::new(
+                mecha_core::tool::propose_browse::ProposeBrowse::new(
+                    Arc::new(store),
+                    Arc::new(mecha_core::clock::SystemClock),
+                ),
+            ));
+            None
+        }
+        Err(e) => Some(format!(
+            "proposed browses are unavailable: the store could not be opened ({e:#})"
+        )),
+    }
+}
+
 /// `@path` reads from a file; anything else is the literal value. Lets
 /// `--system @prompts/reviewer.md` work without a second flag.
 pub fn read_maybe_file(value: &str) -> Result<String> {
@@ -3874,7 +3906,7 @@ impl mecha_core::tool::ask::Asker for NoOneToAsk {
 /// `mecha trigger run` installs it too, after `prepare`, so the replaying
 /// process still does not hold it.)
 ///
-/// Six qualify; the first three, measured, account for the store:
+/// Seven qualify; the first three, measured, account for the store:
 ///
 /// | tool | registered by | sessions it blocked |
 /// |---|---|---|
@@ -3883,6 +3915,7 @@ impl mecha_core::tool::ask::Asker for NoOneToAsk {
 /// | `show_file` | a front-end with a thread attached | 55 |
 /// | `propose_follow_up` | the web chat and the TUI, since 2026-11-18 | new |
 /// | `propose_job` | the web chat and the TUI, beside it | new |
+/// | `propose_browse` | the web chat, where `browse` is | new |
 /// | `propose_plan` | delegated task runs and their resumes | new |
 ///
 /// Together they take the store from **22% replayable to 76%**, measured by
@@ -3950,6 +3983,16 @@ pub fn surface_only_registry() -> Registry {
         Arc::new(mecha_core::clock::SystemClock),
         None,
     )));
+    r.insert(Arc::new(
+        mecha_core::tool::propose_browse::ProposeBrowse::new(
+            Arc::new(
+                mecha_core::browse_proposal::BrowseProposalStore::open_unchecked(
+                    std::path::PathBuf::from("(no store — a replay never calls this)"),
+                ),
+            ),
+            Arc::new(mecha_core::clock::SystemClock),
+        ),
+    ));
     r
 }
 
@@ -4059,6 +4102,63 @@ mod file_embedder_tests {
 }
 
 #[cfg(test)]
+mod proposed_browse_tests {
+    use super::*;
+
+    struct Named(&'static str);
+    #[async_trait::async_trait]
+    impl mecha_core::tool::Tool for Named {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn description(&self) -> &str {
+            "a stand-in"
+        }
+        fn input_schema(&self) -> serde_json::Value {
+            serde_json::json!({"type": "object"})
+        }
+        async fn call(
+            &self,
+            _: serde_json::Value,
+            _: &mecha_core::tool::ToolCtx,
+        ) -> Result<mecha_core::tool::ToolOutput> {
+            unreachable!("never called")
+        }
+    }
+
+    /// Offered beside `browse` and nowhere else: without the browser a
+    /// release could not run.
+    #[test]
+    fn a_browse_is_proposed_only_where_one_could_run() {
+        let _home = crate::testenv::HomeGuard::new("proposed-browse-offer");
+        for (beside, offered) in [("browse", true), ("fs_read", false)] {
+            let mut agent = crate::commands::serve::test_agent();
+            agent.registry_mut().insert(Arc::new(Named(beside)));
+            assert_eq!(
+                register_proposed_browses(&mut agent, &Config::default()),
+                None
+            );
+            let held = agent.registry().get("propose_browse").is_some();
+            assert_eq!(held, offered, "beside {beside}");
+        }
+    }
+
+    /// Only `serve` lands an answer, so only `serve` may offer the asking. A
+    /// terminal chat that proposed one would never hear back.
+    #[test]
+    fn no_terminal_surface_offers_to_propose_a_browse() {
+        assert!(include_str!("commands/serve/chat.rs").contains("register_proposed_browses("));
+        for source in [
+            include_str!("tui/mod.rs"),
+            include_str!("commands/chat.rs"),
+            include_str!("commands/run.rs"),
+        ] {
+            assert!(!source.contains("register_proposed_browses"));
+        }
+    }
+}
+
+#[cfg(test)]
 mod surface_only_tests {
     use super::surface_only_registry;
 
@@ -4080,6 +4180,7 @@ mod surface_only_tests {
             names,
             [
                 "ask_user",
+                "propose_browse",
                 "propose_follow_up",
                 "propose_job",
                 "propose_plan",

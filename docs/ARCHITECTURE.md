@@ -5479,8 +5479,9 @@ The open browser, signed in nowhere, on Linux and on a Mac (step 7).
   `ADD --checksum`, the inside program by the workspace's own lock (a test
   holds them equal). The image's tag is a hash of its whole build context,
   so a change to the inside program is a new image, never a stale one.
-  `mecha features enable browser` builds it; that is the only step with a
-  network. **Two things do not refuse the start**, each a pin of
+  `mecha features enable browser` builds it and pulls `vminit`
+  (`vm::hold_vminit`: left to the first run, the pull outlasts
+  `BOOT_TIMEOUT`); that is the only step with a network. **Two things do not refuse the start**, each a pin of
   mecha's that stopped matching the machine: an image not built yet (an
   upgrade that changed it is the usual cause; `vm::Unready::Image`, the
   owner's ruling of 2026-12-16) and a `container` of another version than
@@ -5562,6 +5563,22 @@ The open browser, signed in nowhere, on Linux and on a Mac (step 7).
 - Off by `[features] browser` (default off), `--no-browse`, and
   `Lever::Browse`, which `mecha eval` throws and an experiment refuses to
   force on. Never on a persona's list.
+
+**A conversation holding private data proposes a browse and never makes
+one** (BR4; `BROWSER-DESIGN.md` §8 item 3). `propose_browse` declares no
+egress because it has none: it writes `~/.mecha/browse-proposals/`
+(`browse_proposal::BrowseProposalStore`). `BrowseProposalStore::start` is the
+one way out of `proposed` that runs anything, and `commands::browses::accept`,
+the owner's verb, is its one caller. **Do not give it a second**: the owner's
+read of the whole task is what makes the run's clean taint true, so an auto
+path, a chat setting or a model-reachable caller would launder private data
+through the task text. `accept` calls the `browse` tool with the stored text
+(no outer model), built by `clean_opts`; a new source of the owner's data in
+`setup::prepare` must be switched off there. A run holds a file lock for its
+life, so one whose process died is settled as failed. Only `serve` lands an
+answer (`ChatState::land_browse_answers`), in an idle chat it holds,
+claimed before it lands; `late::land_browse` records the taint before the
+text. `forget` removes a session's proposals and answers.
 
 ## mecha-mail
 

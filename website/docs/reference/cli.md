@@ -1331,6 +1331,27 @@ warns when the proposing conversation had read content from outside. Accept
 refuses when a job of that name already exists. Edit or delete the job
 afterwards in Autopilot → Schedules or with `mecha trigger`.
 
+## `browses`
+
+Web browses a chat proposed with `propose_browse`, waiting on your answer. A
+chat that has read your private data cannot use `browse`, because the task's
+words could carry that data out. It writes the task down here instead, and
+nothing is browsed until you release it.
+
+```bash
+mecha browses list [--json] [--all]   # waiting on you (--all: decided too)
+mecha browses show <id>               # the whole task, and its answer once it has run
+mecha browses accept <id>             # run exactly that task and print the answer
+mecha browses accept --background <id>   # start it and return
+mecha browses reject <id> --reason "…"
+```
+
+Read the task as something you are about to publish: the websites it visits
+can see it. No setting accepts one for you. The answer also goes back to the
+chat that asked, marked as outside content, the next time that chat is open
+and idle. The tool is offered in the web chat wherever `browse` is, unless
+`[tools] disabled` names `propose_browse`.
+
 ## `questions`
 
 Read and answer a question parked by a delegated run. Answering resumes its
