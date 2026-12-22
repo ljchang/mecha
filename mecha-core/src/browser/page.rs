@@ -24,11 +24,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use tokio::sync::broadcast::error::RecvError;
 
 use super::cdp::{Cdp, Event};
+use crate::browser::control::{key_code, Act};
 
 /// The outline's byte budget. Lines that do not fit are skipped whole.
 pub const MAX_READING: usize = 24_000;
@@ -40,6 +41,9 @@ const MAX_DEPTH: usize = 12;
 const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long an action waits to see whether it started a navigation.
 const SETTLE: Duration = Duration::from_millis(400);
+/// How long a step waits for its picture. The record is the owner's, and
+/// must not hold up the run.
+const PICTURE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Roles that can be acted on, and so carry a reference.
 const ACTIONABLE: [&str; 15] = [
@@ -336,6 +340,122 @@ fn visit(
     Some(if shown { depth + 1 } else { depth })
 }
 
+/// The owner's hold on a page the model drives: a look, and what a hand
+/// could do. Who may use it, and when, is [`super::control`]'s.
+#[derive(Clone)]
+pub struct Hands {
+    cdp: Arc<Cdp>,
+    session: String,
+}
+
+impl std::fmt::Debug for Hands {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Hands")
+    }
+}
+
+impl Hands {
+    async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        tokio::time::timeout(
+            PICTURE_TIMEOUT,
+            self.cdp.call(Some(&self.session), method, params),
+        )
+        .await
+        .context("the page did not answer in time")?
+    }
+
+    /// The page as it looks now, a JPEG.
+    pub async fn picture(&self) -> Result<Vec<u8>> {
+        use base64::Engine;
+        let shot = self
+            .call(
+                "Page.captureScreenshot",
+                json!({"format": "jpeg", "quality": 60}),
+            )
+            .await?;
+        let data = shot["data"].as_str().context("the picture is empty")?;
+        Ok(base64::engine::general_purpose::STANDARD.decode(data)?)
+    }
+
+    pub async fn address(&self) -> Result<String> {
+        let history = self.call("Page.getNavigationHistory", json!({})).await?;
+        let current = history["currentIndex"].as_u64().unwrap_or(0) as usize;
+        Ok(history["entries"][current]["url"]
+            .as_str()
+            .unwrap_or("")
+            .to_string())
+    }
+
+    /// `x` and `y`, fractions of the picture, as a point on the page.
+    async fn point(&self, x: f64, y: f64) -> Result<(f64, f64)> {
+        let metrics = self.call("Page.getLayoutMetrics", json!({})).await?;
+        let size = |name: &str| {
+            metrics["cssVisualViewport"][name]
+                .as_f64()
+                .context("the page did not say its size")
+        };
+        Ok((x * size("clientWidth")?, y * size("clientHeight")?))
+    }
+
+    pub async fn act(&self, act: &Act) -> Result<()> {
+        match act {
+            Act::Click { x, y } => {
+                let (x, y) = self.point(*x, *y).await?;
+                for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+                    self.call(
+                        "Input.dispatchMouseEvent",
+                        json!({"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1}),
+                    )
+                    .await?;
+                }
+            }
+            Act::Scroll { x, y, dy } => {
+                let (x, y) = self.point(*x, *y).await?;
+                self.call(
+                    "Input.dispatchMouseEvent",
+                    json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy}),
+                )
+                .await?;
+            }
+            Act::Text { text } => {
+                self.call("Input.insertText", json!({"text": text})).await?;
+            }
+            Act::Key { key } => {
+                let code = key_code(key).context("not a key this view sends")?;
+                for kind in ["keyDown", "keyUp"] {
+                    let text = if kind == "keyDown" && key == "Enter" {
+                        "\r"
+                    } else {
+                        ""
+                    };
+                    self.call(
+                        "Input.dispatchKeyEvent",
+                        json!({
+                            "type": kind,
+                            "key": key,
+                            "code": key,
+                            "windowsVirtualKeyCode": code,
+                            "text": text,
+                        }),
+                    )
+                    .await?;
+                }
+            }
+            Act::Back => {
+                let history = self.call("Page.getNavigationHistory", json!({})).await?;
+                let current = history["currentIndex"].as_u64().unwrap_or(0) as usize;
+                ensure!(current > 0, "there is no page to go back to");
+                self.call(
+                    "Page.navigateToHistoryEntry",
+                    json!({"entryId": history["entries"][current - 1]["id"]}),
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// One tab, driven.
 pub struct Page {
     cdp: Arc<Cdp>,
@@ -482,6 +602,24 @@ impl Page {
             cut,
             load_timed_out: self.load_timed_out,
         })
+    }
+
+    /// The page as it looks now, a JPEG.
+    pub async fn picture(&self) -> Result<Vec<u8>> {
+        self.hands().picture().await
+    }
+
+    /// A second hold on this page, for the owner's view of it.
+    pub fn hands(&self) -> Hands {
+        Hands {
+            cdp: Arc::clone(&self.cdp),
+            session: self.session.clone(),
+        }
+    }
+
+    /// Drop the references: the page is not as it was last read.
+    pub fn forget_refs(&mut self) {
+        self.refs.clear();
     }
 
     /// The node `reference` names. Naming one is acting on the page, so

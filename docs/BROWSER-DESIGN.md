@@ -9,6 +9,8 @@ the task-set gate (`mecha-core/src/browser/`, `tool/browse.rs`,
 `tool/browse_gate.rs`). The schedule checks in §8 item 2 and the reserved
 driver names in §8.1 are in place. Loop tests cover the first call from
 a private conversation and from an already armed one separately.
+**Step 2, built 2026-12-21** (`browser/record.rs`, `browser/control.rs`,
+`web/src/lib/BrowserView.svelte`): the live view and the step record, §7.
 `[features] browser` remains off by default.
 **Not built** — the `download` action, whose cap check in §10 is held
 with it and measured before the action ships, and steps 2 onward.
@@ -320,6 +322,20 @@ page that shows a run card is not built.
   not.
 - **A held write and a stop for the owner are notifications**, and items
   in Needs you.
+
+**As built for the open browser (step 2, 2026-12-21).** The driver's
+process listens on a Unix socket in the browse's own record directory, and
+`serve` relays to it, because a schedule's or a released proposal's browse
+runs in another process. The picture is asked for, not streamed
+(`Page.captureScreenshot`), so a view nobody has open costs nothing and no
+live picture is written down. The model's step and the owner's hand take
+the page in turn. After the owner has acted, a step the model chose from
+the page before is not done: it is given the page as it now is. A pause
+nobody comes back to in 30 minutes ends the browse and does not resume it.
+What the owner types is not in the step record, but the model reads the
+page they hand back, so the view says not to sign in there. A run that
+keeps no transcript (incognito, an eval case) has no record, and so no
+view.
 
 ## 8. Where it sits in the trifecta
 

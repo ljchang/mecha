@@ -469,6 +469,7 @@ async fn answer_and_resume(
     if let Some(route) = &prepared.agent.context().outbox {
         route.set_session_id(&q.session_id);
     }
+    prepared.agent.ctx_mut().browse_session = Some(q.session_id.clone());
 
     let staged_before = staged_ids(&q.session_id);
     let tctx = std::sync::Arc::clone(&prepared.agent.context().tools);

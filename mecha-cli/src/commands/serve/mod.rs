@@ -41,6 +41,7 @@ use mecha_core::config::Config;
 mod archive;
 mod background;
 mod board;
+mod browser_runs;
 mod calendar;
 mod chat;
 mod detach;
@@ -1365,6 +1366,24 @@ fn api() -> gate::Owned {
         // Tasks → Background: core, because triggers, follow-ups and the
         // machine's jobs are — the view opens with the board off.
         .at("/api/background", Owner::Core, get(background::list))
+        // Core, like the runs they belong to: a browse from before the
+        // switch went off is still on record.
+        .at("/api/browser-runs", Owner::Core, get(browser_runs::list))
+        .at(
+            "/api/browser-runs/{id}",
+            Owner::Core,
+            get(browser_runs::show),
+        )
+        .at(
+            "/api/browser-runs/{id}/live",
+            Owner::Core,
+            get(browser_runs::live).post(browser_runs::act),
+        )
+        .at(
+            "/api/browser-runs/{id}/steps/{n}/picture",
+            Owner::Core,
+            get(browser_runs::picture),
+        )
         .at(
             "/api/autopilot/pause",
             Owner::Core,
@@ -2750,6 +2769,10 @@ mod tests {
             ("/api/questions", Owner::Core),
             ("/api/questions/dismiss", Owner::Core),
             ("/api/background", Owner::Core),
+            ("/api/browser-runs", Owner::Core),
+            ("/api/browser-runs/{id}", Owner::Core),
+            ("/api/browser-runs/{id}/live", Owner::Core),
+            ("/api/browser-runs/{id}/steps/{n}/picture", Owner::Core),
             ("/api/autopilot/pause", Owner::Core),
             ("/api/notifications", Owner::Core),
             ("/api/notifications/read", Owner::Core),

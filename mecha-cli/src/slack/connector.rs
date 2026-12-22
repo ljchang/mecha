@@ -996,7 +996,9 @@ impl State {
         let mut cx = (**bound.agent.context()).clone();
         // The thread's workspace and its own spill directory: the agent's is
         // shared by every thread this connector serves (`for_session`).
-        cx.tools = Arc::new(bound.agent.ctx().for_session(workspace));
+        let mut tools = bound.agent.ctx().for_session(workspace);
+        tools.browse_session = Some(session.meta.id.clone());
+        cx.tools = Arc::new(tools);
         let approver = SlackApprover::new(
             key.clone(),
             Arc::clone(&mode),

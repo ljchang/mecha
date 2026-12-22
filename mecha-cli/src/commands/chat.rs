@@ -481,6 +481,7 @@ pub async fn execute(
         if let Some(route) = &prepared.agent.context().outbox {
             route.set_session_id(&s.meta.id);
         }
+        prepared.agent.ctx_mut().browse_session = Some(s.meta.id.clone());
         // The interactive surface is one producer, `chat`, whichever session
         // is live — that is what lets an overnight trigger address it without
         // knowing which session tomorrow brings. A `--no-session` chat stays

@@ -26,6 +26,8 @@
   } from './image-edit.js';
   import { attachmentOf, attachmentName } from './attachment.js';
   import FileViewer from './FileViewer.svelte';
+  import BrowserView from './BrowserView.svelte';
+  import { browseOfCall, browsesWithoutRow, isBrowse } from './browser-view.js';
   import { viewKind } from './file-view.js';
   import { pictureOf, redrawable, clipOf, stillOut, waitingPictures, repeatedPictures, downloadPicture, pictureVersions, shownVersion, makingText, repeatedClips, jobStarts } from './picture.js';
   import { clockOf } from './persona.js';
@@ -117,6 +119,35 @@
   // closed by the server while the page was away — and it replaces the
   // conversation, which the page forgets as well.
   let incognito = $state(false);
+  // The browses behind this chat's `browse` rows. Asked for only where there
+  // is such a row, and again while one is running: the browser starts some
+  // seconds after its call, and a released proposal's in its own time.
+  let browses = $state([]);
+  const browseCalls = $derived(incognito ? 0 : entries.filter(isBrowse).length);
+  const browsePending = $derived(
+    !incognito && (partialRun || entries.some((e) => isBrowse(e) && (e.pending || browseOfCall(browses, e.id)?.running))),
+  );
+  // Whose transcript is shown: the key too, since a switch of chats clears
+  // the rows before the next read names its session.
+  let shownSession = $state({});
+  const loose = $derived(
+    !incognito && shownSession.key === key ? browsesWithoutRow(browses, shownSession.id, entries) : [],
+  );
+  async function readBrowses() {
+    try {
+      const res = await fetch('/api/browser-runs');
+      if (res.ok) browses = (await res.json()).rows ?? [];
+    } catch { /* a row without its browser; the next read asks again */ }
+  }
+  $effect(() => {
+    if (!browseCalls && !browsePending) return;
+    void browsePending;
+    untrack(readBrowses);
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') readBrowses();
+    }, browsePending ? 2000 : 20_000);
+    return () => clearInterval(timer);
+  });
   let gone = $state(null);
   // The server's prefix (`incognito::KEY_PREFIX`), which its ordinary door
   // refuses: a key carrying it is an incognito chat before any read says so.
@@ -391,7 +422,7 @@
   // lock the screen over (an image edit) — has missed the stretch between,
   // and that stretch is where a picture's `image_generate` result lives.
   // So `done` re-reads when the last read found a run in flight.
-  let partialRun = false;
+  let partialRun = $state(false);
   // How many `done`s this page has taken. The stream is opened before the
   // read, so a `done` can overtake a read that then reports the run in
   // flight; the read compares against this to know it is already stale.
@@ -450,6 +481,7 @@
       // A local send, refusal, or SSE transition supersedes this snapshot.
       if (memoryIntent && (memoryNeedsResume || memoryRevision !== memorySeq)) return false;
       if (memoryIntent && data.memory?.mode !== 'episodic') throw new Error('Memory session unavailable; explicitly resume its saved session.');
+      shownSession = { key: sessionKey, id: data.session };
       if (data.memory?.mode === 'episodic') {
         memoryIntent = true;
         memorySession = data.session ?? memorySession;
@@ -2658,6 +2690,12 @@
              lands on this row when done. Its Stop ends the picture alone,
              never a reply that is running (review of #583). -->
         {#if stillOut(entry)}<button class="qmore" onclick={() => stopPicture(entry.id)}>{entry.name === 'image_generate' ? 'Stop the picture' : 'Stop'}</button>{/if}
+        <!-- The browser this call drove: live while it runs, its steps
+             after. An incognito chat's browse is not recorded, so has none. -->
+        {#if isBrowse(entry)}
+          {@const browse = browseOfCall(browses, entry.id)}
+          {#if browse}<div class="browserrow"><BrowserView run={browse} ended={readBrowses} /></div>{/if}
+        {/if}
         <!-- A clip a deferring tool made (§8), played where its call is. -->
         {#if clip && !clipRepeats.has(i)}<ClipPlayer src={workspaceFile(clip)} />{:else if clip}<span class="tool-state">the same clip as above</span>{/if}
         <!-- A file a mail tool saved into this chat's folder, offered where
@@ -2933,6 +2971,9 @@
           <div class="qfoot">decline → mecha proceeds without guessing</div>
         </div>
       {/if}
+    {/each}
+    {#each loose as run (run.id)}
+      <div class="browserrow"><BrowserView {run} ended={readBrowses} /></div>
     {/each}
     {#if streaming}
       <div class="answer"><ChatProse text={streaming} hidePictureRefs /></div>
@@ -4004,6 +4045,7 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
+  .browserrow { max-width: 900px; margin: 4px 0 10px; }
   .savedrow {
     display: flex;
     flex-wrap: wrap;
