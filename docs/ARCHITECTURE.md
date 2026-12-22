@@ -16631,24 +16631,36 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
 - **Board steps belong to the board task across sessions.** With memory
   and planning enabled, task work and answered questions mirror ordinary
   `todo` writes. `tasks::work` starts with an empty tracker. Each stored
-  write needs one real feedback decision. With feedback off, a successful
-  write reports the omission once per run. The call id, input, result and
+  write needs one real feedback decision. `Agent::run_in` always installs
+  feedback. `FeedbackOff` guards a manually constructed tool context
+  that lacks it. The call id, input, result and
   settled feedback still describe what ran. A batch that reaches the
   tracker out of order stops at the first mismatch.
 
+  Never wait on SQLite to start the step writer. A reader or an unrelated
+  writer can block even the first create. On `SQLITE_BUSY` during the
+  schema check or Task lookup and creation, keep both leases, the checked
+  workflow link and the transcript start. Register the same ordered sink.
+  After the native append the worker rechecks the workflow and resolves
+  the same create operation with a bounded wait. Recovery, retirement and
+  reading the head also run there, before the first new write. Report
+  `the store was busy` if contention persists. A conflicting writer for
+  this list still gets `another writer holds this task's list`.
+
   Validate the live request before adding history. `validate_transition`
   requires every absent declaration, even an open one. Completion freezes
-  the last open check. `TaskSteps` carries these checks only in the stored
-  copy and counts conflicts. If history alone takes the snapshot past 256
-  declarations or 32,768 bytes, start a new list with the crossing write
-  and report why. Keep its original transcript ordinal even mid-batch.
+  the last open check. When a step reappears with a changed or missing
+  frozen check, count a conflict and restore the check in storage only.
+  If history alone takes the snapshot past 256 declarations or 32,768
+  bytes, start a new list with the crossing write and report why. Keep
+  its original transcript ordinal even mid-batch.
   An invalid or oversized live write leaves the previous list intact.
   A version-zero writer digest marks the absence of chat goal ingress.
   The session and workflow run identify the writer. A temporary fingerprint
-  pins that run's transcript range for audit at flush or the next bind.
+  pins that run's transcript range for audit by this worker or the next.
   If an earlier pending write cannot be verified, forget the entire steps
   Task and start a new list immediately. Never invent an audit. A database
-  failure leaves verification for another bind.
+  failure leaves verification for another run.
 
   The Task session and create operation use `board-task-<id>` for generation
   one and `board-<n>-<id>` for later generations, with canonical decimal
@@ -16656,21 +16668,32 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   generations. Check the 128-byte bound and persist the current link
   before forgetting. Retirement uses the bounded database wait. Forget,
   create and workflow publication commit separately. If interrupted, a
-  link plus the exact create operation's tombstone lets the next bind
+  link plus the exact create operation's tombstone lets the next worker
   retry creation of the successor and publish its receipt. A read error
   alone proves nothing. Losing the workflow after retirement leaves the
   generation unknown. The forgotten first create receipt blocks reuse,
   so the mirror reports once and writes nothing. Forgetting any writer
   removes that generation's Task because
   later revisions depend on it. The run and transcript continue unchanged.
+  If the store cannot open, one warning names both the lost observation
+  and the lost steps when both were eligible. A handed-over chat can
+  store steps but never qualifies for an observation.
   A pending recording always prints its retry command, even on a steps failure.
 - **A remembered web turn saves steps under its native session id.**
   The server shares one `TodoTool`, so `OrdinaryMemory::begin` routes its
   observer by `PlanKey::Conversation` only for a remembered turn. Resumed
   chats can share a workspace. Incognito, task-card and persona chats
   have no such binding. `WebSteps` shares the attachment's exclusive lease
-  and queues recovery and writes in order, outside the answer path. Each
-  writer names the session and `ChatMemoryTurn::run_id`. Only that turn's
+  and queues recovery and writes in order, outside the answer path.
+  Register the sink immediately and use the board worker's bounded store
+  wait for both jobs. Each native session has its own FIFO, with 64 jobs
+  allowed across the server. Detach removes the route under the sessions
+  lock, then the caller can await that worker after unlocking. Waiting on
+  a server-wide queue here made one chat's retirement and VACUUM stall
+  every chat. The last job releases the lease and clears the detached
+  session's warning history even if the handler was cancelled.
+
+  Each writer names the session and `ChatMemoryTurn::run_id`. Only that turn's
   sealed span can attest its calls, results, settled feedback and goal
   decisions. If an earlier turn's pending steps cannot be verified, retire
   the plan and its receipts under the lease and report the restart on

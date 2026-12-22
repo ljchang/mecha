@@ -7,6 +7,14 @@ use crate::{
     tool::ToolCtx,
 };
 use serde_json::json;
+use std::time::Duration;
+use tokio::time::timeout;
+
+impl WebSteps {
+    fn warnings(&self, session: &str) -> BTreeSet<StepFailure> {
+        self.queues.lock().unwrap().sessions[session].warned.clone()
+    }
+}
 
 struct Server {
     home: TestDir,
@@ -75,7 +83,7 @@ impl Server {
         let inputs = ["in_progress", "completed"].map(
             |status| json!({"items":[{"content":item,"status":status,"check":"count stock"}]}),
         );
-        self.run_inputs(chat, session, key, &inputs, hide_seal)
+        self.run_inputs(chat, session, key, &inputs, hide_seal, false)
             .await
     }
 
@@ -86,6 +94,7 @@ impl Server {
         key: &str,
         inputs: &[serde_json::Value],
         hide_seal: Option<&Path>,
+        busy: bool,
     ) -> Result<String> {
         let owner = OwnerInput::new(OwnerSource::AuthenticatedWeb, "Count stock".into())?;
         let turn = chat.begin_open_web_turn(session, &owner)?;
@@ -108,9 +117,34 @@ impl Server {
         if let Some(path) = hide_seal {
             std::fs::write(path, "0".repeat(64))?;
         }
+        // Lock even the encrypted schema probe after the ordinary reader
+        // is bound. Step binding must return while recovery is still waiting.
+        let mut other;
+        let lock = if busy {
+            other = self.memory.memory()?;
+            let lock = other.board_transaction(rusqlite::TransactionBehavior::Exclusive)?;
+            assert!(matches!(
+                self.memory
+                    .memory_with_wait(false)
+                    .map_err(StepFailure::from),
+                Err(StepFailure::StoreBusy)
+            ));
+            Some(lock)
+        } else {
+            None
+        };
         let binding = self.steps.begin(chat, &turn, &self.tool, key).unwrap();
+        if let Some(lock) = lock {
+            assert!(timeout(
+                Duration::from_millis(50),
+                self.steps.drain(&session.meta.id)
+            )
+            .await
+            .is_err());
+            lock.commit()?;
+        }
         if let Some((path, hash)) = hide_seal.zip(saved) {
-            self.steps.drain();
+            self.steps.drain(&session.meta.id).await;
             std::fs::write(path, hash)?;
         }
         let plan = PlanKey::Conversation(key.into());
@@ -163,7 +197,8 @@ async fn shared_web_tool_audits_each_native_session_in_authored_order_and_forget
         server.run(&mut crates, &b, "right", "Count crates", None)
     );
     let (first, second) = (first?, second?);
-    server.steps.drain();
+    server.steps.drain(&a.meta.id).await;
+    server.steps.drain(&b.meta.id).await;
     let db = server.memory.memory()?;
     for (s, chat, turn, item) in [
         (&a, &lamps, first, "Count lamps"),
@@ -206,7 +241,7 @@ async fn shared_web_tool_audits_each_native_session_in_authored_order_and_forget
     let next = server
         .run(&mut resumed, &a, "new-key", "Count gaskets", None)
         .await?;
-    server.steps.drain();
+    server.steps.drain(&a.meta.id).await;
     let head = db.plan_read(&session, &task)?.unwrap();
     assert!(head.audited);
     assert_eq!(head.value.request.occurrence.turn_id, next);
@@ -233,7 +268,7 @@ async fn web_recovery_retries_store_failures_and_audits_only_the_sealed_span() -
     let first = server
         .run(&mut chat, &s, "left", "Count lamps", None)
         .await?;
-    server.steps.drain();
+    server.steps.drain(&s.meta.id).await;
     let (session, task) = server.task(&s.meta.id)?;
     let pending = db.plan_pending(&session, &task)?;
     assert_eq!(pending.len(), 2);
@@ -241,7 +276,7 @@ async fn web_recovery_retries_store_failures_and_audits_only_the_sealed_span() -
     server
         .run(&mut chat, &s, "left", "Count crates", None)
         .await?;
-    server.steps.drain();
+    server.steps.drain(&s.meta.id).await;
     db.fail_board_write("clear")?;
     assert_eq!(db.plan_pending(&session, &task)?, pending);
     assert_eq!(db.plan_writers(&session, &task)?, [first]);
@@ -258,7 +293,7 @@ async fn web_recovery_retries_store_failures_and_audits_only_the_sealed_span() -
         .steps
         .begin(&resumed, &turn, &server.tool, "resumed")
         .unwrap();
-    server.steps.drain();
+    server.steps.drain(&s.meta.id).await;
     assert!(db.plan_pending(&session, &task)?.is_empty());
     let head = db.plan_read(&session, &task)?.unwrap();
     assert!(head.audited);
@@ -268,7 +303,7 @@ async fn web_recovery_retries_store_failures_and_audits_only_the_sealed_span() -
         .retire_plan(&session, &task, &resumed.digest, &pending[1])
         .is_err());
     assert_eq!(db.plan_read(&session, &task)?, Some(head));
-    assert_eq!(server.steps.warned.lock().unwrap().len(), 1);
+    assert_eq!(server.steps.warnings(&s.meta.id).len(), 1);
     Ok(())
 }
 
@@ -282,12 +317,12 @@ async fn unverifiable_web_steps_restart_under_the_same_native_task_and_survive_r
     server
         .run(&mut chat, &s, "left", "Count lamps", None)
         .await?;
-    server.steps.drain();
+    server.steps.drain(&s.meta.id).await;
     db.fail_board_write("reconcile")?;
     let interrupted = server
         .run(&mut chat, &s, "left", "Count crates", None)
         .await?;
-    server.steps.drain();
+    server.steps.drain(&s.meta.id).await;
     db.fail_board_write("clear")?;
     let (session, task) = server.task(&s.meta.id)?;
     let old = db.plan_read(&session, &task)?.unwrap();
@@ -297,13 +332,16 @@ async fn unverifiable_web_steps_restart_under_the_same_native_task_and_survive_r
     let next = server
         .run(&mut chat, &s, "left", "Count gaskets", Some(&path))
         .await?;
-    server.steps.drain();
+    server.steps.drain(&s.meta.id).await;
     assert_eq!(server.task(&s.meta.id)?.1, task);
     assert!(db.plan_pending(&session, &task)?.is_empty());
     assert!(db
         .plan_turn_entries(&session, &task, &chat.digest, &interrupted)?
         .is_empty());
-    assert_eq!(db.plan_writers(&session, &task)?, [next.clone()]);
+    assert_eq!(
+        db.plan_writers(&session, &task)?,
+        *std::slice::from_ref(&next)
+    );
     let head = db.plan_read(&session, &task)?.unwrap();
     assert_ne!(head.reference.object, old.reference.object);
     assert!(head.audited);
@@ -320,7 +358,7 @@ async fn unverifiable_web_steps_restart_under_the_same_native_task_and_survive_r
     let later = server
         .run(&mut resumed, &s, "right", "Count lamps", None)
         .await?;
-    server.steps.drain();
+    server.steps.drain(&s.meta.id).await;
     let rows = db.plan_turn_entries(&session, &task, &resumed.digest, &later)?;
     assert_eq!(rows.len(), 2);
     assert!(rows
@@ -344,10 +382,10 @@ async fn old_schema_warns_once_and_keeps_recording_web_turns() -> Result<()> {
         server
             .run(&mut chat, &s, "left", "Count lamps", None)
             .await?;
-        server.steps.drain();
+        server.steps.drain(&s.meta.id).await;
         assert_eq!(
-            *server.steps.warned.lock().unwrap(),
-            BTreeSet::from([(s.meta.id.clone(), StepFailure::Disabled)])
+            server.steps.warnings(&s.meta.id),
+            BTreeSet::from([StepFailure::Disabled])
         );
     }
     assert_eq!(server.memory.memory()?.session_schema_version()?, 8);
@@ -368,23 +406,23 @@ async fn next_web_turn_stores_after_each_interrupted_restart_step() -> Result<()
         let first = server
             .run(&mut chat, &s, "left", "Count lamps", None)
             .await?;
-        server.steps.drain();
+        server.steps.drain(&s.meta.id).await;
         db.fail_board_write("clear")?;
         let (session, task) = server.task(&s.meta.id)?;
         let old = db.plan_pending(&session, &task)?;
         assert_eq!(old.len(), 2);
         let (_, run) = parse_writer_turn(&first).unwrap();
         let seal = server.memory.authority.file(run, "chat-seal-hash")?;
-        server.steps.warned.lock().unwrap().clear();
+        server.steps.detach(&s.meta.id);
         db.fail_board_write(boundary)?;
         let interrupted = server
             .run(&mut chat, &s, "left", "Count crates", Some(&seal))
             .await?;
-        server.steps.drain();
+        server.steps.drain(&s.meta.id).await;
         db.fail_board_write("clear")?;
         assert_eq!(
-            *server.steps.warned.lock().unwrap(),
-            BTreeSet::from([(s.meta.id.clone(), StepFailure::Unavailable)]),
+            server.steps.warnings(&s.meta.id),
+            BTreeSet::from([StepFailure::Unavailable]),
             "{boundary}"
         );
         assert_eq!(server.task(&s.meta.id)?.1, task);
@@ -419,7 +457,7 @@ async fn next_web_turn_stores_after_each_interrupted_restart_step() -> Result<()
                 (boundary == "retire").then_some(seal.as_path()),
             )
             .await?;
-        server.steps.drain();
+        server.steps.drain(&s.meta.id).await;
         assert_eq!(server.task(&s.meta.id)?.1, task);
         assert!(db.plan_pending(&session, &task)?.is_empty());
         assert!(db
@@ -455,9 +493,9 @@ async fn long_web_chat_keeps_the_crossing_write_and_later_turns() -> Result<()> 
     };
     for start in (0..256).step_by(32) {
         server
-            .run_inputs(&mut chat, &s, "left", &[completed(start, 32)], None)
+            .run_inputs(&mut chat, &s, "left", &[completed(start, 32)], None, false)
             .await?;
-        server.steps.drain();
+        server.steps.drain(&s.meta.id).await;
         let (session, task) = server.task(&s.meta.id)?;
         let head = db.plan_read(&session, &task)?.unwrap();
         let checks = &head.value.request.snapshot.declarations;
@@ -474,9 +512,10 @@ async fn long_web_chat_keeps_the_crossing_write_and_later_turns() -> Result<()> 
             "left",
             &[completed(255, 1), crossing.clone(), completed(257, 1)],
             None,
+            false,
         )
         .await?;
-    server.steps.drain();
+    server.steps.drain(&s.meta.id).await;
     let rows = db.plan_turn_entries(&session, &task, &chat.digest, &turn)?;
     assert_eq!(rows.len(), 2);
     assert!(rows
@@ -491,7 +530,7 @@ async fn long_web_chat_keeps_the_crossing_write_and_later_turns() -> Result<()> 
     let later = server
         .run(&mut chat, &s, "left", "Count gaskets", None)
         .await?;
-    server.steps.drain();
+    server.steps.drain(&s.meta.id).await;
     let head = db.plan_read(&session, &task)?.unwrap();
     assert!(head.audited);
     assert_eq!(head.reference.object, rows[0].reference.object);
@@ -501,6 +540,69 @@ async fn long_web_chat_keeps_the_crossing_write_and_later_turns() -> Result<()> 
     assert!(
         checks["Lamp 256"].frozen && checks["Lamp 257"].frozen && checks["Count gaskets"].frozen
     );
-    assert!(server.steps.warned.lock().unwrap().is_empty());
+    assert!(server.steps.warnings(&s.meta.id).is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn busy_store_at_web_bind_keeps_both_writes_in_order() -> Result<()> {
+    let server = Server::new()?;
+    server.memory.enable_planning()?;
+    let (s, mut chat) = server.chat()?;
+    let inputs = ["Count lamps", "Count crates"]
+        .map(|item| json!({"items":[{"content":item,"status":"pending"}]}));
+    let turn = server
+        .run_inputs(&mut chat, &s, "left", &inputs, None, true)
+        .await?;
+    server.steps.drain(&s.meta.id).await;
+    let (session, task) = server.task(&s.meta.id)?;
+    let rows = server
+        .memory
+        .memory()?
+        .plan_turn_entries(&session, &task, &chat.digest, &turn)?;
+    assert_eq!(rows.len(), inputs.len());
+    for (i, row) in rows.iter().enumerate() {
+        assert!(row.audited);
+        assert_eq!(row.value.request.occurrence.ordinal, i as u32);
+        assert_eq!(row.value.request.input_json, inputs[i].to_string());
+    }
+    assert!(server.steps.warnings(&s.meta.id).is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn web_detach_waits_only_for_its_queue_and_prunes_even_late_warnings() -> Result<()> {
+    let steps = WebSteps::default();
+    let (release, blocked) = mpsc::channel();
+    let (started, running) = tokio::sync::oneshot::channel();
+    steps.submit("slow", move || {
+        let _ = started.send(());
+        let _ = blocked.recv_timeout(Duration::from_secs(5));
+        Err(StepFailure::Unavailable)
+    });
+    running.await?;
+    steps.submit("slow", || Err(StepFailure::FeedbackOff));
+    for _ in 0..2 {
+        steps.submit("fast", || Err(StepFailure::FeedbackOff));
+    }
+    timeout(Duration::from_secs(1), steps.drain("fast")).await?;
+    assert_eq!(
+        steps.warnings("fast"),
+        BTreeSet::from([StepFailure::FeedbackOff])
+    );
+    steps.detach("slow");
+    assert!(steps.detaching("slow"));
+    assert!(timeout(Duration::from_millis(50), steps.drain("slow"))
+        .await
+        .is_err());
+    release.send(())?;
+    timeout(Duration::from_secs(1), steps.drain("slow")).await?;
+    assert!(!steps.queues.lock().unwrap().sessions.contains_key("slow"));
+    assert_eq!(
+        steps.warnings("fast"),
+        BTreeSet::from([StepFailure::FeedbackOff])
+    );
+    steps.detach("fast");
+    assert!(steps.queues.lock().unwrap().sessions.is_empty());
     Ok(())
 }

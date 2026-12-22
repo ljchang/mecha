@@ -33,6 +33,8 @@ pub(crate) fn board_request(r: &PlanCommitRequest) -> bool {
 pub enum StepFailure {
     #[error("the store is unavailable")]
     Unavailable,
+    #[error("the store was busy")]
+    StoreBusy,
     #[error("planning is not enabled in the store")]
     Disabled,
     #[error("the step list belongs to a different conversation")]
@@ -71,6 +73,8 @@ impl From<anyhow::Error> for StepFailure {
             Self::Generation
         } else if e.is::<PlanConflict>() || e.is::<LeaseBusy>() {
             Self::Busy
+        } else if store_busy(&e) {
+            Self::StoreBusy
         } else {
             Self::Unavailable
         }
@@ -89,7 +93,7 @@ pub enum StepRestart {
 
 /// A restart and a later write failure can both need reporting.
 pub struct StepReport {
-    pub history_restarted: bool,
+    pub restart: Option<StepRestart>,
     pub result: Result<usize, StepFailure>,
 }
 
@@ -206,11 +210,11 @@ impl StepSink {
         snapshot: impl FnOnce() -> PlanSnapshot,
     ) {
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        if PlanKey::of(ctx) != self.key {
-            pending.failure.get_or_insert(StepFailure::WrongList);
+        if pending.failure.is_some() {
             return;
         }
-        if pending.failure.is_some() {
+        if PlanKey::of(ctx) != self.key {
+            pending.failure = Some(StepFailure::WrongList);
             return;
         }
         let Some(call) = &ctx.call_id else {
@@ -255,6 +259,8 @@ struct BoardRun {
     id: String,
     turn: String,
     workflows: WorkflowStore,
+    #[cfg(test)]
+    interrupt: Option<&'static str>,
 }
 
 impl BoardRun {
@@ -286,11 +292,15 @@ impl BoardRun {
             db.task_forget(session, task)?;
             after_forget();
             #[cfg(test)]
-            run_tests::interrupt_retirement("forget")?;
+            if self.interrupt == Some("forget") {
+                return Err(StepFailure::Unavailable);
+            }
         }
         let (session, task) = steps_task(&self.memory, db, &next, None)?;
         #[cfg(test)]
-        run_tests::interrupt_retirement("create")?;
+        if self.interrupt == Some("create") {
+            return Err(StepFailure::Unavailable);
+        }
         cache(
             &self.workflows,
             &self.id,
@@ -299,7 +309,9 @@ impl BoardRun {
             steps_link(&task, generation),
         )?;
         #[cfg(test)]
-        run_tests::interrupt_retirement("publish")?;
+        if self.interrupt == Some("publish") {
+            return Err(StepFailure::Unavailable);
+        }
         Ok((generation, session, task))
     }
 }
@@ -312,8 +324,8 @@ pub struct TaskSteps {
     lease: Lease,
     native_lease: Lease,
     source: audit::Source,
-    batch: Batch,
-    restart: Option<StepRestart>,
+    link: Option<StepsLink>,
+    target: Option<(TaskSession, TaskRef)>,
 }
 
 impl SessionMemory {
@@ -336,12 +348,17 @@ impl SessionMemory {
         ctx: &ToolCtx,
         workflows: &WorkflowStore,
     ) -> Result<Option<TaskSteps>, StepFailure> {
-        // Ordinary binding skips the busy wait. Retirement and recovery
-        // use the same bounded wait as the flush worker.
-        let mut db = self.memory_with_wait(false)?;
-        if db.session_schema_version()? < 10 {
-            return Ok(None);
-        }
+        // Skip old stores silently. Even the encrypted schema probe can
+        // meet a lock, so leave an undecided probe to the worker too.
+        let probe = self
+            .memory_with_wait(false)
+            .and_then(|db| Ok((db.session_schema_version()?, db)));
+        let db = match probe {
+            Ok((version, _)) if version < 10 => return Ok(None),
+            Ok((_, db)) => Some(db),
+            Err(e) if store_busy(&e) => None,
+            Err(e) => return Err(e.into()),
+        };
         let sid = &native.meta.id;
         let turn = writer_turn(sid, run)?;
         let key = steps_key(id, 1).map_err(|_| StepFailure::Generation)?;
@@ -359,37 +376,26 @@ impl SessionMemory {
         }
         let link = workflow.memory_steps;
         let generation = link.as_ref().map_or(1, |l| l.generation);
-        let mut board = BoardRun {
+        let board = BoardRun {
             generation,
             memory: self.clone(),
             id: id.into(),
             turn,
             workflows: workflows.clone(),
+            #[cfg(test)]
+            interrupt: None,
         };
+        // The create receipt is idempotent. On contention retry this exact
+        // key and link, with both leases and the native range held throughout.
         let key = steps_key(id, generation).map_err(|_| StepFailure::Generation)?;
-        let mut restart = None;
-        let (generation, session, task) = match steps_task(self, &mut db, &key, link.as_ref()) {
-            Ok((session, task)) => (generation, session, task),
-            Err(e) if e.is::<ForgottenLink>() => {
-                let old = link.as_ref().ok_or(StepFailure::Generation)?;
-                db = self.memory()?;
-                restart = Some(StepRestart::Forgotten);
-                board.advance(&mut db, old, None, || {})?
-            }
-            Err(e) => return Err(e.into()),
+        let target = match db {
+            Some(mut db) => match steps_task(self, &mut db, &key, link.as_ref()) {
+                Ok(target) => Some(target),
+                Err(e) if store_busy(&e) || e.is::<ForgottenLink>() => None,
+                Err(e) => return Err(e.into()),
+            },
+            None => None,
         };
-        board.generation = generation;
-        let mut list = StepList {
-            session,
-            task,
-            attachment: attachment_digest(id, sid),
-        };
-        if list.recover(&mut db, Host::Board(&mut board), |db, list, _, pending| {
-            audit::reconcile(self, db, &list.session, &list.task, id, pending)
-        })? {
-            restart = Some(StepRestart::Unverified);
-        }
-        let batch = list.batch(&db, &board.turn)?;
         let sink = tool.step_sink.bind(PlanKey::of(ctx))?;
         Ok(Some(TaskSteps {
             sink,
@@ -397,20 +403,19 @@ impl SessionMemory {
             lease,
             native_lease,
             source,
-            batch,
-            restart,
+            link,
+            target,
         }))
     }
 }
 
 impl TaskSteps {
-    pub fn restart(&self) -> Option<StepRestart> {
-        self.restart
+    #[cfg(test)]
+    pub(super) fn interrupt_retirement(&mut self, step: &'static str) {
+        self.board.interrupt = Some(step);
     }
 
     /// Called after the native append, independently of observation sealing.
-    /// A later refusal must still reconcile the successful prefix. The
-    /// worker counts conflicting checks kept out of the stored snapshots.
     pub fn finish(mut self) -> Result<std::thread::JoinHandle<StepReport>, StepFailure> {
         // Take the endpoint while the host still owns the native writer
         // marker. Neither a slow sync nor a store error holds back its answer.
@@ -418,39 +423,87 @@ impl TaskSteps {
         std::thread::Builder::new()
             .name("task-steps".into())
             .spawn(move || {
-                let result = self.flush();
-                StepReport {
-                    history_restarted: self.batch.history_restarted,
-                    result,
-                }
+                let mut restart = None;
+                let result = self.flush(&mut restart);
+                StepReport { restart, result }
             })
             .map_err(|_| StepFailure::Unavailable)
     }
 
-    fn flush(&mut self) -> Result<usize, StepFailure> {
+    fn flush(&mut self, restart: &mut Option<StepRestart>) -> Result<usize, StepFailure> {
+        self.lease.validate()?;
+        self.native_lease.validate()?;
+        let board = &mut self.board;
+        let mut db = match board.memory.steps_worker_db() {
+            // A deferred schema probe still skips an old store silently.
+            Err(StepFailure::Disabled) if self.target.is_none() => return Ok(0),
+            db => db?,
+        };
+        let (sid, run) = parse_writer_turn(&board.turn).ok_or(StepFailure::Generation)?;
+        let workflow = board
+            .workflows
+            .get(&board.id)
+            .map_err(|_| StepFailure::Workflow)?;
+        if workflow.session_id.as_deref() != Some(sid)
+            || workflow.run_id.as_deref() != Some(run)
+            || workflow.memory_steps != self.link
+        {
+            return Err(StepFailure::Workflow);
+        }
+        let link = self.link.as_ref();
+        let (session, task) = if let Some(target) = self.target.take() {
+            target
+        } else {
+            let key =
+                steps_key(&board.id, board.generation).map_err(|_| StepFailure::Generation)?;
+            match steps_task(&board.memory, &mut db, &key, link) {
+                Ok(target) => target,
+                Err(e) if e.is::<ForgottenLink>() => {
+                    let old = link.ok_or(StepFailure::Generation)?;
+                    let (next, session, task) = board.advance(&mut db, old, None, || {})?;
+                    board.generation = next;
+                    *restart = Some(StepRestart::Forgotten);
+                    (session, task)
+                }
+                Err(e) => return Err(e.into()),
+            }
+        };
+        // Recovery and retirement may need a database wait of their own.
+        // Do them only here, before spending any of this run's snapshots.
+        let mut list = StepList {
+            session,
+            task,
+            attachment: attachment_digest(&board.id, sid),
+        };
+        let memory = board.memory.clone();
+        let id = board.id.clone();
+        if list.recover(&mut db, Host::Board(board), |db, list, _, pending| {
+            audit::reconcile(&memory, db, &list.session, &list.task, &id, pending)
+        })? {
+            *restart = Some(StepRestart::Unverified);
+        }
+        let mut batch = list.batch(&db, &board.turn)?;
         let pending = self.sink.take()?;
         if !pending.has_writes()? {
             return Ok(0);
         }
-        self.lease.validate()?;
-        self.native_lease.validate()?;
-        let mut db = self.board.memory.steps_worker_db()?;
-        let (path, calls) = self.source.pin(&self.board.memory, &self.board.turn)?;
-        let written = self
-            .batch
-            .write(&mut db, Host::Board(&mut self.board), pending, |index| {
-                calls.get(index).map(|call| (call, None))
-            });
-        if self.batch.entries.is_empty() {
+        let (path, calls) = self.source.pin(&board.memory, &board.turn)?;
+        let written = batch.write(&mut db, Host::Board(board), pending, |index| {
+            calls.get(index).map(|call| (call, None))
+        });
+        if batch.history_restarted {
+            *restart = Some(StepRestart::HistoryLimit);
+        }
+        if batch.entries.is_empty() {
             let _ = std::fs::remove_file(path);
         } else {
             audit::reconcile(
-                &self.board.memory,
+                &board.memory,
                 &mut db,
-                &self.batch.list.session,
-                &self.batch.list.task,
-                &self.board.id,
-                std::mem::take(&mut self.batch.entries),
+                &batch.list.session,
+                &batch.list.task,
+                &board.id,
+                batch.entries,
             )?;
         }
         written
@@ -510,11 +563,10 @@ impl StepList {
             return Err(StepFailure::Unverified);
         }
         match &host {
-            Host::Board(board) => {
+            Host::Board(_) => {
                 if !pending.iter().all(|e| board_request(&e.value.request)) {
                     return Err(StepFailure::Unverified);
                 }
-                *db = board.memory.steps_worker_db()?;
             }
             Host::Chat(turn) => {
                 let (sid, _) = parse_writer_turn(prior).ok_or(StepFailure::Unverified)?;
@@ -740,7 +792,7 @@ fn carry(snapshot: &mut PlanSnapshot, prior: &PlanSnapshot) -> usize {
             if !declaration.frozen && item.status != PlanItemStatus::Completed {
                 continue;
             }
-            if item.check.as_ref().is_some_and(|c| c != &declaration.check) {
+            if item.check.as_ref() != Some(&declaration.check) {
                 conflicts += 1;
             }
             item.check = Some(declaration.check.clone());

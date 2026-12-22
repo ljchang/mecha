@@ -16,6 +16,7 @@ use crate::{
     workflow::WorkflowStore,
 };
 use chrono::{DateTime, Utc};
+use rusqlite::TransactionBehavior;
 use serde_json::{json, Value};
 use std::{fs, sync::Arc};
 
@@ -35,6 +36,10 @@ enum Scenario {
     Ordinary,
     Reverse,
     Contended,
+    BusyAtBind,
+    ExclusiveAtBind,
+    ReaderAtBind,
+    Interrupt(&'static str),
     Compact,
     MissingTail,
     ChangePrefix,
@@ -141,12 +146,36 @@ impl Board {
         assert!(tool.items_in(&PlanKey::of(&cx.tools)).is_empty());
         crate::agent::append_user_text(&mut convo.messages, "Count lamps".into());
         let definitions = serde_json::to_vec(&agent.registry().specs())?;
+        let behavior = match scenario {
+            Scenario::ReaderAtBind => Some(TransactionBehavior::Deferred),
+            Scenario::BusyAtBind => Some(TransactionBehavior::Immediate),
+            Scenario::ExclusiveAtBind => Some(TransactionBehavior::Exclusive),
+            _ => None,
+        };
+        let mut other;
+        let lock = if let Some(behavior) = behavior {
+            other = self.memory.memory()?;
+            let tx = other.board_transaction(behavior)?;
+            // A deferred transaction takes its SHARED lock on the first read.
+            tx.query_row("SELECT count(*) FROM task_operation", [], |_| Ok(()))?;
+            Some(tx)
+        } else {
+            None
+        };
+        let start = std::time::Instant::now();
         let writer = if enabled {
             self.memory
                 .bind_task_steps(s, ID, guard.run_id(), &tool, &cx.tools, &self.workflows)
         } else {
             Ok(None)
         };
+        if lock.is_some() {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(2),
+                "bind waited on SQLite"
+            );
+        }
+        drop(lock);
         assert_eq!(definitions, serde_json::to_vec(&agent.registry().specs())?);
         assert!(tool.read_only() && tool.effect().is_none());
         assert_eq!(tool.capabilities(), TodoTool::new().capabilities());
@@ -203,13 +232,13 @@ impl Board {
                 .write_all(b" ")?;
         }
         let bytes = fs::read(&s.path)?;
-        let mut restart = writer.as_ref().ok().and_then(|w| w.as_ref()?.restart());
+        let mut restart = None;
         let turn = writer_turn(&s.meta.id, guard.run_id())?;
         let result = if scenario == Scenario::Contended {
             use std::time::{Duration, Instant};
             let pin = audit::checkpoint(&self.memory, &turn)?;
             let mut other = self.memory.memory()?;
-            let lock = other.reserve_board_write()?;
+            let lock = other.board_transaction(TransactionBehavior::Immediate)?;
             let worker = writer?.unwrap().finish()?;
             // BEGIN IMMEDIATE permits the worker's reads. Wait for it to
             // pin the transcript before timing the collision at plan_commit.
@@ -223,11 +252,12 @@ impl Board {
             worker.join().unwrap().result
         } else {
             writer.and_then(|w| {
-                let Some(w) = w else { return Ok(0) };
-                let report = w.finish()?.join().unwrap();
-                if report.history_restarted {
-                    restart = Some(StepRestart::HistoryLimit);
+                let Some(mut w) = w else { return Ok(0) };
+                if let Scenario::Interrupt(step) = scenario {
+                    w.interrupt_retirement(step);
                 }
+                let report = w.finish()?.join().unwrap();
+                restart = report.restart;
                 report.result
             })
         };
@@ -398,7 +428,7 @@ async fn fresh_runs_keep_frozen_checks_only_in_storage() -> Result<()> {
             Session::create(&b.home.canonicalize()?.join("control"), second.meta.clone())?;
         let off = b.run(&control, vec![input.clone()], false).await?;
         let on = b.run(&second, vec![input.clone()], true).await?;
-        assert_eq!(on.result?, usize::from(different));
+        assert_eq!(on.result?, 1);
         assert_eq!(on.transcript, off.transcript);
         assert_eq!(on.answer, off.answer);
         let head = b.head()?;
@@ -416,6 +446,52 @@ async fn fresh_runs_keep_frozen_checks_only_in_storage() -> Result<()> {
         // Even the stricter chat feedback reader must accept this row.
         crate::tool::todo::memory::validate_durable_request(request)?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_short_lock_at_bind_preserves_the_whole_list_and_the_run() -> Result<()> {
+    for scenario in [
+        Scenario::ReaderAtBind,
+        Scenario::BusyAtBind,
+        Scenario::ExclusiveAtBind,
+    ] {
+        let b = Board::new()?;
+        let s = b.session("lamps")?;
+        let control = Session::create(&b.home.canonicalize()?.join("control"), s.meta.clone())?;
+        // Completing a checked item generates a fresh harness call UUID.
+        // Keep both writes open so we can compare the whole transcript.
+        let inputs = vec![lamps("in_progress"), crates()];
+        let off = b.run(&control, inputs.clone(), false).await?;
+        let on = b.run_scenario(&s, inputs.clone(), true, scenario).await?;
+        assert_eq!(on.answer, off.answer);
+        assert_eq!(on.transcript, off.transcript);
+        on.result?;
+        let rows = b.rows(&s, &on)?;
+        assert_eq!(rows.len(), inputs.len());
+        for (i, row) in rows.iter().enumerate() {
+            assert!(row.audited);
+            assert_eq!(row.value.request.occurrence.ordinal, i as u32);
+            assert_eq!(row.value.request.input_json, inputs[i].to_string());
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lock_through_flush_reports_a_busy_store_without_changing_the_run() -> Result<()> {
+    let b = Board::new()?;
+    let s = b.session("lamps")?;
+    let control = Session::create(&b.home.canonicalize()?.join("control"), s.meta.clone())?;
+    let off = b.run(&control, vec![crates()], false).await?;
+    let mut other = b.memory.memory()?;
+    let lock = other.board_transaction(TransactionBehavior::Immediate)?;
+    let on = b.run(&s, vec![crates()], true).await?;
+    lock.commit()?;
+    assert_eq!(on.answer, off.answer);
+    assert_eq!(on.transcript, off.transcript);
+    assert_eq!(on.result.unwrap_err().to_string(), "the store was busy");
+    assert!(b.workflows.get(ID)?.memory_steps.is_none());
     Ok(())
 }
 
@@ -556,7 +632,7 @@ async fn a_store_failure_never_changes_the_ordinary_run() -> Result<()> {
 }
 
 #[tokio::test]
-async fn recover_only_the_original_writers_transcript_on_next_bind() -> Result<()> {
+async fn recover_only_the_original_writers_transcript_on_next_flush() -> Result<()> {
     for damage in [
         "none",
         "moved",
@@ -748,19 +824,6 @@ async fn bounds_end_only_the_mirror_and_audit_the_prefix() -> Result<()> {
     Ok(())
 }
 
-// Binding is synchronous. Fail only this test thread, immediately after
-// the named durable operation, without replacing the store or workflow.
-thread_local! {
-    static INTERRUPT: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
-}
-pub(super) fn interrupt_retirement(step: &str) -> Result<(), StepFailure> {
-    if INTERRUPT.get() == step {
-        INTERRUPT.set("");
-        return Err(StepFailure::Unavailable);
-    }
-    Ok(())
-}
-
 #[tokio::test]
 async fn the_next_run_writes_after_each_interrupted_retirement_step() -> Result<()> {
     for step in ["forget", "create", "publish"] {
@@ -778,12 +841,15 @@ async fn the_next_run_writes_after_each_interrupted_retirement_step() -> Result<
             w.memory_steps = None;
             Ok(())
         })?;
-        INTERRUPT.set(step);
         let failed = b
-            .run(&b.session("interrupted")?, vec![crates()], true)
+            .run_scenario(
+                &b.session("interrupted")?,
+                vec![crates()],
+                true,
+                Scenario::Interrupt(step),
+            )
             .await?;
         assert_eq!(failed.result, Err(StepFailure::Unavailable), "{step}");
-        assert_eq!(INTERRUPT.get(), "");
         assert!(db.task_read(&session, &task).is_err());
         assert_eq!(
             b.workflows.get(ID)?.memory_steps.unwrap().generation,

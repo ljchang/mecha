@@ -111,13 +111,25 @@ impl OrdinaryMemory {
     }
     /// A conversation the server has closed or forgotten: its attachment,
     /// lease and store handle go with it, so another process may attach.
-    pub(super) fn detach(&self, session_id: &str, conversation: &str) {
+    /// Remove routes synchronously. Await the lease release only once the
+    /// caller has given up the sessions lock.
+    pub(super) fn detach(
+        &self,
+        session_id: &str,
+        conversation: &str,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
         self.router.release(conversation);
-        self.steps.drain();
+        self.steps.detach(session_id);
         if let Ok(mut chats) = self.chats.lock() {
             chats.remove(session_id);
         }
+        self.steps.drain(session_id)
     }
+
+    pub(super) fn detaching(&self, session_id: &str) -> bool {
+        self.steps.detaching(session_id)
+    }
+
     /// Begin a typed turn. `None` when this conversation has no memory or
     /// the turn cannot begin; the turn then runs unremembered, with no
     /// reader bound for it. `conversation` is the key the front end stamps

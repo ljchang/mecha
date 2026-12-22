@@ -17,17 +17,37 @@ use crate::{
     tool::todo::{PlanKey, TodoTool},
 };
 use anyhow::Context;
-use std::sync::mpsc;
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::mpsc,
+};
+use tokio::sync::watch;
 
-type Job = Box<dyn FnOnce() + Send>;
 type Failure = Result<(), StepFailure>;
+type Job = Box<dyn FnOnce() -> Failure + Send>;
 
-/// One FIFO per server. The only work on the answer path is routing and
-/// handing off the snapshots. Even a turn begun immediately after Done
-/// recovers *after* the previous flush. Backpressure costs the mirror.
+/// Only this session's worker runs its jobs. Dropping the sender signals
+/// idle after the last job has released its lease, even on early return.
+#[derive(Default)]
+struct Queue {
+    jobs: VecDeque<Job>,
+    running: Option<watch::Sender<()>>,
+    detached: bool,
+    warned: BTreeSet<StepFailure>,
+}
+
+#[derive(Default)]
+struct Queues {
+    sessions: HashMap<String, Queue>,
+    outstanding: usize,
+}
+
+/// A FIFO per native session, bounded across the server. A new turn's
+/// recovery follows the preceding flush. An unrelated chat's VACUUM
+/// cannot hold up a detach. Workers exit as soon as their queue is empty.
+#[derive(Default)]
 pub struct WebSteps {
-    jobs: mpsc::SyncSender<Job>,
-    warned: Arc<Mutex<BTreeSet<(String, StepFailure)>>>,
+    queues: Arc<Mutex<Queues>>,
 }
 
 pub struct WebStepTurn {
@@ -36,49 +56,59 @@ pub struct WebStepTurn {
     ready: mpsc::Receiver<Target>,
 }
 
-impl Default for WebSteps {
-    fn default() -> Self {
-        let (jobs, queue) = mpsc::sync_channel::<Job>(64);
-        // If spawn fails the disconnected queue takes the ordinary failure path.
-        let _ = std::thread::Builder::new()
-            .name("web-steps".into())
-            .spawn(move || {
-                for job in queue {
-                    job();
-                }
-            });
-        Self {
-            jobs,
-            warned: Arc::default(),
-        }
-    }
-}
-
 impl WebSteps {
-    fn warn(warned: &Mutex<BTreeSet<(String, StepFailure)>>, session: &str, reason: StepFailure) {
-        if reason == StepFailure::FeedbackOff
-            || warned
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert((session.into(), reason))
-        {
+    fn warn(queue: &mut Queue, reason: StepFailure) {
+        if queue.warned.insert(reason) {
             eprintln!("memory: steps were not stored ({reason})");
         }
     }
 
     fn submit(&self, session: &str, job: impl FnOnce() -> Failure + Send + 'static) {
-        let warned = self.warned.clone();
-        let id = session.to_owned();
-        if self
-            .jobs
-            .try_send(Box::new(move || {
-                if let Err(reason) = job() {
-                    Self::warn(&warned, &id, reason);
+        let mut queues = self.queues.lock().unwrap_or_else(|e| e.into_inner());
+        let full = queues.outstanding >= 64;
+        let queue = queues.sessions.entry(session.into()).or_default();
+        if full || queue.detached {
+            Self::warn(queue, StepFailure::Unavailable);
+            return;
+        }
+        if queue.running.is_none() {
+            let state = self.queues.clone();
+            let id = session.to_owned();
+            if std::thread::Builder::new()
+                .name("web-steps".into())
+                .spawn(move || Self::work(state, id))
+                .is_err()
+            {
+                Self::warn(queue, StepFailure::Unavailable);
+                return;
+            }
+            queue.running = Some(watch::channel(()).0);
+        }
+        queue.jobs.push_back(Box::new(job));
+        queues.outstanding += 1;
+    }
+
+    fn work(state: Arc<Mutex<Queues>>, id: String) {
+        let mut queues = state.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let queue = queues.sessions.get_mut(&id).expect("running queue");
+            let Some(job) = queue.jobs.pop_front() else {
+                if queue.detached {
+                    queues.sessions.remove(&id);
+                } else {
+                    queue.running = None;
                 }
-            }))
-            .is_err()
-        {
-            Self::warn(&self.warned, session, StepFailure::Unavailable);
+                return;
+            };
+            drop(queues);
+            // A panicking job must not strand later jobs or the detach waiter.
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+                .unwrap_or(Err(StepFailure::Unavailable));
+            queues = state.lock().unwrap_or_else(|e| e.into_inner());
+            queues.outstanding -= 1;
+            if let Err(reason) = result {
+                Self::warn(queues.sessions.get_mut(&id).expect("running queue"), reason);
+            }
         }
     }
 
@@ -105,7 +135,8 @@ impl WebSteps {
         {
             Ok(binding) => binding,
             Err(reason) => {
-                Self::warn(&self.warned, sid, reason);
+                let mut queues = self.queues.lock().unwrap_or_else(|e| e.into_inner());
+                Self::warn(queues.sessions.entry(sid.clone()).or_default(), reason);
                 return None;
             }
         };
@@ -149,14 +180,43 @@ impl WebSteps {
         });
     }
 
-    /// Release queued references to the attachment lease before a detach
-    /// can be followed by a forget or re-attach. Never called by a turn.
-    pub fn drain(&self) {
-        let (send, done) = mpsc::channel();
-        let _ = self.jobs.send(Box::new(move || {
-            let _ = send.send(());
-        }));
-        let _ = done.recv();
+    /// Stop accepting work and discard warning history at idle. The
+    /// worker owns its lease through cleanup even if the handler goes away.
+    pub fn detach(&self, session: &str) {
+        let mut queues = self.queues.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(queue) = queues.sessions.get_mut(session) {
+            if queue.running.is_some() {
+                queue.detached = true;
+            } else {
+                queues.sessions.remove(session);
+            }
+        }
+    }
+
+    pub fn detaching(&self, session: &str) -> bool {
+        self.queues
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sessions
+            .get(session)
+            .is_some_and(|q| q.detached)
+    }
+
+    /// Called outside the server's sessions lock. No marker needs to fit
+    /// in the queue, and only the named worker can delay this caller.
+    pub fn drain(&self, session: &str) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let done = self
+            .queues
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sessions
+            .get(session)
+            .and_then(|q| q.running.as_ref().map(watch::Sender::subscribe));
+        async move {
+            if let Some(mut done) = done {
+                let _ = done.changed().await;
+            }
+        }
     }
 }
 

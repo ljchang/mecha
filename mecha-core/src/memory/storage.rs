@@ -410,8 +410,13 @@ pub(super) fn connect_with_wait(
         conn.query_row("SELECT count(*) FROM main.sqlite_schema", [], |row| {
             row.get::<_, i64>(0)
         })
-        .map_err(|_| {
-            anyhow::anyhow!("encrypted memory schema unavailable with the selected key")
+        .map_err(|error| {
+            // A competing exclusive lock says nothing about the selected key.
+            if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) {
+                error.into()
+            } else {
+                anyhow::anyhow!("encrypted memory schema unavailable with the selected key")
+            }
         })?;
     }
     Ok(conn)

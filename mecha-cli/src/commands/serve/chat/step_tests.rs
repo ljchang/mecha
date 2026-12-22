@@ -178,7 +178,7 @@ async fn only_remembered_web_turns_write_on_the_shared_server() -> Result<()> {
     let persona = mecha_core::persona::agent::registry_for(bound.agent.registry(), &settings);
     assert!(persona.registry.get("todo").is_none());
     assert!(persona.registry.get("goal_context").is_none());
-    memory.detach(&sid, "left");
+    memory.detach(&sid, "left").await;
     let writers = db
         .prepare("SELECT turn_id FROM plan_operation WHERE state='audited'")?
         .query_map([], |row| row.get::<_, String>(0))?
@@ -250,7 +250,7 @@ async fn failed_step_audit_preserves_the_answer_transcript_and_todo_endpoint() -
     db.execute_batch("CREATE TRIGGER stop_audit BEFORE UPDATE ON plan_operation BEGIN SELECT RAISE(ABORT,'interrupted'); END;")?;
     let sid = test_open_session(&chat, "on").await;
     let on = run(&chat, "on").await?;
-    memory.detach(&sid, "on");
+    memory.detach(&sid, "on").await;
     assert_eq!(
         db.query_row(
             "SELECT count(*) FROM plan_operation WHERE state='pending'",
@@ -261,5 +261,77 @@ async fn failed_step_audit_preserves_the_answer_transcript_and_todo_endpoint() -
     );
     assert_eq!(on, off);
     assert_eq!(transcript(test_transcript(&chat, "on").await)?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn releasing_chat_steps_yields_the_runtime_and_sessions_lock_during_recovery() -> Result<()> {
+    use tokio::time::{timeout, Duration};
+    let home = crate::testenv::HomeGuard::new("web-steps-release");
+    let (chat, db) = server(&home.dir)?;
+    let memory = chat.ordinary_memory.as_ref().unwrap();
+    let sid = test_open_session(&chat, "left").await;
+    let other = test_open_session(&chat, "right").await;
+    let session = chat.sessions.lock().await["left"]
+        .ordinary()
+        .unwrap()
+        .session
+        .kept()
+        .unwrap()
+        .clone();
+    // Leave a real pending audit. A reserved write lock allows the next
+    // reader to bind but holds recovery at its IMMEDIATE transaction.
+    db.execute_batch("CREATE TRIGGER stop_audit BEFORE UPDATE ON plan_operation BEGIN SELECT RAISE(ABORT,'interrupted'); END;")?;
+    run(&chat, "left").await?;
+    memory.detach(&sid, "left").await;
+    db.execute_batch("DROP TRIGGER stop_audit")?;
+    memory.attach(&session, &session.meta.workspace, true)?;
+    db.execute_batch("BEGIN IMMEDIATE")?;
+    let owner = OwnerInput::new(OwnerSource::AuthenticatedWeb, "Count crates".into())?;
+    let bound = chat.follower.current();
+    let turn = memory
+        .begin(&session, "left", Some(&owner), bound.todo.as_deref())
+        .unwrap();
+    drop(turn);
+    let release = chat.release_recorded(&sid);
+    tokio::pin!(release);
+    assert!(timeout(Duration::from_millis(50), &mut release)
+        .await
+        .is_err());
+    assert!(memory.detaching(&sid));
+    {
+        let mut sessions = chat
+            .sessions
+            .try_lock()
+            .expect("release held the sessions lock");
+        let (status, _) = resume_locked(&chat, &mut sessions, &sid, true, true).unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+    }
+    assert!(chat.release_recorded(&sid).await.is_err());
+    assert_eq!(
+        timeout(Duration::from_secs(1), chat.release_recorded(&other))
+            .await?
+            .unwrap()
+            .as_deref(),
+        Some("right")
+    );
+    db.execute_batch("COMMIT")?;
+    assert_eq!(
+        timeout(Duration::from_secs(2), release)
+            .await?
+            .unwrap()
+            .as_deref(),
+        Some("left")
+    );
+    assert!(!memory.detaching(&sid));
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM plan_operation WHERE state='audited'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        1
+    );
+    memory.attach(&session, &session.meta.workspace, true)?;
     Ok(())
 }

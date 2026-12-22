@@ -894,6 +894,16 @@ impl ChatState {
     /// its last writes. Answers the key it was held under.
     pub(super) async fn release_recorded(&self, id: &str) -> Result<Option<String>, &'static str> {
         let mut sessions = self.sessions.lock().await;
+        // A second archive or delete can arrive after removal from the
+        // map but before the first release has finished its last audit.
+        #[cfg(feature = "memory-prototype")]
+        if self
+            .ordinary_memory
+            .as_ref()
+            .is_some_and(|m| m.detaching(id))
+        {
+            return Err("this conversation is still closing");
+        }
         #[cfg(feature = "memory-prototype")]
         if sessions
             .values()
@@ -928,13 +938,19 @@ impl ChatState {
             .expect("found above");
         ws.questions.shutdown();
         #[cfg(feature = "memory-prototype")]
-        if let Some(memory) = &self.ordinary_memory {
-            memory.detach(ws.session.id(), &key);
-        }
+        let detached = self
+            .ordinary_memory
+            .as_ref()
+            .map(|memory| memory.detach(ws.session.id(), &key));
         if let Ok(mut routes) = self.routes.lock() {
             routes.remove(&key);
         }
         forget_chat_state(&self.follower.current(), &key);
+        drop(sessions);
+        #[cfg(feature = "memory-prototype")]
+        if let Some(done) = detached {
+            done.await;
+        }
         Ok(Some(key))
     }
 
@@ -2875,8 +2891,11 @@ pub(super) async fn release_task_conversation(
     if let Some(why) = held_busy(&chat, &sessions, &key) {
         anyhow::bail!("{why}, then hand it over");
     }
-    release_locked(&chat, &mut sessions, &key)
-        .ok_or_else(|| anyhow::anyhow!("no open conversation for {task_id}"))
+    let (id, detached) = release_locked(&chat, &mut sessions, &key)
+        .ok_or_else(|| anyhow::anyhow!("no open conversation for {task_id}"))?;
+    drop(sessions);
+    detached.await;
+    Ok(id)
 }
 
 /// Whether this conversation is a board task's, however it was opened.
@@ -2924,7 +2943,10 @@ fn release_locked(
     chat: &ChatState,
     sessions: &mut HashMap<String, ChatSlot>,
     key: &str,
-) -> Option<String> {
+) -> Option<(
+    String,
+    impl std::future::Future<Output = ()> + Send + 'static,
+)> {
     let id = sessions
         .get(key)
         .and_then(ChatSlot::ordinary)?
@@ -2933,13 +2955,19 @@ fn release_locked(
         .to_string();
     sessions.remove(key).and_then(ChatSlot::into_ordinary);
     #[cfg(feature = "memory-prototype")]
-    if let Some(memory) = &chat.ordinary_memory {
-        memory.detach(&id, key);
-    }
+    let detached = chat
+        .ordinary_memory
+        .as_ref()
+        .map(|memory| memory.detach(&id, key));
     if let Ok(mut routes) = chat.routes.lock() {
         routes.remove(key);
     }
-    Some(id)
+    Some((id, async move {
+        #[cfg(feature = "memory-prototype")]
+        if let Some(done) = detached {
+            done.await;
+        }
+    }))
 }
 
 /// Give up every copy this process holds of a task's conversation, and name
@@ -3009,7 +3037,13 @@ pub(super) async fn release_for_task_run(
             by_record = release_locked(&chat, &mut sessions, key);
         }
     }
-    Ok(under_its_key.or(by_record))
+    drop(sessions);
+    let mut released = None;
+    for (id, detached) in [under_its_key, by_record].into_iter().flatten() {
+        detached.await;
+        released.get_or_insert(id);
+    }
+    Ok(released)
 }
 
 /// Whether a conversation held here is recorded as `task_id`'s own
@@ -7586,6 +7620,19 @@ fn resume_locked(
     // marker names the full id, so a guard asked with the prefix would match
     // nothing (review of #907).
     let full = Session::id_of(&path).unwrap_or_else(|| id.to_string());
+    // A concurrent release still owns the lease. Falling back to an
+    // unremembered resume here would lose memory for the entire chat.
+    #[cfg(feature = "memory-prototype")]
+    if chat
+        .ordinary_memory
+        .as_ref()
+        .is_some_and(|m| m.detaching(&full))
+    {
+        return Err((
+            StatusCode::CONFLICT,
+            "this conversation is still closing\n".into(),
+        ));
+    }
     if let Some(task) = crate::commands::tasks::markers()
         .ok()
         .and_then(|m| m.live_writer_of(&full))
@@ -7769,7 +7816,9 @@ fn resume_locked(
             .map(|ws| ws.session.id().to_string()),
     ) {
         if squatting != session.meta.id {
-            memory.detach(&squatting, &key);
+            // This empty placeholder has no turn to hand over. Any
+            // outstanding recovery releases its own lease in the worker.
+            drop(memory.detach(&squatting, &key));
         }
     }
     // What the owner last set this chat to, not this process's guess

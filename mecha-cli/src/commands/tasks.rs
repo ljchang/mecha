@@ -3259,7 +3259,7 @@ fn recording_reason(error: &anyhow::Error) -> &'static str {
 }
 
 #[cfg(feature = "memory-prototype")]
-use mecha_core::memory_session::{SessionMemory, StepFailure, StepReport, StepRestart, TaskSteps};
+use mecha_core::memory_session::{SessionMemory, StepFailure, StepReport, TaskSteps};
 
 #[cfg(feature = "memory-prototype")]
 pub(super) enum RecordingWarning {
@@ -3293,6 +3293,12 @@ pub(super) fn begin_task_memory(
     {
         return state;
     }
+    // Handed-over chats keep their native kind. Only task sessions
+    // qualify for observations, but both can write board steps.
+    let record = session.meta.kind == Some(mecha_core::session::SessionKind::Task);
+    if !record && prepared.todo.is_none() {
+        return state;
+    }
     let open = || -> Result<_> {
         let request = mecha_core::memory_home::request(&mecha_core::work::mecha_home()?)?;
         SessionMemory::open(&request, &prepared.workspace)
@@ -3301,17 +3307,17 @@ pub(super) fn begin_task_memory(
         Ok(memory) => memory,
         Err(error) => {
             tracing::debug!(%error, "task memory store unavailable");
+            let reason = StepFailure::from(error);
             if prepared.todo.is_some() {
-                state.failure = Some(StepFailure::Unavailable);
-            } else {
-                state.warning = Some(RecordingWarning::Failed("the store is unavailable".into()));
+                state.failure = Some(reason);
+            }
+            if record {
+                state.warning = Some(RecordingWarning::Failed(reason.to_string()));
             }
             return state;
         }
     };
-    // Handed-over chats keep their native kind. Only task sessions
-    // qualify for observations, but both can write board steps.
-    if session.meta.kind == Some(mecha_core::session::SessionKind::Task) {
+    if record {
         match super::memory_profile::RunMemory::begin_task(
             memory.clone(),
             prepared,
@@ -3350,12 +3356,7 @@ impl TaskMemory {
             return;
         }
         match store.bind_task_steps(session, id, run.run_id(), todo, tools, workflows) {
-            Ok(steps) => {
-                if let Some(reason) = steps.as_ref().and_then(TaskSteps::restart) {
-                    eprintln!("memory: this task's stored steps were started again ({reason})");
-                }
-                self.steps = steps;
-            }
+            Ok(steps) => self.steps = steps,
             Err(reason) => self.failure = Some(reason),
         }
     }
@@ -3377,14 +3378,11 @@ impl Drop for TaskMemory {
         // main can exit immediately on a command error.
         if let Some(worker) = self.worker.take() {
             let report = worker.join().unwrap_or(StepReport {
-                history_restarted: false,
+                restart: None,
                 result: Err(StepFailure::Unavailable),
             });
-            if report.history_restarted {
-                eprintln!(
-                    "memory: this task's stored steps were started again ({})",
-                    StepRestart::HistoryLimit
-                );
+            if let Some(reason) = report.restart {
+                eprintln!("memory: this task's stored steps were started again ({reason})");
             }
             match report.result {
                 Ok(0) => {}
@@ -3393,6 +3391,13 @@ impl Drop for TaskMemory {
             }
         }
         if let Some(reason) = self.failure {
+            if matches!(&self.warning, Some(RecordingWarning::Failed(other)) if *other == reason.to_string())
+            {
+                eprintln!(
+                    "memory: this run was not recorded and its steps were not stored ({reason})"
+                );
+                return;
+            }
             eprintln!("memory: steps were not stored ({reason})");
         }
         match &self.warning {
@@ -3401,13 +3406,10 @@ impl Drop for TaskMemory {
                     "memory: recording is pending. Retry with `mecha memory-session retry {id}`"
                 );
             }
-            Some(RecordingWarning::Failed(reason))
-                if self.failure != Some(StepFailure::Unavailable)
-                    || reason != "the store is unavailable" =>
-            {
+            Some(RecordingWarning::Failed(reason)) => {
                 eprintln!("memory: this run was not recorded ({reason})");
             }
-            _ => {}
+            None => {}
         }
     }
 }
@@ -4992,8 +4994,8 @@ mod tests {
 
     #[cfg(feature = "memory-prototype")]
     #[test]
-    fn task_steps_report_both_failures_unless_the_store_is_unavailable_to_both() -> Result<()> {
-        use mecha_core::memory_session::StepFailure::*;
+    fn task_steps_combine_matching_failures_and_report_distinct_reasons() -> Result<()> {
+        use mecha_core::memory_session::{StepFailure::*, StepRestart};
         const CHILD: &str = "MECHA_TEST_STEP_ERRORS";
         if std::env::var_os(CHILD).is_some() {
             let mut bind = TaskMemory::default();
@@ -5006,6 +5008,7 @@ mod tests {
                 Unverified,
                 Oversize,
                 Busy,
+                StoreBusy,
                 WrongList,
                 Workflow,
                 Generation,
@@ -5018,7 +5021,7 @@ mod tests {
             ] {
                 let mut run = TaskMemory::default();
                 run.worker = Some(std::thread::spawn(move || StepReport {
-                    history_restarted: false,
+                    restart: None,
                     result: Err(reason),
                 }));
                 run.warning = match reason {
@@ -5031,7 +5034,7 @@ mod tests {
             }
             let mut pending = TaskMemory::default();
             pending.worker = Some(std::thread::spawn(|| StepReport {
-                history_restarted: true,
+                restart: Some(StepRestart::HistoryLimit),
                 result: Err(Unavailable),
             }));
             pending.warning = Some(RecordingWarning::Pending("lamp-run".into()));
@@ -5049,7 +5052,7 @@ mod tests {
         assert_eq!(
             String::from_utf8(child.stderr)?,
             concat!(
-                "memory: steps were not stored (the store is unavailable)\n",
+                "memory: this run was not recorded and its steps were not stored (the store is unavailable)\n",
                 "memory: steps were not stored (the store is unavailable)\n",
                 "memory: this run was not recorded (the source could not be verified)\n",
                 "memory: steps were not stored (planning is not enabled in the store)\n",
@@ -5057,6 +5060,7 @@ mod tests {
                 "memory: steps were not stored (the list is larger than the store keeps)\n",
                 "memory: steps were not stored (another writer holds this task's list)\n",
                 "memory: this run was not recorded (the store is unavailable)\n",
+                "memory: steps were not stored (the store was busy)\n",
                 "memory: steps were not stored (the step list belongs to a different conversation)\n",
                 "memory: steps were not stored (the workflow changed)\n",
                 "memory: steps were not stored (the stored list could not be identified)\n",
