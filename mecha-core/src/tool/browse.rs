@@ -35,8 +35,10 @@ use tokio::sync::{Mutex, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 use crate::browser::chrome::{Chrome, Launcher};
+use crate::browser::control::Control;
 use crate::browser::page::Page;
 use crate::browser::proxy::{Policy, Refusal};
+use crate::browser::record::{Recorder, Step};
 use crate::subagent::{Subagent, SubagentProfile};
 use crate::tool::{Capabilities, Tool, ToolCtx, ToolOutput};
 
@@ -102,6 +104,37 @@ pub fn driver_profile() -> SubagentProfile {
 struct Live {
     chrome: Chrome,
     page: Page,
+    /// The last outline the driver was shown, for saying what a reference
+    /// was in the owner's record.
+    outline: String,
+}
+
+/// The line of `outline` that carries `[reference]`, without it.
+fn line_of(outline: &str, reference: &str) -> String {
+    let mark = format!("[{}]", reference.trim());
+    outline
+        .lines()
+        .find_map(|line| line.trim().strip_suffix(&mark))
+        .map(|line| line.trim().to_string())
+        .unwrap_or_else(|| reference.to_string())
+}
+
+/// What a call does, for the owner's record, before the page has answered.
+fn step_of(action: &str, input: &Value, outline: &str) -> Step {
+    Step {
+        action: action.into(),
+        on: match action {
+            "open" => arg(input, "address").unwrap_or_default().into(),
+            "click" | "type" | "choose" => line_of(outline, arg(input, "ref").unwrap_or_default()),
+            _ => String::new(),
+        },
+        with: match action {
+            "type" => arg(input, "text").unwrap_or_default().into(),
+            "choose" => arg(input, "option").unwrap_or_default().into(),
+            _ => String::new(),
+        },
+        ..Step::default()
+    }
 }
 
 /// The browser, as a driver's tool. One per driver run: dropped with the
@@ -123,8 +156,14 @@ impl BrowserTool {
         }
     }
 
-    // Only the real-browser tests, which are Linux's, give it a policy.
-    #[cfg(all(test, target_os = "linux"))]
+    // Only the real-browser tests give it a policy.
+    #[cfg(all(
+        test,
+        any(
+            target_os = "linux",
+            all(target_os = "macos", feature = "macos-vm-tests")
+        )
+    ))]
     fn with_policy(launcher: Launcher, policy: Policy) -> Self {
         BrowserTool {
             policy: Some(policy),
@@ -143,6 +182,20 @@ impl BrowserTool {
 
 fn arg<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
     input.get(key).and_then(Value::as_str)
+}
+
+/// Why the address `step` opened was refused, if it was, from the refusals
+/// made during it. A page's own refused request is not the step's failure.
+fn refused_address(step: &Step, refusals: &[Refusal]) -> Option<String> {
+    if step.action != "open" {
+        return None;
+    }
+    let url = reqwest::Url::parse(step.on.trim()).ok()?;
+    let host = url.host_str()?;
+    refusals
+        .iter()
+        .find(|r| r.host == host)
+        .map(|r| format!("this address is refused: {}", r.reason.describe()))
 }
 
 /// The proxy's refusals, as a line the driver reads.
@@ -229,6 +282,16 @@ impl Tool for BrowserTool {
             return Ok(ToolOutput::err("missing required string argument `action`"));
         };
         let mut live = self.live.lock().await;
+        let control = ctx.browse_control.as_deref();
+        // Waits here while the owner has the browser paused or in hand, and
+        // holds the page until this step's reading is taken.
+        let turn = match control {
+            Some(control) => match control.turn(ctx.cancel.as_ref()).await {
+                Ok(turn) => Some(turn),
+                Err(why) => return Ok(ToolOutput::err(format!("{why:#}"))),
+            },
+            None => None,
+        };
         if live.is_none() {
             // Off the runtime's threads: on a Mac the preflight is the
             // sweep, which runs `container` and waits for each VM it
@@ -259,13 +322,42 @@ impl Tool for BrowserTool {
                     )))
                 }
             };
-            *live = Some(Live { chrome, page });
+            if let Some(control) = control {
+                control.hands(Some(page.hands()));
+            }
+            *live = Some(Live {
+                chrome,
+                page,
+                outline: String::new(),
+            });
         }
-        let Some(Live { chrome, page }) = live.as_mut() else {
+        let Some(Live {
+            chrome,
+            page,
+            outline,
+        }) = live.as_mut()
+        else {
             return Ok(ToolOutput::err("the browser is not running"));
         };
+        let record = ctx.browse_record.as_deref();
+        let mut step = record.map(|_| step_of(action, &input, outline));
+        // The model chose this from a page the owner has since changed.
+        let stale = turn.as_ref().is_some_and(|t| t.changed);
+        if stale {
+            page.forget_refs();
+            if !matches!(action, "open" | "read") {
+                step = record.map(|_| Step {
+                    action: "handed back".into(),
+                    ..Step::default()
+                });
+            }
+        }
 
         let acted = match action {
+            "click" | "type" | "choose" | "back" if stale => Err(anyhow::anyhow!(
+                "the owner used the browser in the meantime, so this was not done. The page as \
+                 they left it is below"
+            )),
             "open" => match arg(&input, "address") {
                 Some(address) => page.goto(address).await,
                 None => return Ok(ToolOutput::err("`open` needs an `address`")),
@@ -301,7 +393,38 @@ impl Tool for BrowserTool {
         // The page as it now stands, whatever the action did: after a failed
         // click the model still needs fresh references.
         let reading = page.read().await;
-        let refusals = refused(&chrome.refusals());
+        // Taking them empties the list, so once, for the record and the driver.
+        let refusals = chrome.refusals();
+        if let (Some(record), Some(mut step)) = (record, step.take()) {
+            match &reading {
+                Ok(reading) => {
+                    step.address = reading.url.clone();
+                    step.title = reading.title.clone();
+                    // A step put aside for the owner's is not a failure.
+                    step.error = acted
+                        .as_ref()
+                        .err()
+                        .filter(|_| step.action != "handed back")
+                        .map(|e| format!("{e:#}"))
+                        .or_else(|| {
+                            // The browser shows a refused address as a page of
+                            // its own, so the opening reads as done.
+                            refused_address(&step, &refusals)
+                        });
+                }
+                Err(e) => step.error = Some(format!("the browser stopped answering: {e:#}")),
+            }
+            // A page that did not answer has no picture to wait for.
+            let picture = match &reading {
+                Ok(_) => page.picture().await,
+                Err(_) => Err(anyhow::anyhow!("the browser is gone")),
+            };
+            record.step(step, picture.ok().as_deref());
+        }
+        if let Ok(reading) = &reading {
+            outline.clone_from(&reading.text);
+        }
+        let refusals = refused(&refusals);
         let text = match (acted, reading) {
             (Ok(()), Ok(reading)) => format!("{}{refusals}", reading.render()),
             // A failure is an error, page and all: the step verifier and the
@@ -314,10 +437,35 @@ impl Tool for BrowserTool {
                 // The wire is gone: the next call starts a new browser.
                 let why = format!("the browser stopped answering: {e:#}{refusals}");
                 *live = None;
+                if let Some(control) = control {
+                    control.hands(None);
+                }
                 return Ok(ToolOutput::err(why).from_outside());
             }
         };
         Ok(ToolOutput::ok(text).from_outside())
+    }
+}
+
+/// The owner's record of this browse, where the run says whose it is. A
+/// record that cannot be started is a warning, never a browse refused.
+fn record_for(input: &Value, ctx: &ToolCtx) -> Option<Arc<Recorder>> {
+    let session = ctx.browse_session.as_deref()?;
+    let started = crate::work::mecha_home().and_then(|home| {
+        Recorder::start(
+            &crate::browser::record::root_under(&home),
+            session,
+            ctx.call_id.as_deref(),
+            arg(input, "task").unwrap_or_default(),
+            chrono::Utc::now(),
+        )
+    });
+    match started {
+        Ok(recorder) => Some(Arc::new(recorder)),
+        Err(e) => {
+            tracing::warn!("this browse keeps no step record: {e:#}");
+            None
+        }
     }
 }
 
@@ -386,7 +534,15 @@ impl Tool for Browse {
             )));
         };
         let driver = (self.build)()?;
-        driver.call(input, ctx).await
+        let mut ctx = ctx.clone();
+        ctx.browse_record = record_for(&input, &ctx);
+        ctx.browse_control = ctx.browse_record.as_deref().and_then(|record| {
+            Control::serve(record.dir())
+                .inspect_err(|e| tracing::warn!("this browse has no live view: {e:#}"))
+                .ok()
+                .map(Arc::new)
+        });
+        driver.call(input, &ctx).await
         // The driver drops here, its registry with it, and the browser with
         // that: a new profile every call, and nothing kept.
     }
@@ -396,6 +552,117 @@ impl Tool for Browse {
 #[cfg(all(test, target_os = "linux"))]
 #[path = "browse_gate.rs"]
 mod gate;
+
+/// The live view's gate with a real browser (`docs/BROWSER-DESIGN.md` §10
+/// step 2), the same on both walls: the owner looks, takes the controls,
+/// uses the page, hands it back, and the model's step chosen from the page
+/// before is not done to the page after. `address` serves [`TAKEN_PAGE`].
+#[cfg(all(
+    test,
+    any(
+        target_os = "linux",
+        all(target_os = "macos", feature = "macos-vm-tests")
+    )
+))]
+pub(crate) mod taking_over {
+    use super::*;
+    use crate::browser::control::{ask, Act, Mode, Request};
+    use crate::browser::record::{read, root_under};
+    use std::time::Duration;
+
+    /// The box is the top half of the window, the button the bottom.
+    pub(crate) const TAKEN_PAGE: &str = "<!doctype html><title>take</title>\
+        <style>body{margin:0}input,button{display:block;width:100vw;height:50vh;\
+        box-sizing:border-box}</style><input aria-label=box><button \
+        onclick=\"this.textContent='pressed '+document.querySelector('input').value\">Go</button>";
+
+    fn button(text: &str) -> String {
+        let line = text.lines().find(|l| l.contains("button \"")).unwrap();
+        let open = line.rfind('[').unwrap();
+        line[open + 1..].trim_end_matches(']').to_string()
+    }
+
+    pub(crate) async fn check(launcher: Launcher, policy: Policy, address: &str) {
+        // A socket's path is short, and a test directory's is not.
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let home = std::path::PathBuf::from(format!("/tmp/mecha-take-{}", &id[..8]));
+        let root = root_under(&home);
+        let recorder =
+            Arc::new(Recorder::start(&root, "s-1", None, "a task", chrono::Utc::now()).unwrap());
+        let dir = recorder.dir().to_path_buf();
+        let control = Arc::new(Control::serve(&dir).unwrap());
+        let ctx = ToolCtx {
+            browse_record: Some(Arc::clone(&recorder)),
+            browse_control: Some(Arc::clone(&control)),
+            ..ToolCtx::default()
+        };
+        let tool = BrowserTool::with_policy(launcher, policy);
+        let asked = |request: Request| {
+            let dir = dir.clone();
+            async move {
+                let reply = ask(&dir, &request).await.unwrap().unwrap();
+                assert_eq!(reply.refused, None, "{request:?}");
+                reply
+            }
+        };
+        assert_eq!(asked(Request::Look).await.picture, None);
+        let open = json!({"action": "open", "address": address});
+        let opened = tool.call(open, &ctx).await.unwrap();
+        assert!(!opened.is_error, "{}", opened.content);
+        let look = asked(Request::Look).await;
+        assert_eq!(look.address.as_deref(), Some(address));
+        assert!(
+            look.picture.is_some_and(|p| p.starts_with("/9j/")),
+            "a JPEG"
+        );
+
+        assert_eq!(asked(Request::Take).await.mode, Mode::Yours);
+        let click = |text: &str| json!({"action": "click", "ref": button(text)});
+        let waiting = tool.call(click(&opened.content), &ctx);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(500), waiting)
+                .await
+                .is_err(),
+            "the model acted while the owner had the controls"
+        );
+        let text = "owner words".to_string();
+        asked(Request::Act {
+            acts: vec![
+                Act::Click { x: 0.5, y: 0.25 },
+                Act::Text { text },
+                Act::Click { x: 0.5, y: 0.75 },
+            ],
+        })
+        .await;
+        asked(Request::Resume).await;
+
+        let stale = tool.call(click(&opened.content), &ctx).await.unwrap();
+        assert!(stale.is_error && stale.external, "{}", stale.content);
+        assert!(stale.content.contains("the owner used the browser"));
+        assert!(
+            stale.content.contains("pressed owner words"),
+            "{}",
+            stale.content
+        );
+        // The control: chosen from the page as it is, the same step is done.
+        let again = tool.call(click(&stale.content), &ctx).await.unwrap();
+        assert!(!again.is_error, "{}", again.content);
+
+        let missing = json!({"action": "click", "ref": "e999"});
+        assert!(tool.call(missing, &ctx).await.unwrap().is_error);
+        let id = dir.file_name().unwrap().to_str().unwrap();
+        let (listed, steps) = read(&root, id).unwrap().unwrap();
+        let actions: Vec<&str> = steps.iter().map(|s| s.action.as_str()).collect();
+        assert_eq!(actions, ["open", "handed back", "click", "click"]);
+        assert!(listed.running && listed.failed == 1 && steps.iter().all(|s| s.shot));
+        assert!(steps[3].error.is_some());
+
+        drop((ctx, control, tool));
+        assert!(ask(&dir, &Request::Look).await.unwrap().is_none());
+        drop(recorder);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -463,6 +730,25 @@ mod tests {
         assert_eq!(caps.egress, Egress::Chosen);
         assert!(caps.untrusted_input);
         assert!(!caps.private_data);
+    }
+
+    /// The browser shows a refused address as a page, so the step says it
+    /// failed; a request the page itself made and lost is not the step's.
+    #[test]
+    fn a_step_that_opened_a_refused_address_did_not_work() {
+        use crate::browser::proxy::Reason;
+        let refusals = [Refusal {
+            host: "192.168.77.1".into(),
+            port: 80,
+            reason: Reason::Internal,
+        }];
+        let step = |action: &str, address: &str| {
+            step_of(action, &json!({"address": address, "ref": "e1"}), "")
+        };
+        let refused = |s: Step| refused_address(&s, &refusals).is_some();
+        assert!(refused(step("open", "http://192.168.77.1/")));
+        assert!(!refused(step("open", "https://example.com/")));
+        assert!(!refused(step("click", "http://192.168.77.1/")));
     }
 
     #[test]
@@ -546,6 +832,40 @@ mod tests {
 
     /// With a real browser: the tool opens a page, acts on it, and every
     /// result is marked as from outside; a refused host is named in it.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn the_owner_takes_over_a_browse_and_hands_it_back() {
+        use std::net::SocketAddr;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let Some(launcher) = crate::browser::chrome::tests::real_launcher() else {
+            return;
+        };
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.read(&mut buf).await;
+                    let body = taking_over::TAKEN_PAGE;
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        let policy = Policy::for_tests(
+            move |_, port| vec![SocketAddr::from(([127, 0, 0, 1], port))],
+            |host| host == "site.example",
+        );
+        let address = format!("http://site.example:{port}/");
+        taking_over::check(launcher, policy, &address).await;
+    }
+
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn the_tool_drives_a_real_page() {

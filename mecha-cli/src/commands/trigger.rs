@@ -1655,6 +1655,7 @@ async fn run_agent(
     if let Some(route) = &prepared.agent.context().outbox {
         route.set_session_id(&session.meta.id);
     }
+    prepared.agent.ctx_mut().browse_session = Some(session.meta.id.clone());
     // The trigger's name is its producer, so `message_send` to this name
     // reaches tomorrow's run of it — and this run claims whatever was left
     // for it since last time. Unattended, so the resolved inbound default is

@@ -192,6 +192,9 @@ async fn accept(opts: &GlobalOpts, id: &str) -> Result<BrowseProposal> {
     // message is the text they released, and its registry holds no reader.
     ctx.taint = Some(Taint::default());
     ctx.recorded_taint = ctx.taint;
+    // The steps belong to the chat that asked, at the call that asked.
+    ctx.browse_session = Some(p.session_id.clone());
+    ctx.call_id = Some(p.call_id.clone());
 
     let (p, run) = store.start(&p.id, Utc::now())?;
     let input = serde_json::json!({ "task": p.task });

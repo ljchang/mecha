@@ -948,6 +948,19 @@ pub struct ToolCtx {
     /// incognito chat — and a consumer must refuse rather than guess, never
     /// point at the wrong transcript.
     pub recorded_session: Option<String>,
+    /// The transcript a browse's step record belongs to
+    /// (`crate::browser::record`), so the owner finds it from the run and
+    /// forgetting the run removes it. Every front end that records a session
+    /// sets it. `None` keeps no record: an incognito chat, an eval case.
+    ///
+    /// Not [`ToolCtx::recorded_session`]: that says an answer can come *back*
+    /// to this conversation, which a schedule's cannot.
+    pub browse_session: Option<String>,
+    /// The record of the browse this context belongs to, set by `browse` for
+    /// its driver and by nothing else.
+    pub browse_record: Option<Arc<crate::browser::record::Recorder>>,
+    /// The owner's live view of that browse, set beside it.
+    pub browse_control: Option<Arc<crate::browser::control::Control>>,
     pub shell_timeout: std::time::Duration,
     pub security: SecurityConfig,
     /// The byte budget one *turn's* tool results share, divided equally
@@ -1400,6 +1413,9 @@ impl Default for ToolCtx {
             grants: crate::grant::Grants::default(),
             conversation: None,
             recorded_session: None,
+            browse_session: None,
+            browse_record: None,
+            browse_control: None,
             shell_timeout: std::time::Duration::from_secs(120),
             security: SecurityConfig::default(),
             output_budget_bytes: 24_000,
@@ -1596,6 +1612,7 @@ impl ToolCtx {
             spill_dir: Some(spill),
             workspace,
             grants: crate::grant::Grants::none(),
+            browse_session: None,
             ..self.clone()
         }
     }

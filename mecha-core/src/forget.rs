@@ -58,6 +58,8 @@ pub struct Roots {
     /// holds the conversation's words as a prompt, and goes with it.
     pub job_proposals: PathBuf,
     pub browse_proposals: PathBuf,
+    /// What each browse did, with pictures (`crate::browser::record`).
+    pub browser_runs: PathBuf,
     pub messages: PathBuf,
     pub learning: PathBuf,
     pub harness: PathBuf,
@@ -109,6 +111,7 @@ impl Roots {
             followups: crate::followup::FollowUpStore::default_root()?,
             job_proposals: crate::job_proposal::JobProposalStore::default_root()?,
             browse_proposals: crate::browse_proposal::BrowseProposalStore::default_root()?,
+            browser_runs: crate::browser::record::root_under(&home),
             messages: crate::mailbox::MailboxStore::default_root()?,
             learning: crate::learning::LearningStore::default_root()?,
             harness: crate::learning::LearningStore::default_root()?.join("harness"),
@@ -139,6 +142,7 @@ impl Roots {
             followups: home.join("followups"),
             job_proposals: home.join("job-proposals"),
             browse_proposals: home.join("browse-proposals"),
+            browser_runs: crate::browser::record::root_under(home),
             messages: home.join("messages"),
             learning: home.join("learning"),
             harness: home.join("learning").join("harness"),
@@ -670,10 +674,14 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
             remove_items(&roots.browse_proposals, |v| field_is(v, "session_id", id))
                 .map(|v| v.len()),
         );
+        report.attempt(
+            "browser step records",
+            crate::browser::record::forget(&roots.browser_runs, id),
+        );
     } else {
         report.errors.push(
-            "outbox, questions, follow-ups, proposed jobs and proposed browses: kept until \
-             the stores above finish, for the retry"
+            "outbox, questions, follow-ups, proposed jobs, proposed browses and browser steps: \
+             kept until the stores above finish, for the retry"
                 .into(),
         );
     }
@@ -1283,6 +1291,7 @@ fn still_naming(roots: &Roots, id: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
         &roots.followups,
         &roots.job_proposals,
         &roots.browse_proposals,
+        &roots.browser_runs,
         &roots.messages,
         &roots.learning,
         &roots.harness,

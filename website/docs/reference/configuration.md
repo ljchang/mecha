@@ -549,7 +549,7 @@ Off, the cards show no thumbs, Regenerate is as it was, and nothing is
 recorded. Its settings are
 [`[image_learning]`](#image_learning).
 
-`browser` defaults off, and works on Linux only for now. On, a
+`browser` defaults off, and works on Linux and on Apple silicon Macs. On, a
 conversation is offered `browse`: a separate run that drives a web browser
 for one task and answers in prose. The browser is signed in nowhere, gets a
 new profile for every task, and runs in a jail with no network of its own:
@@ -559,6 +559,14 @@ local networks, whatever a page asks. The default interlock refuses
 first page loads, because the browser would bring in outside content.
 `[security] blocked_domains` and `allowed_domains` apply to it. `mecha eval`
 turns it off (`--no-browse`).
+
+While a browse runs, its row in the web chat and its card in Autopilot show
+the page. You can pause it, take the controls and hand them back; a pause
+nobody returns to for 30 minutes ends the browse. Do not sign in there: the
+assistant sees the page you hand back. Each step is kept with a picture of
+the page under `~/.mecha/browser-runs`, for seven days or until you delete
+its conversation. An incognito chat's browse leaves no steps and has no
+live view.
 
 Only [scheduled jobs](/docs/features/automation/triggers#browsing-on-a-schedule)
 you wrote or accepted yourself can browse. A job that carries the last

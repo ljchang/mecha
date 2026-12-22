@@ -1106,6 +1106,7 @@ fn install_frontend_tools(
         // rebuilds the agent from config, and would otherwise leave a tool
         // that can only refuse and drafts that point at no session.
         agent.ctx_mut().recorded_session = Some(s.meta.id.clone());
+        agent.ctx_mut().browse_session = Some(s.meta.id.clone());
         if let Some(route) = &agent.context().outbox {
             route.set_session_id(&s.meta.id);
         }

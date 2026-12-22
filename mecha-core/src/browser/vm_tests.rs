@@ -890,3 +890,13 @@ fn without_its_policy_the_browser_asks_for_its_makers_hosts() {
         log.len()
     );
 }
+
+/// The owner's live view of a browse in the VM (`browse::taking_over`).
+#[tokio::test]
+async fn the_owner_takes_over_a_browse_in_the_vm_and_hands_it_back() {
+    use crate::tool::browse::taking_over::{check, TAKEN_PAGE};
+    let Some(launcher) = launcher() else { return };
+    let (port, _) = origin(TAKEN_PAGE).await;
+    let address = format!("http://site.example:{port}/");
+    check(launcher, policy(), &address).await;
+}

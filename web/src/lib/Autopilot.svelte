@@ -9,6 +9,7 @@
     alertsClosedWith, bellTargetTracker, emptyLine, finishedTitle, finishedView, hasMoreUnread, pruneOpenRows,
     resultLine, runListUnread, runsOf, scheduleNames, starterLabel,
   } from './autopilot.js';
+  import { browsesOfRun } from './browser-view.js';
   import { KIND_WORDS, openChatHref, runBadge, sectionOf, taintBadge, when } from './background.js';
   import { startedBy } from './notifications.js';
   import {
@@ -16,6 +17,7 @@
   } from './run-actions.js';
   import { chatHref } from './question-resume.js';
   import Jobs from './Jobs.svelte';
+  import BrowserView from './BrowserView.svelte';
   import RunCard from './RunCard.svelte';
   import SystemTimers from './SystemTimers.svelte';
   import Workflows from './Workflows.svelte';
@@ -99,6 +101,26 @@
     }
   }
 
+  // The browses behind the runs. A read that fails keeps the last: a card
+  // without its browser says nothing untrue, and the next poll asks again.
+  let browses = $state([]);
+  async function readBrowses() {
+    try {
+      const res = await fetch('/api/browser-runs');
+      if (res.ok) browses = (await res.json()).rows ?? [];
+    } catch { /* the next poll */ }
+  }
+  // A browse is over in a minute or two, so a run under way is followed more
+  // closely than the feed.
+  const browsing = $derived(runs.running.length > 0 || browses.some((b) => b.running));
+  $effect(() => {
+    if (!browsing || !runsView) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') readBrowses();
+    }, 4000);
+    return () => clearInterval(timer);
+  });
+
   let reading = false;
   let again = false;
   async function reload() {
@@ -163,6 +185,7 @@
     const refresh = () => {
       if (document.visibilityState !== 'visible') return;
       if (first || !idle) reload();
+      if (!definitions) readBrowses();
       first = false;
       if (!definitions && !resuming) refreshQuestions();
     };
@@ -357,6 +380,9 @@
                   {:else if taint === 'unknown'}<p>Taint unknown.</p>{/if}
                   {#if row.kind === 'follow_up' && row.name}<p class="source">Follow-up proposed by mecha · {row.name}</p>{/if}
                   {#if row.mail_title}<p class="source">Mail title · {row.mail_title}</p>{/if}
+                  {#each browsesOfRun(browses, row.session) as run (run.id)}
+                    <BrowserView {run} ended={readBrowses} />
+                  {/each}
                 </div>
               {/if}
             </article>
@@ -392,7 +418,7 @@
 
 {#snippet cards(rows)}
   {#each rows as row (row.key)}
-    <RunCard {row} {actions} {now} {controls} {navigate} status={feedback[row.key]} targeted={target === encodeURIComponent(row.key)} />
+    <RunCard {row} {actions} {now} {controls} {navigate} status={feedback[row.key]} targeted={target === encodeURIComponent(row.key)} browses={browsesOfRun(browses, row.session)} browseEnded={readBrowses} />
   {/each}
 {/snippet}
 

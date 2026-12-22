@@ -5579,6 +5579,18 @@ life, so one whose process died is settled as failed. Only `serve` lands an
 answer (`ChatState::land_browse_answers`), in an idle chat it holds,
 claimed before it lands; `late::land_browse` records the taint before the
 text. `forget` removes a session's proposals and answers.
+- **A browse says whose it is, or leaves nothing**
+  (`ToolCtx::browse_session`). A front end that records a session sets it;
+  `browse` then keeps `~/.mecha/browser-runs/<id>/` (`browser/record.rs`)
+  and opens the owner's view (`browser/control.rs`). A new front end that
+  forgets it loses the view, not privacy: `None` writes nothing. It is not
+  `recorded_session`, which says an answer can come back to a conversation.
+- **The view is a socket in that directory, and `serve` is its only
+  client.** Seatbelt refuses it to a confined tool, and `bwrap` binds
+  nothing of the home. A path too long for a socket costs the view, with a
+  warning, and never the browse.
+- **The model and the owner never act on a page at once** (`Control::turn`),
+  and a reference chosen before the owner's hand is dead after it.
 
 ## mecha-mail
 

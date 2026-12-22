@@ -1,9 +1,10 @@
 <script>
   import { KIND_WORDS, openChatHref, runBadge, taintBadge, when } from './background.js';
   import { resultLine, runTitle } from './autopilot.js';
+  import BrowserView from './BrowserView.svelte';
   import RunQuestion from './RunQuestion.svelte';
 
-  let { row, now, actions, controls, status, navigate, targeted = false } = $props();
+  let { row, now, actions, controls, status, navigate, targeted = false, browses = [], browseEnded } = $props();
   const badge = $derived(runBadge(row));
   const taint = $derived(taintBadge(row));
   const href = $derived(openChatHref(row));
@@ -28,6 +29,9 @@
   <p class="when">{at ? `${row.questions[0]?.asked_at ? 'asked' : row.finished_at ? 'ended' : 'started'} ${when(at, now)}` : live ? 'start time unknown' : 'no time recorded'}</p>
   {#each row.questions as q (q.id)}
     <RunQuestion {q} {actions} more={row.questions.length} onRun />
+  {/each}
+  {#each browses as run (run.id)}
+    <BrowserView {run} ended={browseEnded} />
   {/each}
   <div class="actions">
     {#if href}<button class="open" onclick={() => { controls.seen(row); navigate(href.slice(1)); }}>Open</button>{/if}
