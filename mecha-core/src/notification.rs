@@ -308,7 +308,9 @@ impl<'a> Fold<'a> {
             && n.question.as_deref().is_some_and(|id| {
                 QuestionStore::open_existing_default()
                     .and_then(|s| s.get(id).ok())
-                    .is_some_and(|q| q.id == id && q.is_dismissed())
+                    .is_some_and(|q| {
+                        q.id == id && (q.is_dismissed() || q.status == crate::questions::WITHDRAWN)
+                    })
             })
     }
 

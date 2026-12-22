@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A delegated task can wait for a date or for another task to finish.**
+  `mecha serve` checks each minute and resumes the conversation when the
+  event happens. Pause all holds automatic starts. At the deadline you
+  can keep waiting, go on without the event or stop the wait. Inspect a
+  wait with `mecha tasks list` or `mecha workflow show`. Asking for
+  progress in the same chat keeps the wait. `mecha questions list`
+  shows your choices if the other task disappears or the run cannot
+  continue. The task's card says what it waits for and has **Go on now**
+  and **Stop waiting**, and Autopilot lists it under Waiting.
+
 - **A web chat that has read your private data can now ask to browse.**
   `browse` is still refused there. The chat proposes the task instead, and
   you read all of it in Review → Proposals → Browses (or `mecha browses`)

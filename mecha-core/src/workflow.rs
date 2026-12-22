@@ -138,6 +138,8 @@ pub struct StepsLink {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Workflow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<crate::wait::Wait>,
     pub id: String,
     pub title: String,
     pub task_id: Option<String>,
@@ -369,6 +371,7 @@ impl Workflow {
             workspace,
             outbox_root: None,
             task_id: None,
+            wait: None,
             memory_steps: None,
             session_id: None,
             created_at: now,
@@ -452,7 +455,11 @@ impl Workflow {
             matches!(
                 s.as_str(),
                 "sent" | "answered" | "closed" | "rejected" | "abandoned"
-            ) || (key.starts_with("question:") && s == crate::questions::DISMISSED)
+            ) || (key.starts_with("question:")
+                && matches!(
+                    s.as_str(),
+                    crate::questions::DISMISSED | crate::questions::WITHDRAWN
+                ))
         })
     }
     pub fn verified(&self) -> bool {
@@ -480,6 +487,7 @@ impl Workflow {
             "workflow changed since verification; verify it again"
         );
         self.closed_at = Some(now);
+        self.cancel_wait();
         self.state = "closed".into();
         self.notice = None;
         self.append_event(
@@ -572,7 +580,7 @@ impl Workflow {
             || self.state == "failed"
             || !matches!(
                 self.state.as_str(),
-                "idle" | "running" | "awaiting_owner" | "failed" | "interrupted"
+                "idle" | "running" | "waiting" | "awaiting_owner" | "failed" | "interrupted"
             )
             || self.commitment.as_ref().is_some_and(|c| c.overdue(now))
         {
@@ -1017,6 +1025,22 @@ impl WorkflowStore {
         started_by: StartedBy,
         now: DateTime<Utc>,
     ) -> Result<WorkflowRun> {
+        self.start_task_with(task, title, session, workspace, started_by, now, |_| Ok(()))
+    }
+
+    /// Admit a delegation and prepare its opening under the same lock. A
+    /// delayed wake must prove its claim again before it writes the transcript.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_task_with(
+        &self,
+        task: &str,
+        title: &str,
+        session: &str,
+        workspace: &Path,
+        started_by: StartedBy,
+        now: DateTime<Utc>,
+        prepare: impl FnOnce(&mut Workflow) -> Result<()>,
+    ) -> Result<WorkflowRun> {
         let _lock = self.lock()?;
         let mut w = if self.path(task)?.try_exists()? {
             self.get(task)?
@@ -1034,6 +1058,14 @@ impl WorkflowStore {
                 predecessor.state == "closed" && predecessor.closed_at.is_some(),
                 "dependency {dependency} must be completed first"
             );
+        }
+        prepare(&mut w)?;
+        ensure!(w.id == task, "cannot rename workflow");
+        if started_by == StartedBy::Owner {
+            w.owner_acted();
+            if w.wait.as_ref().is_some_and(|wait| wait.session != session) {
+                w.cancel_wait();
+            }
         }
         w.task_id = Some(task.into());
         w.session_id = Some(session.into());
@@ -1066,7 +1098,14 @@ impl WorkflowStore {
                 w.state == "running" && w.run_id.as_deref() == Some(run_id),
                 "workflow run was superseded; its outcome cannot overwrite current work"
             );
-            w.state = if failed { "failed" } else { "awaiting_owner" }.into();
+            w.state = if w.waiting() {
+                "waiting"
+            } else if failed {
+                "failed"
+            } else {
+                "awaiting_owner"
+            }
+            .into();
             w.runner_pid = None;
             for id in drafts {
                 if !w.outbox.contains(&id) {

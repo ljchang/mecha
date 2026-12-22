@@ -468,6 +468,19 @@ fn delegated_row(
     row.set_ending(turn.ending(failure.is_some(), row.question.is_some()));
     if row.question.is_some() {
         row.state = RunState::Waiting;
+    } else if t["wait"]["state"] == "waiting" {
+        // The last turn keeps an outcome its bell carries: a draft, a
+        // refused send, or a chat turn that failed while the task waited.
+        // The card says that the task also waits.
+        if turn.stats.is_some() && row.conclusion.is_some_and(Conclusion::interrupts) {
+            row.state = RunState::Done;
+            row.finished_at = turn.stats.as_ref().and_then(|s| s.ended_at);
+        } else {
+            row.state = RunState::Waiting;
+            row.conclusion = Some(Conclusion::Waiting);
+            row.blocked_by = None;
+            row.detail = t["wait"]["line"].as_str().map(str::to_owned);
+        }
     } else if stalled {
         row.detail = Some("the board says mecha has it, and no run is alive".into());
         row.conclusion = Some(Conclusion::Unknown);
@@ -484,6 +497,7 @@ fn delegated_row(
         match stats.stop_cause {
             Some(
                 cause @ (StopCause::Interrupted
+                | StopCause::Waiting
                 | StopCause::Parked
                 | StopCause::Stopped
                 | StopCause::Shutdown),
@@ -1854,6 +1868,42 @@ mod tests {
         // Legacy task records may have only a question and a session link.
         std::fs::write(sessions.join("s.jsonl"), "").unwrap();
         assert!(rows(&task_rows(&board, now).unwrap())[0].question_dismissed);
+    }
+
+    #[test]
+    fn a_wait_is_quiet_even_if_the_transcript_has_no_outcome() {
+        let task = serde_json::json!({"id":"task-box", "status":"waiting",
+            "wait":{"state":"waiting","line":"Waiting for task-lamp"}});
+        let row = delegated_row(&task, &Turn::default(), None, None, false, false);
+        assert_eq!(row.state, RunState::Waiting);
+        assert_eq!(row.conclusion, Some(Conclusion::Waiting));
+        assert!(row.question.is_none());
+        assert_eq!(row.detail.as_deref(), Some("Waiting for task-lamp"));
+
+        let stats = mecha_core::session::RunStats {
+            stop_cause: Some(StopCause::Waiting),
+            tool_staged: 1,
+            ended_at: Some(Utc::now()),
+            ..Default::default()
+        };
+        let mut turn = Turn::default();
+        turn.stats = Some(stats);
+        let row = delegated_row(&task, &turn, None, None, false, true);
+        assert_eq!(row.state, RunState::Done);
+        assert_eq!(
+            row.conclusion,
+            Some(Conclusion::NeedsYou),
+            "its draft rings"
+        );
+        assert!(row.finished_at.is_some());
+
+        let mut turn = Turn::default();
+        turn.stats = Some(mecha_core::session::RunStats {
+            stop_cause: Some(StopCause::NoOutput),
+            ..Default::default()
+        });
+        let row = delegated_row(&task, &turn, None, None, false, true);
+        assert_eq!(row.conclusion, Some(Conclusion::Failed));
     }
 
     #[test]

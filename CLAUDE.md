@@ -182,6 +182,7 @@ mail_events.rs a thread's arrival and its reply through mecha, as appended lines
 mail_write.rs a new email from the owner's instruction: a quarantined pass into the
              compose form; it stages nothing
 tool/        Tool trait, Registry, Approver, builtin.rs
+tool/wait_for.rs wait_for records a board task's wait and stops its run
 tool/plan.rs propose_plan: a task's steps and questions for the owner to approve or change
 tool/pattern.rs bounded arrangements of finished calls, their canonical bytes and
              bindings, checked against tool::concepts and unused by runs
@@ -215,6 +216,7 @@ statement.rs a card statement's rows against the vendors the owner approved: the
 step.rs      what a finished plan step actually did, from the run's own trace
 planning.rs  verified step feedback, bounded advice, and goal-specific context
 mismatch.rs  isolated artifact-task grading and owner-bound criterion evidence
+wait.rs      task waits, deadline questions and claims to resume the same conversation
 boredom.rs   repeated outcomes and failures, counted silently for session
              health and appraisal
 emotion.rs   emotion readings derived from recorded conditions for the call

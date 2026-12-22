@@ -2,7 +2,7 @@
   import { AGENT } from './background.js';
   import { conclusionOf } from './notifications.js';
   import { chatHref } from './question-resume.js';
-  import { closed, columnOf, commentAction, planGate, planReveal, proposalGate, planSummary, running, stateOf, COLUMNS, taskTitle, readingOf, SHAPES } from './task-view.js';
+  import { closed, columnOf, commentAction, planGate, planReveal, proposalGate, planSummary, running, stateOf, COLUMNS, taskTitle, readingOf, waitOf, SHAPES } from './task-view.js';
   import RunQuestion from './RunQuestion.svelte';
 
   let { t, open, toggle, board = false, drag, move, up, down, setStatus,
@@ -12,6 +12,7 @@
   const live = $derived(running(t));
   const heading = $derived(taskTitle(t));
   const reading = $derived(readingOf(t));
+  const wait = $derived(live || closed(t) ? null : waitOf(t));
   const locked = $derived(busy || starting === t.id);
   const state = $derived(stateOf(t, questions, plan));
   const action = $derived(commentAction(t, questions));
@@ -20,6 +21,7 @@
   const tool = $derived(t.run?.current_tool ?? t.run?.tool);
   let revealed = $state(null);
   let revealedProposal = $state(null);
+  let revealedThen = $state(null);
   let questionId = $state(null);
   const question = $derived(questions?.find((q) => q.id === (questionId ?? preferredQuestion)) ?? questions?.[0]);
   const proposal = $derived(action === 'answer' && question?.kind === 'plan' ? question.plan : null);
@@ -33,6 +35,7 @@
     working:  { word: 'mecha is on it',    cls: 'agent' },
     planning: { word: 'planning',          cls: 'agent' },
     needs:    { word: 'answer needed',     cls: 'needs' },
+    waiting:  { word: 'mecha is waiting',  cls: 'agent' },
     failed:   { word: 'the run failed',    cls: 'broke' },
     ready:    { word: 'ready for review',  cls: 'ready' },
     unknown:  { word: 'outcome unknown',   cls: 'broke' },
@@ -52,7 +55,7 @@
     if (r.tool_denied) bits.push(`${r.tool_denied} refused`);
     if (r.ended_on_failed_call) bits.push('stopped on a failed call');
     if (r.question_dismissed) bits.push('question dismissed');
-    else if (r.stop_cause && r.stop_cause !== 'completed') bits.push(`stopped: ${r.stop_cause}`);
+    else if (r.stop_cause && !['completed', 'waiting'].includes(r.stop_cause)) bits.push(`stopped: ${r.stop_cause}`);
     return bits.length ? bits.join(' · ') : null;
   }
 
@@ -123,7 +126,9 @@
         {/if}
       </span>
       {#if !open}
-        {#if state === 'unknown'}
+        {#if state === 'waiting'}
+          <span class="evline">{wait.line} · {wait.when}</span>
+        {:else if state === 'unknown'}
           <span class="evline broke">This run never recorded how it ended. Open the chat to see how far it got.</span>
         {:else if evidence(t)}
           <span class="evline" class:broke={state === 'failed'}>{evidence(t)}</span>
@@ -148,6 +153,34 @@
     {/if}
     {#if problem}<div class="warnline" role="alert">{problem}</div>{/if}
     {#if open}
+      {#if wait}
+        <section>
+          <h3>Waiting</h3>
+          <div>{wait.line}</div>
+          <div class="evline">{wait.when}</div>
+          {#if wait.trouble}<div class="warnline">{wait.trouble}</div>{/if}
+          {#if wait.then}
+            {#if wait.badge && revealedThen !== t.wait.id}
+              <div class="meta">{@render sourceBadge(wait.badge)}</div>
+              <div class="actions">
+                <button class="statusbtn" onclick={() => revealedThen = t.wait.id}>Show what mecha plans to do next</button>
+              </div>
+            {:else}
+              <div class="meta">
+                <span>What mecha plans to do next: <bdi>{wait.then}</bdi></span>
+                {@render sourceBadge(wait.badge)}
+              </div>
+            {/if}
+          {/if}
+          {#if state === 'waiting'}
+            <div class="actions">
+              <button class="statusbtn askbtn" disabled={busy || starting !== null}
+                onclick={() => runInBackground(t)}>{starting === t.id ? 'Starting…' : 'Go on now'}</button>
+              <button class="statusbtn" disabled={locked} onclick={() => stopMecha(t.id)}>Stop waiting</button>
+            </div>
+          {/if}
+        </section>
+      {/if}
       <section>
         {#if reading.offer && action === 'start'}
           <div class="actions">
@@ -192,6 +225,8 @@
         <h3>Activity</h3>
         {#if live}
           <div class="nowline">Running{#if Number.isInteger(turn)} · turn {turn}{/if}{#if tool} · {tool}{/if}</div>
+        {:else if state === 'waiting'}
+          <div>{t.run?.conclusion && t.run.conclusion !== 'waiting' ? `Outcome · ${outcome}` : 'The run ended to wait.'}</div>
         {:else if state === 'stalled' || state === 'needs'}
           <div>{STATES[state].word}</div>
           {#if t.run?.conclusion}<div>Outcome · {outcome}</div>{/if}

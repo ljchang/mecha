@@ -172,7 +172,16 @@ fn list_line(q: &Question) -> String {
         q.status,
         mark,
         web,
-        plan_line(q).unwrap_or_else(|| q.summary())
+        if q.kind == QuestionKind::Wait && q.is_open() {
+            format!(
+                "{}  ({})  [{}]",
+                q.asked(),
+                q.task_id.as_deref().unwrap_or("task"),
+                q.options.join(" | ")
+            )
+        } else {
+            plan_line(q).unwrap_or_else(|| q.summary())
+        }
     )
 }
 
@@ -283,6 +292,16 @@ async fn answer_and_resume(
     let store = store()?;
     let q = store.find(id)?;
     q.ensure_answerable()?;
+    if q.kind == QuestionKind::Wait {
+        mecha_core::workflow::WorkflowStore::default_store()?.answer_wait(
+            &store,
+            &q.id,
+            answer,
+            chrono::Utc::now(),
+        )?;
+        println!("Wait updated. Serve checks pending wakes each minute.");
+        return Ok(());
+    }
     // **A chat question is answered in the web app, and nothing here
     // consumes it** (A2). Its answer is the owner's own turn in the chat the
     // run asked from — the page's approver, its mode, steerable — which only
@@ -759,7 +778,11 @@ async fn answer_and_resume(
             &tctx,
             task,
             "waiting",
-            super::tasks::OWNER,
+            if asker.waiting() {
+                ""
+            } else {
+                super::tasks::OWNER
+            },
             None,
         )
         .await
@@ -785,6 +808,10 @@ async fn answer_and_resume(
             "{} draft(s) staged — `mecha outbox` to review, nothing has been sent",
             staged.len()
         );
+    }
+    if asker.waiting() {
+        println!("The task is waiting for an event.");
+        return Ok(());
     }
     if let Some(next) = asker.parked().first() {
         if let Ok(nq) = questions.get(next) {
@@ -839,9 +866,54 @@ mod tests {
         }
     }
 
-    /// `list` says which questions only the web app can answer, before the
-    /// owner types `questions answer` and is refused; a background one
-    /// carries no such word.
+    #[tokio::test]
+    async fn wait_answers_work_without_a_transcript_or_provider() {
+        use mecha_core::workflow::{Workflow, WorkflowStore};
+        let home = crate::testenv::HomeGuard::new("wait-answers");
+        let questions = store().unwrap();
+        let workflows = WorkflowStore::default_store().unwrap();
+        let now = chrono::Utc::now();
+        for (task, choice) in [
+            ("box", "Stop"),
+            ("capped", "Go on"),
+            ("lamp", "Keep waiting"),
+            ("crate", "Go on without it"),
+        ] {
+            let mut w = Workflow::new(task.into(), "Check supplies".into(), home.dir.clone(), now);
+            w.session_id = Some("missing".into());
+            w.task_id = Some(task.into());
+            w.state = "waiting".into();
+            w.wait = Some(serde_json::from_value(serde_json::json!({
+                "id":"wait-1","kind":"task","what":"tools","then":"Pack crates.","wakes":5,
+                "since":now-chrono::Duration::days(2),"deadline":now,"state":"waiting","session":"missing"
+            })).unwrap());
+            let w = workflows.create(w).unwrap();
+            let snapshot = if task == "capped" {
+                serde_json::json!({"items":[{"id":"tools","status":"done"}]})
+            } else {
+                serde_json::Value::Null
+            };
+            workflows
+                .check_wait(&w, &questions, &snapshot, now, true, |_| {})
+                .unwrap();
+            let q = questions.open_items().unwrap().pop().unwrap();
+            let options = if task == "capped" {
+                "[Go on | Stop]"
+            } else {
+                "[Keep waiting | Go on without it | Stop]"
+            };
+            assert!(list_line(&q).ends_with(options));
+            answer_and_resume(&GlobalOpts::default(), &q.id, choice, true)
+                .await
+                .unwrap();
+            assert!(questions.open_items().unwrap().is_empty());
+            let row = workflows.get(task).unwrap();
+            assert_eq!(row.waiting(), choice != "Stop");
+            assert!(row.run_id.is_none());
+        }
+    }
+
+    /// Only a question that resumes in chat needs the web app.
     #[test]
     fn the_list_marks_a_question_only_the_web_app_answers() {
         let _home = crate::testenv::HomeGuard::new("questions-list-web");

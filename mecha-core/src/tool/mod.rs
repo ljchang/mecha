@@ -33,6 +33,7 @@ pub mod spans;
 pub mod system_read;
 pub mod todo;
 pub mod transcripts;
+pub mod wait_for;
 
 use crate::config::{PermissionMode, SecurityConfig, ToolsConfig};
 use crate::message::ToolSpec;

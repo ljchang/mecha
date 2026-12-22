@@ -596,6 +596,100 @@ pub async fn task_work(State(state): St, Json(body): Json<TaskWorkBody>) -> Resp
     )
 }
 
+/// The minute pass over waits for a serve that came up without a chat,
+/// where nothing here can hold a task's conversation. With one, the pass
+/// that wakes follow-ups runs it.
+pub(super) fn spawn_wait_checks(state: super::WebState) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            if let Err(e) = wake_waits(&state).await {
+                tracing::warn!("checking task waits: {e:#}");
+            }
+        }
+    });
+}
+
+/// The board is read once per pass. A failed read can still raise a
+/// deadline, but cannot establish that either task is safe to start.
+pub(super) async fn wake_waits(state: &super::WebState) -> anyhow::Result<()> {
+    use mecha_core::{
+        feature::Feature, questions::QuestionStore, trigger::TriggerStore, workflow::WorkflowStore,
+    };
+    if state.gate.refusal(Feature::Tasks).await.is_some() {
+        return Ok(());
+    }
+    let store = WorkflowStore::default_store()?;
+    let mut due = store.list()?;
+    due.retain(|w| w.wait.as_ref().is_some_and(|a| a.needs_check()));
+    if due.is_empty() {
+        return Ok(());
+    }
+    due.sort_by_key(|w| w.wait.as_ref().map(|a| a.since));
+    let board = read_board(state).await.unwrap_or_else(|e| {
+        tracing::warn!("cannot check the task board: {e:#}");
+        serde_json::Value::Null
+    });
+    let questions = QuestionStore::open(QuestionStore::default_root()?)?;
+    let seats = crate::commands::tasks::permits()?;
+    let mut started = 0;
+    for w in due {
+        let task = &w.id;
+        let may_start = started < 3
+            && TriggerStore::paused_default().is_none()
+            && seats.live().len() < seats.capacity();
+        let claim =
+            match store.check_wait(&w, &questions, &board, chrono::Utc::now(), may_start, |n| {
+                n.post_best_effort()
+            }) {
+                Ok(Some(claim)) => claim,
+                Ok(None) => continue,
+                Err(e) => {
+                    tracing::warn!("checking wait for {task}: {e:#}");
+                    continue;
+                }
+            };
+        if TriggerStore::paused_default().is_some() {
+            store.return_wake(task, &claim.token)?;
+            continue;
+        }
+        match start_wait(state, task, &claim).await {
+            Ok(()) => started += 1,
+            Err(e) => {
+                tracing::warn!("could not start {task}: {e:#}");
+                store.refuse_wake(task, &claim.token, &questions, chrono::Utc::now(), |n| {
+                    n.post_best_effort()
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn start_wait(
+    state: &super::WebState,
+    task: &str,
+    claim: &mecha_core::wait::Claim,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        task_id_ok(task) && task_id_ok(&claim.session),
+        "invalid task or session"
+    );
+    let open = super::chat::release_for_task_run(state, task, Some(&claim.session)).await?;
+    anyhow::ensure!(
+        open.as_ref().is_none_or(|id| id == &claim.session),
+        "a different conversation is open"
+    );
+    let mut argv = work_argv(task, Continue::PickedUp(&claim.session), None, false);
+    argv.extend(["--wake-wait".into(), claim.token.clone()]);
+    match spawn_task_run(task, &argv).await? {
+        super::mail::Start::Refused(why) => anyhow::bail!("{why}"),
+        // An unannounced child may still start. It returns its own claim
+        // on a later refusal. Never race it by launching a second copy.
+        super::mail::Start::Started | super::mail::Start::StillStarting => Ok(()),
+    }
+}
+
 /// A task id this page may put on a command line and in a marker's file
 /// name: one ordinary path segment that no parser reads as a flag.
 fn task_id_ok(task: &str) -> bool {
@@ -1771,6 +1865,76 @@ mod tests {
             assert!(body.contains("spawn_task_run("), "{door}");
             assert!(!body.contains("spawn_detached_note("), "{door}");
         }
+    }
+
+    #[tokio::test]
+    async fn wait_pass_honors_pause_seats_refusal_and_the_three_oldest() {
+        use mecha_core::{
+            trigger::TriggerStore,
+            workflow::{Workflow, WorkflowStore},
+        };
+        use serde_json::json;
+        let home = crate::testenv::HomeGuard::new("task-wake");
+        let state = super::super::tests::test_state();
+        let store = WorkflowStore::default_store().unwrap();
+        let now = chrono::Utc::now();
+        let mut rows = Vec::new();
+        for n in 1..=4 {
+            let task = format!("task-{n}");
+            let session = format!("session-{n}");
+            rows.push(json!({"id":task,"session":session,"status":"waiting"}));
+            let since = now - chrono::Duration::hours(n);
+            let mut w = Workflow::new(task.clone(), "Pack lamps".into(), home.dir.clone(), since);
+            w.task_id = Some(task);
+            w.session_id = Some(session.clone());
+            w.state = "waiting".into();
+            w.wait = Some(serde_json::from_value(json!({
+                "id":format!("wait-{n}"),"kind":"date","what":since+chrono::Duration::minutes(2),
+                "then":"Count crates.","since":since,"deadline":now+chrono::Duration::days(2),
+                "session":session,"state":"waiting"
+            })).unwrap());
+            store.create(w).unwrap();
+        }
+        let mut board = json!({"items":rows});
+        crate::commands::tasks::attach_waits(&mut board, &store);
+        let wait = &board["items"][0]["wait"];
+        for field in [
+            "kind", "what", "since", "deadline", "checked", "state", "line",
+        ] {
+            assert!(wait.get(field).is_some(), "{field}");
+        }
+        assert!(wait["line"].as_str().unwrap().contains("deadline"));
+        let (_dir, fake, argv) = stand_in(Some(&board.to_string()));
+        let triggers = TriggerStore::open_default().unwrap();
+        triggers.pause().unwrap();
+        super::super::review::JSON_CHILD_EXE.scope(fake.clone(), async {
+            super::wake_waits(&state).await.unwrap();
+            assert!(!argv.exists());
+            triggers.resume().unwrap();
+            let seats = crate::commands::tasks::permits().unwrap();
+            let held: Vec<_> = (0..seats.capacity())
+                .map(|_| seats.take("box").unwrap().unwrap())
+                .collect();
+            super::wake_waits(&state).await.unwrap();
+            assert!(!argv.exists());
+            drop(held);
+            super::wake_waits(&state).await.unwrap();
+            let called = std::fs::read_to_string(&argv).unwrap();
+            assert!(called.starts_with("tasks\nwork\ntask-1\n--unattended\n--resume\nsession-1\n--pick-up\n--wake-wait\n"),"{called}");
+            assert!(!called.contains("Count crates"));
+            assert!(store.list().unwrap().iter().all(Workflow::waiting));
+            for row in store.list().unwrap() {
+                assert_eq!(json!(row.wait)["refusals"], 1);
+            }
+            let script = std::fs::read_to_string(&fake).unwrap().replace("exit 1", "exit 0");
+            std::fs::write(&fake, script).unwrap();
+            super::wake_waits(&state).await.unwrap();
+            assert!(store.get("task-1").unwrap().waiting());
+            assert_eq!(json!(store.get("task-1").unwrap().wait)["refusals"], 1);
+            assert_eq!(store.list().unwrap().iter().filter(|w| w.waiting()).count(), 1);
+            super::wake_waits(&state).await.unwrap();
+            assert!(!store.list().unwrap().iter().any(Workflow::waiting));
+        }).await;
     }
 
     /// A stand-in for this binary: `tasks list` answers with `board` (or

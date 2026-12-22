@@ -9,7 +9,7 @@
   import { taskSort } from './task-sort.svelte.js';
   import { verbOf, isHeldRepeat } from './keymap.js';
   import { HOLD_MS } from './mail-queue.svelte.js';
-  import { boardColumns, cachedPlan, captureDue, capturesTask, closed, sheetAction, tagChoices, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView } from './task-view.js';
+  import { boardColumns, cachedPlan, captureDue, capturesTask, closed, sheetAction, tagChoices, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView, waitOf } from './task-view.js';
   import TaskControls from './TaskControls.svelte';
   import TaskBoard from './TaskBoard.svelte';
   import TaskCard from './TaskCard.svelte';
@@ -618,8 +618,11 @@
     delete problems[task];
     busy = true;
     try {
+      const waiting = waitOf(data?.items?.find((t) => t.id === task));
       await stopTask(task);
       error = null;
+      // Ending a wait stops no run, so nothing else would redraw the card.
+      if (waiting) await load();
       // Not reloaded immediately: the run stops at its next safe point, so
       // the board still says the agent has it for a moment. The watcher
       // already running will see the change when it happens, and a reload

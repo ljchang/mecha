@@ -210,6 +210,9 @@ pub async fn answer(State(state): St, Json(body): Json<AnswerBody>) -> Response 
                 if let Err(why) = q.ensure_answerable() {
                     return (StatusCode::CONFLICT, format!("{why}\n")).into_response();
                 }
+                if q.kind == QuestionKind::Wait {
+                    return verb(&state, &["questions", "answer", &q.id, "--", answer]).await;
+                }
                 // Only the exact word "Approve" approves a plan.
                 if q.kind == QuestionKind::Plan {
                     answer = &body.answer;
@@ -326,6 +329,55 @@ mod tests {
             goal: None,
             resume: Default::default(),
             trigger: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn wait_question_json_offers_only_the_choices_for_that_event() {
+        use mecha_core::workflow::{Workflow, WorkflowStore};
+        use serde_json::{json, Value};
+        let home = crate::testenv::HomeGuard::new("wait-options");
+        let store = WorkflowStore::default_store().unwrap();
+        let questions = QuestionStore::open(QuestionStore::default_root().unwrap()).unwrap();
+        let now = chrono::Utc::now();
+        for (id, status) in [("box", "next"), ("lamp", "done")] {
+            let mut w = Workflow::new(id.into(), "Check crates".into(), home.dir.clone(), now);
+            w.task_id = Some(id.into());
+            w.session_id = Some("session-box".into());
+            w.state = "waiting".into();
+            w.wait = Some(serde_json::from_value(json!({
+                "id":id,"kind":"task","what":"task-crates","then":"Count crates.","wakes":5,
+                "since":now-chrono::Duration::days(1),"deadline":now,"session":"session-box","state":"waiting"
+            })).unwrap());
+            let w = store.create(w).unwrap();
+            store
+                .check_wait(
+                    &w,
+                    &questions,
+                    &json!({"items":[{"id":"task-crates","status":status}]}),
+                    now,
+                    true,
+                    |_| {},
+                )
+                .unwrap();
+        }
+        let response = list(State(super::super::tests::test_state())).await;
+        let bytes = axum::body::to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        let rows = body["items"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(row["kind"], "wait");
+            assert_eq!(
+                row["options"],
+                if row["task"] == "lamp" {
+                    json!(["Go on", "Stop"])
+                } else {
+                    json!(["Keep waiting", "Go on without it", "Stop"])
+                }
+            );
         }
     }
 

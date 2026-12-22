@@ -224,10 +224,36 @@ export function proposalGate(q, revealed) {
   return wordsGate(badge, q.id && revealed?.id === q.id ? revealed : null);
 }
 
+const shortDay = (iso) => {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? 'an unknown date'
+    : at.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+};
+
+// What an open wait is for, in this file's words. The model's own line about
+// what it does next is separate, because it can carry outside text.
+// A word this page does not know is said, never drawn as a plain wait.
+export function waitOf(t) {
+  const w = t?.wait;
+  if (!w || !['waiting', 'expired'].includes(w.state)) return null;
+  const target = w.kind === 'date' ? shortDay(w.what)
+    : w.kind === 'task' ? `“${w.what_name || w.what}” to be done`
+    : 'something this page cannot name';
+  const badge = w.taint?.untrusted === false ? null : w.taint?.untrusted === true ? 'outside' : 'unknown';
+  return {
+    line: `Waiting for ${target}`,
+    when: `since ${shortDay(w.since)} · ${w.state === 'expired' ? 'asked you' : `asks you ${shortDay(w.deadline)}`}`,
+    trouble: w.checked?.result === 'cannot_check' ? `mecha could not check this at ${shortDay(w.checked.at)}.` : null,
+    then: typeof w.then === 'string' && w.then.trim() ? w.then : null,
+    badge,
+  };
+}
+
 export function stateOf(t, questions, plan) {
   if (running(t)) return plan?.items?.length && !plan.earlier ? 'working' : 'planning';
   if (questions?.length) return 'needs';
   if (t.stalled) return 'stalled';
+  if (!closed(t) && waitOf(t)) return 'waiting';
   if (closed(t) || !t.session) return 'idle';
   const run = t.run;
   if (!run?.recorded) return 'unknown';

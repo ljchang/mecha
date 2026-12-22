@@ -308,6 +308,7 @@ impl Situation {
         "propose_plan",
         "recall",
         "show_file",
+        "wait_for",
     ];
 
     /// The surface values that are corpus marks, not places: a process

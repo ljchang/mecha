@@ -192,6 +192,7 @@ pub fn settled(stop: crate::agent::StopCause) -> bool {
             false
         }
         StopCause::Completed
+        | StopCause::Waiting
         | StopCause::Parked
         | StopCause::MaxTurns
         | StopCause::Truncated

@@ -47,6 +47,7 @@ use crate::tool::plan::APPROVE;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum QuestionKind {
+    Wait,
     Plan,
     #[default]
     #[serde(other)]
@@ -193,6 +194,8 @@ pub const OPEN: &str = "open";
 pub const ANSWERED: &str = "answered";
 pub const ABANDONED: &str = "abandoned";
 pub const DISMISSED: &str = "dismissed";
+/// The event arrived or the wait ended. This records no owner verdict.
+pub const WITHDRAWN: &str = "withdrawn";
 
 impl Question {
     /// Answer in the next user turn, beside the parked tool result.
@@ -211,6 +214,7 @@ impl Question {
     pub(crate) fn resume_blocks(&self, answer: &str) -> Vec<String> {
         match self.kind {
             QuestionKind::Plan => ProposedPlan::response_blocks(answer),
+            QuestionKind::Wait => vec![],
             QuestionKind::Ask => vec![
                 format!("You asked: {}\n\nThe owner answers: ", self.question.trim()),
                 answer.into(),
@@ -427,6 +431,10 @@ impl QuestionStore {
             .into_iter()
             .filter(Question::is_open)
             .collect())
+    }
+
+    pub(crate) fn exists(&self, id: &str) -> Result<bool> {
+        Ok(self.path(id)?.try_exists()?)
     }
 
     pub fn get(&self, id: &str) -> Result<Question> {
@@ -698,6 +706,7 @@ pub struct ParkingAsker {
     task_id: Option<String>,
     resume: Resume,
     trigger: Option<String>,
+    waiting: std::sync::Mutex<bool>,
     parked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
@@ -713,6 +722,7 @@ impl ParkingAsker {
             task_id,
             resume: Resume::Background,
             trigger: None,
+            waiting: Default::default(),
             parked: Default::default(),
         }
     }
@@ -776,6 +786,46 @@ impl ParkingAsker {
         }
     }
 
+    pub fn waiting(&self) -> bool {
+        *self.waiting.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    // Questions and waits can be called in one parallel batch. Serialize
+    // both decisions so the task never parks in two different ways.
+    pub(crate) fn wait_for(
+        &self,
+        store: &crate::workflow::WorkflowStore,
+        input: serde_json::Value,
+        ctx: &crate::tool::ToolCtx,
+    ) -> Result<()> {
+        let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        anyhow::ensure!(
+            !*waiting && self.parked().is_empty(),
+            "This run has already parked."
+        );
+        let task = self
+            .task_id
+            .as_deref()
+            .context("Only a board task can wait.")?;
+        let wait = crate::wait::Wait::parse(
+            input,
+            task,
+            &self.session_id,
+            ctx.taint.unwrap_or_else(crate::agent::unknown_taint),
+            chrono::Utc::now(),
+        )?;
+        let _lock = self.store.lock()?;
+        store.update(task, |w| {
+            if let Some(old) = w.wait.as_mut().filter(|a| !a.open()) {
+                crate::wait::withdraw(&self.store, old)?;
+            }
+            w.set_wait(wait)
+        })?;
+        *waiting = true;
+        ctx.cancel_run(crate::agent::CancelReason::Waiting);
+        Ok(())
+    }
+
     fn record(
         &self,
         prompt: Prompt<'_>,
@@ -790,6 +840,8 @@ impl ParkingAsker {
         // zero in `/queues`. Every other unknown in this codebase reads as
         // untrusted (`distill::corrections_for`, `Session::taint_timeline`);
         // so does this one.
+        let waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        anyhow::ensure!(!*waiting, "This task is already waiting for an event.");
         let q = self.store.park_prompt(
             self.resume,
             prompt,
