@@ -5316,8 +5316,11 @@ fn begin_turn(
     // On the context itself, whatever the outbox: the outbox is off by
     // default, and an incognito chat keeps nothing, so it stays `None` and
     // the tool refuses there.
-    Arc::make_mut(&mut cx.tools).recorded_session =
-        ws.session.kept().map(|session| session.meta.id.clone());
+    let tools = Arc::make_mut(&mut cx.tools);
+    tools.recorded_session = ws.session.kept().map(|session| session.meta.id.clone());
+    // Nothing kept, nothing recorded: an incognito chat's browse leaves no
+    // step and no picture.
+    tools.browse_session.clone_from(&tools.recorded_session);
     if let Some(shared) = &bound.agent.context().outbox {
         if let Ok(store) = OutboxStore::open_like(&shared.store, &chat.outbox_root) {
             let mine = OutboxRoute::new(
@@ -8124,6 +8127,15 @@ mod tests {
         assert!(
             code.contains("stage_locked: ws.session.room().is_some(),"),
             "a served turn no longer stages an incognito chat's proposals locked"
+        );
+        // Its browse keeps pictures of every page unless this is `None`,
+        // which only `kept()` makes it (review of #1207).
+        assert!(
+            code.contains(
+                "tools.recorded_session = ws.session.kept().map(|session| session.meta.id.clone());"
+            ) && code.contains("tools.browse_session.clone_from(&tools.recorded_session);")
+                && code.matches("browse_session").count() == 1,
+            "a served turn no longer keeps an incognito chat's browse off the step record"
         );
     }
 

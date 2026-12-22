@@ -1,0 +1,178 @@
+<script>
+  import { apiFetch as fetch } from './api.js';
+  import { keyAct, modeLine, placeOn, stepLine, stepsLabel } from './browser-view.js';
+
+  // One browse: the page while it runs, with the controls, and its steps
+  // afterwards. Every word and picture is a web page's, shown as text and as
+  // an image and never as markup.
+  let { run, ended = () => {} } = $props();
+  const base = $derived(`/api/browser-runs/${encodeURIComponent(run.id)}`);
+
+  let gone = $state(false);
+  let hidden = $state(false);
+  let view = $state(null);
+  let problem = $state('');
+  let typed = $state('');
+  let steps = $state(null);
+  let open = $state(false);
+  const live = $derived(run.running && !gone);
+  const yours = $derived(view?.mode === 'yours');
+
+  // One request at a time, in the order they were made: an older picture
+  // never lands over a newer one, and typing arrives as it was typed.
+  let line = Promise.resolve();
+  function ask(request) {
+    const at = `${base}/live`;
+    line = line.then(async () => {
+      if (gone) return;
+      try {
+        const res = request
+          ? await fetch(at, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) })
+          : await fetch(at);
+        if (res.status === 410 || res.status === 404) {
+          gone = true;
+          view = null;
+          ended();
+          return;
+        }
+        if (!res.ok) throw new Error();
+        const next = await res.json();
+        view = { ...next, picture: next.picture ?? view?.picture };
+        if (request || !next.refused) problem = next.refused ?? (request ? '' : problem);
+      } catch {
+        problem = 'The browser could not be reached. Trying again.';
+      }
+    });
+    return line;
+  }
+  const act = (...acts) => ask({ op: 'act', acts });
+
+  $effect(() => {
+    if (!live || hidden) return;
+    const wait = yours ? 400 : 1200;
+    let timer;
+    let stopped = false;
+    const next = async () => {
+      if (document.visibilityState === 'visible') await ask();
+      if (!stopped) timer = setTimeout(next, wait);
+    };
+    next();
+    return () => { stopped = true; clearTimeout(timer); };
+  });
+
+  function click(e) {
+    const at = yours && placeOn(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY);
+    if (at) act({ kind: 'click', ...at });
+  }
+  function key(e) {
+    const press = yours && keyAct(e);
+    if (!press) return;
+    e.preventDefault();
+    act(press);
+  }
+  const scroll = (dy) => act({ kind: 'scroll', x: 0.5, y: 0.5, dy });
+  function type(e) {
+    e.preventDefault();
+    if (typed) act({ kind: 'text', text: typed });
+    typed = '';
+  }
+
+  async function readSteps() {
+    try {
+      const res = await fetch(base);
+      if (!res.ok) throw new Error();
+      steps = (await res.json()).steps;
+    } catch {
+      steps = undefined;
+    }
+  }
+  $effect(() => {
+    // Read again as a running browse adds to them.
+    if (open) { void run.steps; void run.running; readSteps(); }
+  });
+</script>
+
+<section aria-label="Browser">
+  {#if live}
+    <p class="mode" role="status">{modeLine(view?.mode)}</p>
+    {#if !hidden}
+      {#if view?.address}<p class="address">{view.address}</p>{/if}
+      {#if view?.picture}
+        <button class="screen" class:yours disabled={!yours} onclick={click} onkeydown={key} aria-label={yours ? 'The page. Click or type to use it.' : 'The page the assistant is on'}>
+          <img src={`data:image/jpeg;base64,${view.picture}`} alt="" draggable="false" />
+        </button>
+      {:else if view}
+        <p>No page is open yet.</p>
+      {/if}
+    {/if}
+    {#if yours}
+      <p class="warn">Do not sign in or type anything private here. The assistant sees this page when you hand it back.</p>
+      <form onsubmit={type}>
+        <input bind:value={typed} maxlength="2000" autocomplete="off" aria-label="Text to type on the page" placeholder="Text to type on the page" />
+        <button>Type</button>
+      </form>
+      <div class="row">
+        <button onclick={() => act({ kind: 'key', key: 'Enter' })}>Enter</button>
+        <button onclick={() => act({ kind: 'key', key: 'Tab' })}>Tab</button>
+        <button onclick={() => act({ kind: 'key', key: 'Backspace' })}>Delete</button>
+        <button onclick={() => scroll(-500)}>Scroll up</button>
+        <button onclick={() => scroll(500)}>Scroll down</button>
+        <button onclick={() => act({ kind: 'back' })}>Back a page</button>
+      </div>
+    {/if}
+    <div class="row">
+      {#if yours}
+        <button class="main" onclick={() => ask({ op: 'resume' })}>Hand back</button>
+      {:else if view}
+        {#if view.mode === 'paused'}
+          <button class="main" onclick={() => ask({ op: 'resume' })}>Resume</button>
+        {:else}
+          <button onclick={() => ask({ op: 'pause' })}>Pause</button>
+        {/if}
+        <button onclick={() => { hidden = false; ask({ op: 'take' }); }}>Take the controls</button>
+      {/if}
+      {#if !yours}<button onclick={() => (hidden = !hidden)}>{hidden ? 'Show the browser' : 'Hide the browser'}</button>{/if}
+    </div>
+    {#if problem}<p class="warn" role="alert">{problem}</p>{/if}
+  {/if}
+  {#if run.steps}
+    <button class="toggle" aria-expanded={open} onclick={() => (open = !open)}>{open ? 'Hide' : 'Show'} {stepsLabel(run)}</button>
+  {/if}
+  {#if open && steps === undefined}<p class="warn" role="alert">The steps could not be read.</p>{/if}
+  {#if open && steps}
+    <ol>
+      {#each steps as step (step.n)}
+        <li class:failed={step.error}>
+          <span>{stepLine(step)}</span>
+          {#if step.address}<span class="address">{step.address}</span>{/if}
+          {#if step.error}<span class="warn">{step.error}</span>{/if}
+          {#if step.shot}
+            <details open={!!step.error}>
+              <summary>The page after it</summary>
+              <img src={`${base}/steps/${step.n}/picture`} alt={`The page after step ${step.n}`} loading="lazy" />
+            </details>
+          {/if}
+        </li>
+      {/each}
+    </ol>
+  {/if}
+</section>
+
+<style>
+  section { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; min-width: 0; }
+  p, li { margin: 0; font-size: 12.5px; color: var(--text-muted); line-height: 1.5; }
+  .address { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); }
+  .warn { color: var(--hazard); }
+  .row, form { display: flex; flex-wrap: wrap; gap: 6px; }
+  input { flex: 1 1 180px; min-width: 0; min-height: 40px; padding: 8px 10px; font-size: 16px; color: var(--text); background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius-chip); }
+  button { font-family: var(--mono); font-size: 11px; color: var(--text); background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius-chip); min-height: 40px; padding: 8px 12px; cursor: pointer; }
+  .main { color: var(--accent-400); border-color: var(--accent-400); }
+  .toggle { align-self: flex-start; }
+  .screen { padding: 0; min-height: 0; max-width: 900px; overflow: hidden; line-height: 0; cursor: default; }
+  .screen.yours { cursor: crosshair; border-color: var(--accent-400); }
+  img { display: block; width: 100%; height: auto; }
+  details img { max-width: 900px; border: 1px solid var(--accent-900); }
+  ol { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
+  li span { display: block; }
+  summary { cursor: pointer; font-family: var(--mono); font-size: 10.5px; padding: 6px 0; }
+</style>

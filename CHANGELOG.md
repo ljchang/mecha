@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   browser signed in nowhere, and the answer goes back to the chat marked
   as outside content. Nothing releases one automatically. It needs
   `[features] browser`, on Linux or a Mac.
+- **You can watch a browse, pause it and take the controls.** A `browse`
+  row in the web chat and a run card in Autopilot show the page while the
+  browser runs. Take the controls to click and type yourself, then hand
+  them back; the assistant reads the page again before it goes on. Every
+  step is kept with a picture, so a step that failed can be looked at.
+  Records last seven days and go when you delete the conversation. An
+  incognito chat's browse is not recorded and cannot be watched.
 
 ### Changed
 

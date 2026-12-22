@@ -66,8 +66,11 @@ pub enum Cmd {
 }
 
 /// The longest a released browse may take. A run that hangs would hold a
-/// background seat, and its chat, for good.
-const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// background seat, and its chat, for good. Half an hour for the model, and
+/// one whole hold of the owner's on top, so that taking the controls is not
+/// charged to the task and a pause ends by its own rule (review of #1207).
+const RUN_LIMIT: std::time::Duration =
+    mecha_core::browser::control::HOLD.saturating_add(std::time::Duration::from_secs(30 * 60));
 
 const TITLE_CHARS: usize = 100;
 
@@ -192,6 +195,9 @@ async fn accept(opts: &GlobalOpts, id: &str) -> Result<BrowseProposal> {
     // message is the text they released, and its registry holds no reader.
     ctx.taint = Some(Taint::default());
     ctx.recorded_taint = ctx.taint;
+    // The steps belong to the chat that asked, at the call that asked.
+    ctx.browse_session = Some(p.session_id.clone());
+    ctx.call_id = Some(p.call_id.clone());
 
     let (p, run) = store.start(&p.id, Utc::now())?;
     let input = serde_json::json!({ "task": p.task });
@@ -208,7 +214,8 @@ async fn accept(opts: &GlobalOpts, id: &str) -> Result<BrowseProposal> {
             external: true,
         },
         Err(_) => Answer::harness(format!(
-            "The browse was stopped after {} minutes without an answer.",
+            "The browse was stopped after {} minutes without an answer, counting any time it was \
+             paused or in the owner's hands.",
             RUN_LIMIT.as_secs() / 60
         )),
     };

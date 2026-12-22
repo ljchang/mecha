@@ -3754,6 +3754,7 @@ async fn work(
     if let Some(route) = &prepared.agent.context().outbox {
         route.set_session_id(&session.meta.id);
     }
+    prepared.agent.ctx_mut().browse_session = Some(session.meta.id.clone());
     // **The task is the run's goal** (`APPRAISAL-WIRING-DESIGN.md` S1): the
     // board row is owner-created, so the pointer is structural — the seed
     // used to write `Id: task-…` into prose and leave the anchor empty. Seeded

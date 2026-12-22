@@ -1293,6 +1293,35 @@ fn a_conversations_proposed_browses_go_with_it() {
     assert!(holding(&roots.browse_proposals, CANARY).is_empty());
 }
 
+/// The steps of a conversation's browses go with it, pictures and all;
+/// another conversation's stay.
+#[test]
+fn a_conversations_browser_steps_go_with_it() {
+    use crate::browser::record::{list, Recorder, Step};
+    let home = scratch("browser-runs");
+    let roots = Roots::under(&home.0);
+    session(&roots, GONE, &home.0.join("work/web/chat-gone"), CANARY);
+    for (id, task) in [(GONE, CANARY), (KEPT, "the weather")] {
+        let now = chrono::Utc::now();
+        let r = Recorder::start(&roots.browser_runs, id, None, task, now).unwrap();
+        r.step(Step::default(), Some(&[0xff, 0xd8, 0xff]));
+    }
+    let report = forget(
+        &roots,
+        GONE,
+        &Graph::answering(vec![Ok(GraphOutcome::Absent)]),
+    )
+    .unwrap();
+    assert!(report.complete, "{:?}", report.errors);
+    assert!(report
+        .removed
+        .contains(&("browser step records".to_string(), 1)));
+    let (left, _) = list(&roots.browser_runs).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].run.session_id, KEPT);
+    assert!(holding(&roots.browser_runs, CANARY).is_empty());
+}
+
 /// The episode file a home without the memory store keeps: the forgotten
 /// session's lines go and another's stay.
 #[test]

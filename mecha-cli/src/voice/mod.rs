@@ -2105,6 +2105,7 @@ async fn completion(
         // recorded session, as `begin_turn` stamps a chat's on the hosted
         // door. Never from the outbox route (`ToolCtx::recorded_session`).
         recorded_session: Some(slot.session.meta.id.clone()),
+        browse_session: Some(slot.session.meta.id.clone()),
         // Spilling into the workspace these slots share, like every served
         // session, rather than the agent's `$TMPDIR` directory.
         ..cx.tools.for_session(cx.tools.workspace.clone())

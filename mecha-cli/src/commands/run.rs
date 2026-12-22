@@ -784,6 +784,7 @@ pub async fn execute(
         if let Some(route) = &prepared.agent.context().outbox {
             route.set_session_id(&s.meta.id);
         }
+        prepared.agent.ctx_mut().browse_session = Some(s.meta.id.clone());
         // One-shots are their own producer, `run` — addressable, though
         // rarely addressed. A remembered run takes deliveries like any
         // other: the recorder leaves a delivered message out of the capture

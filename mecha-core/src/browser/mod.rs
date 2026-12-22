@@ -8,13 +8,17 @@
 //! - [`cdp`] speaks NUL-delimited JSON on stream 1. Chrome's debugging
 //!   descriptors exist only inside the wall.
 //! - [`page`] reads a page as quoted text and acts on its references.
+//! - [`control`] is the owner's hand on a running browse.
+//! - [`record`] keeps each step for the owner to look at.
 
 pub mod cdp;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod chrome;
+pub mod control;
 pub mod inside;
 pub mod page;
 pub mod proxy;
+pub mod record;
 pub mod relay;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod vm;

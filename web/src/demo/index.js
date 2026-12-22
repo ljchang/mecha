@@ -355,6 +355,10 @@ export const ROUTES = [
     }
     return body;
   }],
+  // Browses: the demo drives no browser, so it has none on record.
+  ['GET', /^\/api\/browser-runs$/, () => ({ rows: [], unreadable: 0 })],
+  ['GET', /^\/api\/browser-runs\/.+$/, () => new Response('the demo has no such browse', { status: 404 })],
+  ['POST', /^\/api\/browser-runs\/[^/]+\/live$/, () => new Response('the demo runs no browser', { status: 501 })],
   ['GET', /^\/api\/jobs\/preview$/, (url) => fx.jobPreview(url)],
   ['POST', /^\/api\/jobs\/[^/]+$/, () => new Response('the demo keeps no jobs', { status: 501 })],
 
