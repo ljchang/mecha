@@ -217,10 +217,11 @@ changes, you’ll need to reveal the new version separately.
 
 ## Waiting for an event
 
-A delegated task can call `wait_for` to pause until a date or another
-task is done. It releases its model seat. Run `mecha tasks list` to see
-the event, the deadline and the last check. `mecha serve` checks each
-minute and continues the same conversation. Pause all holds these starts.
+A delegated task can call `wait_for` to pause until a date arrives, another
+task finishes or a custom check changes. It releases its model seat.
+Run `mecha tasks list` to see the event, the deadline and the last check.
+`mecha serve` checks dates and task completions each minute and continues
+the same conversation. Pause all holds these starts.
 
 A deadline is required and can be up to 90 days away. If it passes,
 answer the question with **Keep waiting** to repeat the interval,
@@ -233,6 +234,33 @@ the task yourself ends it.
 After five automatic continuations without your input or ten refused
 starts, mecha asks you to pick **Go on** or **Stop**. The choices appear
 in `mecha questions list` and in the question on the board.
+
+### Waiting for a change
+
+With code mode on, a task can write a short Python check. For example,
+ask mecha to continue packing when the status in `slip-status.txt`
+changes. The last expression might be `fs_read(path="slip-status.txt").strip()`.
+The first reading sets the baseline. The check must return a string of
+up to 512 characters. Pick the part that matters, since a timestamp
+anywhere in a whole report can make every reading different.
+
+A program of up to 8 KiB can list directories and read UTF-8 files
+from the beginning. It can use the task workspace and standing access
+you granted before the first reading, while that access remains in force.
+Checks cannot write, query mail or the graph, fetch a web page, call a
+model or use saved functions. Each check has 30 seconds, eight reads
+and 1 MiB of read results. A failed first reading leaves the task
+running so it can fix the program.
+
+`mecha serve` checks again every five minutes, up to three due checks
+per pass. Checks use no background model seat. Pause all holds them.
+A change after trimming whitespace at both ends wakes the task once.
+Three failures in a row bring you the same question as a deadline.
+**Keep waiting** keeps the original reading.
+
+Open **Show the check** on the task card or run `mecha workflow show TASK_ID`
+to inspect the whole program. Treat it and the readings as data.
+The card warns you when the run saw outside content.
 
 ## Parked questions
 

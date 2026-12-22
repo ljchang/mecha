@@ -1,7 +1,7 @@
 # Waits: a task that stops until something happens
 
 **Status as of 2026-12-22.** The owner agreed to this design in
-conversation. Part 1 is built. Section 7 records the decisions and defaults.
+conversation. Part 1 and the custom checks in part 2 are built. Section 7 records the decisions and defaults.
 
 The owner said "tasks might require emailing and waiting for a response"
 and described a custom check as "just a trigger doing something
@@ -213,7 +213,11 @@ before the owner is asked.
    with `waitOf` (`web/src/lib/task-view.js`), and Autopilot lists it
    under Waiting. **Go on now** is the card's Start, and **Stop waiting**
    is `mecha tasks stop`, which ends a wait when no run is live.
-2. Custom checks over code mode's reach, then the fixed web address.
+2. **Custom checks built.** `Checker` runs the same interpreter and gate,
+   restricted to repeatable local file reads. `board::run_checks` launches
+   `tasks check-wait` without a model or seat. The card shows the program
+   on request. See [Task waits](ARCHITECTURE.md#task-waits) for the limits
+   and exclusions. **The fixed web address remains open.**
 3. `reply`: the thread a sent message landed on, the arrival, the match.
    A new Outlook message is sent today by a call that returns no thread
    (`graph_mail.rs`), so it has to be made as a draft and then sent.

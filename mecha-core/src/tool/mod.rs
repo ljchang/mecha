@@ -709,7 +709,7 @@ pub trait Tool: Send + Sync {
     /// Does this tool run a program whose calls come back to the dispatch
     /// running it, as host calls (`CODE-MODE-DESIGN.md` §7)?
     ///
-    /// The `code` tool answers `true`, and it is the only tool whose context
+    /// Code mode and its task checks answer `true`. Their contexts are the only ones
     /// [`Agent::dispatch`](crate::agent::Agent) stamps with
     /// [`ToolCtx::host_calls`]. Every other tool's context carries `None`, so
     /// no tool can reach the gate from inside its own call by accident. **A
@@ -720,6 +720,12 @@ pub trait Tool: Send + Sync {
     /// channel needs the method. A tool that answers `true` is never
     /// admitted into a program itself.
     fn hosts_programs(&self) -> bool {
+        false
+    }
+
+    /// Reviewed for repeated, unattended local reads. An MCP name or an
+    /// operator-declared read effect alone cannot give a tool this property.
+    fn repeatable_read(&self) -> bool {
         false
     }
 
@@ -1236,6 +1242,8 @@ pub struct ToolCtx {
     /// Stamped per call by `Agent::call_ctx`, as `host_calls` is, so no run
     /// inherits it from the call that started it; never the model's.
     pub program_room: Option<usize>,
+    /// The read is for a task check, including its initial sample.
+    pub wait_check: bool,
     /// The run this call belongs to offers `code`: registered and not
     /// withheld. A read that has to cut a long text says so, and points at a
     /// program as the way to search all of it (`CODE-MODE-DESIGN.md` §13,
@@ -1468,6 +1476,7 @@ impl Default for ToolCtx {
             build_on: None,
             host_calls: None,
             program_room: None,
+            wait_check: false,
             code_offered: false,
             parks_questions: None,
         }
@@ -1804,6 +1813,12 @@ impl ToolCtx {
     /// and absolute paths all have to be checked after canonicalization,
     /// not before.
     fn canonical_candidate(&self, raw: &str) -> Result<PathBuf> {
+        // A generated path can be much longer than any real path. Bound it
+        // before walking its ancestors on every tick.
+        anyhow::ensure!(
+            !self.wait_check || raw.len() <= 4096,
+            "Task check path too long"
+        );
         let candidate = {
             let p = Path::new(raw);
             if p.is_absolute() {

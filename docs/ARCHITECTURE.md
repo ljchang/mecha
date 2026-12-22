@@ -7504,6 +7504,64 @@ model would stop for an event the harness cannot know about.
 `StopCause::Waiting` has a quiet `Conclusion::Waiting`. A question
 has its own stop cause and asks the owner to act.
 
+**Run a custom check through code mode, with fewer reads.**
+`Agent::wait_checker` is available only on a task that has code mode.
+`Checker` uses `CodeTool::drive`, the preflighted interpreter and
+`Agent::serve_host_calls` at both readings. `Admission::for_check` narrows
+ordinary admission to `Read` implementations that opt into
+`Tool::repeatable_read`. Only the built-in `fs_read` and `fs_list` do.
+The live reach check removes reads guarded by pre-tool commands, and
+`Agent::gate` still applies policy with `Asking::Refuse`. The first
+reading's reachable names are a ceiling on later runs. No library prelude,
+`helpers`, `llm_query` or `llm_map` reaches the worker.
+
+**A read effect alone cannot authorize repeated work.** Graph reads record
+queries or touches. A mail search can send a program's query to a known
+provider even when no recipient is selectable. A document read may start
+OCR. Even an owner hook can send its arguments. Repeating those operations
+would let an injected program choose their timing and volume indefinitely.
+The remaining reads use the usual path jail. Only standing grants still
+present from the first reading apply. Neither reading can use transcript
+spills. A different canonical workspace stops the child. Generated paths
+are capped at 4096 bytes before resolution. A program cannot skip uncharged
+lines via an offset. Truncated files and listings that exceed the remaining
+budget fail the reading. These tools assume local storage. A network
+mount can expose paths and timing to its operator.
+
+**Compare only successful string results.** The final expression must yield
+1 to 512 characters with some non-whitespace. Comparison trims both ends.
+Printed text, a traceback and a failed host call cannot become a reading.
+`Wait::sample` latches the first difference even while seats are full.
+It merges the reading's taint, as `set_baseline` does. `Wait::opening`
+merges it before the first model call and wraps the quoted pair through
+`jobs::render`. Absent taint arms both axes. Three failures in sequence
+raise the normal question with a closed reason. A successful reading
+clears the streak. Keep waiting retains the first reading.
+
+**Bound the work separately from model seats.** The minute pass takes up
+to three oldest due checks concurrently, five minutes after each previous
+reading. `WorkflowStore::reserve_check` writes a token before launch.
+The hidden `tasks check-wait` child rechecks the token and Pause all,
+holds a per-task file lock and builds the unattended task in the saved
+workspace with the owner's current config. It skips MCP and subagents,
+provider probes, router holds, sessions and model calls. It needs no
+background model seat. `finish_check` ignores superseded results.
+A lost parent leaves a reservation for one interval. No workflow lock is
+held across execution. `Checker::run` times out at 30 seconds even for
+the baseline, dropping the worker checkout. For timed checks
+`review::json_child_within` also kills the entire process group at 30
+seconds including startup. A worker in its own session also has bwrap's
+parent-death signal or the Seatbelt watchdog. Each program gets eight
+reads, 1 MiB of tool results and 128 helper operations within the
+interpreter backstops.
+With N due checks it takes ceil(N/3) passes to serve that batch in a
+quiet queue. A task checked every five minutes can make 2,304 reads
+and receive 288 MiB in a day, plus its initial reading. These are
+limits on successful tool results. Setup, directory traversal, file
+metadata and failed reads also cost time and I/O. The board pass still
+scans the workflows. Skip the locked rewrite for an idle check between
+readings, unless the task closed or an owner decision is due.
+
 **Check in serve and claim before launching.** `board::wake_waits`
 uses one board read in the follow-up minute pass. An unreadable source
 task prevents a start. Pause all and background capacity hold starts.

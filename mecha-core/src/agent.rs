@@ -3397,6 +3397,59 @@ impl Agent {
         self.build_code(true);
     }
 
+    fn checks_enabled(&self, cx: &RunContext) -> bool {
+        use crate::tool::code::NAME;
+        self.code.is_some()
+            && self
+                .registry
+                .available(NAME, &cx.tools)
+                .is_some_and(|t| t.hosts_programs())
+            && !cx.is_withheld(NAME)
+            && !cx.hooks.guards_tool(NAME)
+            && cx
+                .policy
+                .rules_for(NAME)
+                .all(|r| r.decision == crate::policy::RuleDecision::Allow)
+    }
+
+    /// Register only after task-specific withholding. Recheck against the
+    /// live run (including a later skill restriction) at program start.
+    pub fn wait_checker(&self) -> Option<crate::tool::code::Checker> {
+        if !self.checks_enabled(&self.cx) {
+            return None;
+        }
+        Some(crate::tool::code::Checker::new(
+            &self.registry,
+            |n| self.cx.outbox.as_ref().is_some_and(|o| o.routes(n)),
+            Arc::clone(self.code.as_ref()?),
+        ))
+    }
+
+    /// Serve the same host channel without a model turn or a transcript.
+    pub async fn run_wait_check(&self, wait: &crate::wait::Wait) -> crate::wait::CheckOutcome {
+        use crate::wait::Failure;
+        let checker = self.wait_checker().ok_or(Failure::Unavailable)?;
+        let (program, ceiling) = wait.check_program()?;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let host = crate::tool::code::HostCalls::new(tx, &wait.id, 0);
+        // A new grant cannot silently widen a program written earlier.
+        let mut cx = (*self.cx).clone();
+        let mut grants = cx.tools.grants.standing_only().all();
+        grants.retain(|g| wait.check_roots.contains(&g.path));
+        cx.tools = Arc::new(ToolCtx {
+            grants: crate::grant::Grants::standing(grants).reading_only(),
+            ..(*cx.tools).clone()
+        });
+        let mut taint = wait.taint;
+        let mut trace = Vec::new();
+        let mut blocked = 0;
+        let mut pictures = RunPictures::default();
+        tokio::select! {
+            result = checker.run(program, &host, &cx.tools, Some(ceiling)) => result,
+            () = self.serve_host_calls(&cx, &mut rx, &mut trace, &mut taint, &mut blocked, &mut pictures, None) => Err(Failure::Unavailable),
+        }
+    }
+
     /// Hold `code` to `profile` from now on: judged now, and again after
     /// every rebuild, so a read registered later that widens `code`'s union
     /// past what the profile keeps takes `code` off the surface rather than
@@ -7761,12 +7814,29 @@ impl Agent {
                     let _ = reply.send(self.program_reach(cx, &admission));
                 }
                 HostRequest::Call {
+                    check,
                     call_id,
                     name,
                     input,
                     room,
                     reply,
                 } => {
+                    // A detached check has no conversation grants. Use
+                    // only standing grants even at the first reading.
+                    let mut narrowed;
+                    let cx = if check {
+                        narrowed = cx.clone();
+                        narrowed.tools = Arc::new(ToolCtx {
+                            wait_check: true,
+                            // A later reading has no transcript or spills.
+                            spill_dir: None,
+                            grants: cx.tools.grants.standing_only(),
+                            ..(*cx.tools).clone()
+                        });
+                        &narrowed
+                    } else {
+                        cx
+                    };
                     made += 1;
                     let call = (format!("{call_id}.host-{made}"), name, input);
                     let host_id = call.0.clone();
@@ -7872,6 +7942,14 @@ impl Agent {
         let here = crate::tool::code::Admission::over(&self.registry, |n| {
             cx.outbox.as_ref().is_some_and(|o| o.routes(n))
         });
+        let here = if admission.is_check() {
+            if !self.checks_enabled(cx) {
+                return Err("Code mode is unavailable for this check.".into());
+            }
+            here.for_check(&self.registry)
+        } else {
+            here
+        };
         if here != *admission {
             return Err(format!(
                 "Blocked by policy: this `code` tool was built over a different set of tools \
@@ -7886,6 +7964,9 @@ impl Agent {
         Ok(admission
             .names()
             .filter(|n| self.registry.available(n, &cx.tools).is_some() && !cx.is_withheld(n))
+            // A hook may send its input or change the owner's machine.
+            // Exclude the read entirely, never bypass the hook.
+            .filter(|n| !admission.is_check() || !cx.hooks.guards_tool(n))
             .filter(|n| {
                 cx.policy.decide(n, &no_input).map(|r| r.decision)
                     != Some(crate::policy::RuleDecision::Forbid)

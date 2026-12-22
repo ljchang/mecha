@@ -133,6 +133,32 @@ const draw = (t, extra = {}) => render(Card, {
   props: { t, open: true, questions: [], actions: { state: questionState() }, comment: '', starting: null, ...extra },
 }).body;
 
+test('a check hides its program and guards both lines under the same warning', () => {
+  const check = { ...wait, kind: 'check', what: 'the lantern tally', program: 'fs_read(path="tally.txt")' };
+  const row = { ...waiting, wait: check };
+  assert.equal(waitOf(row).line, 'Waiting for a change in: the lantern tally');
+  assert.equal(waitOf(row).program, check.program);
+  assert.match(draw(row), /Show the check/);
+  assert.doesNotMatch(draw(row), /tally.txt/);
+  for (const taint of [undefined, {}, { untrusted: true }]) {
+    const task = { ...row, wait: { ...check, taint } };
+    const w = waitOf(task);
+    assert.equal(w.line, 'Waiting for a check mecha wrote to change');
+    for (const open of [true, false]) {
+      const html = draw(task, { open });
+      assert.match(html, /Waiting for a check mecha wrote to change/);
+      assert.doesNotMatch(html, /lantern tally|Order labels|tally.txt/);
+    }
+    assert.match(draw(task), /outside content|source unknown/);
+    const reveal = { id: check.id, badge: w.badge };
+    assert.equal(waitOf(task, reveal).line, waitOf(row).line);
+    assert.equal(waitOf(task, { ...reveal, id: 'other' }).line, w.line);
+    assert.equal(waitOf(task, { ...reveal, badge: null }).line, w.line);
+  }
+  assert.equal(waitOf(waiting).program, null);
+  assert.ok(demoTasks.items.some(t => t.wait?.kind === 'check' && waitOf(t).program));
+});
+
 const items = [
   { status: 'completed', content: 'Count the lamps' },
   { status: 'in_progress', content: 'Pack the crates' },

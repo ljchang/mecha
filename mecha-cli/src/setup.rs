@@ -1831,6 +1831,20 @@ pub async fn finish_prepared_tools(tools: PreparedTools, opts: &GlobalOpts) -> R
     build(tools, code, opts)
 }
 
+/// The unattended task's normal registry, jail, approval policy and
+/// preflighted interpreter. No provider preflight (even a router probe
+/// would be a request) and no session or model turn.
+pub(crate) async fn prepare_check(opts: &GlobalOpts) -> Result<Prepared> {
+    let mut tools = prepare_tools(opts, false).await?;
+    // A subagent may itself require an omitted MCP server. No subagent
+    // can be a repeatable read, so do not construct one.
+    tools.config.subagents.clear();
+    let code = code_interpreter(&tools, opts)
+        .await?
+        .context("Code mode is off")?;
+    build(tools, Some(code), opts)
+}
+
 /// [`prepare_tools`], with what a rebuild carries ([`prepare_carrying`]).
 async fn prepare_tools_carrying(
     opts: &GlobalOpts,

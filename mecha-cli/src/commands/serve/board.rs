@@ -596,6 +596,66 @@ pub async fn task_work(State(state): St, Json(body): Json<TaskWorkBody>) -> Resp
     )
 }
 
+/// Oldest due first, independently of wake seats and the wake cap.
+async fn run_checks(
+    state: &super::WebState,
+    store: &mecha_core::workflow::WorkflowStore,
+    rows: &[mecha_core::workflow::Workflow],
+    board: &serde_json::Value,
+) {
+    use mecha_core::{
+        trigger::TriggerStore,
+        wait::{Failure, CHECK_TIMEOUT},
+    };
+    let now = chrono::Utc::now();
+    let mut due: Vec<_> = rows
+        .iter()
+        .filter_map(|row| {
+            let at = row.wait.as_ref()?.due_at()?;
+            (at <= now && task_id_ok(&row.id)).then_some((at, row))
+        })
+        .collect();
+    due.sort_by_key(|(at, _)| *at);
+    let mut checks = Vec::new();
+    for (_, row) in due {
+        if checks.len() == 3 || TriggerStore::paused_default().is_some() {
+            break;
+        }
+        let token = match store.reserve_check(row, board, now) {
+            Ok(Some(token)) => token,
+            Ok(None) => continue,
+            Err(e) => {
+                tracing::warn!("could not reserve check for {}: {e:#}", row.id);
+                continue;
+            }
+        };
+        let task = &row.id;
+        checks.push(async move {
+            // A held check returns null. A crash, malformed reply or timeout
+            // is a failed sample. Never forward the child's diagnostic.
+            let outcome = match super::review::self_json_within(
+                state,
+                &["tasks", "check-wait", task, &token],
+                CHECK_TIMEOUT.as_secs(),
+            )
+            .await
+            {
+                Ok(value) => {
+                    serde_json::from_value(value).unwrap_or(Some(Err(Failure::Unavailable)))
+                }
+                Err(e) if e.is::<tokio::time::error::Elapsed>() => Some(Err(Failure::Timeout)),
+                Err(_) => Some(Err(Failure::Unavailable)),
+            };
+            store.finish_check(task, &token, chrono::Utc::now(), outcome)
+        });
+    }
+    for result in futures::future::join_all(checks).await {
+        if let Err(e) = result {
+            tracing::warn!("could not save a task check: {e:#}");
+        }
+    }
+}
+
 /// The board is read once per pass. A failed read can still raise a
 /// deadline, but cannot establish that either task is safe to start.
 pub(super) async fn wake_waits(state: &super::WebState) -> anyhow::Result<()> {
@@ -616,6 +676,7 @@ pub(super) async fn wake_waits(state: &super::WebState) -> anyhow::Result<()> {
         tracing::warn!("cannot check the task board: {e:#}");
         serde_json::Value::Null
     });
+    run_checks(state, &store, &due, &board).await;
     let questions = QuestionStore::open(QuestionStore::default_root()?)?;
     let seats = crate::commands::tasks::permits()?;
     let mut started = 0;
@@ -1850,6 +1911,110 @@ mod tests {
             let body = &body[..body.find("\n}\n").unwrap()];
             assert!(body.contains("spawn_task_run("), "{door}");
             assert!(!body.contains("spawn_detached_note("), "{door}");
+        }
+    }
+
+    #[tokio::test]
+    async fn wait_checks_pause_but_take_no_seat_and_do_not_publish_results() {
+        use mecha_core::{
+            trigger::TriggerStore,
+            workflow::{Workflow, WorkflowStore},
+        };
+        use serde_json::json;
+        let home = crate::testenv::HomeGuard::new("task-check");
+        let state = super::super::tests::test_state();
+        let store = WorkflowStore::default_store().unwrap();
+        let now = chrono::Utc::now();
+        let mut rows = Vec::new();
+        for n in 1..=4 {
+            let task = format!("task-{n}");
+            let session = format!("session-{n}");
+            rows.push(json!({"id":task,"session":session,"status":"waiting"}));
+            let since = now - chrono::Duration::hours(n);
+            let mut w = Workflow::new(task.clone(), "Stack crates".into(), home.dir.clone(), since);
+            w.task_id = Some(task);
+            w.session_id = Some(session.clone());
+            w.state = "waiting".into();
+            w.wait = Some(
+                serde_json::from_value(json!({
+                    "id":format!("wait-{n}"),"kind":"check","what":"the tally",
+                    "then":"Compare totals.","since":since,"deadline":now+chrono::Duration::days(2),
+                    "session":session,"state":"waiting","program":"tally()","baseline":"seven"
+                }))
+                .unwrap(),
+            );
+            store.create(w).unwrap();
+        }
+        let mut board = json!({"items":rows});
+        crate::commands::tasks::attach_waits(&mut board, &store);
+        let view = &board["items"][0]["wait"];
+        assert_eq!(view["program"], "tally()");
+        assert!(view.get("baseline").is_none() && view.get("changed").is_none());
+        assert!(!view["line"].as_str().unwrap().contains("tally"));
+        let (_dir, fake, argv) = stand_in(Some(&board.to_string()));
+        let script = std::fs::read_to_string(&fake).unwrap().replace("exit 1",
+            r#"echo '{"Ok":{"text":"eight","tools":[],"taint":{"private":true,"untrusted":true}}}'"#);
+        std::fs::write(&fake, script).unwrap();
+        let triggers = TriggerStore::open_default().unwrap();
+        let seats = crate::commands::tasks::permits().unwrap();
+        let _held: Vec<_> = (0..seats.capacity())
+            .map(|_| seats.take("box").unwrap().unwrap())
+            .collect();
+        triggers.pause().unwrap();
+        super::super::review::JSON_CHILD_EXE
+            .scope(fake, async {
+                super::wake_waits(&state).await.unwrap();
+                assert!(!argv.exists());
+                triggers.resume().unwrap();
+                super::wake_waits(&state).await.unwrap();
+                let called = std::fs::read_to_string(&argv).unwrap();
+                assert!(
+                    called.starts_with("tasks\ncheck-wait\ntask-") && !called.contains("tally")
+                );
+                assert!(store.get("task-1").unwrap().wait.unwrap().checked.is_none());
+                for n in 2..=4 {
+                    let row = store.get(&format!("task-{n}")).unwrap();
+                    assert!(row.waiting());
+                    assert_eq!(json!(row.wait)["changed"], "eight");
+                }
+                super::wake_waits(&state).await.unwrap();
+                assert_eq!(json!(store.get("task-1").unwrap().wait)["changed"], "eight");
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn wait_check_timeout_kills_both_child_and_worker() {
+        let dir = mecha_core::testdir::TestDir::new("check-timeout");
+        let path = dir.join("pids");
+        let mut command = tokio::process::Command::new("sh");
+        command
+            .args(["-c", r#"sleep 30 & echo "$$ $!" > "$1"; wait"#, "check"])
+            .arg(&path);
+        let e = super::super::review::json_child_within(command, 1, None)
+            .await
+            .unwrap_err();
+        assert!(e.is::<tokio::time::error::Elapsed>());
+        let pids = std::fs::read_to_string(path).unwrap();
+        assert_eq!(pids.split_whitespace().count(), 2);
+        let alive = |pid: &str| {
+            let ps = std::process::Command::new("ps")
+                .args(["-p", pid, "-o", "stat="])
+                .output()
+                .unwrap();
+            let state = String::from_utf8_lossy(&ps.stdout);
+            !state.trim().is_empty() && !state.trim().starts_with('Z')
+        };
+        assert!(alive(&std::process::id().to_string()));
+        for pid in pids.split_whitespace() {
+            // Orphans may remain zombies until the platform's reaper runs.
+            for i in 0..50 {
+                if !alive(pid) {
+                    break;
+                }
+                assert!(i < 49, "process {pid} still running");
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
         }
     }
 

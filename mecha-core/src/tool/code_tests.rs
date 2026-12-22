@@ -97,6 +97,9 @@ impl Tool for Fake {
     fn effect(&self) -> Option<Effect> {
         self.effect
     }
+    fn repeatable_read(&self) -> bool {
+        self.name != "remote_read"
+    }
     async fn call(&self, _input: Value, _ctx: &ToolCtx) -> Result<ToolOutput> {
         self.ran.fetch_add(1, Ordering::SeqCst);
         let mut out = if self.error {
@@ -4690,5 +4693,232 @@ async fn tier_real_programs_replay_the_listing_and_outside_calls() {
         let result = replay(&stored, &Default::default(), interp.clone()).await;
         assert_eq!(result.verdict, Verdict::Reproduced, "{}", result.printed);
         assert_eq!((result.unrecorded, result.unused), (0, 0));
+    }
+}
+
+#[tokio::test]
+async fn wait_check_uses_the_live_gate_for_both_readings_and_offers_no_passes() {
+    use crate::questions::{ParkingAsker, QuestionStore};
+    use crate::tool::wait_for::WaitFor;
+    use crate::workflow::WorkflowStore;
+    let mut records = Fake::read("records", "");
+    records.effect = Some(Effect::ReadThatRecords);
+    let mut send = Fake::read("sends", "");
+    send.caps.egress = Egress::Blind;
+    let mut write = Fake::read("writes", "");
+    write.effect = Some(Effect::StoreWrite);
+    let mut agent = agent_over(
+        registry_of(vec![
+            Arc::new(records),
+            Arc::new(send),
+            Arc::new(write),
+            Arc::new(Fake::read("remote_read", "")),
+            Arc::new(Fake::mail("tally", "  seven  ")),
+            Arc::new(Fake::read("blank", "   ")),
+            Arc::new(Fake::read("large", "ö".repeat(513))),
+            Arc::new(Fake::read("broken", "PRIVATE ERROR").failing()),
+        ]),
+        vec![],
+    );
+    let root = agent.context().tools.workspace.clone();
+    let store = WorkflowStore::at(root.join("workflows"));
+    let now = chrono::Utc::now();
+    let _run = store
+        .start_task(
+            "task-cart",
+            "Count carts",
+            "session-cart",
+            &root,
+            crate::notification::StartedBy::Owner,
+            now,
+        )
+        .unwrap();
+    let asker = Arc::new(ParkingAsker::new(
+        Arc::new(QuestionStore::open(root.join("questions")).unwrap()),
+        "session-cart",
+        Some("task-cart".into()),
+    ));
+    let tool = || WaitFor::new(asker.clone(), store.clone());
+    assert!(agent.wait_checker().is_none());
+    let off = tool().with_checker(agent.wait_checker()).input_schema();
+    assert_eq!(off["properties"]["kind"]["enum"], json!(["date", "task"]));
+    assert!(off["properties"].get("program").is_none());
+    let input = json!({"kind":"check","what":"the tally","then":"Count again.",
+        "deadline":now + chrono::Duration::hours(3),"program":"tally()"});
+    assert!(
+        tool()
+            .call(input.clone(), &agent.context().tools)
+            .await
+            .unwrap()
+            .is_error
+    );
+    for (name, reason) in [
+        ("broken", "unavailable"),
+        ("none", "no text"),
+        ("blank", "no text"),
+        ("large", "512"),
+        ("llm_query", "exception"),
+        ("tally", ""),
+    ] {
+        let script = Script::new(if name == "none" {
+            vec![]
+        } else {
+            vec![match name {
+                "broken" => |_| calls("broken"),
+                "blank" => |_| calls("blank"),
+                "large" => |_| calls("large"),
+                "llm_query" => |_| calls("llm_query"),
+                _ => |_| calls("tally"),
+            }]
+        });
+        agent.enable_code(Arc::new(script.clone()));
+        let wait_for = tool().with_checker(agent.wait_checker());
+        assert_eq!(
+            wait_for.input_schema()["properties"]["kind"]["enum"],
+            json!(["date", "task", "check"])
+        );
+        agent.registry_mut().insert(Arc::new(wait_for));
+        let mut convo = crate::agent::Conversation::user("count carts");
+        let out = agent
+            .dispatch_one(
+                agent.context(),
+                &mut convo,
+                "wait_for",
+                input.clone(),
+                &None,
+            )
+            .await;
+        let names = script.started_with.lock().unwrap()[0].clone();
+        for absent in [
+            "llm_query",
+            "llm_map",
+            "helpers",
+            "code",
+            "wait_for",
+            "records",
+            "writes",
+            "sends",
+            "remote_read",
+        ] {
+            assert!(!names.iter().any(|n| n == absent), "{absent}");
+        }
+        if !reason.is_empty() {
+            assert!(
+                out.is_error && out.content.contains(reason),
+                "{}",
+                out.content
+            );
+            assert!(!out.content.contains("PRIVATE ERROR"));
+            assert!(!asker.waiting() && store.get("task-cart").unwrap().wait.is_none());
+            continue;
+        }
+        assert!(!out.is_error, "{}", out.content);
+        assert!(convo.taint.trifecta_armed());
+        let wait = store.get("task-cart").unwrap().wait.unwrap();
+        assert!(wait.taint.trifecta_armed());
+        assert_eq!(json!(wait)["baseline"], "seven");
+        assert_eq!(wait.program.as_deref(), Some("tally()"));
+        let reading = agent.run_wait_check(&wait).await.unwrap();
+        assert_eq!(reading.text, "seven");
+        assert!(reading.taint.trifecta_armed());
+        let rule = crate::policy::RuleConfig {
+            tool: "tally".into(),
+            decision: crate::policy::RuleDecision::Prompt,
+            ..Default::default()
+        };
+        agent.set_policy(Arc::new(
+            crate::policy::ExecPolicy::from_config(&[rule], true).unwrap(),
+        ));
+        assert!(agent.run_wait_check(&wait).await.is_err());
+    }
+}
+
+fn tally_wait() -> crate::wait::Wait {
+    let now = chrono::Utc::now();
+    serde_json::from_value(json!({
+        "id":"wait-cart","kind":"check","what":"the tally","then":"Count again.",
+        "since":now,"deadline":now+chrono::Duration::days(2),
+        "session":"session-cart","state":"waiting","program":"fs_read(path='tally.txt')",
+        "baseline":"six", "check_tools":["fs_read"]
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn wait_check_bounds_local_reads_and_cannot_gain_a_tool() {
+    use crate::tool::builtin::{FsList, FsRead};
+    let mut agent = agent_over(
+        registry_of(vec![Arc::new(FsRead), Arc::new(FsList)]),
+        vec![],
+    );
+    let ctx = &mut ToolCtx {
+        workspace: agent.context().tools.workspace.clone(),
+        program_room: Some(1024),
+        wait_check: true,
+        ..Default::default()
+    };
+    assert!(ctx.resolve(&"a/".repeat(2049)).is_err());
+    let path = ctx.workspace.join("tally.txt");
+    std::fs::write(&path, "seven\n".repeat(300)).unwrap();
+    assert!(
+        FsRead
+            .call(json!({"path":"tally.txt"}), ctx)
+            .await
+            .unwrap()
+            .is_error
+    );
+    assert!(
+        FsRead
+            .call(json!({"path":"tally.txt","offset":2,"limit":1}), ctx)
+            .await
+            .unwrap()
+            .is_error
+    );
+    assert_eq!(
+        FsRead
+            .call(json!({"path":"tally.txt","limit":1}), ctx)
+            .await
+            .unwrap()
+            .content,
+        "seven"
+    );
+    ctx.program_room = Some(3);
+    assert!(FsList.call(json!({}), ctx).await.unwrap().is_error);
+    assert!(FsList.repeatable_read());
+    std::fs::write(path, " seven\n").unwrap();
+    let read: fn(&Value) -> ExternalCall = |_| ExternalCall {
+        kwargs: vec![("path".into(), json!("tally.txt"))],
+        ..calls("fs_read")
+    };
+    let script = Script::new(vec![read; 8]);
+    agent.enable_code(Arc::new(script.clone()));
+    let wait = tally_wait();
+    let result = agent.run_wait_check(&wait).await.unwrap();
+    assert_eq!(result.text, "seven");
+    assert!(result.taint.private && !result.taint.untrusted);
+    assert!(!script.started_with.lock().unwrap()[0].contains(&"fs_list".to_owned()));
+    agent.enable_code(Arc::new(Script::new(vec![read; 9])));
+    assert!(agent.run_wait_check(&wait).await.is_err());
+}
+
+#[cfg(feature = "monty")]
+#[tokio::test]
+async fn wait_check_sandbox_returns_only_the_expression_and_has_no_library() {
+    let Some(interpreter) = monty().await else {
+        return;
+    };
+    interpreter.preflight().await.unwrap();
+    let mut agent = agent_over(
+        registry_of(vec![Arc::new(crate::tool::builtin::FsRead)]),
+        vec![],
+    );
+    agent.enable_code(interpreter);
+    agent.offer_library(tier_library().offering().unwrap());
+    let mut wait = tally_wait();
+    std::fs::write(agent.context().tools.workspace.join("tally.txt"), "seven\n").unwrap();
+    assert_eq!(agent.run_wait_check(&wait).await.unwrap().text, "seven");
+    for program in ["print('seven')", "twice('seven')", "llm_query('count')"] {
+        wait.program = Some(program.into());
+        assert!(agent.run_wait_check(&wait).await.is_err(), "{program}");
     }
 }

@@ -34,6 +34,22 @@ could stop being refused ([`denial_remedy`](../mecha-core/src/tool/mod.rs)).
 A control that dead-ends its operator teaches them to weaken policy, which is
 the worst outcome of a control working correctly.
 
+### Resuming after a task check
+
+A saved program can branch on private data every five minutes. Only
+reviewed local file reads survive code mode's admission for checks.
+Recording reads, service queries, tools guarded by external commands
+and model passes are excluded even when the recipient would be fixed.
+An injected program can choose which files it reads and encode a bit
+in whether the task wakes or asks for help. File access times can also
+be observable. A network mount or automounter can expose chosen path
+components even during path resolution. The local-only assumption
+therefore matters. A result may carry outside instructions.
+`Wait::opening` quotes both readings as outside
+data and merges the stored taint into the existing conversation before
+the first turn. The usual interlock, staging and automatic wake limit
+apply. See [Task waits](ARCHITECTURE.md#task-waits).
+
 ### Picking up a board task’s steps
 
 A task chat, a background run or a run answering a question can pick up

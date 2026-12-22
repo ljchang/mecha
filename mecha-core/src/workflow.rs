@@ -937,6 +937,23 @@ impl WorkflowStore {
         );
         Ok(self.root.join(format!("{id}.json")))
     }
+    /// A task's interpreter child holds this across setup and execution.
+    /// Even a restarted serve cannot overlap a surviving child.
+    pub fn lock_check(&self, id: &str) -> Result<Option<File>> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(self.path(id)?.with_extension("check-lock"))?;
+        match lock.try_lock() {
+            Ok(()) => Ok(Some(lock)),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
+
     fn lock(&self) -> Result<File> {
         use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
         crate::create_private_dir(&self.root)?;
