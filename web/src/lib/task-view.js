@@ -214,3 +214,59 @@ export function stateOf(t, questions, plan) {
   if (QUIET_STOPS.includes(run.stop_cause)) return 'ready';
   return run.cut_short || run.ended_on_failed_call ? 'failed' : 'ready';
 }
+
+/**
+ * Whether a keydown opens the capture sheet: `n` alone while not typing, or
+ * ⌘N anywhere on the board. A browser keeps ⌘N for a new window and rarely
+ * hands it to a page, so `n` is the key that always works. Ctrl+N counts only
+ * outside a text box: on a Mac it moves the cursor down a line in one.
+ */
+export function capturesTask(e, typing) {
+  if (!e || e.repeat || e.altKey || e.shiftKey) return false;
+  if ((e.key ?? '').toLowerCase() !== 'n') return false;
+  return e.metaKey ? true : !typing;
+}
+
+/**
+ * The due date a capture sends: the one typed in the Due box, else the one
+ * read out of the sentence unless its chip was dismissed, else none. The box
+ * wins because typing there is the more deliberate act, and the server sends
+ * on whatever arrives without reading the name again.
+ */
+export function captureDue(typed, when, dismissed) {
+  return (typed ?? '').trim() || (!dismissed && when?.due) || null;
+}
+
+/**
+ * What a keydown does while the capture sheet is open: Esc closes it, ↵ in
+ * one of its boxes captures, and anything else is left alone. ↵ on a button
+ * is that button's, or ↵ on Cancel would capture.
+ */
+export function sheetAction(e, busy) {
+  if (e?.key === 'Escape') return 'close';
+  if (e?.key === 'Enter' && !e.isComposing && !busy && e.target?.closest?.('.sheet input')) return 'capture';
+  return null;
+}
+
+/** How many tag chips the capture sheet shows at once. */
+export const TAG_CHOICES = 8;
+
+/**
+ * The tags the capture sheet offers: every `context` on the board, closed
+ * tasks included, most used first, then by name. A task holds one, so each
+ * value is one choice. `typed` narrows them to the tags that contain it, and
+ * the tag already in the box is not offered back.
+ */
+export function tagChoices(items, typed = '') {
+  const count = new Map();
+  for (const t of items ?? []) {
+    const tag = typeof t?.context === 'string' ? t.context.trim() : '';
+    if (tag) count.set(tag, (count.get(tag) ?? 0) + 1);
+  }
+  const want = (typed ?? '').trim().toLowerCase();
+  return [...count]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([tag]) => tag)
+    .filter((tag) => tag.toLowerCase().includes(want) && tag.toLowerCase() !== want)
+    .slice(0, TAG_CHOICES);
+}

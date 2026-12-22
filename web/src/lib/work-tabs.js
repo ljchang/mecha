@@ -1,7 +1,7 @@
 // Which sub-tab of the one Tasks tab a route lands on (owner's ruling,
 // 2026-12-01: the Tasks and Review tabs merge into To do · Review · Outbox;
-// 2026-12-02, J4: a fourth, Jobs, for what is set up to run on its own;
-// 2026-12-14, D4: Drafts moves to Mail).
+// 2026-12-14, D4: Drafts moves to Mail; 2026-12-21: the Jobs sub-tab is
+// gone, its three panes now in Autopilot).
 //
 // Both views keep their hashes — `#tasks/waiting`,
 // `#review/graph`, the server's proposal links, Home's
@@ -11,27 +11,38 @@
 //
 //   #tasks, #tasks/<actionable|scheduled|waiting|done>  → To do
 //   #tasks/jobs                                          → Review · Results
-//   #jobs, #jobs/new                                     → Jobs · Scheduled
-//   #tasks/background                                    → Jobs · Running now
-//   #tasks/workflows                                     → Jobs · Workflows
 //   #review, #review/<unknown>                           → Review · Results
 //   #review/<graph|frontdoor|rules|…>                    → Review · that queue
+//
+// The Jobs sub-tab's hashes still land, in Autopilot (`movedRoute`):
+//
+//   #jobs               → #autopilot/schedules
+//   #jobs/new           → #autopilot/schedules/new
+//   #tasks/background   → #autopilot
+//   #tasks/workflows    → #autopilot/followups
 
 /** Sub-routes of `tasks` that belong to Review rather than To do — Tasks.svelte's
  *  JOBS, pinned against it by test/work-tabs.mjs. */
 export const REVIEW_TASK_SUBS = ['jobs'];
 
-/** Sub-routes of `tasks` that belong to Jobs — Tasks.svelte's WORKFLOWS and
- *  BACKGROUND, its own views that are not filters over the board. */
-export const JOBS_TASK_SUBS = ['workflows', 'background'];
+const MOVED = {
+  jobs: 'autopilot/schedules',
+  'jobs/new': 'autopilot/schedules/new',
+  'tasks/background': 'autopilot',
+  'tasks/workflows': 'autopilot/followups',
+};
+
+/** Where a hash of the retired Jobs sub-tab lands now; any other path as it is. */
+export function movedRoute(path) {
+  if (Object.hasOwn(MOVED, path)) return MOVED[path];
+  return path.startsWith('jobs/') ? MOVED.jobs : path;
+}
 
 /** Review's panes (Review.svelte's `panes`). */
 export const REVIEW_PANES = ['graph', 'frontdoor', 'rules', 'entities', 'followups', 'proposedjobs'];
 
-/** 'todo' | 'review' | 'jobs' for a route. */
+/** 'todo' | 'review' for a route. */
 export function workTab(view, sub) {
-  if (view === 'jobs') return 'jobs';
-  if (view === 'tasks' && JOBS_TASK_SUBS.includes(sub)) return 'jobs';
   if (view === 'review') return 'review';
   return REVIEW_TASK_SUBS.includes(sub) ? 'review' : 'todo';
 }
@@ -48,19 +59,6 @@ export const REVIEW_CHIPS = [
   ['Front door', 'review/frontdoor'],
   ['Proposals', 'review/rules'],
 ];
-
-/** The Jobs chips, in order: [label, route]. Running now and Workflows
- *  keep their old hashes, so every link to them still lands. */
-export const JOBS_CHIPS = [
-  ['Scheduled', 'jobs'],
-  ['Running now', 'tasks/background'],
-  ['Workflows', 'tasks/workflows'],
-];
-
-/** Which Jobs chip a route lights. */
-export function jobsChip(view, sub) {
-  return view === 'jobs' ? 'jobs' : `${view}/${sub}`;
-}
 
 /** The proposal stores, which all live under the one Proposals chip. */
 // Pinned against Review.svelte by test/work-tabs.mjs, so a new store lights
