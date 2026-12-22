@@ -402,6 +402,9 @@ impl Tool for BrowserTool {
         // The page as it now stands, whatever the action did: after a failed
         // click the model still needs fresh references.
         let reading = page.read().await;
+        if let (Some(turn), Ok(_)) = (&turn, &reading) {
+            turn.shown();
+        }
         // Taking them empties the list, so once, for the record and the driver.
         let refusals = chrome.refusals();
         if let (Some(record), Some(mut step)) = (record, step.take()) {
@@ -448,6 +451,10 @@ impl Tool for BrowserTool {
                 *live = None;
                 if let Some(control) = control {
                     control.hands(None);
+                }
+                // The page the owner changed went with it.
+                if let Some(turn) = &turn {
+                    turn.shown();
                 }
                 return Ok(ToolOutput::err(why).from_outside());
             }
@@ -645,6 +652,15 @@ pub(crate) mod taking_over {
         .await;
         asked(Request::Resume).await;
 
+        // A call that ends before it reads the page has shown the model
+        // nothing, so the next is still held to the page as it was.
+        let short = json!({"action": "open"});
+        let short = tool.call(short, &ctx).await.unwrap();
+        assert!(
+            short.content.contains("needs an `address`"),
+            "{}",
+            short.content
+        );
         let stale = tool.call(click(&opened.content), &ctx).await.unwrap();
         assert!(stale.is_error && stale.external, "{}", stale.content);
         assert!(stale.content.contains("the owner used the browser"));
