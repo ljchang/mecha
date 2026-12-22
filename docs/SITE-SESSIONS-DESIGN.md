@@ -179,13 +179,26 @@ can follow step 3. Nothing here changes them.
 | SS1 | **On a Mac a site's browser runs in the vault's own VM (§3), and step 1 is built on both systems** (2026-12-22). Asked as "Do you approve building the Mac side with the vault running its own small VM, starting with step one on both Linux and the Mac?"; the owner's answer was "yes". |
 | SS2 | **Nothing routine waits for the owner** (2026-12-22): the owner's words at the top of this file. They were about each access; that they also reach browser updates and the order of steps was this file's reading, put to the owner before the same "yes". |
 
-**SSO1, open: whose key signs the browser's list?** §6 says what that key
-can do. It is put to the owner with its choices and their costs before the
-update part of step 1 is built; the rest of step 1 does not wait for it.
+**SSO1, open: what makes a new browser trusted, with nobody there?** It is
+a question for the Mac only. On Linux a site session runs the host's own
+Chrome, which the system's package manager keeps current.
 
-One choice is the build's and not the owner's: the helper's language. Rust
-calling the framework is tried first, since the release has no Swift build
-today; if it cannot carry this, the Swift helper of §3.1 is known to work.
+| | Who could put a bad browser in front of your sessions | Cost |
+|---|---|---|
+| (a) **Google, directly.** The vault itself fetches the stable Chrome for Testing build from Google's own listing over HTTPS. **Recommended** | Google, as for anyone who runs Chrome | mecha has not tested that build first. A build that fails the vault's own checks (it boots, keeps its sandbox, asks for nothing the page did not) is dropped and the one before stays |
+| (b) A mecha release, signed by its GitHub workflow | Whoever takes over the repository or its workflow | A browser fix waits for a mecha release; a key to keep |
+| (c) A key the owner holds | Whoever takes the key, which sits on a machine the owner's processes run on | The owner signs each update, which SS2 rules out |
+
+Under (a) §3's signed list goes away: Chrome sits on a read-only disk of
+its own, apart from the system disk that `sudo` installs, and is unpacked
+inside a VM with no network, so the Mac never parses the download. The
+system disk's own libraries then change only with the vault's binary. None
+of (a) is measured. The rest of step 1 does not wait for this.
+
+**The helper is Rust**, which §3.1's Swift one showed the way for: the same
+program through the `objc2-virtualization` crate, ad-hoc signed, booted the
+same disk under the vault's profile, loaded the page, and carried the 3 MB
+exactly (2026-12-22). So a release needs no Swift build.
 
 ## 6. What this does not close
 
