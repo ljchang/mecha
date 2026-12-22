@@ -16648,8 +16648,9 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
 - **Board steps belong to the board task across sessions.** With memory
   and planning enabled, task work and answered questions mirror ordinary
   `todo` writes. `tasks::work` starts with an empty tracker. Each stored
-  write needs one real feedback decision. With feedback off, a successful
-  write reports the omission once per run. The call id, input, result and
+  write needs one real feedback decision. `Agent::run_in` always installs
+  feedback. `FeedbackOff` guards a manually constructed tool context
+  that lacks it. The call id, input, result and
   settled feedback still describe what ran. A batch that reaches the
   tracker out of order stops at the first mismatch.
 
@@ -16699,6 +16700,37 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   and the lost steps when both were eligible. A handed-over chat can
   store steps but never qualifies for an observation.
   A pending recording always prints its retry command, even on a steps failure.
+- **A remembered web turn saves steps under its native session id.**
+  The server shares one `TodoTool`, so `OrdinaryMemory::begin` routes its
+  observer by `PlanKey::Conversation` only for a remembered turn. Resumed
+  chats can share a workspace. Incognito, task-card and persona chats
+  have no such binding. `WebSteps` shares the attachment's exclusive lease
+  and queues recovery and writes in order, outside the answer path.
+  Register the sink immediately and use the board worker's bounded store
+  wait for both jobs. Each native session has its own FIFO, with 64 jobs
+  allowed across the server. Detach removes the route under the sessions
+  lock, then the caller can await that worker after unlocking. Waiting on
+  a server-wide queue here made one chat's retirement and VACUUM stall
+  every chat. The last job releases the lease and clears the detached
+  session's warning history even if the handler was cancelled.
+
+  Each writer names the session and `ChatMemoryTurn::run_id`. Only that turn's
+  sealed span can attest its calls, results, settled feedback and goal
+  decisions. If an earlier turn's pending steps cannot be verified, retire
+  the plan and its receipts under the lease and report the restart on
+  server stderr. Keep the Task and its create receipt. Forgetting that
+  receipt would permanently block reuse of the native session id. A new
+  turn has its own operation keys and starts a fresh plan on its first
+  write. `StepList::recover` and `Batch::write` apply the same recovery and
+  history limits as on the board. Chat retirement checks the exact head,
+  attachment and audit state in the erasure transaction. After commit the
+  retained Task with no plan is ready for the next write, even if cleanup
+  fails. Only declarations witnessed in this list can enter its history.
+  A mid-turn restart keeps the crossing write's original ordinal so its
+  audit still checks the right call and goal decision in the sealed span.
+  A transient I/O or store failure leaves recovery for another turn.
+  Forgetting the session removes the Task and its plan. The panel still
+  restores from the transcript.
 - **A durable todo publishes all effects together.** `tool::todo_memory` stages
   tracker state, declarations, counters, goal deltas, feedback and exact echo
   before committing. Publishing only the cloned tracker leaves other shared

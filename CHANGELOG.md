@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- With planning enabled, remembered web chats now save their steps in
+  memory. A background worker waits out short store locks and saves updates
+  in order. If earlier checks fill the history limit, the current update
+  starts a new stored list. If an interrupted write cannot be verified,
+  the next update starts a fresh list too. The server reports the reason
+  for each restart. The chat panel still uses the transcript.
+
 - With memory and planning enabled, board task runs now save their steps
   across sessions, including when a question is answered. Re-listing a
   step keeps its frozen check for the life of the stored list. If past
@@ -30,8 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waits for the writer and reports any failure once before exiting.
   Persistent contention reports `the store was busy`. Saving also distinguishes
   invalid updates, oversized lists and changed transcripts.
-  With step feedback off, a run that writes steps tells you once that it
-  could not save them. If the store cannot open, one warning tells you
+  Each saved update includes the feedback recorded for that call.
+  If the store cannot open, one warning tells you
   when both the recording and the steps were lost. A handed-over chat
   warns only about its steps. Different failures still show both reasons,
   and a pending recording still shows its retry command.

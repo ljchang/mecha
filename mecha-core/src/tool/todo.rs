@@ -239,8 +239,7 @@ pub struct TodoTool {
     #[cfg(feature = "memory-prototype")]
     memory: Option<memory::TodoMemory>,
     #[cfg(feature = "memory-prototype")]
-    pub(crate) step_sink:
-        Mutex<Option<std::sync::Weak<crate::memory_session::task_steps::StepSink>>>,
+    pub(crate) step_sink: crate::memory_session::task_steps::StepRoutes,
     lists: Mutex<HashMap<PlanKey, Tracked>>,
 }
 
@@ -1852,12 +1851,7 @@ impl Tool for TodoTool {
                 );
             }
             #[cfg(feature = "memory-prototype")]
-            let sink = self
-                .step_sink
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-                .and_then(std::sync::Weak::upgrade);
+            let sink = self.step_sink.get(&PlanKey::of(ctx));
             if let Some(feedback) = &ctx.plan_feedback {
                 let mut feedback = feedback.lock().unwrap_or_else(|e| e.into_inner());
                 let mut verified = ctx.verified_steps.lock().unwrap_or_else(|e| e.into_inner());

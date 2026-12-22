@@ -88,10 +88,7 @@ impl Source {
         );
         self.digest = authority::digest(&bytes);
         let path = checkpoint(memory, turn)?;
-        let calls = self.calls(turn, &bytes).map_err(|e| {
-            e.downcast::<StepFailure>()
-                .unwrap_or(StepFailure::Unverified)
-        })?;
+        let calls = self.calls(turn, &bytes).map_err(call_failure)?;
         authority::write(&path, &serde_json::to_vec(self)?)?;
         Ok((path, calls))
     }
@@ -129,27 +126,7 @@ impl Source {
                 Record::Meta(_) | Record::Config(_) => anyhow::bail!("unexpected task boundary"),
                 Record::Message(m) => messages.push(m),
                 Record::Rewrite { messages: next } => {
-                    // record_run emits pre-compaction states first. A rewrite
-                    // repeats a retained suffix and can also contain new
-                    // batches. Never spend a repeated call a second time.
-                    let mut cursor = 0;
-                    let mut cut = 0;
-                    let previous: Vec<_> = known
-                        .iter()
-                        .chain(&messages)
-                        .filter(|m| m.role == Role::Assistant)
-                        .collect();
-                    for (index, m) in next
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, m)| m.role == Role::Assistant)
-                    {
-                        let Some(pos) = previous[cursor..].iter().position(|old| *old == m) else {
-                            break;
-                        };
-                        cursor += pos + 1;
-                        cut = index + 1;
-                    }
+                    let cut = rewrite_start(known.iter().chain(&messages), &next);
                     known = next[..cut].to_vec();
                     messages.extend_from_slice(&next[cut..]);
                 }
@@ -160,7 +137,32 @@ impl Source {
     }
 }
 
-pub(super) struct Call {
+pub(in crate::memory_session) fn rewrite_start<'a>(
+    history: impl Iterator<Item = &'a Message>,
+    next: &[Message],
+) -> usize {
+    // record_run emits pre-compaction states first. A rewrite
+    // repeats a retained suffix and can also contain new
+    // batches. Never spend a repeated call a second time.
+    let mut cursor = 0;
+    let mut cut = 0;
+    let previous: Vec<_> = history.filter(|m| m.role == Role::Assistant).collect();
+    for (index, m) in next
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.role == Role::Assistant)
+    {
+        let Some(pos) = previous[cursor..].iter().position(|old| *old == m) else {
+            break;
+        };
+        cursor += pos + 1;
+        cut = index + 1;
+    }
+    cut
+}
+
+pub(in crate::memory_session) struct Call {
+    pub message: usize,
     pub id: String,
     pub input: String,
     pub result: String,
@@ -169,7 +171,7 @@ pub(super) struct Call {
     pub decision: usize,
 }
 
-fn native_calls(messages: &[Message]) -> Result<Vec<Call>> {
+pub(in crate::memory_session) fn native_calls(messages: &[Message]) -> Result<Vec<Call>> {
     let mut calls = Vec::new();
     for (i, message) in messages.iter().enumerate() {
         if message.role != Role::Assistant || message.harness {
@@ -225,6 +227,7 @@ fn native_calls(messages: &[Message]) -> Result<Vec<Call>> {
                     .clone()],
             };
             calls.push(Call {
+                message: i,
                 id: id.into(),
                 input: serde_json::to_string(input)?,
                 result: text.clone(),
@@ -282,18 +285,27 @@ pub(super) fn reconcile(
         }
         Ok((path, turn.clone(), attachment_digest(id, sid)))
     };
-    let (path, turn, digest) = verify().map_err(|error| {
-        // A transient I/O error (including sync failure) is no evidence
-        // that the previous writer's transcript is lost.
-        match error.downcast_ref::<std::io::Error>().map(|e| e.kind()) {
-            Some(std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData) | None => {
-                StepFailure::Unverified
-            }
-            Some(_) => StepFailure::Unavailable,
-        }
-    })?;
+    let (path, turn, digest) = verify().map_err(recovery_failure)?;
     let proof = VerifiedPlanAudit::from_host_verified(session, task, &digest, &turn, entries)?;
     db.plan_reconcile_audit(session, task, &proof)?;
     std::fs::remove_file(path).context("clear task audit checkpoint")?;
     Ok(())
+}
+
+/// Preserve specific diagnostics for a live turn. On recovery any failed
+/// evidence check invalidates the pending list, except transient I/O.
+/// Store operations stay outside these mappings and are always retryable.
+pub(in crate::memory_session) fn call_failure(error: anyhow::Error) -> StepFailure {
+    error
+        .downcast::<StepFailure>()
+        .unwrap_or_else(recovery_failure)
+}
+
+pub(in crate::memory_session) fn recovery_failure(error: anyhow::Error) -> StepFailure {
+    match error.downcast_ref::<std::io::Error>().map(|e| e.kind()) {
+        Some(std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData) | None => {
+            StepFailure::Unverified
+        }
+        Some(_) => StepFailure::Unavailable,
+    }
 }

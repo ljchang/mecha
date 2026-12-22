@@ -86,7 +86,7 @@ impl TodoTool {
             .unwrap_or_default();
         Ok(Self {
             lists: Mutex::default(),
-            step_sink: Mutex::default(),
+            step_sink: Default::default(),
             memory: Some(TodoMemory {
                 binding,
                 state: Mutex::new(State {

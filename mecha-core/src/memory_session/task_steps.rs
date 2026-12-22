@@ -4,11 +4,11 @@ use crate::memory::{Memory, RevisionRef, TaskDraft, TaskOperationId, TaskRef, Ta
 use crate::workflow::StepsLink;
 use anyhow::{ensure, Result};
 
-mod audit;
+pub(super) mod audit;
 #[cfg(test)]
 mod run_tests;
-mod writer;
-pub(crate) use writer::{board_request, StepSink};
+pub(super) mod writer;
+pub(crate) use writer::{board_request, StepRoutes};
 pub use writer::{StepFailure, StepReport, StepRestart, TaskSteps};
 
 const PREFIX: &str = "board-task-";

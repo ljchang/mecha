@@ -583,6 +583,9 @@ impl Memory {
         let op = match boundary {
             "bind" => "INSERT ON task_operation",
             "commit" => "INSERT ON plan_operation",
+            "second" => "INSERT ON plan_operation WHEN NEW.ordinal=1",
+            "retire" => "UPDATE ON plan_operation WHEN NEW.state='forgotten'",
+            "audit" => "UPDATE ON plan_operation WHEN NEW.state='audited'",
             "reconcile" => "UPDATE ON plan_operation",
             "clear" => return Ok(self.conn.execute_batch("DROP TRIGGER fail_board_write")?),
             _ => anyhow::bail!("unexpected test boundary"),
@@ -736,6 +739,50 @@ impl Memory {
             replayed: false,
         })
     }
+    /// A remembered chat cannot rotate its native session id. Retire only
+    /// the plan, keeping the Task's create receipt. Recheck the exact head,
+    /// attachment and audit state under the same reservation as erasure.
+    /// The head can be audited when history overflows on a turn's first write.
+    #[cfg(feature = "memory-prototype")]
+    pub(crate) fn retire_plan(
+        &mut self,
+        session: &TaskSession,
+        task: &TaskRef,
+        attachment: &str,
+        expected: &PlanView,
+    ) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require(
+            &tx,
+            &self.instance,
+            session,
+            task,
+            true,
+            self.source_guard.as_deref(),
+        )?;
+        let operation = key(
+            &self.instance,
+            session,
+            task,
+            attachment,
+            &expected.value.request.occurrence,
+        )?;
+        ensure!(
+            expected.value.task == *task
+                && plan_head(&tx, task)?.as_ref() == Some(&expected.reference)
+                && view(&tx, &operation)? == *expected,
+            PlanConflict::Moved
+        );
+        task::purge_object(&tx, &expected.reference.object)?;
+        tx.commit()?;
+        self.conn
+            .execute_batch("VACUUM;")
+            .context("plan erasure committed; post-commit cleanup failed")?;
+        Ok(())
+    }
+
     pub(crate) fn plan_pending(
         &self,
         session: &TaskSession,

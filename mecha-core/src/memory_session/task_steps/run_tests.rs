@@ -855,7 +855,7 @@ fn binding_before_planning_is_a_silent_no_op() -> Result<()> {
             .memory
             .bind_task_steps(&native, ID, "first", &tool, &ctx, &b.workflows)?
             .is_none());
-        assert!(tool.step_sink.lock().unwrap().is_none());
+        assert!(tool.step_sink.get(&PlanKey::of(&ctx)).is_none());
         assert_eq!(db.session_schema_version()?, version);
     }
     Ok(())

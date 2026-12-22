@@ -13,6 +13,8 @@ use std::{
 };
 #[path = "chat_recording.rs"]
 mod capture;
+mod steps;
+pub use steps::{WebStepTurn, WebSteps};
 pub(super) mod task_audit;
 pub(crate) mod task_host;
 pub(crate) mod task_plan;
