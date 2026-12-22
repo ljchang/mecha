@@ -39,8 +39,8 @@ cargo and a C compiler. If it fails, `graph` is not switched on and enable
 says why. The `[[mcp]]` entry names the binary by its absolute path, so a
 service with a short `PATH` still finds it.
 
-When an update of mecha moves the pinned commit, `mecha features list` says so
-and `mecha features enable graph` builds the new server. The new server upgrades
+When an update of mecha moves the pinned commit, `mecha features plan graph`
+says so and `mecha features enable graph` builds the new server. That one upgrades
 your graph database in place when it first opens it, and that cannot be undone,
 so copy `~/.mecha-graph/graph.db` before you run it.
 
