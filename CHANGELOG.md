@@ -51,6 +51,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was the same except on Gemma, where two runs a build scored 0 and 8 of
   8 on the new one against 4 and 5 of 8 on the old. That row is not
   settled.
+- **Browsing on a Mac now needs Apple's `container` 1.8.0**, which fixes
+  nine security advisories. Install Apple's signed package from its
+  releases page if Homebrew does not have it yet, then run
+  `container system start` and `mecha features enable browser`. With
+  1.7.1, mecha starts without `browse` and says so. Enabling the browser
+  now also downloads the VM's init image, so the first browse no longer
+  times out on it.
 - **Intel Macs are no longer offered llama.cpp.** It stopped publishing a
   macOS build for Intel processors, so on one `mecha setup chat` declines,
   and so does enabling a feature that needs the embeddings or OCR server.

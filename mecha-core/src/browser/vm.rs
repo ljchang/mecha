@@ -31,16 +31,16 @@ use sha2::{Digest, Sha256};
 use super::inside::{Inside, INSIDE_ENV};
 
 /// The `container` release this is measured against (§12.2).
-pub const CONTAINER_VERSION: &str = "1.7.1";
+pub const CONTAINER_VERSION: &str = "1.8.0";
 /// Where an administrator's install puts it: Apple's package, then
 /// Homebrew's. Never `PATH`.
 pub const CONTAINER_PATHS: [&str; 2] = ["/usr/local/bin/container", "/opt/homebrew/bin/container"];
-/// The kernel `container` 1.7.1 installs as its default, identified by its
+/// The kernel `container` 1.8.0 installs as its default, identified by its
 /// own bytes: Kata 4.3.1's `vmlinux-6.18.56-208-debug`.
 pub const KERNEL_NAME: &str = "vmlinux-6.18.56-208-debug";
 pub const KERNEL_SHA256: &str = "98a1005f8cc395e99b85775b9dce2b239190520b102bf549f4225104dcd7f511";
 /// The VM's init, by digest: a tag can be moved, a digest cannot.
-pub const VMINIT: &str = "ghcr.io/apple/containerization/vminit:0.54.0@sha256:ab76bf71fbedcbf67a54dc5f37b0acefd68b1ba090d93f752f8e27c9961a685c";
+pub const VMINIT: &str = "ghcr.io/apple/containerization/vminit:0.60.1@sha256:30b01c0bc96b66d49db90bbd47e9e50b7f095cbf9a9c4bff0a6a84717ee998b9";
 /// The image's repository; its tag is the hash of the build context.
 pub const IMAGE_REPOSITORY: &str = "mecha-browser";
 /// Where the image puts the browser, the dictionaries and the inside
@@ -571,7 +571,10 @@ mod mac {
     }
 
     /// The VM once the wall is found, or why not. **Only an image that
-    /// `container` says it does not hold is `Image`**, the one case a start
+    /// `container` says it does not hold is `Image`**: the browser's, or the
+    /// VM's init image, which moves with its pin and not with the browser's
+    /// tag, so an upgrade can leave the first current and the second absent
+    /// (review of #1202). `enable` gets both. It is the one case a start
     /// goes on without `browse` (BRM4); a list that fails or cannot be read
     /// is the wall's, and refuses the start.
     pub(super) fn with_the_image(
@@ -579,10 +582,18 @@ mod mac {
         kernel: PathBuf,
         image: String,
     ) -> std::result::Result<Vm, Unready> {
-        if !image_present(&container, &image).map_err(Unready::Wall)? {
+        let held = images_held(&container).map_err(Unready::Wall)?;
+        if !held.contains(&browser_image(&image)) {
             return Err(Unready::Image(format!(
                 "the browser's image {image} is not built (`mecha features enable browser` builds it)"
             )));
+        }
+        if !held.contains(&vminit_image()) {
+            return Err(Unready::Image(
+                "the VM's init image is not downloaded (`mecha features enable browser` \
+                 downloads it)"
+                    .into(),
+            ));
         }
         Ok(Vm {
             container,
@@ -591,8 +602,20 @@ mod mac {
         })
     }
 
-    /// Whether the image is built.
-    fn image_present(container: &Path, image: &str) -> std::result::Result<bool, String> {
+    /// The browser's image as the list names it.
+    fn browser_image(tag: &str) -> String {
+        format!("docker.io/library/{tag}")
+    }
+
+    /// The init image as the list names it: by digest, without the tag.
+    pub(super) fn vminit_image() -> String {
+        let (tagged, digest) = VMINIT.split_once('@').unwrap_or((VMINIT, ""));
+        let name = tagged.rsplit_once(':').map_or(tagged, |(name, _)| name);
+        format!("{name}@{digest}")
+    }
+
+    /// The name of every image `container` holds.
+    fn images_held(container: &Path) -> std::result::Result<Vec<String>, String> {
         let out = command(container)
             .args(["image", "list", "--format", "json"])
             .output()
@@ -602,15 +625,16 @@ mod mac {
         }
         let listed: serde_json::Value = serde_json::from_slice(&out.stdout)
             .map_err(|e| format!("`container image list` said something unreadable: {e}"))?;
-        let want = format!("docker.io/library/{image}");
         // Anything but a list is not an answer: read as "not held", it
         // would skip `browse` where the wall's rule refuses the start.
         let images = listed
             .as_array()
             .ok_or("`container image list` did not answer with a list")?;
-        Ok(images.iter().any(|i| {
-            i.pointer("/configuration/name").and_then(|r| r.as_str()) == Some(want.as_str())
-        }))
+        Ok(images
+            .iter()
+            .filter_map(|i| i.pointer("/configuration/name")?.as_str())
+            .map(str::to_owned)
+            .collect())
     }
 
     /// Every VM `container` lists, read and never changed, for `doctor`.
@@ -672,7 +696,7 @@ mod mac {
         /// The pinned `container`, its service, the pinned kernel and the
         /// browser's image, or the reason a browser cannot start here.
         /// Asked once per process (§12.3); the answer is kept, except an
-        /// image not built yet, which is asked again: a long `mecha serve`
+        /// image `container` does not hold, which is asked again: a long `mecha serve`
         /// must see the image `mecha features enable browser` builds. What
         /// is asked again is the image alone, one `container image list`:
         /// the rest, the kernel's hash with it, is kept from the first ask.
@@ -841,14 +865,56 @@ mod mac {
         }
     }
 
-    /// Build the browser's image, unless it is built. Its build is the one
-    /// step with a network (§12.3). Progress goes to this terminal.
+    /// Pull the pinned init image, unless `container` holds it. Left to the
+    /// first `container run`, the pull (61.5 MB) counts against that VM's
+    /// [`BOOT_TIMEOUT`]: the first run on 1.8.0 was refused at 60 s with the
+    /// pull at 82% (2026-12-21). Presence is asked of `container` alone, so
+    /// a Mac that holds it asks no registry.
+    pub(super) fn hold_vminit(container: &Path) -> Result<()> {
+        let held = images_held(container).map_err(anyhow::Error::msg)?;
+        if held.contains(&vminit_image()) {
+            return Ok(());
+        }
+        let status = command(container)
+            .args(["image", "pull", VMINIT])
+            .status()
+            .context("running `container image pull`")?;
+        anyhow::ensure!(
+            status.success(),
+            "pulling the VM's init image ({VMINIT}) failed ({status})"
+        );
+        Ok(())
+    }
+
+    /// Whether `container` holds this build's browser image, whatever else
+    /// a start still lacks: what [`build_image`] would build, and so what
+    /// `enable` asks the owner about. A missing init image alone is a
+    /// download by digest (review of #1202). An answer that cannot be had is
+    /// "not held", which asks.
+    pub fn image_is_built() -> bool {
+        let Ok(container) = pinned_container() else {
+            return false;
+        };
+        BuildContext::new().is_ok_and(|c| holds_browser_image(&container, &c.tag()))
+    }
+
+    pub(super) fn holds_browser_image(container: &Path, tag: &str) -> bool {
+        images_held(container).is_ok_and(|held| held.contains(&browser_image(tag)))
+    }
+
+    /// Pull the VM's init image and build the browser's, each unless it is
+    /// here. They are the one step with a network (§12.3). Progress goes to
+    /// this terminal.
     pub fn build_image() -> Result<String> {
         let container = pinned_container().map_err(anyhow::Error::msg)?;
         service_running(&container).map_err(anyhow::Error::msg)?;
+        hold_vminit(&container)?;
         let context = BuildContext::new()?;
         let tag = context.tag();
-        if image_present(&container, &tag).map_err(anyhow::Error::msg)? {
+        if images_held(&container)
+            .map_err(anyhow::Error::msg)?
+            .contains(&browser_image(&tag))
+        {
             return Ok(tag);
         }
         let dir = std::env::temp_dir().join(format!(
@@ -1181,7 +1247,8 @@ mod mac_tests {
     use std::path::{Path, PathBuf};
 
     use super::mac::{
-        kernel_is_pinned, pinned_container_among, process_started, service_running, with_the_image,
+        hold_vminit, holds_browser_image, kernel_is_pinned, pinned_container_among,
+        process_started, service_running, vminit_image, with_the_image,
     };
     use super::Unready;
     use crate::testdir::TestDir;
@@ -1277,8 +1344,19 @@ esac"#,
                 "mecha-browser:abc".into(),
             )
         };
-        let held = r#"echo '[{"configuration":{"name":"docker.io/library/mecha-browser:abc"}}]'"#;
-        assert!(ask(held).is_ok());
+        let browser = r#"{"configuration":{"name":"docker.io/library/mecha-browser:abc"}}"#;
+        let init = format!(r#"{{"configuration":{{"name":"{}"}}}}"#, vminit_image());
+        assert!(ask(&format!("echo '[{browser},{init}]'")).is_ok());
+        // An upgrade that moved the init's pin and not the browser's tag.
+        let old = init.replace("@sha256:", "@sha256:0");
+        for list in [format!("[{browser}]"), format!("[{browser},{old}]")] {
+            match ask(&format!("echo '{list}'")) {
+                Err(Unready::Image(why)) => {
+                    assert!(why.contains("init image") && why.contains("features enable browser"))
+                }
+                got => panic!("an init image not held is Image: {got:?}"),
+            }
+        }
         let other = r#"echo '[{"configuration":{"name":"docker.io/library/mecha-browser:old"}}]'"#;
         match ask(other) {
             Err(Unready::Image(why)) => assert!(why.contains("features enable browser"), "{why}"),
@@ -1291,6 +1369,58 @@ esac"#,
                 got => panic!("{broken}: a list that cannot be read refuses: {got:?}"),
             }
         }
+    }
+
+    /// What `enable` asks the owner about is the build alone: an upgrade
+    /// that moved only the init's pin leaves nothing to build, and `doctor`'s
+    /// remedy runs with nobody to answer (review of #1202).
+    #[test]
+    fn an_absent_init_image_leaves_the_browser_image_built() {
+        let dir = TestDir::new("browser-vm");
+        let built = |list: &str| {
+            let fake = script(&dir, "container", &format!("echo '{list}'"));
+            holds_browser_image(&fake, "mecha-browser:abc")
+        };
+        let row = |name: &str| format!(r#"[{{"configuration":{{"name":"{name}"}}}}]"#);
+        assert!(built(&row("docker.io/library/mecha-browser:abc")));
+        assert!(!built(&row("docker.io/library/mecha-browser:old")));
+        assert!(!built(&row(&vminit_image())));
+        assert!(!built("{}"));
+    }
+
+    /// The init image is pulled by its pin when `container` does not hold
+    /// it, never when it does, and a pull that fails is an error.
+    #[test]
+    fn the_init_image_is_pulled_only_when_not_held() {
+        let dir = TestDir::new("browser-vm");
+        let init = format!(r#"[{{"configuration":{{"name":"{}"}}}}]"#, vminit_image());
+        let asked = |name: &str, list: &str, pulls: u8| {
+            let log = dir.join(format!("{name}.log"));
+            let fake = script(
+                &dir,
+                name,
+                &format!(
+                    "echo \"$*\" >> '{}'\n[ \"$2\" = list ] && echo '{list}' && exit 0\nexit {pulls}",
+                    log.display()
+                ),
+            );
+            let got = hold_vminit(&fake);
+            (got, std::fs::read_to_string(log).unwrap())
+        };
+        let query = "image list --format json\n";
+        let pull = format!("image pull {}\n", super::VMINIT);
+        let (got, said) = asked("held", &init, 1);
+        got.unwrap();
+        assert_eq!(said, query);
+        let (got, said) = asked("absent", "[]", 0);
+        got.unwrap();
+        assert_eq!(said, format!("{query}{pull}"));
+        let (got, _) = asked("offline", "[]", 1);
+        assert!(got.unwrap_err().to_string().contains("init image"));
+        // A list that cannot be read is not "absent".
+        let (got, said) = asked("unreadable", "{}", 0);
+        assert!(got.is_err());
+        assert_eq!(said, query);
     }
 
     #[test]
@@ -1311,13 +1441,13 @@ esac"#,
         let other = script(
             &dir,
             "other",
-            "echo 'container CLI version 1.7.10 (build: release)'",
+            "echo 'container CLI version 1.8.01 (build: release)'",
         );
         // BRM8: another version is `Version`, which a start goes on
         // without `browse` for; everything else about the CLI is the
         // wall's, and refuses.
         match pinned_container_among(&[other]).unwrap_err() {
-            Unready::Version(why) => assert!(why.contains("is not `container` 1.7.1"), "{why}"),
+            Unready::Version(why) => assert!(why.contains("is not `container` 1.8.0"), "{why}"),
             got => panic!("another version is Version: {got:?}"),
         }
         match pinned_container_among(&[dir.join("absent")]).unwrap_err() {

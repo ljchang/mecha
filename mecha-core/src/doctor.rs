@@ -802,11 +802,11 @@ pub fn browser_image_findings(unready: Option<crate::browser::vm::Unready>) -> V
         Some(crate::browser::vm::Unready::Image(why)) => vec![Finding {
             component: "browser".to_string(),
             severity: Severity::Attention,
-            summary: "the browser's image is not built, so every start goes without `browse`"
+            summary: "an image the browser needs is not here, so every start goes without `browse`"
                 .to_string(),
             detail: why,
             remedy: Some(Remedy {
-                description: "Build the browser's image (the feature stays on)".to_string(),
+                description: "Get the browser's images (the feature stays on)".to_string(),
                 argv: ["mecha", "features", "enable", "browser"]
                     .map(String::from)
                     .to_vec(),

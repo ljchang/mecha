@@ -5479,8 +5479,9 @@ The open browser, signed in nowhere, on Linux and on a Mac (step 7).
   `ADD --checksum`, the inside program by the workspace's own lock (a test
   holds them equal). The image's tag is a hash of its whole build context,
   so a change to the inside program is a new image, never a stale one.
-  `mecha features enable browser` builds it; that is the only step with a
-  network. **Two things do not refuse the start**, each a pin of
+  `mecha features enable browser` builds it and pulls `vminit`
+  (`vm::hold_vminit`: left to the first run, the pull outlasts
+  `BOOT_TIMEOUT`); that is the only step with a network. **Two things do not refuse the start**, each a pin of
   mecha's that stopped matching the machine: an image not built yet (an
   upgrade that changed it is the usual cause; `vm::Unready::Image`, the
   owner's ruling of 2026-12-16) and a `container` of another version than

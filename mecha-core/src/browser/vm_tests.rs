@@ -617,9 +617,27 @@ fn the_vm_reaches_no_address_of_the_mac() {
     let listener = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || for _ in listener.incoming() {});
-    let mine = mac_addresses();
-    // The VM gateway is how a networked VM reaches its Mac.
+    // The VM gateway is how a networked VM reaches its Mac, and the Mac has
+    // that address only while some networked VM runs. One is kept up for the
+    // whole test, so the gateway is there to be probed.
     let gateway = "192.168.64.1";
+    let keeper = name();
+    let _deleted = Deleted(vm.container.clone(), vec![keeper.clone()]);
+    let mut args = probe_args(vm, &keeper, with_a_network, &["sleep", "300"]);
+    args.insert(1, "-d".into());
+    args.retain(|a| a != "-i");
+    let up = container(vm).args(args).output().unwrap();
+    assert!(
+        up.status.success(),
+        "the VM that holds the gateway up did not start: {}",
+        String::from_utf8_lossy(&up.stderr)
+    );
+    let began = Instant::now();
+    let mut mine = mac_addresses();
+    while !mine.iter().any(|a| a == gateway) && began.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(200));
+        mine = mac_addresses();
+    }
     assert!(
         mine.iter().any(|a| a == gateway),
         "no VM gateway among {mine:?}"

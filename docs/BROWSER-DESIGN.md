@@ -930,33 +930,37 @@ what narrow the first step; nothing here removes the second.
   Nothing runs unless every one holds:
   1. the Mac is Apple silicon, the pinned `container` is present at one of
      its two paths (`vm::CONTAINER_PATHS`, never `PATH`) and says it is the
-     pinned version, 1.7.1 (`container --version`, read at the start; another
+     pinned version, 1.8.0 (`container --version`, read at the start; another
      version is said and is BRM8's case, a start without `browse`, so an
-     upgrade in place, to 1.8.0 say, is caught and not run unmeasured, and
+     upgrade in place is caught and not run unmeasured, and
      any other answer, or none, refuses:
      `condition_1_only_the_pinned_container_is_taken`), and the pinned kernel is where `container` keeps its
      kernels, proven by its sha256: `vmlinux-6.18.56-208-debug`, Kata
-     4.3.1's, the one `container` 1.7.1 installs as its default
+     4.3.1's, the one `container` 1.8.0 installs as its default, as 1.7.1 did
      (`vm::KERNEL_NAME`, `vm::KERNEL_SHA256`, which holds the hash) (macOS 26 or later is `container`'s own
      need; on an older one its service does not start, which is 2). The
      kernel is `container`'s to install, not mecha's to fetch: `container
      system kernel set --recommended` puts it there, and a refusal for a
      missing or different one names that command (`vm::kernel_is_pinned`).
-     The pin was taken from what that command installs under 1.7.1, and
+     The pin was taken from what that command installs under 1.7.1, whose
+     default 1.8.0 keeps, and
      condition 1 has already refused any other `container`, so the two
      agree wherever the remedy is offered; were `--recommended` ever to
-     install other bytes under 1.7.1, the pin wins, the start stays
+     install other bytes under the pinned version, the pin wins, the start stays
      refused, and the remedy is a new pin in mecha, not a command of the
      owner's. `mecha features enable browser` asks the same before it
-     builds (`Vm::all_but_the_image`). So a missing kernel refuses the start and
-     is not BRM4's case, which is only what mecha itself builds. `vminit`
-     is named to `container` by digest (`vm::VMINIT`) and pulled by
-     `container` when it does not hold it, which its own progress lines
-     show at a first run; a pull that fails fails that VM's boot, the
-     call's refusal, and was not measured offline;
+     builds (`Vm::all_but_the_image`). So a missing kernel refuses the start:
+     the owner's own command supplies it. BRM4's case is only what `mecha
+     features enable browser` supplies, built or pulled. `vminit`
+     is named to `container` by digest (`vm::VMINIT`) and pulled by `mecha
+     features enable browser` when `container` does not hold it
+     (`vm::hold_vminit`). A start that finds it missing goes on without
+     `browse` and names that command, as for a browser image not built
+     (BRM4's case): left to `container`, the pull runs inside the VM's
+     boot and can pass the boot limit;
   2. its service is running, and its image list answers; an image that
-     list says it does not hold is BRM4's one case, which starts without
-     `browse` instead of refusing;
+     list says it does not hold, the browser's or `vminit`, is BRM4's one
+     case, which starts without `browse` instead of refusing;
   3. the label query the reaper uses answers (M-C15) and parses. (A VM
      it lists without labels is not this condition's: it refuses nothing
      and is reported, as the reaper's bullet above rules.)
@@ -985,7 +989,7 @@ what narrow the first step; nothing here removes the second.
   client's fate, and any VM left by a call that died is stopped when mecha
   starts.
 - **Concurrent starts**: research M-C2 and `apple/container#1884` (hangs).
-  Measured on 1.7.1 with the browser image (research §8, M-C2, which is
+  Measured on 1.7.1, and again on 1.8.0, with the browser image (research §8, M-C2, which is
   the reference and holds the readings): boots serialize, 16 at once all
   succeed with the last at 9.1 s, and none hung. Step 7's gate still
   requires the named timeout, set from that figure with margin. What an ended client leaves listed is research §8, M-C9, which is the
@@ -1009,9 +1013,10 @@ what narrow the first step; nothing here removes the second.
   being refused after an upgrade done by that skill; `features::execute`
   passes the global `--yes` to that one question
   (`the_update_skills_enable_carries_the_global_yes`), and with a current
-  image the command builds nothing and asks nothing.
+  image the command builds nothing and asks nothing. After a `vminit` pin
+  move it downloads that image and still asks nothing (review of #1202).
 - **Image upkeep, and two pins that were behind on security when step 7
-  merged.** The browser's is moved; `container`'s is owed.
+  merged.** Both are moved.
   - *The browser.* **Moved to stable on 2026-12-18.** Step 7 shipped
     160.0.8195.19, a milestone-160 snapshot and not a stable-channel
     build (the one Playwright 1.66 carried when the build was chosen,
@@ -1031,15 +1036,19 @@ what narrow the first step; nothing here removes the second.
     version and hash in the Containerfile with the gate run again. It
     bears on §12.2 item 7 and condition 6, which count Chromium's own
     sandbox as a layer.
-  - *`container`.* 1.8.0 (2026-12-15) opens with nine security
-    advisories (research §1's release row), several in host-side EXT4
-    parsing of data a guest can write, which is the kind of step §12.3
-    names as what remains between the guest's root and the Mac. Condition
-    1 refuses 1.8.0, so the pin holds mecha on the version without those
-    fixes. What of them a browser VM can reach, with `--read-only`, no
-    `-v` and no published socket, is not assessed. Owed: move the pin to
-    1.8.0 (CLI version, kernel hash, `vminit` digest) and run step 7's
-    gate and §12.2's items again on it.
+  - *`container`.* **Moved to 1.8.0 on 2026-12-21**, which fixes nine
+    security advisories (research §1's release row), several in host-side
+    EXT4 parsing of data a guest can write, the kind of step §12.3 names
+    as what remains between the guest's root and the Mac. The CLI version
+    and the `vminit` digest changed; the kernel is the same bytes. Step
+    7's gate passed on it on the owner's Mac, and research §8 (*Run again
+    on 1.8.0*) holds the rest. Homebrew did not carry 1.8.0 that day, so a
+    Mac on Homebrew's 1.7.1 starts without `browse` until Apple's package
+    is installed. The move found two things: the first start on a new
+    `vminit` pulled it inside the boot limit and was refused, so
+    `vm::build_image` pulls it (`vm::hold_vminit`); and the gate's gateway
+    probe had leaned on the image builder's VM being up, so it now runs a
+    networked VM of its own.
 - **A `container` upgrade: `browse` is skipped, not every start (BRM8).**
   Step 7 shipped condition 1 refusing the start for any version but the
   pin, so an upgrade of `container` shut every `run`, `chat` and `tui` on
@@ -1047,8 +1056,7 @@ what narrow the first step; nothing here removes the second.
   `browse` and says the version it found, `doctor` names it
   (`browser_image_findings`), a `serve` chat is told once, and a scheduled
   run given `browse` is refused (BRM9). `browse` comes back when mecha's
-  pin moves to that version, which is owed above, or the pinned one is
-  installed again.
+  pin moves to that version, or the pinned one is installed again.
 - **CPU**: M-C6 (the `--cpus` ceiling holds); §12.3 sets `--cpus` from it.
 - **Memory per run**: M-C5 (whether the guest's OOM killer enforces
   `--memory`) and M-C13 (host memory per VM, idle and at peak). Measured
