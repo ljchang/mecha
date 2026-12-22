@@ -14362,6 +14362,27 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "memory-prototype")]
+    #[tokio::test]
+    async fn persona_turn_cannot_pick_up_or_write_board_steps() -> Result<()> {
+        let home = crate::testenv::HomeGuard::new("persona-steps");
+        let writer = chat::step_tests::outside_list(&home.dir).await?;
+        let w = world_tuned(Mode::Call("todo".into()), |cfg| {
+            mecha_core::feature::set_switch(cfg, mecha_core::feature::Feature::Memory, true);
+        });
+        let key = open_chat(&w).await;
+        turn(&w, &key, "Count stock").await;
+        let seen = w.seen.lock().unwrap();
+        assert!(!seen.is_empty());
+        for request in seen.iter() {
+            assert!(request.tools.iter().all(|tool| tool.name != "todo"));
+            assert!(!serde_json::to_string(&request.messages)?.contains("Count lamps"));
+        }
+        let steps = mecha_core::memory_session::read_task_steps(&home.dir, "task-lamps")?;
+        assert_eq!(steps.writers, [writer].into());
+        Ok(())
+    }
+
     async fn open_chat(w: &World) -> String {
         let opened = w
             .personas()

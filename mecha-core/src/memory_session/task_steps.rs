@@ -10,7 +10,7 @@ pub use reader::{read_task_steps, StepReadError, StoredSteps};
 #[cfg(test)]
 mod run_tests;
 pub(super) mod writer;
-pub(crate) use writer::{board_request, StepRoutes};
+pub(crate) use writer::{board_request, StepRoutes, StepSink};
 pub use writer::{StepFailure, StepReport, StepRestart, TaskSteps};
 
 const PREFIX: &str = "board-task-";
@@ -66,6 +66,23 @@ pub(crate) fn parse_writer_turn(turn: &str) -> Option<(&str, &str)> {
 
 pub(crate) fn attachment_digest(task_id: &str, session_id: &str) -> String {
     authority::digest(format!("board-task-steps-v1\0{task_id}\0{session_id}").as_bytes())
+}
+
+// A board digest is only a format marker. Authenticate the original
+// receipt before allowing the board's richer check feedback on restore.
+pub(super) fn board_receipt(
+    db: &Memory,
+    session: &TaskSession,
+    task: &TaskRef,
+    id: &str,
+    head: &crate::memory::plan::PlanView,
+) -> Result<bool> {
+    let turn = &head.value.request.occurrence.turn_id;
+    let Some((native, _)) = parse_writer_turn(turn) else {
+        return Ok(false);
+    };
+    let entries = db.plan_turn_entries(session, task, &attachment_digest(id, native), turn)?;
+    Ok(entries.contains(head))
 }
 
 #[derive(Debug, thiserror::Error)]

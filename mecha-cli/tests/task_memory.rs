@@ -729,3 +729,153 @@ fn board_steps_bind_even_when_the_asking_run_has_no_observation() {
         ]);
     }
 }
+
+#[cfg(feature = "memory-prototype")]
+#[tokio::test]
+async fn task_steps_are_picked_up_before_task_work_and_an_answer_without_losing_the_recording(
+) -> anyhow::Result<()> {
+    use mecha_core::{
+        agent::Taint,
+        memory_session::SessionMemory,
+        message::{Block, Message},
+        notification::StartedBy,
+        questions::QuestionStore,
+        session::{Record, Session, SessionKind, SessionMeta},
+        tool::{todo::TodoTool, Tool, ToolCtx},
+        workflow::WorkflowStore,
+    };
+    let board = Board::new(true, "todo");
+    // A private test home shared by the fixture writer and both child commands.
+    let home = board.root.join("lamps");
+    fs::rename(board.root.join(".mecha"), &home)?;
+    let command = || {
+        let mut cmd = board.command();
+        cmd.env("MECHA_HOME", &home);
+        cmd
+    };
+    let workspace = board.root.join("work");
+    let memory = SessionMemory::open(&memory_home::initialize(&home)?, &workspace)?;
+    memory.enable_planning()?;
+    let session = Session::create(
+        &home.join("sessions"),
+        SessionMeta {
+            id: "crates".into(),
+            created_at: "2026-12-24T00:00:00Z".parse()?,
+            provider: "fixture".into(),
+            model: "lamps".into(),
+            workspace: workspace.clone(),
+            title: None,
+            kind: Some(SessionKind::Task),
+        },
+    )?;
+    let workflows = WorkflowStore::at(home.join("workflows"));
+    let guard = workflows.start_task(
+        "task-1",
+        "Count lamps",
+        "crates",
+        &workspace,
+        StartedBy::Owner,
+        session.meta.created_at,
+    )?;
+    let tool = TodoTool::new();
+    let ctx = ToolCtx {
+        workspace,
+        call_id: Some("lamps".into()),
+        plan_feedback: Some(Default::default()),
+        ..Default::default()
+    };
+    let writer = memory
+        .bind_task_steps(&session, "task-1", guard.run_id(), &tool, &ctx, &workflows)?
+        .unwrap();
+    let input = json!({"items":[{"content":"Pack crates","status":"pending"}]});
+    let output = tool.call(input.clone(), &ctx).await?;
+    let mut result = Message::tool_results(vec![Block::ToolResult {
+        tool_use_id: "lamps".into(),
+        content: output.content,
+        is_error: false,
+    }]);
+    result.tool_provenance.insert("lamps".into(), false);
+    result.planning = Some(ctx.plan_feedback.unwrap().lock().unwrap().clone());
+    session.append_messages(&[
+        Message::assistant(vec![Block::ToolUse {
+            name: "todo".into(),
+            id: "lamps".into(),
+            input,
+        }]),
+        result,
+    ])?;
+    session.append(&Record::Taint(Taint {
+        untrusted: true,
+        ..Default::default()
+    }))?;
+    writer.finish()?.join().unwrap().result?;
+    drop(guard);
+
+    let marked = success(
+        command()
+            .env("MECHA_SESSION_KIND", "test")
+            .args(["tasks", "work", "task-1"]),
+    );
+    assert!(
+        !marked.1.lines().any(|line| line.starts_with("memory:")),
+        "{}",
+        marked.1
+    );
+    let test_id = workflows.get("task-1")?.session_id.unwrap();
+    assert!(
+        !Session::read(&home.join(format!("sessions/{test_id}.jsonl")))?
+            .convo
+            .taint
+            .private
+    );
+
+    let check = |stderr: String| {
+        assert_eq!(
+            stderr
+                .lines()
+                .filter(|s| s.starts_with("memory:"))
+                .collect::<Vec<_>>(),
+            ["memory: picked up this task's stored steps (1 steps)"],
+            "{stderr}"
+        );
+    };
+    check(success(command().args(["tasks", "work", "task-1"])).1);
+    let sid = workflows.get("task-1")?.session_id.unwrap();
+    let path = home.join(format!("sessions/{sid}.jsonl"));
+    let loaded = Session::read(&path)?;
+    assert!(loaded.convo.taint.trifecta_armed());
+    assert!(TodoTool::from_transcript(&loaded.convo.messages).is_none());
+    let q = QuestionStore::open(home.join("questions"))?.park(
+        "Which crates?",
+        vec![],
+        &sid,
+        Some("task-1".into()),
+        Some(loaded.meta.workspace),
+        Default::default(),
+        None,
+    )?;
+    check(success(command().args(["questions", "answer", &q.id, "The lamp crates"])).1);
+    let records = fs::read_to_string(&path)?
+        .lines()
+        .map(serde_json::from_str::<Record>)
+        .collect::<serde_json::Result<Vec<_>>>()?;
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r| matches!(r,Record::Taint(t) if t.trifecta_armed()))
+            .count(),
+        4
+    );
+    assert!(records
+        .iter()
+        .take_while(|r| !matches!(r, Record::Message(_)))
+        .any(|r| matches!(r, Record::Taint(_))));
+    assert_eq!(
+        fs::read_dir(memory_home::authority(&home))?
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|s| s == "seal"))
+            .count(),
+        2
+    );
+    Ok(())
+}

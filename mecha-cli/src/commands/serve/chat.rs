@@ -108,6 +108,8 @@ pub struct ChatState {
     /// Memory for ordinary web chats, when the server was started with it.
     #[cfg(feature = "memory-prototype")]
     pub(super) ordinary_memory: Option<Arc<super::web_memory::OrdinaryMemory>>,
+    #[cfg(feature = "memory-prototype")]
+    board_steps: mecha_core::memory_session::chat::WebSteps,
     #[cfg(all(test, feature = "memory-prototype"))]
     pub(super) memory_test_hooks: super::memory_chat::TestHooks,
     /// Persona chats: their own map, agents and transcript directory, so no
@@ -432,7 +434,7 @@ struct Live {
     /// `[image]` in the history would otherwise ride under a clean chip.
     /// Taint only grows, so this is a floor; what the run adds arrives at
     /// `done`.
-    taint: mecha_core::agent::Taint,
+    taint: Arc<StdMutex<mecha_core::agent::Taint>>,
     /// And the grants the chip shows while a run holds the conversation, so
     /// it does not go blank: the set as the run took it, replaced by each
     /// `grants` event the run announces (a card's yes, `request_access`). A
@@ -741,6 +743,8 @@ impl ChatState {
             memory_profile: None,
             #[cfg(feature = "memory-prototype")]
             ordinary_memory,
+            #[cfg(feature = "memory-prototype")]
+            board_steps: Default::default(),
             #[cfg(all(test, feature = "memory-prototype"))]
             memory_test_hooks: Default::default(),
             personas: Arc::new(
@@ -891,6 +895,30 @@ impl ChatState {
         close_incognito_locked(self, &mut sessions, key)
     }
 
+    #[cfg(feature = "memory-prototype")]
+    fn step_queue(&self) -> &mecha_core::memory_session::chat::WebSteps {
+        self.ordinary_memory
+            .as_ref()
+            .map_or(&self.board_steps, |m| &m.steps)
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    fn detach_steps(
+        &self,
+        id: &str,
+        key: &str,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let ordinary = self.ordinary_memory.as_ref().map(|m| m.detach(id, key));
+        self.board_steps.detach(id);
+        let board = self.board_steps.drain(id);
+        async move {
+            if let Some(done) = ordinary {
+                done.await;
+            }
+            board.await;
+        }
+    }
+
     /// Let go of the recorded conversation `id` if this process holds it:
     /// the step before archiving or deleting one, so the rail stops listing
     /// it and nothing here appends to its transcript again. `Ok(None)` when
@@ -902,11 +930,7 @@ impl ChatState {
         // A second archive or delete can arrive after removal from the
         // map but before the first release has finished its last audit.
         #[cfg(feature = "memory-prototype")]
-        if self
-            .ordinary_memory
-            .as_ref()
-            .is_some_and(|m| m.detaching(id))
-        {
+        if self.step_queue().detaching(id) {
             return Err("this conversation is still closing");
         }
         #[cfg(feature = "memory-prototype")]
@@ -943,19 +967,14 @@ impl ChatState {
             .expect("found above");
         ws.questions.shutdown();
         #[cfg(feature = "memory-prototype")]
-        let detached = self
-            .ordinary_memory
-            .as_ref()
-            .map(|memory| memory.detach(ws.session.id(), &key));
+        let detached = self.detach_steps(ws.session.id(), &key);
         if let Ok(mut routes) = self.routes.lock() {
             routes.remove(&key);
         }
         forget_chat_state(&self.follower.current(), &key);
         drop(sessions);
         #[cfg(feature = "memory-prototype")]
-        if let Some(done) = detached {
-            done.await;
-        }
+        detached.await;
         Ok(Some(key))
     }
 
@@ -3031,18 +3050,14 @@ fn release_locked(
         .to_string();
     sessions.remove(key).and_then(ChatSlot::into_ordinary);
     #[cfg(feature = "memory-prototype")]
-    let detached = chat
-        .ordinary_memory
-        .as_ref()
-        .map(|memory| memory.detach(&id, key));
+    let detached = chat.detach_steps(&id, key);
+    forget_chat_state(&chat.follower.current(), key);
     if let Ok(mut routes) = chat.routes.lock() {
         routes.remove(key);
     }
     Some((id, async move {
         #[cfg(feature = "memory-prototype")]
-        if let Some(done) = detached {
-            done.await;
-        }
+        detached.await;
     }))
 }
 
@@ -3085,7 +3100,8 @@ pub(super) async fn release_for_task_run(
     // A previous release may have removed the slot while its final step
     // audit still owns the native lease. Refuse before releasing any copy.
     #[cfg(feature = "memory-prototype")]
-    if let Some(memory) = &chat.ordinary_memory {
+    {
+        let memory = chat.step_queue();
         let held = sessions
             .get(&own)
             .and_then(ChatSlot::ordinary)
@@ -3349,6 +3365,11 @@ fn ensure_session_as<'a>(
         // it is refused in words; the card hides *chat* while a run works,
         // and a stale page or a direct request still reaches this.
         if let Some((meta, _, _)) = &recorded {
+            #[cfg(feature = "memory-prototype")]
+            anyhow::ensure!(
+                !chat.step_queue().detaching(&meta.id),
+                "this conversation is still closing"
+            );
             if sessions
                 .values()
                 .filter_map(ChatSlot::ordinary)
@@ -3786,7 +3807,7 @@ pub async fn transcript(
         // because what streamed before it subscribed is not in either.
         (None, Some(live)) => (
             transcript_entries_with(&live.history, &defers),
-            Some(live.taint),
+            Some(*live.taint.lock().unwrap_or_else(|e| e.into_inner())),
         ),
         (None, None) => (Vec::new(), None),
     };
@@ -4917,7 +4938,9 @@ fn begin_turn(
     // attached, and is never begun.
     #[cfg(feature = "memory-prototype")]
     let remembered = match (&chat.ordinary_memory, ws.session.kept()) {
-        (Some(memory), Some(session)) => {
+        (Some(memory), Some(session))
+            if session.meta.kind != Some(mecha_core::session::SessionKind::Task) =>
+        {
             let mut grants = bound.agent.ctx().grants.all();
             grants.extend(conversation.grants.iter().cloned());
             if let Err(error) = memory.grants_may_run(session, &grants) {
@@ -5079,23 +5102,6 @@ fn begin_turn(
     let queue: Arc<StdMutex<VecDeque<QueuedSteer>>> = Arc::default();
     let queued_ids: Arc<StdMutex<VecDeque<String>>> = Arc::default();
     let before: Arc<[Message]> = before.into();
-    let mut history_taint = conversation.taint;
-    history_taint.arm_for_content(&before);
-    let live_grants = Arc::new(StdMutex::new(grants_wire(
-        &bound.agent.ctx().grants,
-        &conversation.grants,
-        ws.session.room().is_some(),
-    )));
-    ws.live = Some(Live {
-        cancel: cancel.clone(),
-        queue: Arc::clone(&queue),
-        dynamic_goals,
-        queued_ids: Arc::clone(&queued_ids),
-        history: Arc::clone(&before),
-        taint: history_taint,
-        grants: Arc::clone(&live_grants),
-    });
-
     // What was already waiting, before this run staged anything. Taken here
     // rather than inside the task so it is genuinely a *before* — a run that
     // stages in its first second must not find its own draft in its baseline.
@@ -5235,6 +5241,24 @@ fn begin_turn(
             None => bound.agent.ctx().for_session(ws.workspace.clone()),
         }
     });
+    let mut history_taint = conversation.taint;
+    history_taint.arm_for_content(&before);
+    let history_taint = Arc::new(StdMutex::new(history_taint));
+    let live_grants = Arc::new(StdMutex::new(grants_wire(
+        &bound.agent.ctx().grants,
+        &conversation.grants,
+        ws.session.room().is_some(),
+    )));
+    ws.live = Some(Live {
+        cancel: cancel.clone(),
+        queue: Arc::clone(&queue),
+        dynamic_goals,
+        queued_ids: Arc::clone(&queued_ids),
+        history: Arc::clone(&before),
+        taint: history_taint.clone(),
+        grants: Arc::clone(&live_grants),
+    });
+
     let page = super::present::WebApprover {
         mode: Arc::clone(&ws.mode),
         questions: ws.questions.clone(),
@@ -5444,6 +5468,26 @@ fn begin_turn(
     chat.runs.spawn(async move {
         let _held = held_for_task;
         let mut cx = cx;
+        // begin_turn reserves the conversation under the sessions lock.
+        // The run owns it here, so a slow board read holds no other chat.
+        #[cfg(feature = "memory-prototype")]
+        let board_steps = match (&workflow, session.kept(), bound_for_task.todo.as_deref()) {
+            (Some((store, id, run)), Some(native), Some(todo))
+                if mecha_core::feature::switched_on(
+                    &bound_for_task.config,
+                    mecha_core::feature::Feature::Memory,
+                ) =>
+            {
+                let steps = state_for_task.step_queue().begin_task(
+                    native, &mut conversation, before.clone(), (id, run.run_id(), store), todo, &cx.tools,
+                ).await;
+                let mut live = history_taint.lock().unwrap_or_else(|e| e.into_inner());
+                live.private |= conversation.taint.private;
+                live.untrusted |= conversation.taint.untrusted;
+                steps
+            }
+            _ => None,
+        };
         // **This run's conditions, not the process's.** The shared context's
         // homeostat was sampled when `serve` built its agent, so every web
         // turn recorded the backlog of the morning the daemon started and a
@@ -5921,10 +5965,14 @@ fn begin_turn(
         // below, because the next request reads it from memory.
         let kept = session.kept().cloned();
         let mut outcome_recorded = false;
+        #[cfg(feature = "memory-prototype")]
+        let mut steps_recorded = false;
         match &outcome {
             Ok(o) => {
                 if let Some(session) = &kept {
-                    let _ = session.record_run(&before, &conversation);
+                    let _recorded = session.record_run(&before, &conversation);
+                    #[cfg(feature = "memory-prototype")]
+                    { steps_recorded = _recorded.is_ok(); }
                     outcome_recorded = session.record_outcome(o).is_ok();
                 }
             }
@@ -5981,8 +6029,14 @@ fn begin_turn(
         // Taint is kept either way — a failed turn that read a hostile page
         // still read it, and taint only ever grows.
         if let Some(session) = &kept {
-            let _ = session.append(&Record::Taint(conversation.taint));
+            let _checkpoint = session.append(&Record::Taint(conversation.taint));
+            #[cfg(feature = "memory-prototype")]
+            { steps_recorded &= _checkpoint.is_ok(); }
         }
+        #[cfg(feature = "memory-prototype")]
+        let store_steps = board_steps.map(|steps| {
+            state_for_task.step_queue().seal_task(session.id(), steps, steps_recorded)
+        });
         // Sealed here: the taint is the turn's last record, and nothing
         // (a late result, a title) has been appended behind it yet.
         #[cfg(feature = "memory-prototype")]
@@ -6282,7 +6336,6 @@ fn begin_turn(
                 ws.titled_at = owner_turns.len();
             }
         }
-        drop(sessions);
         let _ = bcast.send(done);
         // Last, deliberately: a caller told "answered" before the
         // conversation is back would find it held on its very next turn.
@@ -6294,6 +6347,12 @@ fn begin_turn(
             }),
             Err(e) => Err(format!("{e:#}")),
         });
+        // A release must see the queued audit before it can take the slot.
+        #[cfg(feature = "memory-prototype")]
+        if let Some(submit) = store_steps {
+            submit();
+        }
+        drop(sessions);
         // The next message waiting for a turn of its own, on a task of its
         // own: this one keeps its hold on the router through the naming
         // below, and the next turn takes its own — awaited here, a switch
@@ -7761,11 +7820,7 @@ fn resume_locked(
     // A concurrent release still owns the lease. Falling back to an
     // unremembered resume here would lose memory for the entire chat.
     #[cfg(feature = "memory-prototype")]
-    if chat
-        .ordinary_memory
-        .as_ref()
-        .is_some_and(|m| m.detaching(&full))
-    {
+    if chat.step_queue().detaching(&full) {
         return Err((
             StatusCode::CONFLICT,
             "this conversation is still closing\n".into(),
@@ -9298,6 +9353,8 @@ pub(super) fn test_chat() -> Arc<ChatState> {
         memory_profile: None,
         #[cfg(feature = "memory-prototype")]
         ordinary_memory: None,
+        #[cfg(feature = "memory-prototype")]
+        board_steps: Default::default(),
         #[cfg(all(test, feature = "memory-prototype"))]
         memory_test_hooks: Default::default(),
         personas: Arc::new(super::persona_chat::PersonaChats::for_tests()),
@@ -10136,6 +10193,8 @@ fn test_chat_assembled(
         memory_profile: None,
         #[cfg(feature = "memory-prototype")]
         ordinary_memory: None,
+        #[cfg(feature = "memory-prototype")]
+        board_steps: Default::default(),
         #[cfg(all(test, feature = "memory-prototype"))]
         memory_test_hooks: Default::default(),
         personas: Arc::new(personas),
@@ -10166,7 +10225,7 @@ async fn an_assistant_route_never_creates_a_persona_chat() {
 }
 
 #[cfg(all(test, feature = "memory-prototype"))]
-mod step_tests;
+pub(super) mod step_tests;
 
 #[cfg(test)]
 mod held_tests {
@@ -11554,6 +11613,8 @@ mod wake_tests {
             memory_profile: None,
             #[cfg(feature = "memory-prototype")]
             ordinary_memory: None,
+            #[cfg(feature = "memory-prototype")]
+            board_steps: Default::default(),
             #[cfg(all(test, feature = "memory-prototype"))]
             memory_test_hooks: Default::default(),
             personas: Arc::new(super::super::persona_chat::PersonaChats::for_tests()),

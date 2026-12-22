@@ -34,6 +34,10 @@ struct Board {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scenario {
     Ordinary,
+    ChecksOff,
+    BypassGuard,
+    Pickup,
+    PickupFailed,
     Reverse,
     Contended,
     BusyAtBind,
@@ -133,7 +137,19 @@ impl Board {
             tool.clone()
         };
         let compact = matches!(scenario, Scenario::Compact | Scenario::MissingTail);
-        let agent = scripted_board_agent(uses, vec![registered, Arc::new(Check)], compact);
+        let agent = scripted_board_agent(
+            uses,
+            vec![
+                registered,
+                Arc::new(Check {
+                    fail: scenario == Scenario::PickupFailed,
+                    tracker: matches!(scenario, Scenario::Pickup | Scenario::PickupFailed)
+                        .then(|| tool.clone()),
+                }),
+            ],
+            compact,
+            !matches!(scenario, Scenario::ChecksOff | Scenario::BypassGuard),
+        );
         let mut cx = (**agent.context()).clone();
         cx.tools = Arc::new(ToolCtx {
             workspace: s.meta.workspace.clone(),
@@ -142,7 +158,7 @@ impl Board {
         });
         let mut convo = Session::read(&s.path)?.convo;
         let before = convo.messages.clone();
-        // tasks::work starts with an empty tracker even on resume.
+        // Isolate the observer unless the scenario also exercises pickup.
         assert!(tool.items_in(&PlanKey::of(&cx.tools)).is_empty());
         crate::agent::append_user_text(&mut convo.messages, "Count lamps".into());
         let definitions = serde_json::to_vec(&agent.registry().specs())?;
@@ -175,6 +191,25 @@ impl Board {
                 "bind waited on SQLite"
             );
         }
+        if scenario == Scenario::BypassGuard {
+            let sink = tool.step_sink.get(&PlanKey::of(&cx.tools)).unwrap();
+            assert!(sink
+                .inherited
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .contains_key("Count lamps"));
+        }
+        if matches!(scenario, Scenario::Pickup | Scenario::PickupFailed) {
+            writer
+                .as_ref()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .pick_up(s, &mut convo, &tool);
+            assert!(!tool.items_in(&PlanKey::of(&cx.tools)).is_empty());
+        }
         drop(lock);
         assert_eq!(definitions, serde_json::to_vec(&agent.registry().specs())?);
         assert!(tool.read_only() && tool.effect().is_none());
@@ -184,6 +219,20 @@ impl Board {
         tokio::task::yield_now().await;
         let outcome = agent.run_in(&cx, &mut convo, None).await?;
         assert_eq!(outcome.text, "Lamps counted");
+        if scenario == Scenario::PickupFailed {
+            assert_eq!(
+                json!(tool.items_in(&PlanKey::of(&cx.tools))),
+                lamps("pending")["items"]
+            );
+            assert!(TodoTool::from_transcript(&convo.messages).is_none());
+            assert!(convo
+                .messages
+                .iter()
+                .flat_map(|m| &m.content)
+                .any(|block| matches!(block,
+                Block::ToolResult {tool_use_id, content, is_error: true}
+                if tool_use_id == "lamp-0" && content.contains("Leave it open."))));
+        }
         if compact {
             assert_eq!(outcome.compactions, 1);
             if scenario == Scenario::MissingTail {
@@ -306,7 +355,10 @@ impl Tool for DelayFirst {
     }
 }
 
-struct Check;
+struct Check {
+    fail: bool,
+    tracker: Option<Arc<TodoTool>>,
+}
 #[async_trait::async_trait]
 impl Tool for Check {
     fn name(&self) -> &str {
@@ -321,6 +373,15 @@ impl Tool for Check {
     async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
         assert!(ctx.step_escalation.is_some() && ctx.step_checks.is_some());
         assert_eq!(input["command"], "count lamps");
+        if let Some(tool) = &self.tracker {
+            assert_eq!(
+                json!(tool.items_in(&PlanKey::of(ctx))),
+                lamps("pending")["items"]
+            );
+        }
+        if self.fail {
+            return Ok(ToolOutput::err("no lamps"));
+        }
         Ok(ToolOutput::ok("two lamps"))
     }
 }
@@ -409,7 +470,7 @@ async fn fresh_resume_fresh_share_audited_task_and_forget_any_writer() -> Result
 }
 
 #[tokio::test]
-async fn fresh_runs_keep_frozen_checks_only_in_storage() -> Result<()> {
+async fn pickup_restores_frozen_checks_in_the_tracker_and_audits_the_next_write() -> Result<()> {
     for different in [false, true] {
         let b = Board::new()?;
         let first = b.session("first")?;
@@ -427,15 +488,30 @@ async fn fresh_runs_keep_frozen_checks_only_in_storage() -> Result<()> {
         let control =
             Session::create(&b.home.canonicalize()?.join("control"), second.meta.clone())?;
         let off = b.run(&control, vec![input.clone()], false).await?;
-        let on = b.run(&second, vec![input.clone()], true).await?;
-        assert_eq!(on.result?, 1);
-        assert_eq!(on.transcript, off.transcript);
+        let observer = b.run(&second, vec![input.clone()], true).await?;
+        assert_eq!(observer.result?, 1);
+        assert_eq!(observer.transcript, off.transcript);
+        assert_eq!(
+            &b.head()?.value.request.snapshot.declarations["Count lamps"],
+            frozen
+        );
+        let on = b
+            .run_scenario(
+                &b.session("third")?,
+                vec![input.clone()],
+                true,
+                Scenario::Pickup,
+            )
+            .await?;
+        assert_eq!(on.result?, 0);
+        assert_ne!(on.transcript, off.transcript);
         assert_eq!(on.answer, off.answer);
         let head = b.head()?;
         assert!(head.audited);
         assert_eq!(head.value.task, prior.value.task);
         let request = &head.value.request;
         assert_eq!(request.occurrence.turn_id, on.turn);
+        assert!(request.result_text.contains("count lamps"));
         assert_eq!(request.input_json, input.to_string());
         assert_eq!(&request.snapshot.declarations["Count lamps"], frozen);
         assert_eq!(
@@ -1216,5 +1292,364 @@ fn card_never_creates_a_store_or_enables_planning() -> Result<()> {
         StepReadError::Disabled
     );
     assert_eq!(before, (fs::read(path)?, fs::metadata(path)?.modified()?));
+    Ok(())
+}
+
+struct SendCrates;
+#[async_trait::async_trait]
+impl Tool for SendCrates {
+    fn name(&self) -> &str {
+        "send_crates"
+    }
+    fn description(&self) -> &str {
+        "Send the crate count"
+    }
+    fn input_schema(&self) -> Value {
+        json!({"type":"object"})
+    }
+    fn capabilities(&self) -> crate::tool::Capabilities {
+        crate::tool::Capabilities::default().sends()
+    }
+    async fn call(&self, _: Value, _: &ToolCtx) -> Result<ToolOutput> {
+        Ok(ToolOutput::ok("sent"))
+    }
+}
+
+#[tokio::test]
+async fn pickup_records_the_card_join_before_dispatch_and_blocks_chosen_sends() -> Result<()> {
+    use crate::session::StepTaint;
+    for expected in [StepTaint::Clean, StepTaint::Outside, StepTaint::Unknown] {
+        let b = Board::new()?;
+        let first = b.session("first")?;
+        b.run(&first, vec![lamps("pending")], true).await?.result?;
+        match expected {
+            StepTaint::Clean => {}
+            StepTaint::Outside => first.append(&Record::Taint(crate::agent::Taint {
+                untrusted: true,
+                ..Default::default()
+            }))?,
+            StepTaint::Unknown => fs::remove_file(first.path)?,
+        }
+        // A clean last writer alone would give the wrong answer.
+        b.run(&b.session("second")?, vec![crates()], true)
+            .await?
+            .result?;
+        assert_eq!(read_task_steps(&b.home, ID)?.taint, expected);
+        let s = b.session("third")?;
+        let guard = b.workflows.start_task(
+            ID,
+            "Lamps",
+            &s.meta.id,
+            &s.meta.workspace,
+            StartedBy::Owner,
+            date(),
+        )?;
+        let tool = Arc::new(TodoTool::new());
+        let agent = scripted_board_agent(
+            vec![],
+            vec![tool.clone(), Arc::new(SendCrates)],
+            false,
+            true,
+        );
+        let cx = agent.context();
+        let key = PlanKey::of(&cx.tools);
+        let specs = serde_json::to_vec(&agent.registry().specs())?;
+        let mut convo = Session::read(&s.path)?.convo;
+        let writer = b
+            .memory
+            .bind_task_steps(&s, ID, guard.run_id(), &tool, &cx.tools, &b.workflows)?
+            .unwrap();
+        writer.pick_up(&s, &mut convo, &tool);
+        assert_eq!(specs, serde_json::to_vec(&agent.registry().specs())?);
+        assert_eq!(tool.items_in(&key)[0].content, "Pack crates");
+        assert!(tool
+            .items_in(&PlanKey::Conversation("other".into()))
+            .is_empty());
+        let on_disk = Session::read(&s.path)?.convo;
+        assert!(on_disk.messages.is_empty());
+        let outside = expected != StepTaint::Clean;
+        for t in [convo.taint, on_disk.taint] {
+            assert!(t.private);
+            assert_eq!(t.untrusted, outside);
+        }
+        let result = agent
+            .dispatch_one(
+                cx,
+                &mut convo,
+                "send_crates",
+                json!({"to":"https://example.com"}),
+                &None,
+            )
+            .await;
+        assert_eq!(result.denied, outside, "{}", result.content);
+        if outside {
+            assert!(result
+                .content
+                .contains("inherits this conversation's taint"));
+        } else {
+            assert_eq!(result.content, "sent");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn pickup_does_not_replace_a_transcript_list_or_clear_or_publish_without_a_checkpoint(
+) -> Result<()> {
+    let b = Board::new()?;
+    b.run(&b.session("first")?, vec![crates()], true)
+        .await?
+        .result?;
+    for name in ["written", "cleared", "changed", "test"] {
+        let mut s = b.session(name)?;
+        if name == "written" || name == "cleared" {
+            let items = if name == "written" {
+                lamps("pending")
+            } else {
+                json!({"items":[]})
+            };
+            b.run(&s, vec![items], false).await?.result?;
+        }
+        if name == "test" {
+            s.meta.kind = Some(SessionKind::Test);
+        }
+        let mut convo = Session::read(&s.path)?.convo;
+        let guard = b.workflows.start_task(
+            ID,
+            "Lamps",
+            name,
+            &s.meta.workspace,
+            StartedBy::Owner,
+            date(),
+        )?;
+        let ctx = ToolCtx::default();
+        let tool = TodoTool::new();
+        let key = PlanKey::of(&ctx);
+        let writer = b
+            .memory
+            .bind_task_steps(&s, ID, guard.run_id(), &tool, &ctx, &b.workflows)?
+            .unwrap();
+        if name == "changed" {
+            s.append(&Record::Taint(Default::default()))?;
+        }
+        let before = fs::read(&s.path)?;
+        writer.pick_up(&s, &mut convo, &tool);
+        assert!(tool.items_in(&key).is_empty());
+        assert!(!convo.taint.private);
+        assert_eq!(before, fs::read(&s.path)?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn pickup_cannot_complete_a_checked_step_without_the_executor() -> Result<()> {
+    let b = Board::new()?;
+    b.run(&b.session("first")?, vec![lamps("pending")], true)
+        .await?
+        .result?;
+    let s = b.session("next")?;
+    let guard = b.workflows.start_task(
+        ID,
+        "Lamps",
+        "next",
+        &s.meta.workspace,
+        StartedBy::Owner,
+        date(),
+    )?;
+    let ctx = ToolCtx::default();
+    let tool = TodoTool::new();
+    let key = PlanKey::of(&ctx);
+    let writer = b
+        .memory
+        .bind_task_steps(&s, ID, guard.run_id(), &tool, &ctx, &b.workflows)?
+        .unwrap();
+    let mut convo = Session::read(&s.path)?.convo;
+    writer.pick_up(&s, &mut convo, &tool);
+    let before = json!(tool.items_in(&key));
+    assert_eq!(before, lamps("pending")["items"]);
+    for replacement in [None, Some("other command")] {
+        for status in ["pending", "completed"] {
+            let mut input = lamps(status);
+            input["items"][0]["check"] = json!(replacement);
+            let result = tool.call(input, &ctx).await?;
+            assert!(result.is_error);
+            assert_eq!(
+                result.content,
+                "This step needs a check that cannot run here. Leave it open."
+            );
+            assert_eq!(json!(tool.items_in(&key)), before);
+        }
+    }
+    assert!(tool.call(lamps("completed"), &ctx).await?.is_error);
+    assert_eq!(json!(tool.items_in(&key)), before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn steps_inherited_completion_waits_for_a_passing_check() -> Result<()> {
+    let b = Board::new()?;
+    b.run(&b.session("author")?, vec![lamps("pending")], true)
+        .await?
+        .result?;
+    let before = b.head()?;
+    b.run_scenario(
+        &b.session("failed")?,
+        vec![lamps("completed")],
+        true,
+        Scenario::PickupFailed,
+    )
+    .await?
+    .result?;
+    assert_eq!(b.head()?, before);
+    b.run_scenario(
+        &b.session("passed")?,
+        vec![lamps("completed")],
+        true,
+        Scenario::Pickup,
+    )
+    .await?
+    .result?;
+    let head = b.head()?;
+    assert_eq!(
+        head.value.request.snapshot.items[0].status,
+        crate::memory::plan::PlanItemStatus::Completed
+    );
+    assert!(head.audited);
+    Ok(())
+}
+
+#[tokio::test]
+async fn steps_with_checks_off_keep_the_authors_feedback_and_later_writes() -> Result<()> {
+    let b = Board::new()?;
+    let s = b.session("author")?;
+    let run = b
+        .run_scenario(
+            &s,
+            vec![lamps("in_progress"), lamps("completed"), crates()],
+            true,
+            Scenario::ChecksOff,
+        )
+        .await?;
+    run.result?;
+    let rows = b.rows(&s, &run)?;
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|r| r.audited));
+    let feedback: Feedback = serde_json::from_str(rows[1].value.request.feedback.text())?;
+    assert_eq!(feedback.steps[0].verification, Verification::Skipped);
+    assert_eq!(
+        rows[2].value.request.snapshot.items[0].content,
+        "Pack crates"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn steps_restart_uses_the_declaration_author_even_after_the_picker_wrote() -> Result<()> {
+    let b = Board::new()?;
+    let author = b.session("author")?;
+    b.run(&author, vec![lamps("pending")], true).await?.result?;
+    let picker = b.session("picker")?;
+    b.run_scenario(&picker, vec![lamps("in_progress")], true, Scenario::Pickup)
+        .await?
+        .result?;
+    // A new tool, a transcript with its own list, and a head whose last
+    // writer is the picker. Only the store knows who declared the check.
+    for rehydrate in [false, true] {
+        let guard = b.workflows.start_task(
+            ID,
+            "Lamps",
+            "picker",
+            &picker.meta.workspace,
+            StartedBy::Owner,
+            date(),
+        )?;
+        let mut convo = Session::read(&picker.path)?.convo;
+        let tool = TodoTool::new();
+        let ctx = ToolCtx {
+            plan_feedback: Some(Default::default()),
+            ..Default::default()
+        };
+        let key = PlanKey::of(&ctx);
+        if rehydrate {
+            assert_eq!(tool.rehydrate(&key, &convo.messages), Some(1));
+        }
+        let before = json!(tool.items_in(&key));
+        let writer = b
+            .memory
+            .bind_task_steps(&picker, ID, guard.run_id(), &tool, &ctx, &b.workflows)?
+            .unwrap();
+        writer.pick_up(&picker, &mut convo, &tool);
+        for input in [
+            json!({"items":[{"content":"Count lamps","status":"pending"}]}),
+            lamps("completed"),
+        ] {
+            let result = tool.call(input, &ctx).await?;
+            assert!(result.is_error && result.content.contains("Leave it open."));
+            assert_eq!(json!(tool.items_in(&key)), before);
+        }
+        drop(writer);
+        b.workflows
+            .finish_task(ID, guard.run_id(), false, vec![], vec![], date())?;
+    }
+    // The intervening writer did not take authorship from the first one.
+    let run = b
+        .run_scenario(&author, vec![lamps("completed")], true, Scenario::ChecksOff)
+        .await?;
+    run.result?;
+    assert_eq!(b.rows(&author, &run)?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn steps_store_refuses_withdrawal_replacement_and_completion_without_a_checker() -> Result<()>
+{
+    let b = Board::new()?;
+    b.run(&b.session("author")?, vec![lamps("pending")], true)
+        .await?
+        .result?;
+    let head = b.head()?;
+    for (index, input) in [
+        json!({"items":[{"content":"Count lamps","status":"pending"}]}),
+        json!({"items":[{"content":"Count lamps","status":"pending","check":"other command"}]}),
+        lamps("completed"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let run = b
+            .run_scenario(
+                &b.session(&format!("picker-{index}"))?,
+                vec![input, lamps("completed")],
+                true,
+                Scenario::BypassGuard,
+            )
+            .await?;
+        assert_eq!(run.result, Err(StepFailure::Feedback));
+        assert_eq!(b.head()?, head);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn steps_reopened_picker_cannot_copy_forgotten_words_to_a_new_generation() -> Result<()> {
+    let b = Board::new()?;
+    b.run(&b.session("author")?, vec![crates()], true)
+        .await?
+        .result?;
+    let picker = b.session("picker")?;
+    b.run_scenario(&picker, vec![crates()], true, Scenario::Pickup)
+        .await?
+        .result?;
+    b.memory.forget_session("author")?;
+    let resumed = b.run(&picker, vec![crates()], true).await?;
+    assert_eq!(resumed.result, Err(StepFailure::PickedUpForgotten));
+    assert!(read_task_steps(&b.home, ID).is_err());
+    b.run(&b.session("fresh")?, vec![lamps("pending")], true)
+        .await?
+        .result?;
+    let fresh = b.head()?;
+    let resumed = b.run(&picker, vec![crates()], true).await?;
+    assert_eq!(resumed.result, Err(StepFailure::PickedUpForgotten));
+    assert_eq!(b.head()?, fresh);
     Ok(())
 }

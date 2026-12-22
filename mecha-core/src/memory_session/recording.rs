@@ -998,6 +998,7 @@ pub(super) fn capture(
     let mut config = 0;
     let mut anchors = 0;
     let mut taint = false;
+    let mut pickup = None;
     let mut recorded_untrusted = None;
     let mut ended = false;
     let span = records(bytes)?;
@@ -1151,7 +1152,25 @@ pub(super) fn capture(
                 );
                 walk.rewrite(line, messages)?;
             }
+            // A board pickup adds one private checkpoint before the first
+            // message in this range. It can only raise provenance, and
+            // cannot stand in for the final checkpoint after the run.
+            Record::Taint(t) if f.range.is_some() && walk.messages == 0 && config == 1 => {
+                ensure!(
+                    t.private && pickup.is_none(),
+                    "invalid task step checkpoint"
+                );
+                pickup = Some(t.untrusted);
+                if t.untrusted {
+                    walk.intake.ambient();
+                }
+            }
             Record::Taint(recorded) => {
+                ensure!(
+                    pickup
+                        .is_none_or(|outside| recorded.private && (!outside || recorded.untrusted)),
+                    "task step taint lost"
+                );
                 ensure!(
                     attempts.is_empty() || recorded.private,
                     "ordinary private recall taint missing"

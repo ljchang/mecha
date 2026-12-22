@@ -37,6 +37,31 @@ pub(super) fn checkpoint(memory: &SessionMemory, turn: &str) -> Result<PathBuf> 
     )))
 }
 
+/// Remember only the generation, under the native lease. A handover or
+/// restart loses the live queue but can still replay its transcript. The
+/// session prefix puts this marker in forget_session's existing sweep.
+pub(super) fn picked_generation(
+    memory: &SessionMemory,
+    sid: &str,
+    task: &str,
+    picked: Option<&StepsLink>,
+) -> Result<Option<u64>> {
+    let path = memory.authority.root.join(format!(
+        "{}.steps-picked-{}",
+        authority::digest(sid.as_bytes()),
+        authority::digest(task.as_bytes()),
+    ));
+    if authority::claim_exists(&path)? {
+        authority::private(&path, false)?;
+        return Ok(Some(serde_json::from_slice(&authority::read(&path, 20)?)?));
+    }
+    if let Some(link) = picked {
+        authority::write(&path, &serde_json::to_vec(&link.generation)?)?;
+        return Ok(Some(link.generation));
+    }
+    Ok(None)
+}
+
 pub(super) fn discard_checkpoint(memory: &SessionMemory, turn: &str) {
     if let Ok(path) = checkpoint(memory, turn) {
         let _ = std::fs::remove_file(path);
@@ -52,7 +77,7 @@ impl Source {
         );
         let bytes = authority::read(&native.path, authority::SOURCE_MAX)?;
         ensure!(
-            meta.nlink() == 1 && bytes.len() as u64 == meta.len(),
+            meta.nlink() == 1 && bytes.len() as u64 == meta.len() && bytes.ends_with(b"\n"),
             StepFailure::TranscriptChanged
         );
         Ok(Self {
@@ -63,6 +88,18 @@ impl Source {
             end: bytes.len(),
             digest: authority::digest(&bytes),
         })
+    }
+
+    pub(super) fn matches(&self, native: &Session) -> bool {
+        self.path == native.path
+            && open_nofollow(&native.path, false)
+                .and_then(|file| file.metadata())
+                .is_ok_and(|m| {
+                    m.dev() == self.device
+                        && m.ino() == self.inode
+                        && m.nlink() == 1
+                        && m.len() == self.start as u64
+                })
     }
 
     pub(super) fn close_range(&mut self) -> Result<()> {

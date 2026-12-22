@@ -620,7 +620,13 @@ async fn answer_and_resume(
     }
     #[cfg(feature = "memory-prototype")]
     if let Some((store, id, guard)) = &workflow {
-        memory.bind_task_steps(&prepared, &session, id, guard, store, &cx.tools);
+        memory.bind_task_steps(
+            &prepared,
+            &session,
+            &mut convo,
+            (id, guard, store),
+            &cx.tools,
+        );
     }
     #[cfg(feature = "memory-prototype")]
     let (sent, received) = std::sync::mpsc::channel();

@@ -3290,6 +3290,7 @@ pub(super) fn begin_task_memory(
     let mut state = TaskMemory::default();
     if !mecha_core::feature::switched_on(&prepared.config, Feature::Memory)
         || !session.meta.admitted_by_default()
+        || mecha_core::session::SessionKind::test_override().is_some()
     {
         return state;
     }
@@ -3342,9 +3343,12 @@ impl TaskMemory {
         &mut self,
         prepared: &setup::Prepared,
         session: &mecha_core::session::Session,
-        id: &str,
-        run: &mecha_core::workflow::WorkflowRun,
-        workflows: &mecha_core::workflow::WorkflowStore,
+        convo: &mut mecha_core::agent::Conversation,
+        (id, run, workflows): (
+            &str,
+            &mecha_core::workflow::WorkflowRun,
+            &mecha_core::workflow::WorkflowStore,
+        ),
         tools: &mecha_core::tool::ToolCtx,
     ) {
         use mecha_core::tool::todo::PlanKey;
@@ -3356,7 +3360,11 @@ impl TaskMemory {
             return;
         }
         match store.bind_task_steps(session, id, run.run_id(), todo, tools, workflows) {
-            Ok(steps) => self.steps = steps,
+            Ok(Some(steps)) => {
+                steps.pick_up(session, convo, todo);
+                self.steps = Some(steps);
+            }
+            Ok(None) => {}
             Err(reason) => self.failure = Some(reason),
         }
     }
@@ -3926,10 +3934,6 @@ async fn work(
     );
     eprintln!("{name}");
 
-    // Both continuing seeds fold: a chat stopped mid-turn and then handed
-    // over ends on its tool results exactly as a stopped run does.
-    let recorded = seed_the_run(&mut convo, &session, seed, second, resume.is_some())?;
-
     // Steering, for a run nobody is sitting in front of. The queue is the
     // same one the TUI's typed input goes into; only the door differs.
     let steering = std::sync::Arc::new(std::sync::Mutex::new(
@@ -3942,6 +3946,18 @@ async fn work(
     if cx.budget.max_turns.is_none() {
         cx.budget.max_turns = Some(TASK_MAX_TURNS);
     }
+    #[cfg(feature = "memory-prototype")]
+    memory.bind_task_steps(
+        &prepared,
+        &session,
+        &mut convo,
+        (task_id, &_workflow_run, &workflows),
+        &cx.tools,
+    );
+    // Both continuing seeds fold: a chat stopped mid-turn and then handed
+    // over ends on its tool results exactly as a stopped run does.
+    let recorded = seed_the_run(&mut convo, &session, seed, second, resume.is_some())?;
+
     // The situation brief (B1, 1h): recorded on the run, and delivered into
     // its first user turn only behind `[agent] situation_brief` (3a).
     // The board is read again, as the other two doors read it — open tasks
@@ -3961,15 +3977,6 @@ async fn work(
         setup::BRIEF_BOARD_TIMEOUT,
     )
     .await;
-    #[cfg(feature = "memory-prototype")]
-    memory.bind_task_steps(
-        &prepared,
-        &session,
-        task_id,
-        &_workflow_run,
-        &workflows,
-        &cx.tools,
-    );
     #[cfg(feature = "memory-prototype")]
     let (sent, received) = std::sync::mpsc::channel();
     #[cfg(feature = "memory-prototype")]
@@ -5007,6 +5014,148 @@ fn work_prompt_with_delivery(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "memory-prototype")]
+    #[tokio::test]
+    async fn resumed_work_steps_start_empty_regardless_of_memory() -> Result<()> {
+        use mecha_core::{
+            memory_home,
+            memory_session::TaskOpening,
+            message::{Block, Message},
+            notification::StartedBy,
+            session::{Record, Session, SessionKind, SessionMeta},
+            tool::todo::{PlanKey, TodoTool},
+            workflow::WorkflowStore,
+        };
+        use std::{fs, sync::Arc};
+
+        mecha_core::session::ignore_kind_env_for_tests();
+        let home = crate::testenv::HomeGuard::new("resume-steps");
+        let workspace = home.dir.join("work");
+        fs::create_dir(&workspace)?;
+        let workflows = WorkflowStore::at(home.dir.join("workflows"));
+        let mut expected = None;
+        let now = chrono::Utc::now();
+        // Reuse the native header and conversation, just as --resume does.
+        let session = Session::create(
+            &home.dir.join("sessions"),
+            SessionMeta {
+                id: Session::new_id(),
+                created_at: now,
+                provider: "fixture".into(),
+                model: "m".into(),
+                workspace: workspace.clone(),
+                title: None,
+                kind: Some(SessionKind::Web),
+            },
+        )?;
+        session.append_messages(&[
+            Message::user("Plan"),
+            Message::assistant(vec![Block::ToolUse {
+                id: "old".into(),
+                name: "todo".into(),
+                input: json!({"items":[{"content":"Count lamps","status":"pending"}]}),
+            }]),
+            Message::tool_results(vec![Block::ToolResult {
+                tool_use_id: "old".into(),
+                content: "saved".into(),
+                is_error: false,
+            }]),
+            Message::assistant(vec![Block::text("Ready")]),
+        ])?;
+        let prior = fs::read(&session.path)?;
+        for case in ["off", "missing", "busy", "on"] {
+            fs::write(&session.path, &prior)?;
+            if case == "busy" {
+                SessionMemory::open(&memory_home::initialize(&home.dir)?, &workspace)?
+                    .enable_planning()?;
+            }
+            let mut convo = Session::read(&session.path)?.convo;
+            assert_eq!(TodoTool::from_transcript(&convo.messages).unwrap().len(), 1);
+            let mut agent = crate::commands::serve::test_agent();
+            let todo = Arc::new(TodoTool::new());
+            agent.registry_mut().insert(todo.clone());
+            let mut prepared = setup::Prepared {
+                agent,
+                provider_name: "fixture".into(),
+                model: "m".into(),
+                workspace: workspace.clone(),
+                config: Default::default(),
+                sandbox: Arc::new(mecha_core::sandbox::Sandbox::new(Default::default())),
+                todo: Some(todo.clone()),
+                skill: None,
+                mailbox: None,
+                _mcp: vec![],
+                levers_off: vec![],
+                rules: mecha_core::learning::RulesCarried::none(),
+                driven: None,
+            };
+            mecha_core::feature::set_switch(&mut prepared.config, Feature::Memory, case != "off");
+            let guard = workflows.start_task(
+                "task-1",
+                "Lamps",
+                &session.meta.id,
+                &workspace,
+                StartedBy::Owner,
+                now,
+            )?;
+            let mut memory = begin_task_memory(
+                &mut prepared,
+                &session,
+                TaskOpening::seed("Continue", None),
+                None,
+            );
+            let ctx = &prepared.agent.context().tools;
+            let _held = if case == "busy" {
+                Some(
+                    memory
+                        .store
+                        .as_ref()
+                        .unwrap()
+                        .bind_task_steps(
+                            &session,
+                            "task-1",
+                            guard.run_id(),
+                            &TodoTool::new(),
+                            ctx,
+                            &workflows,
+                        )?
+                        .unwrap(),
+                )
+            } else {
+                None
+            };
+            memory.bind_task_steps(
+                &prepared,
+                &session,
+                &mut convo,
+                ("task-1", &guard, &workflows),
+                ctx,
+            );
+            match case {
+                "off" => assert!(memory.failure.is_none() && memory.steps.is_none()),
+                "missing" => assert!(memory.failure.is_some()),
+                "busy" => assert_eq!(memory.failure, Some(StepFailure::Busy)),
+                _ => assert!(memory.steps.is_some()),
+            }
+            assert!(todo.items_in(&PlanKey::of(ctx)).is_empty(), "{case}");
+            let before = seed_the_run(&mut convo, &session, "Continue".into(), None, true)?;
+            let answer = prepared.agent.run(&mut convo, None).await?;
+            session.record_run(&before, &convo)?;
+            session.append(&Record::Taint(convo.taint))?;
+            memory.finish_task_steps(&Ok(()));
+            drop(memory);
+            let result = (answer.text, fs::read(&session.path)?);
+            if let Some(control) = &expected {
+                assert_eq!(&result, control, "{case}");
+            } else {
+                assert_eq!(result.0, "ok");
+                expected = Some(result);
+            }
+            workflows.finish_task("task-1", guard.run_id(), false, vec![], vec![], now)?;
+        }
+        Ok(())
+    }
 
     #[cfg(feature = "memory-prototype")]
     #[tokio::test]

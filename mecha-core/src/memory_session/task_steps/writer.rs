@@ -2,10 +2,11 @@
 //! the final echo (dispatch budget) and the verdicts of subsequent checks.
 use super::*;
 use crate::{
+    agent::Conversation,
     memory::{plan::*, TaskOperationConflict},
     memory_session::chat::{Lease, LeaseBusy},
     planning::{Feedback, GoalDecisionStamp},
-    session::Session,
+    session::{Record, Session, StepTaint},
     tool::{
         todo::{PlanKey, TodoTool},
         ToolCtx,
@@ -14,7 +15,7 @@ use crate::{
 };
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, OnceLock, Weak},
 };
 
 /// SHA-256 of "mecha-board-steps-writer-v1". A board run has no goal
@@ -31,6 +32,10 @@ pub(crate) fn board_request(r: &PlanCommitRequest) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, thiserror::Error)]
 pub enum StepFailure {
+    #[error("the list this chat picked up was forgotten")]
+    PickedUpForgotten,
+    #[error("reading the stored steps timed out")]
+    Timeout,
     #[error("the store is unavailable")]
     Unavailable,
     #[error("the store was busy")]
@@ -107,7 +112,25 @@ fn validation_failure(error: anyhow::Error) -> StepFailure {
     }
 }
 
+type Inherited = HashMap<String, String>;
+
+fn inherited_checks(
+    db: &Memory,
+    session: &TaskSession,
+    task: &TaskRef,
+    sid: &str,
+) -> Result<Inherited> {
+    let mut checks = Inherited::new();
+    for (content, (command, turn)) in db.plan_check_origins(session, task)? {
+        if parse_writer_turn(&turn).is_none_or(|(author, _)| author != sid) {
+            checks.insert(content, command);
+        }
+    }
+    Ok(checks)
+}
+
 struct Write {
+    can_check: bool,
     goal: Option<GoalDecisionStamp>,
     call: String,
     input: String,
@@ -155,6 +178,7 @@ impl StepRoutes {
         let sink = Arc::new(StepSink {
             key: key.clone(),
             pending: Mutex::default(),
+            inherited: Mutex::default(),
         });
         routes.insert(key, Arc::downgrade(&sink));
         Ok(Binding {
@@ -187,11 +211,26 @@ impl Binding {
 }
 
 pub(crate) struct StepSink {
+    // Transferred on the first call, including when the host rehydrated
+    // its own transcript or deliberately started with an empty tracker.
+    pub(crate) inherited: Mutex<Option<Inherited>>,
     key: PlanKey,
     pending: Mutex<Pending>,
 }
 
 impl StepSink {
+    // No later todo can advance this list while a completion is pending.
+    pub(crate) fn discard_completion(&self, call: &str) {
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if pending
+            .writes
+            .last()
+            .is_some_and(|write| write.call == call)
+        {
+            pending.writes.pop();
+        }
+    }
+
     pub(crate) fn feedback_off(&self, ctx: &ToolCtx) {
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         pending
@@ -245,6 +284,7 @@ impl StepSink {
         }
         let start = batch.steps.len();
         pending.writes.push(Write {
+            can_check: ctx.step_checks.is_some(),
             goal: ctx.goal_decision.lock().ok().and_then(|g| g.clone()),
             call: call.clone(),
             input,
@@ -261,11 +301,42 @@ struct BoardRun {
     id: String,
     turn: String,
     workflows: WorkflowStore,
+    started: Option<chrono::DateTime<chrono::Utc>>,
     #[cfg(test)]
     interrupt: Option<&'static str>,
 }
 
 impl BoardRun {
+    // The lease spans the entire flush. A later turn can already own
+    // the workflow while the web FIFO drains. In that case require the
+    // original start and finish followed by the new start in the journal.
+    // Only the steps link may change, never the newer run's outcome.
+    fn owns(&self, w: &crate::workflow::Workflow) -> bool {
+        let Some((sid, run)) = parse_writer_turn(&self.turn) else {
+            return false;
+        };
+        if w.run_id.as_deref() == Some(run) {
+            return w.session_id.as_deref() == Some(sid);
+        }
+        let Some(started) = self.started else {
+            return false;
+        };
+        let mut events = w
+            .events
+            .iter()
+            .skip_while(|e| e.kind != "started" || e.detail != sid || e.at != started)
+            .skip(1);
+        w.task_id.as_ref() == Some(&self.id)
+            && w.run_id.is_some()
+            && events
+                .find(|e| matches!(e.kind.as_str(), "started" | "run_finished" | "failed"))
+                .is_some_and(|e| e.kind == "run_finished")
+            && events
+                .filter(|e| e.kind == "started")
+                .last()
+                .is_some_and(|e| Some(&e.detail) == w.session_id.as_ref())
+    }
+
     // The workflow and SQLite cannot commit together. Keep a checked link
     // to N until N+1 exists. After erasure the tombstone for N is the
     // durable instruction to retry N+1, including after a failed VACUUM.
@@ -284,13 +355,7 @@ impl BoardRun {
         if let Some((session, task)) = retire {
             // The first write may have committed before its cache update.
             // Establish the recovery link before doing anything irreversible.
-            cache(
-                &self.workflows,
-                &self.id,
-                &self.turn,
-                Some(old),
-                old.clone(),
-            )?;
+            cache(self, Some(old), old.clone())?;
             db.task_forget(session, task)?;
             after_forget();
             #[cfg(test)]
@@ -303,13 +368,7 @@ impl BoardRun {
         if self.interrupt == Some("create") {
             return Err(StepFailure::Unavailable);
         }
-        cache(
-            &self.workflows,
-            &self.id,
-            &self.turn,
-            Some(old),
-            steps_link(&task, generation),
-        )?;
+        cache(self, Some(old), steps_link(&task, generation))?;
         #[cfg(test)]
         if self.interrupt == Some("publish") {
             return Err(StepFailure::Unavailable);
@@ -322,9 +381,23 @@ impl BoardRun {
 /// tool, even when a host returns early.
 pub struct TaskSteps {
     sink: Binding,
-    board: BoardRun,
+    writer: BoardWriter,
+}
+
+pub(in crate::memory_session) struct BoardLeases {
     lease: Lease,
-    native_lease: Lease,
+    native: Lease,
+    authority: String,
+    task: String,
+    key: PlanKey,
+}
+
+pub(in crate::memory_session) struct BoardWriter {
+    inherited: Option<Inherited>,
+    pub(in crate::memory_session) picked: Arc<OnceLock<StepsLink>>,
+    board: BoardRun,
+    leases: Arc<BoardLeases>,
+    queued: bool,
     source: audit::Source,
     link: Option<StepsLink>,
     target: Option<(TaskSession, TaskRef)>,
@@ -350,11 +423,26 @@ impl SessionMemory {
         ctx: &ToolCtx,
         workflows: &WorkflowStore,
     ) -> Result<Option<TaskSteps>, StepFailure> {
+        self.prepare_steps(native, (id, run, workflows), ctx, None)?
+            .map(|writer| writer.bind(tool))
+            .transpose()
+    }
+
+    pub(in crate::memory_session) fn prepare_steps(
+        &self,
+        native: &Session,
+        (id, run, workflows): (&str, &str, &WorkflowStore),
+        ctx: &ToolCtx,
+        web: Option<Weak<BoardLeases>>,
+    ) -> Result<Option<BoardWriter>, StepFailure> {
         // Skip old stores silently. Even the encrypted schema probe can
         // meet a lock, so leave an undecided probe to the worker too.
-        let probe = self
-            .memory_with_wait(false)
-            .and_then(|db| Ok((db.session_schema_version()?, db)));
+        let probe = if web.is_some() {
+            self.read_steps_now()
+        } else {
+            self.memory_with_wait(false)
+        }
+        .and_then(|db| Ok((db.session_schema_version()?, db)));
         let db = match probe {
             Ok((version, _)) if version < 10 => return Ok(None),
             Ok((_, db)) => Some(db),
@@ -366,9 +454,28 @@ impl SessionMemory {
         let key = steps_key(id, 1).map_err(|_| StepFailure::Generation)?;
         self.validate_session_grants(native, &ctx.grants.all())?;
         authority::exclude_path(&native.path, self.execution_workspace()?)?;
-        let lease = Lease::acquire(&self.authority, &key)?;
-        // Exclude forget_session until the last pending row is durable.
-        let native_lease = Lease::acquire(&self.authority, sid)?;
+        let prior = web.as_ref().and_then(Weak::upgrade);
+        let queued = prior.is_some();
+        let leases = if let Some(leases) = prior {
+            if leases.authority != self.authority.identity
+                || leases.task != id
+                || leases.key != PlanKey::of(ctx)
+            {
+                return Err(StepFailure::Busy);
+            }
+            leases.lease.validate()?;
+            leases.native.validate()?;
+            leases
+        } else {
+            Arc::new(BoardLeases {
+                lease: Lease::acquire(&self.authority, &key)?,
+                // Exclude forget_session until the last pending row is durable.
+                native: Lease::acquire(&self.authority, sid)?,
+                authority: self.authority.identity.clone(),
+                task: id.into(),
+                key: PlanKey::of(ctx),
+            })
+        };
         let source = audit::Source::start(native)?;
         // Keep one lease across every generation. The workflow supplies
         // a hint, never authority to open a Task under a different key.
@@ -384,13 +491,37 @@ impl SessionMemory {
             id: id.into(),
             turn,
             workflows: workflows.clone(),
+            started: web.as_ref().and_then(|_| {
+                workflow
+                    .events
+                    .iter()
+                    .rfind(|event| event.kind == "started" && event.detail == *sid)
+                    .map(|event| event.at)
+            }),
             #[cfg(test)]
             interrupt: None,
         };
         // The create receipt is idempotent. On contention retry this exact
         // key and link, with both leases and the native range held throughout.
         let key = steps_key(id, generation).map_err(|_| StepFailure::Generation)?;
+        let inherited = match (&db, &link) {
+            // We can defer creating a new list to the worker. An existing
+            // list needs its guard before the first call, even on resume.
+            (None, Some(_)) => return Err(StepFailure::StoreBusy),
+            (Some(db), Some(link)) => {
+                let (session, op) = steps_target(&self.request, db, &key)?;
+                match db.created_task(&session, &op)? {
+                    Some(task) if steps_link(&task, generation) == *link => {
+                        Some(inherited_checks(db, &session, &task, sid)?)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
         let target = match db {
+            // A web turn does no store writes on the answer path.
+            Some(_) if web.is_some() => None,
             Some(mut db) => match steps_task(self, &mut db, &key, link.as_ref()) {
                 Ok(target) => Some(target),
                 Err(e) if store_busy(&e) || e.is::<ForgottenLink>() => None,
@@ -398,61 +529,184 @@ impl SessionMemory {
             },
             None => None,
         };
-        let sink = tool.step_sink.bind(PlanKey::of(ctx))?;
-        Ok(Some(TaskSteps {
-            sink,
+        Ok(Some(BoardWriter {
             board,
-            lease,
-            native_lease,
+            leases,
+            queued,
             source,
             link,
             target,
+            inherited,
+            picked: Arc::default(),
         }))
+    }
+}
+
+pub(in crate::memory_session) struct Pickup {
+    head: PlanView,
+    taint: StepTaint,
+}
+
+impl BoardWriter {
+    pub(in crate::memory_session) fn bind(self, tool: &TodoTool) -> Result<TaskSteps, StepFailure> {
+        let sink = tool.step_sink.bind(self.leases.key.clone())?;
+        *sink
+            .sink
+            .inherited
+            .lock()
+            .map_err(|_| StepFailure::Unavailable)? = self.inherited.clone();
+        Ok(TaskSteps { sink, writer: self })
+    }
+
+    // No route, checkpoint or tracker mutation on a timed-out reader.
+    pub(in crate::memory_session) fn read_pickup(
+        &self,
+        native: &Session,
+    ) -> Result<Pickup, StepReadError> {
+        use StepReadError::*;
+        let link = self.link.as_ref().ok_or(NoLink)?;
+        let board = &self.board;
+        let db = board.memory.read_steps_now()?;
+        let (head, turns, session) =
+            reader::audited_head(&board.memory.request, &db, &board.id, link)?;
+        if board_request(&head.value.request)
+            && !board_receipt(&db, &session, &head.value.task, &board.id, &head)?
+        {
+            return Err(Invalid);
+        }
+        drop(db);
+        let dir = native.path.parent().ok_or(Checkpoint)?;
+        let (_, taint) = reader::writer_taint(dir, &turns);
+        Ok(Pickup { head, taint })
     }
 }
 
 impl TaskSteps {
     #[cfg(test)]
     pub(super) fn interrupt_retirement(&mut self, step: &'static str) {
-        self.board.interrupt = Some(step);
+        self.writer.board.interrupt = Some(step);
+    }
+
+    pub(in crate::memory_session) fn leases(&self) -> Weak<BoardLeases> {
+        Arc::downgrade(&self.writer.leases)
+    }
+
+    /// The only way stored words enter the volatile tool. The caller owns
+    /// both the conversation and the native session until this turn ends.
+    pub fn pick_up(&self, native: &Session, convo: &mut Conversation, tool: &TodoTool) {
+        if !native.meta.admitted_by_default()
+            || TodoTool::from_transcript(&convo.messages).is_some()
+        {
+            return;
+        }
+        match self
+            .writer
+            .read_pickup(native)
+            .and_then(|pickup| self.publish(native, convo, tool, pickup))
+        {
+            Ok(0) | Err(StepReadError::NoLink | StepReadError::NoHead) => {}
+            Ok(n) => eprintln!("memory: picked up this task's stored steps ({n} steps)"),
+            Err(reason) => eprintln!("memory: stored steps were not picked up ({reason})"),
+        }
+    }
+
+    pub(in crate::memory_session) fn publish(
+        &self,
+        native: &Session,
+        convo: &mut Conversation,
+        tool: &TodoTool,
+        Pickup { head, taint }: Pickup,
+    ) -> Result<usize, StepReadError> {
+        use StepReadError::*;
+        let link = self.writer.link.as_ref().ok_or(NoLink)?;
+        let key = &self.sink.sink.key;
+        if !tool
+            .step_sink
+            .get(key)
+            .is_some_and(|s| Arc::ptr_eq(&s, &self.sink.sink))
+        {
+            return Err(Invalid);
+        }
+        let inherited = self.writer.inherited.as_ref().ok_or(StoreBusy)?;
+        tool.pick_up_board(key, &head.value.request, inherited, || {
+            ensure!(self.writer.source.matches(native), Checkpoint);
+            let mut armed = convo.taint;
+            armed.private = true;
+            armed.untrusted |= taint != StepTaint::Clean;
+            native.append(&Record::Taint(armed))?;
+            convo.taint = armed;
+            let _ = self.writer.picked.set(link.clone());
+            Ok(())
+        })
+    }
+
+    /// Disconnect synchronously, before another turn can use this key.
+    pub(in crate::memory_session) fn seal(
+        self,
+    ) -> Result<impl FnOnce() -> StepReport + Send, StepFailure> {
+        let Self { sink, mut writer } = self;
+        writer.source.close_range()?;
+        let pending = sink.take()?;
+        drop(sink);
+        Ok(move || {
+            let mut restart = None;
+            let result = writer.flush(pending, &mut restart);
+            StepReport { restart, result }
+        })
     }
 
     /// Called after the native append, independently of observation sealing.
-    pub fn finish(mut self) -> Result<std::thread::JoinHandle<StepReport>, StepFailure> {
-        // Take the endpoint while the host still owns the native writer
-        // marker. Neither a slow sync nor a store error holds back its answer.
-        self.source.close_range()?;
+    pub fn finish(self) -> Result<std::thread::JoinHandle<StepReport>, StepFailure> {
         std::thread::Builder::new()
             .name("task-steps".into())
-            .spawn(move || {
-                let mut restart = None;
-                let result = self.flush(&mut restart);
-                StepReport { restart, result }
-            })
+            .spawn(self.seal()?)
             .map_err(|_| StepFailure::Unavailable)
     }
+}
 
-    fn flush(&mut self, restart: &mut Option<StepRestart>) -> Result<usize, StepFailure> {
-        self.lease.validate()?;
-        self.native_lease.validate()?;
+impl BoardWriter {
+    fn flush(
+        &mut self,
+        pending: Pending,
+        restart: &mut Option<StepRestart>,
+    ) -> Result<usize, StepFailure> {
+        self.leases.lease.validate()?;
+        self.leases.native.validate()?;
         let board = &mut self.board;
         let mut db = match board.memory.steps_worker_db() {
             // A deferred schema probe still skips an old store silently.
             Err(StepFailure::Disabled) if self.target.is_none() => return Ok(0),
             db => db?,
         };
-        let (sid, run) = parse_writer_turn(&board.turn).ok_or(StepFailure::Generation)?;
+        let (sid, _) = parse_writer_turn(&board.turn).ok_or(StepFailure::Generation)?;
         let workflow = board
             .workflows
             .get(&board.id)
             .map_err(|_| StepFailure::Workflow)?;
-        if workflow.session_id.as_deref() != Some(sid)
-            || workflow.run_id.as_deref() != Some(run)
-            || workflow.memory_steps != self.link
-        {
+        if !board.owns(&workflow) {
+            return Err(StepFailure::Workflow);
+        }
+        if self.queued {
+            // A preceding job under these leases may have rotated the list.
+            self.link = workflow.memory_steps;
+            board.generation = self.link.as_ref().map_or(1, |l| l.generation);
+        } else if workflow.memory_steps != self.link {
             return Err(StepFailure::Workflow);
         }
         let link = self.link.as_ref();
+        // A snapshot of a forgotten list is never the first write of its
+        // successor. A queued turn can already have a newer workflow link.
+        let picked = audit::picked_generation(&board.memory, sid, &board.id, self.picked.get())?;
+        if let Some(generation) = picked {
+            let key = steps_key(&board.id, generation)?;
+            let (session, operation) = steps_target(&board.memory.request, &db, &key)?;
+            if db.task_operation_forgotten(&session, &operation)? {
+                return Err(StepFailure::PickedUpForgotten);
+            }
+            if link.is_none_or(|link| link.generation != generation) {
+                return Err(StepFailure::Generation);
+            }
+        }
         let (session, task) = if let Some(target) = self.target.take() {
             target
         } else {
@@ -461,6 +715,9 @@ impl TaskSteps {
             match steps_task(&board.memory, &mut db, &key, link) {
                 Ok(target) => target,
                 Err(e) if e.is::<ForgottenLink>() => {
+                    if picked.is_some() {
+                        return Err(StepFailure::PickedUpForgotten);
+                    }
                     let old = link.ok_or(StepFailure::Generation)?;
                     let (next, session, task) = board.advance(&mut db, old, None, || {})?;
                     board.generation = next;
@@ -485,7 +742,6 @@ impl TaskSteps {
             *restart = Some(StepRestart::Unverified);
         }
         let mut batch = list.batch(&db, &board.turn)?;
-        let pending = self.sink.take()?;
         if !pending.has_writes()? {
             return Ok(0);
         }
@@ -679,10 +935,27 @@ impl Batch {
         pending: Pending,
         evidence: impl Fn(usize) -> Option<(&'a audit::Call, Option<&'a GoalDecisionStamp>)>,
     ) -> Result<usize, StepFailure> {
+        // Reconstruct independently of the live tool, after recovery and
+        // any earlier turns in the FIFO. Carrying a command never assigns
+        // its authorship to this session.
+        let mut inherited = match &host {
+            Host::Board(board) if self.head.is_some() => {
+                let (sid, _) = parse_writer_turn(&board.turn).ok_or(StepFailure::Generation)?;
+                inherited_checks(db, &self.list.session, &self.list.task, sid)?
+            }
+            _ => Inherited::new(),
+        };
         let mut conflicts = 0;
         for (index, write) in pending.writes.into_iter().enumerate() {
             let (call, goal) = evidence(index).ok_or(StepFailure::Unverified)?;
-            let mut request = write.request(host.turn(), index as u32, call, goal)?;
+            let mut request = write.request(
+                host.turn(),
+                index as u32,
+                call,
+                goal,
+                self.head.as_ref(),
+                &inherited,
+            )?;
             if let Some(head) = &self.head {
                 let mut combined = request.snapshot.clone();
                 let count = carry(&mut combined, &head.value.request.snapshot);
@@ -721,18 +994,22 @@ impl Batch {
                 self.head.as_ref().map(|v| &v.reference),
                 request,
             )?;
+            inherited.retain(|key, command| {
+                result
+                    .view
+                    .value
+                    .request
+                    .snapshot
+                    .declarations
+                    .get(key)
+                    .is_some_and(|d| d.check == *command)
+            });
             self.head = Some(result.view.clone());
             self.entries.push(result.view);
             if let Host::Board(board) = &host {
                 if index == 0 {
                     let link = steps_link(&self.list.task, board.generation);
-                    cache(
-                        &board.workflows,
-                        &board.id,
-                        &board.turn,
-                        Some(&link),
-                        link.clone(),
-                    )?;
+                    cache(board, Some(&link), link.clone())?;
                 }
             }
         }
@@ -747,6 +1024,8 @@ impl Write {
         ordinal: u32,
         call: &audit::Call,
         goal: Option<&GoalDecisionStamp>,
+        prior: Option<&PlanView>,
+        inherited: &Inherited,
     ) -> Result<PlanCommitRequest, StepFailure> {
         if goal.is_some_and(|stamp| self.goal.as_ref() != Some(stamp)) {
             return Err(StepFailure::Unverified);
@@ -760,8 +1039,38 @@ impl Write {
         }
         let feedback = StoredPlanFeedback::from_host_text(call.feedback.clone())
             .map_err(validation_failure)?;
-        crate::planning::board_feedback(feedback.text(), &self.call)
+        let settled = crate::planning::board_feedback(feedback.text(), &self.call)
             .map_err(|_| StepFailure::Feedback)?;
+        // Carrying a declaration forward cannot turn a skipped check (or
+        // a successful check of a different command) into a completion.
+        if let Some(prior) = prior {
+            let old = &prior.value.request.snapshot;
+            for item in &self.snapshot.items {
+                let Some(command) = inherited.get(&item.content) else {
+                    continue;
+                };
+                if !self.can_check && item.check.as_ref() != Some(command) {
+                    return Err(StepFailure::Feedback);
+                }
+                if item.status != PlanItemStatus::Completed
+                    || old
+                        .items
+                        .iter()
+                        .any(|i| i.content == item.content && i.status == PlanItemStatus::Completed)
+                {
+                    continue;
+                }
+                if !self.can_check
+                    || item.check.as_ref() != Some(command)
+                    || !settled.steps.iter().any(|s| {
+                        s.step == item.content
+                            && s.verification == crate::planning::Verification::Passed
+                    })
+                {
+                    return Err(StepFailure::Feedback);
+                }
+            }
+        }
         let request = PlanCommitRequest {
             occurrence: PlanOccurrence {
                 turn_id: turn.into(),
@@ -814,16 +1123,15 @@ pub(super) fn steps_link(task: &TaskRef, generation: u64) -> StepsLink {
 }
 
 fn cache(
-    workflows: &WorkflowStore,
-    id: &str,
-    turn: &str,
+    board: &BoardRun,
     expected: Option<&StepsLink>,
     link: StepsLink,
 ) -> Result<(), StepFailure> {
-    workflows
-        .update(id, |w| {
+    board
+        .workflows
+        .update(&board.id, |w| {
             ensure!(
-                w.session_id.as_deref().zip(w.run_id.as_deref()) == parse_writer_turn(turn)
+                board.owns(w)
                     && (w.memory_steps.as_ref() == expected
                         || (link.generation == 1 && w.memory_steps.is_none())),
                 StepFailure::Workflow
