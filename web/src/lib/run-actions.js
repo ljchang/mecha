@@ -29,6 +29,56 @@ export const pauseSchedules = (paused) => post('/api/autopilot/pause', { paused 
 export const scheduleAction = (job, action, extra = {}) =>
   post(`/api/jobs/${action}`, { name: job.name, version: job.version, ...extra });
 
+// Keep feedback on the attempt as it moves between sections or folds
+// into a schedule. Both full cards and Finished rows use these actions.
+export function runActions(feedback, { markRead, navigate, reload }) {
+  function seenAlert(row) {
+    if (row.notice?.read === false) markRead(row.notice.id);
+  }
+
+  function seen(row) {
+    seenAlert(row);
+    if (row.result?.unread) {
+      return markResultRead(row.result.id).then(reload).catch(() => {
+        feedback[row.key] ??= {};
+        feedback[row.key].error = 'Could not mark this result read.';
+      });
+    }
+  }
+
+  async function act(row, action) {
+    if (feedback[row.key]?.busy) return;
+    feedback[row.key] = { busy: true };
+    const status = feedback[row.key];
+    try {
+      if (action === 'drafts') {
+        const route = await draftRoute(row);
+        seenAlert(row);
+        // No draft matched: the run may have ended on a question since
+        // closed. Say so here; an empty list would say nothing.
+        if (route === 'drafts') status.note = 'No draft from this run is waiting. Open the run to see what it asked.';
+        else navigate(route);
+        return;
+      }
+      if (row.kind === 'task') await stopTask(row.task);
+      else await scheduleAction(row, action);
+      status.requested = action;
+      status.note = action === 'run' ? 'Requested another run.' : 'Asked to stop at the next safe point.';
+      seenAlert(row);
+      await reload();
+    } catch {
+      // A child process can return prose from the run in its diagnostic.
+      status.error = action === 'drafts' ? 'Could not find the draft. Check Drafts.' :
+        action === 'stop' ? 'Could not stop this run. Check whether it is still running.' :
+        'Could not start another run. Check the schedule in Schedules.';
+    } finally {
+      status.busy = false;
+    }
+  }
+
+  return { seen, act };
+}
+
 export async function readQuestions() {
   const res = await fetch('/api/questions');
   if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
