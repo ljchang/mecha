@@ -596,6 +596,20 @@ pub async fn task_work(State(state): St, Json(body): Json<TaskWorkBody>) -> Resp
     )
 }
 
+/// The minute pass over waits for a serve that came up without a chat,
+/// where nothing here can hold a task's conversation. With one, the pass
+/// that wakes follow-ups runs it.
+pub(super) fn spawn_wait_checks(state: super::WebState) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            if let Err(e) = wake_waits(&state).await {
+                tracing::warn!("checking task waits: {e:#}");
+            }
+        }
+    });
+}
+
 /// The board is read once per pass. A failed read can still raise a
 /// deadline, but cannot establish that either task is safe to start.
 pub(super) async fn wake_waits(state: &super::WebState) -> anyhow::Result<()> {

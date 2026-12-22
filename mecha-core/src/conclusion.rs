@@ -156,6 +156,9 @@ impl Facts {
             // why: a person, a shutdown or a timeout, and the record cannot
             // tell which, so neither can this.
             None | Some(StopCause::Interrupted) => return Conclusion::Unknown,
+            // A draft is the owner's to release, whatever the run waits
+            // for next, and often what it waits on.
+            Some(StopCause::Waiting) if self.staged > 0 => return Conclusion::NeedsYou,
             Some(StopCause::Waiting) => return Conclusion::Waiting,
             Some(StopCause::Parked) => return Conclusion::NeedsYou,
             Some(StopCause::Stopped) => return Conclusion::Stopped,
@@ -576,6 +579,19 @@ mod tests {
             assert_eq!(facts.conclusion(), Conclusion::Incomplete, "{cause:?}");
             assert!(facts.conclusion().interrupts(), "{cause:?}");
         }
+    }
+
+    #[test]
+    fn a_wait_is_quiet_unless_it_left_a_draft_to_release() {
+        let mut facts = Facts {
+            stop_cause: Some(StopCause::Waiting),
+            ..completed()
+        };
+        assert_eq!(facts.conclusion(), Conclusion::Waiting);
+        assert!(!facts.conclusion().interrupts());
+        facts.staged = 1;
+        assert_eq!(facts.conclusion(), Conclusion::NeedsYou);
+        assert!(facts.conclusion().interrupts());
     }
 
     #[test]
