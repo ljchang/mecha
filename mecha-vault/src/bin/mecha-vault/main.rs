@@ -67,6 +67,15 @@ enum Command {
         /// except where a test runs the service as somebody else.
         #[arg(long, default_value_t = 0)]
         vendors_uid: u32,
+        /// On a Mac, the folder of what a site's browser starts from, as
+        /// `install-macos.sh --site` places it. Without it the vault has
+        /// no browser.
+        #[arg(long, requires = "site_state")]
+        site: Option<PathBuf>,
+        /// The vault's own folder for the sites' disks and the browsers it
+        /// fetches.
+        #[arg(long, requires = "site")]
+        site_state: Option<PathBuf>,
     },
     /// Add an entry. The value is typed here, with echo off, and goes
     /// nowhere but the vault. It is not used until it is approved.
@@ -106,6 +115,9 @@ enum Command {
     /// its disk.
     #[command(hide = true)]
     BrowserPolicy,
+    /// Which browser signed-in sites are opened in, and whether it starts
+    /// and is kept up to date.
+    Browser,
     /// Whether an entry's value opens under this machine's key.
     Check { handle: Handle },
     /// Fetch a vendor's invoices for one month into a directory, by the
@@ -170,7 +182,16 @@ fn run(cli: Cli) -> Result<(), String> {
             owner_uid,
             vendors,
             vendors_uid,
-        } => serve_at(&socket, dir, key_file, owner_uid, (vendors, vendors_uid)),
+            site,
+            site_state,
+        } => serve_at(
+            &socket,
+            dir,
+            key_file,
+            owner_uid,
+            (vendors, vendors_uid),
+            site.zip(site_state),
+        ),
         Command::Add {
             handle,
             origins,
@@ -243,6 +264,19 @@ fn run(cli: Cli) -> Result<(), String> {
                 Ok(())
             } else {
                 Err("some of the vault's files could not be read".into())
+            }
+        }
+        Command::Browser => {
+            let known = connect(&socket)?.browser().map_err(|e| e.to_string())?;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let (says, well) = describe_browser(known.as_ref(), now);
+            print!("{says}");
+            if well {
+                Ok(())
+            } else {
+                Err("the browser needs looking at".into())
             }
         }
         Command::Check { handle } => {
@@ -716,13 +750,51 @@ fn date(secs: u64) -> String {
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
 }
 
+/// A week without Google's answer. A browser that old has missed a release
+/// with fixes in it.
+const STALE: u64 = 7 * 24 * 60 * 60;
+
+/// What the owner is told of the browser, and whether all is well with it.
+/// One still starting for the first time is neither, so it is not well.
+fn describe_browser(known: Option<&mecha_vault::proto::BrowserStatus>, now: u64) -> (String, bool) {
+    let Some(known) = known else {
+        return ("The vault has no browser of its own here.\n".into(), true);
+    };
+    let mut says = match (&known.in_use, known.starts) {
+        (Some(version), Some(true)) => format!("Chrome {version}, and it starts.\n"),
+        (_, None) => "The browser is being tried for the first time.\n".into(),
+        _ => "The browser does not start.\n".into(),
+    };
+    let stale = known
+        .checked_at
+        .is_some_and(|at| now.saturating_sub(at) > STALE);
+    says += &match known.checked_at {
+        None => "Google has not been asked for a newer one yet.\n".into(),
+        Some(at) => match now.saturating_sub(at) / (24 * 60 * 60) {
+            0 => "Looked for a newer one within the last day.\n".into(),
+            1 => "Last looked for a newer one a day ago.\n".into(),
+            days => format!("Last looked for a newer one {days} days ago.\n"),
+        },
+    };
+    if let Some(trouble) = &known.trouble {
+        says += &format!("Last trouble: {}\n", trouble.escape_debug());
+    }
+    let well = known.starts == Some(true) && !stale && known.trouble.is_none();
+    (says, well)
+}
+
 fn serve_at(
     socket: &Path,
     dir: Option<PathBuf>,
     key_file: Option<PathBuf>,
     owner: u32,
     vendors: (PathBuf, u32),
+    site: Option<(PathBuf, PathBuf)>,
 ) -> Result<(), String> {
+    #[cfg(not(target_os = "macos"))]
+    if site.is_some() {
+        return Err("--site is for a Mac; on Linux a site's browser is its own unit".into());
+    }
     // The unit names both; the flags are for a machine without one.
     let dir = dir
         .or_else(|| std::env::var_os("STATE_DIRECTORY").map(PathBuf::from))
@@ -774,7 +846,28 @@ fn serve_at(
     }
     let key = Key::read(&key_file).map_err(|e| e.to_string())?;
     let store = Store::open(&dir, key).map_err(|e| e.to_string())?;
-    let service = Arc::new(Service::new(store, owner)?.vendors(vendors.0, vendors.1));
+    let service = Service::new(store, owner)?.vendors(vendors.0, vendors.1);
+    // A browser that cannot be kept is said when it is asked about and in
+    // the log. The vault's other work goes on without it.
+    #[cfg(target_os = "macos")]
+    let (service, keeping) = match site {
+        None => (service, None),
+        Some((from, state)) => {
+            let known = mecha_vault::site::keep::Known::default();
+            let found = mecha_vault::site::keep::browsers(&from, &state, vendors.1);
+            if let Err(e) = &found {
+                eprintln!("mecha-vault: there is no browser: {e:#}");
+                let mut known = known.lock().unwrap_or_else(|e| e.into_inner());
+                known.starts = Some(false);
+                known.trouble = Some(format!("{e:#}"));
+            }
+            (
+                service.browser(known.clone()),
+                found.ok().map(|found| (found, known)),
+            )
+        }
+    };
+    let service = Arc::new(service);
 
     #[cfg(target_os = "macos")]
     {
@@ -840,6 +933,10 @@ fn serve_at(
                 } => {}
             }
         };
+        #[cfg(target_os = "macos")]
+        if let Some((browsers, known)) = keeping {
+            tokio::spawn(mecha_vault::site::keep::keep(browsers, known));
+        }
         let served = serve(listener, service, stop).await;
         // A socket the unit made is the unit's to remove. Taking it away
         // would leave systemd listening at a name nothing can find.
@@ -1299,6 +1396,32 @@ mod key_file_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_browser_that_stopped_updating_or_starting_is_not_well() {
+        use mecha_vault::proto::BrowserStatus;
+        const DAY: u64 = 24 * 60 * 60;
+        let good = BrowserStatus {
+            in_use: Some("159.0.8154.112".into()),
+            starts: Some(true),
+            checked_at: Some(100 * DAY),
+            trouble: None,
+        };
+        let well = |known: &BrowserStatus, day: u64| describe_browser(Some(known), day * DAY);
+        assert!(well(&good, 100).1);
+        assert!(well(&good, 107).1);
+        let (says, fine) = well(&good, 109);
+        assert!(!fine && says.contains("9 days ago"), "{says}");
+        let mut bad = good.clone();
+        bad.trouble = Some("it was not updated: \u{1b}[2J".into());
+        let (says, fine) = well(&bad, 100);
+        assert!(!fine && says.contains("not updated"), "{says}");
+        assert!(!says.contains('\u{1b}'), "a terminal's own codes got out");
+        bad.starts = Some(false);
+        assert!(well(&bad, 100).0.contains("does not start"));
+        assert!(!well(&BrowserStatus::default(), 100).1, "not tried yet");
+        assert!(describe_browser(None, 0).1);
+    }
     use mecha_vault::{Counters, Entry, Method};
     use std::time::Duration;
 

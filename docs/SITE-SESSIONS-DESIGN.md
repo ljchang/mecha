@@ -1,10 +1,9 @@
 # Signed-in sites on both systems, and their wall on a Mac
 
-**Ruled 2026-12-22 (§5). Of step 1 (§4), both walls, the Linux one's
-install and the Mac browser's update of itself are built, and nothing calls
-them.** Still to come are the Mac's install, which is what runs that update
-on a schedule, and the whole of it as the installed vault. The owner on the first
-draft, the same day: "i don't want to run a sudo command for each vault
+**Ruled 2026-12-22 (§5). Of step 1 (§4), both walls, their installs and the
+Mac browser's update of itself are built. No site is opened yet.** Still to
+come is the whole of it as the installed vault, on both. The owner on the
+first draft, the same day: "i don't want to run a sudo command for each vault
 access. that is the entire point of the vault so that I don't need to
 supervise". Read as: no use of the vault asks for `sudo`, which was so
 already; and nothing routine may lean on the owner, so browser updates may
@@ -100,7 +99,10 @@ the kernel, the system disk and the builds the vault fetches are all arm64.
 The first browser's disk is placed with them, built
 from the open browser's pin, so a new Mac has one before its first update,
 and that build is the oldest the vault will ever take. No session,
-sign-in or scheduled run asks for anything. The helper needs one
+sign-in or scheduled run asks for anything. With a browser the service runs
+from boot; it tries the browser at each start and looks for a newer one
+every day, and `mecha-vault browser` says how both went, so an update that
+stopped is not silent (`site/keep.rs`). The helper needs one
 entitlement, `com.apple.security.virtualization`, and an ad-hoc signature
 carries it, so no Apple developer account is needed.
 

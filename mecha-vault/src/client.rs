@@ -456,6 +456,13 @@ impl Client {
         self.stream.read_timeout().ok().flatten()
     }
 
+    pub fn browser(&mut self) -> Result<Option<crate::proto::BrowserStatus>, Refused> {
+        match self.ask(&Request::Browser, None)? {
+            Response::Browser { browser } => Ok(browser),
+            other => Err(unexpected(other)),
+        }
+    }
+
     pub fn definitions(&mut self) -> Result<Definitions, Refused> {
         match self.ask(&Request::Definitions, None)? {
             Response::Definitions { definitions } => Ok(definitions),

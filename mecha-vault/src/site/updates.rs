@@ -186,6 +186,19 @@ impl Browsers {
         Ok(Updated::To(stable))
     }
 
+    /// Start the browser in use once, as a new build is started before it
+    /// is used, and say which it is.
+    pub async fn prove(&self) -> Result<Version> {
+        let _only = self.only()?;
+        let (version, disks) = self.current()?;
+        let work = self.dir.join("work");
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir(&work).context("making the check's folder")?;
+        let proven = self.check(&disks.browser, version, &work).await;
+        let _ = std::fs::remove_dir_all(&work);
+        proven.map(|()| version)
+    }
+
     async fn make(&self, from: &Source, version: Version, work: &Path) -> Result<PathBuf> {
         let zip = work.join("zip");
         let mut file = File::create(&zip)?;

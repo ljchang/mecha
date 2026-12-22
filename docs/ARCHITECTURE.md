@@ -4814,7 +4814,7 @@ forever, and this is a store with nothing in front of it.
 
 `docs/SITE-SESSIONS-DESIGN.md` is the design; this is what a change must
 not break. Nothing calls it yet: the service has no command, page or tool
-for a site, and no install on a Mac places its wall.
+for a site, and nothing opens one yet.
 
 - **The browser modules are compiled, not linked.** `site/mod.rs` names
   mecha-core's `relay`, `inside`, `proxy`, `cdp` and `flags` by `#[path]`,
@@ -4833,6 +4833,13 @@ for a site, and no install on a Mac places its wall.
   free only when both have ended. Every site is the same user there, so
   Landlock, set before there is a second thread, is what keeps one site
   from another's profile; a kernel without it refuses.
+- **The Mac's service looks after its browser itself** (`site/keep.rs`,
+  `install-macos.sh --site`). What root placed is refused if anyone else
+  could write it. A browser that is missing, does not start or was not
+  updated never stops the vault's other work, and is never replaced by one
+  outside the wall: it is kept as a status, which `mecha-vault browser`
+  prints and exits nonzero for. The time is read from the clock every ten
+  minutes, since one long sleep does not count the hours a Mac is asleep.
 - **A reply is not lost to the reset behind it** (`inside::carry`): each
   direction ends by itself. `copy_bidirectional` dropped a proxy's answer
   when its hang-up came first, and the page said "empty response" where

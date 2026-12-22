@@ -7,7 +7,8 @@
 # Run as yourself, never with sudo. It needs Apple's `container` running, to
 # build with; the vault itself never uses `container`. What it leaves there:
 # mecha-vault-vm (signed for the one entitlement it needs), kernel,
-# system.erofs, browser.erofs and blank.ext4. It installs nothing.
+# system.erofs, browser.erofs, browser.version and blank.ext4. It installs
+# nothing: `sudo scripts/vault/install-macos.sh --site <directory>` does.
 set -euo pipefail
 
 die() { echo "build-disks: $*" >&2; exit 1; }
@@ -48,6 +49,9 @@ cp "$root/mecha-core/src/browser/relay.rs" "$root/mecha-core/src/browser/inside.
 "$container" run --rm --network none -v "$out:/out" "$tag" \
   sh -c 'cp --sparse=always /disks/* /out/'
 
+version=$(sed -n 's#.*/chrome-for-testing-public/\([0-9.]*\)/linux-arm64/.*#\1#p' "$root/mecha-vault/disk/Containerfile")
+[ -n "$version" ] || die "cannot read the browser's version"
+printf '%s\n' "$version" > "$out/browser.version"
 cp "$kernel" "$out/kernel"
 cp "$target/release/mecha-vault-vm" "$out/mecha-vault-vm"
 cat > "$work/entitlements.plist" <<'P'
