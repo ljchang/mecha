@@ -10148,7 +10148,9 @@ both use `mecha trigger run` and stay available (§Triggers).
 
 **A quiet scheduled run is already read.** `RunRecord::is_quiet` requires
 the exact trimmed token and a clean `Done`. `background::trigger_row` carries
-that fact to `results::History::result` and the collapsed card in Finished.
+that fact to `results::History::result` and the web app. The row has
+state `done`, no question and no interrupting conclusion, so `runsOf`
+puts it in Finished, where `resultLine` says “nothing to report”.
 Writing a read mark for it could clear an earlier answer the owner has yet
 to see. The run still counts for the doctor's zero-call check.
 
