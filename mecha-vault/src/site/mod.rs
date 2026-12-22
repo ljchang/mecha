@@ -124,12 +124,9 @@ pub struct Browser {
 
 impl Browser {
     /// Drive the browser behind `wall`, letting it reach `hosts` and no
-    /// other. No hosts is refused: a site with an empty list is a mistake
-    /// and not a site that reaches nothing.
+    /// other. An empty list admits nothing; whoever opens a site refuses
+    /// one before there is a wall ([`some_hosts`]).
     pub async fn start(wall: Wall, hosts: Vec<HostPattern>) -> Result<Browser> {
-        if hosts.is_empty() {
-            bail!("the site lists no hosts, so its browser could reach nothing");
-        }
         Self::start_with(
             wall,
             Policy::only(move |host| hosts.iter().any(|h| h.matches(host))),
@@ -342,6 +339,15 @@ impl Drop for Browser {
     }
 }
 
+/// A site with an empty list is a mistake, and not a site that reaches
+/// nothing. Asked before a wall is started, so that none has to be ended.
+fn some_hosts(hosts: &[HostPattern]) -> Result<()> {
+    if hosts.is_empty() {
+        bail!("the site lists no hosts, so its browser could reach nothing");
+    }
+    Ok(())
+}
+
 /// Read up to and including [`READY`], a byte at a time, so that nothing
 /// after it is taken.
 async fn ready(from: &mut (impl AsyncRead + Unpin)) -> Result<()> {
@@ -357,6 +363,23 @@ async fn ready(from: &mut (impl AsyncRead + Unpin)) -> Result<()> {
         seen.push(byte);
     }
     Ok(())
+}
+
+/// `vm_tests` is compiled only with `macos-vm-tests`, so a run that asked
+/// for every backend and forgot the feature would build none of it and pass.
+/// This is built exactly then, and fails by name.
+#[cfg(all(test, target_os = "macos", not(feature = "macos-vm-tests")))]
+#[test]
+fn requiring_every_backend_on_a_mac_requires_the_sites_vm_tests() {
+    // Only a Mac that has the disks can run them.
+    let built = std::env::var_os("MECHA_VAULT_DISKS").map(std::path::PathBuf::from);
+    if !built.is_some_and(|at| at.join("blank.ext4").is_file()) {
+        return;
+    }
+    assert!(
+        std::env::var_os("MECHA_TEST_REQUIRE_BACKENDS").is_none(),
+        "a site's VM tests were left out: run with --features macos-vm-tests"
+    );
 }
 
 /// The program in the VM is another build, which nothing here compiles, so

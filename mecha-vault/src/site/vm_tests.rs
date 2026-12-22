@@ -201,7 +201,9 @@ async fn a_dropped_session_or_a_killed_vault_leaves_no_vm() {
 
     // A parent that dies by SIGKILL, as the vault might: here a shell, which
     // says its child's id and waits.
-    let wall = disks.wall(&SiteId::parse("two").unwrap()).unwrap();
+    let mut wall = disks.wall(&SiteId::parse("two").unwrap()).unwrap();
+    // It was wanted for its disk. Waited for, so that one VM has it at a time.
+    wall.child.kill().await.unwrap();
     drop(wall);
     let mut parent = tokio::process::Command::new("/bin/sh")
         .args([
