@@ -9,12 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `mecha features enable graph` now installs the graph server the task
-  board needs for a task's notes, "now" mark and sharing lane. Run it again
-  to update a graph server mecha installed. The new server upgrades your
-  graph database when it first opens it, so back up `~/.mecha-graph/graph.db`
-  first.
-
+- Autopilot now groups repeat runs, puts problems first and lets you filter or search Finished by name.
 - With memory enabled, fresh **Contact someone** and **Gather material
   and draft** tasks start with matching evidence from earlier runs.
   Outside evidence blocks page fetches for the run. Web search still
@@ -70,6 +65,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   program in it, so one written before any outside content arrived supplied
   no text. A program written in a run that ended clean now counts as clean.
 
+- `mecha features enable graph` now installs the graph server the task
+  board needs for a task's notes, "now" mark and sharing lane. Run it again
+  to update a graph server mecha installed. The new server upgrades your
+  graph database when it first opens it, so back up `~/.mecha-graph/graph.db`
+  first.
+
 ### Added
 
 - **Gather material and draft** tasks now offer to start with a plan.
@@ -93,7 +94,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   schedules and retries. **Resume** or `mecha trigger resume` applies
   each schedule's usual catch-up rule. Manual runs still work.
 - **Nothing to report.** A clean scheduled run can now finish quietly.
-  It stays in Finished as a collapsed, read card, skips delivery and
+  It appears as read in Finished, skips delivery and
   leaves the last real answer available to the next run.
 - **Scheduled runs can try again** when the harness knows the model
   never answered and no tool ran. Retries are due 5, 15 and 30 minutes
