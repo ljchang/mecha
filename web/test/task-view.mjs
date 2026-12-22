@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
 import { tasks as demoTasks, taskPlan as demoPlan } from '../src/demo/fixtures.js';
-import { TAG_CHOICES, isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, captureDue, capturesTask, sheetAction, tagChoices, commentAction, filterTasks, orderTasks, planGate, planReveal, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
+import { TAG_CHOICES, isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, captureDue, capturesTask, sheetAction, tagChoices, commentAction, filterTasks, orderTasks, planGate, planReveal, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView, waitOf } from '../src/lib/task-view.js';
 import { openTaskPlan, takeTaskPlan, watchTaskPlans } from '../src/lib/question-resume.js';
 import { questionActions, questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
@@ -32,6 +32,40 @@ test('only a real completion goes in Done', () => {
   assert.equal(columnOf({ status: 'dropped' }), null);
   assert.equal(columnOf(mine), 'working');
   assert.equal(running(mine), false);
+});
+
+const wait = {
+  id: 'w', kind: 'task', what: 'crates', what_name: 'Count the crates', state: 'waiting',
+  since: '2026-12-01T15:00:00Z', deadline: '2026-12-08T15:00:00Z',
+  checked: { at: '2026-12-02T15:00:00Z', result: 'not_yet' }, then: 'Order labels.', taint: { untrusted: false },
+};
+const waiting = { ...parked, waiting_on: '', run: { recorded: true, stop_cause: 'waiting' }, wait };
+
+test('an open wait is its own state and never an ask, a success or a failure', () => {
+  assert.equal(stateOf(waiting, []), 'waiting');
+  assert.equal(stateOf(waiting, questions), 'needs');
+  assert.equal(stateOf({ ...waiting, waiting_on: 'mecha' }, []), 'planning');
+  for (const state of ['fired', 'cancelled', 'unknown', 'later word']) {
+    assert.equal(waitOf({ ...waiting, wait: { ...wait, state } }), null, state);
+  }
+  assert.equal(waitOf({}), null);
+});
+
+test('a wait says what for, when it asks, and that a failed check is not a no', () => {
+  assert.equal(waitOf(waiting).line, 'Waiting for “Count the crates” to be done');
+  assert.match(waitOf(waiting).when, /^since .* · asks you /);
+  assert.equal(waitOf(waiting).trouble, null);
+  const failed = waitOf({ ...waiting, wait: { ...wait, checked: { ...wait.checked, result: 'cannot_check' } } });
+  assert.match(failed.trouble, /could not check/);
+  assert.match(waitOf({ ...waiting, wait: { ...wait, state: 'expired' } }).when, /asked you$/);
+  assert.match(waitOf({ ...waiting, wait: { ...wait, kind: 'reply' } }).line, /cannot name/);
+  assert.match(waitOf({ ...waiting, wait: { ...wait, kind: 'date', what: 'soon' } }).line, /unknown date/);
+});
+
+test('the words a run wrote for later keep the badge of what it read', () => {
+  assert.equal(waitOf(waiting).badge, null);
+  assert.equal(waitOf({ ...waiting, wait: { ...wait, taint: { untrusted: true } } }).badge, 'outside');
+  assert.equal(waitOf({ ...waiting, wait: { ...wait, taint: undefined } }).badge, 'unknown');
 });
 
 test('who holds the task wins over any status until the marker dies', () => {
@@ -143,6 +177,15 @@ test('the open card alone shows a clean proposal and accepts changes', () => {
 });
 
 const { default: RunQuestion } = await import('../src/lib/RunQuestion.svelte');
+test('a wait question offers its own answers and no text box', () => {
+  const q = { id: 'w', kind: 'wait', question: 'What should happen next?', options: ['Keep waiting', 'Stop'], tainted: false };
+  const html = render(RunQuestion, { props: { q, onRun: true, actions: { state: questionState() } } }).body;
+  assert.ok(html.includes('Keep waiting') && html.includes('Stop') && html.includes('Dismiss'));
+  assert.ok(!html.includes('<input') && !html.includes('answer &amp; resume'));
+  const ask = render(RunQuestion, { props: { q: { ...q, kind: 'ask' }, onRun: true, actions: { state: questionState() } } }).body;
+  assert.ok(ask.includes('<input'));
+});
+
 test('a plan without steps keeps the question warning and offers no approval', () => {
   for (const plan of [undefined, { steps: [] }]) {
     const q = { ...proposal, tainted: true, plan };

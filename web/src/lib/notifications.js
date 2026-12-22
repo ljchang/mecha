@@ -16,6 +16,7 @@ const SAYS = {
   'delivery-failed': 'finished, but delivery failed',
   incomplete: 'did not finish',
   done: 'finished',
+  waiting: 'is waiting for something',
   stopped: 'was stopped',
   skipped: 'was skipped',
   unknown: 'ended, and how is not recorded',

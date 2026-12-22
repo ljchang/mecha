@@ -203,6 +203,7 @@
   const sections = $derived([
     ['Needs you', runs.needs],
     ['Running', runs.running],
+    ['Waiting', runs.waits],
     ['Finished', runs.finished],
   ]);
   const destination = $derived(target && sections.find(([, rows]) => rows.some((r) => encodeURIComponent(r.key) === target))?.[0]);
@@ -296,6 +297,12 @@
       <section aria-label="Running">
         {@render heading('Running', runs.running.length)}
         {@render cards(runs.running)}
+      </section>
+    {/if}
+    {#if runs.waits.length}
+      <section aria-label="Waiting">
+        {@render heading('Waiting', runs.waits.length)}
+        {@render cards(runs.waits)}
       </section>
     {/if}
 

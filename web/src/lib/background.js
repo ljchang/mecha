@@ -40,6 +40,8 @@ export const jobState = (s) => (Object.hasOwn(JOB_STATES, s) ? s : 'unknown');
 // A finished slot may have produced a partial or blocked answer. Keep the
 // live state for a parked question that has since been answered or closed.
 export function runBadge(row) {
+  // A task that waits for an event asks nothing of the owner.
+  if (row.conclusion === 'waiting' && !row.question) return { word: 'waiting', cls: 'agent' };
   const state = runState(row.state);
   if (state !== 'done' && state !== 'failed') return RUN_STATES[state];
   if (row.question_dismissed === true) return { word: 'question dismissed', cls: 'ready' };

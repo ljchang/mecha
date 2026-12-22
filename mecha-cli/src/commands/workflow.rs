@@ -316,6 +316,7 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             ensure!(w.state != "running", "stop the running task first");
             ensure!(!reason.trim().is_empty(), "record a reason");
             w.closed_at = Some(now);
+            w.cancel_wait();
             w.state = "cancelled".into();
             w.notice = None;
             w.record("cancelled", reason, now);

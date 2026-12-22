@@ -255,6 +255,7 @@ pub mod user_service;
 pub mod videogen;
 pub mod voice_direction;
 pub mod voice_worker_unit;
+pub mod wait;
 pub mod work;
 pub mod workflow;
 

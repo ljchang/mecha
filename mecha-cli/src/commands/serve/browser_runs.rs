@@ -75,19 +75,31 @@ pub async fn picture(Path((id, n)): Path<(String, u32)>) -> Response {
 }
 
 async fn asked(id: String, request: Request) -> Response {
-    let dir = match reading(move |root| Ok(record::dir_of(root, &id))).await {
+    let of = id.clone();
+    let dir = match reading(move |root| Ok(record::dir_of(root, &of))).await {
         Ok(Some(dir)) => dir,
         Ok(None) => return (StatusCode::NOT_FOUND, "no such browse\n").into_response(),
         Err(refused) => return *refused,
     };
     match control::ask(&dir, &request).await {
         Ok(Some(reply)) => ([(header::CACHE_CONTROL, "no-store")], Json(reply)).into_response(),
-        Ok(None) => (StatusCode::GONE, "this browse has ended\n").into_response(),
+        // On record a moment before it listens. The page stops asking at
+        // "ended", so that is said only of one that has.
+        Ok(None) => match reading(move |root| record::read(root, &id)).await {
+            Ok(Some((run, _))) if run.running => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "this browse has no live view yet\n",
+            )
+                .into_response(),
+            Ok(_) => (StatusCode::GONE, "this browse has ended\n").into_response(),
+            Err(refused) => *refused,
+        },
         Err(e) => (StatusCode::BAD_GATEWAY, format!("{e:#}\n")).into_response(),
     }
 }
 
-/// GET /api/browser-runs/{id}/live: the page now. 410 once the browse ended.
+/// GET /api/browser-runs/{id}/live: the page now. 410 once the browse ended,
+/// 503 while it runs and does not answer.
 pub async fn live(Path(id): Path<String>) -> Response {
     asked(id, Request::Look).await
 }
@@ -142,6 +154,11 @@ mod tests {
         assert_eq!(shown.headers()[header::CONTENT_TYPE], "image/jpeg");
         assert_eq!(shown.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert_eq!(body(shown).await, b"<script>");
+        // Running and not listening yet is not ended; ended is.
+        let early = live(Path(id.clone())).await;
+        assert_eq!(early.status(), StatusCode::SERVICE_UNAVAILABLE);
+        drop(recorder);
+        assert_eq!(live(Path(id.clone())).await.status(), StatusCode::GONE);
         assert_eq!(picture(Path((id, 2))).await.status(), StatusCode::NOT_FOUND);
         let up = picture(Path(("..".into(), 1))).await;
         assert_eq!(up.status(), StatusCode::NOT_FOUND);

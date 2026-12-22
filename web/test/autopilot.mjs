@@ -148,6 +148,15 @@ test('an unread failure outside the run window cannot give an all-clear', () => 
   assert.deepEqual(runsOf(feed(), [], bell({ ...past, read: true })).gaps, []);
 });
 
+test('a task that waits for an event is not an ask, a live run or a gap', () => {
+  const row = { kind: 'task', task: 'labels', name: 'labels', state: 'waiting', conclusion: 'waiting', session: 's', started_at: '2026-12-01T10:00:00Z' };
+  const out = runsOf({ triggers: { rows: [] }, tasks: { rows: [row] }, follow_ups: { rows: [] } }, [], { items: [], unread: 0, waiting: 0 });
+  assert.equal(out.waits.length, 1);
+  assert.equal(out.needs.length + out.running.length + out.finished.length, 0);
+  assert.ok(!out.gaps.some((gap) => gap.includes('waiting run')));
+  assert.match(resultLine(out.waits[0]), /wait for something/);
+});
+
 test('each section sorts newest first, including two running rows with starts', () => {
   // Another schedule's name: a marker a moment after a ledger row of the same
   // schedule is that run, and is dropped.

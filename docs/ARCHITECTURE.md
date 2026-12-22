@@ -7525,6 +7525,66 @@ rule for the same field: `stopped` is a person, `parked` a question to the
 owner, `shutdown` the process, and the older `interrupted` did not say
 which — none is the harness ending the work.
 
+## Task waits
+
+**Only a delegated board task can set a wait.** `tasks::register_questions`
+adds `WaitFor` to task runs and their question resumes. A date uses an
+RFC 3339 timestamp. A task uses a different task id. `Workflow::set_wait`
+checks the runner and session under the workflow lock. `ParkingAsker`
+serializes this decision with asking a question and signals
+`CancelReason::Waiting` only after a successful write. Otherwise the
+model would stop for an event the harness cannot know about.
+`StopCause::Waiting` has a quiet `Conclusion::Waiting`, unless the run
+staged a draft or had a send refused: those keep the outcome a finished
+run would have, and ring. A question
+has its own stop cause and asks the owner to act.
+
+**Check in serve and claim before launching.** `board::wake_waits`
+uses one board read in the follow-up minute pass. An unreadable source
+task prevents a start. Pause all and background capacity hold starts.
+The oldest waits go first, with at most three starts per pass.
+`WorkflowStore::check_wait` writes `fired`, a new claim token and
+`claimed_at` under the workflow lock. Only the holder of that token
+can return it or consume it in `begin_wake` before the first model call.
+The pass can reclaim an unconsumed token when the claim is five minutes
+old and no live runner owns the workflow. A late child presenting the
+old token will be refused. Retrying a consumed claim could repeat work.
+An unknown state displays as unknown and counts as closed.
+
+**A chat turn keeps the wait in its own session.** An owner turn resets
+the wake count. `WorkflowStore::start_task` cancels on a change of
+session because the wake belongs to the original transcript. An explicit
+`tasks work` start ends the wait even on that transcript and tells the
+run it may set another. Otherwise asking for progress could cancel work.
+
+**Continue the recorded task session.** `start_wait` releases held
+copies through `chat::release_for_task_run` and uses the card's pickup
+path. The child's `tasks::work` refuses a fresh conversation on a wake.
+`Wait::opening` quotes the model's words and merges their taint with
+the transcript's. `TaskOpening::seed` records that opening as outside
+content. The wake uses `StartedBy::FollowUp` with the usual unattended
+task limits. The interlock and outbox route govern egress. A second
+filter would also remove tools the task needs for research.
+
+**Ask when the task cannot make progress.** Five automatic wakes need
+an owner act before the next one. An owner start, comment, answer or
+confirmed draft release resets that count. Ten consecutive refused
+starts also raise one question. `WorkflowStore::refuse_wake` counts
+each token once even if both processes report it. A hold leaves the
+count alone. An answer or `begin_wake` clears it. The refusal detail
+stays in the log because child errors may contain private text.
+Three checks in a row showing the target dropped or missing raise an
+early question. A truncated list cannot prove absence and an unreadable
+board supplies no evidence.
+
+**Take the question lock before the workflow lock.** An answer and a
+check that finds the event can race. The workflow names one question
+before publication so a retry can finish that write. An event withdraws
+the open deadline question. After the event, only Go on and Stop make
+sense. `WorkflowStore::answer_wait` checks the stored options and saves
+the answer first. A later check can apply it if the workflow write
+failed. Serve starts any continuation because it may hold the session.
+
 ## The unified queue — `/queues`
 
 Four stores accumulate work for the owner, and each grew its own verb: the
@@ -10048,9 +10108,9 @@ project configuration. The trigger tick refreshes linked events and runs the sam
 deterministic reminder computation as `workflow tick --dry-run`. In-app reminders
 are coalesced and persisted, with timezone-aware quiet hours, snoozing and daily
 deduplication. The daily view still shows overdue work during a snooze. Nothing
-here sends a notification to another service, and nothing starts an agent with
-one exception: `mecha serve` wakes an accepted follow-up's conversation when
-its time comes (below).
+here sends a notification to another service, and nothing starts an agent except
+the two wakes in `mecha serve`. It continues a due accepted follow-up
+(below) or a task whose wait fires (Task waits).
 
 **A model proposes follow-ups; only the owner makes them workflows**
 (`followup.rs`, `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Model-proposed
@@ -10501,7 +10561,8 @@ and `Scheduled::claim` checks again under the store lock, since another
 run can take minutes between preview and claim. No skipped slots are
 written during a pause. Resume leaves `Trigger::due` and the retry window
 to decide as usual. Manual runs bypass the clock, and an attempt already
-claimed finishes and writes its row. Tasks and follow-ups keep running.
+claimed finishes and writes its row. Explicit task starts and accepted
+chat follow-ups keep running. Pause all holds automatic task wakes.
 
 **The token can quiet only a clean scheduled answer.** The trigger's first
 user turn carries the instruction, including on a manual run, keeping the
@@ -16259,10 +16320,11 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   extension of the parked tail or a rewrite. A rewrite may change the
   earlier history without making that history fresh evidence.
 - **A task seed is outside for the rest of the conversation.**
-  `Intake::board_opening` treats fresh, hand-over and pick-up instructions
-  and their notes as outside because mail rules and models can write board
-  fields. A later range carries the recorded taint (unknown is outside)
-  and the first seed's origin even when the interlock recorded clean.
+  `Intake::board_opening` treats fresh, hand-over, pick-up and wake
+  instructions and their notes as outside because mail rules and models
+  can write board fields. A later range carries the recorded taint
+  (unknown is outside) and the first seed's origin even when the
+  interlock recorded clean.
   Only the owner can pass the actor check in `answer_and_resume`.
   `TaskOpening::owner_answer` freezes that answer and the surrounding
   blocks. Only the exact answer block is local. The question echo is

@@ -215,6 +215,25 @@ If a chat or run that wrote the steps read outside content or mecha cannot tell
 what it read, choose **Show steps** after the warning. When the saved list
 changes, you’ll need to reveal the new version separately.
 
+## Waiting for an event
+
+A delegated task can call `wait_for` to pause until a date or another
+task is done. It releases its model seat. Run `mecha tasks list` to see
+the event, the deadline and the last check. `mecha serve` checks each
+minute and continues the same conversation. Pause all holds these starts.
+
+A deadline is required and can be up to 90 days away. If it passes,
+answer the question with **Keep waiting** to repeat the interval,
+**Go on without it** to continue on the next available pass, or **Stop**
+to end the wait. If the event happens first, the question goes away.
+If three checks show the other task was dropped or is missing, mecha
+asks early. Asking for progress in the same chat keeps the wait. Starting
+the task yourself ends it.
+
+After five automatic continuations without your input or ten refused
+starts, mecha asks you to pick **Go on** or **Stop**. The choices appear
+in `mecha questions list` and in the question on the board.
+
 ## Parked questions
 
 A task run can use `propose_plan` up to twice in one conversation.
