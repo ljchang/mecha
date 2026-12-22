@@ -101,11 +101,13 @@ carries it, so no Apple developer account is needed.
 stable release, so an update that waits for the owner is supervision. The
 service fetches the new build from Google itself, without root, into its
 own folder (SS3, §5). Nothing the owner's processes hand over is taken, so
-they cannot swap the browser that holds a session. A build older than the
+they cannot swap the browser that holds a session. The fetch obeys the rule
+the vault's other requests do (`VAULT-DESIGN.md` §3, `attach.rs`): on every
+hop, Google's own hosts only, resolved once, an internal address refused,
+and the connection made to the address that was checked. A build older than the
 one in use is refused, one that fails the vault's checks leaves the one
 before in place, and a session in progress keeps the browser it started
-with. A new
-version of the vault's own binary still takes `sudo`, as V13 has it on
+with. A new version of the vault's own binary still takes `sudo`, as V13 has it on
 both systems.
 
 ### 3.1 What was measured
@@ -188,7 +190,7 @@ have it and as V3 rules.
 
 | # | Step | What it gives | Gate, beside the two files' own for the same part |
 |---|---|---|---|
-| 1 | The wall: the vault's service starts a browser for a site and ends it, through the host-list proxy, and updates that browser itself. No page, no tool. | Nothing visible | §3.1's *not measured* list; a host off the list, and loopback, private and tailnet addresses, are refused by name and number; a killed service leaves no browser; the owner's user cannot read a site's disk; an update lands with no `sudo`, and one from anywhere else, one that fails the checks, or an older one is refused |
+| 1 | The wall: the vault's service starts a browser for a site and ends it, through the host-list proxy, and updates that browser itself. The service gains no web page and mecha no tool. | Nothing visible | §3.1's *not measured* list; a host off the list, and loopback, private and tailnet addresses, are refused by name and number; a killed service leaves no browser; the owner's user cannot read a site's disk; an update lands with no `sudo`, and one from another host, one whose host resolves to an internal address, one that fails the checks, or an older one is refused |
 | 2 | The vault's own web page: its port, passkey enrolment, adding a password, enrolling a site, and the live view as the fallback. | Sites set up from any device | An unsigned request, and a signature from another origin, open nothing; no cookie is set; a session survives a restart |
 | 3 | Password fill, and codes from a stored seed. | Signing in needs nobody, on password sites | `VAULT-DESIGN.md` §9 step 2's fill lines; the account shown is checked against the enrolled one |
 | 4 | Emailed links and codes. | The same, for sites that email you | `VAULT-DESIGN.md` §9 step 3's |
@@ -243,6 +245,9 @@ exactly (2026-12-22). So a release needs no Swift build.
 ## 6. What this does not close
 
 - **Root on the Mac**, which can become the vault's user, as on Linux.
+- **A disk taken out of the Mac, with FileVault off.** A site's disk is a
+  signed-in session in the clear, and FileVault is what covers it, as it
+  covers the vault's key there (V21).
 - **A bug in Virtualization.framework** reached from the guest, through a
   console, a disk or the random source. It would land in Apple's VM
   process, not the vault's.
