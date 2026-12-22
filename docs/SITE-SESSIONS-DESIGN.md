@@ -1,7 +1,12 @@
 # Signed-in sites on both systems, and their wall on a Mac
 
-**Proposed 2026-12-22. Nothing here is built, and §5's questions are the
-owner's.** What a site session is, is already ruled: `BROWSER-DESIGN.md`
+**Proposed 2026-12-22. Nothing here is built, and §5's question is the
+owner's.** The owner on the first draft, the same day: "i don't want to
+run a sudo command for each vault access. that is the entire point of the
+vault so that I don't need to supervise". Read as: no use of the vault
+asks for `sudo`, which was so already; and nothing routine may lean on the
+owner, so browser updates may not need `sudo` (§3) and automatic sign-in
+comes before reading (§4). The first draft had both the other way. What a site session is, is already ruled: `BROWSER-DESIGN.md`
 §3 to §8 (BR2, BR3, BR6) and `VAULT-DESIGN.md` §4 and §6. This file adds
 the two things those leave out: what holds a site's browser on a Mac,
 which both files say is not designed, and an order of steps that builds
@@ -67,15 +72,26 @@ input and output → the vault's proxy, which holds the site's host list.
 - **A wall that cannot be built refuses the session by name.** There is no
   fallback to a browser outside it.
 
-**Installing it.** `container` builds the system disk on the owner's side,
-as it builds the open browser's image; `install-macos.sh`, already run with
-`sudo`, places the disk, the kernel and the helper as root's files that
-only root can replace, and records their hashes, which the service checks
-before each boot. So `container` is needed to build and not to run. Each
-browser update is another `sudo` run: the same cost V13 has for the
-vault's binary. The helper needs one entitlement,
+**Installing it takes `sudo` once; using it and updating the browser take
+none.** `install-macos.sh`, already run with `sudo`, places the helper and
+the vault's binary, root's files that only root can replace. No session, sign-in or
+scheduled run asks for anything. The helper needs one entitlement,
 `com.apple.security.virtualization`, and an ad-hoc signature carries it, so
 no Apple developer account is needed.
+
+**The vault updates its own browser.** A browser goes stale with every
+stable release, so an update that waits for the owner is supervision. The
+service takes a new system disk and kernel without root, into its own
+folder, on one condition: a signed list of their hashes, checked against a
+public key that the root-owned binary carries. What the owner's processes
+hand over, or a download, is only bytes until that check passes, so they
+cannot swap the browser that holds a session. A list older than the one in
+use is refused, a disk that fails to boot leaves the one before in place,
+and a session in progress keeps the disk it started with. **Not designed
+yet, and part of step 1:** who signs the list and where that key is kept,
+and whether the disk is built by the release or put together by the vault
+from the pinned downloads. A new version of the vault's own binary still
+takes `sudo`, as V13 has it on both systems.
 
 ### 3.1 What was measured
 
@@ -125,41 +141,34 @@ filesystem has to come back from.
 
 Each step lands on Linux and the Mac before the next starts; the Mac's
 tests run on the owner's Mac, as `BROWSER-DESIGN.md` §10 step 7's do.
-**This moves one thing the two files had**: there, reading a signed-in site
-waited for password fill and emailed codes. Here the owner signs in by hand
-first, once per site, in the live view, and the two fills come after. The
-site's kept profile is what makes that useful, and each later step then
-only makes signing in again less work.
+Signing in is automatic before anything reads a site, as the two files
+have it and as V3 rules.
 
 | # | Step | What it gives | Gate, beside the two files' own for the same part |
 |---|---|---|---|
-| 1 | The wall: the vault's service starts a browser for a site and ends it, through the host-list proxy. No page, no tool. | Nothing visible | §3.1's *not measured* list; a host off the list, and loopback, private and tailnet addresses, are refused by name and number; a killed service leaves no browser; the owner's user cannot read a site's disk |
-| 2 | The vault's own web page: its port, passkey enrolment, enrolling a site, and the live view, where the owner signs in. | A signed-in site, kept | An unsigned request, and a signature from another origin, open nothing; no cookie is set; the account shown is checked against the enrolled one; the session survives a restart |
-| 3 | `browse_site`, read-only: the driver, the request rule, the interlock's exemption, the owner allowing a kind of read. | mecha reads your sites, in a chat and on a schedule | `BROWSER-DESIGN.md` §10 step 4's, less its fill lines |
-| 4 | Password fill, and codes from a stored seed. | Signing in again needs nobody, on password sites | The canary password lines of the same gate |
-| 5 | Emailed links and codes. | The same, for sites that email you | `VAULT-DESIGN.md` §9 step 3's |
+| 1 | The wall: the vault's service starts a browser for a site and ends it, through the host-list proxy, and updates that browser itself. No page, no tool. | Nothing visible | §3.1's *not measured* list; a host off the list, and loopback, private and tailnet addresses, are refused by name and number; a killed service leaves no browser; the owner's user cannot read a site's disk; an update lands with no `sudo`, and an unsigned, altered or older one is refused |
+| 2 | The vault's own web page: its port, passkey enrolment, adding a password, enrolling a site, and the live view as the fallback. | Sites set up from any device | An unsigned request, and a signature from another origin, open nothing; no cookie is set; a session survives a restart |
+| 3 | Password fill, and codes from a stored seed. | Signing in needs nobody, on password sites | `VAULT-DESIGN.md` §9 step 2's fill lines; the account shown is checked against the enrolled one |
+| 4 | Emailed links and codes. | The same, for sites that email you | `VAULT-DESIGN.md` §9 step 3's |
+| 5 | `browse_site`, read-only: the driver, the request rule, the interlock's exemption, the owner allowing a kind of read. | mecha reads your sites, in a chat and on a schedule | `BROWSER-DESIGN.md` §10 step 4's |
 | 6 | Held writes. | mecha can act on a site, each write approved | `BROWSER-DESIGN.md` §10 step 5's |
 
-Until step 4, a site that signs you out stops the run with a question
-that links to the live view, on whatever device the owner has (V3). V3
-also says a hand sign-in is "never the main route". Steps 2 and 3 make it
-that for a while, which is why the order is a question and not a decision.
+**Where the owner is still needed**, so that it is said once: setting up a
+site, with a passkey; a CAPTCHA, a new-device check or a site that signs in
+only by its own passkey or through Google, in the live view; the first time
+a site needs a new kind of read allowed; and, from step 6, a write. A run
+that meets one stops with a question and does not wait at a screen.
 
 The Mac's Seatbelt profile lets the vault listen on its socket only, so
 step 2 adds one grant: its page's port, on loopback, behind `tailscale
 serve` as on Linux.
 
 Invoice recipes (`VAULT-DESIGN.md` §5) use the same service and page and
-can follow step 4. Nothing here changes them.
+can follow step 3. Nothing here changes them.
 
 ## 5. For the owner
 
-1. **The Mac's wall is the vault's own VM (§3).** Recommended: yes. The
-   cost is a `sudo` run for each browser update.
-2. **Sign in by hand first, automatic sign-in after (§4).** Recommended:
-   yes. It puts reading signed-in sites three steps away and not five. The
-   cost is that until step 4 you sign in again whenever a site signs you
-   out.
+1. **The Mac's wall is the vault's own VM (§3).** Recommended: yes.
 
 One choice is the build's and not the owner's: the helper's language. Rust
 calling the framework is tried first, since the release has no Swift build
@@ -171,9 +180,10 @@ today; if it cannot carry this, the Swift helper of §3.1 is known to work.
 - **A bug in Virtualization.framework** reached from the guest, through a
   console, a disk or the random source. It would land in Apple's VM
   process, not the vault's.
-- **What builds the system disk.** The owner's side builds it and `sudo`
-  installs it, so a process that already controlled the owner's account at
-  that moment could change it, as it could the vault's binary.
+- **Whoever signs the browser's list.** That key can put any browser in
+  front of every signed-in session, on every machine that trusts it. It is
+  the price of updates with nobody there, and where it is kept is step 1's
+  first question (§3).
 - **The site itself**, for which `BROWSER-DESIGN.md` §8.1 stands: another
   person's words inside your account are read by the driver, and many sites
   refuse an automated browser.
