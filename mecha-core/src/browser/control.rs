@@ -452,6 +452,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_notice_that_the_owner_acted_lasts_until_the_page_is_shown() {
+        let dir = Short::new();
+        let control = Control::serve(&dir.0).unwrap();
+        control.shared.state().acted = true;
+        // A turn that ended before it read the page has not spent it.
+        for _ in 0..2 {
+            assert!(control.turn(None).await.unwrap().changed);
+        }
+        control.turn(None).await.unwrap().shown();
+        assert!(!control.turn(None).await.unwrap().changed);
+    }
+
+    #[tokio::test]
     async fn a_stopped_run_does_not_wait_out_a_pause() {
         let dir = Short::new();
         let control = Control::serve(&dir.0).unwrap();

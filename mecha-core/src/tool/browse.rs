@@ -402,7 +402,7 @@ impl Tool for BrowserTool {
         // The page as it now stands, whatever the action did: after a failed
         // click the model still needs fresh references.
         let reading = page.read().await;
-        if let Some(turn) = &turn {
+        if let (Some(turn), Ok(_)) = (&turn, &reading) {
             turn.shown();
         }
         // Taking them empties the list, so once, for the record and the driver.
@@ -451,6 +451,10 @@ impl Tool for BrowserTool {
                 *live = None;
                 if let Some(control) = control {
                     control.hands(None);
+                }
+                // The page the owner changed went with it.
+                if let Some(turn) = &turn {
+                    turn.shown();
                 }
                 return Ok(ToolOutput::err(why).from_outside());
             }
