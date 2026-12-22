@@ -16626,11 +16626,19 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   cycle back into their own Task object.
 - **Board steps belong to the board task across sessions.** With memory
   and planning enabled, task work and answered questions mirror ordinary
-  `todo` writes. `tasks::work` starts with an empty tracker. When a step
-  returns by content, `TaskSteps` carries its frozen declaration and check
-  into the stored snapshot alone and counts conflicting checks. The call
-  id, input, result and settled feedback still describe what ran. A batch
-  that reaches the tracker out of order stops at the first mismatch.
+  `todo` writes. `tasks::work` starts with an empty tracker. Each stored
+  write needs one real feedback decision. With feedback off, a successful
+  write reports the omission once per run. The call id, input, result and
+  settled feedback still describe what ran. A batch that reaches the
+  tracker out of order stops at the first mismatch.
+
+  Validate the live request before adding history. `validate_transition`
+  requires every absent declaration, even an open one. Completion freezes
+  the last open check. `TaskSteps` carries these checks only in the stored
+  copy and counts conflicts. If history alone takes the snapshot past 256
+  declarations or 32,768 bytes, start a new list with the crossing write
+  and report why. Keep its original transcript ordinal even mid-batch.
+  An invalid or oversized live write leaves the previous list intact.
   A version-zero writer digest marks the absence of chat goal ingress.
   The session and workflow run identify the writer. A temporary fingerprint
   pins that run's transcript range for audit at flush or the next bind.
@@ -16641,10 +16649,15 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   The Task session and create operation use `board-task-<id>` for generation
   one and `board-<n>-<id>` for later generations, with canonical decimal
   `n` from `StepsLink.generation`. The first key remains the lease across
-  generations. Check the 128-byte bound before retirement. Losing the
-  workflow after a restart leaves the generation unknown. The forgotten
-  first create receipt blocks reuse, so the mirror reports once and writes
-  nothing. Forgetting any writer removes that generation's Task because
+  generations. Check the 128-byte bound and persist the current link
+  before forgetting. Retirement uses the bounded database wait. Forget,
+  create and workflow publication commit separately. If interrupted, a
+  link plus the exact create operation's tombstone lets the next bind
+  retry creation of the successor and publish its receipt. A read error
+  alone proves nothing. Losing the workflow after retirement leaves the
+  generation unknown. The forgotten first create receipt blocks reuse,
+  so the mirror reports once and writes nothing. Forgetting any writer
+  removes that generation's Task because
   later revisions depend on it. The run and transcript continue unchanged.
   A pending recording always prints its retry command, even on a steps failure.
 - **A durable todo publishes all effects together.** `tool::todo_memory` stages

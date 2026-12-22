@@ -53,7 +53,7 @@ impl Source {
         let bytes = authority::read(&native.path, authority::SOURCE_MAX)?;
         ensure!(
             meta.nlink() == 1 && bytes.len() as u64 == meta.len(),
-            "task transcript changed"
+            StepFailure::TranscriptChanged
         );
         Ok(Self {
             path: native.path.clone(),
@@ -80,11 +80,11 @@ impl Source {
         memory: &SessionMemory,
         turn: &str,
     ) -> Result<(PathBuf, Vec<Call>)> {
-        ensure!(self.end > self.start, "missing task transcript");
+        ensure!(self.end > self.start, StepFailure::Unverified);
         let bytes = self.read()?;
         ensure!(
             authority::digest(&bytes[..self.start]) == self.digest,
-            "task prefix changed"
+            StepFailure::TranscriptChanged
         );
         self.digest = authority::digest(&bytes);
         let path = checkpoint(memory, turn)?;
@@ -105,12 +105,12 @@ impl Source {
         let meta = file.metadata()?;
         ensure!(
             meta.nlink() == 1 && meta.dev() == self.device && meta.ino() == self.inode,
-            "steps source replaced"
+            StepFailure::TranscriptChanged
         );
         file.sync_all()?;
         let mut bytes = Vec::with_capacity(self.end);
         file.take(self.end as u64).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() == self.end, "truncated task transcript");
+        ensure!(bytes.len() == self.end, StepFailure::TranscriptChanged);
         Ok(bytes)
     }
 

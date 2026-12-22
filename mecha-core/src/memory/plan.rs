@@ -261,27 +261,35 @@ fn valid_digest(value: &str) -> Result<()> {
     );
     Ok(())
 }
+#[derive(Debug)]
+pub(crate) struct PlanSizeLimit(&'static str);
+impl std::fmt::Display for PlanSizeLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for PlanSizeLimit {}
+
 fn identifier(value: &str, max: usize) -> Result<()> {
+    ensure!(value.len() <= max, PlanSizeLimit("invalid plan identifier"));
     ensure!(
-        !value.is_empty()
-            && value.len() <= max
-            && value.trim() == value
-            && !value.chars().any(char::is_control),
+        !value.is_empty() && value.trim() == value && !value.chars().any(char::is_control),
         "invalid plan identifier"
     );
     Ok(())
 }
 fn json_object(text: &str, max: usize) -> Result<()> {
-    ensure!(text.len() <= max, "oversized plan JSON");
+    ensure!(text.len() <= max, PlanSizeLimit("oversized plan JSON"));
     let parsed: super::plan_extraction::UniqueValue = serde_json::from_str(text)?;
     ensure!(parsed.0.is_object(), "plan JSON must be an object");
     Ok(())
 }
 fn field(value: &str) -> Result<()> {
     ensure!(
-        !value.trim().is_empty() && value.len() <= 512,
-        "empty or oversized plan field"
+        value.len() <= 512,
+        PlanSizeLimit("empty or oversized plan field")
     );
+    ensure!(!value.trim().is_empty(), "empty or oversized plan field");
     Ok(())
 }
 impl PlanSnapshot {
@@ -290,7 +298,7 @@ impl PlanSnapshot {
             self.items.len() <= 32
                 && self.declarations.len() <= 256
                 && serde_json::to_vec(self)?.len() <= 32768,
-            "plan snapshot exceeds bounds"
+            PlanSizeLimit("plan snapshot exceeds bounds")
         );
         let mut seen = BTreeSet::new();
         if let Some(serves) = &self.serves {
@@ -335,14 +343,17 @@ impl PlanCommitRequest {
         identifier(&self.occurrence.turn_id, 128)?;
         ensure!(
             self.occurrence.ordinal < 256,
-            "plan occurrence exceeds bounds"
+            PlanSizeLimit("plan occurrence exceeds bounds")
         );
         self.snapshot.validate()?;
         valid_digest(&self.goal_decision_digest)?;
         valid_digest(&self.goal_version_digest)?;
         identifier(&self.provider_call_id, 256)?;
         json_object(&self.input_json, 65536)?;
-        ensure!(self.result_text.len() <= 65536, "oversized plan result");
+        ensure!(
+            self.result_text.len() <= 65536,
+            PlanSizeLimit("oversized plan result")
+        );
         self.feedback.validate()
     }
 }

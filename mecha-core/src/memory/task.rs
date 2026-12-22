@@ -299,7 +299,36 @@ pub(super) enum FailurePoint {
     Migration,
 }
 
+fn operation_key(session: &TaskSession, operation_id: &TaskOperationId) -> Result<String> {
+    hash(&(
+        "session-task-operation-v1",
+        &session.instance,
+        &session.account,
+        &session.session_id,
+        &operation_id.0,
+    ))
+}
+
 impl Memory {
+    /// Only a tombstone proves erasure. An absent row, conflicting payload
+    /// or failed authorization must never allow a host to infer it.
+    #[cfg(feature = "memory-prototype")]
+    pub(crate) fn task_operation_forgotten(
+        &self,
+        session: &TaskSession,
+        operation: &TaskOperationId,
+    ) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        session_check(&tx, &self.instance, session)?;
+        let forgotten = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_operation WHERE operation_key=?1 AND state='forgotten')",
+            [operation_key(session, operation)?],
+            |r| r.get(0),
+        )?;
+        tx.commit()?;
+        Ok(forgotten)
+    }
+
     /// Explicit keyed v8 -> v9 migration. Opening a file never calls this.
     pub fn enable_session_tasks(&mut self) -> Result<()> {
         self.migrate_tasks(FailurePoint::None)
@@ -433,13 +462,7 @@ impl Memory {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         session_check(&tx, &self.instance, session)?;
         request.validate()?;
-        let key = hash(&(
-            "session-task-operation-v1",
-            &self.instance,
-            &session.account,
-            &session.session_id,
-            &operation_id.0,
-        ))?;
+        let key = operation_key(session, operation_id)?;
         let payload = payload_hash(&request)?;
         let existing: Option<(String, Option<String>)> = tx
             .query_row(

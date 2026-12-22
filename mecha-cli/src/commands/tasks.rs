@@ -3259,7 +3259,7 @@ fn recording_reason(error: &anyhow::Error) -> &'static str {
 }
 
 #[cfg(feature = "memory-prototype")]
-use mecha_core::memory_session::{SessionMemory, StepFailure, TaskSteps};
+use mecha_core::memory_session::{SessionMemory, StepFailure, StepReport, StepRestart, TaskSteps};
 
 #[cfg(feature = "memory-prototype")]
 pub(super) enum RecordingWarning {
@@ -3276,7 +3276,7 @@ pub(super) struct TaskMemory {
     pub(super) warning: Option<RecordingWarning>,
     store: Option<SessionMemory>,
     steps: Option<TaskSteps>,
-    worker: Option<std::thread::JoinHandle<Result<usize, StepFailure>>>,
+    worker: Option<std::thread::JoinHandle<StepReport>>,
     failure: Option<StepFailure>,
 }
 
@@ -3351,8 +3351,8 @@ impl TaskMemory {
         }
         match store.bind_task_steps(session, id, run.run_id(), todo, tools, workflows) {
             Ok(steps) => {
-                if steps.as_ref().is_some_and(TaskSteps::restarted) {
-                    eprintln!("memory: this task's stored steps were started again (an interrupted write could not be verified)");
+                if let Some(reason) = steps.as_ref().and_then(TaskSteps::restart) {
+                    eprintln!("memory: this task's stored steps were started again ({reason})");
                 }
                 self.steps = steps;
             }
@@ -3376,7 +3376,17 @@ impl Drop for TaskMemory {
         // Join after presenting the task result, including on early return.
         // main can exit immediately on a command error.
         if let Some(worker) = self.worker.take() {
-            match worker.join().unwrap_or(Err(StepFailure::Unavailable)) {
+            let report = worker.join().unwrap_or(StepReport {
+                history_restarted: false,
+                result: Err(StepFailure::Unavailable),
+            });
+            if report.history_restarted {
+                eprintln!(
+                    "memory: this task's stored steps were started again ({})",
+                    StepRestart::HistoryLimit
+                );
+            }
+            match report.result {
                 Ok(0) => {}
                 Ok(count) => tracing::debug!(count, "stored steps kept a different frozen check"),
                 Err(reason) => self.failure = Some(reason),
@@ -5000,11 +5010,17 @@ mod tests {
                 Workflow,
                 Generation,
                 TranscriptSize,
+                TranscriptChanged,
+                Invalid,
+                FeedbackOff,
                 Feedback,
                 Order,
             ] {
                 let mut run = TaskMemory::default();
-                run.worker = Some(std::thread::spawn(move || Err(reason)));
+                run.worker = Some(std::thread::spawn(move || StepReport {
+                    history_restarted: false,
+                    result: Err(reason),
+                }));
                 run.warning = match reason {
                     Unavailable => Some(RecordingWarning::Failed(
                         "the source could not be verified".into(),
@@ -5014,7 +5030,10 @@ mod tests {
                 };
             }
             let mut pending = TaskMemory::default();
-            pending.worker = Some(std::thread::spawn(|| Err(Unavailable)));
+            pending.worker = Some(std::thread::spawn(|| StepReport {
+                history_restarted: true,
+                result: Err(Unavailable),
+            }));
             pending.warning = Some(RecordingWarning::Pending("lamp-run".into()));
             return Ok(());
         }
@@ -5042,8 +5061,12 @@ mod tests {
                 "memory: steps were not stored (the workflow changed)\n",
                 "memory: steps were not stored (the stored list could not be identified)\n",
                 "memory: steps were not stored (the transcript is too large)\n",
+                "memory: steps were not stored (the transcript changed during the run)\n",
+                "memory: steps were not stored (the step update was invalid)\n",
+                "memory: steps were not stored (step feedback is off for this run)\n",
                 "memory: steps were not stored (the step feedback could not be verified)\n",
                 "memory: steps were not stored (the step updates did not match the transcript order)\n",
+                "memory: this task's stored steps were started again (the stored history reached the store's limit)\n",
                 "memory: steps were not stored (the store is unavailable)\n",
                 "memory: recording is pending. Retry with `mecha memory-session retry lamp-run`\n",
             )
@@ -5078,8 +5101,12 @@ mod tests {
                 body.trim_end().ends_with("\n    Ok(())\n}"),
                 "missing end of {start}"
             );
-            assert!(body.contains("run_interruptible_watching"));
-            assert!(body.contains("bind_task_steps(") && body.contains("finish_task_steps("));
+            // A helper inserted before the next item must never satisfy
+            // a positive assertion on behalf of the runner.
+            let (own, _) = body.split_once("\n}").unwrap();
+            assert!(own.ends_with("\n    Ok(())"), "missing end of {start}");
+            assert!(own.contains("run_interruptible_watching"));
+            assert!(own.contains("bind_task_steps(") && own.contains("finish_task_steps("));
             for forbidden in [
                 "Controller::",
                 ".controller =",

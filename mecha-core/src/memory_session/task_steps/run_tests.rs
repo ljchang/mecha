@@ -37,6 +37,8 @@ enum Scenario {
     Contended,
     Compact,
     MissingTail,
+    ChangePrefix,
+    InvalidCall,
 }
 
 impl Board {
@@ -112,7 +114,11 @@ impl Board {
             .enumerate()
             .map(|(i, input)| Block::ToolUse {
                 name: "todo".into(),
-                id: format!("lamp-{i}"),
+                id: if scenario == Scenario::InvalidCall {
+                    " lamp".into()
+                } else {
+                    format!("lamp-{i}")
+                },
                 input,
             })
             .collect();
@@ -189,8 +195,15 @@ impl Board {
             ..RunStats::from(&outcome)
         };
         s.append(&Record::Outcome(stats))?;
+        if scenario == Scenario::ChangePrefix {
+            use std::io::Write;
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&s.path)?
+                .write_all(b" ")?;
+        }
         let bytes = fs::read(&s.path)?;
-        let restarted = matches!(&writer, Ok(Some(w)) if w.restarted());
+        let mut restart = writer.as_ref().ok().and_then(|w| w.as_ref()?.restart());
         let turn = writer_turn(&s.meta.id, guard.run_id())?;
         let result = if scenario == Scenario::Contended {
             use std::time::{Duration, Instant};
@@ -207,9 +220,16 @@ impl Board {
             std::thread::sleep(Duration::from_millis(50));
             assert!(pin.exists() && !worker.is_finished());
             lock.commit()?;
-            worker.join().unwrap()
+            worker.join().unwrap().result
         } else {
-            writer.and_then(|w| w.map_or(Ok(0), |w| w.finish()?.join().unwrap()))
+            writer.and_then(|w| {
+                let Some(w) = w else { return Ok(0) };
+                let report = w.finish()?.join().unwrap();
+                if report.history_restarted {
+                    restart = Some(StepRestart::HistoryLimit);
+                }
+                report.result
+            })
         };
         assert_eq!(bytes, fs::read(&s.path)?);
         self.workflows
@@ -217,7 +237,7 @@ impl Board {
         Ok(Run {
             turn,
             result,
-            restarted,
+            restart,
             transcript: bytes,
             answer: outcome.text,
         })
@@ -226,7 +246,7 @@ impl Board {
 struct Run {
     turn: String,
     result: Result<usize, StepFailure>,
-    restarted: bool,
+    restart: Option<StepRestart>,
     transcript: Vec<u8>,
     answer: String,
 }
@@ -582,12 +602,12 @@ async fn recover_only_the_original_writers_transcript_on_next_bind() -> Result<(
         let next = b.run(&b.session("lamps")?, vec![crates()], true).await?;
         next.result?;
         if damage == "none" {
-            assert!(!next.restarted);
+            assert_eq!(next.restart, None);
             assert!(db.plan_pending(&session, &task)?.is_empty());
             assert_eq!(db.plan_writers(&session, &task)?, [a.turn, next.turn]);
             continue;
         }
-        assert!(next.restarted);
+        assert_eq!(next.restart, Some(StepRestart::Unverified));
         assert!(db.task_read(&session, &task).is_err());
         assert!(db.plan_read(&session, &task).is_err());
         let link = b.workflows.get(ID)?.memory_steps.unwrap();
@@ -603,7 +623,7 @@ async fn recover_only_the_original_writers_transcript_on_next_bind() -> Result<(
             .run(&b.session("third")?, vec![lamps("pending")], true)
             .await?;
         third.result?;
-        assert!(!third.restarted);
+        assert_eq!(third.restart, None);
         assert_eq!(b.workflows.get(ID)?.memory_steps, Some(link));
         assert_eq!(
             db.plan_writers(&current, &replacement)?,
@@ -724,6 +744,209 @@ async fn bounds_end_only_the_mirror_and_audit_the_prefix() -> Result<()> {
         assert!(head.audited);
         assert_eq!(head.value.request.provider_call_id, "lamp-0");
         assert_eq!(head.value.request.snapshot.items[0].content, "Pack crates");
+    }
+    Ok(())
+}
+
+// Binding is synchronous. Fail only this test thread, immediately after
+// the named durable operation, without replacing the store or workflow.
+thread_local! {
+    static INTERRUPT: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+pub(super) fn interrupt_retirement(step: &str) -> Result<(), StepFailure> {
+    if INTERRUPT.get() == step {
+        INTERRUPT.set("");
+        return Err(StepFailure::Unavailable);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_next_run_writes_after_each_interrupted_retirement_step() -> Result<()> {
+    for step in ["forget", "create", "publish"] {
+        let b = Board::new()?;
+        let db = b.memory.memory()?;
+        let old = b.session("old")?;
+        db.fail_board_write("reconcile")?;
+        let first = b.run(&old, vec![crates()], true).await?;
+        assert_eq!(first.result, Err(StepFailure::Unavailable));
+        db.fail_board_write("clear")?;
+        let (session, task) = b.task()?;
+        fs::remove_file(&old.path)?;
+        // Simulate the first commit losing its cache update too.
+        b.workflows.update(ID, |w| {
+            w.memory_steps = None;
+            Ok(())
+        })?;
+        INTERRUPT.set(step);
+        let failed = b
+            .run(&b.session("interrupted")?, vec![crates()], true)
+            .await?;
+        assert_eq!(failed.result, Err(StepFailure::Unavailable), "{step}");
+        assert_eq!(INTERRUPT.get(), "");
+        assert!(db.task_read(&session, &task).is_err());
+        assert_eq!(
+            b.workflows.get(ID)?.memory_steps.unwrap().generation,
+            if step == "publish" { 2 } else { 1 }
+        );
+        let next = b
+            .run(&b.session("next")?, vec![lamps("pending")], true)
+            .await?;
+        next.result?;
+        assert_eq!(
+            next.restart,
+            (step != "publish").then_some(StepRestart::Forgotten)
+        );
+        let link = b.workflows.get(ID)?.memory_steps.unwrap();
+        assert_eq!(link.generation, 2);
+        let head = b.head()?;
+        assert!(head.audited);
+        assert_eq!(head.value.request.occurrence.turn_id, next.turn);
+        assert_eq!(head.value.task.reference.object, link.object);
+        assert_ne!(link.object, task.reference.object);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_forgotten_create_with_a_workflow_link_can_advance() -> Result<()> {
+    let b = Board::new()?;
+    b.run(&b.session("first")?, vec![crates()], true)
+        .await?
+        .result?;
+    let original = b.workflows.get(ID)?.memory_steps.unwrap();
+    b.workflows.update(ID, |w| {
+        w.memory_steps.as_mut().unwrap().object = "wrong".into();
+        Ok(())
+    })?;
+    let db = b.memory.memory()?;
+    let before = db.snapshot()?.sequence;
+    let bad = b.run(&b.session("bad")?, vec![crates()], true).await?;
+    assert_eq!(bad.result, Err(StepFailure::Generation));
+    assert_eq!(before, db.snapshot()?.sequence);
+    b.workflows.update(ID, |w| {
+        w.memory_steps = Some(original);
+        Ok(())
+    })?;
+    b.memory.forget_session("first")?;
+    let next = b.run(&b.session("second")?, vec![crates()], true).await?;
+    next.result?;
+    assert_eq!(next.restart, Some(StepRestart::Forgotten));
+    assert_eq!(b.workflows.get(ID)?.memory_steps.unwrap().generation, 2);
+    assert!(b.head()?.audited);
+    Ok(())
+}
+
+#[tokio::test]
+async fn history_limits_restart_with_the_crossing_write_and_keep_storing() -> Result<()> {
+    for (width, count) in [(0, 256), (375, 60)] {
+        let b = Board::new()?;
+        let list = |start: usize, n: usize| {
+            json!({"items":(start..start+n).map(|i| json!({
+                "content":format!("Lamp {i} {}", "x".repeat(width)),
+                "status":"pending", "check":"count lamps"
+            })).collect::<Vec<_>>()})
+        };
+        // Small names reach 256 declarations. Longer ones hit the byte
+        // bound first, even with a dozen items or fewer in any live list.
+        let batch = if width == 0 { 32 } else { 12 };
+        for start in (0..count).step_by(batch) {
+            let run = b
+                .run(
+                    &b.session(&format!("run{start}"))?,
+                    vec![list(start, batch)],
+                    true,
+                )
+                .await?;
+            run.result?;
+            assert_eq!(run.restart, None);
+        }
+        let old = b.head()?;
+        assert_eq!(old.value.request.snapshot.declarations.len(), count);
+        let s = b.session("crossing")?;
+        let crossing = list(count, batch);
+        let run = b
+            .run(&s, vec![crates(), crossing.clone(), lamps("pending")], true)
+            .await?;
+        run.result?;
+        assert_eq!(run.restart, Some(StepRestart::HistoryLimit));
+        assert_eq!(b.workflows.get(ID)?.memory_steps.unwrap().generation, 2);
+        let rows = b.rows(&s, &run)?;
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.audited));
+        assert_eq!(rows[0].value.request.occurrence.ordinal, 1);
+        assert_eq!(rows[0].value.request.input_json, crossing.to_string());
+        assert_eq!(rows[0].value.request.snapshot.declarations.len(), batch);
+        assert_ne!(rows[0].value.task, old.value.task);
+        let next = b.run(&b.session("later")?, vec![crates()], true).await?;
+        next.result?;
+        assert_eq!(next.restart, None);
+        let head = b.head()?;
+        assert!(head.audited);
+        assert_eq!(head.value.request.occurrence.turn_id, next.turn);
+        assert_eq!(head.value.task, rows[0].value.task);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn changed_prefix_and_invalid_requests_are_not_store_or_size_failures() -> Result<()> {
+    for (scenario, reason) in [
+        (Scenario::ChangePrefix, StepFailure::TranscriptChanged),
+        (Scenario::InvalidCall, StepFailure::Invalid),
+    ] {
+        let b = Board::new()?;
+        let run = b
+            .run_scenario(&b.session("first")?, vec![crates()], true, scenario)
+            .await?;
+        assert_eq!(run.result, Err(reason));
+        assert_eq!(run.restart, None);
+        let (session, task) = b.task()?;
+        assert!(b.memory.memory()?.plan_read(&session, &task)?.is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn feedback_off_reports_successful_writes_only_once() -> Result<()> {
+    for writes in [false, true] {
+        let b = Board::new()?;
+        let s = b.session("first")?;
+        let guard = b.workflows.start_task(
+            ID,
+            "Lamps",
+            &s.meta.id,
+            &s.meta.workspace,
+            StartedBy::Owner,
+            date(),
+        )?;
+        let tool = TodoTool::new();
+        let ctx = ToolCtx {
+            workspace: s.meta.workspace.clone(),
+            ..Default::default()
+        };
+        assert!(ctx.plan_feedback.is_none());
+        let writer = b
+            .memory
+            .bind_task_steps(&s, ID, guard.run_id(), &tool, &ctx, &b.workflows)?
+            .unwrap();
+        assert!(tool.call(json!({}), &ctx).await?.is_error);
+        if writes {
+            for input in [lamps("pending"), crates()] {
+                assert!(!tool.call(input, &ctx).await?.is_error);
+            }
+        }
+        let report = writer.finish()?.join().unwrap();
+        assert_eq!(
+            report.result,
+            if writes {
+                Err(StepFailure::FeedbackOff)
+            } else {
+                Ok(0)
+            }
+        );
+        let (session, task) = b.task()?;
+        assert!(b.memory.memory()?.plan_read(&session, &task)?.is_none());
     }
     Ok(())
 }

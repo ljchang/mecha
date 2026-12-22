@@ -11,11 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - With memory and planning enabled, board task runs now save their steps
   across sessions, including when a question is answered. Re-listing a
-  step keeps its original frozen check in memory. If an interrupted write
-  cannot be verified, the next run starts a new stored list and tells you.
-  The transcript keeps the run's own steps. Saving steps now waits briefly
-  for other writers. If saving steps and recording the run fail for different
-  reasons, you see both. A pending recording still shows its retry command.
+  step keeps its frozen check for the life of the stored list. If past
+  checks fill the store's limit, saving starts a new list with the current
+  steps and tells you. The next run can also recover an interrupted restart
+  or start fresh if an earlier write cannot be verified. The transcript
+  keeps the run's own steps. Saving waits briefly for other writers and
+  distinguishes invalid updates, oversized lists and changed transcripts.
+  With step feedback off, a run that writes steps tells you once that it
+  could not save them. If saving steps and recording the run fail for
+  different reasons, you see both. A pending recording still shows its
+  retry command.
 
 - Autopilot now groups repeat runs, puts problems first and lets you filter or search Finished by name.
 - With memory enabled, fresh **Contact someone** and **Gather material
