@@ -92,7 +92,10 @@ input and output → the vault's proxy, which holds the site's host list.
 none.** `install-macos.sh`, already run with `sudo`, places the vault's
 binary, the helper, the kernel and the system disk, root's files that only
 root can replace. The kernel is proven by the sha256 mecha already pins, not
-by where it came from. The first browser's disk is placed with them, built
+by where it came from. **Apple's `container` is needed to install this and
+never to use it**: the kernel is copied from it and the system disk built
+with it (`scripts/vault/build-disks-macos.sh`), and a Mac without it is told
+so by that script. No session or update touches it. The first browser's disk is placed with them, built
 from the open browser's pin, so a new Mac has one before its first update,
 and that build is the oldest the vault will ever take. No session,
 sign-in or scheduled run asks for anything. The helper needs one
