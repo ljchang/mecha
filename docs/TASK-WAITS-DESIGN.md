@@ -168,8 +168,8 @@ An answer is never needed for anything but that task: an unanswered
 question holds nothing else up, and if the event arrives while the question
 is open, the wait fires and the question is withdrawn.
 
-Dismissing the question asks nothing further, and the wait stays open: if
-the event arrives, the task still goes on. **Stop waiting** ends it.
+Dismissing the question ends the wait, as **Stop** does. It will not be
+asked again, and a wait left open would claim an ask nobody can see.
 
 A wait whose last check was `cannot check` says so in the question. It
 never reads "no reply" for a mailbox nobody could read.

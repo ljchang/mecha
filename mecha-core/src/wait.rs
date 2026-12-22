@@ -517,6 +517,13 @@ impl WorkflowStore {
                     );
                     if q.status == crate::questions::ANSWERED {
                         apply_answer(w, &q, now)?;
+                    } else if matches!(
+                        q.status.as_str(),
+                        crate::questions::DISMISSED | crate::questions::ABANDONED
+                    ) {
+                        // The ask is gone and will not be made again, so a
+                        // wait left open would claim an ask nobody can see.
+                        w.cancel_wait();
                     }
                 }
             }
@@ -1283,6 +1290,27 @@ mod tests {
             .store
             .answer_wait(&f.questions, &q.id, STOP, f.now)
             .is_err());
+    }
+
+    #[test]
+    fn dismissing_or_abandoning_the_question_ends_the_wait() {
+        for dismiss in [true, false] {
+            let mut f = Fixture::new();
+            f.park(&f.launch(StartedBy::Owner));
+            f.now += Duration::days(2);
+            assert!(f.pass(&board("next")).is_none());
+            let id = f.questions.open_items().unwrap().pop().unwrap().id;
+            if dismiss {
+                f.questions.dismiss(&id).unwrap();
+            } else {
+                f.questions.abandon(&id).unwrap();
+            }
+            assert!(f.pass(&board("done")).is_none(), "no start after it");
+            let row = f.row();
+            assert!(!row.waiting() && row.state == "awaiting_owner");
+            assert!(!row.wait.unwrap().needs_check());
+            assert!(f.questions.open_items().unwrap().is_empty());
+        }
     }
 
     #[test]

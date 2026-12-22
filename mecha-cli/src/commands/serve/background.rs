@@ -479,8 +479,8 @@ fn delegated_row(
             row.state = RunState::Waiting;
             row.conclusion = Some(Conclusion::Waiting);
             row.blocked_by = None;
+            row.detail = t["wait"]["line"].as_str().map(str::to_owned);
         }
-        row.detail = t["wait"]["line"].as_str().map(str::to_owned);
     } else if stalled {
         row.detail = Some("the board says mecha has it, and no run is alive".into());
         row.conclusion = Some(Conclusion::Unknown);
