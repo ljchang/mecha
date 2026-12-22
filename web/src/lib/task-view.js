@@ -247,3 +247,16 @@ export function sheetAction(e, busy) {
   if (e?.key === 'Enter' && !e.isComposing && !busy && e.target?.closest?.('.sheet input')) return 'capture';
   return null;
 }
+
+/**
+ * The tags the capture sheet offers: every `context` on the board, most
+ * used first, then by name. A task holds one, so each value is one choice.
+ */
+export function tagChoices(items) {
+  const count = new Map();
+  for (const t of items ?? []) {
+    const tag = typeof t?.context === 'string' ? t.context.trim() : '';
+    if (tag) count.set(tag, (count.get(tag) ?? 0) + 1);
+  }
+  return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([tag]) => tag);
+}

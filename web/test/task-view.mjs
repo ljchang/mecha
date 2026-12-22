@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
-import { isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, captureDue, capturesTask, sheetAction, commentAction, filterTasks, orderTasks, planGate, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
+import { isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, captureDue, capturesTask, sheetAction, tagChoices, commentAction, filterTasks, orderTasks, planGate, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
 import { openTaskPlan, takeTaskPlan, watchTaskPlans } from '../src/lib/question-resume.js';
 import { questionActions, questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
@@ -445,11 +445,18 @@ test('in the capture sheet Esc closes, ↵ in a box captures, and ↵ on a butto
   assert.equal(sheetAction({ key: 'a', target: box }, false), null);
 });
 
+test('the tag box offers each tag on the board once, most used first', () => {
+  const items = [{ context: '@desk' }, { context: '@phone' }, { context: ' @phone ' }, { context: null }, { context: '' }, {}, { context: '@anywhere' }];
+  assert.deepEqual(tagChoices(items), ['@phone', '@anywhere', '@desk']);
+  assert.deepEqual(tagChoices(null), []);
+});
+
 test('the capture sheet shows due and label without a click', () => {
   const sheet = readFileSync(new URL('../src/lib/Tasks.svelte', import.meta.url), 'utf8');
   assert.ok(!sheet.includes('moreFields') && !sheet.includes('more — due'), 'nothing hides the two fields');
   assert.match(sheet, /<span>Due <i>optional<\/i><\/span>/);
-  assert.match(sheet, /<span>Label <i>optional<\/i><\/span>/);
+  assert.match(sheet, /<span>Tag <i>optional<\/i><\/span>/);
+  assert.match(sheet, /list="task-tags"/, 'the tag box offers the board\'s tags');
   assert.match(sheet, /use:focusOnOpen/, 'the name box takes the focus as the sheet opens');
   assert.match(sheet, /due: captureDue\(addDue, when, whenDismissed\)/, 'the add sends the date captureDue picks');
 });

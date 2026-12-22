@@ -6991,8 +6991,9 @@ straight to Drafts, including a draft id. With the board off there is
 no To do and the Review nav entry holds Review. With Mail off
 Drafts has its own nav entry at `#drafts`, whatever the board setting.
 The tab uses the shared keymap
-(`web/src/lib/keymap.js`): `n` opens capture, ↵ and `a` mark done, ⌫ drops, every change held
-`HOLD_MS` with `z` to undo, the circle going through the same hold. To do
+(`web/src/lib/keymap.js`): ↵ and `a` mark done, ⌫ drops, every change held
+`HOLD_MS` with `z` to undo, the circle going through the same hold. `n` opens
+capture on To do, bound outside that table (`task-view.js::capturesTask`). To do
 orders open tasks by due date across the view by default (`compareDue`).
 **The owner's manual order is theirs alone.** A drag (or ⌥↑/⌥↓, or an
 open card's *move up* / *move down*, the touch

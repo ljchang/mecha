@@ -9,7 +9,7 @@
   import { taskSort } from './task-sort.svelte.js';
   import { verbOf, isHeldRepeat } from './keymap.js';
   import { HOLD_MS } from './mail-queue.svelte.js';
-  import { boardColumns, cachedPlan, captureDue, capturesTask, closed, sheetAction, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView } from './task-view.js';
+  import { boardColumns, cachedPlan, captureDue, capturesTask, closed, sheetAction, tagChoices, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView } from './task-view.js';
   import TaskControls from './TaskControls.svelte';
   import TaskBoard from './TaskBoard.svelte';
   import TaskCard from './TaskCard.svelte';
@@ -993,15 +993,19 @@
           </button>
         </div>
       {/if}
-      <!-- The store calls the second field a context: a short label for
-           where or with what the task gets done (`@phone`, `@errands`). It
-           shows as a chip on the card, and nothing sorts or filters by it. -->
+      <!-- The store calls the second field a context: one short tag per
+           task (`@phone`, `@errands`). It shows as a chip on the card, and
+           nothing sorts or filters by it. The box offers the tags already
+           on the board as you type; one that is not there is simply new. -->
       <div class="fieldrow">
         <label class="opt"><span>Due <i>optional</i></span>
           <input class="field" placeholder="today, +3d, 2026-09-05" bind:value={addDue} />
         </label>
-        <label class="opt"><span>Label <i>optional</i></span>
-          <input class="field" placeholder="@phone, @errands" bind:value={addContext} />
+        <label class="opt"><span>Tag <i>optional</i></span>
+          <input class="field" placeholder="@phone, @errands" list="task-tags" autocomplete="off" bind:value={addContext} />
+          <datalist id="task-tags">
+            {#each tagChoices(data?.items) as tag (tag)}<option value={tag}></option>{/each}
+          </datalist>
         </label>
       </div>
       <div class="btnrow">
