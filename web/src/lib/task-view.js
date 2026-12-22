@@ -180,22 +180,42 @@ export function planSummary(plan) {
 // again must not draw the earlier steps under the new run's reading.
 export function cachedPlan(plans, t) {
   const cached = plans?.[t.id];
-  return cached && cached.session === t.session ? cached.items : undefined;
+  return t.session && cached?.session === t.session ? cached : undefined;
 }
 
-function wordsGate(badge, revealed, live = false) {
+function wordsGate(badge, revealed, { live, stored } = {}) {
   if (badge === null) return { badge, warning: null, show: true };
-  const warning = badge === 'outside'
-    ? 'This run read outside content. These steps may carry someone else’s instructions.'
-    : live
+  let warning;
+  if (stored) {
+    warning = badge === 'outside'
+      ? 'An earlier run on this task read outside content. These steps may carry someone else’s instructions.'
+      : 'mecha cannot tell what the runs that wrote these steps read.';
+  } else if (badge === 'outside') {
+    warning = 'This run read outside content. These steps may carry someone else’s instructions.';
+  } else {
+    warning = live
       ? 'This run is still going, and mecha has not yet recorded what it read.'
       : 'mecha cannot tell what this run read.';
+  }
   return { badge, warning, show: revealed?.badge === badge };
 }
 
-// A poll can change the conversation or the warning on the same card.
-export function planGate(t, revealed) {
-  return wordsGate(taintBadge(t.run), revealed?.session === t.session ? revealed : null, running(t));
+export function planReveal(t, plan, badge) {
+  const { source, generation, revision, plan_revision } = plan;
+  return { session: t.session, source, badge, generation, revision, plan_revision };
+}
+
+// A poll can replace the list without changing the conversation or warning.
+export function planGate(t, revealed, plan) {
+  const source = plan?.source ?? 'transcript';
+  const stored = source === 'stored';
+  const same = revealed?.session === t.session && (revealed?.source ?? 'transcript') === source
+    && (!stored || (revealed.generation === plan.generation && revealed.revision === plan.revision
+      && revealed.plan_revision === plan.plan_revision));
+  const badge = stored
+    ? plan.taint === 'clean' ? null : plan.taint === 'outside' ? 'outside' : 'unknown'
+    : taintBadge(t.run);
+  return wordsGate(badge, same ? revealed : null, { stored, live: running(t) });
 }
 
 // One conversation can ask twice. Revealing one proposal never reveals another.
@@ -205,7 +225,7 @@ export function proposalGate(q, revealed) {
 }
 
 export function stateOf(t, questions, plan) {
-  if (running(t)) return plan?.length ? 'working' : 'planning';
+  if (running(t)) return plan?.items?.length && !plan.earlier ? 'working' : 'planning';
   if (questions?.length) return 'needs';
   if (t.stalled) return 'stalled';
   if (closed(t) || !t.session) return 'idle';

@@ -3082,6 +3082,20 @@ pub(super) async fn release_for_task_run(
     };
     let own = task_key(task_id);
     let mut sessions = chat.sessions.lock().await;
+    // A previous release may have removed the slot while its final step
+    // audit still owns the native lease. Refuse before releasing any copy.
+    #[cfg(feature = "memory-prototype")]
+    if let Some(memory) = &chat.ordinary_memory {
+        let held = sessions
+            .get(&own)
+            .and_then(ChatSlot::ordinary)
+            .map(|ws| ws.session.id());
+        if recorded.is_some_and(|id| memory.detaching_prefix(id))
+            || held.is_some_and(|id| memory.detaching(id))
+        {
+            anyhow::bail!("this conversation is still closing");
+        }
+    }
     let keys: Vec<String> = sessions
         .iter()
         .filter_map(|(key, slot)| slot.ordinary().map(|ws| (key, ws)))

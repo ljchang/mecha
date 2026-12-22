@@ -682,7 +682,7 @@ async fn answer_and_resume(
         );
     }
     #[cfg(feature = "memory-prototype")]
-    memory.finish_task_steps();
+    memory.finish_task_steps(&recording);
     #[cfg(feature = "memory-prototype")]
     if let Some(task) = q.task_id.as_deref() {
         run_markers.clear(task);

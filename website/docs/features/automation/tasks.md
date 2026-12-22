@@ -169,6 +169,19 @@ crashes, its marker names a process that no longer exists, so mecha treats the
 task as not running and cleans up the marker. A new run clears any leftover
 cancel or steer file before it starts, so an old request cannot affect it.
 
+## Steps on the task card
+
+Open **What mecha wrote** to see the current conversation’s steps. With
+memory and planning enabled, the card can show saved steps if the current
+conversation has no recorded step update. Clearing the list keeps it empty.
+**From an earlier run** means mecha couldn’t confirm that the current
+session wrote the saved list. If you resume a conversation that wrote
+steps in a previous run, they still count as current.
+
+If a run that wrote the steps read outside content or mecha cannot tell
+what it read, choose **Show steps** after the warning. When the saved list
+changes, you’ll need to reveal the new version separately.
+
 ## Parked questions
 
 A task run can use `propose_plan` up to twice in one conversation.

@@ -26,6 +26,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- With memory and planning enabled, a task card can now show saved steps
+  when the current conversation has no recorded step update. Clearing the
+  list keeps it empty. **From an earlier run** marks steps mecha couldn't
+  trace to the current session. If a writer read outside content or
+  mecha cannot tell what it read, choose **Show steps** after the warning.
+
 - With planning enabled, remembered web chats now save their steps in
   memory. A background worker waits out short store locks and saves updates
   in order. If earlier checks fill the history limit, the current update

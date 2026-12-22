@@ -558,10 +558,11 @@
       const res = await fetch('/api/tasks/plan', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ session }),
+        body: JSON.stringify({ session, task: id }),
       });
       if (!res.ok) return;
-      plans[id] = { session, items: (await res.json()).todo ?? [] };
+      const { todo, source = 'transcript', taint, earlier, generation, revision, plan_revision } = await res.json();
+      plans[id] = { session, items: todo ?? [], source, taint, earlier, generation, revision, plan_revision };
     } catch {
       // A plan that will not load is not a task without one; the card simply
       // shows no plan rather than claiming there is none.

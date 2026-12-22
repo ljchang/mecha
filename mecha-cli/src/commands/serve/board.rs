@@ -693,39 +693,82 @@ async fn spawn_task_run(task: &str, argv: &[String]) -> std::io::Result<super::m
 #[derive(serde::Deserialize)]
 pub struct TaskPlanBody {
     pub session: String,
+    #[cfg(feature = "memory-prototype")]
+    pub task: Option<String>,
 }
 
-/// POST /api/tasks/plan — the plan a task run wrote, read from its transcript.
-///
-/// **Not from the shared agent's todo tool**, and the difference is not an
-/// implementation detail. A chat session runs *in this process*, so its plan
-/// is in memory keyed by the session's jail. A `tasks work` run is a separate
-/// process: nothing of its list is here, and asking the tool would answer
-/// with an empty list for every task on the board.
-///
-/// The transcript is the meeting point, exactly as it is for the board and
-/// the outbox — and `TodoTool::from_transcript` already knows how to read a
-/// plan back out of one, including the compacted case where the `todo` calls
-/// are gone and only the carried block survives. Built for resuming (D15),
-/// reused here without change.
-pub async fn task_plan(State(state): St, Json(body): Json<TaskPlanBody>) -> Response {
-    let _ = state;
+#[cfg(feature = "memory-prototype")]
+use mecha_core::memory_session::StoredSteps;
+
+#[cfg(feature = "memory-prototype")]
+async fn stored_steps(task: String) -> Option<StoredSteps> {
+    static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
+    bounded_steps_read(&READS, std::time::Duration::from_millis(500), move || {
+        let home = mecha_core::work::mecha_home().ok()?;
+        mecha_core::memory_session::read_task_steps(&home, &task).ok()
+    })
+    .await
+}
+
+#[cfg(feature = "memory-prototype")]
+async fn bounded_steps_read(
+    reads: &'static tokio::sync::Semaphore,
+    limit: std::time::Duration,
+    read: impl FnOnce() -> Option<StoredSteps> + Send + 'static,
+) -> Option<StoredSteps> {
+    // A timeout cannot cancel a blocking file read. Keep its permit until
+    // it exits so repeated polls cannot fill the blocking pool.
+    let permit = reads.try_acquire().ok()?;
+    let read = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        read()
+    });
+    tokio::time::timeout(limit, read)
+        .await
+        .ok()?
+        .ok()?
+        .filter(|steps| !steps.items.is_empty())
+}
+
+/// POST /api/tasks/plan. The transcript precedes the background step write,
+/// so even an explicit clear wins. A missing or unreadable session returns
+/// 200 with the task's verified stored list and its own provenance, or 404
+/// if no stored list is available.
+pub async fn task_plan(State(_): St, Json(body): Json<TaskPlanBody>) -> Response {
+    use mecha_core::{session::Session, tool::todo::TodoTool};
     let id = body.session.trim();
     if id.is_empty() {
         return (StatusCode::BAD_REQUEST, "which session?\n").into_response();
     }
-    let found = mecha_core::session::Session::default_dir()
-        .and_then(|dir| mecha_core::session::Session::find(&dir, id))
-        .and_then(|path| mecha_core::session::Session::load(&path));
+    let found = Session::default_dir()
+        .and_then(|dir| Session::find(&dir, id))
+        .and_then(|path| Session::load(&path))
+        .map(|(meta, convo)| (meta.id, TodoTool::from_transcript(&convo.messages)));
+    if let Ok((_, Some(todo))) = &found {
+        return Json(serde_json::json!({"todo": todo, "source": "transcript"})).into_response();
+    }
+    #[cfg(feature = "memory-prototype")]
+    if let Some(task) = body.task {
+        if let Some(steps) = stored_steps(task).await {
+            let wrote = found
+                .as_ref()
+                .is_ok_and(|(current, _)| steps.writers.contains(current));
+            return Json(serde_json::json!({
+                "todo": steps.items,
+                "source": "stored",
+                "taint": steps.taint,
+                "earlier": !wrote,
+                "generation": steps.generation,
+                "revision": steps.revision,
+                "plan_revision": steps.plan_revision,
+            }))
+            .into_response();
+        }
+    }
     match found {
-        Ok((_, convo)) => Json(serde_json::json!({
-            "todo": mecha_core::tool::todo::TodoTool::from_transcript(&convo.messages)
-                .unwrap_or_default(),
-        }))
-        .into_response(),
-        // A session that cannot be read is not a task with no plan. The page
-        // shows nothing either way, but saying which is which keeps a broken
-        // store from reading as a quiet one.
+        Ok(_) => Json(serde_json::json!({"todo": [], "source": "transcript"})).into_response(),
+        // Only a readable session can tell us it has no plan. Keep a
+        // broken transcript distinguishable from an empty one.
         Err(e) => (StatusCode::NOT_FOUND, format!("{e:#}\n")).into_response(),
     }
 }
@@ -1503,6 +1546,9 @@ pub async fn notes(
         Err(e) => (StatusCode::BAD_GATEWAY, format!("{e:#}\n")).into_response(),
     }
 }
+
+#[cfg(test)]
+mod plan_tests;
 
 #[cfg(test)]
 mod tests {

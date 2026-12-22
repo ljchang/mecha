@@ -35,7 +35,15 @@ pub(super) fn configure_with_wait(conn: &Connection, wait: bool) -> Result<()> {
 }
 
 pub(super) fn configure_read_only(conn: &Connection) -> Result<()> {
-    conn.busy_timeout(Duration::from_secs(3))?;
+    configure_read_only_with_wait(conn, true)
+}
+
+pub(super) fn configure_read_only_with_wait(conn: &Connection, wait: bool) -> Result<()> {
+    conn.busy_timeout(if wait {
+        Duration::from_secs(3)
+    } else {
+        Duration::ZERO
+    })?;
     conn.execute_batch("PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;")?;
     let pragma = |name| conn.pragma_query_value(None, name, |row| row.get::<_, i64>(0));
     ensure!(

@@ -259,6 +259,48 @@ async fn shared_web_tool_audits_each_native_session_in_authored_order_and_forget
 }
 
 #[tokio::test]
+async fn a_board_task_cannot_read_a_chats_list_even_with_its_id_and_link() -> Result<()> {
+    use crate::{
+        memory_session::{read_task_steps, StepReadError},
+        workflow::{StepsLink, Workflow, WorkflowStore},
+    };
+    let server = Server::new()?;
+    server.memory.enable_planning()?;
+    let (s, mut chat) = server.chat()?;
+    server
+        .run(&mut chat, &s, "left", "Count lamps", None)
+        .await?;
+    let id = &s.meta.id;
+    server.steps.drain(id).await;
+    let (session, task) = server.task(id)?;
+    assert!(
+        server
+            .memory
+            .memory()?
+            .plan_read(&session, &task)?
+            .unwrap()
+            .audited
+    );
+    let mut workflow = Workflow::new(
+        id.clone(),
+        "Lamps".into(),
+        s.meta.workspace.clone(),
+        s.meta.created_at,
+    );
+    workflow.memory_steps = Some(StepsLink {
+        object: task.reference.object,
+        revision: task.reference.revision,
+        generation: 1,
+    });
+    WorkflowStore::at(server.home.join("workflows")).create(workflow)?;
+    assert_eq!(
+        read_task_steps(&server.home, id).unwrap_err(),
+        StepReadError::MismatchedLink
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn web_recovery_retries_store_failures_and_audits_only_the_sealed_span() -> Result<()> {
     let server = Server::new()?;
     server.memory.enable_planning()?;
@@ -567,6 +609,33 @@ async fn busy_store_at_web_bind_keeps_both_writes_in_order() -> Result<()> {
         assert_eq!(row.value.request.input_json, inputs[i].to_string());
     }
     assert!(server.steps.warnings(&s.meta.id).is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn losing_a_running_queue_releases_drain_even_when_the_job_fails() -> Result<()> {
+    for result in [Ok(()), Err(StepFailure::Unavailable)] {
+        let steps = WebSteps::default();
+        let state = steps.queues.clone();
+        let mut queue = Queue {
+            running: Some(watch::channel(()).0),
+            detached: true,
+            ..Default::default()
+        };
+        queue.jobs.push_back(Box::new(move || {
+            state.lock().unwrap().sessions.remove("lamps");
+            result
+        }));
+        {
+            let mut queues = steps.queues.lock().unwrap();
+            queues.sessions.insert("lamps".into(), queue);
+            queues.outstanding = 1;
+        }
+        let drain = steps.drain("lamps");
+        WebSteps::work(steps.queues.clone(), "lamps".into());
+        timeout(Duration::from_secs(1), drain).await?;
+        assert!(!steps.detaching("lamps"));
+    }
     Ok(())
 }
 

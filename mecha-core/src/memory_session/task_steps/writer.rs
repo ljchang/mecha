@@ -47,6 +47,8 @@ pub enum StepFailure {
     TranscriptSize,
     #[error("the transcript changed during the run")]
     TranscriptChanged,
+    #[error("the run was not fully recorded")]
+    TranscriptIncomplete,
     #[error("the step update was invalid")]
     Invalid,
     #[error("step feedback is off for this run")]
@@ -803,7 +805,7 @@ fn carry(snapshot: &mut PlanSnapshot, prior: &PlanSnapshot) -> usize {
     conflicts
 }
 
-fn steps_link(task: &TaskRef, generation: u64) -> StepsLink {
+pub(super) fn steps_link(task: &TaskRef, generation: u64) -> StepsLink {
     StepsLink {
         object: task.reference.object.clone(),
         revision: task.reference.revision.clone(),

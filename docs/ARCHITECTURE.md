@@ -7450,8 +7450,8 @@ tap after a warning if outside content was present or the source is
 unknown. Revealing one question never reveals the next. The owner
 must see the plan before approving it. A comment answers the same
 question, and `Question::resume_text` treats only the exact answer
-`Approve` as approval. This authorizes no send. Step progress stays
-in the transcript through `todo` and `/api/tasks/plan`.
+`Approve` as approval. This authorizes no send. The card reads step
+progress separately through `/api/tasks/plan` (see Board steps below).
 
 **Dismissal is a decision about one question** (D11 in
 `AUTOPILOT-DESIGN.md`). `QuestionStore::dismiss` adds a write-once
@@ -16712,6 +16712,36 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   and the lost steps when both were eligible. A handed-over chat can
   store steps but never qualifies for an observation.
   A pending recording always prints its retry command, even on a steps failure.
+
+  Task work and question resumes must discard the bound writer if
+  `record_run` or the taint append fails. Leaving it bound lets teardown
+  audit the write against a transcript whose last clean checkpoint may
+  belong to an earlier run.
+
+  The card uses any `todo` write in the current transcript, including an
+  explicit clear. The writer saves steps after the run, so falling back
+  on an empty list could bring back cleared steps. Only when the transcript
+  supplies no write and the request names a task does the card look in memory.
+  `read_task_steps` opens the home store read-only, without a lease or a
+  wait for SQLite. It checks the workflow link against the create receipt
+  for this task and generation. Only an audited head for that exact Task
+  revision can supply steps. Read the head and all its writers in one
+  snapshot so a concurrent change cannot separate words from their warning.
+  A missing, busy, slow or unverifiable store leaves the transcript answer
+  intact. For a missing or unreadable current session, `/api/tasks/plan`
+  returns 200 with a verified stored list and its own warning. Without one
+  it returns 404. Only a readable session can establish an empty plan.
+
+  Join `StepTaint::of_session` for every session that wrote this generation.
+  A missing or unreadable transcript counts as unknown. An unidentified
+  writer or no writers counts as outside. Outside wins over unknown, and
+  either hides the words until the owner asks. A reveal belongs to one
+  session, source and warning. For stored steps it also binds the link's
+  generation and revision and the plan head's revision. A new write can
+  change the head without changing the Task link. Only a loaded session
+  id that matches a writer counts as current, including after resume.
+  Otherwise the card labels the steps as earlier work and a live run
+  stays in planning.
 - **A remembered web turn saves steps under its native session id.**
   The server shares one `TodoTool`, so `OrdinaryMemory::begin` routes its
   observer by `PlanKey::Conversation` only for a remembered turn. Resumed
@@ -16725,6 +16755,8 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   a server-wide queue here made one chat's retirement and VACUUM stall
   every chat. The last job releases the lease and clears the detached
   session's warning history even if the handler was cancelled.
+  Task handoff, resume and a second release all refuse while the session
+  is closing. Starting a task in that gap would lose its step writes.
 
   Each writer names the session and `ChatMemoryTurn::run_id`. Only that turn's
   sealed span can attest its calls, results, settled feedback and goal

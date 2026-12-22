@@ -1011,6 +1011,9 @@ async fn history_limits_restart_with_the_crossing_write_and_keep_storing() -> Re
         assert!(head.audited);
         assert_eq!(head.value.request.occurrence.turn_id, next.turn);
         assert_eq!(head.value.task, rows[0].value.task);
+        let steps = read_task_steps(&b.home, ID)?;
+        assert_eq!(steps.writers, ["crossing".into(), "later".into()].into());
+        assert_eq!(json!(steps.items), crates()["items"]);
     }
     Ok(())
 }
@@ -1074,5 +1077,144 @@ async fn feedback_off_reports_successful_writes_only_once() -> Result<()> {
         let (session, task) = b.task()?;
         assert!(b.memory.memory()?.plan_read(&session, &task)?.is_none());
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn card_reads_the_audited_list_and_joins_all_writers_without_writing() -> Result<()> {
+    use crate::session::StepTaint;
+    let b = Board::new()?;
+    let first = b.session("crates")?;
+    let last = b.session("lamps")?;
+    b.run(&first, vec![crates()], true).await?.result?;
+    let initial = read_task_steps(&b.home, ID)?;
+    b.run(&last, vec![lamps("in_progress")], true)
+        .await?
+        .result?;
+    let path = &b.memory.request.db;
+    let before = (fs::read(path)?, fs::metadata(path)?.modified()?);
+    let read = || read_task_steps(&b.home, ID);
+    let steps = read()?;
+    assert_eq!(steps.generation, initial.generation);
+    assert_eq!(steps.revision, initial.revision);
+    assert_ne!(steps.plan_revision, initial.plan_revision);
+    assert_eq!(steps.plan_revision, b.head()?.reference.revision);
+    assert_eq!(steps.taint, StepTaint::Clean);
+    assert_eq!(steps.writers, ["crates".into(), "lamps".into()].into());
+    assert_eq!(json!(steps.items), lamps("in_progress")["items"]);
+
+    first.append(&Record::Taint(crate::agent::Taint {
+        untrusted: true,
+        ..Default::default()
+    }))?;
+    assert_eq!(read()?.taint, StepTaint::Outside);
+    fs::remove_file(&first.path)?;
+    assert_eq!(read()?.taint, StepTaint::Unknown);
+    fs::write(&first.path, "{")?;
+    assert_eq!(read()?.taint, StepTaint::Unknown);
+    assert_eq!(before, (fs::read(path)?, fs::metadata(path)?.modified()?));
+    Ok(())
+}
+
+#[tokio::test]
+async fn card_treats_an_unparsable_writer_as_outside_even_with_a_clean_writer() -> Result<()> {
+    use crate::memory::plan::{PlanTurnPermit, VerifiedPlanAudit};
+    use crate::session::StepTaint;
+    let b = Board::new()?;
+    b.run(&b.session("lamps")?, vec![crates()], true)
+        .await?
+        .result?;
+    assert_eq!(read_task_steps(&b.home, ID)?.taint, StepTaint::Clean);
+
+    // A valid plan receipt can predate the board's session:run convention.
+    let (session, task) = b.task()?;
+    let mut db = b.memory.memory()?;
+    let head = b.head()?;
+    let mut request = head.value.request;
+    let turn = "unidentified";
+    request.occurrence.turn_id = turn.into();
+    let digest = attachment_digest(ID, "lamps");
+    let permit = PlanTurnPermit::from_host(&session, &task, &digest, turn)?;
+    let entry = db
+        .plan_commit(&session, &permit, &task, Some(&head.reference), request)?
+        .view;
+    let proof = VerifiedPlanAudit::from_host_verified(&session, &task, &digest, turn, vec![entry])?;
+    db.plan_reconcile_audit(&session, &task, &proof)?;
+    let steps = read_task_steps(&b.home, ID)?;
+    assert_eq!(steps.writers, ["lamps".into()].into());
+    assert_eq!(steps.taint, StepTaint::Outside);
+    Ok(())
+}
+
+#[tokio::test]
+async fn card_refuses_pending_steps_and_never_waits_for_the_store() -> Result<()> {
+    let b = Board::new()?;
+    let mut db = b.memory.memory()?;
+    db.fail_board_write("audit")?;
+    let run = b.run(&b.session("lamps")?, vec![crates()], true).await?;
+    assert_eq!(run.result, Err(StepFailure::Unavailable));
+    assert_eq!(
+        read_task_steps(&b.home, ID).unwrap_err(),
+        StepReadError::Unaudited
+    );
+    let _lock = db.board_transaction(TransactionBehavior::Exclusive)?;
+    let start = std::time::Instant::now();
+    assert_eq!(
+        read_task_steps(&b.home, ID).unwrap_err(),
+        StepReadError::StoreBusy
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn card_requires_the_link_to_match_the_exact_generation_and_task_revision() -> Result<()> {
+    let b = Board::new()?;
+    b.run(&b.session("lamps")?, vec![crates()], true)
+        .await?
+        .result?;
+    let original = b.workflows.get(ID)?.memory_steps.unwrap();
+    for change in ["object", "revision", "generation", "missing"] {
+        let mut link = original.clone();
+        match change {
+            "object" => link.object.push('1'),
+            "revision" => link.revision.push('1'),
+            "generation" => link.generation += 1,
+            _ => {}
+        }
+        b.workflows.update(ID, |w| {
+            w.memory_steps = (change != "missing").then_some(link);
+            Ok(())
+        })?;
+        let expected = if change == "missing" {
+            StepReadError::NoLink
+        } else {
+            StepReadError::MismatchedLink
+        };
+        assert_eq!(
+            read_task_steps(&b.home, ID).unwrap_err(),
+            expected,
+            "{change}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn card_never_creates_a_store_or_enables_planning() -> Result<()> {
+    let home = TestDir::new("steps-absent");
+    assert_eq!(
+        read_task_steps(&home, ID).unwrap_err(),
+        StepReadError::Unavailable
+    );
+    assert!(!crate::memory_home::dir(&home).exists());
+    let (home, memory) = fixture()?;
+    let path = &memory.request.db;
+    let before = (fs::read(path)?, fs::metadata(path)?.modified()?);
+    assert_eq!(
+        read_task_steps(&home, ID).unwrap_err(),
+        StepReadError::Disabled
+    );
+    assert_eq!(before, (fs::read(path)?, fs::metadata(path)?.modified()?));
     Ok(())
 }
