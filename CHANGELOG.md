@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **mecha can set a wait for a time without guessing where the time goes.**
+  Each kind of task wait now has its own named field, and a refusal names
+  the field. A check whose result changes by itself, such as one that
+  counts seconds, is refused when it is set.
+
 ### Added
 
 - **A task can wait for a reply to mail you send from its drafts.** The

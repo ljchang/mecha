@@ -207,12 +207,63 @@ pub struct Wait {
 #[serde(deny_unknown_fields)]
 struct Request {
     kind: Kind,
-    program: Option<String>,
-    what: String,
     then: String,
-    #[serde(default)]
-    deadline: Value,
+    deadline: Option<DateTime<Utc>>,
+    // One field for each kind, named for what goes in it. They were one
+    // field, `what`, and on 2026-12-22 the first live run put a description
+    // there seven times where a date wait wanted a time.
+    at: Option<String>,
+    task: Option<String>,
+    watching: Option<String>,
+    program: Option<String>,
+    draft: Option<String>,
     from: Option<String>,
+    working_days: Option<u64>,
+}
+
+impl Request {
+    /// The field this kind is about. Each refusal names the field, so the
+    /// model knows which one to change.
+    fn subject(&mut self) -> Result<String> {
+        let given = [
+            ("at", self.at.is_some()),
+            ("task", self.task.is_some()),
+            ("watching", self.watching.is_some()),
+            ("program", self.program.is_some()),
+            ("draft", self.draft.is_some()),
+            ("from", self.from.is_some()),
+        ];
+        let wanted: &[&str] = match self.kind {
+            Kind::Date => &["at"],
+            Kind::Task => &["task"],
+            Kind::Check => &["watching", "program"],
+            Kind::Reply => &["draft", "from"],
+            Kind::Unknown => anyhow::bail!("Use a listed kind."),
+        };
+        for (name, there) in given {
+            let wants = wanted.contains(&name);
+            ensure!(there || !wants, "This kind of wait needs `{name}`.");
+            ensure!(wants || !there, "This kind of wait takes no `{name}`.");
+        }
+        // A reply counts from the day the owner sends the mail, so it takes
+        // a number of days and no moment.
+        let reply = self.kind == Kind::Reply;
+        ensure!(
+            reply || self.working_days.is_none(),
+            "Only a reply takes `working_days`."
+        );
+        ensure!(
+            !reply || self.deadline.is_none(),
+            "A reply takes `working_days` and no `deadline`."
+        );
+        let subject = match self.kind {
+            Kind::Date => self.at.take(),
+            Kind::Task => self.task.take(),
+            Kind::Reply => self.draft.take(),
+            _ => self.watching.take(),
+        };
+        subject.context("Missing subject")
+    }
 }
 
 impl Wait {
@@ -223,43 +274,53 @@ impl Wait {
         taint: Taint,
         now: DateTime<Utc>,
     ) -> Result<Self> {
+        let mut request: Request = serde_json::from_value(input)?;
+        let what = request.subject()?;
         let Request {
             kind,
             program,
-            what,
             then,
             deadline,
             from,
-        } = serde_json::from_value(input)?;
-        let (reply, deadline) = if kind == Kind::Reply {
-            ensure!(
-                crate::outbox::is_item_id(&what),
-                "Give the draft id from staging."
-            );
-            // Older readers require an RFC 3339 deadline. They read the
-            // kind as unknown and must not ask while the draft is pending.
-            (
-                Some(Reply::new(from, &deadline)?),
-                "9999-12-31T00:00:00Z".parse()?,
-            )
-        } else {
-            ensure!(from.is_none(), "Only reply takes from.");
-            let deadline: DateTime<Utc> = serde_json::from_value(deadline)?;
-            ensure!(
-                deadline > now && deadline <= now + Duration::days(MAX_DAYS),
-                "The deadline must be in the next {MAX_DAYS} days."
-            );
-            (None, deadline)
+            working_days,
+            ..
+        } = request;
+        let reply = (kind == Kind::Reply)
+            .then(|| {
+                ensure!(
+                    crate::outbox::is_item_id(&what),
+                    "`draft` must be the id the staging result gave."
+                );
+                Reply::new(from, working_days)
+            })
+            .transpose()?;
+        let at = (kind == Kind::Date)
+            .then(|| {
+                what.parse::<DateTime<Utc>>().with_context(|| {
+                    format!(
+                        "`at` must be only a time, like {}. It was {:?}.",
+                        (now + Duration::hours(1)).format("%Y-%m-%dT%H:%M:%SZ"),
+                        what.chars().take(80).collect::<String>()
+                    )
+                })
+            })
+            .transpose()?;
+        // A date is its own deadline.
+        let deadline = match (&reply, deadline.or(at)) {
+            // Older readers require a deadline. They read the kind as
+            // unknown and must not ask while the draft is pending.
+            (Some(_), _) => "9999-12-31T00:00:00Z".parse()?,
+            (None, given) => given.context("This kind of wait needs `deadline`.")?,
         };
+        ensure!(
+            reply.is_some() || deadline > now && deadline <= now + Duration::days(MAX_DAYS),
+            "The deadline must be in the next {MAX_DAYS} days."
+        );
         ensure!(
             !then.trim().is_empty()
                 && then.chars().count() <= 300
                 && !then.chars().any(char::is_control),
-            "Give one line of 1 to 300 characters for then."
-        );
-        ensure!(
-            kind == Kind::Check || program.is_none(),
-            "Only a check takes a program."
+            "`then` must be one line of 1 to 300 characters."
         );
         let mut wait = Self {
             reply,
@@ -296,15 +357,12 @@ impl Wait {
         match kind {
             Kind::Reply => {}
             Kind::Date => {
-                let at = wait
-                    .what
-                    .parse::<DateTime<Utc>>()
-                    .context("Use an RFC 3339 date and time with a zone.")?;
+                let at = at.context("Missing time")?;
                 ensure!(
                     at > now && at <= deadline,
-                    "The date must be in the future and no later than the deadline."
+                    "`at` must be in the future and no later than `deadline`."
                 );
-                wait.what = at.to_rfc3339();
+                wait.what = at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
             }
             Kind::Task => ensure!(
                 task != wait.what
@@ -314,7 +372,7 @@ impl Wait {
                         .what
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')),
-                "Give the id of another board task."
+                "`task` must be the id of another board task, like task-1a2b3c4d."
             ),
             Kind::Check => {
                 ensure!(
@@ -322,11 +380,11 @@ impl Wait {
                         && wait.what.chars().count() <= 300
                         && !wait.what.chars().any(char::is_control)
                         && !wait.what.contains(['\u{2028}', '\u{2029}']),
-                    "Describe what this checks in one line of 1 to 300 characters."
+                    "`watching` must say what this checks in one line of 1 to 300 characters."
                 );
                 ensure!(
                     wait.valid_program().is_some(),
-                    "Give a nonempty program of at most {PROGRAM_BYTES} bytes."
+                    "`program` must hold 1 to {PROGRAM_BYTES} bytes."
                 );
             }
             Kind::Unknown => anyhow::bail!("Use a listed wait kind."),
@@ -513,7 +571,8 @@ impl Wait {
             Kind::Check => {
                 return format!(
                     "{state} for a check mecha wrote to change since {}, deadline {}, {check}",
-                    self.since, self.deadline
+                    stamp(self.since),
+                    stamp(self.deadline)
                 )
             }
             Kind::Task => "task",
@@ -621,7 +680,7 @@ impl Wait {
             String::new()
         };
         format!("{WAKE_STEM} You began waiting for {} at {}. {event}{change} The owner is away. Your own earlier words about what to do next were {}.\n{}",
-            self.event(), self.since, serde_json::json!(self.then), crate::agent::UNATTENDED_TERMS)
+            self.event(), stamp(self.since), serde_json::json!(self.then), crate::agent::UNATTENDED_TERMS)
     }
 
     fn question(&self, id: &str, task: &str, now: DateTime<Utc>) -> Question {
@@ -684,7 +743,7 @@ impl Wait {
                 format!(
                     "This task has waited for {} since {}. {reason} What should happen next?",
                     self.event(),
-                    self.since
+                    stamp(self.since)
                 )
             },
             options: if self.observed
@@ -1387,7 +1446,7 @@ mod tests {
     }
 
     fn input(now: DateTime<Utc>) -> Value {
-        json!({"kind":"task","what":"task-lantern","then":"Count the crates.","deadline":now + Duration::days(2)})
+        json!({"kind":"task","task":"task-lantern","then":"Count the crates.","deadline":now + Duration::days(2)})
     }
 
     fn board(status: &str) -> Value {
@@ -1462,7 +1521,8 @@ mod tests {
             let run = self.launch(StartedBy::Owner);
             let mut v = input(self.now);
             v["kind"] = json!("check");
-            v["what"] = json!("the box count");
+            v.as_object_mut().unwrap().remove("task");
+            v["watching"] = json!("the box count");
             v["program"] = json!("'red'");
             let mut wait =
                 Wait::parse(v, "task-box", "session-lamp", Taint::default(), self.now).unwrap();
@@ -1622,19 +1682,21 @@ mod tests {
             .is_ok()
         };
         assert!(!valid(&v));
+        v.as_object_mut().unwrap().remove("task");
+        v["watching"] = json!("the tally");
         v["program"] = json!("ö".repeat(4097));
         assert!(!valid(&v));
         v["program"] = json!("ö".repeat(4096));
         assert!(valid(&v));
-        v["what"] = json!("two\nlines");
+        v["watching"] = json!("two\nlines");
         assert!(!valid(&v));
         assert_eq!(result_text(&"ö".repeat(513)), Err(Failure::TooLong));
         assert_eq!(result_text(&"ö".repeat(512)).unwrap().chars().count(), 512);
         let unknown: Reading = serde_json::from_value(json!({"text":"seven","tools":[]})).unwrap();
         assert!(unknown.taint.trifecta_armed());
-        v["what"] = json!("two\u{2028}lines");
+        v["watching"] = json!("two\u{2028}lines");
         assert!(!valid(&v));
-        v["what"] = json!("the tally");
+        v["watching"] = json!("the tally");
         let mut wait = Wait::parse(v, "task-box", "session-lamp", Taint::default(), f.now).unwrap();
         wait.set_baseline(unknown);
         assert!(wait.taint.trifecta_armed());
@@ -1688,8 +1750,8 @@ mod tests {
         let parse = |v| Wait::parse(v, "task-box", "session-lamp", Taint::default(), now);
         for (key, bad) in [
             ("kind", json!("reply")),
-            ("what", json!("task-box")),
-            ("what", json!("../a")),
+            ("task", json!("task-box")),
+            ("task", json!("../a")),
             ("then", json!("a\nb")),
             ("deadline", Value::Null),
             ("deadline", json!(now)),
@@ -1707,9 +1769,33 @@ mod tests {
         v["deadline"] = json!(now + Duration::days(90));
         v["kind"] = json!("date");
         assert!(parse(v.clone()).is_err());
-        v["what"] = json!(now + Duration::days(1));
+        v.as_object_mut().unwrap().remove("task");
+        // Words where the time goes: refused by the field's name, with an
+        // example of what belongs there.
+        v["at"] = json!("Ten minutes from now, then write the file");
+        let why = format!("{:#}", parse(v.clone()).unwrap_err());
+        assert!(why.contains("`at` must be only a time, like 2"), "{why}");
+        assert!(why.contains("Ten minutes"), "{why}");
+        v.as_object_mut().unwrap().remove("at");
+        let why = format!("{:#}", parse(v.clone()).unwrap_err());
+        assert!(why.contains("needs `at`"), "{why}");
+        v["at"] = json!(now + Duration::days(1));
+        v["task"] = json!("task-lantern");
+        let why = format!("{:#}", parse(v.clone()).unwrap_err());
+        assert!(why.contains("takes no `task`"), "{why}");
+        v.as_object_mut().unwrap().remove("task");
+        let mut bare = v.clone();
+        bare.as_object_mut().unwrap().remove("deadline");
+        let bare = parse(bare).unwrap();
+        assert_eq!(bare.deadline, now + Duration::days(1), "its own deadline");
         let mut date = parse(v).unwrap();
         assert_eq!(date.check(now, &Value::Null), ResultOfCheck::NotYet);
+        // Dates a person reads are to the minute, on every kind.
+        for kind in [Kind::Date, Kind::Check] {
+            date.kind = kind;
+            assert!(!date.line().contains('.'), "{}", date.line());
+        }
+        date.kind = Kind::Date;
         assert_eq!(
             date.check(now + Duration::days(1), &Value::Null),
             ResultOfCheck::Fired

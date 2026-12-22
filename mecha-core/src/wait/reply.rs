@@ -155,20 +155,14 @@ pub enum Arrival {
 }
 
 impl Reply {
-    pub(super) fn new(from: Option<String>, deadline: &Value) -> Result<Self> {
+    pub(super) fn new(from: Option<String>, days: Option<u64>) -> Result<Self> {
         let from = from
             .filter(|s| address(s))
-            .context("Give one bare recipient address for from.")?;
-        let days = if deadline.is_null() {
-            WORK_DAYS
-        } else {
-            deadline
-                .as_u64()
-                .context("Give a number of working days.")?
-        };
+            .context("`from` must be one bare recipient address.")?;
+        let days = days.unwrap_or(WORK_DAYS);
         ensure!(
             (1..=MAX_DAYS as u64).contains(&days),
-            "Choose 1 to 90 working days."
+            "`working_days` must be 1 to {MAX_DAYS}."
         );
         Ok(Self {
             from,
@@ -557,7 +551,7 @@ mod tests {
         }
         fn wait(&self, task: &str, session: &str, from: &str) -> Result<Wait> {
             let mut w = Wait::parse(
-                json!({"kind":"reply","what":self.id,"then":"Check the order.","from":from}),
+                json!({"kind":"reply","draft":self.id,"then":"Check the order.","from":from}),
                 task,
                 session,
                 Taint::default(),
@@ -666,13 +660,27 @@ mod tests {
         assert!(Case::new("mail_forward")
             .wait(TASK, "chat", TARGET)
             .is_err());
-        for days in [json!(0), json!(91), json!("2027-01-01T00:00:00Z")] {
-            assert!(Reply::new(Some(TARGET.into()), &days).is_err());
+        for days in [0, 91] {
+            assert!(Reply::new(Some(TARGET.into()), Some(days)).is_err());
         }
-        assert_eq!(
-            Reply::new(Some(TARGET.into()), &json!(90)).unwrap().days,
-            90
-        );
+        assert_eq!(Reply::new(Some(TARGET.into()), Some(90)).unwrap().days, 90);
+        // Each refusal names the field that is wrong.
+        for (key, value, says) in [
+            (
+                "deadline",
+                json!(c.now + Duration::days(3)),
+                "no `deadline`",
+            ),
+            ("draft", Value::Null, "needs `draft`"),
+            ("from", Value::Null, "needs `from`"),
+            ("watching", json!("the answer"), "takes no `watching`"),
+            ("draft", json!("the mail to the crew"), "`draft` must be"),
+        ] {
+            let mut input = json!({"kind":"reply","draft":c.id,"then":"Check.","from":TARGET});
+            input[key] = value;
+            let why = Wait::parse(input, TASK, "chat", Taint::default(), c.now).unwrap_err();
+            assert!(why.to_string().contains(says), "{why:#}");
+        }
     }
 
     #[test]

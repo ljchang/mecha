@@ -105,7 +105,11 @@ impl Tool for Fake {
         let mut out = if self.error {
             ToolOutput::err(self.body.clone())
         } else {
-            ToolOutput::ok(self.body.clone())
+            // `ticks` answers differently on every call, as a clock does.
+            ToolOutput::ok(match self.name {
+                "ticks" => self.ran.load(Ordering::SeqCst).to_string(),
+                _ => self.body.clone(),
+            })
         };
         out.external = self.external;
         Ok(out)
@@ -4717,6 +4721,7 @@ async fn wait_check_uses_the_live_gate_for_both_readings_and_offers_no_passes() 
             Arc::new(Fake::read("remote_read", "")),
             Arc::new(Fake::mail("tally", "  seven  ")),
             Arc::new(Fake::read("blank", "   ")),
+            Arc::new(Fake::read("ticks", "")),
             Arc::new(Fake::read("large", "ö".repeat(513))),
             Arc::new(Fake::read("broken", "PRIVATE ERROR").failing()),
         ]),
@@ -4745,7 +4750,7 @@ async fn wait_check_uses_the_live_gate_for_both_readings_and_offers_no_passes() 
     let off = tool().with_checker(agent.wait_checker()).input_schema();
     assert_eq!(off["properties"]["kind"]["enum"], json!(["date", "task"]));
     assert!(off["properties"].get("program").is_none());
-    let input = json!({"kind":"check","what":"the tally","then":"Count again.",
+    let input = json!({"kind":"check","watching":"the tally","then":"Count again.",
         "deadline":now + chrono::Duration::hours(3),"program":"tally()"});
     assert!(
         tool()
@@ -4759,6 +4764,7 @@ async fn wait_check_uses_the_live_gate_for_both_readings_and_offers_no_passes() 
         ("none", "no text"),
         ("blank", "no text"),
         ("large", "512"),
+        ("ticks", "two different results"),
         ("llm_query", "exception"),
         ("tally", ""),
     ] {
@@ -4769,6 +4775,7 @@ async fn wait_check_uses_the_live_gate_for_both_readings_and_offers_no_passes() 
                 "broken" => |_| calls("broken"),
                 "blank" => |_| calls("blank"),
                 "large" => |_| calls("large"),
+                "ticks" => |_| calls("ticks"),
                 "llm_query" => |_| calls("llm_query"),
                 _ => |_| calls("tally"),
             }]
@@ -4811,7 +4818,11 @@ async fn wait_check_uses_the_live_gate_for_both_readings_and_offers_no_passes() 
                 out.content
             );
             assert!(!out.content.contains("PRIVATE ERROR"));
-            assert!(out.content.contains("with `code`"), "{}", out.content);
+            assert!(
+                name == "ticks" || out.content.contains("with `code`"),
+                "{}",
+                out.content
+            );
             assert!(!asker.waiting() && store.get("task-cart").unwrap().wait.is_none());
             continue;
         }
@@ -5056,7 +5067,7 @@ async fn wait_check_mcp_reads_arm_both_samples_and_reject_provider_failures() {
         Some("task-cart".into()),
     ));
     let program = "mail_search(query='carts')";
-    let input = json!({"kind":"check","program":program,"what":"mail about carts","then":"Count again.",
+    let input = json!({"kind":"check","program":program,"watching":"mail about carts","then":"Count again.",
         "deadline":now+chrono::Duration::hours(2)});
     let search: fn(&Value) -> ExternalCall = |_| ExternalCall {
         kwargs: vec![("query".into(), json!("carts"))],
@@ -5119,7 +5130,7 @@ async fn wait_check_mcp_reads_arm_both_samples_and_reject_provider_failures() {
     local.registry_mut().insert(Arc::new(local_tool));
     let mut local_convo = crate::agent::Conversation::user("Wait a day");
     let out=local.dispatch_one(local.context(),&mut local_convo,"wait_for",
-        json!({"kind":"date","what":now+chrono::Duration::days(1),"then":"Count again.","deadline":now+chrono::Duration::days(2)}),&None).await;
+        json!({"kind":"date","at":now+chrono::Duration::days(1),"then":"Count again.","deadline":now+chrono::Duration::days(2)}),&None).await;
     assert!(!out.is_error, "{}", out.content);
     assert_eq!(
         store.get(name).unwrap().wait.unwrap().taint,
