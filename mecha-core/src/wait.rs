@@ -25,6 +25,8 @@ pub enum Failure {
     Program,
     Limit,
     Timeout,
+    LocalRead,
+    Provider,
     #[serde(other)]
     Unavailable,
 }
@@ -38,6 +40,8 @@ impl Failure {
             Self::Program => "The program raised an exception.",
             Self::Limit => "The interpreter stopped the program at a resource limit.",
             Self::Timeout => "The check exceeded 30 seconds.",
+            Self::LocalRead => "A file could not be read. A check makes at most eight reads, each of a file from its start, and holds 1 MiB in all.",
+            Self::Provider => "A server refused a read or gave only part of an answer, or the check passed its limit of eight reads and 1 MiB.",
             Self::Unavailable => "The interpreter or a required read was unavailable.",
         }
     }
@@ -531,7 +535,11 @@ impl Wait {
             }
         } else if self.wakes >= MAX_WAKES && self.observed {
             "The event happened. The task has resumed five times without your input."
-        } else if self.kind == Kind::Check && self.failure.is_some() {
+        } else if self.kind == Kind::Check
+            && self.failure.is_some()
+            // One failed sample is not why the owner is asked at a deadline.
+            && (self.problem_checks >= PROBLEM_CHECKS || now < self.deadline)
+        {
             let when = if self.problem_checks >= PROBLEM_CHECKS {
                 "I could not run the check successfully three times in a row."
             } else {

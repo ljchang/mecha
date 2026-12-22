@@ -4753,7 +4753,7 @@ async fn wait_check_uses_the_live_gate_for_both_readings_and_offers_no_passes() 
             .is_error
     );
     for (name, reason) in [
-        ("broken", "unavailable"),
+        ("broken", "file could not be read"),
         ("none", "no text"),
         ("blank", "no text"),
         ("large", "512"),
@@ -4809,6 +4809,7 @@ async fn wait_check_uses_the_live_gate_for_both_readings_and_offers_no_passes() 
                 out.content
             );
             assert!(!out.content.contains("PRIVATE ERROR"));
+            assert!(out.content.contains("with `code`"), "{}", out.content);
             assert!(!asker.waiting() && store.get("task-cart").unwrap().wait.is_none());
             continue;
         }
@@ -4818,6 +4819,17 @@ async fn wait_check_uses_the_live_gate_for_both_readings_and_offers_no_passes() 
         assert!(wait.taint.trifecta_armed());
         assert_eq!(json!(wait)["baseline"], "seven");
         assert_eq!(wait.program.as_deref(), Some("tally()"));
+        // Refused before a sample: this context has no dispatch to run one.
+        let again = tool()
+            .with_checker(agent.wait_checker())
+            .call(input.clone(), &agent.context().tools)
+            .await
+            .unwrap();
+        assert!(
+            again.content.contains("already parked"),
+            "{}",
+            again.content
+        );
         let reading = agent.run_wait_check(&wait).await.unwrap();
         assert_eq!(reading.text, "seven");
         assert!(reading.taint.trifecta_armed());
@@ -4898,7 +4910,11 @@ async fn wait_check_bounds_local_reads_and_cannot_gain_a_tool() {
     assert!(result.taint.private && !result.taint.untrusted);
     assert!(!script.started_with.lock().unwrap()[0].contains(&"fs_list".to_owned()));
     agent.enable_code(Arc::new(Script::new(vec![read; 9])));
-    assert!(agent.run_wait_check(&wait).await.is_err());
+    let failure = crate::wait::Failure::LocalRead;
+    assert_eq!(agent.run_wait_check(&wait).await.unwrap_err(), failure);
+    std::fs::remove_file(agent.context().tools.workspace.join("tally.txt")).unwrap();
+    agent.enable_code(Arc::new(Script::new(vec![read])));
+    assert_eq!(agent.run_wait_check(&wait).await.unwrap_err(), failure);
 }
 
 #[cfg(feature = "monty")]
@@ -5110,7 +5126,10 @@ async fn wait_check_mcp_reads_arm_both_samples_and_reject_provider_failures() {
         },
     ] {
         next.enable_code(Arc::new(Script::new(vec![step])));
-        assert!(next.run_wait_check(wait).await.is_err());
+        assert_eq!(
+            next.run_wait_check(wait).await.unwrap_err(),
+            crate::wait::Failure::Provider
+        );
     }
     next.enable_code(Arc::new(Script::new(vec![search])));
     let reading = next.run_wait_check(wait).await.unwrap();

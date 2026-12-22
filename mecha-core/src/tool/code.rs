@@ -971,6 +971,7 @@ impl CodeTool {
                     "Unavailable in a task check.",
                 )));
             }
+            let host_function = HOST_FUNCTIONS.contains(&call.name.as_str());
             let answer = if SUBCALL_FUNCTIONS.contains(&call.name.as_str()) {
                 state.query(host, &call, &cancel).await
             } else if HOST_FUNCTIONS.contains(&call.name.as_str()) {
@@ -980,7 +981,20 @@ impl CodeTool {
             };
             // A caught tool error must never look like an unchanged reading.
             if check && answer.is_err() {
-                return Err(Box::new(ToolOutput::err("The check's host call failed.")));
+                // Which kind of read, never what it said: a server's error is
+                // a third party's words.
+                let served = self
+                    .admission
+                    .check
+                    .as_ref()
+                    .is_some_and(|servers| servers.contains_key(&call.name));
+                return Err(Box::new(ToolOutput::err(if served {
+                    crate::wait::Failure::Provider.reason()
+                } else if host_function {
+                    crate::wait::Failure::Program.reason()
+                } else {
+                    crate::wait::Failure::LocalRead.reason()
+                })));
             }
             let next = match answer {
                 Ok(v) => program.resume(v).await,
@@ -1060,7 +1074,12 @@ impl Checker {
         )
         .await
         .map_err(|_| Failure::Timeout)?
-        .map_err(|_| Failure::Unavailable)?;
+        .map_err(|out| {
+            [Failure::Provider, Failure::LocalRead, Failure::Program]
+                .into_iter()
+                .find(|f| f.reason() == out.content)
+                .unwrap_or(Failure::Unavailable)
+        })?;
         let text = match finished.end {
             End::Complete {
                 value: Some(Value::String(s)),
