@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before the step closes. A chat skips loading and saving steps on a read
   timeout and can retry on a later turn. Forgetting a writer removes
   the saved list and stops a chat that picked it up from saving it again.
+  Runs marked `test` or `driven` and `mecha exp` trials skip saving and
+  picking up steps without a warning.
 
 - With memory and planning enabled, a task card can now show saved steps
   when the current conversation has no recorded step update. Clearing the
@@ -695,6 +697,10 @@ Records these wrote still load.
 
 ### Fixed
 
+- If a check passes after the step list was cleared, the `todo` result
+  now says the list was cleared and the completion wasn’t saved.
+- The server now clears a task chat’s step warnings when it releases
+  the chat, so reopening it can show the same warning again.
 - Parked questions now treat missing privacy or outside-content flags as set, preserving warnings when the source is unknown.
 - Staged drafts now treat missing privacy or outside-content flags as set, so the review warning shows before a send when the source is unknown. A draft stored with no such record is no longer counted as a clean exemplar.
 - Messages between sessions, follow-ups, job proposals and the scheduled jobs made from them now treat a privacy or outside-content flag their record does not state as set.

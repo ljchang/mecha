@@ -64,9 +64,11 @@ impl BoardCompletion {
                         *tracked = write.next;
                         return;
                     }
+                    *content = "The step list was cleared while the check ran. Completion was not recorded.".into();
+                } else {
+                    *content = CHECK_REQUIRED.into();
                 }
                 *is_error = true;
-                *content = CHECK_REQUIRED.into();
                 break;
             }
         }

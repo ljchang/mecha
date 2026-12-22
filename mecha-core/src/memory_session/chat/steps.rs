@@ -34,7 +34,6 @@ struct Queue {
     running: Option<watch::Sender<()>>,
     detached: bool,
     board: std::sync::Weak<BoardLeases>,
-    task: bool,
     pickup_decided: bool,
     picked: Arc<std::sync::OnceLock<crate::workflow::StepsLink>>,
     pickup_warnings: BTreeSet<StepReadError>,
@@ -45,23 +44,6 @@ struct Queue {
 struct Queues {
     sessions: HashMap<String, Queue>,
     outstanding: usize,
-}
-
-impl Queue {
-    // A task can reopen under another web key in the same process. Keep
-    // only its warning history, never a lease or a decision to skip pickup.
-    fn detach(&mut self) -> bool {
-        if !self.task || (self.warned.is_empty() && self.pickup_warnings.is_empty()) {
-            return true;
-        }
-        *self = Self {
-            task: true,
-            warned: std::mem::take(&mut self.warned),
-            pickup_warnings: std::mem::take(&mut self.pickup_warnings),
-            ..Default::default()
-        };
-        false
-    }
 }
 
 /// A FIFO per native session, bounded across the server. A new turn's
@@ -117,7 +99,7 @@ impl WebSteps {
                 return;
             };
             let Some(job) = queue.jobs.pop_front() else {
-                if queue.detached && queue.detach() {
+                if queue.detached {
                     queues.sessions.remove(&id);
                 } else {
                     queue.running = None;
@@ -177,7 +159,6 @@ impl WebSteps {
         let (prior, first, picked) = {
             let mut queues = self.queues.lock().unwrap_or_else(|e| e.into_inner());
             let queue = queues.sessions.entry(sid.clone()).or_default();
-            queue.task = true;
             if queue.detached || queue.warned.contains(&StepFailure::PickedUpForgotten) {
                 return None;
             }
@@ -351,7 +332,7 @@ impl WebSteps {
         if let Some(queue) = queues.sessions.get_mut(session) {
             if queue.running.is_some() {
                 queue.detached = true;
-            } else if queue.detach() {
+            } else {
                 queues.sessions.remove(session);
             }
         }

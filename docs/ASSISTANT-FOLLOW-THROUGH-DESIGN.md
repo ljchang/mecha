@@ -1,5 +1,7 @@
 # Personal assistant follow-through
 
+**Addendum 2026-12-22.** The Jobs sub-tab of J4 and the Tasks → Background page are gone (#1199): their panes are Autopilot's Runs, Schedules and Follow-ups, and the old routes redirect there. See `HISTORY.md` under 2026-12-22.
+
 2026-09-08. This design connects delegated work, review, delivery and verification
 without moving the task board out of the graph or weakening the owner boundary.
 Implementation authorized by the owner after the harness review.
