@@ -70,6 +70,13 @@ pub(crate) fn attachment_digest(task_id: &str, session_id: &str) -> String {
 #[error("the linked task was forgotten")]
 struct ForgottenLink;
 
+fn store_busy(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<rusqlite::Error>()
+        .and_then(rusqlite::Error::sqlite_error_code)
+        == Some(rusqlite::ErrorCode::DatabaseBusy)
+}
+
 /// The exact draft and operation id are part of the retry contract. A task
 /// rename or a different run must reproduce the original create receipt.
 fn steps_task(
@@ -94,7 +101,10 @@ fn steps_task(
     });
     let operation = TaskOperationId::new(key)?;
     if let Some(expected) = &expected {
-        if db.task_read(&session, expected).is_err() {
+        if let Err(error) = db.task_read(&session, expected) {
+            if store_busy(&error) {
+                return Err(error);
+            }
             if db.task_operation_forgotten(&session, &operation)? {
                 anyhow::bail!(ForgottenLink);
             }

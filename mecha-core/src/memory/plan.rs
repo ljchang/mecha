@@ -571,9 +571,11 @@ impl Memory {
         Ok(result)
     }
     #[cfg(all(test, feature = "memory-prototype"))]
-    pub(crate) fn reserve_board_write(&mut self) -> rusqlite::Result<rusqlite::Transaction<'_>> {
-        self.conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
+    pub(crate) fn board_transaction(
+        &mut self,
+        behavior: TransactionBehavior,
+    ) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+        self.conn.transaction_with_behavior(behavior)
     }
 
     #[cfg(all(test, feature = "memory-prototype"))]

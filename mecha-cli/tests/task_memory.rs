@@ -283,6 +283,48 @@ fn task_memory_only_the_enabled_fresh_task_reports_an_unopenable_store() {
 
 #[cfg(feature = "memory-prototype")]
 #[test]
+fn handed_over_chat_only_warns_about_steps_when_the_store_will_not_open() {
+    use mecha_core::session::{Session, SessionKind, SessionMeta};
+    for builtin in ["fs_read", "todo"] {
+        let board = Board::new(true, builtin);
+        let session = Session::create(
+            &board.root.join(".mecha/sessions"),
+            SessionMeta {
+                id: Session::new_id(),
+                created_at: chrono::Utc::now(),
+                model: "fixture".into(),
+                provider: "fixture".into(),
+                title: None,
+                workspace: board.root.join("work"),
+                kind: Some(SessionKind::Chat),
+            },
+        )
+        .unwrap();
+        let (_, stderr) = success(board.command().args([
+            "tasks",
+            "work",
+            "task-1",
+            "--resume",
+            &session.meta.id,
+        ]));
+        let lines: Vec<_> = stderr
+            .lines()
+            .filter(|s| s.starts_with("memory:"))
+            .collect();
+        if builtin == "todo" {
+            assert_eq!(
+                lines,
+                ["memory: steps were not stored (the store is unavailable)"],
+                "{stderr}"
+            );
+        } else {
+            assert!(lines.is_empty(), "{stderr}");
+        }
+    }
+}
+
+#[cfg(feature = "memory-prototype")]
+#[test]
 fn question_resume_keeps_only_the_authenticated_answer_local() {
     use mecha_core::questions::{QuestionKind, QuestionStore};
     let board = Board::new(true, "fs_read");
@@ -635,7 +677,7 @@ fn board_steps_bind_even_when_the_asking_run_has_no_observation() {
     let (_, stderr) = success(board.command().args(["tasks", "work", "task-1"]));
     check_warnings(
         &stderr,
-        &["memory: steps were not stored (the store is unavailable)"],
+        &["memory: this run was not recorded and its steps were not stored (the store is unavailable)"],
     );
     let (session, _) = Session::list(&home.join("sessions"))
         .unwrap()
