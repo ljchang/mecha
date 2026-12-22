@@ -191,7 +191,8 @@ retries. A banner shows when you paused them. **Run now**, **Run again**,
 tasks, follow-ups and runs already in progress still work. Choose
 **Resume** to apply each [schedule's catch-up rule](/docs/features/automation/triggers#pause-all).
 
-**Autopilot → Runs** shows the newest runs first in each section.
+**Autopilot → Runs** puts open questions and alerts first. When nothing
+needs you and nothing is running, one line says so.
 
 - **Needs you** lists open questions and unread run alerts. Answer on
   the card or choose **Dismiss**. For a plan, choose **Open task card**
@@ -205,13 +206,25 @@ tasks, follow-ups and runs already in progress still work. Choose
   waiting draft when the run identifies one, or the list to check.
 - **Running** refreshes every 15 seconds while the page is visible.
   **Stop** asks a task or scheduled run to stop at its next safe point.
-- **Finished** shows the latest five runs. Tap the count to see older
-  ones. **Open** takes you to the chat when one was recorded. **Run
-  again** starts a fresh run without moving the next scheduled time.
+- **Finished** puts problems first, newest first within each group.
+  Runs of the same schedule share a row. The row shows the latest run
+  and flags earlier unread problems. Tap the name to see the full result
+  line and earlier runs. **Open** takes you to that run's chat when one
+  was recorded. **Run again** starts a fresh run without moving the next
+  scheduled time.
 
-A scheduled run with **nothing to report** appears collapsed and
-already read in **Finished**. Expand it to open the chat or run it
-again. It skips Results and the bell. Earlier unread answers stay unread.
+Finished shows five rows at first. Choose **Show older runs** to see
+the rest, or filter by outcome, schedule or name to see all matches.
+**Problems** includes failures, incomplete or blocked runs and runs
+that asked a question or staged a draft, and any run whose outcome
+this page cannot read. Search checks schedule and task
+names. Finished shows generated mail-task names, but search skips them
+because they can include the sender's address. Search also skips
+follow-up text, mail titles and answers.
+
+A scheduled run with **nothing to report** appears already read in
+**Finished**. It skips Results and the bell. Earlier unread answers
+stay unread.
 
 Opening a scheduled run’s chat or a follow-up’s chat from **Runs** or
 **Results** marks that result read. You can also choose **Mark read**

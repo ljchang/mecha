@@ -1,9 +1,12 @@
 import { runBadge, runState, sectionOf } from './background.js';
 import { conclusionOf, shown } from './notifications.js';
+import { isHarnessMailName } from './task-view.js';
 
 const interrupts = new Set(['needs-you', 'blocked', 'failed', 'delivery-failed', 'incomplete']);
 const sources = { triggers: 'Schedules', follow_ups: 'Follow-ups', tasks: 'Tasks' };
 export const RECENT = 5;
+const starters = { schedule: 'scheduled', owner: 'manual', manager: 'manager', 'follow-up': 'follow-up' };
+export const starterLabel = word => Object.hasOwn(starters, word) ? starters[word] : 'starter unknown';
 
 // A session can hold several follow-ups and several delegations of a task.
 export function runKey(r) {
@@ -34,8 +37,46 @@ function noticeFor(row, items) {
 export function runTitle(r) {
   const name = typeof r.name === 'string' ? r.name.trim() : '';
   if (name) return name;
+  return fallbackTitle(r);
+}
+
+function fallbackTitle(r) {
   if (r.kind === 'follow_up') return r.workflow ? `Follow-up ${r.workflow.split('-').at(-1)}` : 'Follow-up';
   return r.task ? `Task ${r.task}` : 'Parked question';
+}
+
+// A follow-up's name is the proposal's text. Keep it out of the list and
+// search, just like mail_title and the run's summary, detail and answer.
+function listName(row) {
+  if (row.kind !== 'trigger' && row.kind !== 'task') return '';
+  return typeof row.name === 'string' ? row.name.trim() : '';
+}
+
+export function finishedTitle(row) {
+  return listName(row) || fallbackTitle(row);
+}
+
+export function scheduleNames(rows) {
+  return [...new Set(rows.filter(r => r.kind === 'trigger' && r.name).map(r => r.name))].sort();
+}
+
+export function emptyLine({ needs, running, gaps, lead }) {
+  // A feed that could not be read says nothing about what is running:
+  // an empty list from it is unknown, never "nothing".
+  if (gaps.length) return needs.length ? (running.length ? '' : 'Running could not be checked.') : lead;
+  return [!needs.length && 'Nothing needs you.', !running.length && 'Nothing is running.'].filter(Boolean).join(' ');
+}
+
+// A target can arrive before its run. Once found, a missing poll or a
+// move between sections must not replay the bell tap.
+export function bellTargetTracker() {
+  let last;
+  return (target, destination) => {
+    if (!target) last = null;
+    if (!target || !destination || target === last) return false;
+    last = target;
+    return true;
+  };
 }
 
 export function resultLine(r) {
@@ -76,8 +117,76 @@ function lead(needs, gaps) {
 }
 
 function time(r) {
-  const at = Date.parse(r.questions[0]?.asked_at ?? r.finished_at ?? r.started_at);
+  const at = Date.parse(r.questions?.[0]?.asked_at ?? r.finished_at ?? r.started_at);
   return Number.isFinite(at) ? at : -Infinity;
+}
+
+// A parked run keeps its conclusion even after a dismissal. It can still
+// be found under Problems, but it should no longer raise a warning.
+const SETTLED = new Set(['done', 'stopped', 'skipped']);
+
+function severity(row) {
+  if (row.conclusion === 'failed') return 5;
+  if (row.conclusion === 'delivery-failed') return 4;
+  if (row.conclusion === 'incomplete') return 3;
+  if (row.conclusion === 'blocked') return 2;
+  if (row.state === 'failed') return 5;
+  if (row.conclusion === 'needs-you') return 1;
+  // An outcome this page does not know is not a clean one: it is found
+  // under Problems, beside the red "state unknown" its row shows.
+  return SETTLED.has(row.conclusion) ? 0 : 1;
+}
+
+function priority(row) {
+  if (row.question_dismissed || (row.question && row.conclusion === 'needs-you')) return 0;
+  return severity(row);
+}
+
+// RunRow.name is the trigger store key. Other kinds never fold.
+function groupKey(row) {
+  return row.kind === 'trigger' && row.name ? `trigger:${row.name}` : row.key;
+}
+
+// A fold can belong to a schedule or to one of its individual attempts.
+// Use the whole feed so filtering or hiding older groups keeps both.
+export function pruneOpenRows(openRows, finished) {
+  if (!openRows.size) return;
+  const keys = new Set();
+  for (const row of finished) {
+    keys.add(groupKey(row));
+    keys.add(row.key);
+  }
+  for (const key of openRows) if (!keys.has(key)) openRows.delete(key);
+}
+
+// Filter individual runs first so a matching earlier attempt can lead its group.
+export function finishedView(rows, { outcome = 'All', schedule = '', query = '', expanded = false } = {}) {
+  const term = query.trim().toLowerCase();
+  const active = !!(term || schedule || outcome !== 'All');
+  const matches = rows.filter(row => {
+    if (schedule && (row.kind !== 'trigger' || row.name !== schedule)) return false;
+    if (term && row.kind === 'task' && isHarnessMailName(row.name)) return false;
+    if (term && !listName(row).toLowerCase().includes(term)) return false;
+    if (outcome === 'Problems') return severity(row) > 0;
+    if (outcome === 'Done') return row.state === 'done' && row.conclusion === 'done';
+    return true;
+  });
+  const byKey = new Map();
+  for (const row of matches.sort((a, b) => time(b) - time(a))) {
+    const key = groupKey(row);
+    if (!byKey.has(key)) byKey.set(key, { key, rows: [], worst: null });
+    const group = byKey.get(key);
+    // Reading the bell need not read the result. Without either mark,
+    // don't assume the owner has seen a failure.
+    const seen = row.result?.unread === false || (!row.result && row.notice?.read === true);
+    if (!seen && priority(row) > (group.worst ? priority(group.worst) : 0)) group.worst = row;
+    group.rows.push(row);
+  }
+  // Map insertion order breaks ties by the newest matching run.
+  const problem = group => !!group.worst || priority(group.rows[0]) > 0;
+  const groups = [...byKey.values()].sort((a, b) => Number(problem(b)) - Number(problem(a)));
+  const older = active ? 0 : groups.slice(RECENT).reduce((sum, group) => sum + group.rows.length, 0);
+  return { groups: older && !expanded ? groups.slice(0, RECENT) : groups, older, active, count: matches.length };
 }
 
 const MARKER_LAG_MS = 2000;
