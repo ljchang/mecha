@@ -203,6 +203,15 @@ test('the open card alone shows a clean proposal and accepts changes', () => {
 });
 
 const { default: RunQuestion } = await import('../src/lib/RunQuestion.svelte');
+test('a wait question offers its own answers and no text box', () => {
+  const q = { id: 'w', kind: 'wait', question: 'What should happen next?', options: ['Keep waiting', 'Stop'], tainted: false };
+  const html = render(RunQuestion, { props: { q, onRun: true, actions: { state: questionState() } } }).body;
+  assert.ok(html.includes('Keep waiting') && html.includes('Stop') && html.includes('Dismiss'));
+  assert.ok(!html.includes('<input') && !html.includes('answer &amp; resume'));
+  const ask = render(RunQuestion, { props: { q: { ...q, kind: 'ask' }, onRun: true, actions: { state: questionState() } } }).body;
+  assert.ok(ask.includes('<input'));
+});
+
 test('a plan without steps keeps the question warning and offers no approval', () => {
   for (const plan of [undefined, { steps: [] }]) {
     const q = { ...proposal, tainted: true, plan };

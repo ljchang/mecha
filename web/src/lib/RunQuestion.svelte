@@ -9,7 +9,8 @@
   const dismissing = $derived(q.id in replies.dismissing);
   const busy = $derived(dismissing || resuming || replies.sending[q.id]);
   const plan = $derived(q.kind === 'plan');
-  const canReply = $derived(!plan || onCard);
+  // A wait's question takes one of its own answers and no other words.
+  const canReply = $derived(q.kind === 'wait' ? false : !plan || onCard);
   const answer = $derived(replies.answers[q.id] ?? '');
   const canSubmit = $derived(!busy && answer.trim() && (!plan || planShown || answer !== 'Approve'));
 </script>
