@@ -1,6 +1,7 @@
 //! Stable board identity for the Task, actual run identity for each plan write.
 use super::{authority, SessionMemory};
-use crate::memory::{TaskDraft, TaskOperationId, TaskRef};
+use crate::memory::{Memory, RevisionRef, TaskDraft, TaskOperationId, TaskRef, TaskSession};
+use crate::workflow::StepsLink;
 use anyhow::{ensure, Result};
 
 pub(super) mod audit;
@@ -22,17 +23,30 @@ fn valid_part(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
-pub(crate) fn steps_key(task_id: &str) -> Result<String> {
+// A numeric second component cannot be confused with generation one's
+// literal "task", even if the board id itself ends in a generation number.
+pub(crate) fn steps_key(task_id: &str, generation: u64) -> Result<String> {
     ensure!(
         task_id.len() <= LIMIT - PREFIX.len() && valid_part(task_id),
         "invalid board task id"
     );
-    Ok(format!("{PREFIX}{task_id}"))
+    let key = match generation {
+        0 => anyhow::bail!("invalid steps generation"),
+        1 => format!("{PREFIX}{task_id}"),
+        n => format!("board-{n}-{task_id}"),
+    };
+    ensure!(key.len() <= LIMIT, "steps key too long");
+    Ok(key)
 }
 
 pub(crate) fn parse_steps_key(key: &str) -> Option<&str> {
-    let id = key.strip_prefix(PREFIX)?;
-    (key.len() <= LIMIT && valid_part(id)).then_some(id)
+    let (part, id) = key.strip_prefix("board-")?.split_once('-')?;
+    let generation = if part == "task" {
+        1
+    } else {
+        part.parse().ok()?
+    };
+    (steps_key(id, generation).ok()? == key).then_some(id)
 }
 
 pub(crate) fn writer_turn(session_id: &str, run_id: &str) -> Result<String> {
@@ -54,27 +68,43 @@ pub(crate) fn attachment_digest(task_id: &str, session_id: &str) -> String {
 
 /// The exact draft and operation id are part of the retry contract. A task
 /// rename or a different run must reproduce the original create receipt.
-pub(crate) fn steps_task(memory: &SessionMemory, account: &str, task_id: &str) -> Result<TaskRef> {
-    let mut db = memory.memory_with_wait(false)?;
+fn steps_task(
+    memory: &SessionMemory,
+    db: &mut Memory,
+    key: &str,
+    link: Option<&StepsLink>,
+) -> Result<(TaskSession, TaskRef)> {
     ensure!(
         db.session_schema_version()? >= 10,
         "planning is not enabled in the store"
     );
-    ensure!(
-        account == memory.request.account,
-        "wrong board task account"
-    );
-    let key = steps_key(task_id)?;
-    let session = db.task_session(account, &key, memory.access())?;
+    let task_id = parse_steps_key(key).ok_or(StepFailure::Generation)?;
+    let session = db.task_session(&memory.request.account, key, memory.access())?;
+    // Authorize a cached reference under the derived key before attempting
+    // creation. A stale or edited link must never allocate a different Task.
+    let expected = link.map(|l| TaskRef {
+        reference: RevisionRef {
+            object: l.object.clone(),
+            revision: l.revision.clone(),
+        },
+    });
+    if let Some(expected) = &expected {
+        db.task_read(&session, expected)
+            .map_err(|_| StepFailure::Generation)?;
+    }
     let receipt = db.task_create(
         &session,
-        &TaskOperationId::new(&key)?,
+        &TaskOperationId::new(key)?,
         TaskDraft {
             title: task_id.into(),
             intent: "Keep the steps for this board task.".into(),
         },
     )?;
-    Ok(receipt.task)
+    ensure!(
+        expected.is_none_or(|r| r == receipt.task),
+        StepFailure::Generation
+    );
+    Ok((session, receipt.task))
 }
 
 #[cfg(test)]
@@ -89,13 +119,32 @@ mod tests {
     #[test]
     fn board_ids_round_trip_without_aliases() -> Result<()> {
         let task = "a".repeat(117);
-        let key = steps_key(&task)?;
+        let key = steps_key(&task, 1)?;
         assert_eq!(key.len(), 128);
         assert_eq!(parse_steps_key(&key), Some(task.as_str()));
-        assert_eq!(steps_key("task-Lamps_1")?, "board-task-task-Lamps_1");
-        assert_eq!(parse_steps_key("task-lamps"), None);
+        assert_eq!(steps_key("task-Lamps_1", 1)?, "board-task-task-Lamps_1");
+        assert_eq!(steps_key("task-Lamps_1", 2)?, "board-2-task-Lamps_1");
+        assert_eq!(parse_steps_key(&steps_key(&task, 2)?), Some(task.as_str()));
+        assert_eq!(steps_key(&task, 9999)?.len(), LIMIT);
+        assert!(steps_key(&task, 10000).is_err());
+        assert_eq!(
+            parse_steps_key(&steps_key("lamps", u64::MAX)?),
+            Some("lamps")
+        );
+        for bad in [
+            "task-lamps",
+            "board-0-id",
+            "board-1-id",
+            "board-02-id",
+            "board-+2-id",
+            "board-2-",
+            "board-2-a:b",
+            "board-18446744073709551616-id",
+        ] {
+            assert_eq!(parse_steps_key(bad), None);
+        }
         for bad in ["", "a:b", "a/b", "a b", "灯", &"a".repeat(118)] {
-            assert!(steps_key(bad).is_err());
+            assert!(steps_key(bad, 1).is_err());
             assert_eq!(parse_steps_key(&format!("board-task-{bad}")), None);
         }
         let run = uuid::Uuid::new_v4().to_string();
@@ -146,8 +195,9 @@ mod tests {
                 db.enable_session_tasks()?;
             }
             assert_eq!(
-                steps_task(&memory, account, "task-lamps")
-                    .unwrap_err()
+                steps_task(&memory, &mut db, &steps_key("task-lamps", 1)?, None)
+                    .err()
+                    .unwrap()
                     .to_string(),
                 "planning is not enabled in the store"
             );
@@ -179,8 +229,8 @@ mod tests {
         let account = &memory.request.account;
         let id = "task-lamps";
         let mut db = memory.memory()?;
-        let session = db.task_session(account, &steps_key(id)?, memory.access())?;
-        let task = steps_task(&memory, account, id)?;
+        let key = steps_key(id, 1)?;
+        let (session, task) = steps_task(&memory, &mut db, &key, None)?;
         let value = db.task_read(&session, &task)?.value;
         assert_eq!(value.title, id);
         assert_eq!(value.intent, "Keep the steps for this board task.");
@@ -196,7 +246,7 @@ mod tests {
             let permit = PlanTurnPermit::from_host(&session, &task, &digest, &turn)?;
             let mut entries = Vec::new();
             for ordinal in 0..2 {
-                let derived = steps_task(&memory, account, id)?;
+                let (_, derived) = steps_task(&memory, &mut db, &key, None)?;
                 assert_eq!(derived, task);
                 let request = PlanCommitRequest {
                     occurrence: PlanOccurrence {
@@ -229,9 +279,8 @@ mod tests {
                 VerifiedPlanAudit::from_host_verified(&session, &task, &digest, &turn, entries)?;
             db.plan_reconcile_audit(&session, &task, &proof)?;
         }
-        let other = steps_task(&memory, account, "task-crates")?;
+        let (crates, other) = steps_task(&memory, &mut db, &steps_key("task-crates", 1)?, None)?;
         assert_ne!(task.reference.object, other.reference.object);
-        let crates = db.task_session(account, &steps_key("task-crates")?, memory.access())?;
         assert!(db.task_read(&crates, &task).is_err());
         assert!(db.plan_writers(&crates, &task).is_err());
         assert!(db.plan_writers(&crates, &other)?.is_empty());

@@ -68,6 +68,15 @@ impl TaskSession {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct TaskOperationConflict;
+impl std::fmt::Display for TaskOperationConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("task operation forgotten or conflicting")
+    }
+}
+impl std::error::Error for TaskOperationConflict {}
+
 pub struct TaskOperationId(String);
 impl TaskOperationId {
     pub fn new(value: &str) -> Result<Self> {
@@ -470,7 +479,7 @@ impl Memory {
         if let Some((state, saved)) = existing {
             ensure!(
                 state == "active" && saved.as_deref() == Some(&payload),
-                "task operation forgotten or conflicting"
+                TaskOperationConflict
             );
             let receipt = receipt(&tx, &key)?;
             authorize(
@@ -564,31 +573,12 @@ impl Memory {
             fresh(&tx, &expected.reference, i64::MAX)?,
             "stale task inputs"
         );
-        forget::initialize_doomed(&tx)?;
-        tx.execute(
-            "INSERT INTO doomed VALUES(?1)",
-            [&expected.reference.object],
-        )?;
-        let counts = forget::purge_seeded(&tx)?;
-        tx.execute(
-            "UPDATE meta SET security_epoch=security_epoch+1 WHERE singleton=1",
-            [],
-        )?;
-        let epoch = tx.query_row(
-            "SELECT security_epoch FROM meta WHERE singleton=1",
-            [],
-            |r| r.get(0),
-        )?;
+        let report = purge_object(&tx, &expected.reference.object)?;
         tx.commit()?;
         self.conn
             .execute_batch("VACUUM;")
             .context("task erasure committed; post-commit cleanup failed")?;
-        Ok(ForgetReport {
-            objects: counts.objects,
-            revisions: counts.revisions,
-            security_epoch: epoch,
-            scope: "local prototype database only",
-        })
+        Ok(report)
     }
     #[cfg(test)]
     pub(super) fn task_create_failing(
@@ -605,6 +595,30 @@ impl Memory {
         self.migrate_tasks(FailurePoint::Migration)
     }
 }
+/// Erase an authorized Task or just its plan, including dependent revisions
+/// and receipt contents. The caller holds the write reservation and vacuums
+/// after commit.
+pub(super) fn purge_object(tx: &rusqlite::Transaction<'_>, object: &str) -> Result<ForgetReport> {
+    forget::initialize_doomed(tx)?;
+    tx.execute("INSERT INTO doomed VALUES(?1)", [object])?;
+    let counts = forget::purge_seeded(tx)?;
+    tx.execute(
+        "UPDATE meta SET security_epoch=security_epoch+1 WHERE singleton=1",
+        [],
+    )?;
+    let epoch = tx.query_row(
+        "SELECT security_epoch FROM meta WHERE singleton=1",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(ForgetReport {
+        objects: counts.objects,
+        revisions: counts.revisions,
+        security_epoch: epoch,
+        scope: "local prototype database only",
+    })
+}
+
 fn receipt(conn: &Connection, key: &str) -> Result<TaskReceipt> {
     let (id, object, before, after, op): (String, String, Option<String>, String, String) = conn.query_row("SELECT receipt_id,task_object,before_revision,after_revision,operation FROM task_operation WHERE operation_key=?1 AND state='active'", [key], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
     let sequence = conn.query_row(

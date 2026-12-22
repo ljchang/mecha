@@ -583,9 +583,8 @@ async fn answer_and_resume(
         if let Err(error) = session.append(&Record::TaskApproval {
             block: mecha_core::message::Block::text(answer),
         }) {
-            memory.warning = Some(format!(
-                "memory: this run was not recorded ({})",
-                error.to_string().replace(['\r', '\n'], " ")
+            memory.warning = Some(super::tasks::RecordingWarning::Failed(
+                error.to_string().replace(['\r', '\n'], " "),
             ));
             memory.recording = None;
         }
@@ -619,8 +618,8 @@ async fn answer_and_resume(
         cx.budget.max_turns = Some(super::tasks::TASK_MAX_TURNS);
     }
     #[cfg(feature = "memory-prototype")]
-    if let Some((_, id, guard)) = &workflow {
-        memory.bind_task_steps(&prepared, &session, id, guard);
+    if let Some((store, id, guard)) = &workflow {
+        memory.bind_task_steps(&prepared, &session, id, guard, store, &cx.tools);
     }
     #[cfg(feature = "memory-prototype")]
     let (sent, received) = std::sync::mpsc::channel();
@@ -682,9 +681,7 @@ async fn answer_and_resume(
         );
     }
     #[cfg(feature = "memory-prototype")]
-    if let Some((store, _, _)) = &workflow {
-        memory.finish_task_steps(store);
-    }
+    memory.finish_task_steps();
     #[cfg(feature = "memory-prototype")]
     if let Some(task) = q.task_id.as_deref() {
         run_markers.clear(task);

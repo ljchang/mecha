@@ -2,7 +2,7 @@ use super::{tests::fixture, *};
 use crate::{
     agent::scripted_board_agent,
     memory::{plan::PlanView, TaskSession},
-    message::Block,
+    message::{Block, Message},
     notification::StartedBy,
     planning::{Feedback, Verification},
     session::{
@@ -29,6 +29,16 @@ struct Board {
     memory: SessionMemory,
     workflows: WorkflowStore,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scenario {
+    Ordinary,
+    Reverse,
+    Contended,
+    Compact,
+    MissingTail,
+}
+
 impl Board {
     fn new() -> Result<Self> {
         let (home, memory) = fixture()?;
@@ -55,18 +65,39 @@ impl Board {
         )
     }
     fn task(&self) -> Result<(TaskSession, TaskRef)> {
-        let account = &self.memory.request.account;
-        let db = self.memory.memory()?;
-        Ok((
-            db.task_session(account, &steps_key(ID)?, self.memory.access())?,
-            steps_task(&self.memory, account, ID)?,
-        ))
+        let link = self.workflows.get(ID)?.memory_steps;
+        let generation = link.as_ref().map_or(1, |l| l.generation);
+        steps_task(
+            &self.memory,
+            &mut self.memory.memory()?,
+            &steps_key(ID, generation)?,
+            link.as_ref(),
+        )
     }
     fn head(&self) -> Result<PlanView> {
         let (session, task) = self.task()?;
         Ok(self.memory.memory()?.plan_read(&session, &task)?.unwrap())
     }
+    fn rows(&self, s: &Session, run: &Run) -> Result<Vec<PlanView>> {
+        let (session, task) = self.task()?;
+        self.memory.memory()?.plan_turn_entries(
+            &session,
+            &task,
+            &attachment_digest(ID, &s.meta.id),
+            &run.turn,
+        )
+    }
     async fn run(&self, s: &Session, inputs: Vec<Value>, enabled: bool) -> Result<Run> {
+        self.run_scenario(s, inputs, enabled, Scenario::Ordinary)
+            .await
+    }
+    async fn run_scenario(
+        &self,
+        s: &Session,
+        inputs: Vec<Value>,
+        enabled: bool,
+        scenario: Scenario,
+    ) -> Result<Run> {
         let guard = self.workflows.start_task(
             ID,
             "Lamps",
@@ -85,7 +116,13 @@ impl Board {
                 input,
             })
             .collect();
-        let agent = scripted_board_agent(uses, vec![tool.clone(), Arc::new(Check)]);
+        let registered: Arc<dyn Tool> = if scenario == Scenario::Reverse {
+            Arc::new(DelayFirst(tool.clone()))
+        } else {
+            tool.clone()
+        };
+        let compact = matches!(scenario, Scenario::Compact | Scenario::MissingTail);
+        let agent = scripted_board_agent(uses, vec![registered, Arc::new(Check)], compact);
         let mut cx = (**agent.context()).clone();
         cx.tools = Arc::new(ToolCtx {
             workspace: s.meta.workspace.clone(),
@@ -94,12 +131,13 @@ impl Board {
         });
         let mut convo = Session::read(&s.path)?.convo;
         let before = convo.messages.clone();
-        tool.rehydrate(&PlanKey::of(&cx.tools), &before);
+        // tasks::work starts with an empty tracker even on resume.
+        assert!(tool.items_in(&PlanKey::of(&cx.tools)).is_empty());
         crate::agent::append_user_text(&mut convo.messages, "Count lamps".into());
         let definitions = serde_json::to_vec(&agent.registry().specs())?;
         let writer = if enabled {
             self.memory
-                .bind_task_steps(s, ID, guard.run_id(), &tool, &cx.tools)
+                .bind_task_steps(s, ID, guard.run_id(), &tool, &cx.tools, &self.workflows)
         } else {
             Ok(None)
         };
@@ -111,6 +149,19 @@ impl Board {
         tokio::task::yield_now().await;
         let outcome = agent.run_in(&cx, &mut convo, None).await?;
         assert_eq!(outcome.text, "Lamps counted");
+        if compact {
+            assert_eq!(outcome.compactions, 1);
+            if scenario == Scenario::MissingTail {
+                // Simulate a rewrite that lost the second batch. Its sink
+                // snapshot and execution metadata alone cannot prove it.
+                let second = convo
+                    .messages
+                    .iter()
+                    .position(|m| m.tool_uses().iter().any(|u| u.0 == "lamp-1"))
+                    .unwrap();
+                convo.messages.truncate(second);
+            }
+        }
         // Freeze only the harness call UUID and clock for byte comparisons.
         // The provider's call IDs, messages, outcomes and feedback stay real.
         if before.is_empty() {
@@ -139,14 +190,34 @@ impl Board {
         };
         s.append(&Record::Outcome(stats))?;
         let bytes = fs::read(&s.path)?;
-        let result =
-            writer.and_then(|w| w.map_or(Ok(()), |w| w.finish(&self.workflows)?.join().unwrap()));
+        let restarted = matches!(&writer, Ok(Some(w)) if w.restarted());
+        let turn = writer_turn(&s.meta.id, guard.run_id())?;
+        let result = if scenario == Scenario::Contended {
+            use std::time::{Duration, Instant};
+            let pin = audit::checkpoint(&self.memory, &turn)?;
+            let mut other = self.memory.memory()?;
+            let lock = other.reserve_board_write()?;
+            let worker = writer?.unwrap().finish()?;
+            // BEGIN IMMEDIATE permits the worker's reads. Wait for it to
+            // pin the transcript before timing the collision at plan_commit.
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !pin.exists() && !worker.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(pin.exists() && !worker.is_finished());
+            lock.commit()?;
+            worker.join().unwrap()
+        } else {
+            writer.and_then(|w| w.map_or(Ok(0), |w| w.finish()?.join().unwrap()))
+        };
         assert_eq!(bytes, fs::read(&s.path)?);
         self.workflows
             .finish_task(ID, guard.run_id(), false, vec![], vec![], date())?;
         Ok(Run {
-            turn: writer_turn(&s.meta.id, guard.run_id())?,
+            turn,
             result,
+            restarted,
             transcript: bytes,
             answer: outcome.text,
         })
@@ -154,9 +225,35 @@ impl Board {
 }
 struct Run {
     turn: String,
-    result: Result<(), StepFailure>,
+    result: Result<usize, StepFailure>,
+    restarted: bool,
     transcript: Vec<u8>,
     answer: String,
+}
+
+// Make the second call take the ordinary tracker lock first. The
+// transcript still has the provider's authored order.
+struct DelayFirst(Arc<TodoTool>);
+#[async_trait::async_trait]
+impl Tool for DelayFirst {
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+    fn description(&self) -> &str {
+        self.0.description()
+    }
+    fn input_schema(&self) -> Value {
+        self.0.input_schema()
+    }
+    fn read_only(&self) -> bool {
+        self.0.read_only()
+    }
+    async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
+        if ctx.call_id.as_deref() == Some("lamp-0") {
+            tokio::task::yield_now().await;
+        }
+        self.0.call(input, ctx).await
+    }
 }
 
 struct Check;
@@ -213,7 +310,7 @@ async fn fresh_resume_fresh_share_audited_task_and_forget_any_writer() -> Result
         let chat_session = Session::create(
             first.path.parent().unwrap(),
             SessionMeta {
-                id: steps_key(ID)?,
+                id: steps_key(ID, 1)?,
                 kind: Some(SessionKind::Chat),
                 ..first.meta.clone()
             },
@@ -262,6 +359,160 @@ async fn fresh_resume_fresh_share_audited_task_and_forget_any_writer() -> Result
 }
 
 #[tokio::test]
+async fn fresh_runs_keep_frozen_checks_only_in_storage() -> Result<()> {
+    for different in [false, true] {
+        let b = Board::new()?;
+        let first = b.session("first")?;
+        b.run(&first, vec![lamps("in_progress"), lamps("completed")], true)
+            .await?
+            .result?;
+        let prior = b.head()?;
+        let frozen = &prior.value.request.snapshot.declarations["Count lamps"];
+        assert!(frozen.frozen);
+        let mut input = json!({"items":[{"content":"Count lamps","status":"pending"}]});
+        if different {
+            input["items"][0]["check"] = json!("weigh lamps");
+        }
+        let second = b.session("second")?;
+        let control =
+            Session::create(&b.home.canonicalize()?.join("control"), second.meta.clone())?;
+        let off = b.run(&control, vec![input.clone()], false).await?;
+        let on = b.run(&second, vec![input.clone()], true).await?;
+        assert_eq!(on.result?, usize::from(different));
+        assert_eq!(on.transcript, off.transcript);
+        assert_eq!(on.answer, off.answer);
+        let head = b.head()?;
+        assert!(head.audited);
+        assert_eq!(head.value.task, prior.value.task);
+        let request = &head.value.request;
+        assert_eq!(request.occurrence.turn_id, on.turn);
+        assert_eq!(request.input_json, input.to_string());
+        assert_eq!(&request.snapshot.declarations["Count lamps"], frozen);
+        assert_eq!(
+            request.snapshot.items[0].check.as_ref(),
+            Some(&frozen.check)
+        );
+        // Re-listing a pending step carries no historical verification.
+        // Even the stricter chat feedback reader must accept this row.
+        crate::tool::todo::memory::validate_durable_request(request)?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_short_write_lock_during_flush_preserves_the_whole_list() -> Result<()> {
+    let b = Board::new()?;
+    let s = b.session("contended")?;
+    let inputs = vec![lamps("in_progress"), lamps("completed")];
+    let run = b
+        .run_scenario(&s, inputs.clone(), true, Scenario::Contended)
+        .await?;
+    run.result?;
+    let rows = b.rows(&s, &run)?;
+    assert_eq!(rows.len(), inputs.len());
+    for (row, input) in rows.iter().zip(inputs) {
+        assert!(row.audited);
+        assert_eq!(row.value.request.input_json, input.to_string());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn compaction_audits_only_this_runs_writes_once_and_requires_the_rewritten_tail() -> Result<()>
+{
+    for scenario in [Scenario::Compact, Scenario::MissingTail] {
+        let b = Board::new()?;
+        let s = b.session("compact")?;
+        // Leave enough history to summarise, then a prior todo with a
+        // reused provider id that survives in the six-message tail.
+        s.append_messages(&[
+            Message::user("Open the store"),
+            Message::assistant(vec![Block::text("Open")]),
+            Message::user("Check the shelves"),
+            Message::assistant(vec![Block::text("Checked")]),
+        ])?;
+        let prior = b.run(&s, vec![crates()], false).await?;
+        let inputs = vec![lamps("in_progress"), lamps("completed")];
+        let run = b.run_scenario(&s, inputs.clone(), true, scenario).await?;
+        let records =
+            crate::memory_session::recording::records(&run.transcript[prior.transcript.len()..])?;
+        let rewrites: Vec<_> = records
+            .iter()
+            .filter_map(|r| match r {
+                Record::Rewrite { messages } => Some(messages),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rewrites.len(), 1);
+        let retained: Vec<_> = rewrites[0]
+            .iter()
+            .flat_map(Message::tool_uses)
+            .filter(|u| u.1 == "todo")
+            .map(|u| u.2.clone())
+            .collect();
+        let expected = if scenario == Scenario::Compact {
+            run.result?;
+            &inputs[..]
+        } else {
+            assert_eq!(run.result, Err(StepFailure::Unverified));
+            &inputs[..1]
+        };
+        assert_eq!(retained[0], crates());
+        assert_eq!(&retained[1..], expected);
+        let rows = b.rows(&s, &run)?;
+        assert_eq!(rows.len(), expected.len());
+        for (i, (row, input)) in rows.iter().zip(expected).enumerate() {
+            assert!(row.audited);
+            let request = &row.value.request;
+            assert_eq!(request.occurrence.ordinal, i as u32);
+            assert_eq!(request.provider_call_id, format!("lamp-{i}"));
+            assert_eq!(request.input_json, input.to_string());
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn extending_a_parked_user_turn_preserves_the_following_write() -> Result<()> {
+    let b = Board::new()?;
+    let s = b.session("extend")?;
+    s.append_messages(&[Message::user("Which lamps?")])?;
+    let run = b.run(&s, vec![lamps("pending")], true).await?;
+    run.result?;
+    let records = crate::memory_session::recording::records(&run.transcript)?;
+    assert!(records
+        .iter()
+        .any(|r| matches!(r, Record::Extend { index: 0, .. })));
+    let rows = b.rows(&s, &run)?;
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].audited);
+    assert_eq!(
+        rows[0].value.request.input_json,
+        lamps("pending").to_string()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn reversed_batch_never_commits_a_snapshot_to_the_wrong_call() -> Result<()> {
+    let b = Board::new()?;
+    let run = b
+        .run_scenario(
+            &b.session("reverse")?,
+            vec![lamps("pending"), crates()],
+            true,
+            Scenario::Reverse,
+        )
+        .await?;
+    assert_eq!(run.result, Err(StepFailure::Order));
+    let (session, task) = b.task()?;
+    let db = b.memory.memory()?;
+    assert!(db.plan_read(&session, &task)?.is_none());
+    assert!(db.plan_writers(&session, &task)?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_store_failure_never_changes_the_ordinary_run() -> Result<()> {
     for boundary in ["bind", "commit", "reconcile"] {
         let b = Board::new()?;
@@ -286,33 +537,120 @@ async fn a_store_failure_never_changes_the_ordinary_run() -> Result<()> {
 
 #[tokio::test]
 async fn recover_only_the_original_writers_transcript_on_next_bind() -> Result<()> {
-    for corrupt in [false, true] {
+    for damage in [
+        "none",
+        "moved",
+        "pruned",
+        "truncated",
+        "changed",
+        "oversized",
+    ] {
         let b = Board::new()?;
         let db = b.memory.memory()?;
         db.fail_board_write("reconcile")?;
         let old = b.session("crates")?;
         let a = b.run(&old, vec![crates()], true).await?;
         assert_eq!(a.result, Err(StepFailure::Unavailable));
-        db.fail_board_write("clear")?;
         let (session, task) = b.task()?;
         assert_eq!(db.plan_pending(&session, &task)?.len(), 1);
-        if corrupt {
-            fs::write(
+        // A store failure on recovery must never retire valid evidence.
+        if damage == "none" {
+            let retry = b.run(&b.session("busy")?, vec![crates()], true).await?;
+            assert_eq!(retry.result, Err(StepFailure::Unavailable));
+            assert_eq!(db.plan_pending(&session, &task)?.len(), 1);
+        }
+        db.fail_board_write("clear")?;
+        match damage {
+            "none" => old.append(&Record::Taint(Default::default()))?,
+            "oversized" => {
+                // A longer append after a valid pin is harmless. Simulate
+                // an older writer whose pinned range exceeds today's cap.
+                let pin = audit::checkpoint(&b.memory, &a.turn)?;
+                let mut source: Value = serde_json::from_slice(&fs::read(&pin)?)?;
+                source["end"] = json!(authority::SOURCE_MAX + 1);
+                fs::write(pin, serde_json::to_vec(&source)?)?;
+            }
+            "moved" => fs::rename(&old.path, b.home.join("archive"))?,
+            "pruned" => fs::remove_file(&old.path)?,
+            "truncated" => fs::write(&old.path, b"")?,
+            "changed" => fs::write(
                 &old.path,
                 fs::read_to_string(&old.path)?.replace("Pack crates", "Pack lamps!"),
-            )?;
+            )?,
+            _ => unreachable!(),
         }
-        old.append(&Record::Taint(Default::default()))?;
         let next = b.run(&b.session("lamps")?, vec![crates()], true).await?;
-        if corrupt {
-            assert_eq!(next.result, Err(StepFailure::Unverified));
-            assert_eq!(db.plan_writers(&session, &task)?, [a.turn]);
-        } else {
-            next.result?;
+        next.result?;
+        if damage == "none" {
+            assert!(!next.restarted);
             assert!(db.plan_pending(&session, &task)?.is_empty());
             assert_eq!(db.plan_writers(&session, &task)?, [a.turn, next.turn]);
+            continue;
         }
+        assert!(next.restarted);
+        assert!(db.task_read(&session, &task).is_err());
+        assert!(db.plan_read(&session, &task).is_err());
+        let link = b.workflows.get(ID)?.memory_steps.unwrap();
+        assert_eq!(link.generation, 2);
+        let (current, replacement) = b.task()?;
+        assert_ne!(replacement.reference.object, task.reference.object);
+        assert_eq!(link.object, replacement.reference.object);
+        assert_eq!(link.revision, replacement.reference.revision);
+        let head = db.plan_read(&current, &replacement)?.unwrap();
+        assert!(head.audited);
+        assert_eq!(head.value.request.occurrence.turn_id, next.turn);
+        let third = b
+            .run(&b.session("third")?, vec![lamps("pending")], true)
+            .await?;
+        third.result?;
+        assert!(!third.restarted);
+        assert_eq!(b.workflows.get(ID)?.memory_steps, Some(link));
+        assert_eq!(
+            db.plan_writers(&current, &replacement)?,
+            [next.turn, third.turn]
+        );
+        assert!(db.plan_pending(&current, &replacement)?.is_empty());
+        // A new workflow cannot guess which later generation was current.
+        fs::remove_file(b.home.join("workflows").join(format!("{ID}.json")))?;
+        let before = db.snapshot()?.sequence;
+        let lost = b.run(&b.session("lost")?, vec![crates()], true).await?;
+        assert_eq!(lost.result, Err(StepFailure::Generation));
+        assert_eq!(before, db.snapshot()?.sequence);
+        b.memory.forget_session("crates")?;
+        db.task_read(&current, &replacement)?;
+        b.memory.forget_session("lamps")?;
+        assert!(db.task_read(&current, &replacement).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn oversized_transcript_and_changed_workflow_have_distinct_reasons() -> Result<()> {
+    let b = Board::new()?;
+    let native = b.session("lamps")?;
+    let guard = b.workflows.start_task(
+        ID,
+        "Lamps",
+        "lamps",
+        &native.meta.workspace,
+        StartedBy::Owner,
+        date(),
+    )?;
+    let tool = TodoTool::new();
+    let ctx = ToolCtx::default();
+    let bind = |run: &str| {
+        b.memory
+            .bind_task_steps(&native, ID, run, &tool, &ctx, &b.workflows)
+    };
+    assert!(matches!(bind("changed"), Err(StepFailure::Workflow)));
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&native.path)?
+        .set_len(authority::SOURCE_MAX as u64 + 1)?;
+    assert!(matches!(
+        bind(guard.run_id()),
+        Err(StepFailure::TranscriptSize)
+    ));
     Ok(())
 }
 
@@ -359,7 +697,7 @@ fn binding_before_planning_is_a_silent_no_op() -> Result<()> {
         }
         assert!(b
             .memory
-            .bind_task_steps(&native, ID, "first", &tool, &ctx)?
+            .bind_task_steps(&native, ID, "first", &tool, &ctx, &b.workflows)?
             .is_none());
         assert!(tool.step_sink.get(&PlanKey::of(&ctx)).is_none());
         assert_eq!(db.session_schema_version()?, version);

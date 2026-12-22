@@ -87,8 +87,8 @@ impl Server {
                 input: input.clone(),
             })
             .collect();
-        let agent =
-            scripted_board_agent(calls, vec![self.tool.clone(), reader]).with_dynamic_goals();
+        let agent = scripted_board_agent(calls, vec![self.tool.clone(), reader], false)
+            .with_dynamic_goals();
         let specs = serde_json::to_vec(&agent.registry().specs())?;
         // Hide the earlier seal from step recovery only. The ordinary
         // recorder and recall independently require that same seal.
@@ -209,25 +209,26 @@ async fn shared_web_tool_audits_each_native_session_in_authored_order_and_forget
 }
 
 #[tokio::test]
-async fn next_web_begin_recovers_only_the_sealed_span_and_blocks_unverifiable_rows() -> Result<()> {
+async fn web_recovery_retries_store_failures_and_audits_only_the_sealed_span() -> Result<()> {
     let server = Server::new()?;
     server.memory.enable_planning()?;
     let (s, mut chat) = server.chat()?;
-    let db = server.memory.memory()?;
+    let mut db = server.memory.memory()?;
     db.fail_board_write("reconcile")?;
     let first = server
         .run(&mut chat, &s, "left", "Count lamps", None)
         .await?;
     server.steps.drain();
-    db.fail_board_write("clear")?;
     let (session, task) = server.task(&s.meta.id)?;
-    assert_eq!(db.plan_pending(&session, &task)?.len(), 2);
-    let (_, run) = parse_writer_turn(&first).unwrap();
-    let path = server.memory.authority.file(run, "chat-seal-hash")?;
+    let pending = db.plan_pending(&session, &task)?;
+    assert_eq!(pending.len(), 2);
+    // The SQL failure persists through recovery. Keep the original list.
     server
-        .run(&mut chat, &s, "left", "Count crates", Some(&path))
+        .run(&mut chat, &s, "left", "Count crates", None)
         .await?;
     server.steps.drain();
+    db.fail_board_write("clear")?;
+    assert_eq!(db.plan_pending(&session, &task)?, pending);
     assert_eq!(db.plan_writers(&session, &task)?, [first]);
     assert_eq!(db.plan_pending(&session, &task)?.len(), 2);
     drop(chat);
@@ -247,7 +248,76 @@ async fn next_web_begin_recovers_only_the_sealed_span_and_blocks_unverifiable_ro
     let head = db.plan_read(&session, &task)?.unwrap();
     assert!(head.audited);
     assert_eq!(head.value.request.snapshot.items[0].content, "Count lamps");
+    // A stale pending receipt cannot retire an already reconciled head.
+    assert!(db
+        .retire_pending_plan(&session, &task, &resumed.digest, &pending[1])
+        .is_err());
+    assert_eq!(db.plan_read(&session, &task)?, Some(head));
     assert_eq!(server.steps.warned.lock().unwrap().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn unverifiable_web_steps_restart_under_the_same_native_task_and_survive_resume() -> Result<()>
+{
+    let server = Server::new()?;
+    server.memory.enable_planning()?;
+    let (s, mut chat) = server.chat()?;
+    let db = server.memory.memory()?;
+    server
+        .run(&mut chat, &s, "left", "Count lamps", None)
+        .await?;
+    server.steps.drain();
+    db.fail_board_write("reconcile")?;
+    let interrupted = server
+        .run(&mut chat, &s, "left", "Count crates", None)
+        .await?;
+    server.steps.drain();
+    db.fail_board_write("clear")?;
+    let (session, task) = server.task(&s.meta.id)?;
+    let old = db.plan_read(&session, &task)?.unwrap();
+    assert!(!old.audited);
+    let (_, run) = parse_writer_turn(&interrupted).unwrap();
+    let path = server.memory.authority.file(run, "chat-seal-hash")?;
+    let next = server
+        .run(&mut chat, &s, "left", "Count gaskets", Some(&path))
+        .await?;
+    server.steps.drain();
+    assert_eq!(server.task(&s.meta.id)?.1, task);
+    assert!(db.plan_pending(&session, &task)?.is_empty());
+    assert!(db
+        .plan_turn_entries(&session, &task, &chat.digest, &interrupted)?
+        .is_empty());
+    assert_eq!(db.plan_writers(&session, &task)?, [next.clone()]);
+    let head = db.plan_read(&session, &task)?.unwrap();
+    assert_ne!(head.reference.object, old.reference.object);
+    assert!(head.audited);
+    assert_eq!(head.value.request.snapshot.declarations.len(), 1);
+    assert!(head.value.request.snapshot.declarations["Count gaskets"].frozen);
+
+    drop(chat);
+    let mut resumed = server
+        .memory
+        .clone()
+        .attach_open_web_chat(&s, ChatAttachMode::Resume)?;
+    // The transcript still remembers the old completion. The new stored list
+    // first sees it open, then completed, under a different routing key.
+    let later = server
+        .run(&mut resumed, &s, "right", "Count lamps", None)
+        .await?;
+    server.steps.drain();
+    let rows = db.plan_turn_entries(&session, &task, &resumed.digest, &later)?;
+    assert_eq!(rows.len(), 2);
+    assert!(rows
+        .iter()
+        .all(|row| row.audited && row.reference.object == head.reference.object));
+    assert!(!rows[0].value.request.snapshot.declarations["Count lamps"].frozen);
+    assert!(rows[1].value.request.snapshot.declarations["Count lamps"].frozen);
+    assert_eq!(db.plan_writers(&session, &task)?, [next, later]);
+    drop(resumed);
+    server.memory.forget_session(&s.meta.id)?;
+    assert!(db.task_read(&session, &task).is_err());
+    assert!(db.plan_read(&session, &task).is_err());
     Ok(())
 }
 
@@ -262,7 +332,7 @@ async fn old_schema_warns_once_and_keeps_recording_web_turns() -> Result<()> {
         server.steps.drain();
         assert_eq!(
             *server.steps.warned.lock().unwrap(),
-            BTreeSet::from([s.meta.id.clone()])
+            BTreeSet::from([(s.meta.id.clone(), StepFailure::Disabled)])
         );
     }
     assert_eq!(server.memory.memory()?.session_schema_version()?, 8);

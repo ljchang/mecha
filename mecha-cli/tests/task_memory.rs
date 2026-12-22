@@ -625,19 +625,18 @@ fn board_steps_bind_even_when_the_asking_run_has_no_observation() {
 
     let board = Board::new(true, "todo");
     let home = board.root.join(".mecha");
-    let only_warning = |stderr: &str, reason: &str| {
+    let check_warnings = |stderr: &str, expected: &[&str]| {
         let lines: Vec<_> = stderr
             .lines()
             .filter(|s| s.starts_with("memory:"))
             .collect();
-        assert_eq!(
-            lines,
-            [format!("memory: steps were not stored ({reason})")],
-            "{stderr}"
-        );
+        assert_eq!(lines, expected, "{stderr}");
     };
     let (_, stderr) = success(board.command().args(["tasks", "work", "task-1"]));
-    only_warning(&stderr, "the store is unavailable");
+    check_warnings(
+        &stderr,
+        &["memory: steps were not stored (the store is unavailable)"],
+    );
     let (session, _) = Session::list(&home.join("sessions"))
         .unwrap()
         .pop()
@@ -678,6 +677,9 @@ fn board_steps_bind_even_when_the_asking_run_has_no_observation() {
         ["tasks", "work", "task-1", "--resume", &session.id].as_slice(),
     ] {
         let (_, stderr) = success(board.command().args(args));
-        only_warning(&stderr, "another writer holds this task's list");
+        check_warnings(&stderr, &[
+            "memory: steps were not stored (another writer holds this task's list)",
+            "memory: this run was not recorded (this task's earlier runs were not recorded, so later ones cannot be)",
+        ]);
     }
 }

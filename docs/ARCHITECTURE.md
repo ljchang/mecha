@@ -16624,15 +16624,27 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   cycle back into their own Task object.
 - **Board steps belong to the board task across sessions.** With memory
   and planning enabled, task work and answered questions mirror ordinary
-  `todo` writes to one `board-task-<task id>` Task. `TaskSteps` keeps the
-  snapshot and frozen checks in write order. Once the harness settles the
-  checks, each revision carries the actual call id, input, result and feedback.
+  `todo` writes. `tasks::work` starts with an empty tracker. When a step
+  returns by content, `TaskSteps` carries its frozen declaration and check
+  into the stored snapshot alone and counts conflicting checks. The call
+  id, input, result and settled feedback still describe what ran. A batch
+  that reaches the tracker out of order stops at the first mismatch.
   A version-zero writer digest marks the absence of chat goal ingress.
   The session and workflow run identify the writer. A temporary fingerprint
-  pins that run's transcript range for audit, including recovery at the next
-  bind. A failure stops mirroring and reports once. The run and transcript
-  continue unchanged. Forgetting any writer removes the entire Task because
-  every later revision depends on its predecessors.
+  pins that run's transcript range for audit at flush or the next bind.
+  If an earlier pending write cannot be verified, forget the entire steps
+  Task and start a new list immediately. Never invent an audit. A database
+  failure leaves verification for another bind.
+
+  The Task session and create operation use `board-task-<id>` for generation
+  one and `board-<n>-<id>` for later generations, with canonical decimal
+  `n` from `StepsLink.generation`. The first key remains the lease across
+  generations. Check the 128-byte bound before retirement. Losing the
+  workflow after a restart leaves the generation unknown. The forgotten
+  first create receipt blocks reuse, so the mirror reports once and writes
+  nothing. Forgetting any writer removes that generation's Task because
+  later revisions depend on it. The run and transcript continue unchanged.
+  A pending recording always prints its retry command, even on a steps failure.
 - **A remembered web turn saves steps under its native session id.**
   The server shares one `TodoTool`, so `OrdinaryMemory::begin` routes its
   observer by `PlanKey::Conversation` only for a remembered turn. Resumed
@@ -16641,8 +16653,14 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   and queues recovery and writes in order, outside the answer path. Each
   writer names the session and `ChatMemoryTurn::run_id`. Only that turn's
   sealed span can attest its calls, results, settled feedback and goal
-  decisions. An unverifiable pending row blocks later writes until recovery
-  succeeds. Forgetting the session removes its plan. The panel still
+  decisions. If an earlier turn's pending steps cannot be verified, retire
+  the plan and its receipts under the lease and report the restart on
+  server stderr. Keep the Task and its create receipt. Forgetting that
+  receipt would permanently block reuse of the native session id. A new
+  turn has its own operation keys and starts a fresh plan on its first
+  write. Only declarations witnessed in this list can enter its history.
+  A transient I/O or store failure leaves recovery for another turn.
+  Forgetting the session removes the Task and its plan. The panel still
   restores from the transcript.
 - **A durable todo publishes all effects together.** `tool::todo_memory` stages
   tracker state, declarations, counters, goal deltas, feedback and exact echo
