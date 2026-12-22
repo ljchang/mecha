@@ -90,6 +90,30 @@ impl Memory {
              OR (o.kind='task' AND json_extract(r.payload,'$.data.session_id')=?2)",
             [&prefix, session],
         )?;
+        // Board Tasks span native sessions. Seed them under the same
+        // write reservation as the purge, including still-pending writers.
+        #[cfg(feature = "memory-prototype")]
+        if task::version(&tx)? >= 10 {
+            let mut writers = tx.prepare(
+                "SELECT DISTINCT p.task_object,json_extract(r.payload,'$.data.session_id'),p.turn_id
+                 FROM plan_operation p JOIN revision r ON r.object_id=p.task_object
+                 WHERE p.state IN ('pending','audited')
+                   AND substr(p.turn_id,1,length(?1))=?1",
+            )?;
+            let mut rows = writers.query([&prefix])?;
+            while let Some(row) = rows.next()? {
+                use crate::memory_session::task_steps::{parse_steps_key, parse_writer_turn};
+                if parse_steps_key(&row.get::<_, String>(1)?).is_some()
+                    && parse_writer_turn(&row.get::<_, String>(2)?)
+                        .is_some_and(|(id, _)| id == session)
+                {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO doomed VALUES (?1)",
+                        [row.get::<_, String>(0)?],
+                    )?;
+                }
+            }
+        }
         // Suppress even an unseen source before the purge. The same write
         // reservation covers this marker and the graph writer's check.
         let graph = concept_graph::suppress_session(&tx, &self.instance, session)?;

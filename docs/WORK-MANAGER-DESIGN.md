@@ -620,6 +620,7 @@ that design, it says so, and it is built once.
    move to the memory store.
    **2026-12-21.** Each board run can now record an observation, including parked and resumed runs. Only fresh `reach-someone` and `assemble-and-draft` runs get earlier evidence automatically, at the cost of page fetches when it includes outside content.
    **2026-12-21.** The prerequisites for storing steps in memory are built. The step list still comes from the transcript.
+   **2026-12-21.** Task runs write the stored step list. The card still reads the transcript. Chat attachment is not built yet.
 7. **Asks as one list**, and their listing in the morning briefing. The
    bell is the channel (W5); the briefing only lists what is still open
    (W9). This is the Needs you section

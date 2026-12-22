@@ -364,7 +364,26 @@ pub(super) fn connect_existing(
     access: &StorageAccess,
     flags: OpenFlags,
 ) -> Result<Connection> {
+    connect_with_wait(path, access, flags, true)
+}
+
+pub(crate) fn sqlite_contention(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
+pub(super) fn connect_with_wait(
+    path: &Path,
+    access: &StorageAccess,
+    flags: OpenFlags,
+    wait: bool,
+) -> Result<Connection> {
     let conn = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+    if !wait {
+        conn.busy_timeout(std::time::Duration::ZERO)?;
+    }
     if let Some(secret) = &access.0 {
         let version: String = conn
             .query_row("PRAGMA cipher_version", [], |row| row.get(0))
@@ -398,8 +417,13 @@ pub(super) fn connect_existing(
         conn.query_row("SELECT count(*) FROM main.sqlite_schema", [], |row| {
             row.get::<_, i64>(0)
         })
-        .map_err(|_| {
-            anyhow::anyhow!("encrypted memory schema unavailable with the selected key")
+        .map_err(|error| {
+            // A competing exclusive lock says nothing about the selected key.
+            if sqlite_contention(&error) {
+                error.into()
+            } else {
+                anyhow::anyhow!("encrypted memory schema unavailable with the selected key")
+            }
         })?;
     }
     Ok(conn)

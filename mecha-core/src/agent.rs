@@ -9120,8 +9120,44 @@ pub(crate) fn emit(events: &Option<UnboundedSender<AgentEvent>>, event: AgentEve
     }
 }
 
+#[cfg(all(test, feature = "memory-prototype"))]
+pub(crate) use tests::scripted_board_agent;
+
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "memory-prototype")]
+    pub(crate) fn scripted_board_agent(
+        mut calls: Vec<Block>,
+        tools: Vec<Arc<dyn Tool>>,
+        compact: bool,
+    ) -> Agent {
+        let mut turns = Vec::new();
+        if compact {
+            // Only the first turn crosses the threshold. The next response
+            // answers the summariser before the remaining calls run.
+            let mut first = assistant(vec![calls.remove(0)], StopReason::ToolUse);
+            first.usage.input_tokens = 1_000;
+            turns.push(first);
+            turns.push(assistant(
+                vec![Block::text("Earlier work")],
+                StopReason::EndTurn,
+            ));
+        }
+        turns.push(assistant(calls, StopReason::ToolUse));
+        turns.push(assistant(
+            vec![Block::text("Lamps counted")],
+            StopReason::EndTurn,
+        ));
+        let (mut agent, _) = agent_with_tools(turns, tools, PermissionMode::Allow);
+        if compact {
+            agent.cfg.compact_at_tokens = Some(500);
+            agent.cfg.compact_keep_recent = 6;
+            agent.cfg.predictive_compaction = false;
+            agent.cfg.compact_validate = false;
+        }
+        agent
+    }
+
     include!("agent_completion_tests.rs");
     include!("agent_call_tests.rs");
     #[cfg(feature = "memory-prototype")]

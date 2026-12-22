@@ -873,6 +873,7 @@ fn delivery_item(
 
 /// All mutations take one process-wide file lock and atomically replace a record.
 /// A reader never creates a store. Corruption is an error, never an empty queue.
+#[cfg_attr(feature = "memory-prototype", derive(Clone))]
 pub struct WorkflowStore {
     root: PathBuf,
 }

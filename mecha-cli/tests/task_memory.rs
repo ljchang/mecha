@@ -283,6 +283,52 @@ fn task_memory_only_the_enabled_fresh_task_reports_an_unopenable_store() {
 
 #[cfg(feature = "memory-prototype")]
 #[test]
+fn handed_over_chat_only_warns_about_steps_when_the_store_will_not_open() {
+    use mecha_core::session::{Session, SessionKind, SessionMeta};
+    // CI exports MECHA_SESSION_KIND=test. This process creates the header
+    // before Board::command clears the child's environment.
+    mecha_core::session::ignore_kind_env_for_tests();
+    for builtin in ["fs_read", "todo"] {
+        let board = Board::new(true, builtin);
+        let session = Session::create(
+            &board.root.join(".mecha/sessions"),
+            SessionMeta {
+                id: Session::new_id(),
+                created_at: chrono::Utc::now(),
+                model: "fixture".into(),
+                provider: "fixture".into(),
+                title: None,
+                workspace: board.root.join("work"),
+                kind: Some(SessionKind::Chat),
+            },
+        )
+        .unwrap();
+        assert_eq!(session.meta.kind, Some(SessionKind::Chat));
+        let (_, stderr) = success(board.command().args([
+            "tasks",
+            "work",
+            "task-1",
+            "--resume",
+            &session.meta.id,
+        ]));
+        let lines: Vec<_> = stderr
+            .lines()
+            .filter(|s| s.starts_with("memory:"))
+            .collect();
+        if builtin == "todo" {
+            assert_eq!(
+                lines,
+                ["memory: steps were not stored (the store is unavailable)"],
+                "{stderr}"
+            );
+        } else {
+            assert!(lines.is_empty(), "{stderr}");
+        }
+    }
+}
+
+#[cfg(feature = "memory-prototype")]
+#[test]
 fn question_resume_keeps_only_the_authenticated_answer_local() {
     use mecha_core::questions::{QuestionKind, QuestionStore};
     let board = Board::new(true, "fs_read");
@@ -615,4 +661,71 @@ fn continuing_a_contact_task_does_not_repeat_delivery() {
             .command()
             .args(["questions", "answer", &question.id, "The lamps in crates"]),
     );
+}
+
+#[cfg(feature = "memory-prototype")]
+#[test]
+fn board_steps_bind_even_when_the_asking_run_has_no_observation() {
+    use mecha_core::{questions::QuestionStore, session::Session};
+    use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
+
+    let board = Board::new(true, "todo");
+    let home = board.root.join(".mecha");
+    let check_warnings = |stderr: &str, expected: &[&str]| {
+        let lines: Vec<_> = stderr
+            .lines()
+            .filter(|s| s.starts_with("memory:"))
+            .collect();
+        assert_eq!(lines, expected, "{stderr}");
+    };
+    let (_, stderr) = success(board.command().args(["tasks", "work", "task-1"]));
+    check_warnings(
+        &stderr,
+        &["memory: this run was not recorded and its steps were not stored (the store is unavailable)"],
+    );
+    let (session, _) = Session::list(&home.join("sessions"))
+        .unwrap()
+        .pop()
+        .unwrap();
+    let questions = QuestionStore::open(home.join("questions")).unwrap();
+    let question = questions
+        .park(
+            "Which lamps?",
+            vec![],
+            &session.id,
+            Some("task-1".into()),
+            Some(session.workspace),
+            Default::default(),
+            None,
+        )
+        .unwrap();
+
+    // The answer has no observation seal to continue. A competing writer
+    // makes the independent bind observable without any provider request.
+    success(board.command().args(["memory-session", "init"]));
+    success(board.command().args(["memory-session", "enable-planning"]));
+    let key = board.root.join("key");
+    fs::write(&key, "board-task-task-1").unwrap();
+    let digest = mecha_core::fetch::sha256_file(&key).unwrap();
+    let lock = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(board.authority().join(format!("{digest}.chat-lock")))
+        .unwrap();
+    // SAFETY: the owned file stays open through both child runs.
+    assert_eq!(
+        unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+        0
+    );
+    for args in [
+        ["questions", "answer", &question.id, "The green lamps"].as_slice(),
+        ["tasks", "work", "task-1", "--resume", &session.id].as_slice(),
+    ] {
+        let (_, stderr) = success(board.command().args(args));
+        check_warnings(&stderr, &[
+            "memory: steps were not stored (another writer holds this task's list)",
+            "memory: this run was not recorded (this task's earlier runs were not recorded, so later ones cannot be)",
+        ]);
+    }
 }

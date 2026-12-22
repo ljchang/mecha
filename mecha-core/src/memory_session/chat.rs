@@ -13,7 +13,7 @@ use std::{
 };
 #[path = "chat_recording.rs"]
 mod capture;
-mod task_audit;
+pub(super) mod task_audit;
 pub(crate) mod task_host;
 pub(crate) mod task_plan;
 mod task_start;
@@ -281,12 +281,16 @@ struct ChatSeal {
     attempts: Vec<authority::Attempt>,
     payload: HostCapture,
 }
-struct Lease {
+#[derive(Debug, thiserror::Error)]
+#[error("chat memory conversation already attached")]
+pub(super) struct LeaseBusy;
+
+pub(super) struct Lease {
     file: File,
     path: PathBuf,
 }
 impl Lease {
-    fn acquire(a: &Authority, session: &str) -> Result<Self> {
+    pub(super) fn acquire(a: &Authority, session: &str) -> Result<Self> {
         a.validate()?;
         let path = a.root.join(format!(
             "{}.chat-lock",
@@ -305,13 +309,13 @@ impl Lease {
         // SAFETY: owned descriptor; nonblocking so a second attachment refuses.
         ensure!(
             unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
-            "chat memory conversation already attached"
+            LeaseBusy
         );
         let result = Self { file, path };
         result.validate()?;
         Ok(result)
     }
-    fn validate(&self) -> Result<()> {
+    pub(super) fn validate(&self) -> Result<()> {
         authority::private(&self.path, false)?;
         let named = open_nofollow(&self.path, false)?.metadata()?;
         let held = self.file.metadata()?;

@@ -15,9 +15,9 @@ pub use recall::{
 };
 mod recording;
 mod task;
-#[cfg_attr(not(test), allow(dead_code))] // No board run reads or writes steps yet.
 pub(crate) mod task_steps;
 pub use task::TaskOpening;
+pub use task_steps::{StepFailure, StepReport, StepRestart, TaskSteps};
 pub mod router;
 pub mod surface;
 use crate::{
@@ -121,6 +121,7 @@ impl SessionMemoryRun {
         &self.id
     }
 }
+#[derive(Clone)]
 pub struct SessionMemory {
     request: SessionMemoryRequest,
     workspace: Option<PathBuf>,
@@ -221,8 +222,11 @@ impl SessionMemory {
         }
     }
     fn memory(&self) -> Result<Memory> {
+        self.memory_with_wait(true)
+    }
+    fn memory_with_wait(&self, wait: bool) -> Result<Memory> {
         self.authority.validate()?;
-        let m = Memory::open_with_storage(&self.request.db, self.storage.clone())?
+        let m = Memory::open_with_wait(&self.request.db, self.storage.clone(), wait)?
             .with_source_guard(self.authority.clone());
         m.check_access(&self.access())?;
         ensure!(

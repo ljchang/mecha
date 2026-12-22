@@ -49,6 +49,8 @@ pub use model::*;
 pub use recall::{RecallHit, RecallQuery};
 #[cfg(target_os = "macos")]
 pub(crate) use storage::check_macos_private_metadata;
+#[cfg(feature = "memory-prototype")]
+pub(crate) use storage::sqlite_contention;
 pub use storage::{KeyFilePolicy, StorageAccess};
 pub use store::Memory;
 pub use transcript::transcript_source;
@@ -111,6 +113,8 @@ mod ordinary_observation_tests;
 mod task_tests;
 
 mod task;
+#[cfg(feature = "memory-prototype")]
+pub(crate) use task::TaskOperationConflict;
 pub use task::{
     TaskCommit, TaskDraft, TaskOperation, TaskOperationId, TaskReceipt, TaskRef, TaskRevision,
     TaskSession, TaskStatus, TaskView,
