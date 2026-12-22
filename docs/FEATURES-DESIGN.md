@@ -2126,6 +2126,8 @@ feature's enable, so there is one installer per feature.
 - **Priced as a build**, said as one before the yes: a few minutes, cargo and
   a C compiler (SQLCipher is built from source). No cargo: not offered, with
   why, and graph reads *switched on, but not working* until it is installed.
+  The upgrade of an existing graph database is said there too: it is one-way
+  (review of #1203).
 - **Fail loud.** A build that fails stops `enable` before the switch, as
   every installer here does — never "enabled `graph`" over a footnote. The
   check never starts the server, which would open (and create) the owner's
