@@ -300,8 +300,21 @@ impl Tool for BrowserTool {
             let preflight = tokio::task::spawn_blocking(move || launcher.preflight())
                 .await
                 .unwrap_or_else(|e| Err(format!("its preflight did not finish: {e}")));
+            // A browse with no steps would read as one where nothing went
+            // wrong (review of #1207).
+            let failed = |why: String| {
+                if let Some(record) = ctx.browse_record.as_deref() {
+                    let step = Step {
+                        action: "start".into(),
+                        error: Some(why.clone()),
+                        ..Step::default()
+                    };
+                    record.step(step, None);
+                }
+                Ok(ToolOutput::err(why))
+            };
             if let Err(why) = preflight {
-                return Ok(ToolOutput::err(format!("the browser cannot start: {why}")));
+                return failed(format!("the browser cannot start: {why}"));
             }
             let chrome =
                 // Its proxy stops when the browser is dropped, which is when
@@ -311,16 +324,12 @@ impl Tool for BrowserTool {
                 {
                     Ok(chrome) => chrome,
                     Err(e) => {
-                        return Ok(ToolOutput::err(format!("the browser did not start: {e:#}")))
+                        return failed(format!("the browser did not start: {e:#}"))
                     }
                 };
             let page = match Page::open(chrome.cdp_handle()).await {
                 Ok(page) => page,
-                Err(e) => {
-                    return Ok(ToolOutput::err(format!(
-                        "the browser did not open a tab: {e:#}"
-                    )))
-                }
+                Err(e) => return failed(format!("the browser did not open a tab: {e:#}")),
             };
             if let Some(control) = control {
                 control.hands(Some(page.hands()));
@@ -807,13 +816,21 @@ mod tests {
 
     #[tokio::test]
     async fn a_browser_that_cannot_start_says_why() {
+        use crate::browser::record;
+        let dir = crate::testdir::TestDir::new("browse-start");
+        let root = record::root_under(&dir);
+        let recorder = Recorder::start(&root, "s-1", None, "a task", chrono::Utc::now()).unwrap();
+        let ctx = ToolCtx {
+            browse_record: Some(Arc::new(recorder)),
+            ..ToolCtx::default()
+        };
         let tool = BrowserTool::new(nowhere());
-        let out = tool
-            .call(json!({"action": "read"}), &ToolCtx::default())
-            .await
-            .unwrap();
+        let out = tool.call(json!({"action": "read"}), &ctx).await.unwrap();
         assert!(out.is_error);
         assert!(out.content.contains("cannot start"), "{}", out.content);
+        // And to the owner, whose record would otherwise be empty.
+        let (listed, _) = record::list(&root).unwrap();
+        assert_eq!((listed[0].steps, listed[0].failed), (1, 1));
     }
 
     #[test]

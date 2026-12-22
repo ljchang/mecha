@@ -20,6 +20,7 @@ export const browsesWithoutRow = (rows, session, entries) =>
   browsesOfRun(rows, session).filter((r) => r.running && !entries.some((e) => isBrowse(e) && e.id === r.call_id));
 
 const DID = {
+  start: 'started the browser',
   open: 'opened', read: 'read the page', click: 'clicked', type: 'typed into', choose: 'chose in',
   back: 'went back', 'handed back': 'you handed the browser back',
 };

@@ -8079,6 +8079,15 @@ mod tests {
             code.contains("stage_locked: ws.session.room().is_some(),"),
             "a served turn no longer stages an incognito chat's proposals locked"
         );
+        // Its browse keeps pictures of every page unless this is `None`,
+        // which only `kept()` makes it (review of #1207).
+        assert!(
+            code.contains(
+                "tools.recorded_session = ws.session.kept().map(|session| session.meta.id.clone());"
+            ) && code.contains("tools.browse_session.clone_from(&tools.recorded_session);")
+                && code.matches("browse_session").count() == 1,
+            "a served turn no longer keeps an incognito chat's browse off the step record"
+        );
     }
 
     #[test]

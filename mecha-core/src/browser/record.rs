@@ -410,6 +410,14 @@ pub fn forget(root: &Path, session_id: &str) -> Result<usize> {
                 removed += 1;
             }
             Ok(_) => {}
+            // A start cut off before its record was whole: it says nobody's
+            // session, and must not hold up forgetting another (review of
+            // #1207). One that got as far as naming its own is read above.
+            Err(_)
+                if !dir
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(valid_id) => {}
             Err(_) => unreadable += 1,
         }
     }
@@ -505,6 +513,14 @@ mod tests {
         mine.step(click(None), Some(b"x"));
         drop(mine);
         assert!(!gone.exists() && theirs.dir().is_dir());
+        // Starts cut off: one before it said whose, one after.
+        crate::create_private_dir(&root.join(".empty")).unwrap();
+        let named = root.join(".named");
+        crate::create_private_dir(&named).unwrap();
+        let run = std::fs::read_to_string(theirs.dir().join(RUN)).unwrap();
+        std::fs::write(named.join(RUN), run.replace("s-2", "s-1")).unwrap();
+        assert_eq!(forget(&root, "s-1").unwrap(), 1);
+        assert!(!named.exists() && theirs.dir().is_dir());
         std::fs::write(theirs.dir().join(RUN), "{").unwrap();
         assert!(forget(&root, "s-1").is_err(), "unknown is not clean");
     }

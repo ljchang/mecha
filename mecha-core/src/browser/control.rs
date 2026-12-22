@@ -189,8 +189,11 @@ impl Control {
             };
             let until = self.shared.state().touched + HOLD;
             tokio::select! {
-                _ = mode.wait_for(|m| *m == Mode::Running) => {}
+                // In this order: with the model driving, the time since the
+                // owner's last act is nobody's pause (review of #1207).
+                biased;
                 _ = cancelled => bail!("the run was stopped"),
+                _ = mode.wait_for(|m| *m == Mode::Running) => {}
                 _ = tokio::time::sleep_until(until) => {
                     // The owner may have acted while this slept.
                     if self.shared.state().touched + HOLD > Instant::now() {
@@ -449,6 +452,18 @@ mod tests {
         let why = control.turn(None).await.unwrap_err().to_string();
         assert!(why.contains("not come back"), "{why}");
         assert_eq!(control.shared.mode(), Mode::Paused);
+    }
+
+    /// The negative of the one above: a long browse the owner never touched
+    /// is not a pause. Many turns, since an unordered `select!` is a coin.
+    #[tokio::test(start_paused = true)]
+    async fn a_browse_nobody_paused_outlives_the_hold() {
+        let dir = Short::new();
+        let control = Control::serve(&dir.0).unwrap();
+        tokio::time::advance(HOLD + Duration::from_secs(1)).await;
+        for n in 0..40 {
+            assert!(control.turn(None).await.is_ok(), "turn {n}");
+        }
     }
 
     #[tokio::test]
