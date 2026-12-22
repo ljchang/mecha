@@ -15,7 +15,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::mac::Disks;
 use super::proxy::Policy;
-use super::{Browser, SiteId};
+use super::{Browser, Process, SiteId};
 use crate::HostPattern;
 
 const PAGE: &str = r#"<html><body><p id=o></p><script>
@@ -178,7 +178,10 @@ async fn a_dropped_session_or_a_killed_vault_leaves_no_vm() {
     let disks = disks(dir.path());
     let (at, _) = site().await;
     let wall = disks.wall(&SiteId::parse("one").unwrap()).unwrap();
-    let pid = wall.child.id().unwrap();
+    let Process::Child { child, .. } = &wall.process else {
+        panic!("a VM is a child");
+    };
+    let pid = child.id().unwrap();
     let browser = Browser::start_with(wall, policy(at)).await.unwrap();
     assert!(alive(pid));
     drop(browser);
@@ -201,10 +204,13 @@ async fn a_dropped_session_or_a_killed_vault_leaves_no_vm() {
 
     // A parent that dies by SIGKILL, as the vault might: here a shell, which
     // says its child's id and waits.
-    let mut wall = disks.wall(&SiteId::parse("two").unwrap()).unwrap();
+    let wall = disks.wall(&SiteId::parse("two").unwrap()).unwrap();
     // It was wanted for its disk. Waited for, so that one VM has it at a time.
-    wall.child.kill().await.unwrap();
-    drop(wall);
+    let Process::Child { mut child, only } = wall.process else {
+        panic!("a VM is a child");
+    };
+    child.kill().await.unwrap();
+    drop(only);
     let mut parent = tokio::process::Command::new("/bin/sh")
         .args([
             "-c",

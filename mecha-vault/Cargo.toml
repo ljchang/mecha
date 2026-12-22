@@ -48,6 +48,11 @@ anyhow.workspace = true
 futures.workspace = true
 tokio-util.workspace = true
 
+# What keeps one site's browser from another's profile on Linux, where both
+# are the same user's (`src/site/linux.rs`). mecha-core's own version.
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4.7"
+
 # The Mac's wall (docs/SITE-SESSIONS-DESIGN.md §3): Apple's own framework,
 # called by the helper program and by nothing else here.
 [target.'cfg(target_os = "macos")'.dependencies]
