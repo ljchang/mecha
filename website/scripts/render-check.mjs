@@ -79,10 +79,14 @@ const ROUTES = [
   'review/graph',
   'review/frontdoor',
   'autopilot/schedules',
-  // The board's views are hash suffixes as well; home links into these two
-  // (Review's agent jobs, where run questions live, and the workflows).
-  'tasks/jobs',
+  'autopilot/followups',
+  // The Jobs sub-tab's old addresses, which land in Autopilot.
+  'jobs',
+  'tasks/background',
   'tasks/workflows',
+  // The board's views are hash suffixes as well; home links into this one
+  // (Review's agent jobs, where run questions live).
+  'tasks/jobs',
   // Settings' panes are hash suffixes too, and they hold nearly all of the
   // settings code — a gate that visits only `#settings` checks three rows and
   // a chevron.
@@ -565,9 +569,10 @@ for (const width of [420, 1440]) {
         }
         return originalFetch(url, options);
       };
-      // Workflows are a view of the task board (they left home on
-      // 2026-09-28); the hash change is what mounts it under the probe.
-      location.hash = 'tasks/workflows';
+      // Workflows are Autopilot's Follow-ups view (they left home on
+      // 2026-09-28 and the task board on 2026-12-21); the hash change is
+      // what mounts it under the probe.
+      location.hash = 'autopilot/followups';
     });
     await page.getByRole('button', {name: 'Finish workflow', exact: true}).click({timeout: 5000});
     await page.locator('summary').filter({hasText: 'Finished workflows'}).click({timeout: 5000});

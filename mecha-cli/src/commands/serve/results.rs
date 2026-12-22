@@ -609,7 +609,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(path).unwrap(), lines);
     }
 
-    /// Running, waiting and unknown runs are not results: Running now and
+    /// Running, waiting and unknown runs are not results: Autopilot and
     /// the question card own them, and unknown is never shown as finished.
     #[test]
     fn only_finished_schedules_and_follow_ups_with_a_chat_are_results() {

@@ -306,6 +306,15 @@ export const ROUTES = [
     row.offer = canOffer(row) ? fx.taskOffers[row.shape] : null;
     return { ok: true, closure: null };
   }],
+  // A capture lands in the inbox as typed. The demo reads no date out of the
+  // sentence, so only a due date typed in its own box is kept.
+  ['POST', /^\/api\/tasks\/add$/, (_url, _, init) => {
+    const { name, due, context } = JSON.parse(init.body);
+    // Only a date the card can draw: the real route resolves `today` or `+3d`.
+    const iso = /^\d{4}-\d{2}-\d{2}$/.test((due ?? '').trim()) ? due.trim() : null;
+    fx.tasks.items.push({ id: `tsk-demo-${fx.tasks.items.length + 1}`, name, status: 'inbox', due_at: iso, context: context ?? null });
+    return { ok: true };
+  }],
   ['POST', /^\/api\/tasks\/plan$/, (_url, _, init) => ({
     todo: JSON.parse(init.body).session === 'demo-index' ? [
       { status: 'completed', content: 'List the folders' },

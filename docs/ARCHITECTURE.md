@@ -6967,11 +6967,13 @@ the same shape. `tasks::check_fields` checks the update schema before
 a mixed edit can land in part on a server that ignores unknown fields.
 
 **On the web, the board and the review queues share one tab with
-To do, Review and Jobs** (`web/src/lib/Work.svelte`). The split is by who
+To do and Review** (`web/src/lib/Work.svelte`). The split is by who
 acts next. *To do* opens on the owner's Next list and can include delegated
 tasks. *Review* holds unread results, run questions, the graph queue,
-the front door and proposals. *Jobs* holds scheduled jobs, runs in
-flight and workflows.
+the front door and proposals. A third sub-tab, *Jobs*, held scheduled
+jobs, runs in flight and workflows until 2026-12-21. Autopilot shows all
+three (Schedules, Runs, Follow-ups), and `work-tabs.js::movedRoute` sends
+`#jobs`, `#jobs/new`, `#tasks/background` and `#tasks/workflows` there.
 D4 (2026-12-14, `DRAFTS-HOME-DESIGN.md` §3.4) reverses the Outbox part of
 the 2026-12-01 ruling. Drafts now lives in Mail, beside the inbox, because
 a separate trip through Tasks left ready drafts unseen. A
@@ -6986,11 +6988,12 @@ Home's cards, proposal links and bookmarks name those hashes. Bare
 `#review` and an unknown Review pane open Results, the first chip, which
 also opens with the board off. The old `#review/outbox` address goes
 straight to Drafts, including a draft id. With the board off there is
-no To do and the Review nav entry holds Review and Jobs. With Mail off
+no To do and the Review nav entry holds Review. With Mail off
 Drafts has its own nav entry at `#drafts`, whatever the board setting.
 The tab uses the shared keymap
 (`web/src/lib/keymap.js`): ↵ and `a` mark done, ⌫ drops, every change held
-`HOLD_MS` with `z` to undo, the circle going through the same hold. To do
+`HOLD_MS` with `z` to undo, the circle going through the same hold. `n` opens
+capture on To do, bound outside that table (`task-view.js::capturesTask`). To do
 orders open tasks by due date across the view by default (`compareDue`).
 **The owner's manual order is theirs alone.** A drag (or ⌥↑/⌥↓, or an
 open card's *move up* / *move down*, the touch
@@ -9975,7 +9978,7 @@ check. `Workflow::close` preserves that checked evidence while sharing the bound
 event append path. Cancellation is separate from completion, but both block new
 task, chat and trigger runs until the owner explicitly reopens the workflow.
 Cancellation cannot silently restart canceled work; the CLI failure names the
-exact reopening command, and the web workflows view (`#tasks/workflows`,
+exact reopening command, and the web workflows view (`#autopilot/followups`,
 `Workflows.svelte`) retains a recovery action.
 
 Commitments and attention policy live in the owner's workflow store, outside
@@ -10100,9 +10103,11 @@ key there would 404. The resumed chat keeps its recorded taint and the card keep
 pre-answer taint warning; `mecha questions answer` refuses a `chat` question
 without consuming it. A question never expires (A3).
 
-**Every unattended run is listed in Tasks → Jobs → Running now** (`#tasks/background`,
-`Background.svelte`; design §Tasks → Background, B1; moved from Review under
-Jobs in §Jobs from the web, step 2). `GET /api/background`
+**Every unattended run is listed in Autopilot** (`#autopilot`,
+`Autopilot.svelte`; design §Tasks → Background, B1; the Tasks tab's own
+Running now pane, `Background.svelte`, was removed on 2026-12-21, and the
+systemd timers it listed are under Autopilot → Schedules,
+`SystemTimers.svelte`). `GET /api/background`
 (`serve/background.rs`, core) is read-only: the trigger ledger's last seven
 days from its tail plus live markers (`live_names`/`peek`, never `running`,
 which clears), woken follow-ups' states from their workflow events, and the
@@ -10113,8 +10118,7 @@ and an unnamed state are `unknown`, never done, and a waiting row whose
 question the store shows closed is done.
 
 The server shares `board::read_board` with `/api/tasks` and checks
-the same feature gate. While this view is open the browser skips the
-board fetch and its watcher. One bounded child lists tasks, including
+the same feature gate. One bounded child lists tasks, including
 closed ones, and at most 200 named transcripts and workflows are joined
 directly. A prefix search per missing transcript would scan the session
 directory once per missing row. Live and waiting tasks stay visible.
