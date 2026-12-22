@@ -40,6 +40,9 @@ pub const HOLD: Duration = Duration::from_secs(30 * 60);
 /// How long the owner's hand waits for a step under way to finish.
 const STEP_WAIT: Duration = Duration::from_secs(5);
 const ASK_TIMEOUT: Duration = Duration::from_secs(15);
+/// Longer than the asker waits. A connection closed with no reply says the
+/// browse has ended, so a slow answer must time out at the asker first.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REQUEST: u64 = 64 * 1024;
 const MAX_REPLY: u64 = 16 * 1024 * 1024;
 const MAX_ACTS: usize = 50;
@@ -231,7 +234,7 @@ async fn accept(listener: UnixListener, shared: Arc<Shared>) {
             Ok((stream, _)) => {
                 let shared = Arc::clone(&shared);
                 asking.spawn(async move {
-                    let _ = tokio::time::timeout(ASK_TIMEOUT, answer(stream, &shared)).await;
+                    let _ = tokio::time::timeout(ANSWER_TIMEOUT, answer(stream, &shared)).await;
                 });
             }
             Err(e) => {

@@ -40,8 +40,8 @@ export function stepsLabel(run) {
 
 export function modeLine(mode) {
   if (mode === 'running') return 'The assistant is using this browser.';
-  if (mode === 'paused') return 'Paused. The assistant waits until you resume, for up to 30 minutes.';
-  if (mode === 'yours') return 'You have the controls. The assistant waits until you hand them back.';
+  if (mode === 'paused') return 'Paused. The assistant waits up to 30 minutes for you, or until the run reaches its own time limit.';
+  if (mode === 'yours') return 'You have the controls. The assistant waits for you to hand them back, within the run’s own time limit.';
   return 'Connecting to the browser…';
 }
 

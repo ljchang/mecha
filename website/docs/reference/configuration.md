@@ -562,7 +562,8 @@ turns it off (`--no-browse`).
 
 While a browse runs, its row in the web chat and its card in Autopilot show
 the page. You can pause it, take the controls and hand them back; a pause
-nobody returns to for 30 minutes ends the browse. Do not sign in there: the
+nobody returns to for 30 minutes ends the browse, and a scheduled job's own
+time limit still counts while you hold it. Do not sign in there: the
 assistant sees the page you hand back. Each step is kept with a picture of
 the page under `~/.mecha/browser-runs`, for seven days or until you delete
 its conversation. An incognito chat's browse leaves no steps and has no

@@ -66,8 +66,11 @@ pub enum Cmd {
 }
 
 /// The longest a released browse may take. A run that hangs would hold a
-/// background seat, and its chat, for good.
-const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// background seat, and its chat, for good. Half an hour for the model, and
+/// one whole hold of the owner's on top, so that taking the controls is not
+/// charged to the task and a pause ends by its own rule (review of #1207).
+const RUN_LIMIT: std::time::Duration =
+    mecha_core::browser::control::HOLD.saturating_add(std::time::Duration::from_secs(30 * 60));
 
 const TITLE_CHARS: usize = 100;
 
@@ -211,7 +214,8 @@ async fn accept(opts: &GlobalOpts, id: &str) -> Result<BrowseProposal> {
             external: true,
         },
         Err(_) => Answer::harness(format!(
-            "The browse was stopped after {} minutes without an answer.",
+            "The browse was stopped after {} minutes without an answer, counting any time it was \
+             paused or in the owner's hands.",
             RUN_LIMIT.as_secs() / 60
         )),
     };
