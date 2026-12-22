@@ -886,6 +886,22 @@ mod mac {
         Ok(())
     }
 
+    /// Whether `container` holds this build's browser image, whatever else
+    /// a start still lacks: what [`build_image`] would build, and so what
+    /// `enable` asks the owner about. A missing init image alone is a
+    /// download by digest (review of #1202). An answer that cannot be had is
+    /// "not held", which asks.
+    pub fn image_is_built() -> bool {
+        let Ok(container) = pinned_container() else {
+            return false;
+        };
+        BuildContext::new().is_ok_and(|c| holds_browser_image(&container, &c.tag()))
+    }
+
+    pub(super) fn holds_browser_image(container: &Path, tag: &str) -> bool {
+        images_held(container).is_ok_and(|held| held.contains(&browser_image(tag)))
+    }
+
     /// Pull the VM's init image and build the browser's, each unless it is
     /// here. They are the one step with a network (§12.3). Progress goes to
     /// this terminal.
@@ -1231,8 +1247,8 @@ mod mac_tests {
     use std::path::{Path, PathBuf};
 
     use super::mac::{
-        hold_vminit, kernel_is_pinned, pinned_container_among, process_started, service_running,
-        vminit_image, with_the_image,
+        hold_vminit, holds_browser_image, kernel_is_pinned, pinned_container_among,
+        process_started, service_running, vminit_image, with_the_image,
     };
     use super::Unready;
     use crate::testdir::TestDir;
@@ -1353,6 +1369,23 @@ esac"#,
                 got => panic!("{broken}: a list that cannot be read refuses: {got:?}"),
             }
         }
+    }
+
+    /// What `enable` asks the owner about is the build alone: an upgrade
+    /// that moved only the init's pin leaves nothing to build, and `doctor`'s
+    /// remedy runs with nobody to answer (review of #1202).
+    #[test]
+    fn an_absent_init_image_leaves_the_browser_image_built() {
+        let dir = TestDir::new("browser-vm");
+        let built = |list: &str| {
+            let fake = script(&dir, "container", &format!("echo '{list}'"));
+            holds_browser_image(&fake, "mecha-browser:abc")
+        };
+        let row = |name: &str| format!(r#"[{{"configuration":{{"name":"{name}"}}}}]"#);
+        assert!(built(&row("docker.io/library/mecha-browser:abc")));
+        assert!(!built(&row("docker.io/library/mecha-browser:old")));
+        assert!(!built(&row(&vminit_image())));
+        assert!(!built("{}"));
     }
 
     /// The init image is pulled by its pin when `container` does not hold
