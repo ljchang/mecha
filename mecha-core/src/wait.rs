@@ -3,8 +3,8 @@
 //! question lock comes first, as it does when answering a task question.
 
 mod reply;
-pub(crate) use reply::pointer;
-pub use reply::{Arrivals, MailRoute, Reply, ARRIVALS};
+pub use reply::pointer as valid_mail_pointer;
+pub use reply::{Arrival, Arrivals, MailRoute, Reply, ARRIVALS};
 
 use crate::agent::Taint;
 use crate::notification::{Notification, Source, StartedBy};

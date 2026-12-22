@@ -23,21 +23,32 @@ pub struct GmailProvider {
     scripted_reads: Option<std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<Value>>>>,
 }
 
-fn sent_mail(json: &Value) -> Result<crate::types::SentMail, MailError> {
+// The HTTP success is the acknowledgement. Ids are optional evidence
+// for a later wait, including on a multipart send.
+fn sent_mail(json: &Value) -> Option<crate::types::SentMail> {
     let id = |key: &str| {
         json[key]
             .as_str()
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.trim().is_empty())
             .map(str::to_owned)
-            .ok_or_else(|| {
-                MailError::ParseError(format!("Gmail send returned no {key}, delivery unknown"))
-            })
     };
-    Ok(crate::types::SentMail {
+    Some(crate::types::SentMail {
         message_id: id("id")?,
         thread_id: id("threadId")?,
         recipients: Vec::new(),
     })
+}
+
+async fn delivery_result(
+    request: reqwest::RequestBuilder,
+) -> Result<Option<crate::types::SentMail>, MailError> {
+    let resp = crate::http::send_delivery(request).await?;
+    if !resp.status().is_success() {
+        let status = resp.status().as_u16();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(MailError::gmail_api_error(status, body));
+    }
+    Ok(resp.json::<Value>().await.ok().as_ref().and_then(sent_mail))
 }
 
 impl GmailProvider {
@@ -394,14 +405,9 @@ impl GmailProvider {
         let messages = data["messages"]
             .as_array()
             .ok_or_else(|| MailError::ParseError("missing thread messages".into()))?;
-        crate::arrival::arrivals(
-            messages,
-            thread,
-            owner,
-            after,
-            |m| &m["payload"]["headers"],
-            |m| parse_gmail_message(HeaderRead::Partial, m),
-        )
+        crate::arrival::arrivals(messages, thread, owner, after, |m| {
+            parse_gmail_message(HeaderRead::Partial, m)
+        })
     }
 
     /// Fetch a whole conversation in one round trip, rather than
@@ -439,7 +445,7 @@ impl GmailProvider {
         cc: Option<&str>,
         bcc: Option<&str>,
         in_reply_to: Option<&str>,
-    ) -> Result<crate::types::SentMail, MailError> {
+    ) -> Result<Option<crate::types::SentMail>, MailError> {
         let raw_message = build_gmail_raw_message(to, subject, body, cc, bcc, in_reply_to)?;
         let encoded = URL_SAFE.encode(raw_message.as_bytes());
 
@@ -448,20 +454,11 @@ impl GmailProvider {
             payload["threadId"] = serde_json::json!(tid);
         }
 
-        let resp = crate::http::delivery()
+        let request = crate::http::delivery()
             .post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send")
             .header("Authorization", self.auth_header())
-            .json(&payload)
-            .send()
-            .await?;
-
-        if !resp.status().is_success() {
-            let status = resp.status().as_u16();
-            let body = resp.text().await.unwrap_or_default();
-            return Err(MailError::gmail_api_error(status, body));
-        }
-        let json: Value = resp.json().await?;
-        sent_mail(&json)
+            .json(&payload);
+        delivery_result(request).await
     }
 
     /// Send a message built whole elsewhere ([`crate::forward::gmail_forward_message`]),
@@ -473,7 +470,7 @@ impl GmailProvider {
         &self,
         raw: &[u8],
         thread_id: Option<&str>,
-    ) -> Result<crate::types::SentMail, MailError> {
+    ) -> Result<Option<crate::types::SentMail>, MailError> {
         const PART: &str = "mecha_upload_3b9d";
         let metadata = match thread_id {
             Some(tid) => serde_json::json!({ "threadId": tid }),
@@ -486,21 +483,15 @@ impl GmailProvider {
         .into_bytes();
         body.extend_from_slice(raw);
         body.extend_from_slice(format!("\r\n--{PART}--\r\n").as_bytes());
-        let resp = crate::http::delivery()
-                .post("https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart")
-                .header("Authorization", self.auth_header())
-                .header(
-                    reqwest::header::CONTENT_TYPE,
-                    format!("multipart/related; boundary={PART}"),
-                )
-                .body(body).send().await?;
-        if !resp.status().is_success() {
-            let status = resp.status().as_u16();
-            let body = resp.text().await.unwrap_or_default();
-            return Err(MailError::gmail_api_error(status, body));
-        }
-        let json: Value = resp.json().await?;
-        sent_mail(&json)
+        let request = crate::http::delivery()
+            .post("https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart")
+            .header("Authorization", self.auth_header())
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                format!("multipart/related; boundary={PART}"),
+            )
+            .body(body);
+        delivery_result(request).await
     }
 
     // ── triage ────────────────────────────────────────────────────────────
@@ -1392,6 +1383,17 @@ pub(crate) fn urlencode(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn review_delivery_gmail_success_without_pointers_still_succeeds() {
+        for body in [
+            json!({"id":"sent"}),
+            json!({"threadId":"thread"}),
+            json!({}),
+        ] {
+            assert!(sent_mail(&body).is_none());
+        }
+    }
+
     #[tokio::test]
     async fn reply_receipt_and_arrivals_use_provider_ids_and_metadata_only() {
         let sent = sent_mail(&json!({"threadId":"thread","id":"sent"})).unwrap();
@@ -1399,7 +1401,6 @@ mod tests {
             (sent.message_id.as_str(), sent.thread_id.as_str()),
             ("sent", "thread")
         );
-        assert!(sent_mail(&json!({"id":"sent"})).is_err());
         let mut gmail = GmailProvider::new("fixture".into());
         let message = |id: &str, from: &str, flag: &str, value: &str| {
             json!({

@@ -2081,7 +2081,7 @@ fn seatbelt_profile_allows_network(profile: &str) -> bool {
         })
 }
 
-/// The `_meta` key a server sets when it refused a call before any request.
+/// The `_meta` key a server sets when it knows the requested action did not take place.
 /// `docs/PROVENANCE-DESIGN.md` §3 is the convention; mecha-mail spells the
 /// same key, and a test on each side pins the literal.
 pub const DISPATCHED_KEY: &str = "mecha-factory.ai/dispatched";

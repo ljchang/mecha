@@ -4,54 +4,62 @@ use crate::types::{DirectionEvidence, Email, MailError};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-#[derive(serde::Serialize, Debug)]
-pub(crate) struct Arrival {
-    id: String,
-    sender: String,
-    received: DateTime<Utc>,
-    automatic: bool,
-}
+pub(crate) use mecha_core::wait::Arrival;
 
 pub(crate) fn arrivals(
     messages: &[Value],
     thread: &str,
     owner: &str,
     after: DateTime<Utc>,
-    headers: impl Fn(&Value) -> &Value,
     parse: impl Fn(&Value) -> Email,
 ) -> Result<Vec<Arrival>, MailError> {
     let unknown = || MailError::ParseError("incomplete message metadata".into());
-    if messages.is_empty() || owner.trim().is_empty() {
+    if thread.trim().is_empty() || messages.is_empty() || owner.trim().is_empty() {
         return Err(unknown());
     }
     let mut rows = Vec::new();
+    let mut anonymous = std::collections::BTreeMap::new();
     for raw in messages {
         let m = parse(raw);
         if m.thread_id.as_deref() != Some(thread) {
             return Err(unknown());
         }
-        if m.is_draft.ok_or_else(unknown)? || m.direction_evidence == Some(DirectionEvidence::Sent)
+        if m.is_draft == Some(true)
+            || m.direction_evidence == Some(DirectionEvidence::Sent)
+            || m.from_address.trim().eq_ignore_ascii_case(owner.trim())
+            || m.provider_arrival_at.is_some_and(|at| at <= after)
         {
             continue;
         }
-        let received = m.provider_arrival_at.ok_or_else(unknown)?;
-        if received <= after {
+        // A bad neighbour must not suppress a real answer. Keep only an
+        // opaque deduplication key for rows that cannot prove a match.
+        let id = m.provider_id;
+        let usable_id = mecha_core::wait::valid_mail_pointer(&id);
+        let received = m.provider_arrival_at.filter(|_| {
+            usable_id
+                && m.is_draft == Some(false)
+                && m.sender_known == Some(true)
+                && !m.from_address.trim().is_empty()
+        });
+        let Some(received) = received else {
+            let other_id = if usable_id {
+                id
+            } else {
+                // No provider id. Preserve multiplicity across rescans
+                // without carrying headers, display names or message text.
+                use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+                use sha2::{Digest, Sha256};
+                let fields = format!("{id:?}:{:?}:{:?}", m.provider_arrival_at, m.from_address);
+                let key = URL_SAFE_NO_PAD.encode(Sha256::digest(fields));
+                let n = anonymous.entry(key.clone()).or_insert(0usize);
+                *n += 1;
+                format!("unknown-{key}-{n}")
+            };
+            rows.push(Arrival::Other { other_id });
             continue;
-        }
-        if m.sender_known != Some(true) || m.provider_id.is_empty() {
-            return Err(unknown());
-        }
-        if m.from_address.trim().eq_ignore_ascii_case(owner.trim()) {
-            continue;
-        }
-        let fields = headers(raw).as_array().ok_or_else(unknown)?;
-        if fields.is_empty()
-            || fields
-                .iter()
-                .any(|h| !h["name"].is_string() || !h["value"].is_string())
-        {
-            return Err(unknown());
-        }
+        };
+        // Graph sometimes omits the entire header collection. Keep the
+        // Exchange class check independent, and use any well-formed fields.
         let automatic = m.headers.iter().any(|(key, values)| match key.as_str() {
             "auto-submitted" => values.iter().any(|v| {
                 !v.split(';')
@@ -81,8 +89,8 @@ pub(crate) fn arrivals(
                 })
             },
         );
-        rows.push(Arrival {
-            id: m.provider_id,
+        rows.push(Arrival::Message {
+            id,
             sender: m.from_address,
             received,
             automatic,

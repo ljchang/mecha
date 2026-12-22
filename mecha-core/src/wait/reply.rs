@@ -8,7 +8,7 @@ use std::path::PathBuf;
 pub const ARRIVALS: &str = "mecha/mail/arrivals";
 const WORK_DAYS: u64 = 5;
 
-pub(crate) fn pointer(id: &str) -> bool {
+pub fn pointer(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 1024
         && id
@@ -141,12 +141,17 @@ pub struct Arrivals {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Arrival {
-    id: String,
-    sender: String,
-    automatic: bool,
-    received: DateTime<Utc>,
+#[serde(untagged, deny_unknown_fields)]
+pub enum Arrival {
+    Message {
+        id: String,
+        sender: String,
+        automatic: bool,
+        received: DateTime<Utc>,
+    },
+    /// A provider row on this thread without enough evidence for a
+    /// match. Its sole use is deduplicating the owner's question.
+    Other { other_id: String },
 }
 
 impl Reply {
@@ -386,22 +391,34 @@ impl Wait {
             a.account == t.account
                 && a.thread_id == t.thread_id
                 && a.messages.len() <= 10000
-                && a.messages
-                    .iter()
-                    .all(|m| pointer(&m.id) && !m.sender.trim().is_empty())
+                && a.messages.iter().all(|m| match m {
+                    Arrival::Message { id, sender, .. } => pointer(id) && !sender.trim().is_empty(),
+                    Arrival::Other { other_id } => pointer(other_id),
+                })
         });
         let result = if let Some(a) = valid {
             self.problem_checks = 0;
             for m in a.messages {
-                if m.received <= self.since || m.id == t.message_id {
-                    continue;
-                }
-                if !m.automatic && m.sender.trim().eq_ignore_ascii_case(&r.from) {
-                    r.answer = Some(m.id);
-                    self.observed = true;
-                    break;
-                }
-                if r.seen.insert(m.id) {
+                let id = match m {
+                    Arrival::Other { other_id } => other_id,
+                    Arrival::Message {
+                        id,
+                        sender,
+                        automatic,
+                        received,
+                    } => {
+                        if received <= self.since || id == t.message_id {
+                            continue;
+                        }
+                        if !automatic && sender.trim().eq_ignore_ascii_case(&r.from) {
+                            r.answer = Some(id);
+                            self.observed = true;
+                            break;
+                        }
+                        id
+                    }
+                };
+                if id != t.message_id && r.seen.insert(id) {
                     r.count += 1
                 }
             }
@@ -789,6 +806,23 @@ mod tests {
             .store
             .update(TASK, |w| w.set_wait(c.wait(TASK, "chat", TARGET)?))
             .is_err());
+    }
+
+    #[test]
+    fn review_delivery_incomplete_rows_only_count_and_deduplicate() {
+        let mut c = Case::new("mail_send");
+        c.park();
+        c.send(Some(TARGET));
+        let other = json!({"other_id":"unreadable"});
+        for _ in 0..2 {
+            assert!(c.poll(json!([other])).is_none());
+            assert_eq!(c.saved().problem_checks, 0);
+            assert!(c.ask().question.contains("1 other"));
+            assert_eq!(c.rings, 1);
+        }
+        let answer = json!({"id":"answer","sender":TARGET,"automatic":false,"received":c.now});
+        assert!(c.poll(json!([other, answer])).is_some());
+        assert!(c.questions.open_items().unwrap().is_empty());
     }
 
     #[test]

@@ -215,9 +215,9 @@ pub struct MailReceipt {
 impl MailReceipt {
     pub(crate) fn read(data: &Value) -> Option<Self> {
         let receipt: Self = serde_json::from_value(data.clone()).ok()?;
-        (crate::wait::pointer(&receipt.account)
-            && crate::wait::pointer(&receipt.thread_id)
-            && crate::wait::pointer(&receipt.message_id)
+        (crate::wait::valid_mail_pointer(&receipt.account)
+            && crate::wait::valid_mail_pointer(&receipt.thread_id)
+            && crate::wait::valid_mail_pointer(&receipt.message_id)
             && !receipt.recipients.is_empty()
             && receipt.recipients.len() <= 1000
             && receipt

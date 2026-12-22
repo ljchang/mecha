@@ -5749,14 +5749,24 @@ account address comes from Sent Items instead. And an account lookup must
 never be fatal to `auth`: losing a completed sign-in over a cosmetic detail
 makes the user authenticate twice.
 
-Unified Outlook sends create a draft and use its immutable message id
+Outlook `mail_send` creates a draft and uses its immutable message id
 and conversationId. Replies use createReply or createReplyAll and read
 the draft back, even without files, so the receipt describes the actual
 recipients. Keep the recipient and file checks before the final POST.
-Gmail returns the sent message and thread ids directly. For either provider
-the dispatch request has no redirect or transient retry. A lost response
-can mean delivered. Retrying draft creation can leave an unsent draft,
-but repeating dispatch could deliver twice.
+The receipt is optional. Missing conversation or envelope data cannot
+veto a send. A Gmail success still acknowledges delivery when the message
+or thread id is absent. The wait asks the owner if it cannot watch.
+Poll invitations and booking reminders call `send_mail_quiet`. They
+need no receipt and keep the single Outlook `sendMail` POST.
+
+For either provider, disable redirects and implicit retries on dispatch.
+A 429 or failure to open a connection permits up to three attempts. Honor
+`Retry-After` in seconds or as an HTTP date. For a delay over 30 seconds,
+return the refusal so a long sleep cannot swallow it in the MCP timeout.
+A timeout, reset or 5xx can mean delivered even after a throttle. Never
+replay it. An exhausted refusal uses `Reply::refused`. Only a server
+vouched for with `trust_result_claims` can settle the outbox attempt
+as undelivered. Retrying draft creation can leave an unsent draft.
 
 The calendar reads
 `calendarView` so recurring events do not vanish from a window; search uses
@@ -7540,9 +7550,13 @@ pinned server, without code mode, a model or a seat. It shares the custom
 check budget, five-minute interval and Pause all gate. Exclude drafts and
 the owner's own messages. Require matching account and thread, later
 provider receipt time, whole case-insensitive address equality and no
-automatic indication. Coalesce the other ids into one question, even
-across repeated scans. Keep waiting remembers acknowledged ids. Three
-consecutive read failures ask the owner. A matching answer withdraws
+automatic indication. Graph may omit headers. Use the Exchange message
+class when present and allow a match if neither source flags automation.
+An incomplete message contributes only a deduplication id to the owner's
+question. An empty thread or a missing or wrong conversation id still
+fails the read. Coalesce the other ids into one question across scans.
+Keep waiting remembers acknowledged ids. Three consecutive read failures
+ask the owner. A matching answer withdraws
 the question. Arm both taint flags before seeding the conversation and
 pass only the address and pointers to the message. See W21 and TRIFECTA.
 
@@ -9792,6 +9806,9 @@ between submit and completion. It names `model` and `owner` together on
 purpose. Mail the owner composed during a run is theirs to release here,
 and `/review auto` still releases it with the run. A poll's pick card
 staged by a timer stays out, as does any unknown author.
+A task can stage mail into this same store during a chat. The shared
+TUI and Slack auto-release policy checks the task stamp on the draft.
+A chat's standing approval never releases a task's mail.
 Tainted drafts never auto-release (the approval predates whatever armed
 the taint). An errored or early-stopped run releases nothing.
 Editor shell-outs from the TUI go through `self_cli_interactive`,

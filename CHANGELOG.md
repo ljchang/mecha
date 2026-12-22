@@ -10,9 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **A task can wait for a reply to mail you send from its drafts.** The
-  five-working-day clock starts when you release the draft. A reply from
+  five-working-day clock starts when you release the draft. Chat auto-release
+  leaves task mail for your review. A reply from
   the requested address continues the task. Other messages, including
-  automatic replies, share one question for you.
+  automatic replies, share one question for you. Missing tracking details
+  leave the send intact and bring the wait back to you. Mail delivery
+  retries rate limits and connection failures before dispatch. A timeout
+  or lost acknowledgement still requires you to check the destination.
 
 - **A task can wait for a change in mail, calendars, documents or files.** With code mode
   on, mecha can write a short check and compare its result every five

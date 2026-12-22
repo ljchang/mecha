@@ -666,3 +666,9 @@ pub struct SentMail {
     pub thread_id: String,
     pub recipients: Vec<String>,
 }
+
+impl SentMail {
+    pub(crate) fn id_note(receipt: Option<&Self>) -> String {
+        receipt.map_or_else(String::new, |r| format!(" (message id {})", r.message_id))
+    }
+}

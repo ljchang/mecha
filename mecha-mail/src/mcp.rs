@@ -5,8 +5,8 @@
 
 use serde_json::{json, Value};
 
-/// The `_meta` key a result carries when the server refused the call before
-/// any provider request. `docs/PROVENANCE-DESIGN.md` §3 is the convention:
+/// The `_meta` key a result carries when the server knows the requested
+/// action did not take place. `docs/PROVENANCE-DESIGN.md` §3 is the convention:
 /// one namespace (`mecha-factory.ai/`), parsed only in mecha's
 /// `McpClient::call_tool`, and believed only from a server the operator's
 /// config names with `trust_result_claims`. mecha-core spells the same key;
@@ -47,10 +47,9 @@ pub struct Reply {
     pub partial: bool,
     /// Also serialized into text for MCP clients that only read content.
     pub structured_content: Option<Value>,
-    /// Refused before any provider request — an absent argument, an account
-    /// that does not resolve, a thread no account holds — so nothing reached
-    /// anybody. **Only a server can know this**: a failure *after* the
-    /// request went out (a timeout, a 5xx) may or may not have delivered, and
+    /// Nothing reached the recipient. This includes a local refusal, an
+    /// explicit throttle or failure to open the connection. A failure
+    /// after dispatch (a timeout, a 5xx) may have delivered, and
     /// stays unclaimed. mecha's outbox uses it to tell a send that cleanly did
     /// not happen from one whose outcome is unknown, which would otherwise
     /// have to wait for the owner to check the destination by hand.
@@ -123,7 +122,7 @@ pub trait ToolProvider: Send + Sync {
     async fn call(&self, name: &str, args: &Value) -> Option<(String, bool)>;
 
     /// The result with what the server knows about dispatch. A provider that
-    /// can tell a refusal before any request from a failure after one
+    /// can distinguish a definite refusal from an ambiguous failure
     /// overrides this; the default claims nothing, which is the safe side —
     /// an unclaimed failure stays "outcome unknown" at the outbox.
     async fn call_result(&self, name: &str, args: &Value) -> Option<Reply> {

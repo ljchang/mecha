@@ -1,7 +1,7 @@
 //! Outlook mail over Microsoft Graph. Four rules here, each one a bug if
 //! undone:
 //!
-//! 1. **Replies go through `POST /messages/{id}/reply`.** Hand-injecting
+//! 1. **Use Graph's reply or createReply endpoints.** Hand-injecting
 //!    `In-Reply-To`/`References` via `internetMessageHeaders` does not work:
 //!    those names are on Graph's reserved list and may be silently dropped,
 //!    landing replies as new conversations. `/reply` makes Graph set the
@@ -460,27 +460,23 @@ fn out_files_refusal(listed: &[Value], files: &[OutFile]) -> Option<String> {
     (have != want).then(|| format!("the draft carries {have:?}, not {want:?}, so it was not sent"))
 }
 
-fn draft_receipt(read: &Value, draft: &str) -> Result<crate::types::SentMail, MailError> {
-    let missing = || MailError::InvalidInput("draft conversation or recipients unknown".into());
+// Evidence for a wait, never a condition for delivery. The separate
+// recipient check below still fails closed for a held reply.
+fn draft_receipt(read: &Value, draft: &str) -> Option<crate::types::SentMail> {
     let thread = read["conversationId"]
         .as_str()
-        .filter(|v| !v.is_empty())
-        .ok_or_else(missing)?;
+        .filter(|v| !v.trim().is_empty())?;
     let mut recipients = Vec::new();
     for field in ["toRecipients", "ccRecipients", "bccRecipients"] {
-        for r in read[field].as_array().ok_or_else(missing)? {
-            let address = r["emailAddress"]["address"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(missing)?;
+        for r in read[field].as_array()? {
+            let address = r["emailAddress"]["address"].as_str()?.trim();
+            if address.is_empty() || address.chars().any(char::is_control) {
+                return None;
+            }
             recipients.push(address.to_string());
         }
     }
-    if recipients.is_empty() {
-        return Err(missing());
-    }
-    Ok(crate::types::SentMail {
+    (!recipients.is_empty()).then(|| crate::types::SentMail {
         message_id: draft.into(),
         thread_id: thread.into(),
         recipients,
@@ -495,7 +491,7 @@ async fn send_with_files(
     what: Outgoing<'_>,
     html: &str,
     files: &[OutFile],
-) -> Result<crate::types::SentMail, MailError> {
+) -> Result<Option<crate::types::SentMail>, MailError> {
     let (draft, created) = match &what {
         Outgoing::New(message) => {
             let made = ops.create_draft(message).await?;
@@ -526,15 +522,20 @@ async fn send_with_files(
                     ops.patch_draft(&draft, &patch).await?;
                 }
             }
-            let read = ops.draft_recipients(&draft).await?;
-            if let Some(why) = only.and_then(|only| recipients_refusal(&read, only)) {
-                return Err(MailError::InvalidInput(why));
+            let read = ops.draft_recipients(&draft).await;
+            if let Some(only) = only {
+                let read = read?;
+                if let Some(why) = recipients_refusal(&read, only) {
+                    return Err(MailError::InvalidInput(why));
+                }
+                Some(read)
+            } else {
+                read.ok()
             }
-            read
         } else {
-            created.expect("new draft")
+            created
         };
-        let sent = draft_receipt(&read, &draft)?;
+        let sent = read.as_ref().and_then(|read| draft_receipt(read, &draft));
         for file in files {
             ops.add_file(&draft, file).await?;
         }
@@ -548,8 +549,8 @@ async fn send_with_files(
     if outcome.is_err() {
         let _ = ops.delete_draft(&draft).await;
     }
-    // From dispatch on, failure means unknown. Never delete a possibly
-    // sent message (especially with an immutable id), or retry the POST.
+    // Never delete a possibly sent message, especially with an immutable id.
+    // Only the delivery client may retry a definite refusal of this draft.
     let sent = outcome?;
     ops.send_draft(&draft).await?;
     Ok(sent)
@@ -762,12 +763,11 @@ impl DraftReply for OutlookProvider {
     }
 
     async fn send_draft(&self, draft: &str) -> Result<(), MailError> {
-        let resp = crate::http::delivery()
+        let request = crate::http::delivery()
             .post(format!("{GRAPH}/me/messages/{}/send", urlencode(draft)))
             .bearer_auth(&self.access_token)
-            .header(reqwest::header::CONTENT_LENGTH, "0")
-            .send()
-            .await?;
+            .header(reqwest::header::CONTENT_LENGTH, "0");
+        let resp = crate::http::send_delivery(request).await?;
         self.ok_or_err(resp).await
     }
 
@@ -1041,14 +1041,7 @@ impl OutlookProvider {
         // PidTagMessageClass distinguishes Exchange out-of-office templates.
         let url = format!("{GRAPH}/me/messages?$filter={}&$select=id,conversationId,from,isDraft,receivedDateTime,internetMessageHeaders&$expand=singleValueExtendedProperties($filter=id%20eq%20'String%200x001A')&$top=100",urlencode(&filter));
         let messages = message_pages(url, |url| async move { self.get_json(&url).await }).await?;
-        crate::arrival::arrivals(
-            &messages,
-            thread,
-            owner,
-            after,
-            |m| &m["internetMessageHeaders"],
-            parse_outlook_message,
-        )
+        crate::arrival::arrivals(&messages, thread, owner, after, parse_outlook_message)
     }
 
     /// A conversation. Graph has no thread resource — a "thread" is every
@@ -1256,9 +1249,18 @@ impl OutlookProvider {
         cc: Option<&str>,
         bcc: Option<&str>,
     ) -> Result<(), MailError> {
-        self.send_email_with_files(to, subject, body, cc, bcc, &[])
-            .await
-            .map(|_| ())
+        // The reminder and invitation callers have no reply wait. Keep
+        // their single POST and avoid requiring draft access for them.
+        let message = outgoing_message(to, subject, body, cc, bcc);
+        let resp = crate::http::send_delivery(self.send_mail_request(message)).await?;
+        self.ok_or_err(resp).await
+    }
+
+    fn send_mail_request(&self, message: Value) -> reqwest::RequestBuilder {
+        crate::http::delivery()
+            .post(format!("{GRAPH}/me/sendMail"))
+            .bearer_auth(&self.access_token)
+            .json(&json!({"message":message,"saveToSentItems":true}))
     }
 
     /// Reply to a message, in its conversation. Graph sets `In-Reply-To`,
@@ -1285,12 +1287,14 @@ impl OutlookProvider {
             return reply_to_only(self, message_id, body, only).await;
         }
         let verb = if reply_all { "replyAll" } else { "reply" };
-        let resp = send_with_retry(
-            self.request(
-                reqwest::Method::POST,
-                &format!("{GRAPH}/me/messages/{}/{verb}", urlencode(message_id)),
-            )
-            .json(&reply_body(body)),
+        let resp = crate::http::send_delivery(
+            crate::http::delivery()
+                .post(format!(
+                    "{GRAPH}/me/messages/{}/{verb}",
+                    urlencode(message_id)
+                ))
+                .bearer_auth(&self.access_token)
+                .json(&reply_body(body)),
         )
         .await?;
         self.ok_or_err(resp).await
@@ -1305,18 +1309,8 @@ impl OutlookProvider {
         cc: Option<&str>,
         bcc: Option<&str>,
         files: &[OutFile],
-    ) -> Result<crate::types::SentMail, MailError> {
-        let mut message = json!({
-            "subject": subject,
-            "body": {"contentType": "HTML", "content": body},
-            "toRecipients": recipients(to),
-        });
-        if let Some(cc) = cc.filter(|s| !s.is_empty()) {
-            message["ccRecipients"] = json!(recipients(cc));
-        }
-        if let Some(bcc) = bcc.filter(|s| !s.is_empty()) {
-            message["bccRecipients"] = json!(recipients(bcc));
-        }
+    ) -> Result<Option<crate::types::SentMail>, MailError> {
+        let message = outgoing_message(to, subject, body, cc, bcc);
         send_with_files(self, Outgoing::New(message), body, files).await
     }
 
@@ -1329,7 +1323,7 @@ impl OutlookProvider {
         reply_all: bool,
         only: Option<&Exactly>,
         files: &[OutFile],
-    ) -> Result<crate::types::SentMail, MailError> {
+    ) -> Result<Option<crate::types::SentMail>, MailError> {
         if only.is_some() && reply_all {
             return Err(MailError::InvalidInput(
                 "a reply to named recipients cannot be reply-all".into(),
@@ -1978,6 +1972,27 @@ where
         }
     }
     Ok(messages)
+}
+
+fn outgoing_message(
+    to: &str,
+    subject: &str,
+    body: &str,
+    cc: Option<&str>,
+    bcc: Option<&str>,
+) -> Value {
+    let mut message = json!({
+        "subject": subject,
+        "body": {"contentType": "HTML", "content": body},
+        "toRecipients": recipients(to),
+    });
+    if let Some(cc) = cc.filter(|s| !s.is_empty()) {
+        message["ccRecipients"] = json!(recipients(cc));
+    }
+    if let Some(bcc) = bcc.filter(|s| !s.is_empty()) {
+        message["bccRecipients"] = json!(recipients(bcc));
+    }
+    message
 }
 
 /// Split a comma-separated address list into Graph recipient objects. Every
@@ -4116,6 +4131,82 @@ mod attachment_tests {
         provider
     }
 
+    #[test]
+    fn review_delivery_quiet_mail_needs_no_draft_or_receipt() {
+        let msg = outgoing_message(
+            "crew@example.org",
+            "Reminder",
+            "<p>Tomorrow</p>",
+            None,
+            None,
+        );
+        let request = OutlookProvider::new("fixture-token".into())
+            .send_mail_request(msg.clone())
+            .build()
+            .unwrap();
+        assert_eq!(request.url().path(), "/v1.0/me/sendMail");
+        let data: Value =
+            serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(data, json!({"message":msg,"saveToSentItems":true}));
+    }
+
+    #[tokio::test]
+    async fn review_delivery_headerless_graph_messages_use_class_when_available() {
+        let after = "2026-03-09T12:00:00Z".parse().unwrap();
+        let normal = json!({"id":"one","conversationId":"thread","isDraft":false,
+            "from":{"emailAddress":{"address":"crew@example.org"}},
+            "receivedDateTime":"2026-03-09T12:00:01Z"});
+        let mut automatic = normal.clone();
+        automatic["id"] = json!("two");
+        automatic["singleValueExtendedProperties"] =
+            json!([{"value":"IPM.Note.Rules.OofTemplate.Microsoft"}]);
+        let provider = scripted(vec![json!({"value":[normal,automatic]})]);
+        let rows = json!(provider
+            .arrivals("thread", "owner@example.org", after)
+            .await
+            .unwrap());
+        assert_eq!(rows[0]["automatic"], false);
+        assert_eq!(rows[1]["automatic"], true);
+        for broken in [
+            json!([]),
+            json!([{"id":"one"}]),
+            json!([{"conversationId":"wrong"}]),
+        ] {
+            let provider = scripted(vec![json!({"value":broken})]);
+            assert!(provider
+                .arrivals("thread", "owner@example.org", after)
+                .await
+                .is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn review_delivery_bad_neighbour_cannot_hide_an_answer() {
+        let after = "2026-03-09T12:00:00Z".parse().unwrap();
+        let answer = json!({"id":"answer","conversationId":"thread","isDraft":false,
+            "from":{"emailAddress":{"address":"crew@example.org"}},
+            "receivedDateTime":"2026-03-09T12:00:01Z","internetMessageHeaders":[{"name":"From","value":"crew@example.org"}]});
+        let mut bad = answer.clone();
+        bad["id"] = json!("other");
+        bad["from"] = json!({"emailAddress":{"name":"unknown display"}});
+        bad["internetMessageHeaders"] = json!([{"name":42}]);
+        let provider = scripted(vec![
+            json!({"value":[bad,{"conversationId":"thread"},answer]}),
+        ]);
+        let rows = json!(provider
+            .arrivals("thread", "owner@example.org", after)
+            .await
+            .unwrap());
+        assert_eq!(rows.as_array().unwrap().len(), 3);
+        assert_eq!(rows[0], json!({"other_id":"other"}));
+        assert!(rows[1]["other_id"]
+            .as_str()
+            .unwrap()
+            .starts_with("unknown-"));
+        assert_eq!(rows[2]["sender"], "crew@example.org");
+        assert!(!rows.to_string().contains("unknown display"));
+    }
+
     #[tokio::test]
     async fn outlook_reply_metadata_excludes_owner_and_detects_oof() {
         let msg = |from: &str| {
@@ -4288,6 +4379,8 @@ mod forward_tests {
         /// A delete Graph acknowledges and does not do.
         ignores_deletes: bool,
         lost_ack: bool,
+        no_thread: bool,
+        failed_read: bool,
     }
 
     impl Forwards {
@@ -4323,8 +4416,13 @@ mod forward_tests {
         }
         async fn draft_recipients(&self, draft: &str) -> Result<Value, MailError> {
             self.log(format!("read {draft}"));
+            if self.failed_read {
+                return Err(MailError::ParseError("no readback".into()));
+            }
             let mut read = self.recipients.lock().unwrap().clone();
-            read["conversationId"] = json!("thread");
+            if !self.no_thread {
+                read["conversationId"] = json!("thread");
+            }
             if read.get("toRecipients").is_none() {
                 read["toRecipients"] = json!(recipients("other@example.org"));
                 read["ccRecipients"] = json!([]);
@@ -4381,7 +4479,7 @@ mod forward_tests {
                 message["toRecipients"][0]["emailAddress"]["address"]
             ));
             Ok(
-                json!({"id":"draft-1","conversationId":"thread","toRecipients":message["toRecipients"],"ccRecipients":[],"bccRecipients":[]}),
+                json!({"id":"draft-1","conversationId":(!self.no_thread).then_some("thread"),"toRecipients":message["toRecipients"],"ccRecipients":[],"bccRecipients":[]}),
             )
         }
         async fn create_reply_all(&self, message_id: &str) -> Result<String, MailError> {
@@ -4410,10 +4508,61 @@ mod forward_tests {
     }
 
     #[tokio::test]
+    async fn review_delivery_receipt_is_optional_but_the_safety_checks_still_block() {
+        let to = "crew@example.org";
+        for no_thread in [true, false] {
+            let f = Forwards {
+                no_thread,
+                ..Default::default()
+            };
+            let mut msg = json!({"toRecipients": recipients(to)});
+            if !no_thread {
+                msg["toRecipients"][0]["emailAddress"]["address"] = Value::Null;
+            }
+            let receipt = send_with_files(&f, Outgoing::New(msg), "", &[])
+                .await
+                .unwrap();
+            assert_eq!(f.calls().last().unwrap(), "send draft-1");
+            assert!(receipt.is_none());
+        }
+        let only = Exactly::one(to);
+        for (held, failed_read, allowed) in [
+            (true, false, true),
+            (true, true, false),
+            (false, true, true),
+        ] {
+            let f = Forwards {
+                no_thread: true,
+                failed_read,
+                ..Default::default()
+            };
+            let reply = Outgoing::Reply {
+                message_id: "m",
+                reply_all: false,
+                only: held.then_some(&only),
+            };
+            let result = send_with_files(&f, reply, "", &[]).await;
+            assert_eq!(result.is_ok(), allowed);
+            assert!(result.ok().flatten().is_none());
+            assert_eq!(f.calls().iter().any(|c| c.starts_with("send")), allowed);
+        }
+        let mut extra = Forwards::with_files(&[("extra", "other.pdf", false)]);
+        extra.no_thread = true;
+        let msg = json!({"toRecipients": recipients(to)});
+        assert!(send_with_files(&extra, Outgoing::New(msg), "", &[])
+            .await
+            .is_err());
+        assert!(!extra.calls().iter().any(|c| c.starts_with("send")));
+    }
+
+    #[tokio::test]
     async fn outlook_reply_wait_new_mail_gets_created_thread_and_dispatches_at_most_once() {
         let message = || Outgoing::New(json!({"toRecipients":recipients("crew@example.org")}));
         let f = Forwards::default();
-        let sent = send_with_files(&f, message(), "", &[]).await.unwrap();
+        let sent = send_with_files(&f, message(), "", &[])
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(sent.message_id, "draft-1");
         assert_eq!(sent.thread_id, "thread");
         assert_eq!(sent.recipients, ["crew@example.org"]);

@@ -32,7 +32,7 @@ use crate::microsoft::graph_calendar as mcal;
 use crate::microsoft::graph_mail::{FilesOf, MutationOutcome, OutlookProvider, RestoreOutcome};
 use crate::text::clean_body;
 use crate::token::{self, TokenManager};
-use crate::types::{Attachment, AttachmentKind, Email, MailError};
+use crate::types::{Attachment, AttachmentKind, Email, MailError, SentMail};
 
 pub struct Account {
     pub name: String,
@@ -1745,6 +1745,9 @@ fn attachment_file_name(a: &Attachment) -> String {
 fn forward_failed(e: MailError) -> Reply {
     match e {
         MailError::InvalidInput(why) => Reply::refused(format!("nothing was forwarded: {why}")),
+        other if refused_delivery(&other) => {
+            Reply::refused(format!("nothing was forwarded: {other}"))
+        }
         other => Reply::from((
             format!(
                 "the forward may or may not have gone out ({other}); check the account's Sent \
@@ -1755,13 +1758,14 @@ fn forward_failed(e: MailError) -> Reply {
     }
 }
 
-fn sent_reply(text: String, account: &str, sent: crate::types::SentMail) -> Reply {
-    let mut data = json!(sent);
-    data["account"] = json!(account);
-    Reply {
-        structured_content: Some(data),
-        ..Reply::from((text, false))
+fn sent_reply(text: String, account: &str, receipt: Option<SentMail>) -> Reply {
+    let mut reply = Reply::from((text, false));
+    if let Some(sent) = receipt.filter(|s| !s.recipients.is_empty()) {
+        let mut data = json!(sent);
+        data["account"] = json!(account);
+        reply.structured_content = Some(data);
     }
+    reply
 }
 
 // Parse exactly the headers handed to Gmail, including the Bcc envelope.
@@ -1779,14 +1783,26 @@ fn gmail_recipients(to: &str, cc: Option<&str>, bcc: Option<&str>) -> Vec<String
         .collect()
 }
 
+// The same two definite refusals that permit another delivery attempt.
+// A timeout or reset is ambiguous even when preceded by a throttle.
+fn refused_delivery(error: &MailError) -> bool {
+    match error {
+        MailError::ApiError { status: 429, .. } => true,
+        MailError::HttpError(e) => e.is_connect() && !e.is_timeout(),
+        _ => false,
+    }
+}
+
 /// A `mail_send` or `mail_reply` that failed, as [`forward_failed`] reads a
 /// forward's: `InvalidInput` is this server's own refusal, raised before
 /// any send (a header it would not write, a draft whose recipients or files
 /// were not the reviewed ones, deleted unsent), so it says nothing left and
-/// the draft can go again. Anything else claims nothing (review of #992).
+/// the draft can go again. A definite provider refusal has the same
+/// effect. Ambiguous failures claim nothing (review of #992).
 fn send_failed(e: MailError) -> Reply {
     match e {
         MailError::InvalidInput(why) => Reply::refused(format!("nothing was sent: {why}")),
+        other if refused_delivery(&other) => Reply::refused(format!("nothing was sent: {other}")),
         other => Reply::from((format!("{other}"), true)),
     }
 }
@@ -3768,7 +3784,9 @@ impl MailTools {
                                             .await?
                                     }
                                 };
-                                sent.recipients = gmail_recipients(to, cc, bcc);
+                                if let Some(s) = &mut sent {
+                                    s.recipients = gmail_recipients(to, cc, bcc);
+                                }
                                 Ok(sent)
                             }
                             Provider::Outlook => {
@@ -3784,8 +3802,8 @@ impl MailTools {
                 match sent {
                     Ok(sent) => Some(sent_reply(
                         format!(
-                            "sent (message id {}) from `{}` to {to}{}",
-                            sent.message_id,
+                            "sent{} from `{}` to {to}{}",
+                            SentMail::id_note(sent.as_ref()),
                             account.name,
                             forward::files_phrase(&files)
                         ),
@@ -3952,10 +3970,18 @@ impl MailTools {
                         })
                         .await
                         .map(|mut sent| {
-                            sent.recipients = gmail_recipients(&to, cc.as_deref(), None);
+                            if let Some(s) = &mut sent {
+                                s.recipients = gmail_recipients(&to, cc.as_deref(), None);
+                            }
                             let cc = cc.as_deref().map(|cc| format!(", cc {cc}"));
-                            (format!("replied in the original conversation, to {to}{} (message id {})",
-                                cc.unwrap_or_default(), sent.message_id), sent)
+                            let id = SentMail::id_note(sent.as_ref());
+                            (
+                                format!(
+                                    "replied in the original conversation, to {to}{}{id}",
+                                    cc.unwrap_or_default()
+                                ),
+                                sent,
+                            )
                         })
                     }
                 };
@@ -5008,6 +5034,22 @@ mod tests {
         list.iter().map(|s| s.to_string()).collect()
     }
 
+    #[test]
+    fn review_delivery_exhausted_429_is_an_explicit_mcp_refusal() {
+        for status in [429, 500, 502, 503, 504] {
+            let reply = send_failed(MailError::ApiError {
+                status,
+                message: "fixture".into(),
+            });
+            let result = crate::mcp::result_json(&reply);
+            assert_eq!(result["isError"], true);
+            assert_eq!(
+                result["_meta"][crate::mcp::DISPATCHED_KEY] == false,
+                status == 429
+            );
+        }
+    }
+
     /// A send stopped by this server before anything left (the draft's
     /// files were not the reviewed set, and it was deleted) says so, and the
     /// draft can go again; a provider failure claims nothing.
@@ -5030,9 +5072,8 @@ mod tests {
         );
     }
 
-    /// Review of #973, pass 2: only mecha's own refusal may say nothing was
-    /// sent. A provider failure on the send itself may have delivered, so it
-    /// is unclaimed and says to look before forwarding again.
+    /// Review of #973, pass 2. An ambiguous provider failure may have
+    /// delivered, so it is unclaimed and says to look before forwarding again.
     #[test]
     fn a_failed_forward_claims_nothing_it_cannot_know() {
         let own = forward_failed(MailError::InvalidInput("the draft differs".into()));
@@ -5632,6 +5673,11 @@ mod tests {
         assert!(listed.iter().any(|t| t["name"] == "mail_reply"));
         assert!(!listed.iter().any(|t| t["name"] == method));
         assert!(tools.call(method, &json!({})).await.is_none());
+        let no_receipt = crate::mcp::result_json(&sent_reply("sent".into(), "work", None));
+        assert_eq!(no_receipt["isError"], false);
+        assert_eq!(no_receipt["content"][0]["text"], "sent");
+        assert!(no_receipt.get("structuredContent").is_none());
+        assert!(no_receipt.get("_meta").is_none());
         let recipients = gmail_recipients(
             "crew@example.org",
             Some("copy@example.org"),
@@ -5640,11 +5686,11 @@ mod tests {
         let result = crate::mcp::result_json(&sent_reply(
             "unrelated".into(),
             "work",
-            crate::types::SentMail {
+            Some(SentMail {
                 thread_id: "thread".into(),
                 message_id: "sent".into(),
                 recipients,
-            },
+            }),
         ));
         assert_eq!(
             result["structuredContent"],

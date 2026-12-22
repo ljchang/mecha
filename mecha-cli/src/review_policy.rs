@@ -98,6 +98,8 @@ impl ReviewMode {
 /// Whether one staged item releases without review under a mode. The whole
 /// policy, in one testable place:
 ///
+/// - Task runs stage into the same outbox. A chat's standing approval
+///   never covers a task, even if it staged mail during that chat.
 /// - `tainted` — drafted while the trifecta was armed. Never released by any
 ///   mode: the approval predates whatever armed the taint.
 /// - `finished_clean` — the run said everything it meant to
@@ -109,7 +111,16 @@ impl ReviewMode {
 /// consumes this function cannot forget to ask how the run ended, which is
 /// precisely the bug the Slack connector shipped when the rule lived only in
 /// the TUI's call site.
-pub fn auto_releases(mode: ReviewMode, tainted: bool, finished_clean: bool) -> bool {
+pub fn auto_releases(
+    mode: ReviewMode,
+    item: &mecha_core::outbox::OutboxItem,
+    finished_clean: bool,
+) -> bool {
+    item.task_mail.is_none()
+        && auto_releases_in_mode(mode, item.taint.trifecta_armed(), finished_clean)
+}
+
+fn auto_releases_in_mode(mode: ReviewMode, tainted: bool, finished_clean: bool) -> bool {
     mode == ReviewMode::Auto && !tainted && finished_clean
 }
 
@@ -598,6 +609,17 @@ mod tests {
                 serde_json::json!({"title": "Lab meeting"}),
             )
             .unwrap();
+        assert!(auto_releases(ReviewMode::Auto, &owner, true));
+        assert!(auto_releases(ReviewMode::Auto, &model, true));
+        let mut task = model.clone();
+        task.task_mail = Some(mecha_core::outbox::TaskMail {
+            task: "task".into(),
+            server: "mail".into(),
+        });
+        assert!(
+            !auto_releases(ReviewMode::Auto, &task, true),
+            "a concurrent task needs its own release even when this chat finishes cleanly"
+        );
         let mut items = store.items().unwrap();
         let mut future = owner.clone();
         future.id = "future".into();
@@ -885,13 +907,13 @@ mod tests {
     fn tainted_drafts_never_auto_release_whatever_the_mode() {
         for mode in MODES {
             assert!(
-                !auto_releases(mode, true, true),
+                !auto_releases_in_mode(mode, true, true),
                 "{mode:?} must not release a tainted draft"
             );
         }
-        assert!(auto_releases(ReviewMode::Auto, false, true));
-        assert!(!auto_releases(ReviewMode::Now, false, true));
-        assert!(!auto_releases(ReviewMode::Later, false, true));
+        assert!(auto_releases_in_mode(ReviewMode::Auto, false, true));
+        assert!(!auto_releases_in_mode(ReviewMode::Now, false, true));
+        assert!(!auto_releases_in_mode(ReviewMode::Later, false, true));
     }
 
     /// The rule the policy signature exists to carry (F1): an errored or
@@ -903,7 +925,7 @@ mod tests {
         for mode in MODES {
             for tainted in [true, false] {
                 assert!(
-                    !auto_releases(mode, tainted, false),
+                    !auto_releases_in_mode(mode, tainted, false),
                     "{mode:?}/tainted={tainted} must hold an early-stopped run's drafts"
                 );
             }
@@ -1033,9 +1055,9 @@ mod tests {
     #[test]
     fn a_tainted_draft_still_never_releases_itself() {
         for mode in MODES {
-            assert!(!auto_releases(mode, true, true), "{mode:?}");
+            assert!(!auto_releases_in_mode(mode, true, true), "{mode:?}");
         }
-        assert!(auto_releases(ReviewMode::Auto, false, true));
+        assert!(auto_releases_in_mode(ReviewMode::Auto, false, true));
     }
 
     #[test]
