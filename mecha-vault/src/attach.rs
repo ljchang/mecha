@@ -422,6 +422,7 @@ async fn link_hop(net: &Net, entry: &Entry, url: Url, limits: &Limits) -> Result
 /// A fetch of the vault's own, with no entry behind it: its browser. The
 /// URL is one the vault wrote, no redirect is followed, and the hop is
 /// vetted like every other. Only a `200` is written, and its length given.
+#[cfg(target_os = "macos")]
 pub(crate) async fn save(
     net: &Net,
     url: &str,
