@@ -85,15 +85,12 @@ carries it, so no Apple developer account is needed.
 
 **The vault updates its own browser.** A browser goes stale with every
 stable release, so an update that waits for the owner is supervision. The
-service takes a new system disk and kernel without root, into its own
-folder, on one condition: a signed list of their hashes, checked against a
-public key that the root-owned binary carries. What the owner's processes
-hand over, or a download, is only bytes until that check passes, so they
-cannot swap the browser that holds a session. A list older than the one in
-use is refused, a disk that fails to boot leaves the one before in place,
-and a session in progress keeps the disk it started with. **Not designed
-yet:** who signs the list, where that key is kept, and what builds the
-disk. That is the owner's to rule (§5, SSO1), before it is built. A new
+service fetches the new build from Google itself, without root, into its
+own folder (SS3, §5). Nothing the owner's processes hand over is taken, so
+they cannot swap the browser that holds a session. A build older than the
+one in use is refused, one that fails the vault's checks leaves the one
+before in place, and a session in progress keeps the browser it started
+with. A new
 version of the vault's own binary still takes `sudo`, as V13 has it on
 both systems.
 
@@ -141,7 +138,31 @@ filesystem has to come back from.
 | The owner's `container` | §2: the session would be the owner's processes' to take |
 | `container` under `_mechavault` | It wants a login, and the vault's user has none by design |
 | Chrome for Mac as `_mechavault`, under Seatbelt with no VM | A third browser to keep, beside the image's and Linux's host one, on an interface Apple calls deprecated, with the Mac's own kernel as what a page attacks |
-| Linux's `bwrap` jail | Linux only. On Linux it stays the wall, as §4 of the vault has it |
+| Linux's jail | Linux only; §3.3 is Linux's own wall |
+
+### 3.3 The wall on Linux
+
+`VAULT-DESIGN.md` §4 has the service start Chrome itself and names no wall.
+As installed, it cannot: the unit forbids new namespaces
+(`RestrictNamespaces`), which Chrome's sandbox and `bwrap` both need, and
+memory that is written and then run (`MemoryDenyWriteExecute`), which
+Chrome's JavaScript needs. Loosening the unit that holds the key, for the
+one program that runs strangers' code, is the wrong trade.
+
+**So the browser gets a unit of its own**, and the vault's stays as it is.
+A second socket, which only the vault's user can open, starts one instance
+of a browser service per connection (`Accept=yes`), and that connection is
+its standard input and output: the same one pipe as the Mac's. The browser
+service runs as a user of its own, not the vault's, with no network
+(`PrivateNetwork=yes`), no home, no capability and its own `/tmp`, and
+reads neither the vault's directory nor its key. Its own state directory
+holds the sites' profiles, `0700`. Closing the connection ends the
+instance and everything in it.
+
+Inside is the same program as on the Mac, so the proxy, the host list and
+the frame layout are one for both. Not measured yet, and in step 1's gate:
+that Chrome runs with its own sandbox under that unit, and where the host's
+rules on user namespaces refuse it, that the start is refused by name.
 
 ## 4. Build steps, for both systems together
 
@@ -152,11 +173,11 @@ have it and as V3 rules.
 
 | # | Step | What it gives | Gate, beside the two files' own for the same part |
 |---|---|---|---|
-| 1 | The wall: the vault's service starts a browser for a site and ends it, through the host-list proxy, and updates that browser itself. No page, no tool. | Nothing visible | §3.1's *not measured* list; a host off the list, and loopback, private and tailnet addresses, are refused by name and number; a killed service leaves no browser; the owner's user cannot read a site's disk; an update lands with no `sudo`, and an unsigned, altered or older one is refused |
+| 1 | The wall: the vault's service starts a browser for a site and ends it, through the host-list proxy, and updates that browser itself. No page, no tool. | Nothing visible | §3.1's *not measured* list; a host off the list, and loopback, private and tailnet addresses, are refused by name and number; a killed service leaves no browser; the owner's user cannot read a site's disk; an update lands with no `sudo`, and one from anywhere else, one that fails the checks, or an older one is refused |
 | 2 | The vault's own web page: its port, passkey enrolment, adding a password, enrolling a site, and the live view as the fallback. | Sites set up from any device | An unsigned request, and a signature from another origin, open nothing; no cookie is set; a session survives a restart |
 | 3 | Password fill, and codes from a stored seed. | Signing in needs nobody, on password sites | `VAULT-DESIGN.md` §9 step 2's fill lines; the account shown is checked against the enrolled one |
 | 4 | Emailed links and codes. | The same, for sites that email you | `VAULT-DESIGN.md` §9 step 3's |
-| 5 | `browse_site`, read-only: the driver, the request rule, the interlock's exemption, the owner allowing a kind of read. | mecha reads your sites, in a chat and on a schedule | `BROWSER-DESIGN.md` §10 step 4's |
+| 5 | `browse_site`, read-only: the driver, the request rule, the interlock's exemption, the owner allowing a kind of read. | mecha reads your sites, in a chat and on a schedule | `BROWSER-DESIGN.md` §10 step 4's, and step 5's line that an allowed kind added without the passkey is refused |
 | 6 | Held writes. | mecha can act on a site, each write approved | `BROWSER-DESIGN.md` §10 step 5's |
 
 **Where the owner is still needed**, so that it is said once: setting up a
@@ -178,10 +199,11 @@ can follow step 3. Nothing here changes them.
 |---|---|
 | SS1 | **On a Mac a site's browser runs in the vault's own VM (§3), and step 1 is built on both systems** (2026-12-22). Asked as "Do you approve building the Mac side with the vault running its own small VM, starting with step one on both Linux and the Mac?"; the owner's answer was "yes". |
 | SS2 | **Nothing routine waits for the owner** (2026-12-22): the owner's words at the top of this file. They were about each access; that they also reach browser updates and the order of steps was this file's reading, put to the owner before the same "yes". |
+| SS3 | **The Mac's vault takes its browser updates from Google itself; a signed mecha release is the ruled fallback** (2026-12-22). Asked as SSO1 with the table below, (a) recommended; the owner's answer was "that's fine either google or our github". Read as: (a) is built, and if measuring it fails, (b) needs no new question. |
 
-**SSO1, open: what makes a new browser trusted, with nobody there?** It is
-a question for the Mac only. On Linux a site session runs the host's own
-Chrome, which the system's package manager keeps current.
+**What SS3 chose between.** It is a question for the Mac only. On Linux a
+site session runs the host's own Chrome, which the system's package manager
+keeps current.
 
 | | Who could put a bad browser in front of your sessions | Cost |
 |---|---|---|
@@ -189,11 +211,12 @@ Chrome, which the system's package manager keeps current.
 | (b) A mecha release, signed by its GitHub workflow | Whoever takes over the repository or its workflow | A browser fix waits for a mecha release; a key to keep |
 | (c) A key the owner holds | Whoever takes the key, which sits on a machine the owner's processes run on | The owner signs each update, which SS2 rules out |
 
-Under (a) §3's signed list goes away: Chrome sits on a read-only disk of
-its own, apart from the system disk that `sudo` installs, and is unpacked
-inside a VM with no network, so the Mac never parses the download. The
-system disk's own libraries then change only with the vault's binary. None
-of (a) is measured. The rest of step 1 does not wait for this.
+Under (a) Chrome sits on a read-only disk of its own, apart from the system
+disk that `sudo` installs, and is unpacked inside a VM with no network, so
+the Mac never parses the download. The system disk's own libraries then
+change only with the vault's binary. Google's listing was read on
+2026-12-22 and names a stable Linux arm64 build; the rest of (a) is not
+measured, and the rest of step 1 does not wait for it.
 
 **The helper is Rust**, which §3.1's Swift one showed the way for: the same
 program through the `objc2-virtualization` crate, ad-hoc signed, booted the
@@ -206,10 +229,8 @@ exactly (2026-12-22). So a release needs no Swift build.
 - **A bug in Virtualization.framework** reached from the guest, through a
   console, a disk or the random source. It would land in Apple's VM
   process, not the vault's.
-- **Whoever signs the browser's list.** That key can put any browser in
-  front of every signed-in session, on every machine that trusts it. It is
-  the price of updates with nobody there, and where it is kept is step 1's
-  first question (§3).
+- **Google, for the browser it builds** (SS3), as on any machine that runs
+  Chrome. Its build is taken over HTTPS with nobody there.
 - **The site itself**, for which `BROWSER-DESIGN.md` §8.1 stands: another
   person's words inside your account are read by the driver, and many sites
   refuse an automated browser.
