@@ -632,6 +632,8 @@ that design, it says so, and it is built once.
    Picking it up makes the conversation private. Outside content or
    uncertainty in any writer’s record also brings the usual restrictions
    on sending. Forgetting a writer removes the shared list.
+   **2026-12-22.** Before step 7, on the owner's word: a task that waits
+   for something and is woken by the harness (`TASK-WAITS-DESIGN.md`).
 7. **Asks as one list**, and their listing in the morning briefing. The
    bell is the channel (W5); the briefing only lists what is still open
    (W9). This is the Needs you section

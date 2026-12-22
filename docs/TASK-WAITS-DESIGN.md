@@ -1,0 +1,191 @@
+# Waits: a task that stops until something happens
+
+**Status: 2026-12-22, agreed with the owner in conversation, nothing
+built.** The owner's words: "tasks might require emailing and waiting for
+a response"; a custom check is "just a trigger doing something conditional
+on the check is different"; and "it makes sense to have prebuilt ones for
+common tasks that can be typed. Also custom things that we didn't think
+of." §7 has what was settled and the defaults taken.
+
+## 1. The problem
+
+A task that needs another person, a date or another piece of work cannot
+wait for it. A task run ends, and nothing starts the next one unless the
+owner notices the event and starts it. What exists beside that:
+
+- An accepted follow-up wakes a conversation at a time
+  (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Step 2). Only the web chat and the
+  TUI register `propose_follow_up`; a task run has no such tool.
+- `mecha workflow depend` records that one workflow waits on another. It
+  blocks a start and never causes one.
+- `mail_events.rs` logs a thread when it is classified. Nothing joins an
+  arrival to the task that asked.
+
+No model has to run while a task waits. The harness checks, on a timer,
+and starts one run when the check fires.
+
+## 2. The record
+
+A wait belongs to the task's workflow (`workflow.rs`) and holds:
+
+| Field | Holds |
+|---|---|
+| id | the harness's, never the model's |
+| for | what fires it: one of the kinds in §3 |
+| then | one line: what the run means to do next, in its own words |
+| deadline | always present; at it, the owner is asked (§5) |
+| created | when, by which session, and that session's taint |
+| checked | the last check's time and its closed result: `not yet`, `fired`, `cannot check` |
+| state | `waiting`, `fired`, `expired`, `cancelled` |
+
+**One open wait for each task.** A task waits for one thing at a time and
+may set the next wait when it wakes. Waiting on several people at once is
+the mail work row's (`WORK-MANAGER-DESIGN.md` §9.1), which needs several
+references, and it extends this record when it is built.
+
+`then` is a model's text. It is shown under the card's existing warning
+when the session that wrote it read outside content.
+
+## 3. What can fire a wait
+
+**Typed kinds**, checked by code in the harness, for what is common and
+must be exact:
+
+| Kind | Fires when | Part |
+|---|---|---|
+| `date` | the time has come | 1 |
+| `task` | another board task is done | 1 |
+| `reply` | a message arrives on a named thread from the address asked | 3 |
+
+Calendar responses, files and GitHub are candidates later. A new kind is
+one check and one line of wording. The kind is a closed enum on disk: a
+build that does not know the word reads `unknown`, which is shown as
+`cannot check` and still meets its deadline.
+
+`reply` follows W21 (ruled 2026-12-20; recorded in #1172): only a message
+from the person asked wakes the work, once for each request, compared by
+whole address; anything else on the thread is one ask of the owner.
+
+**A custom check** (part 2) is a program the run writes, for what nobody
+planned for. It runs in code mode's interpreter (`tool/code.rs`) with
+code mode's reach: read-only tools with no egress, every call through the
+gate, no prompt to a person. It returns one short text. The harness keeps
+the first result as the baseline and the wait fires when a later result
+**is different**. Its rules:
+
+- **The program returns the part that matters**, a status or a price and
+  not a page. The length is capped, and the tool's description says why: a
+  whole page differs on every read.
+- **It runs once when the wait is set.** A program that fails then is
+  refused at the call, while the model can still fix it.
+- **A failure is never "no change".** It is `cannot check`. After several
+  failures in a row the owner is asked, before the deadline.
+- **No sub-calls to a model** (`llm_query`, `llm_map`). The point of the
+  check is that it costs no model time.
+- **It is stored whole and shown on the card**, and a changed program is a
+  new wait.
+- **Its result is outside content** when any read behind it was, by code
+  mode's own rule (`ToolOutput::external`). The run it wakes is armed with
+  that before its first turn.
+
+**A web page** has no place in code mode's reach, because a program that
+picks an address can put private data in it. A custom check may name one
+address, fixed when the wait is set. The harness fetches exactly that,
+through the fetch guard every fetch takes (`mecha-netguard`), and hands
+the program the text. The request never varies, so repeating it says
+nothing new. Naming the address is the send, so setting such a wait is
+judged as `http_fetch` is: a session holding both private data and outside
+content is refused, and the owner's approval of that one address is the
+way through. `EGRESS-DESIGN.md` gains the argument in the change that
+builds it.
+
+**What no check can see**, such as a phone call, has only the deadline.
+**A judgement no program can make** has a model look at a set interval
+with a fixed number of looks. That is a schedule's run and is not in parts
+1 to 4.
+
+## 4. The wake
+
+- **`mecha serve` checks and wakes**, in the pass that wakes follow-ups
+  and for its reason: a task's conversation may be open in serve, and a
+  second writer forks a transcript. A date and a task are looked at each
+  minute; the kinds that read a store or a mailbox every five.
+- **It continues the task's own conversation**, by the path the card's
+  Start takes to pick a task up. The conversation keeps its messages and
+  its taint. The run is unattended, with that run's limits: it stages what
+  it would send and parks what it must ask.
+- **Its opening is the harness's**, in fixed words: what fired, when it was
+  set, and that the owner is not here. `then` is quoted as the run's own
+  earlier words.
+- **It is started by `follow_up`** (`StartedBy::FollowUp`), so the bell and
+  Autopilot already know it.
+- **Fired is written before the run starts**, under the store's lock, so a
+  crash never wakes a task twice. If the run could not start, the claim is
+  given back.
+- **It yields**: the background seat (`permit.rs`), a few wakes a pass,
+  oldest first. **Pause all** holds wakes as it holds schedules, and what
+  came due fires after Resume.
+- **A cap on wakes.** After five wakes with no act of the owner's on the
+  task (an answer, a comment, a released draft, a Start), the next one asks
+  and does not run. A wait can set a wait, and this is what bounds the
+  chain, including one an injection began.
+- **A task that is done, dropped or cancelled** cancels its wait.
+
+## 5. The deadline
+
+A deadline raises one question in the question store, in harness words, on
+the task: what it was waiting for, since when, and three answers: keep
+waiting, go on without it, stop. The question is what the owner already
+answers under Needs you, and its bell is every question's. "Keep waiting"
+opens the wait again with the same length and starts no run. "Go on
+without it" wakes the run and says the thing did not happen. "Stop" ends
+the wait and leaves the task to the owner.
+
+An answer is never needed for anything but that task: an unanswered
+question holds nothing else up, and if the event arrives while the question
+is open, the wait fires and the question is withdrawn.
+
+A wait whose last check was `cannot check` says so in the question. It
+never reads "no reply" for a mailbox nobody could read.
+
+## 6. Setting one
+
+One tool, `wait_for`, registered in a board-task run only. Calling it
+records the wait and parks the run, as a question does. It needs no
+approval: it starts nothing but a later run of the same task under the same
+limits, §4 caps it, and a step that needs the owner's click is one that
+does not happen. The card shows the wait in one line, "Waiting for … since
+…, asks you on …", with **Go on now** and **Stop waiting**. A `reply` wait
+starts when the owner releases the message it waits on, because before that
+nobody has been asked.
+
+A task that is waiting is not waiting on the owner, and the board, the
+card and Autopilot say which.
+
+**Schedules** (part 4) take the same checks. A schedule with a check runs
+it at each slot and starts the model only when it fires; it re-arms after
+each run, where a task's wait fires once. A slot whose check did not fire
+is one closed word in the ledger, so a quiet schedule and a broken one
+differ. A check that cannot be read lets the run go ahead. This is the
+no-model pre-check of `AUTOPILOT-DESIGN.md` §8 step 6.
+
+## 7. Settled, and the defaults
+
+Settled with the owner on 2026-12-22: one mechanism for any task; typed
+kinds for the common cases and custom programs for the rest; built ahead
+of the work manager's step 7 and of the rest of #1172.
+
+Defaults taken, each one constant: a reply's deadline is five working
+days, any other wait's is the date the run gives and at most ninety days
+out; five wakes without an owner's act; three failed checks in a row
+before the owner is asked.
+
+## 8. Build order
+
+1. The record, `date` and `task`, the deadline's question, the wake, the
+   tool, and the line on the card.
+2. Custom checks over code mode's reach, then the fixed web address.
+3. `reply`: the thread a sent message landed on, the arrival, the match.
+   A new Outlook message is sent today by a call that returns no thread
+   (`graph_mail.rs`), so it has to be made as a draft and then sent.
+4. Checks on schedules.
