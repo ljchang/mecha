@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
-import { isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, commentAction, filterTasks, orderTasks, planGate, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
+import { TAG_CHOICES, isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, captureDue, capturesTask, sheetAction, tagChoices, commentAction, filterTasks, orderTasks, planGate, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
 import { openTaskPlan, takeTaskPlan, watchTaskPlans } from '../src/lib/question-resume.js';
 import { questionActions, questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
@@ -410,6 +410,61 @@ test('a run in flight with no reading yet says so, and stays hidden', () => {
   assert.match(gate.warning, /still going/);
   const ended = planGate({ id: 'x', status: 'next', run: { taint: null } }, null);
   assert.match(ended.warning, /cannot tell/);
+});
+
+test('n opens capture, and so does ⌘N where the browser hands it over', () => {
+  assert.equal(capturesTask({ key: 'n' }, false), true);
+  assert.equal(capturesTask({ key: 'n' }, true), false, 'an n typed into a box is a letter');
+  assert.equal(capturesTask({ key: 'n', metaKey: true }, true), true);
+  assert.equal(capturesTask({ key: 'N', metaKey: true }, false), true);
+  assert.equal(capturesTask({ key: 'n', ctrlKey: true }, true), false, 'Ctrl+N moves the cursor in a Mac text box');
+  assert.equal(capturesTask({ key: 'n', ctrlKey: true }, false), true);
+  assert.equal(capturesTask({ key: 'n', repeat: true }, false), false);
+  assert.equal(capturesTask({ key: 'n', altKey: true }, false), false);
+  assert.equal(capturesTask({ key: 'N', shiftKey: true }, false), false);
+  assert.equal(capturesTask({ key: 'm' }, false), false);
+});
+
+test('a due date typed in its box beats the one read out of the sentence', () => {
+  const when = { due: '2026-12-22', text: 'tomorrow' };
+  assert.equal(captureDue(' 2027-01-05 ', when, false), '2027-01-05');
+  assert.equal(captureDue('', when, false), '2026-12-22');
+  assert.equal(captureDue('  ', when, true), null, 'a dismissed chip sends nothing');
+  assert.equal(captureDue('+3d', null, false), '+3d');
+  assert.equal(captureDue('', null, false), null);
+});
+
+test('in the capture sheet Esc closes, ↵ in a box captures, and ↵ on a button is the button\'s', () => {
+  const box = { closest: (sel) => (sel === '.sheet input' ? {} : null) };
+  const button = { closest: () => null };
+  assert.equal(sheetAction({ key: 'Escape', target: button }, false), 'close');
+  assert.equal(sheetAction({ key: 'Enter', target: box }, false), 'capture');
+  assert.equal(sheetAction({ key: 'Enter', target: button }, false), null);
+  assert.equal(sheetAction({ key: 'Enter', target: box }, true), null, 'not while an add is in flight');
+  assert.equal(sheetAction({ key: 'Enter', target: box, isComposing: true }, false), null);
+  assert.equal(sheetAction({ key: 'a', target: box }, false), null);
+});
+
+test('the tag box offers each tag on the board once, most used first', () => {
+  const items = [{ context: '@desk' }, { context: '@phone' }, { context: ' @phone ' }, { context: null }, { context: '' }, {}, { context: '@anywhere' }];
+  assert.deepEqual(tagChoices(items), ['@phone', '@anywhere', '@desk']);
+  assert.deepEqual(tagChoices(null), []);
+  assert.deepEqual(tagChoices(items, 'PH'), ['@phone'], 'typing narrows, whatever the case');
+  assert.deepEqual(tagChoices(items, ' @phone '), [], 'the tag in the box is not offered back');
+  assert.deepEqual(tagChoices(items, 'zzz'), []);
+  assert.equal(tagChoices(Array.from({ length: 20 }, (_, i) => ({ context: `@t${i}` }))).length, TAG_CHOICES);
+});
+
+test('the capture sheet shows due and tag without a click', () => {
+  const sheet = readFileSync(new URL('../src/lib/Tasks.svelte', import.meta.url), 'utf8');
+  assert.ok(!sheet.includes('moreFields') && !sheet.includes('more — due'), 'nothing hides the two fields');
+  assert.match(sheet, /<span>Due <i>optional<\/i><\/span>/);
+  assert.match(sheet, /<span>Tag <i>optional<\/i><\/span>/);
+  assert.match(sheet, /class="tagchip" onclick=\{\(\) => pickTag\(tag\)\}/, 'a tag chip fills the box');
+  assert.match(sheet, /function pickTag\(tag\) \{\s*addContext = tag;\s*tagBox\?\.focus\(\);/, 'and hands the focus to the tag box, so ↵ still captures');
+  assert.ok(!sheet.includes('<datalist'), 'no native popup competes for ↵ and Esc');
+  assert.match(sheet, /use:focusOnOpen/, 'the name box takes the focus as the sheet opens');
+  assert.match(sheet, /due: captureDue\(addDue, when, whenDismissed\)/, 'the add sends the date captureDue picks');
 });
 
 test('a cached plan is drawn only for the conversation it came from', () => {

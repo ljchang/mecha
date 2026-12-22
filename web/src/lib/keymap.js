@@ -16,6 +16,11 @@
 //   z         undo      take back the last held action, within HOLD_MS
 //   j k ↑ ↓   next/prev move
 //
+// One letter is bound outside the table, and listed here so the next page
+// to want it sees it is taken: `n` opens capture on the task board
+// (`task-view.js::capturesTask`). It is not a verb, since only the board
+// has something to create.
+//
 // **What is held, and why.** A send cannot be taken back, so on every page
 // the primary verb waits `HOLD_MS` before it reaches the server and `z`
 // cancels it — undo is a delay, not an inverse (`mail-desk.js` says the same

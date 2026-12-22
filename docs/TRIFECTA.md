@@ -282,7 +282,7 @@ backends at quick depth applies once a run holds *both* legs
 searches as any run does until it reads private data. Auto accepts at most three
 such jobs per conversation (`review_policy::AUTO_JOBS_AFTER_OUTSIDE`), so
 one hostile text cannot schedule an unbounded number; the job is listed in
-Tasks → Jobs with a *read outside content* chip, and stays until the owner
+Autopilot → Schedules with a *read outside content* chip, and stays until the owner
 deletes it.
 
 **The residue of the auto path, stated: a prompt written beside private

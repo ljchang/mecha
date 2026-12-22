@@ -19,24 +19,27 @@
   import Calendar from './lib/Calendar.svelte';
   import { refreshDraftCount } from './lib/draft-count.svelte.js';
   import { features, loadFeatures } from './lib/features.svelte.js';
+  import { movedRoute } from './lib/work-tabs.js';
   import { draftsRoute, isDrafts, featureFor, isShown, banner, hiddenLine, bounceFor } from './lib/features.js';
 
   // Hash routing keeps back/forward and reload honest with zero machinery.
   // A hash may carry a sub-view after a slash (#review/frontdoor), which the
   // view's component interprets. Drafts also carries a card id. Resolve
   // the alias before the feature check, even when the switches change.
-  const views = ['home', 'chat', 'mail', 'drafts', 'calendar', 'review', 'tasks', 'autopilot', 'graph', 'personas', 'library', 'factory', 'settings', 'hud', 'jobs'];
+  const views = ['home', 'chat', 'mail', 'drafts', 'calendar', 'review', 'tasks', 'autopilot', 'graph', 'personas', 'library', 'factory', 'settings', 'hud'];
   let bell = $state();
   let listing = $state(null);
   let path = $state(location.hash.slice(1));
-  const destination = $derived(draftsRoute(features.rows, path));
+  // The Jobs sub-tab's hashes (`#jobs`, `#tasks/background`, …) land in
+  // Autopilot, by the same rewrite that moves Drafts.
+  const destination = $derived(movedRoute(draftsRoute(features.rows, path)));
   const route = $derived.by(() => {
     let [h, s, id] = destination.split('/');
     // The notes tab folded into graph (NOTES-GRAPH-DESIGN.md D1); the old
     // hash keeps working so bookmarks and habits do.
     if (h === 'notes') h = 'graph';
     if (isDrafts(h, s)) return { view: h, sub: h === 'mail' ? s : null, draft: (h === 'mail' ? id : s) ?? null };
-    return views.includes(h) ? { view: h, sub: s ?? null } : { view: 'home', sub: null };
+    return views.includes(h) ? { view: h, sub: s ?? null, item: id ?? null } : { view: 'home', sub: null, item: null };
   });
   const view = $derived(route.view);
 
@@ -66,7 +69,7 @@
   // same fragment, and the first Back then moves between them without
   // changing the URL — no event, no re-render, a dead button press.
   function navigate(to, { replace = false } = {}) {
-    to = draftsRoute(features.rows, to);
+    to = movedRoute(draftsRoute(features.rows, to));
     const [v] = to.split('/');
     // The hash reader falls back to home for an unknown hash on purpose — a person
     // can type anything into the URL bar. `navigate` must not inherit that
@@ -197,9 +200,9 @@
            feature (PANE_FEATURE) sends a link home while it refuses. -->
       {#if route.sub === 'rules'}<MailRules {navigate} />{:else if wide}<MailDesk {navigate} />{:else}<Mail {navigate} />{/if}
     {:else if view === 'autopilot'}
-      <Autopilot sub={route.sub} {navigate} {listing} markRead={(id) => bell.markRead({ id })} />
-    {:else if view === 'review' || view === 'tasks' || view === 'jobs'}
-      <!-- One tab since 2026-12-01: To do · Review · Jobs (Work.svelte).
+      <Autopilot sub={route.sub} item={route.item} {navigate} {listing} markRead={(id) => bell.markRead({ id })} />
+    {:else if view === 'review' || view === 'tasks'}
+      <!-- One tab since 2026-12-01: To do · Review (Work.svelte).
            Both hashes land here and keep their meanings (work-tabs.js). -->
       <Work {view} sub={route.sub} {navigate} />
     {:else if view === 'graph'}

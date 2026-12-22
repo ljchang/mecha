@@ -7,15 +7,16 @@
   import { atIn, nextWords, OUTSIDE_WORDS, permissionWords, proposedChip, proposedWords, scheduleWords } from './jobs.js';
   import { takeJobDraft } from './job-handoff.js';
   import JobForm from './JobForm.svelte';
-  // Tasks → Jobs → Scheduled (`#jobs`): what is set up to run on its own
-  // (ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Jobs from the web, step 2, J4).
+  // Autopilot → Schedules (`#autopilot/schedules`): what is set up to run
+  // on its own (ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Jobs from the web, step
+  // 2, J4). It was the Tasks tab's Jobs → Scheduled until 2026-12-21.
   //
-  // Each job is a trigger file. This page shows its last and next runs.
-  // The answers are in Review → Results.
+  // Each schedule is a trigger file. This page shows its last and next
+  // runs. What a run came back with is in Autopilot → Runs.
   //
-  // `sub` is `new` when a link opens the form (`#jobs/new`).
-  let { sub = null, navigate = () => {}, autopilot = false, paused = false, triggers = null } = $props();
-  const noun = $derived(autopilot ? 'schedule' : 'job');
+  // `sub` is `new` when a link opens the form (`#autopilot/schedules/new`).
+  let { sub = null, navigate = () => {}, paused = false, triggers = null } = $props();
+  const noun = 'schedule';
 
   let body = $state(null);
   let error = $state('');
@@ -24,7 +25,7 @@
   // job opened by a link takes the draft a chat left for it, if one did
   // (step 3: a reply's *Schedule*); the page's own button starts blank.
   let editing = $state(untrack(() => sub) === 'new' ? { job: null, draft: takeJobDraft() } : null);
-  // A link to `#jobs/new` while the page is already open opens the form too.
+  // A link to the form while the page is already open opens it too.
   $effect(() => {
     if (sub === 'new') untrack(() => !editing && (editing = { job: null, draft: takeJobDraft() }));
   });
@@ -70,7 +71,7 @@
     note = '';
     try {
       const b = await scheduleAction(job, path, extra);
-      note = autopilot && path === 'run' ? `Requested a run of “${job.name}”.` :
+      note = path === 'run' ? `Requested a run of “${job.name}”.` :
         b?.note ? `“${job.name}”: ${b.note}` : done;
     } catch (e) {
       failed = `“${job.name}”: ${e?.message ?? e}`;
@@ -101,7 +102,7 @@
 
   function closeForm() {
     editing = null;
-    if (sub === 'new') navigate('jobs');
+    if (sub === 'new') navigate('autopilot/schedules');
   }
 
   async function saved(name) {
@@ -114,7 +115,7 @@
   const allPaused = $derived(paused || !!body?.pause);
 </script>
 
-<div class="jobs" class:autopilot>
+<div class="jobs autopilot">
   <!-- The form waits for the list: it is seeded once, and New job takes
        its zone from `default_timezone`, so a form opened before the list
        answered would write UTC (review of #938). -->
@@ -124,20 +125,17 @@
     {/key}
   {:else}
     <header>
-      <p class="lede">Prompts mecha runs on a schedule, with nobody watching. {autopilot ? 'See what happened in Runs.' : 'What each one comes back with lands in Review → Results.'}</p>
+      <p class="lede">Prompts mecha runs on a schedule, with nobody watching. See what happened in Runs.</p>
       <button class="primary" disabled={!body} onclick={() => (editing = { job: null })}>New {noun}</button>
     </header>
   {/if}
 
   {#if error}<div class="err">the {noun}s could not be read: {error}</div>{/if}
-  {#if !autopilot && body?.pause}
-    <div class="note">Schedules are paused. Resume them in <button class="link" onclick={() => navigate('autopilot')}>Autopilot</button>.</div>
-  {/if}
   {#if body && body.scheduler === false}
     <!-- `mecha trigger add` says this after every add; the web form never
          printed it, so the page does. "next …" below is when each is due,
          not a promise anything will start it. -->
-    <div class="err" role="alert">Nothing on this machine runs {autopilot ? 'schedules' : 'scheduled jobs'} yet, so these will not start on their own. Start the scheduler with <code>mecha trigger daemon</code> — <code>mecha trigger daemon --print-unit</code> prints a systemd unit for it.</div>
+    <div class="err" role="alert">Nothing on this machine runs schedules yet, so these will not start on their own. Start the scheduler with <code>mecha trigger daemon</code> — <code>mecha trigger daemon --print-unit</code> prints a systemd unit for it.</div>
   {/if}
   {#if failed}<div class="err" role="alert">{failed}</div>{/if}
   {#if note}<div class="noteline" role="status">{note}</div>{/if}
@@ -150,7 +148,7 @@
 
   {#if body && !jobs.length && !editing}
     <div class="empty">
-      No {autopilot ? 'schedules' : 'scheduled jobs'} yet. A {noun} is something you would ask mecha every morning, or every Friday — a briefing, replies drafted overnight, a sweep of what is overdue. <button class="link" onclick={() => (editing = { job: null })}>Make one</button>
+      No schedules yet. A {noun} is something you would ask mecha every morning, or every Friday — a briefing, replies drafted overnight, a sweep of what is overdue. <button class="link" onclick={() => (editing = { job: null })}>Make one</button>
     </div>
   {:else if body === null && !error}
     <div class="empty">reading the {noun}s…</div>
@@ -170,14 +168,14 @@
         <p class="mono">
           {#if j.running}
             started {when(j.running.started_at, now)}{j.running.manual ? ' — run by hand' : ''}
-            {#if autopilot || allPaused} · {nextWords(j, allPaused)}{/if}
+             · {nextWords(j, allPaused)}
           {:else}
             {nextWords(j, allPaused)}
           {/if}
         </p>
         {#if j.running_unknown}<p class="hazard">could not tell whether it is running: {j.running_unknown}</p>{/if}
-        {#if j.last && (!j.running || autopilot)}
-          {@const outcome = autopilot ? lastOutcome(j, triggers) : j.last.status}
+        {#if j.last}
+          {@const outcome = lastOutcome(j, triggers)}
           <p class="mono" class:hazard={['failed', 'blocked', 'delivery failed', 'incomplete'].includes(outcome)}>
             last: {outcome} {when(j.last.at, now)}{j.last.manual ? ' (run by hand)' : ''} · {atIn(j.last.at, j.timezone)}
           </p>
@@ -194,7 +192,7 @@
           {/if}
           <button disabled={busy === j.name} onclick={() => act(j, 'enabled', { enabled: !j.enabled }, `“${j.name}” ${j.enabled ? 'paused' : 'back on its schedule'}.`)}>{j.enabled ? 'Pause' : 'Resume'}</button>
           <button onclick={() => (editing = { job: j })}>Edit</button>
-          <button onclick={() => navigate(autopilot ? 'autopilot' : 'tasks/jobs')}>{autopilot ? 'Runs' : 'Results'}</button>
+          <button onclick={() => navigate('autopilot')}>Runs</button>
           {#if openChatHref(j.last) && !j.running}<button onclick={() => (location.hash = openChatHref(j.last))}>Last run’s chat</button>{/if}
           <span class="grow"></span>
           <button class="danger" class:armed={confirmDelete === j.name} disabled={busy === j.name || !!j.running} onclick={() => remove(j)}>{confirmDelete === j.name ? 'Tap again to delete' : 'Delete'}</button>
