@@ -1,7 +1,6 @@
 # Signed-in sites on both systems, and their wall on a Mac
 
-**Proposed 2026-12-22. Nothing here is built, and §5's question is the
-owner's.** The owner on the first draft, the same day: "i don't want to
+**Ruled 2026-12-22 (§5). Nothing here is built.** The owner on the first draft, the same day: "i don't want to
 run a sudo command for each vault access. that is the entire point of the
 vault so that I don't need to supervise". Read as: no use of the vault
 asks for `sudo`, which was so already; and nothing routine may lean on the
@@ -166,9 +165,12 @@ serve` as on Linux.
 Invoice recipes (`VAULT-DESIGN.md` §5) use the same service and page and
 can follow step 3. Nothing here changes them.
 
-## 5. For the owner
+## 5. Rulings
 
-1. **The Mac's wall is the vault's own VM (§3).** Recommended: yes.
+| # | Ruling |
+|---|---|
+| SS1 | **On a Mac a site's browser runs in the vault's own VM (§3), and step 1 is built on both systems** (2026-12-22). Asked as "Do you approve building the Mac side with the vault running its own small VM, starting with step one on both Linux and the Mac?"; the owner's answer was "yes". |
+| SS2 | **Nothing routine waits for the owner** (2026-12-22): the owner's words at the top of this file, and what was read from them. |
 
 One choice is the build's and not the owner's: the helper's language. Rust
 calling the framework is tried first, since the release has no Swift build
