@@ -819,28 +819,31 @@ impl ParkingAsker {
         if let Some(source) = &wait.program {
             let checker = checker.context("This run does not offer code mode.")?;
             let host = ctx.host_calls.as_ref().context("No code mode dispatch.")?;
+            let refused = |failure: crate::wait::Failure| {
+                anyhow::anyhow!(
+                    "{} Run the same program with `code` to see its full error.",
+                    failure.reason()
+                )
+            };
             let reading = checker
                 .run(source, host, ctx, None)
                 .await
-                .map_err(|failure| {
-                    anyhow::anyhow!(
-                        "{} Run the same program with `code` to see its full error.",
-                        failure.reason()
-                    )
-                })?;
+                .map_err(refused)?;
             // A program that reads a clock or a counter differs from itself,
             // and would wake the task at its first check whatever it watches.
             tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
             let again = checker
                 .run(source, host, ctx, None)
                 .await
-                .map_err(|failure| anyhow::anyhow!("{}", failure.reason()))?;
+                .map_err(refused)?;
             anyhow::ensure!(
                 again.text == reading.text,
                 "The program gave two different results a second apart, so it would wake you at \
                  once. Return only the status that matters, with no time or counter in it. To \
                  wait for a time use kind date."
             );
+            // The second run may have read what the first did not.
+            wait.taint.merge(again.taint);
             wait.since = chrono::Utc::now();
             anyhow::ensure!(wait.deadline > wait.since, "The deadline has passed.");
             wait.check_roots = ctx
