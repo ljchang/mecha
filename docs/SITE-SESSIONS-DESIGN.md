@@ -95,7 +95,9 @@ root can replace. The kernel is proven by the sha256 mecha already pins, not
 by where it came from. **Apple's `container` is needed to install this and
 never to use it**: the kernel is copied from it and the system disk built
 with it (`scripts/vault/build-disks-macos.sh`), and a Mac without it is told
-so by that script. No session or update touches it. The first browser's disk is placed with them, built
+so by that script. No session or update touches it. It needs Apple silicon:
+the kernel, the system disk and the builds the vault fetches are all arm64.
+The first browser's disk is placed with them, built
 from the open browser's pin, so a new Mac has one before its first update,
 and that build is the oldest the vault will ever take. No session,
 sign-in or scheduled run asks for anything. The helper needs one
@@ -189,7 +191,7 @@ undo). A kernel without it refuses the session. It is a line of
 step 1's gate (§4).
 
 Inside is the same program as on the Mac, so the proxy, the host list and
-the frame layout are one for both. 
+the frame layout are one for both.
 
 **Measured 2026-12-22**, in a Debian VM with systemd as its first program
 (kernel 6.18, arm64, Chrome 159.0.8154.112), under a unit with the lines

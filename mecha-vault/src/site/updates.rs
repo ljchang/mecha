@@ -254,6 +254,12 @@ impl Browsers {
             bail!("it says it is \"{}\"", product.escape_debug());
         }
         let page = browser.text_of("chrome://sandbox").await?;
+        if page.starts_with("failed: ") {
+            bail!(
+                "it could not open its sandbox page, {}",
+                page.escape_debug()
+            );
+        }
         if !page.contains("You are adequately sandboxed.") {
             bail!("it does not hold its own sandbox");
         }

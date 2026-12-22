@@ -226,9 +226,10 @@ pub struct Browser {
 
 impl Browser {
     /// Drive the browser behind `wall`, letting it reach `hosts` and no
-    /// other. An empty list admits nothing; whoever opens a site refuses
-    /// one before there is a wall ([`some_hosts`]).
+    /// other. An empty list is refused here, which no caller can go round,
+    /// and by whoever opens a site before there is a wall ([`some_hosts`]).
     pub async fn start(wall: Wall, hosts: Vec<HostPattern>) -> Result<Browser> {
+        some_hosts(&hosts)?;
         Self::start_with(
             wall,
             Policy::only(move |host| hosts.iter().any(|h| h.matches(host))),
@@ -443,7 +444,8 @@ impl Drop for Browser {
 }
 
 /// A site with an empty list is a mistake, and not a site that reaches
-/// nothing. Asked before a wall is started, so that none has to be ended.
+/// nothing. Asked before a wall is started, so that none has to be ended,
+/// and again by [`Browser::start`].
 fn some_hosts(hosts: &[HostPattern]) -> Result<()> {
     if hosts.is_empty() {
         bail!("the site lists no hosts, so its browser could reach nothing");
@@ -627,6 +629,24 @@ mod tests {
         assert!(told.probe, "the service checks its wall before Chrome runs");
         drop(theirs);
         assert!(start.await.unwrap().is_err());
+    }
+
+    /// Whoever holds a wall already: it is refused, and the wall is ended.
+    #[tokio::test]
+    async fn no_browser_is_started_for_a_site_with_no_hosts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (wall, pid) = shell("exec sleep 60", &dir.path().join("lock"));
+        let Err(e) = Browser::start(wall, Vec::new()).await else {
+            panic!("it started");
+        };
+        assert!(e.to_string().contains("lists no hosts"), "{e:#}");
+        for _ in 0..100 {
+            if !alive(pid) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the wall was left running");
     }
 
     /// A copy of the descriptor stands in for a child on its way to running
