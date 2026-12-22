@@ -172,7 +172,16 @@ fn list_line(q: &Question) -> String {
         q.status,
         mark,
         web,
-        plan_line(q).unwrap_or_else(|| q.summary())
+        if q.kind == QuestionKind::Wait && q.is_open() {
+            format!(
+                "{}  ({})  [{}]",
+                q.asked(),
+                q.task_id.as_deref().unwrap_or("task"),
+                q.options.join(" | ")
+            )
+        } else {
+            plan_line(q).unwrap_or_else(|| q.summary())
+        }
     )
 }
 
@@ -866,6 +875,7 @@ mod tests {
         let now = chrono::Utc::now();
         for (task, choice) in [
             ("box", "Stop"),
+            ("capped", "Go on"),
             ("lamp", "Keep waiting"),
             ("crate", "Go on without it"),
         ] {
@@ -874,14 +884,25 @@ mod tests {
             w.task_id = Some(task.into());
             w.state = "waiting".into();
             w.wait = Some(serde_json::from_value(serde_json::json!({
-                "id":"wait-1","kind":"task","what":"tools","then":"Pack crates.",
+                "id":"wait-1","kind":"task","what":"tools","then":"Pack crates.","wakes":5,
                 "since":now-chrono::Duration::days(2),"deadline":now,"state":"waiting","session":"missing"
             })).unwrap());
             let w = workflows.create(w).unwrap();
+            let snapshot = if task == "capped" {
+                serde_json::json!({"items":[{"id":"tools","status":"done"}]})
+            } else {
+                serde_json::Value::Null
+            };
             workflows
-                .check_wait(&w, &questions, &serde_json::Value::Null, now, true, |_| {})
+                .check_wait(&w, &questions, &snapshot, now, true, |_| {})
                 .unwrap();
             let q = questions.open_items().unwrap().pop().unwrap();
+            let options = if task == "capped" {
+                "[Go on | Stop]"
+            } else {
+                "[Keep waiting | Go on without it | Stop]"
+            };
+            assert!(list_line(&q).ends_with(options));
             answer_and_resume(&GlobalOpts::default(), &q.id, choice, true)
                 .await
                 .unwrap();

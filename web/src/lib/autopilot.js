@@ -86,6 +86,7 @@ export function resultLine(r) {
     const turn = r.turn ?? r.turns;
     return [Number.isInteger(turn) ? `Turn ${turn}` : '', r.current_tool ?? r.tool].filter(Boolean).join(' · ') || 'In progress';
   }
+  if (r.conclusion === 'waiting') return 'It stopped to wait for something. The task’s card says what.';
   if (r.quiet) return 'nothing to report';
   if (r.retry_at) return `No model reply. Trying again at ${new Date(r.retry_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`;
   if (r.state === 'waiting') return 'Could not confirm whether the question is still open.';
@@ -123,7 +124,7 @@ function time(r) {
 
 // A parked run keeps its conclusion even after a dismissal. It can still
 // be found under Problems, but it should no longer raise a warning.
-const SETTLED = new Set(['done', 'stopped', 'skipped']);
+const SETTLED = new Set(['done', 'stopped', 'skipped', 'waiting']);
 
 function severity(row) {
   if (row.conclusion === 'failed') return 5;
@@ -206,7 +207,7 @@ export function runsOf(body, questions, listing, boardOn = true) {
   const notices = shown(listing);
   const { items, state, unread, atLeast } = notices;
   const gaps = [];
-  const needs = [], running = [], finished = [];
+  const needs = [], running = [], waits = [], finished = [];
   const remaining = new Map((questions ?? []).map((q) => [q.id, q]));
   if (body?.results_error) gaps.push('Some results may have the wrong unread status.');
   if (!questions) gaps.push('Questions could not be read.');
@@ -245,6 +246,8 @@ export function runsOf(body, questions, listing, boardOn = true) {
         needs.push(r);
       } else if (r.state === 'running') {
         running.push(r);
+      } else if (r.conclusion === 'waiting' && r.state === 'waiting') {
+        waits.push(r);
       } else if (r.question || r.notice?.question || r.state === 'waiting') {
         // The open list wins a race with the background poll. A closed
         // question must not come back just because its alert is unread.
@@ -283,8 +286,8 @@ export function runsOf(body, questions, listing, boardOn = true) {
     (boardOn || n.source !== 'task') && !matched.has(n.id))) {
     gaps.push('Some unread alerts have no matching run here. Check the bell.');
   }
-  for (const rows of [needs, running, finished]) rows.sort((a, b) => time(b) - time(a));
-  return { needs, running, finished, gaps, lead: lead(needs, gaps) };
+  for (const rows of [needs, running, waits, finished]) rows.sort((a, b) => time(b) - time(a));
+  return { needs, running, waits, finished, gaps, lead: lead(needs, gaps) };
 }
 
 // Jobs' last.status accounts for a slot. Only a matching run says how

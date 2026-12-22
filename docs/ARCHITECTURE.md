@@ -7505,33 +7505,50 @@ model would stop for an event the harness cannot know about.
 has its own stop cause and asks the owner to act.
 
 **Check in serve and claim before launching.** `board::wake_waits`
-uses one board read in the follow-up minute pass. Missing or ambiguous
-status means the harness cannot check. An unreadable source task also
-prevents a start. Pause all and background capacity hold starts. The
-oldest waits go first, with at most three starts per pass.
-`WorkflowStore::check_wait` writes `fired` and a new claim token under
-the workflow lock. A crash there can leave work for a manual Start.
-Retrying an ambiguous launch could repeat work in a detached child.
-A known refusal gives back only its own token. `begin_wake` consumes
-it before the model runs. After five wakes, another needs an owner
-decision. An owner start, comment, answer or confirmed draft release
-resets the count. An owner start supersedes an open wait. Otherwise a
-second automatic run could repeat the work the owner just requested.
+uses one board read in the follow-up minute pass. An unreadable source
+task prevents a start. Pause all and background capacity hold starts.
+The oldest waits go first, with at most three starts per pass.
+`WorkflowStore::check_wait` writes `fired`, a new claim token and
+`claimed_at` under the workflow lock. Only the holder of that token
+can return it or consume it in `begin_wake` before the first model call.
+The pass can reclaim an unconsumed token when the claim is five minutes
+old and no live runner owns the workflow. A late child presenting the
+old token will be refused. Retrying a consumed claim could repeat work.
+An unknown state displays as unknown and counts as closed.
+
+**A chat turn keeps the wait in its own session.** An owner turn resets
+the wake count. `WorkflowStore::start_task` cancels on a change of
+session because the wake belongs to the original transcript. An explicit
+`tasks work` start ends the wait even on that transcript and tells the
+run it may set another. Otherwise asking for progress could cancel work.
 
 **Continue the recorded task session.** `start_wait` releases held
 copies through `chat::release_for_task_run` and uses the card's pickup
 path. The child's `tasks::work` refuses a fresh conversation on a wake.
-An unattended instruction quoting the model's earlier words must carry
-their taint. `Wait::opening` merges it with the transcript's taint.
-The wake uses `StartedBy::FollowUp` and withholds unrouted senders.
+`Wait::opening` quotes the model's words and merges their taint with
+the transcript's. `TaskOpening::seed` records that opening as outside
+content. The wake uses `StartedBy::FollowUp` with the usual unattended
+task limits. The interlock and outbox route govern egress. A second
+filter would also remove tools the task needs for research.
+
+**Ask when the task cannot make progress.** Five automatic wakes need
+an owner act before the next one. An owner start, comment, answer or
+confirmed draft release resets that count. Ten consecutive refused
+starts also raise one question. `WorkflowStore::refuse_wake` counts
+each token once even if both processes report it. A hold leaves the
+count alone. An answer or `begin_wake` clears it. The refusal detail
+stays in the log because child errors may contain private text.
+Three checks in a row showing the target dropped or missing raise an
+early question. A truncated list cannot prove absence and an unreadable
+board supplies no evidence.
 
 **Take the question lock before the workflow lock.** An answer and a
 check that finds the event can race. The workflow names one question
-before it is published so a retry can finish that write. An event
-withdraws the open question. The question stores the answer first.
-A later check can apply that decision if the workflow write failed. `WorkflowStore::answer_wait` extends the
-wait, queues a continuation for serve, or cancels it. A question child
-cannot safely resume a conversation still held by serve.
+before publication so a retry can finish that write. An event withdraws
+the open deadline question. After the event, only Go on and Stop make
+sense. `WorkflowStore::answer_wait` checks the stored options and saves
+the answer first. A later check can apply it if the workflow write
+failed. Serve starts any continuation because it may hold the session.
 
 ## The unified queue — `/queues`
 
@@ -16268,10 +16285,11 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   extension of the parked tail or a rewrite. A rewrite may change the
   earlier history without making that history fresh evidence.
 - **A task seed is outside for the rest of the conversation.**
-  `Intake::board_opening` treats fresh, hand-over and pick-up instructions
-  and their notes as outside because mail rules and models can write board
-  fields. A later range carries the recorded taint (unknown is outside)
-  and the first seed's origin even when the interlock recorded clean.
+  `Intake::board_opening` treats fresh, hand-over, pick-up and wake
+  instructions and their notes as outside because mail rules and models
+  can write board fields. A later range carries the recorded taint
+  (unknown is outside) and the first seed's origin even when the
+  interlock recorded clean.
   Only the owner can pass the actor check in `answer_and_resume`.
   `TaskOpening::owner_answer` freezes that answer and the surrounding
   blocks. Only the exact answer block is local. The question echo is

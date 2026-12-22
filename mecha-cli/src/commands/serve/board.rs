@@ -635,11 +635,17 @@ pub(super) async fn wake_waits(state: &super::WebState) -> anyhow::Result<()> {
                     continue;
                 }
             };
+        if TriggerStore::paused_default().is_some() {
+            store.return_wake(task, &claim.token)?;
+            continue;
+        }
         match start_wait(state, task, &claim).await {
             Ok(()) => started += 1,
             Err(e) => {
                 tracing::warn!("could not start {task}: {e:#}");
-                store.return_wake(task, &claim.token)?;
+                store.refuse_wake(task, &claim.token, &questions, chrono::Utc::now(), |n| {
+                    n.post_best_effort()
+                })?;
             }
         }
     }
@@ -654,10 +660,6 @@ async fn start_wait(
     anyhow::ensure!(
         task_id_ok(task) && task_id_ok(&claim.session),
         "invalid task or session"
-    );
-    anyhow::ensure!(
-        mecha_core::trigger::TriggerStore::paused_default().is_none(),
-        "Automatic starts are paused."
     );
     let open = super::chat::release_for_task_run(state, task, Some(&claim.session)).await?;
     anyhow::ensure!(
@@ -1907,10 +1909,14 @@ mod tests {
             assert!(called.starts_with("tasks\nwork\ntask-1\n--unattended\n--resume\nsession-1\n--pick-up\n--wake-wait\n"),"{called}");
             assert!(!called.contains("Count crates"));
             assert!(store.list().unwrap().iter().all(Workflow::waiting));
+            for row in store.list().unwrap() {
+                assert_eq!(json!(row.wait)["refusals"], 1);
+            }
             let script = std::fs::read_to_string(&fake).unwrap().replace("exit 1", "exit 0");
             std::fs::write(&fake, script).unwrap();
             super::wake_waits(&state).await.unwrap();
             assert!(store.get("task-1").unwrap().waiting());
+            assert_eq!(json!(store.get("task-1").unwrap().wait)["refusals"], 1);
             assert_eq!(store.list().unwrap().iter().filter(|w| w.waiting()).count(), 1);
             super::wake_waits(&state).await.unwrap();
             assert!(!store.list().unwrap().iter().any(Workflow::waiting));

@@ -13,6 +13,10 @@ use serde_json::Value;
 
 const MAX_DAYS: i64 = 90;
 const MAX_WAKES: u8 = 5;
+const MAX_REFUSALS: u8 = 10;
+const CLAIM_TIMEOUT: Duration = Duration::minutes(5);
+const PROBLEM_CHECKS: u8 = 3;
+const CONTINUE: &str = "Go on";
 const KEEP: &str = "Keep waiting";
 const GO: &str = "Go on without it";
 const STOP: &str = "Stop";
@@ -34,6 +38,17 @@ pub enum State {
     Fired,
     Expired,
     Cancelled,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum TargetProblem {
+    Dropped,
+    Missing,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -81,6 +96,12 @@ pub struct Wait {
     // A different token on every attempt. Late refusals cannot undo a
     // later claim, even if the task and wait ids are still the same.
     claim: Option<String>,
+    claimed_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    refusals: u8,
+    problem: Option<TargetProblem>,
+    #[serde(default)]
+    problem_checks: u8,
 }
 
 #[derive(Deserialize)]
@@ -133,6 +154,10 @@ impl Wait {
             wakes: 0,
             last_wake: None,
             claim: None,
+            claimed_at: None,
+            refusals: 0,
+            problem: None,
+            problem_checks: 0,
         };
         match kind {
             Kind::Date => {
@@ -162,11 +187,28 @@ impl Wait {
     }
 
     pub fn needs_check(&self) -> bool {
-        self.open() || self.question.is_some()
+        self.open()
+            || (self.state == State::Fired && self.claim.is_some())
+            || (self.state == State::Cancelled && self.question.is_some())
+    }
+
+    pub fn owns_claim(&self, session: &str, token: &str) -> bool {
+        self.state == State::Fired
+            && self.claim.as_deref() == Some(token)
+            && self.session == session
     }
 
     pub fn open(&self) -> bool {
         matches!(self.state, State::Waiting | State::Expired)
+    }
+
+    /// A manual Start can also overtake an observed event held by Pause all.
+    pub fn start_notice(&self) -> Option<&'static str> {
+        self.open().then_some(if self.observed {
+            "The owner started this task after the event, so the wait has ended and you may set another."
+        } else {
+            "The owner started this task before the event, so the wait has ended and you may set another."
+        })
     }
 
     fn event(&self) -> String {
@@ -194,6 +236,7 @@ impl Wait {
             State::Expired => "Expired",
             State::Fired => "Fired",
             State::Cancelled => "Cancelled",
+            State::Unknown => "Unknown",
         };
         let kind = match self.kind {
             Kind::Date => "date",
@@ -206,7 +249,12 @@ impl Wait {
         )
     }
 
-    fn check(&self, now: DateTime<Utc>, board: &Value) -> ResultOfCheck {
+    fn clear_claim(&mut self) {
+        self.claim = None;
+        self.claimed_at = None;
+    }
+
+    fn check(&mut self, now: DateTime<Utc>, board: &Value) -> ResultOfCheck {
         use ResultOfCheck::*;
         match self.kind {
             Kind::Date => match self.what.parse::<DateTime<Utc>>() {
@@ -214,13 +262,34 @@ impl Wait {
                 Ok(_) => NotYet,
                 Err(_) => CannotCheck,
             },
-            Kind::Task => match status(board, &self.what) {
-                Some("done") => Fired,
-                Some(_) => NotYet,
-                None => CannotCheck,
-            },
+            Kind::Task => self.check_task(board),
             Kind::Unknown => CannotCheck,
         }
+    }
+
+    fn check_task(&mut self, board: &Value) -> ResultOfCheck {
+        use ResultOfCheck::*;
+        let (result, problem) = match status(board, &self.what) {
+            Some("done") => (Fired, None),
+            Some("dropped") => (NotYet, Some(TargetProblem::Dropped)),
+            Some(_) => (NotYet, None),
+            None if absent_from_complete_board(board, &self.what) => {
+                (CannotCheck, Some(TargetProblem::Missing))
+            }
+            // A failed read or ambiguous row supplies no evidence either way.
+            None => return CannotCheck,
+        };
+        // Remember why we asked until the owner decides or the event fires.
+        if self.question.is_none() || self.problem_checks < PROBLEM_CHECKS {
+            if self.problem != problem {
+                self.problem_checks = 0;
+                self.problem = problem;
+            }
+            if problem.is_some() {
+                self.problem_checks = self.problem_checks.saturating_add(1);
+            }
+        }
+        result
     }
 
     /// Build the harness turn and arm the conversation before any model call.
@@ -244,8 +313,22 @@ impl Wait {
     }
 
     fn question(&self, id: &str, task: &str, now: DateTime<Utc>) -> Question {
-        let reason = if self.wakes >= MAX_WAKES && self.observed {
-            "The task has resumed five times without your input."
+        let reason = if self.refusals >= MAX_REFUSALS {
+            if self.observed {
+                "The event happened, but the task could not be continued after ten attempts."
+            } else {
+                "You chose to go on, but the task could not be continued after ten attempts."
+            }
+        } else if self.wakes >= MAX_WAKES && self.observed {
+            "The event happened. The task has resumed five times without your input."
+        } else if self.problem_checks >= PROBLEM_CHECKS
+            && self.problem == Some(TargetProblem::Dropped)
+        {
+            "The other task was marked dropped on three checks."
+        } else if self.problem_checks >= PROBLEM_CHECKS
+            && self.problem == Some(TargetProblem::Missing)
+        {
+            "The other task was missing from the board on three checks. I cannot check whether it finished."
         } else if self
             .checked
             .as_ref()
@@ -264,7 +347,11 @@ impl Wait {
                 self.event(),
                 self.since
             ),
-            options: [KEEP, GO, STOP].map(String::from).into(),
+            options: if self.observed || self.go_ahead {
+                [CONTINUE, STOP].map(String::from).into()
+            } else {
+                [KEEP, GO, STOP].map(String::from).into()
+            },
             session_id: self.session.clone(),
             task_id: Some(task.into()),
             workspace: None,
@@ -279,6 +366,18 @@ impl Wait {
             resume: Resume::Background,
         }
     }
+}
+
+fn absent_from_complete_board(board: &Value, task: &str) -> bool {
+    let complete = board.get("truncated").is_none_or(|flag| flag == false);
+    complete
+        && board["items"].as_array().is_some_and(|items| {
+            items.iter().all(|row| {
+                row["id"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty() && id != task)
+            })
+        })
 }
 
 fn status<'a>(board: &'a Value, task: &str) -> Option<&'a str> {
@@ -297,13 +396,37 @@ impl Workflow {
 
     pub fn cancel_wait(&mut self) {
         if let Some(wait) = &mut self.wait {
-            if wait.open() || wait.claim.is_some() {
+            if wait.open() || (wait.state == State::Fired && wait.claim.is_some()) {
                 wait.state = State::Cancelled;
-                wait.claim = None;
+                wait.clear_claim();
                 if self.state == "waiting" {
                     self.state = "awaiting_owner".into();
                 }
             }
+        }
+    }
+
+    fn give_back(&mut self, token: &str) -> Option<&mut Wait> {
+        let wait = self
+            .wait
+            .as_mut()
+            .filter(|a| a.state == State::Fired && a.claim.as_deref() == Some(token))?;
+        wait.clear_claim();
+        wait.state = State::Waiting;
+        if self.closed_at.is_none() && self.state != "running" {
+            self.state = "waiting".into();
+        }
+        Some(wait)
+    }
+
+    fn ask_about_wait(&mut self) {
+        let wait = self.wait.as_mut().expect("asking about an existing wait");
+        wait.state = State::Expired;
+        let id = wait
+            .question
+            .get_or_insert_with(crate::session::Session::new_id);
+        if !self.questions.contains(id) {
+            self.questions.push(id.clone());
         }
     }
 
@@ -361,15 +484,13 @@ impl WorkflowStore {
         let mut claim = None;
         let mut publish = false;
         let updated = self.update(task, |w| {
-            if (w.state == "running" && w.runner_pid.is_some_and(crate::process_alive))
-                || w.task_id.as_ref() != Some(task)
-            {
+            if w.runner_pid.is_some_and(crate::process_alive) || w.task_id.as_ref() != Some(task) {
                 return Ok(());
             }
             if !w
                 .wait
                 .as_ref()
-                .is_some_and(|a| a.id == old.id && a.since == old.since)
+                .is_some_and(|a| a.id == old.id && a.since == old.since && a.needs_check())
             {
                 return Ok(());
             }
@@ -394,6 +515,19 @@ impl WorkflowStore {
                 }
             }
             let wait = w.wait.as_mut().context("Missing wait")?;
+            if wait.state == State::Fired && wait.claim.is_some() {
+                // Older records have a check time but no separate claim time.
+                let at = *wait
+                    .claimed_at
+                    .get_or_insert_with(|| wait.checked.as_ref().map_or(now, |c| c.at));
+                if now - at < CLAIM_TIMEOUT {
+                    return Ok(());
+                }
+                wait.clear_claim();
+                wait.state = State::Waiting;
+                w.state = "waiting".into();
+                w.runner_pid = None;
+            }
             if !wait.open() {
                 withdraw(questions, wait)?;
                 return Ok(());
@@ -401,6 +535,7 @@ impl WorkflowStore {
             if released && wait.last_wake == old.last_wake {
                 wait.wakes = 0;
             }
+
             let result = wait.check(now, board);
             wait.checked = Some(Check { at: now, result });
             if wait.kind == Kind::Unknown {
@@ -410,14 +545,14 @@ impl WorkflowStore {
             }
             let ready = wait.go_ahead || wait.observed;
             let capped = ready && wait.wakes >= MAX_WAKES;
-            if capped || (!ready && now >= wait.deadline) {
-                wait.state = State::Expired;
-                let id = wait
-                    .question
-                    .get_or_insert_with(crate::session::Session::new_id);
-                if !w.questions.contains(id) {
-                    w.questions.push(id.clone());
-                }
+            if capped
+                || wait.refusals >= MAX_REFUSALS
+                || (!ready
+                    && (now >= wait.deadline
+                        || wait.problem_checks >= PROBLEM_CHECKS
+                        || wait.question.is_some()))
+            {
+                w.ask_about_wait();
                 publish = true;
                 return Ok(());
             }
@@ -432,6 +567,7 @@ impl WorkflowStore {
             let token = uuid::Uuid::new_v4().to_string();
             wait.state = State::Fired;
             wait.claim = Some(token.clone());
+            wait.claimed_at = Some(now);
             claim = Some(Claim {
                 token,
                 session: wait.session.clone(),
@@ -439,32 +575,45 @@ impl WorkflowStore {
             Ok(())
         })?;
         if publish {
-            let wait = updated.wait.context("missing wait")?;
-            let id = wait.question.as_deref().context("missing wait question")?;
-            let q = wait.question(id, task, now);
-            if questions.exists(id)? {
-                let mut stored = questions.get(id)?;
-                if stored.is_open() && stored.question != q.question {
-                    stored.question = q.question;
-                    questions.put(&stored)?;
-                }
-            } else {
-                questions.put(&q)?;
-                let note = Notification {
-                    id: format!("wait:{id}"),
-                    at: now,
-                    source: Source::Task,
-                    started_by: StartedBy::FollowUp,
-                    name: task.clone(),
-                    conclusion: crate::conclusion::Conclusion::NeedsYou,
-                    session: Some(wait.session),
-                    question: Some(q.id),
-                    staged: false,
-                };
-                notify(note);
-            }
+            Self::publish_wait(updated, questions, now, notify)?;
         }
         Ok(claim)
+    }
+
+    // Caller holds the question lock across the workflow decision and publication.
+    fn publish_wait(
+        updated: Workflow,
+        questions: &QuestionStore,
+        now: DateTime<Utc>,
+        notify: impl FnOnce(Notification),
+    ) -> Result<()> {
+        let task = &updated.id;
+        let wait = updated.wait.context("missing wait")?;
+        let id = wait.question.as_deref().context("missing wait question")?;
+        let q = wait.question(id, task, now);
+        if questions.exists(id)? {
+            let mut stored = questions.get(id)?;
+            if stored.is_open() && (stored.question != q.question || stored.options != q.options) {
+                stored.question = q.question;
+                stored.options = q.options;
+                questions.put(&stored)?;
+            }
+        } else {
+            questions.put(&q)?;
+            let note = Notification {
+                id: format!("wait:{id}"),
+                at: now,
+                source: Source::Task,
+                started_by: StartedBy::FollowUp,
+                name: task.clone(),
+                conclusion: crate::conclusion::Conclusion::NeedsYou,
+                session: Some(wait.session),
+                question: Some(q.id),
+                staged: false,
+            };
+            notify(note);
+        }
+        Ok(())
     }
 
     pub fn answer_wait(
@@ -474,12 +623,12 @@ impl WorkflowStore {
         answer: &str,
         now: DateTime<Utc>,
     ) -> Result<()> {
-        choice(answer)?;
         // The answer is the durable decision. A failed question write
         // must never authorize a run. The next check can replay the
         // decision if this process stops between the two writes.
         let q = questions.answer_with(id, answer, |q| {
             ensure!(q.kind == QuestionKind::Wait, "This is not a wait question.");
+            choice(q, answer)?;
             let w = self.get(q.task_id.as_deref().context("missing task")?)?;
             w.ensure_open()?;
             ensure!(
@@ -500,9 +649,7 @@ impl WorkflowStore {
         let w = self.get(task)?;
         w.ensure_open()?;
         w.wait
-            .filter(|a| {
-                a.state == State::Fired && a.claim.as_deref() == Some(token) && a.session == session
-            })
+            .filter(|a| a.owns_claim(session, token))
             .context("This wait no longer owns a wake.")
     }
 
@@ -519,16 +666,17 @@ impl WorkflowStore {
                 .wait
                 .as_mut()
                 .filter(|a| {
-                    a.state == State::Fired
-                        && a.claim.as_deref() == Some(token)
-                        && w.session_id.as_ref() == Some(&a.session)
+                    w.session_id
+                        .as_deref()
+                        .is_some_and(|session| a.owns_claim(session, token))
                 })
                 .context("Wake superseded")?;
-            wait.claim = None;
+            wait.clear_claim();
             ensure!(
                 wait.wakes < MAX_WAKES,
                 "The owner must decide before another wake."
             );
+            wait.refusals = 0;
             wait.wakes += 1;
             wait.last_wake = Some(now);
             Ok(())
@@ -536,30 +684,53 @@ impl WorkflowStore {
         Ok(())
     }
 
+    /// A seat, pause or live writer can change between the pass and the child.
+    /// These are holds, so they leave the refusal count alone.
     pub fn return_wake(&self, task: &str, token: &str) -> Result<()> {
         self.update(task, |w| {
-            if let Some(a) = w
-                .wait
-                .as_mut()
-                .filter(|a| a.claim.as_deref() == Some(token))
-            {
-                a.claim = None;
-                a.state = State::Waiting;
-                if w.closed_at.is_none() && w.state != "running" {
-                    w.state = "waiting".into()
-                }
-            }
+            w.give_back(token);
             Ok(())
         })?;
         Ok(())
     }
+
+    /// Serve and its child may both report one refusal. Only the process
+    /// returning the outstanding token counts it or posts a question.
+    pub fn refuse_wake(
+        &self,
+        task: &str,
+        token: &str,
+        questions: &QuestionStore,
+        now: DateTime<Utc>,
+        notify: impl FnOnce(Notification),
+    ) -> Result<()> {
+        let _lock = questions.lock()?;
+        let mut publish = false;
+        let updated = self.update(task, |w| {
+            let busy = w.runner_pid.is_some_and(crate::process_alive);
+            if let Some(wait) = w.give_back(token) {
+                if !busy {
+                    wait.refusals = wait.refusals.saturating_add(1);
+                    if wait.refusals >= MAX_REFUSALS {
+                        w.ask_about_wait();
+                        publish = true;
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        if publish {
+            Self::publish_wait(updated, questions, now, notify)?;
+        }
+        Ok(())
+    }
 }
 
-fn choice(answer: &str) -> Result<&'static str> {
-    [KEEP, GO, STOP]
+fn choice(q: &Question, answer: &str) -> Result<&'static str> {
+    [KEEP, GO, CONTINUE, STOP]
         .into_iter()
-        .find(|s| s.eq_ignore_ascii_case(answer.trim()))
-        .context("Choose Keep waiting, Go on without it, or Stop.")
+        .find(|s| s.eq_ignore_ascii_case(answer.trim()) && q.options.iter().any(|o| o == s))
+        .with_context(|| format!("Choose one of {}", q.options.join(" | ")))
 }
 
 fn apply_answer(w: &mut Workflow, q: &Question, now: DateTime<Utc>) -> Result<()> {
@@ -571,16 +742,19 @@ fn apply_answer(w: &mut Workflow, q: &Question, now: DateTime<Utc>) -> Result<()
         return Ok(());
     };
     wait.wakes = 0;
+    wait.refusals = 0;
+    wait.problem = None;
+    wait.problem_checks = 0;
     wait.question = None;
     wait.state = State::Waiting;
-    match choice(q.answer.as_deref().context("Missing wait answer")?)? {
+    match choice(q, q.answer.as_deref().context("Missing wait answer")?)? {
         KEEP => {
             wait.deadline = now + (wait.deadline - wait.since);
             wait.since = now;
             wait.checked = None;
             wait.observed = false;
         }
-        GO => wait.go_ahead = true,
+        GO | CONTINUE => wait.go_ahead = true,
         _ => w.cancel_wait(),
     }
     Ok(())
@@ -786,7 +960,7 @@ mod tests {
         v["kind"] = json!("date");
         assert!(parse(v.clone()).is_err());
         v["what"] = json!(now + Duration::days(1));
-        let date = parse(v).unwrap();
+        let mut date = parse(v).unwrap();
         assert_eq!(date.check(now, &Value::Null), ResultOfCheck::NotYet);
         assert_eq!(
             date.check(now + Duration::days(1), &Value::Null),
@@ -855,7 +1029,206 @@ mod tests {
     }
 
     #[test]
-    fn a_claim_survives_a_crash_and_only_its_own_refusal_returns_it() {
+    fn unknown_wait_state_is_closed_but_readable() {
+        let f = Fixture::new();
+        let mut wire = serde_json::to_value(f.park(&f.launch(StartedBy::Owner))).unwrap();
+        wire["wait"]["state"] = json!("suspended");
+        let w: Workflow = serde_json::from_value(wire).unwrap();
+        let wait = w.wait.unwrap();
+        assert!(!wait.open() && !wait.needs_check());
+        assert_eq!(serde_json::to_value(wait.state).unwrap(), "unknown");
+        assert!(wait.line().starts_with("Unknown"));
+    }
+
+    #[test]
+    fn owner_chat_resets_the_chain_and_only_a_different_session_ends_the_wait() {
+        let f = Fixture::new();
+        f.park(&f.launch(StartedBy::Owner));
+        f.store
+            .update("task-box", |w| {
+                w.wait.as_mut().unwrap().wakes = 4;
+                Ok(())
+            })
+            .unwrap();
+        let chat = f.launch(StartedBy::Owner);
+        let w = f
+            .store
+            .finish_task("task-box", chat.run_id(), false, vec![], vec![], f.now)
+            .unwrap();
+        assert_eq!(w.state, "waiting");
+        assert_eq!(w.wait.unwrap().wakes, 0);
+        let _fresh = f
+            .store
+            .start_task(
+                "task-box",
+                "Crates",
+                "new-session",
+                &f.dir,
+                StartedBy::Owner,
+                f.now,
+            )
+            .unwrap();
+        assert_eq!(f.row().wait.unwrap().state, State::Cancelled);
+    }
+
+    #[test]
+    fn stale_claim_is_replaced_only_without_a_live_runner_and_the_late_child_is_refused() {
+        let mut f = Fixture::new();
+        f.park(&f.launch(StartedBy::Owner));
+        let old = f.pass(&board("done")).unwrap();
+        let claimed = f.row().wait.unwrap();
+        assert!(claimed.needs_check());
+        assert_eq!(claimed.claimed_at, Some(f.now));
+        f.now += Duration::seconds(299);
+        assert!(f.pass(&board("done")).is_none());
+        let runner = f.launch(StartedBy::FollowUp);
+        f.now += Duration::seconds(1);
+        assert!(f.pass(&board("done")).is_none());
+        f.store
+            .claimed_wait("task-box", &old.session, &old.token)
+            .unwrap();
+        drop(runner);
+        let fresh = f.pass(&board("next")).unwrap();
+        assert_ne!(fresh.token, old.token);
+        let child = f.launch(StartedBy::FollowUp);
+        assert!(f
+            .store
+            .begin_wake("task-box", child.run_id(), &old.token, f.now)
+            .is_err());
+        f.store
+            .begin_wake("task-box", child.run_id(), &fresh.token, f.now)
+            .unwrap();
+        drop(child);
+        f.now += Duration::minutes(6);
+        assert!(!f.row().wait.unwrap().needs_check());
+        assert!(f.pass(&board("done")).is_none());
+    }
+
+    #[test]
+    fn ten_refusals_ask_once_and_held_passes_do_not_count() {
+        let f = Fixture::new();
+        f.park(&f.launch(StartedBy::Owner));
+        for _ in 0..12 {
+            assert!(f
+                .store
+                .check_wait(&f.row(), &f.questions, &board("done"), f.now, false, |_| {})
+                .unwrap()
+                .is_none());
+        }
+        assert!(f
+            .row()
+            .wait
+            .unwrap()
+            .start_notice()
+            .unwrap()
+            .contains("after the event"));
+        let held = f.pass(&board("done")).unwrap();
+        f.store.return_wake("task-box", &held.token).unwrap();
+        let busy = f.pass(&board("done")).unwrap();
+        let chat = f.launch(StartedBy::Owner);
+        f.store
+            .refuse_wake("task-box", &busy.token, &f.questions, f.now, |_| {
+                panic!("live runner")
+            })
+            .unwrap();
+        f.store
+            .finish_task("task-box", chat.run_id(), false, vec![], vec![], f.now)
+            .unwrap();
+        assert_eq!(f.row().wait.unwrap().refusals, 0);
+        let mut notes = Vec::new();
+        for _ in 0..10 {
+            assert!(f.questions.open_items().unwrap().is_empty());
+            let c = f.pass(&board("done")).unwrap();
+            f.store
+                .refuse_wake("task-box", &c.token, &f.questions, f.now, |n| notes.push(n))
+                .unwrap();
+            f.store
+                .refuse_wake("task-box", &c.token, &f.questions, f.now, |n| notes.push(n))
+                .unwrap();
+        }
+        assert_eq!(notes.len(), 1);
+        assert_eq!(f.questions.open_items().unwrap().len(), 1);
+        assert!(f.pass(&board("done")).is_none());
+        let qs = f.questions.open_items().unwrap();
+        assert_eq!(qs.len(), 1);
+        let q = &qs[0];
+        assert!(
+            q.question.contains("event happened") && q.question.contains("could not be continued")
+        );
+        assert_eq!(q.options, ["Go on", STOP]);
+        for bad in [KEEP, GO] {
+            assert!(f
+                .store
+                .answer_wait(&f.questions, &q.id, bad, f.now)
+                .is_err());
+        }
+        f.store
+            .answer_wait(&f.questions, &q.id, "Go on", f.now)
+            .unwrap();
+        assert_eq!(f.row().wait.unwrap().refusals, 0);
+        let c = f.pass(&board("next")).unwrap();
+        f.store
+            .refuse_wake("task-box", &c.token, &f.questions, f.now, |_| {})
+            .unwrap();
+        let c = f.pass(&board("next")).unwrap();
+        let run = f.launch(StartedBy::FollowUp);
+        f.store
+            .begin_wake("task-box", run.run_id(), &c.token, f.now)
+            .unwrap();
+        assert_eq!(f.row().wait.unwrap().refusals, 0);
+    }
+
+    #[test]
+    fn three_readable_checks_ask_early_about_a_dropped_or_missing_task() {
+        for (problem, why) in [
+            (board("dropped"), "dropped"),
+            (
+                json!({"items":[{"id":"task-box","status":"waiting"}]}),
+                "missing",
+            ),
+        ] {
+            let f = Fixture::new();
+            f.park(&f.launch(StartedBy::Owner));
+            for snapshot in [
+                &problem,
+                &problem,
+                &board("next"),
+                &problem,
+                &Value::Null,
+                &json!({"items":[],"truncated":true}),
+                &json!({}),
+                &problem,
+            ] {
+                assert!(f.pass(snapshot).is_none());
+                assert!(f.questions.open_items().unwrap().is_empty());
+            }
+            assert!(f.pass(&problem).is_none());
+            let q = f.questions.open_items().unwrap().pop().unwrap();
+            assert!(
+                q.question.contains(why) && !q.question.contains("deadline passed"),
+                "{}",
+                q.question
+            );
+            assert_eq!(q.options, [KEEP, GO, STOP]);
+            assert!(f
+                .store
+                .answer_wait(&f.questions, &q.id, "Go on", f.now)
+                .is_err());
+            f.store
+                .answer_wait(&f.questions, &q.id, KEEP, f.now)
+                .unwrap();
+            f.pass(&problem);
+            assert!(f.questions.open_items().unwrap().is_empty());
+            f.pass(&problem);
+            f.pass(&problem);
+            assert_eq!(f.questions.open_items().unwrap().len(), 1);
+            assert!(f.pass(&board("done")).is_some());
+            assert!(f.questions.open_items().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn two_passes_claim_once_and_a_late_return_cannot_undo_the_next_claim() {
         let f = Fixture::new();
         let listed = f.park(&f.launch(StartedBy::Owner));
         let other = WorkflowStore::at(f.dir.join("workflows"));
@@ -941,7 +1314,7 @@ mod tests {
     }
 
     #[test]
-    fn five_successive_wakes_ask_before_a_sixth_and_owner_start_resets() {
+    fn five_successive_wakes_offer_only_go_on_or_stop_before_a_sixth() {
         let f = Fixture::new();
         f.park(&f.launch(StartedBy::Owner));
         for n in 1..=MAX_WAKES {
@@ -957,8 +1330,17 @@ mod tests {
         assert!(f.questions.open_items().unwrap()[0]
             .question
             .contains("five"));
-        assert_eq!(f.park(&f.launch(StartedBy::Owner)).wait.unwrap().wakes, 0);
-        assert!(f.pass(&board("done")).is_some());
+        let q = &f.questions.open_items().unwrap()[0];
+        assert_eq!(q.options, ["Go on", STOP]);
+        assert!(q.question.contains("event happened"));
+        assert!(f
+            .store
+            .answer_wait(&f.questions, &q.id, KEEP, f.now)
+            .is_err());
+        f.store
+            .answer_wait(&f.questions, &q.id, STOP, f.now)
+            .unwrap();
+        assert_eq!(f.row().wait.unwrap().state, State::Cancelled);
     }
 
     #[test]

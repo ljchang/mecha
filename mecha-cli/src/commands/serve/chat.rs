@@ -11187,6 +11187,47 @@ permission_mode = "read-only"
         .expect("authored web turn did not finish");
     }
 
+    #[tokio::test]
+    async fn wait_survives_an_owner_chat_turn_in_its_own_session() {
+        use mecha_core::workflow::{Workflow, WorkflowStore};
+        use serde_json::json;
+        let home = crate::testenv::HomeGuard::new("chat-with-wait");
+        let chat = test_chat_answering("Still waiting.", true);
+        let task = "task-lamp";
+        let key = "t-lamp";
+        let session = test_open_task_session(&chat, key, task).await;
+        let store = WorkflowStore::default_store().unwrap();
+        let now = chrono::Utc::now();
+        let mut w = Workflow::new(task.into(), "Lamps".into(), home.dir.clone(), now);
+        w.task_id = Some(task.into());
+        w.session_id = Some(session.clone());
+        w.state = "waiting".into();
+        w.wait = Some(serde_json::from_value(json!({
+            "id":"wait-lamp","kind":"task","what":"task-crates","then":"Count crates.",
+            "since":now,"deadline":now+chrono::Duration::days(2),"session":session,"state":"waiting"
+        })).unwrap());
+        store.create(w).unwrap();
+        send_text(
+            &chat,
+            key,
+            "How is it going?".into(),
+            "progress".into(),
+            vec![],
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        idle(&chat, key).await;
+        let w = store.get(task).unwrap();
+        assert!(w.waiting() && w.state == "waiting");
+        assert!(w.run_id.is_some() && w.runner_pid.is_none());
+        let mut board = json!({"items":[{"id":task,"status":"waiting","waiting_on":"owner"}]});
+        crate::commands::tasks::attach_waits(&mut board, &store);
+        assert_eq!(board["items"][0]["wait"]["state"], "waiting");
+        assert_eq!(board["items"][0]["waiting_on"], "");
+    }
+
     /// The actual builder and follower, with only the provider's HTTP response
     /// replaced. No test-only enabled Agent can bypass setup's charter slot.
     #[tokio::test]

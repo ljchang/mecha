@@ -1231,7 +1231,9 @@ the plan sends nothing.
 A task run can also call `wait_for`. `tasks list --json` and `workflow show`
 include the wait kind, target, start, deadline, state and latest check.
 Answer a deadline question with `questions answer <id> "Keep waiting"`,
-`"Go on without it"` or `"Stop"`. Only `mecha serve` starts a pending wake.
+`"Go on without it"` or `"Stop"`. After the event the choices are
+`"Go on"` and `"Stop"`. `questions list` shows the choices for each wait.
+Only `mecha serve` starts a pending wake.
 
 Only you can correct a reading or change who takes the task. Neither
 command starts a run.

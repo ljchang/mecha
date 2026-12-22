@@ -1025,6 +1025,22 @@ impl WorkflowStore {
         started_by: StartedBy,
         now: DateTime<Utc>,
     ) -> Result<WorkflowRun> {
+        self.start_task_with(task, title, session, workspace, started_by, now, |_| Ok(()))
+    }
+
+    /// Admit a delegation and prepare its opening under the same lock. A
+    /// delayed wake must prove its claim again before it writes the transcript.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_task_with(
+        &self,
+        task: &str,
+        title: &str,
+        session: &str,
+        workspace: &Path,
+        started_by: StartedBy,
+        now: DateTime<Utc>,
+        prepare: impl FnOnce(&mut Workflow) -> Result<()>,
+    ) -> Result<WorkflowRun> {
         let _lock = self.lock()?;
         let mut w = if self.path(task)?.try_exists()? {
             self.get(task)?
@@ -1043,9 +1059,13 @@ impl WorkflowStore {
                 "dependency {dependency} must be completed first"
             );
         }
+        prepare(&mut w)?;
+        ensure!(w.id == task, "cannot rename workflow");
         if started_by == StartedBy::Owner {
             w.owner_acted();
-            w.cancel_wait();
+            if w.wait.as_ref().is_some_and(|wait| wait.session != session) {
+                w.cancel_wait();
+            }
         }
         w.task_id = Some(task.into());
         w.session_id = Some(session.into());

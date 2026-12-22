@@ -1,11 +1,13 @@
 # Waits: a task that stops until something happens
 
 **Status as of 2026-12-22.** The owner agreed to this design in
-conversation. Part 1 has a backend in this branch. The card is still open. The owner's words: "tasks might require emailing and waiting for
-a response"; a custom check is "just a trigger doing something conditional
-on the check is different"; and "it makes sense to have prebuilt ones for
-common tasks that can be typed. Also custom things that we didn't think
-of." §7 has what was settled and the defaults taken.
+conversation. Part 1 is built. Section 7 records the decisions and defaults.
+
+The owner said "tasks might require emailing and waiting for a response"
+and described a custom check as "just a trigger doing something
+conditional on the check is different". They also said "it makes sense
+to have prebuilt ones for common tasks that can be typed. Also custom
+things that we didn't think of."
 
 ## 1. The problem
 
@@ -120,8 +122,16 @@ with a fixed number of looks. That is a schedule's run and is not in parts
 - **It is started by `follow_up`** (`StartedBy::FollowUp`), so the bell and
   Autopilot already know it.
 - **Fired is written before the run starts**, under the store's lock, so a
-  crash never wakes a task twice. If the run could not start, the claim is
-  given back.
+  crash never wakes a task twice. The claim includes a token and
+  `claimed_at`. `begin_wake` consumes the token before the first model
+  call. A refused start returns its token. Once a claim is five minutes
+  old, serve can reclaim it if the token is unconsumed and no live runner
+  owns the workflow. A late child cannot start with the old token. A
+  consumed token is never retried.
+- **Ten consecutive refused starts ask the owner.** The question says
+  the task could not continue. The refusal detail goes to the log.
+  A pause, full seats, a live runner or the limit per pass leaves the
+  count alone. An answer or a successful start resets it.
 - **It yields**: the background seat (`permit.rs`), a few wakes a pass,
   oldest first. **Pause all** holds wakes as it holds schedules, and what
   came due fires after Resume.
@@ -129,6 +139,9 @@ with a fixed number of looks. That is a schedule's run and is not in parts
   task (an answer, a comment, a released draft, a Start), the next one asks
   and does not run. A wait can set a wait, and this is what bounds the
   chain, including one an injection began.
+- **A chat turn in the same session keeps the wait.** It resets the
+  wake count. An explicit Start or a change of session ends the wait.
+  The new run is told when Start ended the wait early.
 - **A task that is done, dropped or cancelled** cancels its wait.
 
 ## 5. The deadline
@@ -138,8 +151,18 @@ the task: what it was waiting for, since when, and three answers: keep
 waiting, go on without it, stop. The question is what the owner already
 answers under Needs you, and its bell is every question's. "Keep waiting"
 opens the wait again with the same length and starts no run. "Go on
-without it" wakes the run and says the thing did not happen. "Stop" ends
-the wait and leaves the task to the owner.
+without it" queues a wake. The opening says whether the event was absent
+or could not be checked. "Stop" ends the wait and leaves the task to the
+owner.
+
+Three consecutive checks showing the other task dropped or three showing
+it missing raise the question early. The question says which happened.
+Only a complete board can establish absence. A failed board read gives
+no evidence either way.
+
+Once the event has happened, a question about the wake limit or refused
+starts offers only "Go on" and "Stop". The same choices apply if the
+owner already chose to proceed without the event.
 
 An answer is never needed for anything but that task: an unanswered
 question holds nothing else up, and if the event arrives while the question
@@ -183,11 +206,13 @@ before the owner is asked.
 ## 8. Build order
 
 1. The record, `date` and `task`, the deadline's question, the wake, the
-   tool, and the line on the card. **Backend implemented.** `WaitFor`,
+   tool, and the line on the card. **Built.** `WaitFor`,
    `WorkflowStore::check_wait`, `board::wake_waits` and
-   `WorkflowStore::answer_wait` cover the run and its decisions.
-   `tasks::attach_waits` supplies the CLI and board API. The card,
-   its controls and the other web views remain for the next change.
+   `WorkflowStore::answer_wait` cover the run and its decisions, and
+   `tasks::attach_waits` supplies the CLI and the board. The card draws it
+   with `waitOf` (`web/src/lib/task-view.js`), and Autopilot lists it
+   under Waiting. **Go on now** is the card's Start, and **Stop waiting**
+   is `mecha tasks stop`, which ends a wait when no run is live.
 2. Custom checks over code mode's reach, then the fixed web address.
 3. `reply`: the thread a sent message landed on, the arrival, the match.
    A new Outlook message is sent today by a call that returns no thread

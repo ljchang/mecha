@@ -1008,6 +1008,18 @@ export const tasks = {
       notes: null, now: true, waiting_on: 'mecha', session: 'demo-lamps',
       run: { recorded: false, transcript: true, taint: { untrusted: false } },
     },
+    {
+      id: 'tsk-3405', name: 'Reorder the shelf labels', status: 'waiting',
+      notes: null, now: false, waiting_on: '', session: 'demo-labels',
+      run: { recorded: true, stop_cause: 'waiting', conclusion: 'waiting', turns: 4, tool_calls: 6, taint: { untrusted: false } },
+      wait: {
+        id: 'w-1', kind: 'task', what: 'tsk-crates', what_name: 'Count the crates', state: 'waiting',
+        since: new Date(Date.now() - 200 * 60000).toISOString(),
+        deadline: new Date(Date.now() + 2880 * 60000).toISOString(),
+        checked: { at: new Date(Date.now() - 60000).toISOString(), result: 'not_yet' },
+        then: 'Compare the count with the last label order.', taint: { private: false, untrusted: false },
+      },
+    },
   ],
 };
 

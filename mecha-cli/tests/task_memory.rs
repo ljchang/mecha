@@ -170,6 +170,79 @@ fn success(cmd: &mut Command) -> (String, String) {
     (String::from_utf8(out.stdout).unwrap(), stderr)
 }
 
+#[test]
+fn wait_explicit_start_ends_the_wait_and_a_wake_records_outside_words() {
+    use mecha_core::{questions::QuestionStore, wait::State, workflow::WorkflowStore};
+    let board = Board::new(cfg!(feature = "memory-prototype"), "fs_read");
+    #[cfg(feature = "memory-prototype")]
+    success(board.command().args(["memory-session", "init"]));
+    let command = || {
+        let mut cmd = board.command();
+        // The isolated memory fixture records only native task sessions.
+        if !cfg!(feature = "memory-prototype") {
+            cmd.env("MECHA_SESSION_KIND", "test");
+        }
+        cmd
+    };
+    success(command().args(["tasks", "work", "task-1", "--unattended"]));
+    let home = board.root.join(".mecha");
+    let store = WorkflowStore::at(home.join("workflows"));
+    let session = store.get("task-1").unwrap().session_id.unwrap();
+    let now = chrono::Utc::now();
+    let park = || {
+        store.update("task-1", |w| {
+            w.state = "waiting".into();
+            w.wait = Some(serde_json::from_value(json!({
+                "id":"wait-one","kind":"task","what":"task-2","then":"Count crates.",
+                "since":now,"deadline":now+chrono::Duration::days(1),"session":session,"state":"waiting",
+                "taint":{"private":false,"untrusted":false}
+            }))?);
+            Ok(())
+        }).unwrap()
+    };
+    let args = [
+        "tasks",
+        "work",
+        "task-1",
+        "--resume",
+        &session,
+        "--pick-up",
+        "--unattended",
+    ];
+    let w = park();
+    let questions = QuestionStore::open(home.join("questions")).unwrap();
+    let snapshot =
+        json!({"items":[{"id":"task-1","status":"waiting"},{"id":"task-2","status":"done"}]});
+    let claim = store
+        .check_wait(&w, &questions, &snapshot, now, true, |_| {})
+        .unwrap()
+        .unwrap();
+    success(command().args(args).args(["--wake-wait", &claim.token]));
+    let wait = store.get("task-1").unwrap().wait.unwrap();
+    assert_eq!(wait.state, State::Fired);
+    assert!(!wait.needs_check());
+    #[cfg(feature = "memory-prototype")]
+    {
+        board.verify(2);
+        let seals = board.seals();
+        let passages = seals[1].1["payload"]["originals"].as_array().unwrap();
+        assert_eq!(passages.len(), 1);
+        let text = passages[0]["text"].as_str().unwrap();
+        assert!(text.starts_with(mecha_core::wait::WAKE_STEM) && text.contains("Count crates."));
+        assert_eq!(passages[0]["external"], true);
+    }
+    park();
+    success(command().args(args));
+    assert_eq!(
+        store.get("task-1").unwrap().wait.unwrap().state,
+        State::Cancelled
+    );
+    let path = home.join(format!("sessions/{session}.jsonl"));
+    assert!(fs::read_to_string(path)
+        .unwrap()
+        .contains("The owner started this task before the event"));
+}
+
 #[cfg(feature = "memory-prototype")]
 #[test]
 fn task_memory_fresh_resume_and_pick_up_keep_separate_outside_requests() {
