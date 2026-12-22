@@ -4825,6 +4825,10 @@ for a site, and the wall on Linux is not built.
   `HostPattern`. The open browser's `allowed_domains` admits every name
   under an entry, and admits everything when it is empty; a site's must do
   neither.
+- **A reply is not lost to the reset behind it** (`inside::carry`): each
+  direction ends by itself. `copy_bidirectional` dropped a proxy's answer
+  when its hang-up came first, and the page said "empty response" where
+  mecha had refused.
 - **The VM's devices are the ones `mecha-vault-vm` names**: two consoles,
   three disks, a random source. It refuses to start one that would have a
   network, socket or shared-folder device, whoever added it.
