@@ -619,8 +619,12 @@ that design, it says so, and it is built once.
    log gains no event for them yet; they move to the log with the steps'
    move to the memory store.
    **2026-12-21.** Each board run can now record an observation, including parked and resumed runs. Only fresh `reach-someone` and `assemble-and-draft` runs get earlier evidence automatically, at the cost of page fetches when it includes outside content.
-   **2026-12-21.** The prerequisites for storing steps in memory are built. The step list still comes from the transcript.
-   **2026-12-21.** Task runs write the stored step list. The card still reads the transcript. Chat attachment is not built yet.
+   **2026-12-21.** Task runs and remembered web chats save steps in memory.
+   **2026-12-22.** The card uses the current conversation's steps first.
+   If it has no recorded step update, the card can show the task's saved
+   list. The warning covers every conversation that wrote that list.
+   Steps that cannot be traced to the current session are labelled as
+   earlier work and do not count as progress by the current run.
 7. **Asks as one list**, and their listing in the morning briefing. The
    bell is the channel (W5); the briefing only lists what is still open
    (W9). This is the Needs you section

@@ -130,6 +130,10 @@ impl OrdinaryMemory {
         self.steps.detaching(session_id)
     }
 
+    pub(super) fn detaching_prefix(&self, prefix: &str) -> bool {
+        self.steps.detaching_prefix(prefix)
+    }
+
     /// Begin a typed turn. `None` when this conversation has no memory or
     /// the turn cannot begin; the turn then runs unremembered, with no
     /// reader bound for it. `conversation` is the key the front end stamps

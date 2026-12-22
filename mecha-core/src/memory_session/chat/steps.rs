@@ -91,7 +91,9 @@ impl WebSteps {
     fn work(state: Arc<Mutex<Queues>>, id: String) {
         let mut queues = state.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            let queue = queues.sessions.get_mut(&id).expect("running queue");
+            let Some(queue) = queues.sessions.get_mut(&id) else {
+                return;
+            };
             let Some(job) = queue.jobs.pop_front() else {
                 if queue.detached {
                     queues.sessions.remove(&id);
@@ -107,7 +109,10 @@ impl WebSteps {
             queues = state.lock().unwrap_or_else(|e| e.into_inner());
             queues.outstanding -= 1;
             if let Err(reason) = result {
-                Self::warn(queues.sessions.get_mut(&id).expect("running queue"), reason);
+                let Some(queue) = queues.sessions.get_mut(&id) else {
+                    return;
+                };
+                Self::warn(queue, reason);
             }
         }
     }
@@ -200,6 +205,17 @@ impl WebSteps {
             .sessions
             .get(session)
             .is_some_and(|q| q.detached)
+    }
+
+    /// Task pickup accepts a unique prefix. Check the queues directly so
+    /// the caller doesn't have to scan transcripts under the sessions lock.
+    pub fn detaching_prefix(&self, prefix: &str) -> bool {
+        self.queues
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sessions
+            .iter()
+            .any(|(id, q)| q.detached && id.starts_with(prefix))
     }
 
     /// Called outside the server's sessions lock. No marker needs to fit

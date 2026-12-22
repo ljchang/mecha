@@ -2,7 +2,7 @@
   import { AGENT } from './background.js';
   import { conclusionOf } from './notifications.js';
   import { chatHref } from './question-resume.js';
-  import { closed, columnOf, commentAction, planGate, proposalGate, planSummary, running, stateOf, COLUMNS, taskTitle, readingOf, SHAPES } from './task-view.js';
+  import { closed, columnOf, commentAction, planGate, planReveal, proposalGate, planSummary, running, stateOf, COLUMNS, taskTitle, readingOf, SHAPES } from './task-view.js';
   import RunQuestion from './RunQuestion.svelte';
 
   let { t, open, toggle, board = false, drag, move, up, down, setStatus,
@@ -203,7 +203,9 @@
         {#if !live && evidence(t)}
           <div class="evline" class:broke={state === 'failed'}>{evidence(t)}</div>
         {/if}
-        {#if plan?.length}<div>{planSummary(plan)}</div>{/if}
+        {#if plan?.items?.length}
+          <div>{#if plan.earlier}Earlier run · {/if}{planSummary(plan.items)}</div>
+        {/if}
         <div class="actions">
           {#if live}
             <button class="statusbtn stopbtn" disabled={locked} onclick={() => stopMecha(t.id)}>Stop</button>
@@ -217,7 +219,7 @@
           {/if}
         </div>
       </section>
-      {#if approval || plan?.length}
+      {#if approval || plan?.items?.length}
         <section>
           <h3>What mecha wrote</h3>
           {#if approval}
@@ -249,16 +251,21 @@
                 onclick={() => actions.answer(question, 'Approve')}>Approve plan</button>
             </div>
           {/if}
-          {#if plan?.length}
-            {@const gate = planGate(t, revealed)}
-            {#if gate.badge}<div class="meta">{@render sourceBadge(gate.badge)}</div>{/if}
+          {#if plan?.items?.length}
+            {@const gate = planGate(t, revealed, plan)}
+            {#if plan.earlier || gate.badge}
+              <div class="meta">
+                {#if plan.earlier}<span class="evline">From an earlier run</span>{/if}
+                {@render sourceBadge(gate.badge)}
+              </div>
+            {/if}
             <div class="note">A model wrote these steps. Activity shows what mecha recorded.</div>
             {#if gate.warning}
               <div class="warn">{@render hazardGlyph()}<span>{gate.warning}</span></div>
             {/if}
             {#if gate.show}
               <ul class="plan">
-                {#each plan as item}
+                {#each plan.items as item}
                   <li class:pdone={item.status === 'completed'} class:pnow={item.status === 'in_progress'}>
                     <span class="pmark">{MARK[item.status] ?? '[ ]'}</span>{item.content}
                   </li>
@@ -266,7 +273,7 @@
               </ul>
             {:else}
               <div class="actions">
-                <button class="statusbtn askbtn" onclick={() => revealed = { session: t.session, badge: gate.badge }}>Show steps</button>
+                <button class="statusbtn askbtn" onclick={() => revealed = planReveal(t, plan, gate.badge)}>Show steps</button>
               </div>
             {/if}
           {/if}

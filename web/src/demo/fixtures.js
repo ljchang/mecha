@@ -1003,8 +1003,33 @@ export const tasks = {
       notes: null, now: true, waiting_on: 'mecha', session: 'demo-index',
       run: { recorded: false, transcript: true },
     },
+    {
+      id: 'tsk-3402', name: 'Pack the lamps', status: 'waiting',
+      notes: null, now: true, waiting_on: 'mecha', session: 'demo-lamps',
+      run: { recorded: false, transcript: true, taint: { untrusted: false } },
+    },
   ],
 };
+
+export function taskPlan({ session, task }) {
+  if (task === 'tsk-3402' && session === 'demo-lamps') {
+    return {
+      source: 'stored', taint: 'outside', earlier: true,
+      generation: 1, revision: 'demo-task', plan_revision: 'demo-plan',
+      todo: [
+        { status: 'completed', content: 'Count the lamps' },
+        { status: 'pending', content: 'Check the gaskets on the crates' },
+      ],
+    };
+  }
+  return {
+    source: 'transcript',
+    todo: session === 'demo-index' ? [
+      { status: 'completed', content: 'List the folders' },
+      { status: 'in_progress', content: 'Build the index' },
+    ] : [],
+  };
+}
 
 // A schedule's start time identifies its alert across every poll.
 const runTime = Date.now();

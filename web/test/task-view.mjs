@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
-import { TAG_CHOICES, isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, captureDue, capturesTask, sheetAction, tagChoices, commentAction, filterTasks, orderTasks, planGate, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
+import { tasks as demoTasks, taskPlan as demoPlan } from '../src/demo/fixtures.js';
+import { TAG_CHOICES, isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, captureDue, capturesTask, sheetAction, tagChoices, commentAction, filterTasks, orderTasks, planGate, planReveal, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView } from '../src/lib/task-view.js';
 import { openTaskPlan, takeTaskPlan, watchTaskPlans } from '../src/lib/question-resume.js';
 import { questionActions, questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
@@ -98,11 +99,12 @@ const draw = (t, extra = {}) => render(Card, {
   props: { t, open: true, questions: [], actions: { state: questionState() }, comment: '', starting: null, ...extra },
 }).body;
 
-const plan = [
+const items = [
   { status: 'completed', content: 'Count the lamps' },
   { status: 'in_progress', content: 'Pack the crates' },
   { status: 'pending', content: 'Check the gaskets' },
 ];
+const plan = { source: 'transcript', items };
 const clean = { ...live, run: { taint: { untrusted: false } } };
 const outside = { ...live, run: { taint: { untrusted: true } } };
 
@@ -210,11 +212,11 @@ test('a comment can request changes while hidden but cannot approve a hidden pla
 
 test('Activity counts steps in each state and skips empty counts', () => {
   assert.equal(planSummary([]), null);
-  assert.equal(planSummary([plan[0]]), '1 step: 1 done');
-  assert.equal(planSummary([plan[1]]), '1 step: 1 in progress');
-  assert.equal(planSummary([plan[2]]), '1 step: 1 to do');
-  assert.equal(planSummary(plan), '3 steps: 1 done, 1 in progress, 1 to do');
-  assert.equal(planSummary([plan[2], plan[0], plan[0]]), '3 steps: 2 done, 1 to do');
+  assert.equal(planSummary([items[0]]), '1 step: 1 done');
+  assert.equal(planSummary([items[1]]), '1 step: 1 in progress');
+  assert.equal(planSummary([items[2]]), '1 step: 1 to do');
+  assert.equal(planSummary(items), '3 steps: 1 done, 1 in progress, 1 to do');
+  assert.equal(planSummary([items[2], items[0], items[0]]), '3 steps: 2 done, 1 to do');
 });
 
 test('only a known clean run shows steps without a warning', () => {
@@ -233,6 +235,64 @@ test('only a known clean run shows steps without a warning', () => {
   assert.equal(planGate({ ...live, session: 'lamps' }, revealed).show, false);
 });
 
+test('stored steps use every writer’s reading and transcript steps use the current run', () => {
+  const stored = { items, source: 'stored', taint: 'outside', earlier: true };
+  const warning = 'An earlier run on this task read outside content. These steps may carry someone else’s instructions.';
+  assert.deepEqual(planGate(clean, null, stored), { badge: 'outside', warning, show: false });
+  for (const taint of ['unknown', undefined, 'unrecognized']) {
+    assert.deepEqual(planGate(clean, null, { ...stored, taint }), {
+      badge: 'unknown', warning: 'mecha cannot tell what the runs that wrote these steps read.', show: false,
+    });
+  }
+  assert.equal(planGate(outside, null, { ...stored, taint: 'clean' }).show, true);
+  assert.equal(planGate(outside, null, { ...plan, taint: 'clean' }).show, false);
+  assert.equal(planGate(clean, null, { ...plan, taint: 'outside' }).show, true);
+  const html = draw(clean, { plan: stored });
+  assert.match(html, /What mecha wrote[\s\S]*From an earlier run[\s\S]*Show steps/);
+  assert.ok(html.includes(warning));
+  assert.doesNotMatch(html, /Count the lamps|Check the gaskets|Pack the crates/);
+});
+
+test('revealing steps applies only to that session, source and warning', () => {
+  const stored = { items, source: 'stored', taint: 'outside' };
+  const reveal = { session: outside.session, source: 'stored', badge: 'outside' };
+  assert.equal(planGate(outside, reveal, stored).show, true);
+  assert.equal(planGate(outside, reveal, plan).show, false);
+  assert.equal(planGate(outside, { ...reveal, source: 'transcript' }, stored).show, false);
+  assert.equal(planGate(outside, { ...reveal, session: 'gaskets' }, stored).show, false);
+  assert.equal(planGate(outside, reveal, { ...stored, taint: 'unknown' }).show, false);
+});
+
+test('a stored list needs a fresh reveal when its link or plan revision changes', () => {
+  const stored = { items, source: 'stored', taint: 'outside', generation: 1, revision: 'task-a', plan_revision: 'plan-a' };
+  const reveal = planReveal(outside, stored, 'outside');
+  assert.equal(planGate(outside, reveal, { ...stored }).show, true);
+  for (const change of [{ generation: 2 }, { revision: 'task-b' }, { plan_revision: 'plan-b' }]) {
+    const replacement = { ...stored, ...change };
+    assert.equal(planGate(outside, reveal, replacement).show, false);
+    assert.equal(planGate(outside, planReveal(outside, replacement, 'outside'), replacement).show, true);
+  }
+});
+
+test('earlier steps do not count as progress by a live run', () => {
+  const stored = { items, source: 'stored', taint: 'clean', earlier: true };
+  assert.equal(stateOf(live, [], stored), 'planning');
+  assert.equal(stateOf(live, [], { ...stored, earlier: false }), 'working');
+  assert.equal(stateOf(live, [], plan), 'working');
+  assert.match(draw(live, { plan: stored, open: false }), />planning</);
+  assert.match(draw(live, { plan: stored }), /From an earlier run[\s\S]*Pack the crates/);
+});
+
+test('the demo card hides the saved list even though the current run is clean', () => {
+  const task = demoTasks.items.find((t) => t.session === 'demo-lamps');
+  const { todo, ...metadata } = demoPlan({ task: task.id, session: task.session });
+  const entry = { ...metadata, items: todo, session: task.session };
+  const html = draw(task, { plan: cachedPlan({ [task.id]: entry }, task) });
+  assert.match(html, /From an earlier run[\s\S]*Show steps/);
+  for (const item of todo) assert.ok(!html.includes(item.content));
+  assert.equal(demoPlan({ session: task.session }).source, 'transcript');
+});
+
 test('step words appear only in What mecha wrote on an open card', () => {
   for (const board of [false, true]) {
     const face = draw(clean, { board, plan, open: false });
@@ -243,7 +303,7 @@ test('step words appear only in What mecha wrote on an open card', () => {
     assert.doesNotMatch(html, /Show steps/);
     assert.doesNotMatch(html.split('What mecha wrote')[0], /lamps|crates|gaskets/);
   }
-  assert.doesNotMatch(draw(live, { plan: [] }), /What mecha wrote|Show steps|0 steps/);
+  assert.doesNotMatch(draw(live, { plan: { items: [] } }), /What mecha wrote|Show steps|0 steps/);
 });
 
 test('a warning keeps all step words out of the card until requested', () => {
@@ -469,7 +529,7 @@ test('the capture sheet shows due and tag without a click', () => {
 
 test('a cached plan is drawn only for the conversation it came from', () => {
   const plans = { t1: { session: 'a', items: [{ content: 'count the lamps', status: 'pending' }] } };
-  assert.equal(cachedPlan(plans, { id: 't1', session: 'a' }).length, 1);
+  assert.equal(cachedPlan(plans, { id: 't1', session: 'a' }), plans.t1);
   // The run started again and is clean: the earlier steps must not draw.
   assert.equal(cachedPlan(plans, { id: 't1', session: 'b', run: { taint: { untrusted: false } } }), undefined);
   assert.equal(cachedPlan(plans, { id: 't1' }), undefined);

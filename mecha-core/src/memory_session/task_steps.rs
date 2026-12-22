@@ -5,6 +5,8 @@ use crate::workflow::StepsLink;
 use anyhow::{ensure, Result};
 
 pub(super) mod audit;
+mod reader;
+pub use reader::{read_task_steps, StepReadError, StoredSteps};
 #[cfg(test)]
 mod run_tests;
 pub(super) mod writer;
@@ -76,6 +78,15 @@ fn store_busy(error: &anyhow::Error) -> bool {
         .is_some_and(crate::memory::sqlite_contention)
 }
 
+fn steps_target(
+    request: &super::SessionMemoryRequest,
+    db: &Memory,
+    key: &str,
+) -> Result<(TaskSession, TaskOperationId)> {
+    let session = db.task_session(&request.account, key, request.access())?;
+    Ok((session, TaskOperationId::new(key)?))
+}
+
 /// The exact draft and operation id are part of the retry contract. A task
 /// rename or a different run must reproduce the original create receipt.
 fn steps_task(
@@ -89,7 +100,7 @@ fn steps_task(
         "planning is not enabled in the store"
     );
     let task_id = parse_steps_key(key).ok_or(StepFailure::Generation)?;
-    let session = db.task_session(&memory.request.account, key, memory.access())?;
+    let (session, operation) = steps_target(&memory.request, db, key)?;
     // Authorize a cached reference under the derived key before attempting
     // creation. A stale or edited link must never allocate a different Task.
     let expected = link.map(|l| TaskRef {
@@ -98,7 +109,6 @@ fn steps_task(
             revision: l.revision.clone(),
         },
     });
-    let operation = TaskOperationId::new(key)?;
     if let Some(expected) = &expected {
         if let Err(error) = db.task_read(&session, expected) {
             if store_busy(&error) {

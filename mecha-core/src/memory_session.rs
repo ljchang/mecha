@@ -17,7 +17,9 @@ mod recording;
 mod task;
 pub(crate) mod task_steps;
 pub use task::TaskOpening;
-pub use task_steps::{StepFailure, StepReport, StepRestart, TaskSteps};
+pub use task_steps::{
+    read_task_steps, StepFailure, StepReadError, StepReport, StepRestart, StoredSteps, TaskSteps,
+};
 pub mod router;
 pub mod surface;
 use crate::{
@@ -57,6 +59,14 @@ pub struct SessionMemoryRequest {
     pub domain: String,
     pub account: String,
     pub scopes: BTreeSet<String>,
+}
+impl SessionMemoryRequest {
+    fn access(&self) -> Access {
+        Access {
+            domain: self.domain.clone(),
+            scopes: self.scopes.clone(),
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -216,10 +226,7 @@ impl SessionMemory {
         Ok(Arc::new(chat::schema_of(&reader)))
     }
     fn access(&self) -> Access {
-        Access {
-            domain: self.request.domain.clone(),
-            scopes: self.request.scopes.clone(),
-        }
+        self.request.access()
     }
     fn memory(&self) -> Result<Memory> {
         self.memory_with_wait(true)

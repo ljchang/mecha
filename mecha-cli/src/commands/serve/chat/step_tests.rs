@@ -55,6 +55,8 @@ impl mecha_core::provider::Provider for Count {
 }
 
 fn server(home: &std::path::Path) -> Result<(Arc<ChatState>, rusqlite::Connection)> {
+    // Attachment checks the native Web and Task kinds even when CI marks runs.
+    mecha_core::session::ignore_kind_env_for_tests();
     let mut server = test_chat();
     let state = Arc::get_mut(&mut server).unwrap();
     fs::create_dir_all(&state.work_dir)?;
@@ -308,6 +310,14 @@ async fn releasing_chat_steps_yields_the_runtime_and_sessions_lock_during_recove
         assert_eq!(status, StatusCode::CONFLICT);
     }
     assert!(chat.release_recorded(&sid).await.is_err());
+    let mut state = super::super::tests::test_state();
+    state.chat = Some(chat.clone());
+    for id in [sid.as_str(), &sid[..sid.len() - 1]] {
+        let refused = release_for_task_run(&state, "task-lamps", Some(id))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.to_string(), "this conversation is still closing");
+    }
     assert_eq!(
         timeout(Duration::from_secs(1), chat.release_recorded(&other))
             .await?
@@ -324,6 +334,10 @@ async fn releasing_chat_steps_yields_the_runtime_and_sessions_lock_during_recove
         Some("left")
     );
     assert!(!memory.detaching(&sid));
+    assert_eq!(
+        release_for_task_run(&state, "task-lamps", Some(&sid)).await?,
+        None
+    );
     assert_eq!(
         db.query_row(
             "SELECT count(*) FROM plan_operation WHERE state='audited'",

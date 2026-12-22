@@ -171,6 +171,11 @@ pub(crate) fn validate_durable_request(request: &PlanCommitRequest) -> Result<()
 fn restore(request: &PlanCommitRequest) -> Result<Tracked> {
     restore_head(request, false)
 }
+pub(crate) fn stored_plan(snapshot: &PlanSnapshot) -> Result<Plan> {
+    let raw = json!({"items":snapshot.items,"serves":snapshot.serves});
+    TodoTool::parse_plan(&raw).map_err(|e| anyhow::anyhow!("stored plan: {e}"))
+}
+
 fn restore_head(request: &PlanCommitRequest, board: bool) -> Result<Tracked> {
     request.snapshot.validate()?;
     request.feedback.validate()?;
@@ -179,10 +184,8 @@ fn restore_head(request: &PlanCommitRequest, board: bool) -> Result<Tracked> {
     } else {
         crate::planning::durable_feedback(request.feedback.text(), &request.provider_call_id)?;
     }
-    let raw = json!({"items":request.snapshot.items,"serves":request.snapshot.serves});
-    let plan = TodoTool::parse_plan(&raw).map_err(|e| anyhow::anyhow!("stored plan: {e}"))?;
     let mut tracked = Tracked {
-        plan,
+        plan: stored_plan(&request.snapshot)?,
         ..Default::default()
     };
     for (content, declaration) in &request.snapshot.declarations {

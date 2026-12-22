@@ -272,6 +272,22 @@ pub(super) fn open(
     r: &SessionMemoryRequest,
     w: Option<&Path>,
 ) -> Result<(Authority, StorageAccess)> {
+    let (authority, db) = open_checked(r, w, Memory::open_with_storage)?;
+    Ok((authority, db.storage_access()))
+}
+
+pub(super) fn open_read_only_now(r: &SessionMemoryRequest) -> Result<Memory> {
+    let (authority, db) = open_checked(r, None, |path, storage| {
+        Memory::open_read_only_with_wait(path, storage, false)
+    })?;
+    Ok(db.with_source_guard(Arc::new(authority)))
+}
+
+fn open_checked(
+    r: &SessionMemoryRequest,
+    w: Option<&Path>,
+    open_db: impl FnOnce(&Path, StorageAccess) -> Result<Memory>,
+) -> Result<(Authority, Memory)> {
     validate_request(r)?;
     if let Some(w) = w {
         exclude_workspace(r, w)?;
@@ -288,11 +304,8 @@ pub(super) fn open(
     let storage = StorageAccess::load_key_file(&r.key_file, &policy)?;
     ensure!(storage.is_encrypted(), "ordinary storage must be encrypted");
     let storage = admit_home(r, storage)?;
-    let m = Memory::open_with_storage(&r.db, storage.clone())?;
-    m.check_access(&Access {
-        domain: r.domain.clone(),
-        scopes: r.scopes.clone(),
-    })?;
+    let m = open_db(&r.db, storage)?;
+    m.check_access(&r.access())?;
     ensure!(
         m.snapshot()?.instance == i.instance,
         "ordinary database changed"
@@ -305,7 +318,7 @@ pub(super) fn open(
             instance: i.instance,
             exclude_session: None,
         },
-        storage,
+        m,
     ))
 }
 impl Authority {

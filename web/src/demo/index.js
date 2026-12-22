@@ -315,12 +315,7 @@ export const ROUTES = [
     fx.tasks.items.push({ id: `tsk-demo-${fx.tasks.items.length + 1}`, name, status: 'inbox', due_at: iso, context: context ?? null });
     return { ok: true };
   }],
-  ['POST', /^\/api\/tasks\/plan$/, (_url, _, init) => ({
-    todo: JSON.parse(init.body).session === 'demo-index' ? [
-      { status: 'completed', content: 'List the folders' },
-      { status: 'in_progress', content: 'Build the index' },
-    ] : [],
-  })],
+  ['POST', /^\/api\/tasks\/plan$/, (_url, _, init) => fx.taskPlan(JSON.parse(init.body))],
   ['GET', /^\/api\/questions$/, () => fx.questions],
   ['GET', /^\/api\/background$/, () => feed],
   ['POST', /^\/api\/autopilot\/pause$/, (_url, _, init) => {

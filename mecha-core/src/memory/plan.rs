@@ -546,18 +546,27 @@ impl Memory {
     }
 
     /// Every writer, including pending commits, in order of first revision.
-    #[cfg_attr(not(test), allow(dead_code))] // For the future board reader.
+    #[cfg(test)]
     pub(crate) fn plan_writers(
         &self,
         session: &TaskSession,
         task: &TaskRef,
     ) -> Result<Vec<String>> {
+        Ok(self.plan_with_writers(session, task)?.1)
+    }
+
+    /// Keep the head and its writers in the same read transaction.
+    pub(crate) fn plan_with_writers(
+        &self,
+        session: &TaskSession,
+        task: &TaskRef,
+    ) -> Result<(Option<PlanView>, Vec<String>)> {
         let tx = self.conn.unchecked_transaction()?;
         ensure!(
             task::version(&tx)? >= 10,
             "planning is not enabled in the store"
         );
-        self.read_plan_in(&tx, session, task)?;
+        let head = self.read_plan_in(&tx, session, task)?;
         let result = tx
             .prepare(
                 "SELECT p.turn_id FROM plan_operation p
@@ -568,7 +577,7 @@ impl Memory {
             .query_map([&task.reference.object], |row| row.get(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         tx.commit()?;
-        Ok(result)
+        Ok((head, result))
     }
     #[cfg(all(test, feature = "memory-prototype"))]
     pub(crate) fn board_transaction(

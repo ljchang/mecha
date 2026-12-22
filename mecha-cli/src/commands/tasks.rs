@@ -3361,7 +3361,19 @@ impl TaskMemory {
         }
     }
 
-    pub(super) fn finish_task_steps(&mut self) {
+    pub(super) fn finish_task_steps(&mut self, recording: &Result<()>) {
+        // A previous clean checkpoint cannot vouch for this run. Discard
+        // the binding too, or Drop would still start the audit.
+        if recording.is_err() {
+            if self.steps.take().is_some() {
+                self.failure = Some(StepFailure::TranscriptIncomplete);
+            }
+            return;
+        }
+        self.flush_task_steps();
+    }
+
+    fn flush_task_steps(&mut self) {
         if let Some(steps) = self.steps.take() {
             match steps.finish() {
                 Ok(worker) => self.worker = Some(worker),
@@ -3376,7 +3388,7 @@ impl Drop for TaskMemory {
     fn drop(&mut self) {
         // An early return between bind and the native append can leave a
         // deferred bind unresolved. The normal path already took the writer.
-        self.finish_task_steps();
+        self.flush_task_steps();
         // Join after presenting the task result, including on early return.
         // main can exit immediately on a command error.
         if let Some(worker) = self.worker.take() {
@@ -4029,7 +4041,7 @@ async fn work(
         memory.warning = finish_task_memory(run, delivered_steers(received, pending));
     }
     #[cfg(feature = "memory-prototype")]
-    memory.finish_task_steps();
+    memory.finish_task_steps(&recording);
     // Keep the writer marker through the seal. An answer may already be waiting.
     #[cfg(feature = "memory-prototype")]
     run_markers.clear(task_id);
@@ -4996,6 +5008,96 @@ mod tests {
     use super::*;
 
     #[cfg(feature = "memory-prototype")]
+    #[tokio::test]
+    async fn failed_taint_append_discards_steps_even_at_teardown() -> Result<()> {
+        use mecha_core::{
+            agent::{Conversation, Taint},
+            memory_home,
+            memory_session::{read_task_steps, StepReadError},
+            message::{Block, Message},
+            notification::StartedBy,
+            session::{Record, Session, SessionKind, SessionMeta, StepTaint},
+            tool::{todo::TodoTool, Tool, ToolCtx},
+            workflow::WorkflowStore,
+        };
+        let home = crate::testenv::HomeGuard::new("step-checkpoint");
+        let workspace = home.dir.join("work");
+        std::fs::create_dir(&workspace)?;
+        let store = SessionMemory::open(&memory_home::initialize(&home.dir)?, &workspace)?;
+        store.enable_planning()?;
+        let now = chrono::Utc::now();
+        let session = Session::create(
+            &home.dir.join("sessions"),
+            SessionMeta {
+                id: Session::new_id(),
+                created_at: now,
+                provider: "fixture".into(),
+                model: "fixture".into(),
+                workspace: workspace.clone(),
+                title: None,
+                kind: Some(SessionKind::Task),
+            },
+        )?;
+        session.append(&Record::Taint(Taint::default()))?;
+        let workflows = WorkflowStore::at(home.dir.join("workflows"));
+        let guard = workflows.start_task(
+            "task-1",
+            "Lamps",
+            &session.meta.id,
+            &workspace,
+            StartedBy::Owner,
+            now,
+        )?;
+        let tool = TodoTool::new();
+        let ctx = ToolCtx {
+            workspace,
+            call_id: Some("lamp-1".into()),
+            plan_feedback: Some(Default::default()),
+            ..Default::default()
+        };
+        let mut memory = TaskMemory::default();
+        memory.steps =
+            store.bind_task_steps(&session, "task-1", guard.run_id(), &tool, &ctx, &workflows)?;
+        assert!(memory.steps.is_some());
+        let input = serde_json::json!({"items":[{"content":"Count lamps","status":"pending"}]});
+        let output = tool.call(input.clone(), &ctx).await?;
+        assert!(!output.is_error);
+        let mut convo = Conversation::new();
+        convo.taint.untrusted = true;
+        convo.messages.push(Message::assistant(vec![Block::ToolUse {
+            name: "todo".into(),
+            id: "lamp-1".into(),
+            input,
+        }]));
+        let mut result = Message::tool_results(vec![Block::ToolResult {
+            tool_use_id: "lamp-1".into(),
+            content: output.content,
+            is_error: false,
+        }]);
+        result.tool_provenance.insert("lamp-1".into(), false);
+        result.planning = Some(ctx.plan_feedback.unwrap().lock().unwrap().clone());
+        convo.messages.push(result);
+        session.record_run(&[], &convo)?;
+
+        // Lose only the checkpoint. Restore the same inode before the audit
+        // so every other byte the writer needs is present.
+        let saved = home.dir.join("saved");
+        std::fs::rename(&session.path, &saved)?;
+        let recording = session.append(&Record::Taint(convo.taint));
+        std::fs::rename(saved, &session.path)?;
+        assert!(recording.is_err());
+        assert_eq!(StepTaint::of_session(&session.path), StepTaint::Clean);
+        memory.finish_task_steps(&recording);
+        assert_eq!(memory.failure, Some(StepFailure::TranscriptIncomplete));
+        drop(memory);
+        assert_eq!(
+            read_task_steps(&home.dir, "task-1").unwrap_err(),
+            StepReadError::NoLink
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "memory-prototype")]
     #[test]
     fn task_steps_join_and_report_even_if_flush_only_starts_at_teardown() -> Result<()> {
         use mecha_core::{
@@ -5093,6 +5195,7 @@ mod tests {
                 Generation,
                 TranscriptSize,
                 TranscriptChanged,
+                TranscriptIncomplete,
                 Invalid,
                 FeedbackOff,
                 Feedback,
@@ -5145,6 +5248,7 @@ mod tests {
                 "memory: steps were not stored (the stored list could not be identified)\n",
                 "memory: steps were not stored (the transcript is too large)\n",
                 "memory: steps were not stored (the transcript changed during the run)\n",
+                "memory: steps were not stored (the run was not fully recorded)\n",
                 "memory: steps were not stored (the step update was invalid)\n",
                 "memory: steps were not stored (step feedback is off for this run)\n",
                 "memory: steps were not stored (the step feedback could not be verified)\n",
@@ -5189,7 +5293,9 @@ mod tests {
             let (own, _) = body.split_once("\n}").unwrap();
             assert!(own.ends_with("\n    Ok(())"), "missing end of {start}");
             assert!(own.contains("run_interruptible_watching"));
-            assert!(own.contains("bind_task_steps(") && own.contains("finish_task_steps("));
+            assert!(
+                own.contains("bind_task_steps(") && own.contains("finish_task_steps(&recording)")
+            );
             for forbidden in [
                 "Controller::",
                 ".controller =",

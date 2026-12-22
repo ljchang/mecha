@@ -1,8 +1,4 @@
-use super::{
-    sql::*,
-    storage::{connect_existing, connect_new_reserved},
-    *,
-};
+use super::{sql::*, storage::connect_new_reserved, *};
 use anyhow::{bail, ensure, Context, Result};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::{collections::BTreeSet, fs::OpenOptions, path::Path};
@@ -121,9 +117,18 @@ impl Memory {
     }
 
     pub fn open_read_only_with_storage(path: &Path, storage: StorageAccess) -> Result<Self> {
+        Self::open_read_only_with_wait(path, storage, true)
+    }
+
+    pub(crate) fn open_read_only_with_wait(
+        path: &Path,
+        storage: StorageAccess,
+        wait: bool,
+    ) -> Result<Self> {
         let path = validate_existing_path(path, &storage)?;
-        let conn = connect_existing(&path, &storage, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        configure_read_only(&conn)?;
+        let conn =
+            storage::connect_with_wait(&path, &storage, OpenFlags::SQLITE_OPEN_READ_ONLY, wait)?;
+        configure_read_only_with_wait(&conn, wait)?;
         let (instance, domain) = identity(&conn)?;
         Ok(Self {
             conn,
