@@ -96,7 +96,7 @@ share no profile, no cookie and no process.
 | Signed in | Never | To one site the owner enrolled |
 | May reach | Any public address the owner's `[security]` domain lists admit | That site's listed hosts, nothing else |
 | Profile | New per run, deleted at its end | One per site, kept |
-| Runs in | mecha, in the browser tool's own `bwrap` jail, which does not depend on `[sandbox]` | The vault's service (`VAULT-DESIGN.md` §4) |
+| Runs in | mecha, in the browser tool's own `bwrap` jail, which does not depend on `[sandbox]` | A wall the vault's service opens: its own VM on a Mac, a unit of its own on Linux (`SITE-SESSIONS-DESIGN.md` §3) |
 | Reads (`GET`) | Free | Free, to the listed hosts |
 | Writes | Free: there is no account to act on | Held for the owner (§6) |
 | Legs it brings | Untrusted, `Chosen` | Untrusted, private, and a way out bounded to the site |
