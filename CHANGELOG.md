@@ -29,7 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The first part of signed-in sites (`docs/SITE-SESSIONS-DESIGN.md`, step 1):
   on a Mac the vault can start a browser for one site in a Linux VM of its
   own, which reaches that site's hosts and nothing else and stays signed in
-  between sessions. Nothing uses it yet. The open browser's image is rebuilt
+  between sessions, and can fetch, check and switch to a newer build of that
+  browser from Google by itself. Nothing uses it yet. The open browser's image is rebuilt
   after this upgrade: `mecha features enable browser`.
 - **You can watch a browse, pause it and take the controls.** A `browse`
   row in the web chat and a run card in Autopilot show the page while the

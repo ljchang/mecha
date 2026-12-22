@@ -25,9 +25,13 @@ mod relay;
 
 #[cfg(target_os = "macos")]
 pub mod mac;
+#[cfg(target_os = "macos")]
+pub mod updates;
 #[cfg(all(test, target_os = "macos", feature = "macos-vm-tests"))]
 mod vm_tests;
 
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -61,6 +65,41 @@ pub fn browser_policy() -> Value {
     flags::policy()
 }
 
+/// A file held by one holder at a time, for as long as this lives.
+#[derive(Debug)]
+pub struct Lock(std::fs::File);
+
+impl Lock {
+    /// `None` when another holds it.
+    pub fn take(at: &std::path::Path) -> std::io::Result<Option<Lock>> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(at)?;
+        // SAFETY: the descriptor is open for the call.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(Some(Lock(file)));
+        }
+        match std::io::Error::last_os_error() {
+            e if e.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+            e => Err(e),
+        }
+    }
+}
+
+impl Drop for Lock {
+    /// Let go in words and not by closing: a child being started at this
+    /// moment has a copy of the descriptor until it runs its own program,
+    /// and would hold the lock that long.
+    fn drop(&mut self) {
+        // SAFETY: the descriptor is open for the call.
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
 /// A started wall: the process that is it, whose standard input and output
 /// are the one way in and out.
 pub struct Wall {
@@ -72,7 +111,7 @@ pub struct Wall {
     pub no_sandbox: bool,
     /// What keeps this the only session on the site's profile. Let go only
     /// once the wall's process has been waited for.
-    pub only: std::fs::File,
+    pub only: Lock,
 }
 
 /// A site's browser, running. Dropping it kills the wall.
@@ -212,6 +251,42 @@ impl Browser {
         self.cdp.call(session, method, params).await
     }
 
+    /// Go to `url` in a tab of its own and give back the page's text.
+    #[cfg(target_os = "macos")]
+    async fn text_of(&self, url: &str) -> Result<String> {
+        let made = self
+            .call(None, "Target.createTarget", json!({"url": "about:blank"}))
+            .await?;
+        let attached = self
+            .call(
+                None,
+                "Target.attachToTarget",
+                json!({"targetId": made["targetId"], "flatten": true}),
+            )
+            .await?;
+        let session = attached["sessionId"].as_str().context("no session")?;
+        let went = self
+            .call(Some(session), "Page.navigate", json!({ "url": url }))
+            .await?;
+        if let Some(error) = went["errorText"].as_str() {
+            return Ok(format!("failed: {error}"));
+        }
+        for _ in 0..100 {
+            let read = self
+                .call(
+                    Some(session),
+                    "Runtime.evaluate",
+                    json!({"expression": "location.href !== 'about:blank' && document.readyState === 'complete' ? document.body.innerText : ''"}),
+                )
+                .await?;
+            match read["result"]["value"].as_str() {
+                Some(text) if !text.is_empty() => return Ok(text.to_string()),
+                _ => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+        bail!("{url} never loaded")
+    }
+
     /// The hosts it was refused since the last call, with why.
     pub fn refusals(&self) -> Vec<(String, &'static str)> {
         self.proxy
@@ -300,6 +375,19 @@ impl SiteId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A copy of the descriptor stands in for a child on its way to running
+    /// its own program.
+    #[test]
+    fn a_lock_let_go_is_free_though_a_copy_of_it_is_still_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("lock");
+        let held = Lock::take(&at).unwrap().unwrap();
+        assert!(Lock::take(&at).unwrap().is_none());
+        let _copy = held.0.try_clone().unwrap();
+        drop(held);
+        assert!(Lock::take(&at).unwrap().is_some());
+    }
 
     #[test]
     fn a_sites_id_is_a_file_name_and_nothing_more() {
