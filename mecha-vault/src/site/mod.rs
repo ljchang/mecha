@@ -444,6 +444,7 @@ impl Drop for Browser {
 
 /// A site with an empty list is a mistake, and not a site that reaches
 /// nothing. Asked before a wall is started, so that none has to be ended.
+#[cfg(target_os = "macos")]
 fn some_hosts(hosts: &[HostPattern]) -> Result<()> {
     if hosts.is_empty() {
         bail!("the site lists no hosts, so its browser could reach nothing");
