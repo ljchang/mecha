@@ -185,13 +185,26 @@ what keeps a site to one session at a time.
 browser from another's profile, as two disks do on the Mac. Before it
 starts Chrome, the instance shuts itself out of every profile but the one
 it was started for (Landlock, which Chrome's processes inherit and cannot
-undo). A kernel without it refuses the session. Not measured, and a line
-of step 1's gate (§4).
+undo). A kernel without it refuses the session. It is a line of
+step 1's gate (§4).
 
 Inside is the same program as on the Mac, so the proxy, the host list and
-the frame layout are one for both. Not measured yet, and in step 1's gate:
-that Chrome runs with its own sandbox under that unit, and where the host's
-rules on user namespaces refuse it, that the start is refused by name.
+the frame layout are one for both. 
+
+**Measured 2026-12-22**, in a Debian VM with systemd as its first program
+(kernel 6.18, arm64, Chrome 159.0.8154.112), under a unit with the lines
+above and the rest of the vault unit's except the two it cannot have:
+
+| Question | Answer | Control |
+|---|---|---|
+| Does Chrome keep its own sandbox? | Yes: each page's process has a user and a process namespace of its own | With `--no-sandbox` they have neither |
+| And where namespaces are refused? | Chrome ends with "No usable sandbox!" and opens nothing | The same unit with `RestrictNamespaces=yes` is that case |
+| Can one site's instance read another's profile? | No, with Landlock, and Chrome runs the same under it | Without it, the same user reads it |
+| Can it read the vault's key, or see a network? | No; `lo` only | None taken |
+| Is the connection the instance? | One starts per connection, 3 MB comes back whole, and closing it ends it | Another user is refused at the socket |
+
+Not measured, and in step 1's gate: the inside program itself under that
+unit, x86_64, and a host whose AppArmor rules refuse user namespaces.
 
 ## 4. Build steps, for both systems together
 
