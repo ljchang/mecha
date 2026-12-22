@@ -623,7 +623,11 @@ pub(super) async fn enable_unwired(
                 } else if *id == comfy::ID {
                     &turbo_line
                 } else if *id == mecha_core::graph_mcp::ID {
-                    ", built here with cargo from its pinned commit — a few minutes"
+                    // The migration is one-way, so it is said before the
+                    // yes and not only in a release note (review of #1203).
+                    ", built here with cargo from its pinned commit — a few minutes. A graph \
+                     you already have is upgraded when the new server first opens it, with no \
+                     way back: copy ~/.mecha-graph/graph.db first"
                 } else if *id == mecha_core::mail_mcp::ID {
                     ", built here with cargo from this mecha's own source — a few minutes"
                 } else {
@@ -724,8 +728,10 @@ pub(super) async fn enable_unwired(
                 anyhow::anyhow!("the browser cannot start here ({why}); nothing was switched on")
             })?;
             // A current image is the no-op the update skill relies on:
-            // nothing asked, nothing built.
-            let current = mecha_core::browser::vm::Vm::find_now().is_ok();
+            // nothing asked, nothing built. The VM's init image is not
+            // asked about: it is a download by digest, said below, and
+            // `doctor`'s remedy runs this with nobody to answer.
+            let current = mecha_core::browser::vm::image_is_built();
             // The question comes before the yes, not at the fetch (review
             // of #649). The build's own size is not known ahead of it: the
             // plan has no figure for it, and saying none is honest.
@@ -756,6 +762,8 @@ pub(super) async fn enable_unwired(
             }
             if !current {
                 println!("Building the browser's image (a Linux VM's, with Chrome for Testing)...");
+            } else if mecha_core::browser::vm::Vm::find_now().is_err() {
+                println!("Downloading the VM's init image (about 60 MB)...");
             }
             let tag = mecha_core::browser::vm::build_image().with_context(|| {
                 "building the browser's image — nothing was switched on; run the same command \
@@ -1811,6 +1819,15 @@ fn render_plan(p: &sidecar::Plan, chat_here: bool) -> String {
             SidecarState::Installed => "installed by mecha".to_string(),
             // An unfinished install the machine no longer needs is not
             // resumed by `enable`, so the plan does not say it is.
+            // The graph server reads so too when it finished at an older
+            // pin, which is what an upgraded machine has.
+            SidecarState::Incomplete if s.id == mecha_core::graph_mcp::ID && not_needed.is_none() => {
+                format!(
+                    "unfinished, or built from an older commit than this mecha pins — `mecha \
+                     features enable {}` builds the pinned one; copy ~/.mecha-graph/graph.db first",
+                    p.feature.id()
+                )
+            }
             SidecarState::Incomplete => match not_needed {
                 Some(why) => format!("an unfinished install mecha no longer offers — {why}"),
                 None => format!(

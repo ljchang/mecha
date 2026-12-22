@@ -1413,6 +1413,7 @@ mod tests {
             ("rule proposals", false, "proposals"),
             ("follow-ups", false, "followups"),
             ("proposed jobs", false, "proposed-jobs"),
+            ("proposed browses", false, "browses"),
         ] {
             let src = row(name, 3, "")
                 .review_source()
@@ -1435,7 +1436,10 @@ mod tests {
                 vec![verb.into(), "list".into(), "--json".into()]
             };
             assert_eq!(src.list, expected, "{name}");
-            assert_eq!(src.accept, vec![verb, "accept"], "{name}");
+            // A released browse runs for minutes, so its accept does not wait.
+            let mut accept = vec![verb, "accept"];
+            accept.extend((verb == "browses").then_some("--background"));
+            assert_eq!(src.accept, accept, "{name}");
             assert_eq!(src.reject, vec![verb, "reject"], "{name}");
         }
         // The graph's FACT queue keeps its own four-level review; it is not

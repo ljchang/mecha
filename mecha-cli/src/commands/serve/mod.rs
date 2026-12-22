@@ -208,6 +208,34 @@ struct WebState {
     gate: Arc<gate::Gate>,
 }
 
+#[cfg(test)]
+pub(crate) use chat::test_agent;
+
+/// Start this binary on `args` as a process that outlives this one, and wait
+/// a short while for `announced`: whether it came true, or an error carrying
+/// the child's own reason when the child refused. For a command that starts
+/// a long run and returns (`mecha browses accept --background`); this
+/// server's own starts go through `mail::spawn_announced`.
+///
+/// The launcher is decided here, because the caller is a process of its own:
+/// one a service started must still leave its child a scope to live in
+/// (`detach`).
+pub(crate) async fn start_detached(args: &[String], announced: impl Fn() -> bool) -> Result<bool> {
+    let _ = tokio::task::spawn_blocking(detach::init).await;
+    let (program, argv) = detach::launcher().command(&crate::exe::self_exe(), args);
+    let mut cmd = tokio::process::Command::new(program);
+    // Its own group, so closing the terminal that asked does not end it.
+    cmd.args(argv).process_group(0);
+    if let Some(dir) = child_cwd() {
+        cmd.current_dir(dir);
+    }
+    match mail::spawn_watched(cmd, mail::START_WINDOW, |_| announced()).await? {
+        mail::Start::Started => Ok(true),
+        mail::Start::StillStarting => Ok(false),
+        mail::Start::Refused(why) => anyhow::bail!("{why}"),
+    }
+}
+
 pub async fn execute(args: Args, dynamic_goals: bool) -> Result<()> {
     // Global config only, like a trigger run: this surface is the owner's
     // door, and a project file must have no say in it (config.rs strips
@@ -282,6 +310,7 @@ pub async fn execute(args: Args, dynamic_goals: bool) -> Result<()> {
             let c = Arc::new(c);
             c.spawn_incognito_reaper();
             c.spawn_follow_up_waker();
+            c.spawn_browse_answers();
             Some(c)
         }
         Err(e) => {

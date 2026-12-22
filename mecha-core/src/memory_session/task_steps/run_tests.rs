@@ -721,6 +721,66 @@ async fn recover_only_the_original_writers_transcript_on_next_flush() -> Result<
 }
 
 #[test]
+fn only_sqlite_contention_defers_a_store_error() {
+    use rusqlite::ffi;
+    for (code, expected) in [
+        (ffi::SQLITE_BUSY, StepFailure::StoreBusy),
+        (ffi::SQLITE_LOCKED, StepFailure::StoreBusy),
+        (ffi::SQLITE_CANTOPEN, StepFailure::Unavailable),
+        (ffi::SQLITE_NOTADB, StepFailure::Unavailable),
+        (ffi::SQLITE_IOERR, StepFailure::Unavailable),
+    ] {
+        let error = rusqlite::Error::SqliteFailure(ffi::Error::new(code), None);
+        let error = anyhow::Error::new(error).context("checking the schema");
+        assert_eq!(store_busy(&error), expected == StepFailure::StoreBusy);
+        assert_eq!(StepFailure::from(error), expected);
+    }
+    assert!(!store_busy(&anyhow::anyhow!("database is locked")));
+}
+
+#[test]
+fn unavailable_store_fails_at_bind_or_on_the_deferred_retry_even_without_writes() -> Result<()> {
+    let b = Board::new()?;
+    let native = b.session("lamps")?;
+    let guard = b.workflows.start_task(
+        ID,
+        "Lamps",
+        &native.meta.id,
+        &native.meta.workspace,
+        StartedBy::Owner,
+        date(),
+    )?;
+    let tool = TodoTool::new();
+    let ctx = ToolCtx::default();
+    let bind = || {
+        b.memory
+            .bind_task_steps(&native, ID, guard.run_id(), &tool, &ctx, &b.workflows)
+    };
+
+    // Force the schema probe to defer, then fail the actual create on
+    // the worker. Even an empty sink must report the failed bind.
+    let mut other = b.memory.memory()?;
+    other.fail_board_write("bind")?;
+    let lock = other.board_transaction(TransactionBehavior::Exclusive)?;
+    let steps = bind()?.expect("a busy store keeps the sink");
+    lock.commit()?;
+    let report = steps.finish()?.join().unwrap();
+    assert_eq!(report.result, Err(StepFailure::Unavailable));
+    assert!(matches!(bind(), Err(StepFailure::Unavailable)));
+    drop(other);
+
+    // A missing, empty or unreadable database is never a reason to retry.
+    let db = &b.memory.request.db;
+    fs::remove_file(db)?;
+    assert!(matches!(bind(), Err(StepFailure::Unavailable)));
+    for bytes in [b"".as_slice(), b"not an encrypted store"] {
+        fs::write(db, bytes)?;
+        assert!(matches!(bind(), Err(StepFailure::Unavailable)));
+    }
+    Ok(())
+}
+
+#[test]
 fn oversized_transcript_and_changed_workflow_have_distinct_reasons() -> Result<()> {
     let b = Board::new()?;
     let native = b.session("lamps")?;

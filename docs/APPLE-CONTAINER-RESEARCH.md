@@ -95,7 +95,7 @@ So the recommendation is the third option in the brief:
 
 | | Finding | Mark |
 |---|---|---|
-| Latest release | **1.8.0, 2026-12-15** (the releases API's `latest`, read 2026-12-18), **not measured**: nothing here ran on it, and the browser pins 1.7.1 and runs on no other (`BROWSER-DESIGN.md` §12.3 condition 1), so a Mac upgraded to it starts without `browse` and says so until the pin is moved and the measurements are run again (`BROWSER-DESIGN.md` BRM8; step 7 as merged refused every `run`, `chat` and `tui` there). Its notes open with a **security block of nine advisories**: six in `EXT4` reading and writing (GHSA-r2h7-3mxx-q7xr, the reader trusting superblock, inode, extent and size fields a container can write; GHSA-pqjf-4j8f-r7vr, a short read letting `container export` include process memory; GHSA-f3rx-4p9r-fvwv, GHSA-hj9w-fp82-qqgx, GHSA-wx9h-j5gg-mxqr, GHSA-vvv4-4vrm-679w), GHSA-fq2f-w8p7-7j8r (`EXT4.Formatter.link`), GHSA-qc5q-w8wf-cxr2 (socket permissions ignored for host sockets relayed out of a container) and GHSA-wjrx-pwwp-2xw3 (a kubeconfig written world-readable). The browser's pin refuses the version that fixes them; which of them a browser VM can reach is not assessed, and moving the pin is owed (`BROWSER-DESIGN.md` §12.4, *Image upkeep*). They mark no change as breaking; they add `--label` filtering to `container ls` and change how the kernel and the init image are installed, which are the reaper's query and conditions 1 and 7. **What ran is 1.7.1, 2026-11-06** (`published_at`, read 2026-12-18), which the measurements added 2026-12-15 (M-C4 in part, M-C7, M-C8, M-C9 in part), M-C2's on 2026-12-16 and M-C4's `--tmpfs` size on 2026-12-17 ran on, from Homebrew (`container --version`). This was written against 1.6.1, 2026-10-23; 1.6.0 was 2026-10-20 and 1.5.0 2026-09-29 | [V] releases API, for every version and date here; [M] for 1.7.1 being what ran, `container --version` on the Mac the measurements ran on |
+| Latest release | **1.8.0, 2026-12-15** (the releases API's `latest`, read 2026-12-21), **the browser's pin since 2026-12-21**, from Apple's signed package (Homebrew's newest was 1.7.1 that day). It runs on no other version (`BROWSER-DESIGN.md` §12.3 condition 1, BRM8). What was run again on it is in §8, *Run again on 1.8.0*. Its notes open with a **security block of nine advisories**: six in `EXT4` reading and writing (GHSA-r2h7-3mxx-q7xr, the reader trusting superblock, inode, extent and size fields a container can write; GHSA-pqjf-4j8f-r7vr, a short read letting `container export` include process memory; GHSA-f3rx-4p9r-fvwv, GHSA-hj9w-fp82-qqgx, GHSA-wx9h-j5gg-mxqr, GHSA-vvv4-4vrm-679w), GHSA-fq2f-w8p7-7j8r (`EXT4.Formatter.link`), GHSA-qc5q-w8wf-cxr2 (socket permissions ignored for host sockets relayed out of a container) and GHSA-wjrx-pwwp-2xw3 (a kubeconfig written world-readable). Which of them a browser VM could reach on 1.7.1 was not assessed. They mark no change as breaking; they add `--label` filtering to `container ls` and change how the kernel and the init image are installed, which are the reaper's query and conditions 1 and 7, both of which the browser's gate asks. **What the other measurements ran on is 1.7.1, 2026-11-06** (`published_at`, read 2026-12-18), which the measurements added 2026-12-15 (M-C4 in part, M-C7, M-C8, M-C9 in part), M-C2's on 2026-12-16 and M-C4's `--tmpfs` size on 2026-12-17 ran on, from Homebrew (`container --version`). This was written against 1.6.1, 2026-10-23; 1.6.0 was 2026-10-20 and 1.5.0 2026-09-29 | [V] releases API, for every version and date here; [M] for 1.7.1 being what ran, `container --version` on the Mac the measurements ran on |
 | First 1.0 | **1.0.0, 2026-06-09**, a year after 0.1.0 (2025-06-09). 0.12.3 (2026-04-30) was the last 0.x | [V] |
 | Versioning | "Its release versions are product versions, not semantic versions." The CLI "generally" keeps compatibility within a major release, but "breaking changes may occur occasionally". `cluster` is experimental | [V] README at 1.6.1 |
 | Breaking changes since 1.0 | ⌨️ CLI breaks in 1.3.0 (`--scheme auto` removed) and 1.5.0 (`k8s start` removed). 👩‍💻 API breaks in 1.4.1 (`system status` shape; JSON no longer escapes `/`). 1.0.0 itself reshaped the `ls`/`inspect` JSON of containers, images, networks and volumes | [V] release notes |
@@ -839,6 +839,29 @@ container kill ac-lbl; container delete ac-lbl; rm -f ~/mecha-ac/probe.cid
 ```bash
 container kill ac-host ac-sleep ac-mem ac-busy ac-idle 2>/dev/null; container delete ac-host ac-sleep ac-mem ac-busy ac-idle 2>/dev/null; container image delete mecha-monty:1.4.0
 ```
+
+**Run again on 1.8.0** *(2026-12-21, macOS 27.2.1, Apple's package, the
+browser's image, its default kernel, which is 1.7.1's byte for byte, and
+`vminit` 0.60.1).* **[M]** Nothing the browser rests on changed:
+- M-C2: one start-and-exit 0.59 to 0.64 s; 8 at once all succeed, the
+  last at 5.0 s; 16 at once, once, all succeed, the last at 8.9 s.
+- M-C4's size: `--tmpfs /tmp:size=256m` mounts `size=262144k`, and a
+  write of 300 MiB stops at 256 MiB.
+- M-C8: under `env -i` the guest holds `PATH` and `HOME` alone.
+- M-C9: a SIGKILLed client's VM was still running 5 s and 25 s later;
+  `delete --force` removed it at once, and a second delete exits 1 with
+  the same `notFound`.
+- **New: the first `run` after a pin move pulls `vminit`**, 61.5 MB,
+  inside that run. It was at 82% at 52 s, so the browser's 60 s boot limit
+  refused the start. `mecha features enable browser` pulls it now.
+- An image pulled by tag and digest is listed without its tag. `container
+  image list --format json` names this one, in `configuration.name`,
+  `ghcr.io/apple/containerization/vminit@sha256:30b01c0bc96b66d49db90bbd47e9e50b7f095cbf9a9c4bff0a6a84717ee998b9`.
+  `vm::vminit_image` rests on that; check it at the next pin move.
+- **The VM gateway's address (`192.168.64.1`) is on the Mac only while a
+  networked VM runs**, seen by starting and deleting one.
+- Not run again: M-C7's vsock port scan. The browser's own filter, which
+  denies the socket, is in its gate and passed.
 
 **What decides it:**
 - M-C9 decided that option A needs a reaper (measured in part, §8: a

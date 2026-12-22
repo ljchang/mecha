@@ -149,6 +149,9 @@ pub const READ_ONLY_WRITERS: &[&str] = &[
     "image_library_reference",
     "message_send",
     "persona_propose",
+    // Writes a proposal to the browse proposal store; nothing is browsed
+    // until the owner releases it.
+    "propose_browse",
     // Writes a proposal to the follow-up store; nothing is scheduled until
     // the owner accepts it.
     "propose_follow_up",
@@ -1686,6 +1689,12 @@ mod tests {
                 "mecha-core/src/tool/follow_up.rs",
                 "ProposeFollowUp",
                 Some("propose_follow_up"),
+                WRITES,
+            ),
+            (
+                "mecha-core/src/tool/propose_browse.rs",
+                "ProposeBrowse",
+                Some("propose_browse"),
                 WRITES,
             ),
             (

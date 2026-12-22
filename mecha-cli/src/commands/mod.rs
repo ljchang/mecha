@@ -1,5 +1,6 @@
 pub(crate) mod actor;
 pub mod batch;
+pub mod browses;
 pub mod charter;
 pub mod chat;
 pub mod config;

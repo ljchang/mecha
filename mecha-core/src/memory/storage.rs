@@ -367,6 +367,13 @@ pub(super) fn connect_existing(
     connect_with_wait(path, access, flags, true)
 }
 
+pub(crate) fn sqlite_contention(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
 pub(super) fn connect_with_wait(
     path: &Path,
     access: &StorageAccess,
@@ -412,7 +419,7 @@ pub(super) fn connect_with_wait(
         })
         .map_err(|error| {
             // A competing exclusive lock says nothing about the selected key.
-            if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) {
+            if sqlite_contention(&error) {
                 error.into()
             } else {
                 anyhow::anyhow!("encrypted memory schema unavailable with the selected key")

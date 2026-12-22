@@ -3374,6 +3374,9 @@ impl TaskMemory {
 #[cfg(feature = "memory-prototype")]
 impl Drop for TaskMemory {
     fn drop(&mut self) {
+        // An early return between bind and the native append can leave a
+        // deferred bind unresolved. The normal path already took the writer.
+        self.finish_task_steps();
         // Join after presenting the task result, including on early return.
         // main can exit immediately on a command error.
         if let Some(worker) = self.worker.take() {
@@ -4994,6 +4997,82 @@ mod tests {
 
     #[cfg(feature = "memory-prototype")]
     #[test]
+    fn task_steps_join_and_report_even_if_flush_only_starts_at_teardown() -> Result<()> {
+        use mecha_core::{
+            memory_home,
+            notification::StartedBy,
+            session::{Session, SessionKind, SessionMeta},
+            tool::{todo::TodoTool, ToolCtx},
+            workflow::WorkflowStore,
+        };
+        const CHILD: &str = "MECHA_TEST_STEP_TEARDOWN";
+        if std::env::var_os(CHILD).is_some() {
+            mecha_core::session::ignore_kind_env_for_tests();
+            let home = crate::testenv::HomeGuard::new("step-teardown");
+            let workspace = home.dir.join("work");
+            std::fs::create_dir(&workspace)?;
+            let request = memory_home::initialize(&home.dir)?;
+            let store = SessionMemory::open(&request, &workspace)?;
+            store.enable_planning()?;
+            let now = chrono::Utc::now();
+            let session = Session::create(
+                &home.dir.join("sessions"),
+                SessionMeta {
+                    id: Session::new_id(),
+                    created_at: now,
+                    provider: "fixture".into(),
+                    model: "fixture".into(),
+                    workspace: workspace.clone(),
+                    title: None,
+                    kind: Some(SessionKind::Task),
+                },
+            )?;
+            let workflows = WorkflowStore::at(home.dir.join("workflows"));
+            let guard = workflows.start_task(
+                "task-1",
+                "Lamps",
+                &session.meta.id,
+                &workspace,
+                StartedBy::Owner,
+                now,
+            )?;
+            let tool = TodoTool::new();
+            let mut memory = TaskMemory::default();
+            memory.steps = store.bind_task_steps(
+                &session,
+                "task-1",
+                guard.run_id(),
+                &tool,
+                &ToolCtx::default(),
+                &workflows,
+            )?;
+            assert!(memory.steps.is_some());
+            // No finish_task_steps call. The worker cannot even start until
+            // drop, and opening the store there must fail.
+            std::fs::remove_file(request.db)?;
+            drop(memory);
+            eprintln!("teardown complete");
+            return Ok(());
+        }
+        let child = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()?;
+        let stderr = String::from_utf8(child.stderr)?;
+        assert!(child.status.success(), "{stderr}");
+        assert_eq!(
+            stderr,
+            "memory: steps were not stored (the store is unavailable)\nteardown complete\n"
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    #[test]
     fn task_steps_combine_matching_failures_and_report_distinct_reasons() -> Result<()> {
         use mecha_core::memory_session::{StepFailure::*, StepRestart};
         const CHILD: &str = "MECHA_TEST_STEP_ERRORS";
@@ -5125,6 +5204,8 @@ mod tests {
     #[cfg(feature = "memory-prototype")]
     #[tokio::test]
     async fn task_memory_keeps_owner_steers_even_when_a_question_parks_after_stop() -> Result<()> {
+        // RunMemory::start selects task recording from the session header.
+        mecha_core::session::ignore_kind_env_for_tests();
         use super::super::memory_profile::RunMemory;
         use mecha_core::{
             agent::{append_owner_text, CancelReason, Conversation, StopCause},
