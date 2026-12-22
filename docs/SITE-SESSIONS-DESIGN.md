@@ -46,29 +46,36 @@ Page → Chromium's sandbox → the guest → the VM → the helper's standard
 input and output → the vault's proxy, which holds the site's host list.
 
 - **The devices are the whole reach**: a console for the kernel's log, a
-  console that is the pipe, a random source, and two disks. No network
+  console that is the pipe, a random source, and three disks. No network
   device, no socket (vsock) device and no shared folder. The open
   browser's VM has a vsock device by `container`'s construction and denies
   it by a filter; here there is none to deny. The filter stays, since the
   inside program is one for both.
-- **Two disks.** The *system disk* is read-only and the same for every
-  site: the browser image's contents, compressed (erofs, which the pinned
-  kernel reads). The *site's disk* is its profile, one file per site, kept,
+- **Three disks.** The *system disk* is read-only and the same for every
+  site: what Chrome needs around it, compressed (erofs, which the pinned
+  kernel reads). The
+  *browser's disk* is Chrome alone, read-only, so that it can be replaced by
+  itself (SS3). The *site's disk* is its profile, one file per site, kept,
   mounted `nosuid,nodev,noexec`. The guest reads the site's filesystem;
   nothing on the Mac does.
 - **One VM per session, and one per site at a time**, by §4 of the vault's
-  lock on a profile. It is started for a session and powered off at its
-  end, so the profile is written out. Two sites are two VMs and two disks.
+  lock on a profile. At a session's
+  end the vault asks the browser to close; the VM's first program then
+  unmounts the site's disk and powers off. A session that is killed instead
+  leaves what a pulled plug would, for the filesystem's journal. Two sites are two VMs and two disks.
 - **No UDP leaves**, whatever Chrome's flags say: the guest has nothing
   but `lo`. The vault's two flags for it (`VAULT-DESIGN.md` §4, WebRTC's
   direct routes and QUIC) are passed as well.
 - **The same kernel and the same browser** as the open browser's VM, both
   already pinned by sha256, and the same inside program and frame layout
-  (`browser::inside`, `browser::relay`). The new part inside is an init that
+  (`browser::inside`, `browser::relay`). The vault compiles those files
+  itself, as the browser image's build does, and links nothing of
+  `mecha-core` (`tests/no_edge.rs`). The new part inside is an init that
   mounts the disks, drops to `nobody`, and starts that program.
 - **The vault's Seatbelt profile covers the helper**, because a child
-  inherits it. The helper and its files sit where that profile already
-  allows, or are named in it.
+  inherits it. The profile names the two programs the vault may run, so it
+  gains one line, for the helper, and one for reading root's copies of the
+  disks and kernel.
 - **A site's disk is a signed-in session, so it is kept out of Time
   Machine** as V21's key is. `/var/db` is backed up (`VAULT-DESIGN.md`
   §12.1 item 6), and unlike the store, a profile is not sealed. The service
@@ -79,8 +86,10 @@ input and output → the vault's proxy, which holds the site's host list.
   fallback to a browser outside it.
 
 **Installing it takes `sudo` once; using it and updating the browser take
-none.** `install-macos.sh`, already run with `sudo`, places the helper and
-the vault's binary, root's files that only root can replace. No session,
+none.** `install-macos.sh`, already run with `sudo`, places the vault's
+binary, the helper, the kernel and the system disk, root's files that only
+root can replace. The kernel is proven by the sha256 mecha already pins, not
+by where it came from. No session,
 sign-in or scheduled run asks for anything. The helper needs one
 entitlement, `com.apple.security.virtualization`, and an ad-hoc signature
 carries it, so no Apple developer account is needed.
@@ -112,7 +121,7 @@ pin).
 | Does Chrome run, with its own sandbox? | Yes; a renderer has `Seccomp: 2` and its own PID namespace; page text about 0.7 s after the kernel starts | With `--no-sandbox`, `Seccomp: 0` and no namespace of its own |
 | Does a profile survive a restart? | Yes, `localStorage` is read back in a second VM | A fresh disk has none |
 | Is the pipe exact? | 3 MB in and back identical, 0.06 s | None taken |
-| Does it start under the vault's Seatbelt profile? | Yes, `daemon_profile` as shipped, unchanged | A kernel outside the vault's folder, and a program outside it, are each refused |
+| Does it start under the vault's Seatbelt profile? | Yes, under `daemon_profile`'s rules with the helper as the program they are written for. The vault starting it needs the helper added to the programs it may run (§3) | A kernel outside the vault's folder, and a program outside it, are each refused |
 | What does a killed helper leave? | Nothing: its VM's process, listed before `kill -9`, is gone 2 s after | None taken |
 | Several at once? | Three started together all loaded a page | None taken |
 | Can a program under that profile keep a disk out of Time Machine by itself? | Yes: it sets V21's attribute with `fsetxattr`, and `tmutil isexcluded` says `[Excluded]` | A file beside it without the attribute is `[Included]`; outside its folder it cannot make the file |
@@ -231,8 +240,13 @@ exactly (2026-12-22). So a release needs no Swift build.
 - **A bug in Virtualization.framework** reached from the guest, through a
   console, a disk or the random source. It would land in Apple's VM
   process, not the vault's.
+- **What builds the system disk.** The owner's side builds it with
+  `container` and `sudo` places it, so a process that already controlled the
+  owner's account at that moment could change it, as it could the vault's
+  own binary, built the same way. After that it is out of reach.
 - **Google, for the browser it builds** (SS3), as on any machine that runs
-  Chrome. Its build is taken over HTTPS with nobody there.
+  Chrome. Its build is taken over HTTPS with nobody there, and is the one
+  download here that no sha256 in mecha pins: the listing gives none.
 - **The site itself**, for which `BROWSER-DESIGN.md` §8.1 stands: another
   person's words inside your account are read by the driver, and many sites
   refuse an automated browser.
