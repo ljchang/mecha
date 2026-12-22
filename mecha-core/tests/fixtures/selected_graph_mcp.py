@@ -41,6 +41,14 @@ for line in sys.stdin:
         result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "authored", "version": "1"}}
     elif method == "tools/list":
         result = {"tools": [tool("kg_search"), tool("kg_entity"), tool("kg_task_list"), tool("kg_upsert")]}
+        if mode == "inbox":
+            result = {"tools": [tool(name) for name in (
+                "mail_search", "mail_recent", "mail_get_thread", "calendar_list_events",
+                "calendar_freebusy", "docs_read", "sheets_read", "kg_task_list", "unknown",
+                "routed", "egress", "destructive", "write")]}
+            result["tools"][-3]["annotations"]["openWorldHint"] = True
+            result["tools"][-2]["annotations"]["destructiveHint"] = True
+            result["tools"][-1]["annotations"]["readOnlyHint"] = False
         if mode == "missing":
             result["tools"] = [tool("kg_upsert")]
         if mode == "duplicate":
@@ -61,6 +69,12 @@ for line in sys.stdin:
             print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "error": {"code": -32000, "message": "authored wire error"}}), flush=True)
             continue
         result = {"content": [{"type": "text", "text": "Authored snapshot: project Cedar is active."}]}
+        if mode == "inbox":
+            result["content"][0]["text"] = os.environ.get("INBOX_RESULT", "seven")
+            if action == "rate":
+                result["isError"] = True
+            if action == "partial":
+                result["_meta"] = {"mecha-factory.ai/partial": True}
         if action == "image":
             result["content"] = [{"type": "image", "data": "AA==", "mimeType": "image/png"}]
         if action == "invalid":

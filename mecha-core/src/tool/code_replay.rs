@@ -290,6 +290,7 @@ pub async fn replay(
         }
     }
     let admission = Admission {
+        check: None,
         tools: reach
             .iter()
             .map(|n| (n.clone(), (Capabilities::default(), EffectClass::Read)))

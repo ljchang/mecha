@@ -1,7 +1,7 @@
 # Waits: a task that stops until something happens
 
 **Status as of 2026-12-22.** The owner agreed to this design in
-conversation. Part 1 is built. Section 7 records the decisions and defaults.
+conversation. Part 1 and the custom checks in part 2 are built. Section 7 records the decisions and defaults.
 
 The owner said "tasks might require emailing and waiting for a response"
 and described a custom check as "just a trigger doing something
@@ -82,6 +82,19 @@ the first result as the baseline and the wait fires when a later result
   refused at the call, while the model can still fix it.
 - **A failure is never "no change".** It is `cannot check`. After several
   failures in a row the owner is asked, before the deadline.
+- **Admit only plain reads.** An MCP tool must pass code mode's admission
+  with exactly `Read`, egress `None`, read-only, non-destructive and
+  outside the outbox. That includes mail, calendar, document and sheet
+  reads. The only built-ins are `fs_read` and `fs_list`. Use kind `task`
+  for board completion. Graph reads record use and a five-minute poll
+  would distort that record. Web tools and `document_read` stay out.
+- **Bound each sample.** Allow eight reads, 1 MiB of tool results and
+  30 seconds. Start only the servers owning saved tools named in the
+  program, and recheck admission on every run. A missing required server,
+  refusal, rate limit or reported partial answer fails the sample.
+  Reading a provider can make network requests. An injected mail can
+  cause repeated searches of the owner's own mailbox and choose when
+  the task wakes.
 - **No sub-calls to a model** (`llm_query`, `llm_map`). The point of the
   check is that it costs no model time.
 - **It is stored whole and shown on the card**, and a changed program is a
@@ -216,7 +229,11 @@ before the owner is asked.
    with `waitOf` (`web/src/lib/task-view.js`), and Autopilot lists it
    under Waiting. **Go on now** is the card's Start, and **Stop waiting**
    is `mecha tasks stop`, which ends a wait when no run is live.
-2. Custom checks over code mode's reach, then the fixed web address.
+2. **Custom checks built.** `Checker` runs the same interpreter and gate
+   for local files and plain MCP reads. `board::run_checks` launches
+   `tasks check-wait` without a model or seat. The card shows the program
+   on request. See [Task waits](ARCHITECTURE.md#task-waits) for the limits
+   and exclusions. **The fixed web address remains open.**
 3. `reply`: the thread a sent message landed on, the arrival, the match.
    A new Outlook message is sent today by a call that returns no thread
    (`graph_mail.rs`), so it has to be made as a draft and then sent.

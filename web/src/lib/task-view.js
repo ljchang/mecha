@@ -233,15 +233,20 @@ const shortDay = (iso) => {
 // What an open wait is for, in this file's words. The model's own line about
 // what it does next is separate, because it can carry outside text.
 // A word this page does not know is said, never drawn as a plain wait.
-export function waitOf(t) {
+export function waitOf(t, reveal) {
   const w = t?.wait;
   if (!w || !['waiting', 'expired'].includes(w.state)) return null;
+  const badge = w.taint?.untrusted === false ? null : w.taint?.untrusted === true ? 'outside' : 'unknown';
+  const hidden = !!badge && !(w.id && reveal?.id === w.id && reveal.badge === badge);
+  const check = w.kind === 'check';
   const target = w.kind === 'date' ? shortDay(w.what)
     : w.kind === 'task' ? `“${w.what_name || w.what}” to be done`
+    : check ? hidden ? 'a check mecha wrote to change' : `a change in: ${w.what}`
     : 'something this page cannot name';
-  const badge = w.taint?.untrusted === false ? null : w.taint?.untrusted === true ? 'outside' : 'unknown';
   return {
     line: `Waiting for ${target}`,
+    check, hidden,
+    program: check && typeof w.program === 'string' && w.program.trim() ? w.program : null,
     when: `since ${shortDay(w.since)} · ${w.state === 'expired' ? 'asked you' : `asks you ${shortDay(w.deadline)}`}`,
     trouble: w.checked?.result === 'cannot_check' ? `mecha could not check this at ${shortDay(w.checked.at)}.` : null,
     then: typeof w.then === 'string' && w.then.trim() ? w.then : null,
