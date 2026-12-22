@@ -580,7 +580,13 @@ pub trait Tool: Send + Sync {
     /// approval in a run nobody is at. A wrapper that hides a server's tool
     /// behind `false` would let it through there.
     fn provided_by_a_server(&self) -> bool {
-        false
+        self.mcp_server().is_some()
+    }
+
+    /// The configured server name, even for an unprefixed tool. A saved
+    /// program must never infer ownership by splitting the tool name.
+    fn mcp_server(&self) -> Option<&str> {
+        None
     }
 
     /// Whether this tool's calls answer `being made: …` and finish later, as a
@@ -723,8 +729,8 @@ pub trait Tool: Send + Sync {
         false
     }
 
-    /// Reviewed for repeated, unattended local reads. An MCP name or an
-    /// operator-declared read effect alone cannot give a tool this property.
+    /// Built-ins reviewed for repeated, unattended reads. MCP reads
+    /// qualify separately by declared effect and their server identity.
     fn repeatable_read(&self) -> bool {
         false
     }

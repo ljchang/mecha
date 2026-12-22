@@ -3429,7 +3429,7 @@ impl Agent {
     pub async fn run_wait_check(&self, wait: &crate::wait::Wait) -> crate::wait::CheckOutcome {
         use crate::wait::Failure;
         let checker = self.wait_checker().ok_or(Failure::Unavailable)?;
-        let (program, ceiling) = wait.check_program()?;
+        let program = wait.check_program()?;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let host = crate::tool::code::HostCalls::new(tx, &wait.id, 0);
         // A new grant cannot silently widen a program written earlier.
@@ -3445,7 +3445,7 @@ impl Agent {
         let mut blocked = 0;
         let mut pictures = RunPictures::default();
         tokio::select! {
-            result = checker.run(program, &host, &cx.tools, Some(ceiling)) => result,
+            result = checker.run(program, &host, &cx.tools, Some(wait)) => result,
             () = self.serve_host_calls(&cx, &mut rx, &mut trace, &mut taint, &mut blocked, &mut pictures, None) => Err(Failure::Unavailable),
         }
     }
@@ -7263,10 +7263,26 @@ impl Agent {
                     .as_ref()
                     .filter(|_| tool.hosts_programs())
                     .map(|tx| crate::tool::code::HostCalls::new(tx.clone(), &id, host_cap));
+                // The wait saves the actual reads of its own program. Keep
+                // siblings and pending jobs in its forecast, without tagging
+                // a file-only wait just because mail is available.
+                let saved_taint = if name == crate::tool::wait_for::NAME && tool.hosts_programs() {
+                    self.turn_taint(
+                        cx,
+                        recorded_taint,
+                        calls
+                            .iter()
+                            .enumerate()
+                            .filter(|(j, _)| *j != i)
+                            .map(|(_, (_, n, _))| n),
+                    )
+                } else {
+                    turn_taint
+                };
                 let tool_ctx = Self::call_ctx(
                     cx,
                     &id,
-                    turn_taint,
+                    saved_taint,
                     recorded_taint,
                     context,
                     work,
@@ -7861,10 +7877,15 @@ impl Agent {
                     let _ = reply.send(match gated {
                         Gated::Refused(why) => HostAnswer::Refused(why),
                         Gated::Staged(notice) => HostAnswer::Staged(notice),
-                        Gated::Ran { output, .. } => HostAnswer::Ran {
-                            id: host_id,
-                            output: *output,
-                        },
+                        Gated::Ran { output, .. } => {
+                            // Checks treat every outside reading as untrusted,
+                            // including private servers without openWorldHint.
+                            taint.untrusted |= check && output.external;
+                            HostAnswer::Ran {
+                                id: host_id,
+                                output: *output,
+                            }
+                        }
                     });
                 }
                 HostRequest::Pass { pass, reply } => {

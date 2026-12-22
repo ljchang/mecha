@@ -434,22 +434,17 @@ async fn check_wait(
         if TriggerStore::paused_default().is_some() {
             return Ok(None);
         }
-        // The only implementations reviewed for repeated reads are local.
-        // Starting a server just to omit all its tools could itself send.
         let opts = GlobalOpts {
-            workspace: Some(workspace.clone()),
+            workspace: Some(workspace),
             surface: Some(mecha_core::session::SessionKind::Task),
             run_posture: Some(mecha_core::closure::RunPosture::Delegated),
             goal: super::run::structural_pointer(format!("task:{task}")),
             global_config_only: true,
-            no_mcp: true,
             no_code_library: true,
             no_browse: true,
             ..global.clone()
         };
-        let prepared = setup::prepare_check(&opts).await?;
-        // A directory replaced by a symlink must not retarget an old program.
-        anyhow::ensure!(prepared.workspace == workspace, "Check workspace moved");
+        let prepared = setup::prepare_check(&opts, &wait).await?;
         if TriggerStore::paused_default().is_some() || store.pending_check(task, token)?.is_none() {
             return Ok(None);
         }

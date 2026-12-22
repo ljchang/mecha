@@ -1280,10 +1280,29 @@ impl McpClient {
     // pub(crate) for `distill`, which pushes episodes through a graph
     // server's `kg_upsert` without a run (and so without a `ToolCtx`).
     pub(crate) async fn call_tool(&self, name: &str, arguments: Value) -> Result<ToolOutput> {
+        self.call_tool_for(name, arguments, false).await
+    }
+
+    async fn call_tool_for(&self, name: &str, arguments: Value, check: bool) -> Result<ToolOutput> {
         let result = self
             .request("tools/call", json!({"name": name, "arguments": arguments}))
             .await?;
-        Ok(self.output_of(&result))
+        Ok(self.output_for(&result, check))
+    }
+
+    fn output_for(&self, result: &Value, check: bool) -> ToolOutput {
+        // A partial fan-out can still help in a conversation. Comparing it
+        // with a complete reading, however, can invent a change. This flag
+        // can only reject a result, never turn a wire error into success.
+        if check
+            && (!text_only_result(result)
+                || result["_meta"]
+                    .get("mecha-factory.ai/partial")
+                    .is_some_and(|v| v != false))
+        {
+            return ToolOutput::err("The provider did not return a complete reading.");
+        }
+        self.output_of(result)
     }
 
     /// A `tools/call` result as a [`ToolOutput`] — one conversion for the
@@ -1626,8 +1645,8 @@ impl Tool for McpTool {
         Some(self.client.workspace.clone())
     }
 
-    fn provided_by_a_server(&self) -> bool {
-        true
+    fn mcp_server(&self) -> Option<&str> {
+        Some(self.client.name())
     }
 
     fn defers(&self) -> bool {
@@ -1717,7 +1736,11 @@ impl Tool for McpTool {
         if self.saves_files() {
             return Ok(self.call_saving_files(input, ctx).await);
         }
-        match self.client.call_tool(&self.remote_name, input).await {
+        match self
+            .client
+            .call_tool_for(&self.remote_name, input, ctx.wait_check)
+            .await
+        {
             Ok(out) => Ok(out),
             // A transport failure is the agent's problem to route around, not a
             // reason to abort the run. Marked external like every wire result:
@@ -1836,13 +1859,14 @@ impl McpTool {
         let cancel = tokio_util::sync::CancellationToken::new();
         let token = cancel.clone();
         let client = Arc::clone(&self.client);
+        let check = ctx.wait_check;
         let job = async move {
             match client
                 .request_until("tools/call", params, BACKGROUND_TIMEOUT, Some(&token))
                 .await
             {
                 Ok(Answer::Result(result)) => {
-                    let out = client.output_of(&result);
+                    let out = client.output_for(&result, check);
                     // `being made: ` is the harness's placeholder, the line
                     // the page and the restart repair read as still out; a
                     // finished result may not wear it, or the server's words

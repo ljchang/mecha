@@ -418,7 +418,8 @@ impl ProgramStats {
 /// computed over one registry, so two runs' sets can be compared.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Admission {
-    check: bool,
+    /// Present only for checks. Local tool name to its actual MCP owner.
+    check: Option<BTreeMap<String, String>>,
     tools: BTreeMap<String, (Capabilities, EffectClass)>,
     /// The admitted tools whose result a program gets as a list of `str`
     /// names rather than one `str` (`Tool::lists_names`, §3). Every live run opened with
@@ -452,24 +453,39 @@ impl Admission {
         Admission {
             tools,
             listings,
-            check: false,
+            check: None,
         }
     }
 
     pub(crate) fn for_check(mut self, registry: &Registry) -> Self {
-        self.check = true;
-        self.tools.retain(|name, (_, class)| {
-            *class == EffectClass::Read
-                && registry
-                    .get(name)
-                    .is_some_and(|tool| tool.repeatable_read())
+        // Start with ordinary code admission (including egress, approval
+        // and outbox restrictions). Recording a read on every tick distorts
+        // the graph, so only exact Read survives.
+        let mut servers = BTreeMap::new();
+        self.tools.retain(|name, (caps, class)| {
+            if *class != EffectClass::Read {
+                return false;
+            }
+            let Some(tool) = registry.get(name) else {
+                return false;
+            };
+            if let Some(server) = tool.mcp_server() {
+                servers.insert(name.clone(), server.to_owned());
+                // Forecast the wire result for sends in the same batch.
+                caps.private_data = true;
+                caps.untrusted_input = true;
+                true
+            } else {
+                tool.repeatable_read()
+            }
         });
+        self.check = Some(servers);
         self.listings.retain(|n| self.tools.contains_key(n));
         self
     }
 
     pub(crate) fn is_check(&self) -> bool {
-        self.check
+        self.check.is_some()
     }
 
     /// §2's rule for one tool whose effect class is `class`: a plain read
@@ -873,7 +889,7 @@ impl CodeTool {
         program: &str,
         host: &HostCalls,
         cancel: tokio_util::sync::CancellationToken,
-        ceiling: Option<&[String]>,
+        ceiling: Option<&crate::wait::Wait>,
     ) -> Result<(Finished, Run), Box<ToolOutput>> {
         let source = program;
         let mut reach = match host.reach(&self.admission).await {
@@ -887,8 +903,17 @@ impl CodeTool {
                 return Err(Box::new(out));
             }
         };
-        if let Some(names) = ceiling {
-            reach.retain(|name| names.contains(name));
+        if let Some(wait) = ceiling {
+            reach.retain(|name| {
+                wait.permits_check_tool(
+                    name,
+                    self.admission
+                        .check
+                        .as_ref()
+                        .and_then(|m| m.get(name))
+                        .map(String::as_str),
+                )
+            });
         }
         let check = self.admission.is_check();
         let mut externals: Vec<String> = HOST_FUNCTIONS
@@ -1010,12 +1035,18 @@ impl Checker {
         self.0.admission.capabilities()
     }
 
+    pub(crate) fn servers_for(&self, tools: &[String]) -> BTreeMap<String, String> {
+        let mut servers = self.0.admission.check.clone().expect("check admission");
+        servers.retain(|name, _| tools.contains(name));
+        servers
+    }
+
     pub(crate) async fn run(
         &self,
         source: &str,
         host: &HostCalls,
         ctx: &ToolCtx,
-        ceiling: Option<&[String]>,
+        ceiling: Option<&crate::wait::Wait>,
     ) -> crate::wait::CheckOutcome {
         use crate::wait::{Failure, Reading};
         let cancel = ctx.cancel.clone().unwrap_or_default();
@@ -1668,7 +1699,7 @@ impl Run {
                 // admitted, §12): one that did would lose them here, silently.
                 debug_assert!(out.reads.is_empty(), "a host call carried reads");
                 self.external |= out.external;
-                let failed = out.is_error;
+                let failed = out.is_error || (host.check && (out.refusal || out.not_dispatched));
                 let bytes: Arc<str> = Arc::from(out.content);
                 // Recorded before any limit below can refuse the handle: the
                 // call ran and its result armed the run, so it is part of

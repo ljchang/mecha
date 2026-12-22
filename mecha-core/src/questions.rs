@@ -827,6 +827,7 @@ impl ParkingAsker {
                 .into_iter()
                 .map(|g| g.path)
                 .collect();
+            wait.check_servers = checker.servers_for(&reading.tools);
             wait.set_baseline(reading);
         }
         let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());

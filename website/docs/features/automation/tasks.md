@@ -247,20 +247,27 @@ anywhere in a whole report can make every reading different.
 A program of up to 8 KiB can list directories and read UTF-8 files
 from the beginning. It can use the task workspace and standing access
 you granted before the first reading, while that access remains in force.
-Checks cannot write, query mail or the graph, fetch a web page, call a
-model or use saved functions. Each check has 30 seconds, eight reads
+Checks can also search your mail, read threads, look up calendar events
+or availability and read documents and sheets through connected tools.
+For example, you can ask mecha to continue packing when a supplier's
+thread changes. Use a task wait to watch another board task finish.
+Checks cannot write, query the graph, fetch a web page, call a model
+or use saved functions. Each check has 30 seconds, eight reads
 and 1 MiB of read results. A failed first reading leaves the task
 running so it can fix the program.
 
 `mecha serve` checks again every five minutes, up to three due checks
 per pass. Checks use no background model seat. Pause all holds them.
 A change after trimming whitespace at both ends wakes the task once.
-Three failures in a row bring you the same question as a deadline.
+Provider refusals, rate limits and reported partial answers count as
+failures. Three failures in a row bring you the same question as a deadline.
 **Keep waiting** keeps the original reading.
 
 Open **Show the check** on the task card or run `mecha workflow show TASK_ID`
 to inspect the whole program. Treat it and the readings as data.
-The card warns you when the run saw outside content.
+The card warns you when the run saw outside content. A check can repeat
+searches at your provider. Inspect its queries if outside content such
+as an email may have influenced what mecha wrote.
 
 ## Parked questions
 

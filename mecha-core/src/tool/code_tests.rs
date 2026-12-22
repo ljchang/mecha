@@ -4922,3 +4922,214 @@ async fn wait_check_sandbox_returns_only_the_expression_and_has_no_library() {
         assert!(agent.run_wait_check(&wait).await.is_err(), "{program}");
     }
 }
+
+#[tokio::test]
+async fn wait_check_mcp_reads_arm_both_samples_and_reject_provider_failures() {
+    use crate::questions::{ParkingAsker, QuestionStore};
+    use crate::tool::wait_for::WaitFor;
+    use crate::workflow::WorkflowStore;
+    let dir = crate::testdir::TestDir::new("check-inbox");
+    let sandbox = crate::sandbox::Sandbox::new(Default::default());
+    let reads = [
+        "mail_search",
+        "mail_recent",
+        "mail_get_thread",
+        "calendar_list_events",
+        "calendar_freebusy",
+        "docs_read",
+        "sheets_read",
+    ];
+    let config = |name: &str, text: &str, prefix: bool| crate::config::McpServerConfig {
+        name: name.into(),
+        command: "python3".into(),
+        args: vec![concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/selected_graph_mcp.py"
+        )
+        .into()],
+        env: BTreeMap::from([
+            ("GRAPH_FIXTURE_MODE".into(), "inbox".into()),
+            ("INBOX_RESULT".into(), text.into()),
+        ]),
+        prefix_tools: Some(prefix),
+        from_operator: true,
+        effects: reads
+            .into_iter()
+            .chain(["routed", "write", "egress", "destructive"])
+            .map(|n| (n.to_owned(), Effect::Read))
+            .chain([("kg_task_list".into(), Effect::ReadThatRecords)])
+            .collect(),
+        ..Default::default()
+    };
+    let connect = |cfg: crate::config::McpServerConfig| {
+        let sandbox = &sandbox;
+        let dir = &dir;
+        async move {
+            crate::mcp::McpClient::connect(&cfg, sandbox, dir)
+                .await
+                .unwrap()
+                .list_tools()
+                .await
+                .unwrap()
+        }
+    };
+    let registry = registry_of(connect(config("letters", "seven", false)).await);
+    let search_tool = registry.get("mail_search").unwrap();
+    assert!(!search_tool.repeatable_read() && search_tool.provided_by_a_server());
+    assert!(!search_tool.capabilities().untrusted_input);
+    let admission = Admission::over(&registry, |n| n == "routed").for_check(&registry);
+    for name in reads {
+        assert!(admission.contains(name), "{name}");
+    }
+    for name in [
+        "kg_task_list",
+        "routed",
+        "unknown",
+        "write",
+        "egress",
+        "destructive",
+    ] {
+        assert!(!admission.contains(name), "{name}");
+    }
+    let prefixed = registry_of(connect(config("paper", "seven", true)).await);
+    assert!(Admission::over(&prefixed, |_| false)
+        .for_check(&prefixed)
+        .contains("paper__docs_read"));
+    let mut agent = agent_over(registry, vec![]);
+    let root = agent.context().tools.workspace.clone();
+    let store = WorkflowStore::at(root.join("workflows"));
+    let questions = Arc::new(QuestionStore::open(root.join("questions")).unwrap());
+    let now = chrono::Utc::now();
+    let run = store
+        .start_task(
+            "task-cart",
+            "Count carts",
+            "session-cart",
+            &root,
+            crate::notification::StartedBy::Owner,
+            now,
+        )
+        .unwrap();
+    let asker = Arc::new(ParkingAsker::new(
+        questions.clone(),
+        "session-cart",
+        Some("task-cart".into()),
+    ));
+    let program = "mail_search(query='carts')";
+    let input = json!({"kind":"check","program":program,"what":"mail about carts","then":"Count again.",
+        "deadline":now+chrono::Duration::hours(2)});
+    let search: fn(&Value) -> ExternalCall = |_| ExternalCall {
+        kwargs: vec![("query".into(), json!("carts"))],
+        ..calls("mail_search")
+    };
+    agent.enable_code(Arc::new(Script::new(vec![search])));
+    let tool = WaitFor::new(asker, store.clone()).with_checker(agent.wait_checker());
+    for hint in ["mail", "calendars", "files", "kind task", "kg_task_list"] {
+        assert!(tool.description().contains(hint));
+    }
+    agent.registry_mut().insert(Arc::new(tool));
+    let mut convo = crate::agent::Conversation::user("Count carts");
+    let out = agent
+        .dispatch_one(agent.context(), &mut convo, "wait_for", input, &None)
+        .await;
+    assert!(!out.is_error, "{}", out.content);
+    assert!(convo.taint.trifecta_armed());
+    store
+        .finish_task(
+            "task-cart",
+            run.run_id(),
+            false,
+            vec![],
+            vec![],
+            chrono::Utc::now(),
+        )
+        .unwrap();
+    let row = store.get("task-cart").unwrap();
+    let wait = row.wait.as_ref().unwrap();
+    assert!(wait.taint.trifecta_armed());
+    assert_eq!(json!(wait)["baseline"], "seven");
+    assert_eq!(json!(wait)["check_servers"]["mail_search"], "letters");
+    // Availability alone, without a wire result, is no source of outside text.
+    let mut local = agent_over(
+        registry_of(connect(config("letters", "seven", false)).await),
+        vec![],
+    );
+    local.enable_code(Arc::new(Script::new(vec![])));
+    let name = "task-local";
+    let session = "session-local";
+    let _local_run = store
+        .start_task(
+            name,
+            "Count boxes",
+            session,
+            &root,
+            crate::notification::StartedBy::Owner,
+            now,
+        )
+        .unwrap();
+    let local_tool = WaitFor::new(
+        Arc::new(ParkingAsker::new(
+            questions.clone(),
+            session,
+            Some(name.into()),
+        )),
+        store.clone(),
+    )
+    .with_checker(local.wait_checker());
+    local.registry_mut().insert(Arc::new(local_tool));
+    let mut local_convo = crate::agent::Conversation::user("Wait a day");
+    let out=local.dispatch_one(local.context(),&mut local_convo,"wait_for",
+        json!({"kind":"date","what":now+chrono::Duration::days(1),"then":"Count again.","deadline":now+chrono::Duration::days(2)}),&None).await;
+    assert!(!out.is_error, "{}", out.content);
+    assert_eq!(
+        store.get(name).unwrap().wait.unwrap().taint,
+        Taint::default()
+    );
+    let mut other = agent_over(
+        registry_of(connect(config("other", "eight", false)).await),
+        vec![],
+    );
+    other.enable_code(Arc::new(Script::new(vec![search])));
+    assert!(other.run_wait_check(wait).await.is_err());
+    let mut next = agent_over(
+        registry_of(connect(config("letters", "eight", false)).await),
+        vec![],
+    );
+    for step in [
+        (|_: &Value| ExternalCall {
+            kwargs: vec![("mode".into(), json!("rate"))],
+            ..calls("mail_search")
+        }) as fn(&Value) -> ExternalCall,
+        |_| ExternalCall {
+            kwargs: vec![("mode".into(), json!("partial"))],
+            ..calls("mail_search")
+        },
+        |_| ExternalCall {
+            kwargs: vec![("mode".into(), json!("wire_error"))],
+            ..calls("mail_search")
+        },
+    ] {
+        next.enable_code(Arc::new(Script::new(vec![step])));
+        assert!(next.run_wait_check(wait).await.is_err());
+    }
+    next.enable_code(Arc::new(Script::new(vec![search])));
+    let reading = next.run_wait_check(wait).await.unwrap();
+    assert!(reading.taint.trifecta_armed());
+    assert_eq!(reading.text, "eight");
+    let board = json!({"items":[{"id":"task-cart","status":"waiting"}]});
+    let at = wait.since + chrono::Duration::minutes(5);
+    let token = store.reserve_check(&row, &board, at).unwrap().unwrap();
+    store
+        .finish_check("task-cart", &token, at, Some(Ok(reading)))
+        .unwrap();
+    let claim = store
+        .check_wait(&row, &questions, &board, at, true, |_| {})
+        .unwrap()
+        .unwrap();
+    let fired = store
+        .claimed_wait("task-cart", &claim.session, &claim.token)
+        .unwrap();
+    let mut woke = Taint::default();
+    let opening = fired.opening(&mut woke);
+    assert!(woke.trifecta_armed() && opening.contains("seven") && opening.contains("eight"));
+}

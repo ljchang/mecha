@@ -1834,8 +1834,11 @@ pub async fn finish_prepared_tools(tools: PreparedTools, opts: &GlobalOpts) -> R
 /// The unattended task's normal registry, jail, approval policy and
 /// preflighted interpreter. No provider preflight (even a router probe
 /// would be a request) and no session or model turn.
-pub(crate) async fn prepare_check(opts: &GlobalOpts) -> Result<Prepared> {
-    let mut tools = prepare_tools(opts, false).await?;
+pub(crate) async fn prepare_check(
+    opts: &GlobalOpts,
+    wait: &mecha_core::wait::Wait,
+) -> Result<Prepared> {
+    let mut tools = prepare_tools_for(opts, false, Carried::default(), Some(wait)).await?;
     // A subagent may itself require an omitted MCP server. No subagent
     // can be a repeatable read, so do not construct one.
     tools.config.subagents.clear();
@@ -1850,6 +1853,15 @@ async fn prepare_tools_carrying(
     opts: &GlobalOpts,
     interactive: bool,
     carried: Carried,
+) -> Result<PreparedTools> {
+    prepare_tools_for(opts, interactive, carried, None).await
+}
+
+async fn prepare_tools_for(
+    opts: &GlobalOpts,
+    interactive: bool,
+    carried: Carried,
+    check: Option<&mecha_core::wait::Wait>,
 ) -> Result<PreparedTools> {
     let Carried {
         todo: carried_todo,
@@ -2179,6 +2191,17 @@ async fn prepare_tools_carrying(
     // `fs_read` all of it. Caught here rather than per-front-end, so it covers
     // every future interface too.
     mecha_core::work::ensure_outside_mecha_home(&workspace)?;
+    if check.is_some() {
+        // Check before any server can start in the directory.
+        anyhow::ensure!(
+            opts.workspace.as_ref() == Some(&workspace),
+            "Check workspace moved"
+        );
+        anyhow::ensure!(
+            !code_off(opts, &cfg) && cfg.tools.registers(mecha_core::tool::code::NAME),
+            "Code mode is off"
+        );
+    }
 
     // --- tools ---
     let sandbox = Arc::new(mecha_core::sandbox::Sandbox::new(cfg.sandbox.clone()));
@@ -2667,7 +2690,7 @@ async fn prepare_tools_carrying(
     // switched on — the bool gates the server, not just its tab, and dropping
     // it here means it is never spawned. A server that belongs to none
     // connects as it always has.
-    let wanted: Vec<_> = cfg
+    let mut wanted: Vec<_> = cfg
         .mcp
         .iter()
         .filter(|c| !opts.no_mcp_servers.iter().any(|n| n == &c.name))
@@ -2677,8 +2700,26 @@ async fn prepare_tools_carrying(
         })
         .cloned()
         .collect();
+    if let Some(wait) = check {
+        let needed = wait
+            .needed_servers()
+            .map_err(|failure| anyhow::anyhow!(failure.reason()))?;
+        wanted.retain(|s| !opts.no_mcp && !s.disabled && needed.contains(s.name.as_str()));
+        // A missing or ambiguous owner cannot silently turn a provider
+        // failure into a different value (even if Python catches NameError).
+        anyhow::ensure!(
+            needed
+                .iter()
+                .all(|n| wanted.iter().filter(|s| s.name == *n).count() == 1),
+            "Required check server unavailable"
+        );
+    }
     if !opts.no_mcp && !wanted.is_empty() {
         let (tools, connected, errors) = mcp::connect_all(&wanted, &sandbox, &workspace).await;
+        anyhow::ensure!(
+            check.is_none() || errors.is_empty(),
+            "Required check server did not start"
+        );
         for error in errors {
             // A dead server is worth saying out loud, but it shouldn't stop the
             // run — the other tools still work.
@@ -4307,6 +4348,90 @@ mod tests {
         // Three: one retry, then the stop. Fewer is held to the guard's
         // floor anyway; more gives back the resends this was added to end.
         assert_eq!(super::PERSONA_REFUSED_REPEATS, 3);
+    }
+
+    #[cfg(feature = "monty")]
+    #[tokio::test]
+    async fn wait_check_starts_only_the_saved_mentioned_servers_and_fails_closed() {
+        use serde_json::json;
+        let home = crate::testenv::HomeGuard::new("check-mcp");
+        let workspace = mecha_core::testdir::TestDir::new("check-mcp-work");
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../mecha-core/tests/fixtures/selected_graph_mcp.py"
+        );
+        let mut config = String::from("[features]\ncode=true\n");
+        for (server, prefix) in [("letters", false), ("paper", true), ("other", true)] {
+            let marker = home.dir.join(server);
+            config.push_str(&format!(
+                r#"
+[[mcp]]
+name = "{server}"
+command = "python3"
+args = [{fixture:?}]
+prefix_tools = {prefix}
+[mcp.env]
+GRAPH_FIXTURE_MODE = "inbox"
+GRAPH_FIXTURE_MARKER = {marker:?}
+[mcp.effects]
+mail_search = "read"
+docs_read = "read"
+"#
+            ));
+        }
+        let path = home.dir.join("config.toml");
+        std::fs::write(&path, &config).unwrap();
+        let opts = GlobalOpts {
+            global_config_only: true,
+            workspace: Some(workspace.canonicalize().unwrap()),
+            ..Default::default()
+        };
+        let now = chrono::Utc::now();
+        let mut wait:mecha_core::wait::Wait=serde_json::from_value(json!({
+            "id":"wait-basket","kind":"check","what":"the tally","then":"Recount.",
+            "since":now,"deadline":now+chrono::Duration::days(2),
+            "session":"session-basket","state":"waiting","program":"mail_search(query='other__mail_search')",
+            "baseline":"six", "check_tools":["mail_search","paper__docs_read"],
+            "check_servers":{"mail_search":"letters","paper__docs_read":"paper","other__mail_search":"other"}
+        })).unwrap();
+        let tasks = super::prepare_tools_for(&opts, false, super::Carried::default(), Some(&wait))
+            .await
+            .unwrap();
+        assert_eq!(tasks._mcp.len(), 1);
+        assert!(tasks.registry.get("mail_search").is_some());
+        assert_eq!(
+            std::fs::read_to_string(home.dir.join("letters")).unwrap(),
+            "spawn\n"
+        );
+        assert!(!home.dir.join("paper").exists() && !home.dir.join("other").exists());
+        drop(tasks);
+        wait.program = Some("paper__docs_read()".into());
+        let tasks = super::prepare_tools_for(&opts, false, super::Carried::default(), Some(&wait))
+            .await
+            .unwrap();
+        assert_eq!(tasks._mcp.len(), 1);
+        assert!(tasks.registry.get("paper__docs_read").is_some());
+        assert!(home.dir.join("paper").exists());
+        assert!(!home.dir.join("other").exists());
+        drop(tasks);
+        std::fs::write(
+            &path,
+            config.replace("python3", "/nonexistent/fixture-interpreter"),
+        )
+        .unwrap();
+        assert!(
+            super::prepare_tools_for(&opts, false, super::Carried::default(), Some(&wait))
+                .await
+                .is_err()
+        );
+        wait.program = Some("'seven'".into());
+        assert!(
+            super::prepare_tools_for(&opts, false, super::Carried::default(), Some(&wait))
+                .await
+                .unwrap()
+                ._mcp
+                .is_empty()
+        );
     }
 
     /// A routed name under a server that did not start is that server

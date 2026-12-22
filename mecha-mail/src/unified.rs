@@ -2178,14 +2178,17 @@ fn calendar_rows(
         .collect())
 }
 
-fn with_notes(body: String, failures: &[String]) -> String {
+fn with_notes(body: String, failures: &[String]) -> Reply {
     if failures.is_empty() {
-        body
-    } else {
-        format!(
-            "{body}\n\nnote — some accounts could not be read:\n{}",
-            failures.join("\n")
-        )
+        return Reply::from((body, false));
+    }
+    let text = format!(
+        "{body}\n\nnote — some accounts could not be read:\n{}",
+        failures.join("\n")
+    );
+    Reply {
+        partial: true,
+        ..Reply::from((text, false))
     }
 }
 
@@ -3411,10 +3414,7 @@ impl MailTools {
                     .into_iter()
                     .flat_map(|(n, p, emails)| emails.into_iter().map(move |e| (p, n.clone(), e)))
                     .collect();
-                Some(Reply::from((
-                    with_notes(render_rows(rows), &failures),
-                    false,
-                )))
+                Some(with_notes(render_rows(rows), &failures))
             }
             "mail_recent" => {
                 let max = args
@@ -3440,10 +3440,7 @@ impl MailTools {
                     .into_iter()
                     .flat_map(|(n, p, emails)| emails.into_iter().map(move |e| (p, n.clone(), e)))
                     .collect();
-                Some(Reply::from((
-                    with_notes(render_rows(rows), &failures),
-                    false,
-                )))
+                Some(with_notes(render_rows(rows), &failures))
             }
             "mail_get_thread" => {
                 let Some(thread_id) = str_arg("thread_id") else {
@@ -3455,16 +3452,12 @@ impl MailTools {
                         // said beside it rather than sinking it.
                         let listing = list_attachments(account, &mut emails).await;
                         let body = render_thread(account.provider, &account.name, &emails);
-                        Some(Reply::from((
-                            match listing {
-                                Ok(()) => body,
-                                Err(e) => with_notes(
-                                    body,
-                                    &[format!("attachments could not be listed: {e}")],
-                                ),
-                            },
-                            false,
-                        )))
+                        Some(match listing {
+                            Ok(()) => Reply::from((body, false)),
+                            Err(e) => {
+                                with_notes(body, &[format!("attachments could not be listed: {e}")])
+                            }
+                        })
                     }
                     Err(e) => fail(e),
                 }
@@ -4149,7 +4142,10 @@ impl MailTools {
                     Err(all_failed) => return fail(all_failed),
                 };
                 let body = serde_json::to_string_pretty(&rows).unwrap_or_else(|_| "[]".into());
-                Some(Reply::from((body, false)))
+                Some(Reply {
+                    partial: rows.iter().any(|row| row.get("error").is_some()),
+                    ..Reply::from((body, false))
+                })
             }
             "calendar_list_events" => {
                 let now = chrono::Utc::now();
@@ -4236,14 +4232,14 @@ impl MailTools {
                     // itself, and `stamp` now says the same thing plus the
                     // clock.
                     let body = format!("{found_in}no events in this window.\n{stamp}");
-                    return Some(Reply::from((with_notes(body, &failures), false)));
+                    return Some(with_notes(body, &failures));
                 }
                 finish_events(&mut events, tz);
                 let body = serde_json::to_string_pretty(&events).unwrap_or_else(|_| "[]".into());
-                Some(Reply::from((
-                    with_notes(format!("{found_in}{body}\n\n{stamp}"), &failures),
-                    false,
-                )))
+                Some(with_notes(
+                    format!("{found_in}{body}\n\n{stamp}"),
+                    &failures,
+                ))
             }
             "calendar_freebusy" => {
                 let now = chrono::Utc::now();
@@ -4288,7 +4284,7 @@ impl MailTools {
                     "busy": rows,
                 }))
                 .unwrap_or_else(|_| "{}".into());
-                Some(Reply::from((with_notes(body, &failures), false)))
+                Some(with_notes(body, &failures))
             }
             "calendar_create_event" | "calendar_hold" => {
                 let Some((calendar_id, request)) = event_request(name, args) else {
@@ -6788,7 +6784,12 @@ mod tests {
         assert!(!all_failed);
         assert!(failures[0].contains("`b`"), "{failures:?}");
         let noted = with_notes("results".into(), &failures);
-        assert!(noted.contains("could not be read"), "{noted}");
+        assert!(noted.text.contains("could not be read"));
+        let wire = crate::mcp::result_json(&noted);
+        assert_eq!(wire["isError"], false);
+        assert_eq!(wire["_meta"]["mecha-factory.ai/partial"], true);
+        let complete = crate::mcp::result_json(&with_notes("rows".into(), &[]));
+        assert!(complete.get("_meta").is_none());
     }
 
     #[test]

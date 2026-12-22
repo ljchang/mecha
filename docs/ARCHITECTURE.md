@@ -7508,19 +7508,39 @@ has its own stop cause and asks the owner to act.
 `Agent::wait_checker` is available only on a task that has code mode.
 `Checker` uses `CodeTool::drive`, the preflighted interpreter and
 `Agent::serve_host_calls` at both readings. `Admission::for_check` narrows
-ordinary admission to `Read` implementations that opt into
-`Tool::repeatable_read`. Only the built-in `fs_read` and `fs_list` do.
+ordinary admission to exactly `Read`. MCP tools must be read-only,
+non-destructive, unrouted and have egress `None`. Their declaration
+comes from the first-party table or the owner. A server hint alone
+cannot qualify. Built-ins also need `Tool::repeatable_read`, which
+only `fs_read` and `fs_list` implement.
 The live reach check removes reads guarded by pre-tool commands, and
 `Agent::gate` still applies policy with `Asking::Refuse`. The first
 reading's reachable names are a ceiling on later runs. No library prelude,
 `helpers`, `llm_query` or `llm_map` reaches the worker.
 
-**A read effect alone cannot authorize repeated work.** Graph reads record
-queries or touches. A mail search can send a program's query to a known
-provider even when no recipient is selectable. A document read may start
-OCR. Even an owner hook can send its arguments. Repeating those operations
-would let an injected program choose their timing and volume indefinitely.
-The remaining reads use the usual path jail. Only standing grants still
+**Bind a saved MCP name to its original server.** `Tool::mcp_server`
+identifies the owner even when prefixes are off. Save only bindings
+within the first reading's reach. `Wait::needed_servers` uses a substring
+match on these tool names to limit startup. A comment may start an extra
+server but cannot confer access. The live admission and saved binding
+must agree before a program can call a tool. A missing, ambiguous or
+failed required server fails the sample. Older file-only waits have no
+bindings and start no servers.
+
+**Count provider errors as failures.** Wire errors, `isError`, refusals
+and rate limits cannot supply a value, even if the program would catch
+an exception. Unified mail can return useful results from other accounts
+when one provider fails. `mecha-mail` marks such responses with
+`_meta["mecha-factory.ai/partial"]`. Checks reject them, including
+incomplete calendar and attachment listings. Ordinary calls still show
+the successful rows and the failure. Each MCP reading is private and
+external. A mail injection can cause repeated provider searches and
+choose when the task wakes.
+
+**Keep recording reads out.** Polling `kg_task_list` 288 times a day
+would distort graph usage. Use kind `task` for board completion.
+`document_read` may start OCR. Web tools have egress. Even an owner
+hook can send its arguments. File reads use the usual path jail. Only standing grants still
 present from the first reading apply. Neither reading can use transcript
 spills. A different canonical workspace stops the child. Generated paths
 are capped at 4096 bytes before resolution. A program cannot skip uncharged
@@ -7543,7 +7563,8 @@ to three oldest due checks concurrently, five minutes after each previous
 reading. `WorkflowStore::reserve_check` writes a token before launch.
 The hidden `tasks check-wait` child rechecks the token and Pause all,
 holds a per-task file lock and builds the unattended task in the saved
-workspace with the owner's current config. It skips MCP and subagents,
+workspace with the owner's current config. It starts only the selected
+MCP servers through the usual feature and config filters. It skips subagents,
 provider probes, router holds, sessions and model calls. It needs no
 background model seat. `finish_check` ignores superseded results.
 A lost parent leaves a reservation for one interval. No workflow lock is
@@ -7557,7 +7578,8 @@ interpreter backstops.
 With N due checks it takes ceil(N/3) passes to serve that batch in a
 quiet queue. A task checked every five minutes can make 2,304 reads
 and receive 288 MiB in a day, plus its initial reading. These are
-limits on successful tool results. Setup, directory traversal, file
+limits on tool calls and returned bytes. One call can fan out across
+accounts or require several provider requests. Setup, directory traversal, file
 metadata and failed reads also cost time and I/O. The board pass still
 scans the workflows. Skip the locked rewrite for an idle check between
 readings, unless the task closed or an owner decision is due.

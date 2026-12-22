@@ -10,6 +10,7 @@ use anyhow::{ensure, Context, Result};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 pub const PROGRAM_BYTES: usize = 8192;
@@ -148,6 +149,8 @@ pub struct Wait {
     failure: Option<Failure>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     check_tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) check_servers: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     check_workspace: Option<std::path::PathBuf>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -224,6 +227,7 @@ impl Wait {
             changed: None,
             failure: None,
             check_tools: vec![],
+            check_servers: BTreeMap::new(),
             id: uuid::Uuid::new_v4().to_string(),
             kind,
             what,
@@ -291,12 +295,26 @@ impl Wait {
             .filter(|s| s.len() <= PROGRAM_BYTES && !s.trim().is_empty())
     }
 
-    pub(crate) fn check_program(&self) -> Result<(&str, &[String]), Failure> {
+    pub(crate) fn check_program(&self) -> Result<&str, Failure> {
         result_text(self.baseline.as_deref().ok_or(Failure::Unavailable)?)?;
-        Ok((
-            self.valid_program().ok_or(Failure::Unavailable)?,
-            &self.check_tools,
-        ))
+        self.valid_program().ok_or(Failure::Unavailable)
+    }
+
+    /// A launch optimization only. The live registry and gate still decide
+    /// each call, even if a name appeared in a string or a comment.
+    pub fn needed_servers(&self) -> Result<BTreeSet<&str>, Failure> {
+        let program = self.check_program()?;
+        Ok(self
+            .check_tools
+            .iter()
+            .filter(|n| program.contains(n.as_str()))
+            .filter_map(|n| self.check_servers.get(n).map(String::as_str))
+            .collect())
+    }
+
+    pub(crate) fn permits_check_tool(&self, name: &str, server: Option<&str>) -> bool {
+        self.check_tools.iter().any(|n| n == name)
+            && self.check_servers.get(name).map(String::as_str) == server
     }
 
     pub(crate) fn set_baseline(&mut self, reading: Reading) {
