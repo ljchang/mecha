@@ -82,7 +82,7 @@ you"), so the page rarely needs the category's name.
 | Outcome | Meaning | Reaches you? |
 |---|---|---|
 | `done` | Finished with something to show | In the list; push only if the schedule asks |
-| `done` with the quiet token | Finished with nothing to report | A collapsed, read card in Finished |
+| `done` with the quiet token | Finished with nothing to report | Already read in the schedule's Finished row |
 | `needs-you` | Parked a question or staged something for approval | Yes |
 | `blocked` | A send was refused, or every call it made was, when it made two or more (one refused call alone is not "blocked") | Yes |
 | `failed` | Provider error, sandbox failure, crash | Yes |
@@ -137,7 +137,8 @@ Rules that carry it:
 
 ## 5. The page
 
-One page, named Autopilot, with three sections, newest first in each.
+Autopilot lists Needs you and Running newest first. Finished puts
+problems first and groups repeated runs of the same schedule.
 
 ```
  NEEDS YOU (3)                                   [ Pause all ]
@@ -150,11 +151,12 @@ One page, named Autopilot, with three sections, newest first in each.
    ● Draft the review reply   turn 14 · reading a file   [Stop]
  FINISHED
    ✓ Morning brief    07:00   [Open]
-   – Inbox watch      06:30   nothing to report (collapsed)
+   – Inbox watch      06:30   nothing to report
 ```
 
-- **One card for every run.** It shows what started it, the outcome, one
-  line of result, and the same actions wherever it appears.
+- **Needs you and Running use cards.** A Finished row shows the latest
+  run and flags earlier unread problems. Expand it to see earlier runs
+  and their actions.
 - **Opening a run opens its chat.** You read the output there and continue
   it by replying. Output files are listed at the top of that chat.
 - **Needs you is answerable in place.** A question takes its answer on the
