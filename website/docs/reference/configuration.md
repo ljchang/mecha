@@ -1185,6 +1185,7 @@ Manage them with `mecha trigger add` / `edit` / `rm`, or edit the files directly
 | `MECHA_QUESTIONS_DIR` | Questions a delegated run is waiting on you to answer. Default `~/.mecha/questions`. |
 | `MECHA_FOLLOWUPS_DIR` | Follow-ups a conversation proposed, waiting on you to accept or reject. Default `~/.mecha/followups`. |
 | `MECHA_JOB_PROPOSALS_DIR` | Scheduled jobs a conversation proposed, waiting on you to accept or reject. Default `~/.mecha/job-proposals`. |
+| `MECHA_BROWSE_PROPOSALS_DIR` | Web browses a chat proposed, waiting on you to release or decline. Default `~/.mecha/browse-proposals`. |
 | `MECHA_MAIL_DIR` | The mail account registry and its per-account credentials. Default `~/.mecha/mail`. |
 | `MECHA_GOOGLE_DIR` / `MECHA_OUTLOOK_DIR` | Token stores of the older single-account `mecha-google` / `mecha-outlook` binaries, which `mecha-mail import` reads. Default `~/.mecha/google`, `~/.mecha/outlook`. |
 | `MECHA_DOCS_CLIENT_ID` / `MECHA_DOCS_CLIENT_SECRET` | OAuth client for `mecha-docs auth`, in place of `--client-id` / `--client-secret`. |

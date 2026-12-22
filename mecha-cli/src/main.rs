@@ -480,6 +480,9 @@ pub enum Command {
     /// Scheduled jobs a conversation proposed: list, read, accept (makes the
     /// job) or reject.
     ProposedJobs(commands::proposed_jobs::Args),
+    /// Web browses a conversation holding private data proposed: list, read
+    /// the whole task, accept (runs it) or reject.
+    Browses(commands::browses::Args),
     /// Meeting polls: where each stands, the pick card, and the timer's sweep.
     Polls(commands::polls::Args),
 
@@ -712,6 +715,9 @@ impl Command {
             Command::Workflow(_) => false,
             // A store of proposals: list, read, accept, reject. No model.
             Command::Followups(_) | Command::ProposedJobs(_) => false,
+            // A released browse drives the model; `--background` only starts
+            // the child that does, which holds for itself.
+            Command::Browses(a) => a.runs_a_model(),
             // Long-lived: hold per turn (`follow::Follower::enter`) or per
             // fire (`trigger::run_agent`), or do not follow yet (`chat`,
             // `tui` — REMOTE-SURFACE-DESIGN §14 step 4).
@@ -840,6 +846,7 @@ impl Command {
             // `calibrate` asks the judge's model about each picture, unless
             // it only reports what is already judged.
             Command::Imagelearn(a) => a.runs_a_model(),
+            Command::Browses(a) => a.runs_a_model(),
             // Readers of stores, and `mecha model`, which asks the router
             // directly rather than through a snapshot.
             Command::Reflections(_)
@@ -1152,6 +1159,7 @@ async fn dispatch() -> Result<()> {
         Command::Questions(args) => commands::questions::run(&cli.global, args).await,
         Command::Followups(args) => commands::followups::run(args),
         Command::ProposedJobs(args) => commands::proposed_jobs::run(args),
+        Command::Browses(args) => commands::browses::run(&cli.global, args).await,
         Command::Polls(args) => commands::polls::run(&cli.global, args).await,
         Command::Kg(args) => commands::kg::run(&cli.global, args).await,
         #[cfg(feature = "memory-prototype")]

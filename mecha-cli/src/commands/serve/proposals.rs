@@ -1,10 +1,10 @@
 //! The proposal stores on the phone: rule proposals, the
-//! graph's entity proposals, and the follow-ups and scheduled jobs a
-//! conversation proposed.
+//! graph's entity proposals, and the follow-ups, scheduled jobs and browses
+//! a conversation proposed.
 //!
-//! Four stores, one surface — `commands::review::review_source` is the table
+//! Five stores, one surface — `commands::review::review_source` is the table
 //! and this file holds no list of its own, on the same argument the TUI's
-//! generic review level is built on: four stores that answer `list --json`
+//! generic review level is built on: five stores that answer `list --json`
 //! and take `show` / `accept` / `reject` are the same review with different
 //! nouns, and a copy per surface is a copy to keep correct.
 //!
@@ -37,12 +37,13 @@ type St = State<super::WebState>;
 /// (`#review/rules`); the queue name is the one `collect_queues` emits and
 /// the only key `review_source` knows. `graph shadow` is deliberately absent:
 /// it has its own pane already, riding the sample deck's endpoints.
-const STORES: [(&str, &str); 4] = [
+const STORES: [(&str, &str); 5] = [
     ("rules", "rule proposals"),
     ("entities", "graph entities"),
     ("followups", "follow-ups"),
     // Not `jobs`: that is the Tasks tab the accepted ones land in.
     ("proposedjobs", "proposed jobs"),
+    ("browses", "proposed browses"),
 ];
 
 pub(super) fn queue_of(store: &str) -> Option<&'static str> {
@@ -532,7 +533,12 @@ mod tests {
             limit > 20,
             "a limit at or under the verb's own default is ceremony around the same truncation"
         );
-        for store in ["rule proposals", "follow-ups", "proposed jobs"] {
+        for store in [
+            "rule proposals",
+            "follow-ups",
+            "proposed jobs",
+            "proposed browses",
+        ] {
             let src = review_source(store).expect(store);
             assert!(
                 !src.list.join(" ").contains("--limit"),
@@ -554,6 +560,7 @@ mod tests {
             "graph entities",
             "follow-ups",
             "proposed jobs",
+            "proposed browses",
         ] {
             let src = review_source(store).expect(store);
             for accepting in [true, false] {
@@ -580,7 +587,12 @@ mod tests {
     /// ahead of the separator. The graph store takes no `--reason` at all.
     #[test]
     fn a_reason_rides_ahead_of_the_separator_and_only_where_it_is_kept() {
-        for store in ["rule proposals", "follow-ups", "proposed jobs"] {
+        for store in [
+            "rule proposals",
+            "follow-ups",
+            "proposed jobs",
+            "proposed browses",
+        ] {
             let src = review_source(store).expect(store);
             let argv = decide_argv(&src, "id", false, "the evidence does not support it");
             let at = argv.iter().position(|a| a == "--reason").expect(store);

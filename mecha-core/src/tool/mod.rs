@@ -24,6 +24,7 @@ pub mod pattern;
 pub mod persona_propose;
 pub mod plan;
 pub mod profile;
+pub mod propose_browse;
 pub mod propose_job;
 pub mod recall;
 pub mod request_access;
@@ -456,6 +457,14 @@ pub trait Tool: Send + Sync {
     /// config edits are not among its tools.
     fn denial_remedy(&self, cause: DenialCause) -> Option<String> {
         let _ = cause;
+        None
+    }
+
+    /// What to say of this tool where the send rules refused another that
+    /// reads the web: that it does the same work once the owner has read and
+    /// released it. `None` for every tool that is not such a route. Named in
+    /// the refusal only where this run can call it, as the blind senders are.
+    fn owner_released_route(&self) -> Option<&'static str> {
         None
     }
 

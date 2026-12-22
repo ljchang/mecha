@@ -19,7 +19,7 @@
   // and failed loudly on a `...spread`, which is the guard working. The
   // proposal stores are what is left after the panes that own their own
   // component, so the two lists cannot drift.
-  const panes = ['graph', 'frontdoor', 'rules', 'entities', 'followups', 'proposedjobs'];
+  const panes = ['graph', 'frontdoor', 'rules', 'entities', 'followups', 'proposedjobs', 'browses'];
   const ownPanes = ['graph', 'frontdoor'];
   const proposalStores = panes.filter((p) => !ownPanes.includes(p));
   // Derived, never copied into state — `Settings.svelte` records this trap
