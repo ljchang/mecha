@@ -959,8 +959,8 @@ what narrow the first step; nothing here removes the second.
      (BRM4's case): left to `container`, the pull runs inside the VM's
      boot and can pass the boot limit;
   2. its service is running, and its image list answers; an image that
-     list says it does not hold is BRM4's one case, which starts without
-     `browse` instead of refusing;
+     list says it does not hold, the browser's or `vminit`, is BRM4's one
+     case, which starts without `browse` instead of refusing;
   3. the label query the reaper uses answers (M-C15) and parses. (A VM
      it lists without labels is not this condition's: it refuses nothing
      and is reported, as the reaper's bullet above rules.)
@@ -1013,7 +1013,8 @@ what narrow the first step; nothing here removes the second.
   being refused after an upgrade done by that skill; `features::execute`
   passes the global `--yes` to that one question
   (`the_update_skills_enable_carries_the_global_yes`), and with a current
-  image the command builds nothing and asks nothing.
+  image the command builds nothing and asks nothing. After a `vminit` pin
+  move it downloads that image and still asks nothing (review of #1202).
 - **Image upkeep, and two pins that were behind on security when step 7
   merged.** Both are moved.
   - *The browser.* **Moved to stable on 2026-12-18.** Step 7 shipped
