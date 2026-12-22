@@ -1,15 +1,16 @@
 # Signed-in sites on both systems, and their wall on a Mac
 
-**Ruled 2026-12-22 (§5). Nothing here is built.** The owner on the first draft, the same day: "i don't want to
-run a sudo command for each vault access. that is the entire point of the
-vault so that I don't need to supervise". Read as: no use of the vault
-asks for `sudo`, which was so already; and nothing routine may lean on the
-owner, so browser updates may not need `sudo` (§3) and automatic sign-in
-comes before reading (§4). The first draft had both the other way. What a site session is, is already ruled: `BROWSER-DESIGN.md`
-§3 to §8 (BR2, BR3, BR6) and `VAULT-DESIGN.md` §4 and §6. This file adds
-the two things those leave out: what holds a site's browser on a Mac,
-which both files say is not designed, and an order of steps that builds
-Linux and the Mac together.
+**Ruled 2026-12-22 (§5). Nothing here is built.** The owner on the first
+draft, the same day: "i don't want to run a sudo command for each vault
+access. that is the entire point of the vault so that I don't need to
+supervise". Read as: no use of the vault asks for `sudo`, which was so
+already; and nothing routine may lean on the owner, so browser updates may
+not need `sudo` (§3) and automatic sign-in comes before reading (§4). The
+first draft had both the other way. What a site session is, is already
+ruled: `BROWSER-DESIGN.md` §3 to §8 (BR2, BR3, BR6) and `VAULT-DESIGN.md`
+§4 and §6. This file adds the two things those leave out: what holds a
+site's browser on a Mac, which both files say is not designed, and an
+order of steps that builds Linux and the Mac together.
 
 ## 1. What is there today
 
@@ -56,6 +57,9 @@ input and output → the vault's proxy, which holds the site's host list.
 - **One VM per session, and one per site at a time**, by §4 of the vault's
   lock on a profile. It is started for a session and powered off at its
   end, so the profile is written out. Two sites are two VMs and two disks.
+- **No UDP leaves**, whatever Chrome's flags say: the guest has nothing
+  but `lo`. The vault's two flags for it (`VAULT-DESIGN.md` §4, WebRTC's
+  direct routes and QUIC) are passed as well.
 - **The same kernel and the same browser** as the open browser's VM, both
   already pinned by sha256, and the same inside program and frame layout
   (`browser::inside`, `browser::relay`). The new part inside is an init that
@@ -66,17 +70,18 @@ input and output → the vault's proxy, which holds the site's host list.
 - **A site's disk is a signed-in session, so it is kept out of Time
   Machine** as V21's key is. `/var/db` is backed up (`VAULT-DESIGN.md`
   §12.1 item 6), and unlike the store, a profile is not sealed. The service
-  makes the disk, marks it excluded, reads the mark back, and refuses to
-  start a session on a disk without it.
+  makes the disk, since a site is added long after the install, marks it
+  excluded by setting the attribute itself (§3.1), reads the mark back, and
+  refuses to start a session on a disk without it.
 - **A wall that cannot be built refuses the session by name.** There is no
   fallback to a browser outside it.
 
 **Installing it takes `sudo` once; using it and updating the browser take
 none.** `install-macos.sh`, already run with `sudo`, places the helper and
-the vault's binary, root's files that only root can replace. No session, sign-in or
-scheduled run asks for anything. The helper needs one entitlement,
-`com.apple.security.virtualization`, and an ad-hoc signature carries it, so
-no Apple developer account is needed.
+the vault's binary, root's files that only root can replace. No session,
+sign-in or scheduled run asks for anything. The helper needs one
+entitlement, `com.apple.security.virtualization`, and an ad-hoc signature
+carries it, so no Apple developer account is needed.
 
 **The vault updates its own browser.** A browser goes stale with every
 stable release, so an update that waits for the owner is supervision. The
@@ -87,29 +92,31 @@ hand over, or a download, is only bytes until that check passes, so they
 cannot swap the browser that holds a session. A list older than the one in
 use is refused, a disk that fails to boot leaves the one before in place,
 and a session in progress keeps the disk it started with. **Not designed
-yet, and part of step 1:** who signs the list and where that key is kept,
-and whether the disk is built by the release or put together by the vault
-from the pinned downloads. A new version of the vault's own binary still
-takes `sudo`, as V13 has it on both systems.
+yet:** who signs the list, where that key is kept, and what builds the
+disk. That is the owner's to rule (§5, SSO1), before it is built. A new
+version of the vault's own binary still takes `sudo`, as V13 has it on
+both systems.
 
 ### 3.1 What was measured
 
 On the owner's Mac, 2026-12-22 (macOS 27.2.1, Apple silicon), with a
 throwaway Swift helper, the pinned kernel, and a disk made from mecha's own
 browser image (one holding Chrome for Testing 160.0.8195.19, not today's
-pin). Each has its control.
+pin).
 
 | Question | Found | Control |
 |---|---|---|
 | Does an ad-hoc signature carry the entitlement? | Yes, the VM starts | Unsigned for it, the same program is refused by name |
 | Can a system daemon with no login start a VM? | Yes: a LaunchDaemon as `nobody`, in 0.10 s, with a kernel and no disks | None: it is the case itself |
-| Is there any way out but the pipe? | The guest has `lo` only; its virtio devices are two consoles, two disks and the random source | |
-| Does Chrome run, with its own sandbox? | Yes, with no `--no-sandbox`; a renderer has `Seccomp: 2`, `NoNewPrivs: 1`, no effective capability and its own PID namespace; page text about 0.7 s after the kernel starts | |
+| Is there any way out but the pipe? | The guest has `lo` only; its virtio devices are two consoles, two disks and the random source | With a network device added to the same VM, the guest shows `eth0` and `virtio_net` |
+| Does the pinned kernel read the system disk? | Yes: `CONFIG_EROFS_FS=y`, and it boots from one | None: it is the case itself |
+| Does Chrome run, with its own sandbox? | Yes; a renderer has `Seccomp: 2` and its own PID namespace; page text about 0.7 s after the kernel starts | With `--no-sandbox`, `Seccomp: 0` and no namespace of its own |
 | Does a profile survive a restart? | Yes, `localStorage` is read back in a second VM | A fresh disk has none |
-| Is the pipe exact? | 3 MB in and back identical, 0.06 s | |
+| Is the pipe exact? | 3 MB in and back identical, 0.06 s | None taken |
 | Does it start under the vault's Seatbelt profile? | Yes, `daemon_profile` as shipped, unchanged | A kernel outside the vault's folder, and a program outside it, are each refused |
-| What does a killed helper leave? | Nothing: after `kill -9` its VM is gone within 2 s | |
-| Several at once? | Three started together all loaded a page | |
+| What does a killed helper leave? | Nothing: its VM's process, listed before `kill -9`, is gone 2 s after | None taken |
+| Several at once? | Three started together all loaded a page | None taken |
+| Can a program under that profile keep a disk out of Time Machine by itself? | Yes: it sets V21's attribute with `fsetxattr`, and `tmutil isexcluded` says `[Excluded]` | A file beside it without the attribute is `[Included]`; outside its folder it cannot make the file |
 
 The killed helper is the largest gain over `container`, whose VMs outlive
 their client (`APPLE-CONTAINER-RESEARCH.md` M-C9) and need the reaper.
@@ -133,7 +140,7 @@ filesystem has to come back from.
 |---|---|
 | The owner's `container` | §2: the session would be the owner's processes' to take |
 | `container` under `_mechavault` | It wants a login, and the vault's user has none by design |
-| Chrome for Mac as `_mechavault`, under Seatbelt with no VM | A second browser, wall and policy to keep beside Linux's, on an interface Apple calls deprecated, with the Mac's own kernel as what a page attacks |
+| Chrome for Mac as `_mechavault`, under Seatbelt with no VM | A third browser to keep, beside the image's and Linux's host one, on an interface Apple calls deprecated, with the Mac's own kernel as what a page attacks |
 | Linux's `bwrap` jail | Linux only. On Linux it stays the wall, as §4 of the vault has it |
 
 ## 4. Build steps, for both systems together
@@ -170,7 +177,11 @@ can follow step 3. Nothing here changes them.
 | # | Ruling |
 |---|---|
 | SS1 | **On a Mac a site's browser runs in the vault's own VM (§3), and step 1 is built on both systems** (2026-12-22). Asked as "Do you approve building the Mac side with the vault running its own small VM, starting with step one on both Linux and the Mac?"; the owner's answer was "yes". |
-| SS2 | **Nothing routine waits for the owner** (2026-12-22): the owner's words at the top of this file, and what was read from them. |
+| SS2 | **Nothing routine waits for the owner** (2026-12-22): the owner's words at the top of this file. They were about each access; that they also reach browser updates and the order of steps was this file's reading, put to the owner before the same "yes". |
+
+**SSO1, open: whose key signs the browser's list?** §6 says what that key
+can do. It is put to the owner with its choices and their costs before the
+update part of step 1 is built; the rest of step 1 does not wait for it.
 
 One choice is the build's and not the owner's: the helper's language. Rust
 calling the framework is tried first, since the release has no Swift build
