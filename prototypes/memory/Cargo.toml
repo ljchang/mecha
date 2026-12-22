@@ -10,8 +10,8 @@ publish = false
 [dependencies]
 anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
-rusqlite = { version = "0.41.1", features = ["bundled-sqlcipher-vendored-openssl", "hooks", "limits"] }
-getrandom = "0.3"
+rusqlite = { version = "0.43.0", features = ["bundled-sqlcipher-vendored-openssl", "hooks", "limits"] }
+getrandom = "0.4"
 zeroize = "1"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
