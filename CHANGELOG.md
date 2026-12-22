@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A task can wait for a reply to mail you send from its drafts.** The
+  five-working-day clock starts when you release the draft. A reply from
+  the requested address continues the task. Other messages, including
+  automatic replies, share one question for you.
+
 - **A task can wait for a change in mail, calendars, documents or files.** With code mode
   on, mecha can write a short check and compare its result every five
   minutes without using the model. Open **Show the check** on the task

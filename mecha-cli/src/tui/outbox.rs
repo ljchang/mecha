@@ -679,6 +679,8 @@ mod tests {
 
     fn item(id: &str, status: &str, kind: OutboxKind) -> OutboxItem {
         OutboxItem {
+            task_mail: None,
+            mail_receipt: None,
             answering: None,
             predictions: Vec::new(),
             outcomes: Vec::new(),

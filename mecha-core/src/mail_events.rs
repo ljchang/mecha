@@ -1,6 +1,7 @@
 //! What happened to a mail thread, as dated lines: when a thread was
 //! classified and what it was read as, and when a reply to it went out
-//! through mecha and who wrote it.
+//! through mecha and who wrote it. A reply wait adds the request and
+//! first matched answer, both with the account and message ids.
 //!
 //! **Why a log beside the triage store.** A triage record is one file per
 //! thread, written whole: a re-classification starts it fresh, and what the
@@ -34,13 +35,17 @@ use serde::{Deserialize, Serialize};
 pub const CLASSIFIED: &str = "classified";
 /// A reply to the thread was sent by releasing an outbox draft.
 pub const REPLIED: &str = "replied";
+pub const REQUEST_SENT: &str = "request_sent";
+pub const ANSWER_ARRIVED: &str = "answer_arrived";
 
 /// One line of the log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
     /// The line format's version.
     pub v: u32,
-    /// [`CLASSIFIED`] or [`REPLIED`]; a later build may write others.
+    /// Classification, outgoing reply, request or answer. Later builds may add words.
     pub event: String,
     /// When the line was written, RFC 3339.
     pub at: String,
@@ -101,6 +106,7 @@ impl Line {
     ) -> Line {
         Line {
             v: 1,
+            message_id: None,
             event: CLASSIFIED.to_string(),
             at: at.to_string(),
             account: Some(account.to_string()),
@@ -128,6 +134,7 @@ impl Line {
     ) -> Line {
         Line {
             v: 1,
+            message_id: None,
             event: REPLIED.to_string(),
             at: at.to_string(),
             account: account.map(str::to_string),
@@ -162,6 +169,8 @@ pub struct Kept {
     /// Lines that did not parse. Never dropped silently: a count a reader
     /// shows beside whatever it reports.
     pub unreadable: usize,
+    /// Subset of unreadable request and answer events missing their mailbox.
+    pub missing_account: usize,
 }
 
 /// The log, counted. Counts only: no rate, because this file does not hold
@@ -183,7 +192,11 @@ pub struct Counts {
     pub replied: BTreeMap<String, usize>,
     /// Lines whose event this build does not know.
     pub unknown_events: usize,
+    pub request_sent: usize,
+    pub answer_arrived: usize,
     pub unreadable: usize,
+    /// Subset of unreadable request and answer events missing their mailbox.
+    pub missing_account: usize,
 }
 
 impl Kept {
@@ -193,6 +206,7 @@ impl Kept {
     pub fn counts(&self) -> Counts {
         let mut c = Counts {
             unreadable: self.unreadable,
+            missing_account: self.missing_account,
             ..Counts::default()
         };
         let key = |l: &Line| (l.account.clone(), l.thread_id.clone());
@@ -230,6 +244,8 @@ impl Kept {
                     };
                     *c.replied.entry(word).or_default() += 1;
                 }
+                REQUEST_SENT => c.request_sent += 1,
+                ANSWER_ARRIVED => c.answer_arrived += 1,
                 _ => c.unknown_events += 1,
             }
         }
@@ -291,6 +307,14 @@ impl Store {
         }
         let mut text = String::new();
         for line in lines {
+            if matches!(line.event.as_str(), REQUEST_SENT | ANSWER_ARRIVED) {
+                anyhow::ensure!(
+                    line.account
+                        .as_deref()
+                        .is_some_and(|s| !s.trim().is_empty()),
+                    "Missing account on mail event"
+                );
+            }
             text.push_str(&serde_json::to_string(line)?);
             text.push('\n');
         }
@@ -311,6 +335,13 @@ impl Store {
         let mut kept = Kept::default();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             match serde_json::from_str::<Line>(line) {
+                Ok(line)
+                    if matches!(line.event.as_str(), REQUEST_SENT | ANSWER_ARRIVED)
+                        && line.account.as_deref().is_none_or(|s| s.trim().is_empty()) =>
+                {
+                    kept.missing_account += 1;
+                    kept.unreadable += 1;
+                }
                 Ok(line) => kept.lines.push(line),
                 Err(_) => kept.unreadable += 1,
             }
@@ -403,6 +434,23 @@ mod tests {
         assert_eq!((c.unknown_events, c.unreadable), (0, 0));
     }
 
+    #[test]
+    fn reply_wait_events_require_an_account_on_write_and_read() {
+        let (_dir, store) = store();
+        let mut line = Line::replied(None, "thread", "model", false, "item", "now");
+        line.event = REQUEST_SENT.into();
+        assert!(store.append(&[line]).is_err());
+        store
+            .append(&[Line::replied(None, "thread", "model", false, "item", "now")])
+            .unwrap();
+        std::fs::write(
+            store.path(),
+            r#"{"v":1,"event":"answer_arrived","at":"now","thread_id":"thread"}"#,
+        )
+        .unwrap();
+        let counts = store.load().unwrap().counts();
+        assert_eq!((counts.unreadable, counts.missing_account), (1, 1));
+    }
     /// A thread classified twice is counted once, as it was last read.
     #[test]
     fn a_thread_classified_again_is_counted_as_it_was_last_read() {
@@ -415,7 +463,7 @@ mod tests {
                     ..Line::classified("campus", "t1", "", "respond", "c")
                 },
             ],
-            unreadable: 0,
+            ..Default::default()
         };
         let c = kept.counts();
         assert_eq!(c.classified["respond"], 1, "campus/t1, as last read");

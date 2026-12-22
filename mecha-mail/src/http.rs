@@ -20,6 +20,23 @@ pub fn client() -> reqwest::Client {
         .clone()
 }
 
+/// Delivery POSTs are not idempotent. Neither redirects nor transient
+/// failures are permission to dispatch again. The token layer can still
+/// refresh after an explicit 401.
+pub(crate) fn delivery() -> reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .build()
+                .expect("building delivery client")
+        })
+        .clone()
+}
+
 /// Whether this attempt should be retried, and after how long. Pure, so the
 /// policy is testable without a network.
 pub(crate) fn retry_after(status: Option<u16>, attempt: u32) -> Option<Duration> {

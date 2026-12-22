@@ -798,6 +798,7 @@ impl ParkingAsker {
         input: serde_json::Value,
         ctx: &crate::tool::ToolCtx,
         checker: Option<&crate::tool::code::Checker>,
+        mail: Option<&crate::wait::MailRoute>,
     ) -> Result<()> {
         let task = self
             .task_id
@@ -810,6 +811,7 @@ impl ParkingAsker {
             ctx.taint.unwrap_or_else(crate::agent::unknown_taint),
             chrono::Utc::now(),
         )?;
+        wait.bind_reply(task, mail)?;
         // Before a sample is paid for, and again below under the lock: no
         // store or parking lock is held across the interpreter or its gate.
         anyhow::ensure!(

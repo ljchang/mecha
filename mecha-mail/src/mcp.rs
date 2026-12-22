@@ -114,6 +114,11 @@ pub trait ToolProvider: Send + Sync {
 
     fn tools(&self) -> Vec<Value>;
 
+    /// A separate RPC, never a tools/list entry or tools/call target.
+    async fn mail_arrivals(&self, _params: &Value) -> Option<Value> {
+        None
+    }
+
     /// `None` means "no such tool"; `Some((text, is_error))` is the result.
     async fn call(&self, name: &str, args: &Value) -> Option<(String, bool)>;
 
@@ -200,6 +205,12 @@ pub async fn serve(provider: impl ToolProvider) -> anyhow::Result<()> {
                 "jsonrpc": "2.0", "id": id,
                 "result": {"tools": provider.tools()}
             }),
+            "mecha/mail/arrivals" => match provider.mail_arrivals(&message["params"]).await {
+                Some(data) => json!({"jsonrpc":"2.0","id":id,"result":data}),
+                None => {
+                    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32603,"message":"Cannot check mail"}})
+                }
+            },
             "tools/call" => {
                 let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
                 let name = params

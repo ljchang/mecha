@@ -2795,6 +2795,8 @@ mod tests {
 
     fn draft(id: &str, tainted: bool, summary: &str) -> mecha_core::outbox::OutboxItem {
         mecha_core::outbox::OutboxItem {
+            task_mail: None,
+            mail_receipt: None,
             answering: None,
             predictions: Vec::new(),
             outcomes: Vec::new(),

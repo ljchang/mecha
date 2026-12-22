@@ -225,7 +225,7 @@ async fn dispatch(
                     str_arg("reply_to_message_id").as_deref(),
                 )
                 .await
-                .map(|id| format!("sent (message id {id}) to {to}"))
+                .map(|sent| format!("sent (message id {}) to {to}", sent.message_id))
         }
         "calendar_list" => CalendarProvider::new(token)
             .list_calendars()

@@ -499,17 +499,18 @@ export const outbox = {
   resolved: 2,
 };
 
-// Kept for the record of what those two were, though nothing renders them.
+// The delivery task links back to the first of these sent records.
 export const outboxResolved = [
     {
       id: 'ob-4402',
-      tool: 'mail__mail_reply',
+      tool: 'mail__mail_send',
       kind: 'message',
-      label: 'Reply',
-      headline: 'Re: draft of chapter 2 — no rush',
-      snippet: 'Got it — I will read this properly next week rather than skim it now.',
+      label: 'New mail',
+      headline: 'Delivery slot',
+      snippet: 'Could you confirm the delivery slot for the lamps?',
       status: 'sent',
-      created_at: '2026-08-28T18:12:40Z',
+      created_at: new Date(Date.now() - 7200000).toISOString(),
+      resolved_at: new Date(Date.now() - 3600000).toISOString(),
       tainted: false,
       edited: false,
     },
@@ -541,6 +542,11 @@ I attached the review schedule. Please send the manuscript when you are ready.
 Best wishes`;
 
 export const outboxDetail = {
+  'ob-4402': {
+    ...outboxResolved[0],
+    body: outboxResolved[0].snippet,
+    args: { to: 'dispatch@example.org', subject: 'Delivery slot', body_markdown: outboxResolved[0].snippet },
+  },
   'ob-4416': {
     id: 'ob-4416',
     tool: 'mail__mail_reply',
@@ -1007,6 +1013,17 @@ export const tasks = {
       id: 'tsk-3402', name: 'Pack the lamps', status: 'waiting',
       notes: null, now: true, waiting_on: 'mecha', session: 'demo-lamps',
       run: { recorded: false, transcript: true, taint: { untrusted: false } },
+    },
+    {
+      id: 'tsk-3407', name: 'Confirm the delivery slot', status: 'waiting',
+      notes: null, now: false, waiting_on: '', session: 'demo-delivery',
+      run: { recorded: true, stop_cause: 'waiting', conclusion: 'waiting', taint: { untrusted: true } },
+      wait: {
+        id: 'w-3', kind: 'reply', what: 'ob-4402', from: 'dispatch@example.org', state: 'waiting',
+        since: outboxResolved[0].resolved_at,
+        deadline: new Date(Date.parse(outboxResolved[0].resolved_at) + 7 * 86400000).toISOString(),
+        then: 'Compare the slot with the packing schedule.', taint: { private: true, untrusted: true },
+      },
     },
     {
       id: 'tsk-3406', name: 'Review the packing slip', status: 'waiting',

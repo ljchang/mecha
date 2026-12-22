@@ -934,6 +934,9 @@ pub struct ToolCtx {
     /// is released, which is the one time a send may carry files. A run
     /// never sets it, so no call a model makes directly can attach one.
     pub outbox_release: Option<PathBuf>,
+    /// Fresh for exactly one dispatch. Only a first-party mail adapter
+    /// writes this, and the data never rides on a model result.
+    pub mail_receipt: Option<Arc<std::sync::OnceLock<crate::outbox::MailReceipt>>>,
     /// Filesystem tools refuse paths outside this root.
     pub workspace: PathBuf,
     /// The owner's exceptions to that refusal — standing ones from
@@ -1427,6 +1430,7 @@ impl Default for ToolCtx {
             appraisal_evidence: None,
             review_hint: None,
             outbox_release: None,
+            mail_receipt: None,
             workspace: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             grants: crate::grant::Grants::default(),
             conversation: None,

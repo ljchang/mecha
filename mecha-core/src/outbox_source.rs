@@ -517,6 +517,8 @@ mod tests {
     /// so does the drift between the two that made the id necessary.
     fn draft_of(tool: &str, args: Value) -> OutboxItem {
         OutboxItem {
+            task_mail: None,
+            mail_receipt: None,
             answering: None,
             predictions: Vec::new(),
             outcomes: Vec::new(),

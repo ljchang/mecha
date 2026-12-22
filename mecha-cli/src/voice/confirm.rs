@@ -802,6 +802,8 @@ mod tests {
 
     fn item(id: &str, kind: OutboxKind, args: serde_json::Value, tainted: bool) -> OutboxItem {
         OutboxItem {
+            task_mail: None,
+            mail_receipt: None,
             answering: None,
             predictions: Vec::new(),
             outcomes: Vec::new(),
@@ -1197,6 +1199,8 @@ mod echo_at_the_confirmation_door {
 
     pub(super) fn draft() -> OutboxItem {
         OutboxItem {
+            task_mail: None,
+            mail_receipt: None,
             answering: None,
             predictions: Vec::new(),
             outcomes: Vec::new(),

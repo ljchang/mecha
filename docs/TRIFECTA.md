@@ -55,6 +55,21 @@ data and merges the stored taint into the existing conversation before
 the first turn. The usual interlock, staging and automatic wake limit
 apply. See [Task waits](ARCHITECTURE.md#task-waits).
 
+### A reply can choose when a task resumes
+
+Once the owner releases the staged mail, the person asked can choose
+when the task runs. A forged From on that account and thread can buy
+the same one run. Address equality is a trigger, never authentication
+or permission. The workflow remembers used draft ids and the usual
+five-wake cap still applies. Other senders and automatic responses
+can prompt one outstanding question with a count. No message text or
+display name goes into that question.
+
+The harness polls metadata only. It arms both private and untrusted
+before recording the opening. The model gets pointers and has to read
+the outside content through the mail tools. A reply cannot release a
+draft or relax any of the unattended run's egress checks.
+
 ### Picking up a board task’s steps
 
 A task chat, a background run or a run answering a question can pick up

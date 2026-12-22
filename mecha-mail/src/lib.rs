@@ -45,3 +45,5 @@ pub fn init_tracing() {
         .without_time()
         .try_init();
 }
+
+mod arrival;

@@ -291,12 +291,13 @@ pub fn told_what_was_saved(server: FirstParty, tool: &str) -> Option<&'static st
 /// the entry point reaches no other server and no other method. The
 /// vault's two set a month's need list and read the approved vendors a
 /// statement is matched against (`mecha-vault/src/relay.rs`, `NEED` and
-/// `VENDORS`). No model's registry holds either: a model reaches a
-/// server through the tools it lists.
+/// `VENDORS`). Mail reads the arrival metadata for a reply wait.
+/// These methods are outside the list of tools a model can call.
 pub fn harness_methods(server: FirstParty) -> &'static [&'static str] {
     match server {
         FirstParty::Vault => &["mecha/vault/need", "mecha/vault/vendors"],
-        FirstParty::Mail | FirstParty::Docs | FirstParty::Graph => &[],
+        FirstParty::Mail => &[crate::wait::ARRIVALS],
+        FirstParty::Docs | FirstParty::Graph => &[],
     }
 }
 

@@ -657,3 +657,12 @@ mod tests {
         assert!(loaded.reply_to.is_none());
     }
 }
+
+/// Provider ids for the submitted message. A recipient list is made
+/// from the envelope that went out, including copies.
+#[derive(Debug, serde::Serialize)]
+pub struct SentMail {
+    pub message_id: String,
+    pub thread_id: String,
+    pub recipients: Vec<String>,
+}

@@ -938,6 +938,8 @@ mod tests {
     fn the_loaded_candidate_is_found_by_its_start() {
         let r = record(json!({"ranked": ranked()}));
         let mut item = OutboxItem {
+            mail_receipt: None,
+            task_mail: None,
             answering: None,
             predictions: Vec::new(),
             outcomes: Vec::new(),

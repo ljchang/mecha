@@ -655,19 +655,16 @@ choices can make the choice carry something.
   the run, the staged drafts and the deliverable.
 - **A reply is matched by the harness, by account and thread.** A reply
   from the person asked wakes the work as a follow-up does (§4), in a
-  run marked `StartedBy::FollowUp` (W21). **No record of this exists
-  yet.** `mail_events.rs` writes two words: `classified`, for a thread
-  arriving in the inbox, and `replied`, for mecha's own reply released
-  through the outbox. Neither is another person's answer arriving on a
-  thread mecha started, and a release of anything but a reply writes no
-  line at all (`reply_target` knows one tool). So §9.1 needs four new
-  words in that log, each written by the harness from ids and never from
-  a message's text, and each landing in the step that first does the
-  thing: *a request sent* and *an answer arriving on an outreach
-  thread*, in the request step; *a nudge sent*, in the nudge step,
-  written when the owner releases it; and *a deliverable sent as a new
-  message*, in the Start step, since only a reply has a word today. The
-  log is built to take a new word: an older build counts it as unknown.
+  run marked `StartedBy::FollowUp` (W21). **Task waits now record two of the four new events.**
+  For a released request with a structured receipt, the harness writes
+  `request_sent` and then `answer_arrived` at the first matching answer.
+  Both use account, thread, message and draft ids, without message text.
+  A missing account is reported. An older build counts an unfamiliar
+  word as unknown. These are separate from inbox `classified` and
+  mecha's own `replied`. Recording a nudge when its draft is released
+  and a deliverable sent as a new message still belongs to those steps.
+  A task wait follows one request through the first answer. Grouping
+  several outreach threads on an item remains work for the manager.
   Each wake is its own run: its own row on Autopilot, its own bell
   decision. So **the item groups its runs**, and the feed does not. A
   reply is outside content arriving in an armed conversation, which is
@@ -1144,9 +1141,8 @@ its own pull request:
    unreadable; the blanks check with its walk across an item's sessions;
    the reply or new message staged; and the word for a deliverable sent
    as a new message.
-5. **Requests to other people and the wait for their answers**, which
-   begins with the words for a request sent and for an answer arriving
-   on an outreach thread (`mail_events.rs` has neither today).
+5. **Requests to other people and the wait for their answers**, building
+   on the task wait and the `request_sent` and `answer_arrived` events.
 6. **The nudge**, as a staged draft in fixed wording (W17).
 
 **Three rulings of 2026-12-20 set what three of these steps build.** The

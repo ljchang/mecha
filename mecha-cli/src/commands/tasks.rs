@@ -423,13 +423,13 @@ async fn check_wait(
     global: &GlobalOpts,
     task: &str,
     token: &str,
-) -> Option<mecha_core::wait::CheckOutcome> {
+) -> Option<mecha_core::wait::PollOutcome> {
     use mecha_core::{trigger::TriggerStore, wait::Failure, workflow::WorkflowStore};
     async fn run(
         global: &GlobalOpts,
         task: &str,
         token: &str,
-    ) -> Result<Option<mecha_core::wait::CheckOutcome>> {
+    ) -> Result<Option<mecha_core::wait::PollOutcome>> {
         let store = WorkflowStore::default_store()?;
         let Some(_lock) = store.lock_check(task)? else {
             return Ok(None);
@@ -450,11 +450,30 @@ async fn check_wait(
             no_browse: true,
             ..global.clone()
         };
+        if wait.kind == mecha_core::wait::Kind::Reply {
+            let prepared = setup::prepare_mail_check(&opts, &wait).await?;
+            if TriggerStore::paused_default().is_some()
+                || store.pending_check(task, token)?.is_none()
+            {
+                return Ok(None);
+            }
+            return Ok(Some(
+                wait.read_arrivals(&prepared._mcp)
+                    .await
+                    .map(mecha_core::wait::Sample::Arrivals),
+            ));
+        }
         let prepared = setup::prepare_check(&opts, &wait).await?;
         if TriggerStore::paused_default().is_some() || store.pending_check(task, token)?.is_none() {
             return Ok(None);
         }
-        Ok(Some(prepared.agent.run_wait_check(&wait).await))
+        Ok(Some(
+            prepared
+                .agent
+                .run_wait_check(&wait)
+                .await
+                .map(mecha_core::wait::Sample::Check),
+        ))
     }
     run(global, task, token)
         .await
@@ -685,9 +704,13 @@ pub(super) fn attach_waits(board: &mut Value, store: &mecha_core::workflow::Work
             if w.state == "waiting" && w.waiting() && row["status"] == "waiting" {
                 row["waiting_on"] = json!("");
             }
-            if let Some(wait) = w.wait {
+            if let Some(mut wait) = w.wait {
+                wait.refresh_release(&w.id);
+                let pending = wait.reply.as_ref().is_some_and(|r| r.awaiting_send());
                 row["wait"] = json!({"id":wait.id,"kind":wait.kind,"what":wait.what,
-                    "what_name":names.get(&wait.what),"since":wait.since,"deadline":wait.deadline,
+                    "what_name":names.get(&wait.what),"since":wait.since,"deadline":(!pending).then_some(wait.deadline),
+                    "from":wait.reply.as_ref().map(|r|&r.from),"waiting_on_release":pending,
+                    "release_problem":wait.reply.as_ref().and_then(|r|r.problem()),
                     "state":wait.state,"program":wait.program,"checked":wait.checked,"line":wait.line(),"taint":wait.taint,"then":wait.then});
             }
         }
@@ -3964,6 +3987,7 @@ async fn work(
     };
     if let Some(route) = &prepared.agent.context().outbox {
         route.set_session_id(&session.meta.id);
+        let _ = route.task.set(task_id.to_string());
     }
     prepared.agent.ctx_mut().browse_session = Some(session.meta.id.clone());
     // **The task is the run's goal** (`APPRAISAL-WIRING-DESIGN.md` S1): the
@@ -4001,10 +4025,18 @@ async fn work(
         &session.meta.id,
         Some(task_id.to_string()),
     ));
+    let mail = prepared.agent.context().outbox.as_ref().and_then(|route| {
+        mecha_core::wait::MailRoute::for_run(
+            route,
+            prepared.agent.registry(),
+            prepared.config.agent.timezone(),
+        )
+    });
     let checker = prepared.agent.wait_checker();
     register_questions(
         &mut prepared.agent.registry_mut(),
         checker,
+        mail,
         asker.clone(),
         &session,
         true,
@@ -4067,7 +4099,13 @@ async fn work(
         seed
     };
     let (seed, noted) = if let Some(wait) = &wake {
-        (wait.opening(&mut convo.taint), None)
+        let opening = wait.opening(&mut convo.taint);
+        // A crash after the opening lands must never let a reader resume
+        // with the earlier, clean transcript's taint.
+        if wait.kind == mecha_core::wait::Kind::Reply {
+            session.append(&mecha_core::session::Record::Taint(convo.taint))?;
+        }
+        (opening, None)
     } else {
         seed_for(
             Opening::of(resume.is_some(), pick_up),
@@ -4468,6 +4506,7 @@ async fn work(
 pub(super) fn register_questions(
     registry: &mut mecha_core::tool::Registry,
     checker: Option<mecha_core::tool::code::Checker>,
+    mail: Option<mecha_core::wait::MailRoute>,
     asker: std::sync::Arc<mecha_core::questions::ParkingAsker>,
     session: &mecha_core::session::Session,
     task: bool,
@@ -4482,7 +4521,8 @@ pub(super) fn register_questions(
                 asker.clone(),
                 mecha_core::workflow::WorkflowStore::default_store()?,
             )
-            .with_checker(checker),
+            .with_checker(checker)
+            .with_mail(mail),
         ));
         registry.insert(Arc::new(ProposePlan::new(asker.clone(), &history)));
     }
@@ -7507,14 +7547,14 @@ mod tests {
             Some("task-1".into()),
         ));
         let mut registry = Registry::new();
-        register_questions(&mut registry, None, asker.clone(), &session, false).unwrap();
+        register_questions(&mut registry, None, None, asker.clone(), &session, false).unwrap();
         assert!(registry.get("ask_user").is_some());
         assert!(!Reach::of(&registry).propose_plan);
         assert!(registry.get("wait_for").is_none());
 
         let input = json!({"steps":[{"text":"Count lamps","by":"mecha"}],"questions":[]});
         for id in ["crates", "lamps"] {
-            register_questions(&mut registry, None, asker.clone(), &session, true).unwrap();
+            register_questions(&mut registry, None, None, asker.clone(), &session, true).unwrap();
             assert!(Reach::of(&registry).propose_plan);
             assert!(registry.get("wait_for").is_some());
             let plan = registry.get("propose_plan").unwrap();
@@ -7535,7 +7575,7 @@ mod tests {
                 })
                 .unwrap();
         }
-        register_questions(&mut registry, None, asker, &session, true).unwrap();
+        register_questions(&mut registry, None, None, asker, &session, true).unwrap();
         let plan = registry.get("propose_plan").unwrap();
         assert!(
             plan.call(input, &ToolCtx::default())
