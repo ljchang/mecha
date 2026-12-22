@@ -17,7 +17,7 @@ mod recording;
 mod task;
 pub(crate) mod task_steps;
 pub use task::TaskOpening;
-pub use task_steps::{StepFailure, TaskSteps};
+pub use task_steps::{StepFailure, StepReport, StepRestart, TaskSteps};
 pub mod router;
 pub mod surface;
 use crate::{

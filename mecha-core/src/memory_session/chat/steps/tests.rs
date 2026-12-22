@@ -72,12 +72,24 @@ impl Server {
         item: &str,
         hide_seal: Option<&Path>,
     ) -> Result<String> {
-        let owner = OwnerInput::new(OwnerSource::AuthenticatedWeb, "Count stock".into())?;
-        let turn = chat.begin_open_web_turn(session, &owner)?;
-        let reader = chat.goal_memory(&turn)?;
         let inputs = ["in_progress", "completed"].map(
             |status| json!({"items":[{"content":item,"status":status,"check":"count stock"}]}),
         );
+        self.run_inputs(chat, session, key, &inputs, hide_seal)
+            .await
+    }
+
+    async fn run_inputs(
+        &self,
+        chat: &mut ChatMemory,
+        session: &Arc<Session>,
+        key: &str,
+        inputs: &[serde_json::Value],
+        hide_seal: Option<&Path>,
+    ) -> Result<String> {
+        let owner = OwnerInput::new(OwnerSource::AuthenticatedWeb, "Count stock".into())?;
+        let turn = chat.begin_open_web_turn(session, &owner)?;
+        let reader = chat.goal_memory(&turn)?;
         let calls = inputs
             .iter()
             .enumerate()
@@ -131,7 +143,10 @@ impl Server {
         self.steps.finish(binding);
         assert!(self.tool.step_sink.get(&plan).is_none());
         assert_eq!(bytes, std::fs::read(&session.path)?);
-        assert_eq!(self.tool.items_in(&plan)[0].content, item);
+        assert_eq!(
+            self.tool.items_in(&plan)[0].content,
+            inputs.last().unwrap()["items"][0]["content"]
+        );
         writer_turn(&session.meta.id, turn.run_id())
     }
 }
@@ -250,7 +265,7 @@ async fn web_recovery_retries_store_failures_and_audits_only_the_sealed_span() -
     assert_eq!(head.value.request.snapshot.items[0].content, "Count lamps");
     // A stale pending receipt cannot retire an already reconciled head.
     assert!(db
-        .retire_pending_plan(&session, &task, &resumed.digest, &pending[1])
+        .retire_plan(&session, &task, &resumed.digest, &pending[1])
         .is_err());
     assert_eq!(db.plan_read(&session, &task)?, Some(head));
     assert_eq!(server.steps.warned.lock().unwrap().len(), 1);
@@ -336,5 +351,156 @@ async fn old_schema_warns_once_and_keeps_recording_web_turns() -> Result<()> {
         );
     }
     assert_eq!(server.memory.memory()?.session_schema_version()?, 8);
+    Ok(())
+}
+
+#[tokio::test]
+async fn next_web_turn_stores_after_each_interrupted_restart_step() -> Result<()> {
+    // The native Task and create receipt survive every boundary. Abort
+    // retirement inside its transaction, then separately fail the first
+    // and second replacement commits and the final audit.
+    for boundary in ["retire", "commit", "second", "audit"] {
+        let server = Server::new()?;
+        server.memory.enable_planning()?;
+        let (s, mut chat) = server.chat()?;
+        let db = server.memory.memory()?;
+        db.fail_board_write("reconcile")?;
+        let first = server
+            .run(&mut chat, &s, "left", "Count lamps", None)
+            .await?;
+        server.steps.drain();
+        db.fail_board_write("clear")?;
+        let (session, task) = server.task(&s.meta.id)?;
+        let old = db.plan_pending(&session, &task)?;
+        assert_eq!(old.len(), 2);
+        let (_, run) = parse_writer_turn(&first).unwrap();
+        let seal = server.memory.authority.file(run, "chat-seal-hash")?;
+        server.steps.warned.lock().unwrap().clear();
+        db.fail_board_write(boundary)?;
+        let interrupted = server
+            .run(&mut chat, &s, "left", "Count crates", Some(&seal))
+            .await?;
+        server.steps.drain();
+        db.fail_board_write("clear")?;
+        assert_eq!(
+            *server.steps.warned.lock().unwrap(),
+            BTreeSet::from([(s.meta.id.clone(), StepFailure::Unavailable)]),
+            "{boundary}"
+        );
+        assert_eq!(server.task(&s.meta.id)?.1, task);
+        let rows = db.plan_turn_entries(&session, &task, &chat.digest, &interrupted)?;
+        match boundary {
+            "retire" => assert_eq!(db.plan_pending(&session, &task)?, old),
+            "commit" => assert!(db.plan_read(&session, &task)?.is_none()),
+            "second" => {
+                assert_eq!(rows.len(), 1);
+                assert!(rows[0].audited);
+            }
+            "audit" => {
+                assert_eq!(rows.len(), 2);
+                assert_eq!(db.plan_pending(&session, &task)?, rows);
+            }
+            _ => unreachable!(),
+        }
+
+        // Discard all in-memory state. A rolled-back retirement must
+        // retry against the same unverifiable evidence.
+        drop(chat);
+        let mut resumed = server
+            .memory
+            .clone()
+            .attach_open_web_chat(&s, ChatAttachMode::Resume)?;
+        let next = server
+            .run(
+                &mut resumed,
+                &s,
+                "right",
+                "Count gaskets",
+                (boundary == "retire").then_some(seal.as_path()),
+            )
+            .await?;
+        server.steps.drain();
+        assert_eq!(server.task(&s.meta.id)?.1, task);
+        assert!(db.plan_pending(&session, &task)?.is_empty());
+        assert!(db
+            .plan_turn_entries(&session, &task, &resumed.digest, &first)?
+            .is_empty());
+        let rows = db.plan_turn_entries(&session, &task, &resumed.digest, &next)?;
+        assert_eq!(rows.len(), 2, "{boundary}");
+        assert!(rows
+            .iter()
+            .all(|r| r.audited && r.reference.object != old[0].reference.object));
+        assert_eq!(db.plan_read(&session, &task)?.as_ref(), rows.last());
+        let declarations = &rows[1].value.request.snapshot.declarations;
+        assert!(declarations["Count gaskets"].frozen);
+        assert!(!declarations.contains_key("Count lamps"));
+        assert_eq!(
+            declarations.contains_key("Count crates"),
+            matches!(boundary, "second" | "audit")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn long_web_chat_keeps_the_crossing_write_and_later_turns() -> Result<()> {
+    let server = Server::new()?;
+    server.memory.enable_planning()?;
+    let (s, mut chat) = server.chat()?;
+    let db = server.memory.memory()?;
+    let completed = |start: usize, n: usize| {
+        json!({"items":(start..start+n).map(|i|
+        json!({"content":format!("Lamp {i}"),"status":"completed","check":"count stock"})
+    ).collect::<Vec<_>>()})
+    };
+    for start in (0..256).step_by(32) {
+        server
+            .run_inputs(&mut chat, &s, "left", &[completed(start, 32)], None)
+            .await?;
+        server.steps.drain();
+        let (session, task) = server.task(&s.meta.id)?;
+        let head = db.plan_read(&session, &task)?.unwrap();
+        let checks = &head.value.request.snapshot.declarations;
+        assert!(head.audited && checks.values().all(|d| d.frozen));
+        assert_eq!(checks.len(), start + 32);
+    }
+    let (session, task) = server.task(&s.meta.id)?;
+    let old = db.plan_read(&session, &task)?.unwrap();
+    let crossing = completed(256, 1);
+    let turn = server
+        .run_inputs(
+            &mut chat,
+            &s,
+            "left",
+            &[completed(255, 1), crossing.clone(), completed(257, 1)],
+            None,
+        )
+        .await?;
+    server.steps.drain();
+    let rows = db.plan_turn_entries(&session, &task, &chat.digest, &turn)?;
+    assert_eq!(rows.len(), 2);
+    assert!(rows
+        .iter()
+        .all(|r| r.audited && r.reference.object != old.reference.object));
+    let first = &rows[0].value.request;
+    assert_eq!(first.occurrence.ordinal, 1);
+    assert_eq!(first.input_json, crossing.to_string());
+    assert_eq!(first.snapshot.declarations.len(), 1);
+    assert!(first.snapshot.declarations["Lamp 256"].frozen);
+    assert_eq!(rows[1].value.request.occurrence.ordinal, 2);
+    let later = server
+        .run(&mut chat, &s, "left", "Count gaskets", None)
+        .await?;
+    server.steps.drain();
+    let head = db.plan_read(&session, &task)?.unwrap();
+    assert!(head.audited);
+    assert_eq!(head.reference.object, rows[0].reference.object);
+    assert_eq!(head.value.request.occurrence.turn_id, later);
+    let checks = &head.value.request.snapshot.declarations;
+    assert_eq!(checks.len(), 3);
+    assert!(
+        checks["Lamp 256"].frozen && checks["Lamp 257"].frozen && checks["Count gaskets"].frozen
+    );
+    assert!(server.steps.warned.lock().unwrap().is_empty());
     Ok(())
 }

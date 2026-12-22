@@ -9,7 +9,7 @@ pub(super) mod audit;
 mod run_tests;
 pub(super) mod writer;
 pub(crate) use writer::{board_request, StepRoutes};
-pub use writer::{StepFailure, TaskSteps};
+pub use writer::{StepFailure, StepReport, StepRestart, TaskSteps};
 
 const PREFIX: &str = "board-task-";
 const LIMIT: usize = 128;
@@ -66,6 +66,10 @@ pub(crate) fn attachment_digest(task_id: &str, session_id: &str) -> String {
     authority::digest(format!("board-task-steps-v1\0{task_id}\0{session_id}").as_bytes())
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("the linked task was forgotten")]
+struct ForgottenLink;
+
 /// The exact draft and operation id are part of the retry contract. A task
 /// rename or a different run must reproduce the original create receipt.
 fn steps_task(
@@ -88,13 +92,18 @@ fn steps_task(
             revision: l.revision.clone(),
         },
     });
+    let operation = TaskOperationId::new(key)?;
     if let Some(expected) = &expected {
-        db.task_read(&session, expected)
-            .map_err(|_| StepFailure::Generation)?;
+        if db.task_read(&session, expected).is_err() {
+            if db.task_operation_forgotten(&session, &operation)? {
+                anyhow::bail!(ForgottenLink);
+            }
+            anyhow::bail!(StepFailure::Generation);
+        }
     }
     let receipt = db.task_create(
         &session,
-        &TaskOperationId::new(key)?,
+        &operation,
         TaskDraft {
             title: task_id.into(),
             intent: "Keep the steps for this board task.".into(),

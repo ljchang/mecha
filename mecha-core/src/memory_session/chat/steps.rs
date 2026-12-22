@@ -3,13 +3,13 @@
 use super::*;
 use crate::{
     memory::{
-        plan::{PlanTurnPermit, PlanView, VerifiedPlanAudit},
+        plan::{PlanView, VerifiedPlanAudit},
         TaskDraft, TaskOperationId, TaskRef, TaskSession,
     },
     memory_session::task_steps::{
         audit::{call_failure, native_calls, recovery_failure, rewrite_start, Call},
         parse_writer_turn,
-        writer::{Binding, Pending},
+        writer::{Binding, Pending, StepList},
         writer_turn,
     },
     message::Message,
@@ -56,10 +56,11 @@ impl Default for WebSteps {
 
 impl WebSteps {
     fn warn(warned: &Mutex<BTreeSet<(String, StepFailure)>>, session: &str, reason: StepFailure) {
-        if warned
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert((session.into(), reason))
+        if reason == StepFailure::FeedbackOff
+            || warned
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert((session.into(), reason))
         {
             eprintln!("memory: steps were not stored ({reason})");
         }
@@ -184,37 +185,23 @@ impl Target {
         let Some(task) = db.created_task(&session, &TaskOperationId::new(&self.session)?)? else {
             return Ok(());
         };
-        let pending = db.plan_pending(&session, &task)?;
-        let Some(head) = pending.last() else {
-            return Ok(());
+        let turn = writer_turn(&self.session, &self.run)?;
+        let mut list = StepList {
+            session,
+            task,
+            attachment: self.attachment.clone(),
         };
-        let turn = head.value.request.occurrence.turn_id.clone();
-        // Never retire another attachment's list or a still-live turn.
-        let (sid, run) = parse_writer_turn(&turn).ok_or(StepFailure::Unverified)?;
-        if sid != self.session
-            || run == self.run
-            || db.plan_turn_entries(&session, &task, &self.attachment, &turn)? != pending
-        {
-            return Err(StepFailure::Unverified);
-        }
-        let verified = self
-            .calls(&turn)
-            .map_err(recovery_failure)
-            .and_then(|calls| Self::verify(&task, &turn, &calls, &pending));
-        match verified {
-            Ok(()) => self.reconcile(&mut db, &session, &task, &turn, pending),
-            Err(StepFailure::Unverified) => {
-                db.retire_pending_plan(&session, &task, &self.attachment, head)?;
-                eprintln!("memory: this chat's stored steps were started again (an interrupted write could not be verified)");
-                Ok(())
-            }
-            Err(reason) => Err(reason),
-        }
+        list.recover_chat(&mut db, &turn, |db, list, prior, pending| {
+            let calls = self.calls(prior).map_err(recovery_failure)?;
+            Self::verify(&list.task, prior, &calls, &pending)?;
+            self.reconcile(db, &list.session, &list.task, prior, pending)
+        })?;
+        Ok(())
     }
 
     fn flush(&self, pending: Pending) -> Failure {
-        if pending.writes.is_empty() {
-            return pending.failure.map_or(Ok(()), Err);
+        if !pending.has_writes()? {
+            return Ok(());
         }
         let (mut db, session) = self.open()?;
         let turn = writer_turn(&self.session, &self.run)?;
@@ -229,42 +216,31 @@ impl Target {
                 },
             )?
             .task;
-        let mut head = db.plan_read(&session, &task)?;
-        if head.as_ref().is_some_and(|h| !h.audited) {
-            return Err(StepFailure::Busy);
+        let list = StepList {
+            session,
+            task,
+            attachment: self.attachment.clone(),
+        };
+        let mut batch = list.batch(&db, &turn)?;
+        let written = batch.write_chat(&mut db, &turn, pending, &calls);
+        if !batch.entries.is_empty() {
+            Self::verify(&batch.list.task, &turn, &calls, &batch.entries)?;
+            self.reconcile(
+                &mut db,
+                &batch.list.session,
+                &batch.list.task,
+                &turn,
+                batch.entries,
+            )?;
         }
-        let permit = PlanTurnPermit::from_host(&session, &task, &self.attachment, &turn)?;
-        let mut entries = Vec::new();
-        let mut conflicts = 0;
-        let written = (|| {
-            for (index, write) in pending.writes.into_iter().enumerate() {
-                let (call, goal) = calls.get(index).ok_or(StepFailure::Unverified)?;
-                let (request, count) =
-                    write.request(&turn, index as u32, head.as_ref(), call, Some(goal))?;
-                let result = db.plan_commit(
-                    &session,
-                    &permit,
-                    &task,
-                    head.as_ref().map(|v| &v.reference),
-                    request,
-                )?;
-                head = Some(result.view.clone());
-                entries.push(result.view);
-                conflicts += count;
-            }
-            pending.failure.map_or(Ok(()), Err)
-        })();
-        if !entries.is_empty() {
-            Self::verify(&task, &turn, &calls, &entries)?;
-            self.reconcile(&mut db, &session, &task, &turn, entries)?;
-            if conflicts > 0 {
-                tracing::debug!(
-                    count = conflicts,
-                    "stored steps kept a different frozen check"
-                );
-            }
+        let conflicts = written?;
+        if conflicts > 0 {
+            tracing::debug!(
+                count = conflicts,
+                "stored steps kept a different frozen check"
+            );
         }
-        written
+        Ok(())
     }
 
     fn verify(
@@ -273,12 +249,14 @@ impl Target {
         calls: &[(Call, GoalDecisionStamp)],
         entries: &[PlanView],
     ) -> Failure {
-        for (index, entry) in entries.iter().enumerate() {
+        // A restart can leave only the suffix of this turn in the store.
+        for entry in entries {
             let r = &entry.value.request;
-            let (call, goal) = calls.get(index).ok_or(StepFailure::Unverified)?;
+            let (call, goal) = calls
+                .get(r.occurrence.ordinal as usize)
+                .ok_or(StepFailure::Unverified)?;
             if entry.value.task != *task
                 || r.occurrence.turn_id != turn
-                || r.occurrence.ordinal as usize != index
                 || r.provider_call_id != call.id
                 || r.input_json != call.input
                 || r.result_text != call.result
@@ -323,7 +301,7 @@ impl Target {
         let bytes = source_prefix(&attachment, sealed.length)?;
         ensure!(
             authority::digest(&bytes) == sealed.digest,
-            "chat transcript changed"
+            StepFailure::TranscriptChanged
         );
         let start = usize::try_from(begin.start_length)?;
         let span = recording::records(&bytes[start..])?;

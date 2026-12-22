@@ -1850,6 +1850,8 @@ impl Tool for TodoTool {
                     "A declared plan check was not run; completion remains unverified.".into(),
                 );
             }
+            #[cfg(feature = "memory-prototype")]
+            let sink = self.step_sink.get(&PlanKey::of(ctx));
             if let Some(feedback) = &ctx.plan_feedback {
                 let mut feedback = feedback.lock().unwrap_or_else(|e| e.into_inner());
                 let mut verified = ctx.verified_steps.lock().unwrap_or_else(|e| e.into_inner());
@@ -1863,15 +1865,19 @@ impl Tool for TodoTool {
                 // Keep the snapshot and its place in this batch together under
                 // the ordinary list lock. No store access on the tool path.
                 #[cfg(feature = "memory-prototype")]
-                if let Some(sink) = self.step_sink.get(&PlanKey::of(ctx)) {
+                if let Some(sink) = sink {
                     sink.observe(ctx, &input, &feedback, &contribution, || {
-                        memory::snapshot(tracked)
+                        memory::board_snapshot(tracked)
                     });
                 }
                 feedback.steps.extend(contribution.steps);
                 feedback.decisions.extend(contribution.decisions);
                 findings.extend(guidance);
             } else {
+                #[cfg(feature = "memory-prototype")]
+                if let Some(sink) = sink {
+                    sink.feedback_off(ctx);
+                }
                 tracked.observations.clear();
             }
             (findings, tracked.plan.clone())

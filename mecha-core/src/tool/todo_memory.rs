@@ -101,7 +101,10 @@ impl TodoTool {
         })
     }
 }
-pub(super) fn snapshot(tracked: &Tracked) -> PlanSnapshot {
+// A board run can cross a store generation within a batch. Start each
+// write with just its live declarations. The writer adds the history of
+// the generation it actually commits to, including any earlier freezes.
+fn live_plan(tracked: &Tracked) -> PlanSnapshot {
     PlanSnapshot {
         serves: tracked.plan.goal.as_ref().map(ToString::to_string),
         items: tracked
@@ -120,6 +123,32 @@ pub(super) fn snapshot(tracked: &Tracked) -> PlanSnapshot {
                 expect_calls: i.expect_calls,
             })
             .collect(),
+        declarations: Default::default(),
+    }
+}
+
+pub(super) fn board_snapshot(tracked: &Tracked) -> PlanSnapshot {
+    PlanSnapshot {
+        declarations: tracked
+            .plan
+            .items
+            .iter()
+            .filter_map(|item| {
+                Some((
+                    item.content.clone(),
+                    PlanCheckDeclaration {
+                        check: item.check.clone()?,
+                        frozen: item.status == Status::Completed,
+                    },
+                ))
+            })
+            .collect(),
+        ..live_plan(tracked)
+    }
+}
+
+fn snapshot(tracked: &Tracked) -> PlanSnapshot {
+    PlanSnapshot {
         declarations: tracked
             .checks
             .iter()
@@ -133,6 +162,7 @@ pub(super) fn snapshot(tracked: &Tracked) -> PlanSnapshot {
                 )
             })
             .collect(),
+        ..live_plan(tracked)
     }
 }
 pub(crate) fn validate_durable_request(request: &PlanCommitRequest) -> Result<()> {

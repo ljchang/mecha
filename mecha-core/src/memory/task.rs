@@ -312,6 +312,25 @@ pub(super) enum FailurePoint {
 }
 
 impl Memory {
+    /// Only a tombstone proves erasure. An absent row, conflicting payload
+    /// or failed authorization must never allow a host to infer it.
+    #[cfg(feature = "memory-prototype")]
+    pub(crate) fn task_operation_forgotten(
+        &self,
+        session: &TaskSession,
+        operation: &TaskOperationId,
+    ) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        session_check(&tx, &self.instance, session)?;
+        let forgotten = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_operation WHERE operation_key=?1 AND state='forgotten')",
+            [session.operation_key(operation)?],
+            |r| r.get(0),
+        )?;
+        tx.commit()?;
+        Ok(forgotten)
+    }
+
     /// Explicit keyed v8 -> v9 migration. Opening a file never calls this.
     pub fn enable_session_tasks(&mut self) -> Result<()> {
         self.migrate_tasks(FailurePoint::None)
