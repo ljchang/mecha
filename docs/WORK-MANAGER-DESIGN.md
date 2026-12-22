@@ -4,11 +4,14 @@ Design of 2026-12-17. It is the owner's direction from one long
 conversation that day, written down so it can be ruled on. **§12 says
 which decisions are ruled, and §13 which steps are built.** Since
 2026-12-18 this design and `AUTOPILOT-DESIGN.md` are built as one
-sequence, on the owner's word; §13 is that sequence.
+sequence, on the owner's word; §13 is that sequence. §9.1, how work on
+a mail thread is agreed before it starts, was added on 2026-12-19 with
+decisions W10 to W23, the last of them ruled on 2026-12-20.
 
-It follows three web research passes (what AI assistants call a project,
-the evidence on tags against folders, and thirty years of systems that
-grouped mixed work under one activity), a read of the live board's
+It follows four web research passes (what AI assistants call a project,
+the evidence on tags against folders, thirty years of systems that
+grouped mixed work under one activity, and, for §9.1, products that
+turn an email into work handed to an agent), a read of the live board's
 timestamps, and a read of the designs this one touches. Where a rule is
 borrowed or measured, it says from where. The research summary and the
 board's figures are kept outside the repository, because aggregates of one
@@ -189,12 +192,17 @@ no design changes what an unattended run may do. This one does not.
   a word that is not the owner's, and changes every reader of a close
   in the same pull request. A model's word never closes a task.
 
-What text reaches a manager run is unchanged. A run seeded from mail gets
-the typed extraction and a pointer, never the prose (`MAIL-UX-DESIGN.md`
-§0, D4 of `TASK-AGENT-DESIGN.md`). A task an automatic mail rule makes
-is named by the harness from typed slots (`MAIL-RULES-DESIGN.md` §7).
-The manager changes how often runs start, so it changes how often these
-rules are exercised, and they are the reason it is safe to.
+What text reaches a manager run is unchanged, with one exception. A run
+seeded from mail gets the typed extraction and a pointer, never the
+prose (`MAIL-UX-DESIGN.md` §0, D4 of `TASK-AGENT-DESIGN.md`). The
+exception is a job started from an agreed brief: its seed is a brief a
+model wrote and the owner read, and §9.1 says why. The sender's own
+prose still never reaches it. What does is a model's text, derived from
+that prose, which the owner read first, and it is that read which makes
+it safe. A task an automatic mail rule makes is named by the harness
+from typed slots (`MAIL-RULES-DESIGN.md` §7). The manager changes how
+often runs start, so it changes how often these rules are exercised, and
+they are the reason it is safe to.
 
 One path is not yet covered. A task the owner makes with `t` on a thread
 is named from the classifier's one line or the subject, which a sender
@@ -250,11 +258,14 @@ One card for a task wherever it shows. Opened, it has four parts.
   proceeded on, the one line a failed attempt leaves (§4). A model wrote
   these, and on a task seeded from a mail thread they derive from what a
   third party sent. So they carry the run's taint badge, and when
-  outside content was in the run's conversation they sit behind the
-  same warning a parked question does today. They are never copied into
-  Activity, the bell or the log. This keeps both promises: §4 puts the
-  plan in front of the owner, who must be able to read it to approve
-  it, and Activity stays words the harness chose.
+  outside content was in the run's conversation they sit behind the same
+  warning a parked question does today. (One narrowing, W22: a mail
+  job's brief draws its steps and done-when line with a provenance mark
+  instead of that warning, §9.1; text about to leave keeps it.) What
+  mecha wrote is never copied into Activity, the bell or the log. This
+  keeps both promises: §4 puts the plan in front of the owner, who must
+  be able to read it to approve it, and Activity stays words the harness
+  chose.
 - **One comment box.** What a comment does depends on the run:
 
   | Run | A comment |
@@ -379,6 +390,388 @@ auto-nudging. That stands for threads nobody acted on. A reply-owed
 thread is one the owner did act on, and its return is the thing they asked
 for.
 
+### 9.1 The work row: a brief agreed beside the thread
+
+Added 2026-12-19, from the owner's conversation that day; W16 to W23
+were ruled the day after. In the words of `AUTOPILOT-DESIGN.md` §3 the
+work here is a task producing runs; "job" below means that task and its
+runs together. It is this section's shorthand only: it is not a word for
+the web app's labels, and it is not `jobs.rs`, a tool's slow half, which
+keeps the word in code. §9 says a thread can wait on work. This says how
+that work is agreed: in Mail, beside the thread, before a run starts.
+The owner's words: "I don't think just passing a string instruction is
+enough for the email interface because there needs to be a way to
+interactively create a plan and agree on the deliverable."
+
+A web research pass came first: mail clients with an agent beside the
+thread, how agents and people agree a plan, agents that write to other
+people, how status returns to where work began, and the published
+evidence. Its report is kept outside the repository with this design's
+others. **No product it found does the whole loop.** The pieces exist
+apart, and five parts of what follows had no precedent it could find:
+the three-step offer on a message, a typed brief, a preview with blanks,
+answers from other people folded into one reply, and a job's status on
+the thread it came from. Coverage was uneven, and where a line below
+rests on that pass it names the source.
+
+**The row.**
+
+- **It sits below the inbox list and the open thread, across both**
+  (W14). Three layouts were drawn for the owner, who chose this one
+  over a third column: the open row shows four things (the preview,
+  the plan, the outgoing messages and the chat), and a row lays them
+  side by side where a column stacks them and squeezes the chat.
+- **Three states, one place.** At rest it is one line holding an offer.
+  Opened it is the brief. While a job runs it is one line of status.
+  The cost is reading height while it is open, so its height is the
+  owner's to drag, and on a phone it is a full-screen tab (W20).
+- **It is the card §6 describes, once that is built.** The aim is one
+  component with two doors: opened from Mail it sits beside its thread,
+  opened from Autopilot beside its run, and the row's chat is §6's
+  comment box with the same four routes. Today there are two cards.
+  `TaskCard.svelte`, the board's, has the box over the three routes
+  that exist (`commentAction` in `task-view.js`: steer, answer, and
+  start or reopen). `RunCard.svelte`, the run feed's, has none. So the
+  row reuses the board card's box and adds the fourth route, the
+  options a brief opens with.
+- **One identity per thread, in its account.** The offer, the brief and
+  the job are one item keyed to the thread. A thread is keyed by account
+  and thread id together, as `mail_events.rs` keys it: two accounts can
+  each hold a thread with the same id. Declining the offer drops the
+  brief; dropping the task stops the run. Gmail's suggested to-dos work
+  this way (AI Inbox, 2026): removing the to-do cancels the agent's
+  task.
+
+**The ladder: offer, plan, preview.** The owner asked for three steps:
+mecha offers a named piece of work, then shows its plan, then shows
+what the end product would look like. Each is cheaper to refuse than
+the next.
+
+- **The offer is harness words.** It is written from the shape the
+  capture reading returned (§3), a closed set. For a mail thread that
+  reading is given triage's typed verdict and never the message. The
+  offer is fixed words because the thread is the sender's text and a
+  line drafted from it would be the sender's words in mecha's voice. An
+  email summary has been made to show a forged warning from hidden text
+  in the message (reported of Gemini, July 2025; read in summary only).
+- **Offers are rare and quiet** (W18). In one study of unasked
+  suggestions about a third went unnoticed, and in another most people
+  preferred proactive help until it came more often (Pu et al. and Chen
+  et al., CHI 2025; both on programming). So an offer shows only on a
+  thread triage read as `respond` or as carrying a request, one offer a
+  thread. Today that is the same expression as
+  `mail_triage::needs_body`, which answers a different question (whether
+  to fetch the whole body), so the offer takes a predicate of its own
+  and a change to one does not move the other. It does not ring, and it
+  expires when the thread is acted on. **An offer nobody saw is not a
+  refusal**, and the log keeps the two apart.
+- **The plan and the preview are written only after the owner takes the
+  offer.** No model time is spent planning for mail the owner would have
+  ignored.
+
+**The brief.** A typed record, never a prompt string.
+
+| Field | Holds |
+|---|---|
+| Deliverable | one of a closed set: a reply on this thread, a new message, a report, a decision laid out |
+| Goes to | for a reply or a new message, each address it would be sent to, written out; for a new message its subject too |
+| Preview | the deliverable as it would read, with a named blank for each thing not yet known and where it will come from |
+| Steps | the parts, in order, and who does each: mecha, the owner, or a wait |
+| People to ask | each recipient as a typed address, and the literal message to them: its subject, its body, and any file it carries, shown as the outbox's card shows one: where it came from, its name, its size and its `sha256` |
+| Done when | the harness-observed fact that closes the task (W4), such as the reply sent. The shape names the kind of fact; a model chose which thread or item it points at, which is why the line is marked |
+
+- **The preview leads and the steps fold beneath it.** The one sizeable
+  study of plan editing found that people did edit plans and that
+  editing did not improve results and raised workload (He et al., CHI
+  2025, 248 crowd workers on tasks that were not their own). A smaller
+  one found people use a plan to state preferences and find plans too
+  wordy (Magentic-UI, 2025, 12 people). Nothing compares editing a
+  preview with editing a plan, so this is the part to measure first.
+- **A job the owner starts with Start is the owner's run**
+  (`StartedBy::Owner`), so a failure rings and the bell's active hours
+  apply. The manager's quiet rule (§4) is for work nobody asked for.
+- **Start is the agreement, and it fixes the brief.** Content that
+  arrives later, such as another person's answer, fills a blank. It
+  cannot add a step or a recipient. A change to either is an ask (§5).
+- **A draft addressed outside the brief is refused, by comparing
+  addresses, and raised as one `approve` ask.** No model takes part.
+  The sets it is compared with are the addresses under *People to ask*
+  for a request and under *Goes to* for the deliverable, both read by
+  the owner at Start. An address that is only on the incoming thread,
+  such as one the sender copied in, is in neither unless the brief
+  wrote it out. Where the check runs depends on the draft:
+  - **A new message names its recipients in its arguments**, in `to`,
+    `cc` and `bcc`, so it is checked when it is staged, before the
+    work goes on. All three are compared: the helpers a reply's check
+    uses read `to` and `cc` only, and `bcc` is the one field whose
+    addresses show nowhere on the thread. **Which set it is held to
+    is the harness's to know, never read off the call**, since a
+    deliverable sent as a new message and a request look the same in
+    their arguments. A planned request is never staged by a run: the
+    harness stages it from its row when the brief is agreed, and the
+    draft carries that row's id. So a new message a run stages is
+    either the deliverable or a request the brief did not plan. It is
+    held to *Goes to* alone, and only where the brief's deliverable
+    is a new message; anything else is the one `approve` ask, an
+    address under *People to ask* included. The two sets are never
+    joined.
+  - **A forward is refused for a job started from a brief.** It
+    names a thread and an address the model wrote, and carries the
+    sender's message and attachments as they are. No deliverable in
+    the brief's set is a forward, so nothing is lost.
+  - **A reply names a thread and no address**, and staging fetches no
+    thread, so it cannot be checked there. It is checked on the release
+    card, which is the owner's act in any case. The card shows who the
+    reply reaches as the thread stands then (`held_recipients`), and the
+    release is held to exactly that list as it is today
+    (`expect_recipients`): if the thread moves again before the send,
+    mecha-mail refuses and the owner reads it again. The brief's *Goes
+    to* is what the card compares with. A job that waited on other
+    people will often find the thread has gained a message, so a
+    difference is common and is not a fault. Each address the reply
+    would reach that the brief did not write out is named on the card
+    and must be accepted by itself before Release works; one click does
+    not cover it. The reply is never sent to a cut-down list. For a job
+    started from a brief the harness always passes the list, which is
+    optional today. A new message refused at staging is marked on the
+    release card as well, once its ask is answered. That mark is a
+    second check and never the first: it is what an injection hopes the
+    owner clicks past.
+- **The end is checked against the blanks.** Each blank is either
+  filled from the source the brief named for it (the reply on one
+  outreach thread, one tool's result) or still shown as a blank in the
+  staged draft. A fill from anywhere else leaves it a blank. The
+  sender's own message is a recorded result too, so "any recorded
+  source" would let a value the sender planted pass as filled. A blank
+  is never written over with a guess. This is the question `grounding.rs`
+  answers, and the check is built on it. One job is several runs, so a
+  source is looked up in everything the item's sessions ever held
+  (`Session::messages_ever`) and never in a live conversation, where
+  a compacted result is only a marker that it went stale. That walk
+  reads one transcript today; reading across an item's sessions is new
+  code the step writes.
+
+**The planning conversation.**
+
+- **It reads the thread's own words** (W13), through the mail tool, as
+  any chat that opens a thread does, and it is armed from that read.
+  This does not reopen the first settled decision of
+  `MAIL-UX-DESIGN.md` §0: the harness still puts no prose into any
+  prompt (`Record::for_privileged_run`). The model reads the message by
+  a call it makes, and the taint records it.
+- **What it writes is marked by field.** Everything in the brief
+  derives from what a third party sent, so a warning on every line
+  would be a warning on none. The fields that decide what leaves and
+  to whom keep the full warning §6 describes: the preview, each
+  message to a person, and every address, under *People to ask* and
+  under *Goes to*. An address is shown whole, never as a display name
+  alone, since a lookalike address is the lever an injected thread
+  has. The deliverable's kind is one of four harness words and needs
+  no mark. The steps and the done-when line take one small
+  provenance mark instead (W22). That is a ruling about more than
+  how the row looks: the steps are also what the run is told to do
+  (the next bullet but one), and the owner's read of them is the only
+  gate on that instruction. What bounds a step the owner read past is
+  not the mark but the arming (W23), the fixed brief, the address
+  checks and the blanks check. The record keeps the brief as offered
+  and as approved, so how often a step is edited before Start can be
+  read from it.
+- **It fills the brief and sends nothing**, the shape `mail_write` has
+  with the compose form.
+- **The prompt is the approved brief, and every run the item starts
+  is armed on both counts before its first turn**: it holds private
+  data and it holds outside content. This is a property of being
+  started from a brief. It is not read off the planning conversation's
+  recorded taint, which could be missing a count, or missing
+  altogether for a brief made from a template. It holds for the run
+  Start begins and for each wake after it: a wake is a new
+  conversation, and would otherwise start clean with the same
+  model-written prompt.
+- **Nothing carries that mark today, so the Start step writes it.** The
+  work is a task producing runs (§3 of `AUTOPILOT-DESIGN.md`), and a
+  task's run begins from an empty taint; it has one only when it resumes
+  a session. `Trigger::prompt_taint` does this for a schedule's run and
+  nothing reads it for a task's. So the mark is recorded on the item
+  with the brief, and the path that starts a task's run reads it before
+  the first turn. **The mark can only arm; its absence never clears.**
+  An item that holds a brief and no readable mark (a write that stopped
+  between the two, an item from an older build, a field this build does
+  not know) starts its runs armed all the same, and an item whose record
+  cannot be read at all does not start. Unknown is never clean, as
+  `carried_taint` already rules for a proposal with no recorded taint.
+  The owner read the brief, so this is stricter than the owner's own
+  accept in `TRIFECTA.md`, and the opposite of the nearest existing
+  code: `job_proposal::trigger_for` gives a prompt the owner accepted no
+  taint, and `carried_taint` gives none where the record shows no
+  outside content. A Start built on either would run a model-written
+  prompt for a turn with `http_fetch` still open. A test holds that a
+  run started from a brief is armed before its first turn whatever the
+  planning conversation recorded, a second holds it for a wake, and a
+  third for an item whose mark is missing or unreadable.
+- **This changes D4 of `TASK-AGENT-DESIGN.md` for these jobs only.** D4
+  says no model writes a run's seed, because a model-written seed is
+  an unreviewed instruction entering a privileged run. The brief is
+  written by a model that read the sender's words, so it is a
+  model-written seed. D4's objection does not hold for it: the owner
+  reads the brief itself before Start, and the run it starts is
+  armed from its first turn, so it is not privileged. D4's amendment
+  counts arming a run before its first turn as a harm; here it is
+  done on purpose, and it is what the exception rests on. Every other run
+  keeps D4 as it stands.
+
+**What the job may do** is §4's, unchanged, and `TRIFECTA.md` holds the
+map. A job started from mail holds private data and outside content from
+its first turn. It reads, it searches through the blind backends at
+quick depth, it writes a report into its own folder, and everything it
+would send is staged, a reminder included (W17). One thing mail asks for
+often is refused: opening a link the message carries, since `http_fetch`
+takes a URL the model writes. A tool that opens a message's link by its
+position could be argued as `mail_message_pdf` was
+(`effect::fetches_fixed`), and that argument is `EGRESS-DESIGN.md`'s to
+make before anything is built (W19). It starts from one difference: that
+tool lets the model choose only which message, where this one would let
+it choose among links the sender planted, and a sender who sets the
+choices can make the choice carry something.
+
+**Asking other people, and waiting.**
+
+- **By email only.** Slack direct messages are not in this (W12).
+- **Planned requests are written into the brief**: the recipient and the
+  literal message, read by the owner before Start. They are staged as
+  drafts when the brief is agreed, and **Start is the owner's release of
+  all of them at once** (W16). No run sends them. Start stands in for
+  the outbox's own card, where the owner reads a draft's exact
+  arguments, so the two must be the same bytes: the harness writes each
+  staged request from its row in the brief and nothing redrafts it, and
+  at Start a draft that differs from its row is refused. A test holds
+  that the row and the staged arguments are equal, over every argument
+  the draft has: a subject or a carried file the row does not show is a
+  difference. A carried file is pinned when its request is staged
+  (`carried::pin`), and the row shows the pin's fields, the path among
+  them, since a name alone is the one field two different files can
+  share. A request the run finds it needs later is one `approve` ask.
+- **One request per person, each on its own thread.** So the item holds
+  several references: the thread it came from, each outreach thread,
+  the run, the staged drafts and the deliverable.
+- **A reply is matched by the harness, by account and thread.** A reply
+  from the person asked wakes the work as a follow-up does (§4), in a
+  run marked `StartedBy::FollowUp` (W21). **No record of this exists
+  yet.** `mail_events.rs` writes two words: `classified`, for a thread
+  arriving in the inbox, and `replied`, for mecha's own reply released
+  through the outbox. Neither is another person's answer arriving on a
+  thread mecha started, and a release of anything but a reply writes no
+  line at all (`reply_target` knows one tool). So §9.1 needs four new
+  words in that log, each written by the harness from ids and never from
+  a message's text, and each landing in the step that first does the
+  thing: *a request sent* and *an answer arriving on an outreach
+  thread*, in the request step; *a nudge sent*, in the nudge step,
+  written when the owner releases it; and *a deliverable sent as a new
+  message*, in the Start step, since only a reply has a word today. The
+  log is built to take a new word: an older build counts it as unknown.
+  Each wake is its own run: its own row on Autopilot, its own bell
+  decision. So **the item groups its runs**, and the feed does not. A
+  reply is outside content arriving in an armed conversation, which is
+  why the brief is fixed first.
+- **Not every message on an outreach thread wakes the work.** The
+  match is by thread, so anyone who can reply on that thread could
+  start a run, and nothing would bound how many. So only a message
+  from the person asked wakes it, once for each request, and anything
+  else on the thread becomes one ask of the owner (W21). "From the
+  person asked" is a comparison the harness makes, the message's
+  sender address against the address the brief named for that
+  request, whole and exact. A sender address can be forged, and the
+  rule does not rest on it being true: a forged answer buys one run
+  for that request, and the run is armed, so every send it makes is
+  staged for the owner. **The asks are bounded too: one open ask for
+  each outreach thread.** A message that does not wake the work (from
+  someone else on the thread, an automatic reply, or a second answer
+  from the person asked once their one wake is spent) joins the ask
+  already open for that thread and raises no new one, and the bell
+  rings for the first only. So a thread can cost the owner one run
+  for each request and one ask at a time, however many messages
+  arrive on it. A second answer the owner wants used is theirs to
+  send on: the ask's act starts the next run, as the owner's.
+- **Waiting on a named person is its own state**, shown with the name
+  and since when, apart from waiting on the owner. It is the item's
+  state, derived from the events on its outreach threads (the request
+  released, and the new word for an answer arriving). The name comes
+  from the brief, joined by account and thread id: a mail event line
+  holds no address. The brief always records its account, so each of
+  the four new words is written with it, every time. Today's
+  `replied` line may leave the account out; these may not, and nor
+  may a `replied` line written for a job started from a brief, which
+  is how the commonest deliverable is recorded. A line of
+  theirs that arrives without one is a fault the reader reports, and
+  never a line it skips: skipped, a request would not show as waiting,
+  or an answer would never end the wait. It is not a
+  run's: the run that sent the request has ended, and `Conclusion`
+  gains no word for it. No product the research found draws the two
+  apart.
+- **A nudge is fixed wording, staged like any other draft** (W17).
+  No model writes it, and it still waits for the owner's release:
+  nothing here is sent without one. So a job that needs a reminder
+  costs a third act.
+- **The reply to the sender is always the owner's release.** The person
+  who wrote the message is the one recipient an injection wants.
+- **The aim is two acts per job**: Start, and sending the finished
+  reply. Both are things the owner would read anyway. The documented
+  failures elsewhere were sends an agent made where "ask first" was an
+  instruction and not a gate (Instinct, August 2026); here the gate is
+  the outbox.
+
+**Status.**
+
+- **Derived from the record, in closed words**, as `Conclusion` is. On
+  the thread's line in the inbox it is a chip; in the row it is the
+  status line; on Autopilot it is the run's row, and each links to the
+  other.
+- **What needs the owner says which kind it is**: a question, a message
+  to approve, or the finished deliverable to read. §5's kinds already
+  hold the first two apart.
+- **Asked in chat, status is answered from the record**, never from the
+  run's account of itself. A message typed to a live run steers it (§6).
+
+**The record.** From the first build, since the log cannot be made
+afterwards (§10): the offer and what became of it; the brief as
+proposed and as approved, by which fields changed; the deliverable as
+staged and as sent; each request sent, answered and nudged; each ask
+and how long it waited. Ids, closed words, counts and times, as
+`mail_events.rs` keeps, and never the text. Anything counted per job is
+counted by item and never by run row, since one job is several runs.
+
+- **Each of an offer's words has an act behind it.** *Shown* is written
+  when the row draws the offer with its thread open. *Taken* and
+  *declined* are the owner's two buttons. *Expired* is written when the
+  thread is acted on with the offer still open, and dismissing the
+  thread is one such act: it writes *expired*, never *declined*, and
+  drops a brief that has not started. It does not stop a job already
+  running, which only dropping the task does. An offer made and never
+  shown is exactly that: a line for the offer and no *shown* line. A
+  reader calls it not seen, and never counts it with the refusals.
+  Nothing is written for the owner not looking.
+- **Two stores, named per line.** What is about the item goes in the
+  item's state log, which is mecha-graph's task log (§10): the offer
+  and its words, the brief proposed and approved, each ask. What is
+  about a thread goes in `mail_events.rs`: each request sent, answered
+  and nudged, and the deliverable sent. The deliverable as staged is
+  the outbox's own record of the draft and needs no new line.
+- **"Declined" is the offer's word, because "dismissed" is taken.**
+  It is the thread's own state (§9), behind the Dismiss button on the
+  open thread, and a reminder's. Old run verdicts carry it too.
+
+**What the record is for.**
+
+- **It makes kinds of work countable**: declining a review, booking an
+  appointment, filing a fact, seeing a reference letter through.
+- **`attempts.rs` reads the verdict** off what the owner did (§11).
+- **A kind approved unchanged several times may be offered as a
+  template.** Turning a kind from *offer* to *do* stays the owner's act
+  (§3).
+- **§11's provenance rule stands.** These sessions read outside
+  content, so nothing from them enters the rule store. Whether a brief
+  may feed the code library's outside tier (`ARCHITECTURE.md`) is not
+  decided here.
+
 ## 10. Measurement
 
 **One log of state changes.** Each line: the item, from, to, who, where,
@@ -473,8 +866,11 @@ corrected.
 
 ## 12. Decisions for the owner
 
-Each has a recommendation. W1 to W5, W8 and W9 were ruled by the owner on
-2026-12-18, and W6 and W7 on 2026-12-19. None is open.
+An open decision carries a recommendation, and a ruled one the choice
+it was made over. W1 to W5, W8 and W9 were ruled by the owner on
+2026-12-18, W6, W7 and W10 to W15 on 2026-12-19, and W16 to W20 on
+2026-12-20. W21, W22 and W23 were ruled later on 2026-12-20, each as
+recommended. No decision here is open.
 
 **W1. Does mecha start work on a capture without being asked?**
 **Ruled 2026-12-18: the recommendation. Every capture is read; work starts unasked only for shapes the owner has turned to *do*, and every other shape offers.**
@@ -539,8 +935,83 @@ D4 of `AUTOPILOT-DESIGN.md` keeps notifications inside the web app.
   (recommended to start).
 - Reopen D4 for reminders only.
 
-**Earlier rulings this changes**, to be confirmed with the decisions
-above:
+**W10. How is work on a mail thread agreed?**
+**Ruled 2026-12-19: interactively, as a plan and a deliverable the owner agrees before the run starts (§9.1). An instruction string is not enough.**
+The other choice was the instruction string a task takes today.
+
+**W11. Does mecha propose the work?**
+**Ruled 2026-12-19: yes, in three steps the owner can refine: the offer, the plan, and what the end product would look like. The owner approves the launch.**
+The other choice was that the owner starts every piece of work by
+asking.
+
+**W12. Does a job ask other people over Slack?**
+**Ruled 2026-12-19: not now. Email only.**
+The other choice was Slack direct messages as well.
+
+**W13. Does the planning conversation read the message's own words?**
+**Ruled 2026-12-19: yes.** The other choice was the typed extraction
+alone, which is safer and plans vaguely. §9.1 says what the choice
+costs and what it leaves unchanged.
+
+**W14. Where does the work sit in Mail?**
+**Ruled 2026-12-19: a row below the inbox list and the thread, resting as a one-line offer.** Chosen from three drawn layouts, over a third
+column.
+
+**W15. May a job send to a recipient the owner trusts without asking?**
+**Ruled 2026-12-19: not in the first build; decide once the system has been used.** The log (§9.1) will say how many approvals a job takes.
+The cost if it is ever allowed: a crafted message could get words of
+its choosing sent to that person in the owner's name.
+
+**W16. Does Start send the requests written into the brief?**
+**Ruled 2026-12-20: yes. Start is the owner's release of every request the brief shows.**
+The other choice was each request staged and released by itself, which
+is how every other send here works.
+
+This is the ruling with the most security weight. The
+recipients in a brief are named by a model that read the sender's
+words, so Start releases, at once, several messages to
+destinations a tainted model chose. What makes yes defensible is that
+the owner reads each recipient and each message itself, and not a
+summary of them. The check on later drafts compares against that same
+list, which a model wrote and the owner approved.
+
+**W17. Does a nudge go without approval?**
+**Ruled 2026-12-20: no. A nudge is a staged draft like any other, and nothing is sent without the owner's release.**
+§14's refusal of automatic sending stands with no exception. The
+recommendation had been yes for a nudge in fixed wording to a
+recipient the brief named. It met only one of the two counts
+`TRIFECTA.md` sets for a send with no model in it: the wording was
+fixed, but the address came from a brief a model wrote.
+
+**W18. Which threads get an offer?**
+**Ruled 2026-12-20: only a thread triage read as `respond` or as carrying a request, one offer a thread, never a ring.**
+The other choice was every thread the capture reading can name a
+shape for.
+
+**W19. May a job open a link the message carries?**
+**Ruled 2026-12-20: not until `EGRESS-DESIGN.md` holds the argument for a tool that takes a position and no URL.**
+The other choice was never.
+
+**W20. The row's behaviour.**
+**Ruled 2026-12-20: its height is the owner's to drag, it shrinks to a status line while a job runs, and it is a full-screen tab on a phone.**
+The other choice was a fixed height.
+
+**W21. What may wake a waiting job?**
+**Ruled 2026-12-20: only a message from the person asked, once for each request. Anything else on that thread becomes one ask of the owner.**
+The other choice was any message on an outreach thread.
+
+**W22. Does every line of a mail job's brief sit behind §6's warning?**
+**Ruled 2026-12-20: no. The preview, each message to a person and every address keep the warning, since they decide what leaves and to whom. The steps and the done-when line take one small provenance mark.**
+The other choice was the warning on every line.
+
+**W23. Does a job started from a brief start armed?**
+**Ruled 2026-12-20: yes. Start marks the job as holding private data and outside content before its first turn, whatever the planning conversation recorded. Every send is staged and `http_fetch` is refused from the first turn.**
+It is the premise W10's change to D4 rests on. The other choice was a
+clean start, as any prompt the owner read and accepted has today,
+armed when the job first reads the thread: a model-written prompt
+would then run for a turn with nothing refused.
+
+**Earlier rulings this changes:**
 
 | Ruling | Said | Becomes |
 |---|---|---|
@@ -552,11 +1023,17 @@ above:
 | D6, `TASK-AGENT-DESIGN.md`; §5.4, `GOAL-SYSTEM-DESIGN.md` | only the owner closes a board task | W4: also a harness-observed fact the shape names |
 | J4, `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` | Jobs is a Tasks sub-tab | Autopilot takes it, as that design proposed |
 | D5, D6, `AUTOPILOT-DESIGN.md` | open | §5 |
+| §6, this design | what mecha wrote in a run that held outside content sits behind a warning | W22: in a mail job's brief the steps and done-when take a provenance mark; text about to leave keeps the warning. The marked fields are also the run's seed (the D4 row below) |
+| `AUTOPILOT-DESIGN.md` §3 | "job" is kept only for `jobs.rs` | §9.1 uses it as shorthand for a task and its runs, in this document's prose only; no label and no symbol takes it |
+| D4, `TASK-AGENT-DESIGN.md` | no model writes a run's seed | W10 and W23: a job started from a brief is seeded by it; the owner approved the brief and the run starts armed (§9.1). Unchanged for every other run |
 
-Unchanged, and relied on: the typed extraction (`MAIL-UX-DESIGN.md` §0),
-D3 to D5 and D11 of `TASK-AGENT-DESIGN.md`, R6 and §14 of
-`MAIL-RULES-DESIGN.md`, §6 of `LEARNING-AUTONOMY-DESIGN.md`, and that
-only the owner authors the charter, a project or a rank.
+Unchanged, and relied on: the owner's own accept of a proposed job in
+`TRIFECTA.md`, which still starts clean (W23's armed start is a task's
+run, a case beside it and no narrowing of it), the typed extraction
+(`MAIL-UX-DESIGN.md` §0), D3, D5 and D11 of `TASK-AGENT-DESIGN.md`, D4
+outside W10, R6 and §14 of `MAIL-RULES-DESIGN.md`, §6 of
+`LEARNING-AUTONOMY-DESIGN.md`, and that only the owner authors the
+charter, a project or a rank.
 
 ## 13. Build order
 
@@ -645,6 +1122,44 @@ that design, it says so, and it is built once.
 12. **Retire the old Tasks sub-tabs**, which is step 8 of the Autopilot
     design.
 
+§9.1 adds to steps 6 to 8 and is built with them, in this order, each
+its own pull request:
+
+1. **The brief's record and its log lines**, with nothing reading
+   them. This is also a pull request in mecha-graph, since the item's
+   lines are new events in its task log (step 1's rule), of a kind that
+   log does not hold yet: an offer shown is not a move from one status
+   to another.
+2. **The row**, showing an offer and a brief it cannot yet start.
+3. **The planning conversation** filling the brief.
+4. **Start.** The brief as the prompt; the mark that arms every run the
+   item starts, read by the path that starts a task's run, written in
+   the order `open_run` in `commands/trigger.rs` already keeps for a
+   schedule's run (the taint record lands on the transcript before the
+   brief does, and a failed append fails the start, so a session picked
+   up from its transcript never reads clean), with a test for the first
+   run, one for a wake, and one for an item whose mark is missing or
+   unreadable; the blanks check with its walk across an item's sessions;
+   the reply or new message staged; and the word for a deliverable sent
+   as a new message.
+5. **Requests to other people and the wait for their answers**, which
+   begins with the words for a request sent and for an answer arriving
+   on an outreach thread (`mail_events.rs` has neither today).
+6. **The nudge**, as a staged draft in fixed wording (W17).
+
+**Three rulings of 2026-12-20 set what three of these steps build.** The
+planning step draws the brief as §9.1 marks it by field: §6's warning on
+the preview, each message to a person and every address, a provenance
+mark on the steps and the done-when line, and no mark on the
+deliverable's kind (W22). Start arms the item's runs (W23). In the
+request step, an answer from the person asked wakes the work once for
+each request, and any other message on an outreach thread is an ask of
+the owner (W21).
+
+None of it starts before step 6 of the list above, whose steps and
+plan the brief is made of. The offer needs step 5's capture reading.
+The reply's return is step 8.
+
 Four pieces of the Autopilot design have no step here and are built
 beside these, since they touch other files: `Conclusion` reading the
 call records, the quiet token with the no-model pre-check for schedules
@@ -663,4 +1178,7 @@ which is what keeps §6's "harness words only".
 - Notifications that leave the web app (W9), and Slack.
 - Shared projects, or anyone's work but the owner's and mecha's.
 - A query language for views.
-- Automatic sending of anything, including a holding reply.
+- Automatic sending of anything, including a holding reply or a
+  reminder (W17).
+- A job asking other people over Slack (W12).
+- Sending to a trusted recipient without the owner (W15).

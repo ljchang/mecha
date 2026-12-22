@@ -319,6 +319,18 @@ assumed in Phase 1.
 > transcripts for a call to the tool the seed named. Paste only if they do
 > not.
 
+> **One exception, ruled 2026-12-19 (W10), its premise on 2026-12-20 (W23).**
+> A job started from a brief the owner agreed beside a mail thread is seeded
+> by that brief, which a model wrote. The owner reads the brief before it
+> starts, and the run is armed, on private data and on outside content, before
+> its first turn, so the seed does not enter a privileged run. That arming is
+> W23, and the exception rests on it: were it ever ruled the other way, this
+> exception is reopened with it. The brief's steps reach the owner with a
+> provenance mark and not the full warning (W22), so that read is lighter than
+> the one a parked question gets; the arming is what the exception leans on.
+> The argument is in `WORK-MANAGER-DESIGN.md` §9.1. Every other run keeps this
+> decision.
+
 **D5 — State is derived from the record, never self-reported.** Linear
 derives an agent session's state from the last emitted activity; the agent
 never sets it. mecha already holds this rule elsewhere — the TUI reads a
