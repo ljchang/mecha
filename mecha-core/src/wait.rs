@@ -408,7 +408,7 @@ impl Wait {
                     ResultOfCheck::CannotCheck => "cannot check",
                     ResultOfCheck::Fired => "fired",
                 };
-                format!("{result} at {}", c.at)
+                format!("{result} at {}", stamp(c.at))
             },
         );
         let state = match self.state {
@@ -431,7 +431,9 @@ impl Wait {
         };
         format!(
             "{state} for {kind} {} since {}, deadline {}, {check}",
-            self.what, self.since, self.deadline
+            self.what,
+            stamp(self.since),
+            stamp(self.deadline)
         )
     }
 
@@ -587,6 +589,10 @@ impl Wait {
             resume: Resume::Background,
         }
     }
+}
+
+fn stamp(at: DateTime<Utc>) -> String {
+    at.format("%Y-%m-%d %H:%M UTC").to_string()
 }
 
 fn absent_from_complete_board(board: &Value, task: &str) -> bool {
@@ -1563,7 +1569,6 @@ mod tests {
         assert_eq!(w.wait.unwrap().taint, ctx.taint.unwrap());
         let end = Facts {
             stop_cause: Some(StopCause::from(CancelReason::Waiting)),
-            staged: 1,
             ..Default::default()
         }
         .conclusion();

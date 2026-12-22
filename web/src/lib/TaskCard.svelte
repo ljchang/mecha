@@ -244,7 +244,7 @@
         {#if live}
           <div class="nowline">Running{#if Number.isInteger(turn)} · turn {turn}{/if}{#if tool} · {tool}{/if}</div>
         {:else if state === 'waiting'}
-          <div>The run ended to wait.</div>
+          <div>{t.run?.conclusion && t.run.conclusion !== 'waiting' ? `Outcome · ${outcome}` : 'The run ended to wait.'}</div>
         {:else if state === 'stalled' || state === 'needs'}
           <div>{STATES[state].word}</div>
           {#if t.run?.conclusion}<div>Outcome · {outcome}</div>{/if}

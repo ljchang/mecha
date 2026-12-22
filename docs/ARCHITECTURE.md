@@ -7501,7 +7501,9 @@ checks the runner and session under the workflow lock. `ParkingAsker`
 serializes this decision with asking a question and signals
 `CancelReason::Waiting` only after a successful write. Otherwise the
 model would stop for an event the harness cannot know about.
-`StopCause::Waiting` has a quiet `Conclusion::Waiting`. A question
+`StopCause::Waiting` has a quiet `Conclusion::Waiting`, unless the run
+staged a draft or had a send refused: those keep the outcome a finished
+run would have, and ring. A question
 has its own stop cause and asks the owner to act.
 
 **Run a custom check through code mode, with fewer reads.**

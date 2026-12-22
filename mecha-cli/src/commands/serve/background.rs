@@ -469,10 +469,18 @@ fn delegated_row(
     if row.question.is_some() {
         row.state = RunState::Waiting;
     } else if t["wait"]["state"] == "waiting" {
-        row.state = RunState::Waiting;
-        row.conclusion = Some(Conclusion::Waiting);
+        // The last turn keeps an outcome its bell carries: a draft, a
+        // refused send, or a chat turn that failed while the task waited.
+        // The card says that the task also waits.
+        if turn.stats.is_some() && row.conclusion.is_some_and(Conclusion::interrupts) {
+            row.state = RunState::Done;
+            row.finished_at = turn.stats.as_ref().and_then(|s| s.ended_at);
+        } else {
+            row.state = RunState::Waiting;
+            row.conclusion = Some(Conclusion::Waiting);
+            row.blocked_by = None;
+        }
         row.detail = t["wait"]["line"].as_str().map(str::to_owned);
-        row.blocked_by = None;
     } else if stalled {
         row.detail = Some("the board says mecha has it, and no run is alive".into());
         row.conclusion = Some(Conclusion::Unknown);
@@ -1871,6 +1879,31 @@ mod tests {
         assert_eq!(row.conclusion, Some(Conclusion::Waiting));
         assert!(row.question.is_none());
         assert_eq!(row.detail.as_deref(), Some("Waiting for task-lamp"));
+
+        let stats = mecha_core::session::RunStats {
+            stop_cause: Some(StopCause::Waiting),
+            tool_staged: 1,
+            ended_at: Some(Utc::now()),
+            ..Default::default()
+        };
+        let mut turn = Turn::default();
+        turn.stats = Some(stats);
+        let row = delegated_row(&task, &turn, None, None, false, true);
+        assert_eq!(row.state, RunState::Done);
+        assert_eq!(
+            row.conclusion,
+            Some(Conclusion::NeedsYou),
+            "its draft rings"
+        );
+        assert!(row.finished_at.is_some());
+
+        let mut turn = Turn::default();
+        turn.stats = Some(mecha_core::session::RunStats {
+            stop_cause: Some(StopCause::NoOutput),
+            ..Default::default()
+        });
+        let row = delegated_row(&task, &turn, None, None, false, true);
+        assert_eq!(row.conclusion, Some(Conclusion::Failed));
     }
 
     #[test]

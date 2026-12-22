@@ -336,6 +336,10 @@ pub async fn execute(args: Args, dynamic_goals: bool) -> Result<()> {
     };
     if let Some(chat) = &state.chat {
         chat.spawn_follow_up_waker(state.clone());
+    } else {
+        // Waits need no chat: the task's own process continues it, and a
+        // deadline the card has announced must still be asked about.
+        board::spawn_wait_checks(state.clone());
     }
     // 127.0.0.1 by construction — the address is not configurable.
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));

@@ -156,7 +156,6 @@ impl Facts {
             // why: a person, a shutdown or a timeout, and the record cannot
             // tell which, so neither can this.
             None | Some(StopCause::Interrupted) => return Conclusion::Unknown,
-            Some(StopCause::Waiting) => return Conclusion::Waiting,
             Some(StopCause::Parked) => return Conclusion::NeedsYou,
             Some(StopCause::Stopped) => return Conclusion::Stopped,
             Some(StopCause::NoOutput) => return Conclusion::Failed,
@@ -168,7 +167,9 @@ impl Facts {
                 | StopCause::CostBudget
                 | StopCause::Loop,
             ) => return Conclusion::Incomplete,
-            Some(StopCause::Completed) => {}
+            // A wait is quiet only where a finish would be: a refused send
+            // or a draft to release is news whatever the run waits for.
+            Some(StopCause::Completed | StopCause::Waiting) => {}
         }
         // **Not "any refusal".** A read-only trigger refuses every call
         // outside its allowlist as a matter of course, and a rule that read
@@ -189,6 +190,9 @@ impl Facts {
         // of a failed delivery. Only an otherwise quiet finish changes.
         if self.delivery_failed {
             return Conclusion::DeliveryFailed;
+        }
+        if self.stop_cause == Some(StopCause::Waiting) {
+            return Conclusion::Waiting;
         }
         Conclusion::Done
     }
@@ -576,6 +580,21 @@ mod tests {
             assert_eq!(facts.conclusion(), Conclusion::Incomplete, "{cause:?}");
             assert!(facts.conclusion().interrupts(), "{cause:?}");
         }
+    }
+
+    #[test]
+    fn a_wait_is_quiet_unless_a_send_was_refused_or_a_draft_is_left() {
+        let mut facts = Facts {
+            stop_cause: Some(StopCause::Waiting),
+            ..completed()
+        };
+        assert_eq!(facts.conclusion(), Conclusion::Waiting);
+        assert!(!facts.conclusion().interrupts());
+        facts.staged = 1;
+        assert_eq!(facts.conclusion(), Conclusion::NeedsYou);
+        assert!(facts.conclusion().interrupts());
+        facts.blocked_sends = 1;
+        assert_eq!(facts.conclusion(), Conclusion::Blocked);
     }
 
     #[test]
