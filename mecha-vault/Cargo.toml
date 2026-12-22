@@ -41,6 +41,27 @@ mecha-netguard = { path = "../mecha-netguard", version = "0.1.25" }
 # The request a token goes on. The workspace's own client and TLS, so the
 # vault speaks to a vendor with the stack the rest of mecha is run on.
 reqwest.workspace = true
+# What the browser modules shared with mecha-core are written on. They are
+# compiled here from the same files (`src/site`), not linked: the vault
+# still names no crate of the agent's.
+anyhow.workspace = true
+futures.workspace = true
+tokio-util.workspace = true
+
+# The Mac's wall (docs/SITE-SESSIONS-DESIGN.md §3): Apple's own framework,
+# called by the helper program and by nothing else here.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-virtualization = "0.3"
+
+[features]
+# The tests that boot the vault's own VM: a Mac, the disks
+# `scripts/vault/build-disks-macos.sh` makes, and nothing of a pull
+# request's CI. The name is mecha-core's, whose shared files read it.
+macos-vm-tests = []
 
 [dev-dependencies]
 tempfile = "3"

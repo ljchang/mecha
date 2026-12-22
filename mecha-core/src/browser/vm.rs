@@ -237,7 +237,7 @@ pub const CONTAINERFILE: &str = include_str!("image/Containerfile");
 impl BuildContext {
     /// Everything the image is built from.
     pub fn new() -> Result<BuildContext> {
-        let policy = serde_json::to_vec_pretty(&super::chrome::policy())?;
+        let policy = serde_json::to_vec_pretty(&super::flags::policy())?;
         Ok(BuildContext {
             files: vec![
                 ("Containerfile", CONTAINERFILE.as_bytes().to_vec()),

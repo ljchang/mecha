@@ -1,6 +1,8 @@
 # Signed-in sites on both systems, and their wall on a Mac
 
-**Ruled 2026-12-22 (§5). Nothing here is built.** The owner on the first
+**Ruled 2026-12-22 (§5). Of step 1 (§4), the Mac's wall is built and
+nothing calls it;** still to come are its install, the browser's own
+updates, and Linux's wall. The owner on the first
 draft, the same day: "i don't want to run a sudo command for each vault
 access. that is the entire point of the vault so that I don't need to
 supervise". Read as: no use of the vault asks for `sudo`, which was so

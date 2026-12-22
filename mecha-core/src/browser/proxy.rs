@@ -90,6 +90,9 @@ pub struct Refusal {
     pub reason: Reason,
 }
 
+/// Whether a site's own list names a host.
+type Names = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 type Resolve = Arc<dyn Fn(String, u16) -> BoxFuture<'static, Vec<SocketAddr>> + Send + Sync>;
 
 // The waiver exists only under `cfg(test)`: the Mac's VM tests are unit
@@ -105,6 +108,8 @@ pub struct Policy {
     blocked: Vec<String>,
     /// `[security] allowed_domains`: when not empty, only these.
     allowed: Vec<String>,
+    /// A site session's hosts, when it is one ([`Policy::only`]).
+    only: Option<Names>,
     resolve: Resolve,
     internal: fn(&IpAddr) -> bool,
     /// Hosts a test serves on loopback and admits by name. Exists only in
@@ -133,6 +138,7 @@ impl Policy {
             // of only such entries would be empty, and an empty list admits
             // everything. `http_fetch` takes the same input the same way.
             allowed: lower(allowed),
+            only: None,
             resolve: Arc::new(|host, port| {
                 Box::pin(async move {
                     match tokio::net::lookup_host((host.as_str(), port)).await {
@@ -145,6 +151,16 @@ impl Policy {
             #[cfg(test)]
             waived: None,
         }
+    }
+
+    /// A site session's: the hosts `names` says yes to and no other, so a
+    /// list with nothing on it admits nothing. The name is asked whole, in
+    /// lower case and with no trailing dot; what counts as under a name is
+    /// the caller's to say.
+    pub fn only(names: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
+        let mut policy = Policy::new(&[], &[]);
+        policy.only = Some(Arc::new(names));
+        policy
     }
 
     /// For this crate's tests with a real browser: names resolve as the
@@ -184,10 +200,29 @@ impl Policy {
     where
         F: std::future::Future<Output = Vec<SocketAddr>> + Send + 'static,
     {
-        let mut policy = Policy::new(&[], &[]);
-        policy.resolve = Arc::new(move |host, port| Box::pin(resolve(host, port)));
-        policy.waived = Some(Arc::new(waived));
-        policy
+        Policy::new(&[], &[]).serving(resolve, waived)
+    }
+
+    /// This policy with a test's names, so that a site's own list
+    /// ([`Policy::only`]) is still what admits them.
+    #[cfg(all(
+        test,
+        any(
+            target_os = "linux",
+            all(feature = "macos-vm-tests", target_os = "macos")
+        )
+    ))]
+    pub(crate) fn serving<F>(
+        mut self,
+        resolve: impl Fn(String, u16) -> F + Send + Sync + 'static,
+        waived: impl Fn(&str) -> bool + Send + Sync + 'static,
+    ) -> Self
+    where
+        F: std::future::Future<Output = Vec<SocketAddr>> + Send + 'static,
+    {
+        self.resolve = Arc::new(move |host, port| Box::pin(resolve(host, port)));
+        self.waived = Some(Arc::new(waived));
+        self
     }
 
     /// The addresses a connection to `host:port` may use, or why not.
@@ -207,6 +242,9 @@ impl Policy {
             return Err(Reason::Blocked);
         }
         if !self.allowed.is_empty() && !under(&self.allowed) {
+            return Err(Reason::NotAllowed);
+        }
+        if self.only.as_ref().is_some_and(|names| !names(&host)) {
             return Err(Reason::NotAllowed);
         }
         let addrs = (self.resolve)(host.clone(), port).await;
@@ -688,6 +726,32 @@ mod tests {
             let got = policy.vet(host, 8080).await;
             assert_eq!(got, Err(Reason::Internal), "{host}");
         }
+    }
+
+    /// A signed-in site's list: whole names, as its caller matches them, an
+    /// empty one admits nothing, and being listed does not make an internal
+    /// address reachable.
+    #[tokio::test]
+    async fn a_sites_list_admits_its_names_and_nothing_else() {
+        let names: &[(&str, &[&str])] = &[
+            ("bank.example", &["93.184.216.34"]),
+            ("sub.bank.example", &["93.184.216.34"]),
+            ("inside.example", &["127.0.0.1"]),
+        ];
+        let listing = |listed: &'static [&'static str]| {
+            let mut site = policy(names, mecha_netguard::is_internal);
+            site.only = Policy::only(move |host| listed.contains(&host)).only;
+            site
+        };
+        let site = listing(&["bank.example", "inside.example"]);
+        assert!(site.vet("bank.example", 443).await.is_ok());
+        for other in ["sub.bank.example", "93.184.216.34", "127.0.0.1"] {
+            let got = site.vet(other, 443).await;
+            assert_eq!(got, Err(Reason::NotAllowed), "{other}");
+        }
+        assert_eq!(site.vet("inside.example", 443).await, Err(Reason::Internal));
+        let empty = listing(&[]).vet("bank.example", 443).await;
+        assert_eq!(empty, Err(Reason::NotAllowed));
     }
 
     #[tokio::test]

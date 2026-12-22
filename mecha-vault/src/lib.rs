@@ -37,6 +37,8 @@ pub mod proto;
 pub mod relay;
 mod seal;
 pub mod service;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod site;
 mod store;
 
 pub use entry::{

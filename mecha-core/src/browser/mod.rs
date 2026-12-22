@@ -15,6 +15,8 @@ pub mod cdp;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod chrome;
 pub mod control;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) mod flags;
 pub mod inside;
 pub mod page;
 pub mod proxy;

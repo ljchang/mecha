@@ -102,6 +102,10 @@ enum Command {
     Remove { handle: Handle },
     /// Every entry, and where it stands. Never a value.
     List,
+    /// The policy a site's browser runs under, for the script that builds
+    /// its disk.
+    #[command(hide = true)]
+    BrowserPolicy,
     /// Whether an entry's value opens under this machine's key.
     Check { handle: Handle },
     /// Fetch a vendor's invoices for one month into a directory, by the
@@ -213,6 +217,15 @@ fn run(cli: Cli) -> Result<(), String> {
             })?;
             println!("Removed {handle}.");
             Ok(())
+        }
+        Command::BrowserPolicy => {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            {
+                println!("{:#}", mecha_vault::site::browser_policy());
+                Ok(())
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            Err("there is no site browser on this system".into())
         }
         Command::List => {
             let listing = connect(&socket)?.list().map_err(|e| e.to_string())?;

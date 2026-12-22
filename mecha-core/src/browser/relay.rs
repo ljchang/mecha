@@ -613,8 +613,8 @@ impl<R, W> Drop for Driver<R, W> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::cdp::Cdp;
     use super::*;
-    use crate::browser::cdp::Cdp;
     use tokio::io::{duplex, split};
     use tokio::time::timeout;
 

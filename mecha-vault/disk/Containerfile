@@ -1,0 +1,43 @@
+# The three disks a site's VM starts from on a Mac
+# (docs/SITE-SESSIONS-DESIGN.md §3), built by
+# `scripts/vault/build-disks-macos.sh`. The pins are the open browser's
+# (`mecha-core/src/browser/image/Containerfile`), and a test holds the two
+# files to the same ones.
+
+FROM docker.io/library/rust:1.99.0-alpine@sha256:0cce0a5e0e8ba67b455257a3a02a1d99005f382748789d6464460028810f1627 AS init
+WORKDIR /src
+COPY inside/ ./
+RUN cargo build --release --locked && cp target/release/mecha-browser-inside /init
+
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS fetch
+RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf /var/lib/apt/lists/*
+ADD --checksum=sha256:e843c235a8544e90d5db31d8113d49b3cffc40e57e3701280791a455c2994b5d https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux-arm64/chrome-linux-arm64.zip /chrome.zip
+ADD --checksum=sha256:b0d80e6b6c5491879365e176ecbd98074602a663429bcfcfb0a5a8375c051f13 https://redirector.gvt1.com/edgedl/chrome/dict/en-us-10-2.bdic /opt/dictionaries/en-US-10-2.bdic
+RUN unzip -q /chrome.zip -d /opt && mv /opt/chrome-linux-arm64 /opt/chrome && chmod 0644 /opt/dictionaries/en-US-10-2.bdic
+
+# The system disk's contents: Chrome's libraries and fonts, and the one
+# program that is run. The empty directories are where the first program
+# mounts things, since the disk is read-only.
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS system
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
+      libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 \
+      libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
+      libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
+      fonts-liberation fonts-noto-color-emoji fonts-freefont-ttf \
+      fonts-ipafont-gothic fonts-wqy-zenhei \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=fetch /opt/dictionaries /opt/dictionaries
+COPY --from=init /init /init
+COPY policy.json /etc/opt/chrome_for_testing/policies/managed/mecha.json
+RUN mkdir -p /opt/chrome /proc /sys /dev /tmp
+
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+RUN apt-get update && apt-get install -y --no-install-recommends erofs-utils e2fsprogs && rm -rf /var/lib/apt/lists/*
+COPY --from=system / /system
+COPY --from=fetch /opt/chrome /browser
+RUN mkdir /disks \
+    && mkfs.erofs -zlz4hc /disks/system.erofs /system \
+    && mkfs.erofs -zlz4hc /disks/browser.erofs /browser \
+    && truncate -s 2G /disks/blank.ext4 && mke2fs -q -t ext4 -m 0 /disks/blank.ext4 \
+    && rm -rf /system /browser
