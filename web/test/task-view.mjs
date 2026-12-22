@@ -449,6 +449,10 @@ test('the tag box offers each tag on the board once, most used first', () => {
   const items = [{ context: '@desk' }, { context: '@phone' }, { context: ' @phone ' }, { context: null }, { context: '' }, {}, { context: '@anywhere' }];
   assert.deepEqual(tagChoices(items), ['@phone', '@anywhere', '@desk']);
   assert.deepEqual(tagChoices(null), []);
+  assert.deepEqual(tagChoices(items, 'PH'), ['@phone'], 'typing narrows, whatever the case');
+  assert.deepEqual(tagChoices(items, ' @phone '), [], 'the tag in the box is not offered back');
+  assert.deepEqual(tagChoices(items, 'zzz'), []);
+  assert.equal(tagChoices(Array.from({ length: 20 }, (_, i) => ({ context: `@t${i}` }))).length, 8);
 });
 
 test('the capture sheet shows due and label without a click', () => {
@@ -456,7 +460,8 @@ test('the capture sheet shows due and label without a click', () => {
   assert.ok(!sheet.includes('moreFields') && !sheet.includes('more — due'), 'nothing hides the two fields');
   assert.match(sheet, /<span>Due <i>optional<\/i><\/span>/);
   assert.match(sheet, /<span>Tag <i>optional<\/i><\/span>/);
-  assert.match(sheet, /list="task-tags"/, 'the tag box offers the board\'s tags');
+  assert.match(sheet, /class="tagchip" onclick=\{\(\) => \(addContext = tag\)\}/, 'a tag chip fills the box');
+  assert.ok(!sheet.includes('<datalist'), 'no native popup competes for ↵ and Esc');
   assert.match(sheet, /use:focusOnOpen/, 'the name box takes the focus as the sheet opens');
   assert.match(sheet, /due: captureDue\(addDue, when, whenDismissed\)/, 'the add sends the date captureDue picks');
 });

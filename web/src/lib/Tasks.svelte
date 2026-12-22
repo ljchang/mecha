@@ -995,19 +995,26 @@
       {/if}
       <!-- The store calls the second field a context: one short tag per
            task (`@phone`, `@errands`). It shows as a chip on the card, and
-           nothing sorts or filters by it. The box offers the tags already
-           on the board as you type; one that is not there is simply new. -->
+           nothing sorts or filters by it. The tags already on the board are
+           chips under the box, narrowed as you type; one that is not there
+           is simply new. Chips and not a datalist: with the browser's own
+           popup open, ↵ on a suggestion also reached `sheetKey` and filed
+           the task, and Esc closed the whole sheet. -->
       <div class="fieldrow">
         <label class="opt"><span>Due <i>optional</i></span>
           <input class="field" placeholder="today, +3d, 2026-09-05" bind:value={addDue} />
         </label>
         <label class="opt"><span>Tag <i>optional</i></span>
-          <input class="field" placeholder="@phone, @errands" list="task-tags" autocomplete="off" bind:value={addContext} />
-          <datalist id="task-tags">
-            {#each tagChoices(data?.items) as tag (tag)}<option value={tag}></option>{/each}
-          </datalist>
+          <input class="field" placeholder="@phone, @errands" autocomplete="off" bind:value={addContext} />
         </label>
       </div>
+      {#if tagChoices(data?.items, addContext).length}
+        <div class="tagrow" role="group" aria-label="Tags on the board">
+          {#each tagChoices(data?.items, addContext) as tag (tag)}
+            <button class="tagchip" onclick={() => (addContext = tag)}>{tag}</button>
+          {/each}
+        </div>
+      {/if}
       <div class="btnrow">
         <button class="btn" onclick={() => (adding = false)}>Cancel</button>
         <button class="btn primary" disabled={busy || !addName.trim()} onclick={add}>Capture</button>
@@ -1055,6 +1062,9 @@
   .whenchip { font-family: var(--mono); font-size: 11px; color: var(--accent-400); background: var(--surface); border: 1px solid var(--accent-400); border-radius: var(--radius-chip); padding: 7px 10px; min-height: 40px; cursor: pointer; }
   .opt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); }
   .opt i { font-style: normal; opacity: 0.7; }
+  .tagrow { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  .tagchip { font-family: var(--mono); font-size: 11px; color: var(--text-muted); background: var(--surface); border: 1px solid var(--accent-900); border-radius: var(--radius-chip); padding: 6px 10px; min-height: 40px; cursor: pointer; }
+  .tagchip:hover { color: var(--text); border-color: var(--accent-500); }
   .warnline { display: flex; gap: 8px; font-size: 12px; color: var(--hazard); line-height: 1.45; }
   .scrim { position: absolute; inset: 0; z-index: 5; background: rgba(0, 0, 0, 0.45); }
   .noteline { font-family: var(--mono); font-size: 11px; color: var(--text-muted); line-height: 1.45; }

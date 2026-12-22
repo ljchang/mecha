@@ -248,15 +248,25 @@ export function sheetAction(e, busy) {
   return null;
 }
 
+/** How many tag chips the capture sheet shows at once. */
+export const TAG_CHOICES = 8;
+
 /**
- * The tags the capture sheet offers: every `context` on the board, most
- * used first, then by name. A task holds one, so each value is one choice.
+ * The tags the capture sheet offers: every `context` on the board, closed
+ * tasks included, most used first, then by name. A task holds one, so each
+ * value is one choice. `typed` narrows them to the tags that contain it, and
+ * the tag already in the box is not offered back.
  */
-export function tagChoices(items) {
+export function tagChoices(items, typed = '') {
   const count = new Map();
   for (const t of items ?? []) {
     const tag = typeof t?.context === 'string' ? t.context.trim() : '';
     if (tag) count.set(tag, (count.get(tag) ?? 0) + 1);
   }
-  return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([tag]) => tag);
+  const want = (typed ?? '').trim().toLowerCase();
+  return [...count]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([tag]) => tag)
+    .filter((tag) => tag.toLowerCase().includes(want) && tag.toLowerCase() !== want)
+    .slice(0, TAG_CHOICES);
 }

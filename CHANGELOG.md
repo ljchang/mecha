@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   browser that hands it to the page). The sheet opens with the cursor in
   the name box, Enter captures and Esc closes. The due date and the label
   are always shown, and the field once called `@context` is now **Tag**,
-  which offers the tags already on the board as you type.
+  with the tags already on the board as chips under it.
 
 - Autopilot now groups repeat runs, puts problems first and lets you filter or search Finished by name.
 - With memory enabled, fresh **Contact someone** and **Gather material
