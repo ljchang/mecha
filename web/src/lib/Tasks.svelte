@@ -11,7 +11,7 @@
   import { taskSort } from './task-sort.svelte.js';
   import { verbOf, isHeldRepeat } from './keymap.js';
   import { HOLD_MS } from './mail-queue.svelte.js';
-  import { boardColumns, cachedPlan, closed, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView } from './task-view.js';
+  import { boardColumns, cachedPlan, captureDue, capturesTask, closed, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView } from './task-view.js';
   import TaskControls from './TaskControls.svelte';
   import TaskBoard from './TaskBoard.svelte';
   import TaskCard from './TaskCard.svelte';
@@ -38,7 +38,6 @@
   let selected = $state(null);
   let preferredQuestion = $state(null);
   let adding = $state(false);
-  let moreFields = $state(false);
   let addName = $state('');
   let addDue = $state('');
   let addContext = $state('');
@@ -425,12 +424,20 @@
   });
   function onKey(e) {
     if (OWN_VIEWS.includes(filter)) return;
-    // Not while the capture sheet is open: its box is not focused at first,
-    // and `a` or ⌫ would close a task hidden behind the scrim (found in
+    // Not while the capture sheet is open: a key that leaves its box (a
+    // click on the sheet takes the focus off it) must not reach the board,
+    // where `a` or ⌫ would close a task hidden behind the scrim (found in
     // review of #934; the Outbox and the desk gate their modes the same way).
-    if (adding) return;
+    if (adding) return sheetKey(e);
     const tg = e.target;
     const typing = tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT' || tg.isContentEditable);
+    // `n` opens capture wherever the + button is shown. ⌘N is bound too, but
+    // a browser keeps it for a new window and rarely hands it to the page.
+    if (todo && capturesTask(e, !!typing)) {
+      e.preventDefault();
+      adding = true;
+      return;
+    }
     if (typing) return;
     if (isHeldRepeat(e)) {
       e.preventDefault();
@@ -768,7 +775,7 @@
           // Verbatim. The parsed token is not stripped out — the store holds
           // the owner's own intentions and this is where that is decided.
           name: addName.trim(),
-          due: (!whenDismissed && when?.due) || addDue.trim() || null,
+          due: captureDue(addDue, when, whenDismissed),
           context: addContext.trim() || null,
         }),
       });
@@ -784,6 +791,19 @@
       error = String(e?.message ?? e);
     } finally {
       busy = false;
+    }
+  }
+
+  // The sheet opens ready to type: the name box takes the focus, ↵ captures
+  // and Esc closes, so `n`, a sentence and ↵ is a whole capture.
+  const focusOnOpen = (node) => node.focus();
+  function sheetKey(e) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      adding = false;
+    } else if (e.key === 'Enter' && !e.isComposing && e.target?.closest?.('.sheet input') && !busy) {
+      e.preventDefault();
+      add();
     }
   }
 
@@ -844,7 +864,7 @@
           </button>
         {/each}
       {/if}
-      <span class="keyhint"><kbd>↵</kbd> done · <kbd>⌫</kbd> drop · <kbd>z</kbd> undo{#if canOrder} · drag or <kbd>⌥↑</kbd><kbd>⌥↓</kbd> to reorder{/if}</span>
+      <span class="keyhint"><kbd>n</kbd> new · <kbd>↵</kbd> done · <kbd>⌫</kbd> drop · <kbd>z</kbd> undo{#if canOrder} · drag or <kbd>⌥↑</kbd><kbd>⌥↓</kbd> to reorder{/if}</span>
     {/if}
   </header>
 
@@ -964,7 +984,9 @@
            which broke the survey's own invariant: capture lands in Inbox and
            organization is deferred — no app makes you choose a project at
            capture time. Say when in the sentence and the chip below picks it
-           up; the two fields are behind `more` for the times you want them.
+           up. The due date and the label sit under it, optional and in
+           sight (owner, 2026-12-21: a click to reach them was a click too
+           many); the name box has the focus, so neither is in the way.
 
            This is also what makes dictation worth the button. A spoken
            capture arrives as ONE string with no second field to fill, so
@@ -974,13 +996,18 @@
       <input
         class="field"
         placeholder="Review the budget tomorrow"
+        aria-label="Task"
+        use:focusOnOpen
         bind:value={addName}
         oninput={(e) => parseWhen(e.currentTarget.value)}
       />
         <Dictate onText={(text, err) => { if (text) { addName = addName ? `${addName} ${text}` : text; parseWhen(addName); } if (err) error = err; }} />
       </div>
-      {#if when && !whenDismissed}
-        <!-- Dismissable, and the name is untouched either way. Todoist strips
+      {#if when && !whenDismissed && !addDue.trim()}
+        <!-- Shown only while it is the date that would be sent: a date
+             typed in the Due box overrules it (`captureDue`), and two live
+             due dates with nothing to say which wins would be the defect.
+             Dismissable, and the name is untouched either way. Todoist strips
              the token out of the title; Things keeps it. This is Things —
              a capture surface that silently edits what you said is the wrong
              default for a store meant to hold your own intentions. -->
@@ -990,14 +1017,17 @@
           </button>
         </div>
       {/if}
-      {#if moreFields}
-        <div class="fieldrow">
-          <input class="field" placeholder="due: today, +3d, 2026-09-05" bind:value={addDue} />
-          <input class="field" placeholder="@context" bind:value={addContext} />
-        </div>
-      {:else}
-        <button class="morebtn" onclick={() => (moreFields = true)}>more — due, context</button>
-      {/if}
+      <!-- The store calls the second field a context: a short label for
+           where or with what the task gets done (`@phone`, `@errands`). It
+           shows as a chip on the card, and nothing sorts or filters by it. -->
+      <div class="fieldrow">
+        <label class="opt"><span>Due <i>optional</i></span>
+          <input class="field" placeholder="today, +3d, 2026-09-05" bind:value={addDue} />
+        </label>
+        <label class="opt"><span>Label <i>optional</i></span>
+          <input class="field" placeholder="@phone, @errands" bind:value={addContext} />
+        </label>
+      </div>
       <div class="btnrow">
         <button class="btn" onclick={() => (adding = false)}>Cancel</button>
         <button class="btn primary" disabled={busy || !addName.trim()} onclick={add}>Capture</button>
@@ -1043,7 +1073,8 @@
   /* The chip is a control, so it looks like one you can dismiss — not a
      label reporting a decision already made on your behalf. */
   .whenchip { font-family: var(--mono); font-size: 11px; color: var(--accent-400); background: var(--surface); border: 1px solid var(--accent-400); border-radius: var(--radius-chip); padding: 7px 10px; min-height: 40px; cursor: pointer; }
-  .morebtn { align-self: flex-start; background: none; border: none; color: var(--text-muted); font-size: 12px; padding: 4px 0; min-height: 40px; cursor: pointer; text-decoration: underline; }
+  .opt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); }
+  .opt i { font-style: normal; opacity: 0.7; }
   .warnline { display: flex; gap: 8px; font-size: 12px; color: var(--hazard); line-height: 1.45; }
   .scrim { position: absolute; inset: 0; z-index: 5; background: rgba(0, 0, 0, 0.45); }
   .noteline { font-family: var(--mono); font-size: 11px; color: var(--text-muted); line-height: 1.45; }

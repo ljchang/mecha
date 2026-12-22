@@ -214,3 +214,25 @@ export function stateOf(t, questions, plan) {
   if (QUIET_STOPS.includes(run.stop_cause)) return 'ready';
   return run.cut_short || run.ended_on_failed_call ? 'failed' : 'ready';
 }
+
+/**
+ * Whether a keydown opens the capture sheet: `n` alone while not typing, or
+ * ⌘N anywhere on the board. A browser keeps ⌘N for a new window and rarely
+ * hands it to a page, so `n` is the key that always works. Ctrl+N counts only
+ * outside a text box: on a Mac it moves the cursor down a line in one.
+ */
+export function capturesTask(e, typing) {
+  if (!e || e.repeat || e.altKey || e.shiftKey) return false;
+  if ((e.key ?? '').toLowerCase() !== 'n') return false;
+  return e.metaKey ? true : !typing;
+}
+
+/**
+ * The due date a capture sends: the one typed in the Due box, else the one
+ * read out of the sentence unless its chip was dismissed, else none. The box
+ * wins because typing there is the more deliberate act, and the server sends
+ * on whatever arrives without reading the name again.
+ */
+export function captureDue(typed, when, dismissed) {
+  return (typed ?? '').trim() || (!dismissed && when?.due) || null;
+}
