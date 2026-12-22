@@ -397,16 +397,22 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             // Also covers a refusal after serve's start window closed.
             if let (Err(e), Some(token)) = (&result, wake_wait) {
                 tracing::warn!("could not start {task}: {e:#}");
-                let questions = mecha_core::questions::QuestionStore::open(
-                    mecha_core::questions::QuestionStore::default_root()?,
-                )?;
-                mecha_core::workflow::WorkflowStore::default_store()?.refuse_wake(
-                    &task,
-                    &token,
-                    &questions,
-                    chrono::Utc::now(),
-                    |n| n.post_best_effort(),
-                )?;
+                let refuse = || -> Result<()> {
+                    let questions = mecha_core::questions::QuestionStore::open(
+                        mecha_core::questions::QuestionStore::default_root()?,
+                    )?;
+                    mecha_core::workflow::WorkflowStore::default_store()?.refuse_wake(
+                        &task,
+                        &token,
+                        &questions,
+                        chrono::Utc::now(),
+                        |n| n.post_best_effort(),
+                    )
+                };
+                // The start's own failure is the one to report.
+                if let Err(e) = refuse() {
+                    tracing::warn!("could not record the refusal for {task}: {e:#}");
+                }
             }
             result
         }

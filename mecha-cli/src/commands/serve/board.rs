@@ -605,7 +605,7 @@ async fn run_checks(
 ) {
     use mecha_core::{
         trigger::TriggerStore,
-        wait::{Failure, CHECK_TIMEOUT},
+        wait::{Failure, CHECK_CHILD_TIMEOUT},
     };
     let now = chrono::Utc::now();
     let mut due: Vec<_> = rows
@@ -636,7 +636,7 @@ async fn run_checks(
             let outcome = match super::review::self_json_within(
                 state,
                 &["tasks", "check-wait", task, &token],
-                CHECK_TIMEOUT.as_secs(),
+                CHECK_CHILD_TIMEOUT.as_secs(),
             )
             .await
             {
@@ -711,16 +711,24 @@ pub(super) async fn wake_waits(state: &super::WebState) -> anyhow::Result<()> {
                 }
             };
         if TriggerStore::paused_default().is_some() {
-            store.return_wake(task, &claim.token)?;
+            if let Err(e) = store.return_wake(task, &claim.token) {
+                tracing::warn!("could not hold the wake of {task}: {e:#}");
+            }
             continue;
         }
         match start_wait(state, task, &claim).await {
             Ok(()) => started += 1,
             Err(e) => {
                 tracing::warn!("could not start {task}: {e:#}");
-                store.refuse_wake(task, &claim.token, &questions, chrono::Utc::now(), |n| {
-                    n.post_best_effort()
-                })?;
+                // One failed write must not cost the other waits this pass:
+                // the claim ages out and is taken back.
+                if let Err(e) =
+                    store.refuse_wake(task, &claim.token, &questions, chrono::Utc::now(), |n| {
+                        n.post_best_effort()
+                    })
+                {
+                    tracing::warn!("could not record the refusal for {task}: {e:#}");
+                }
             }
         }
     }

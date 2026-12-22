@@ -4912,6 +4912,28 @@ async fn wait_check_bounds_local_reads_and_cannot_gain_a_tool() {
     agent.enable_code(Arc::new(Script::new(vec![read; 9])));
     let failure = crate::wait::Failure::LocalRead;
     assert_eq!(agent.run_wait_check(&wait).await.unwrap_err(), failure);
+    // A hook runs a command of the owner's with the call's input, so a read
+    // it guards is not a check's, and a guarded `code` offers no checks.
+    let hook = |tool: &str| {
+        Arc::new(
+            crate::hooks::HookSet::from_config(&[crate::config::HookConfig {
+                event: "pre_tool".into(),
+                command: "exit 0".into(),
+                tools: vec![tool.into()],
+                timeout_secs: Some(5),
+            }])
+            .unwrap(),
+        )
+    };
+    let script = Script::new(vec![]);
+    agent.enable_code(Arc::new(script.clone()));
+    agent.set_hooks(hook("fs_read"));
+    assert!(agent.run_wait_check(&wait).await.is_err());
+    assert!(!script.started_with.lock().unwrap()[0].contains(&"fs_read".to_owned()));
+    agent.set_hooks(hook("code"));
+    assert!(agent.wait_checker().is_none());
+    agent.set_hooks(Arc::new(Default::default()));
+    assert!(agent.wait_checker().is_some());
     std::fs::remove_file(agent.context().tools.workspace.join("tally.txt")).unwrap();
     agent.enable_code(Arc::new(Script::new(vec![read])));
     assert_eq!(agent.run_wait_check(&wait).await.unwrap_err(), failure);

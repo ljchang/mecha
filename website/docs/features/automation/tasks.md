@@ -252,8 +252,8 @@ or availability and read documents and sheets through connected tools.
 For example, you can ask mecha to continue packing when a supplier's
 thread changes. Use a task wait to watch another board task finish.
 Checks cannot write, query the graph, fetch a web page, call a model
-or use saved functions. Each check has 30 seconds including startup,
-eight reads and 1 MiB of read results. A failed first reading leaves the
+or use saved functions. Each check has 30 seconds, eight reads
+and 1 MiB of read results. A failed first reading leaves the
 task running so it can fix the program.
 
 `mecha serve` checks again every five minutes, up to three due checks

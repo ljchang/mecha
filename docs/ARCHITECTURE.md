@@ -7572,8 +7572,9 @@ background model seat. `finish_check` ignores superseded results.
 A lost parent leaves a reservation for one interval. No workflow lock is
 held across execution. `Checker::run` times out at 30 seconds even for
 the baseline, dropping the worker checkout. For timed checks
-`review::json_child_within` also kills the entire process group at 30
-seconds including startup. A worker in its own session also has bwrap's
+`review::json_child_within` also kills the entire process group at
+`CHECK_CHILD_TIMEOUT`, 60 seconds including startup, so a slow server
+start is not read as a slow program. A worker in its own session also has bwrap's
 parent-death signal or the Seatbelt watchdog. Each program gets eight
 reads, 1 MiB of tool results and 128 helper operations within the
 interpreter backstops.

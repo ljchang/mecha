@@ -12,7 +12,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// What one program may take.
 pub const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// What the process around a timed check may take: the program, and before
+/// it the config, the servers it needs and the interpreter's preflight. With
+/// one clock for both, a slow sign-in read as a broken program.
+pub const CHECK_CHILD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 pub const PROGRAM_BYTES: usize = 8192;
 const CHECK_INTERVAL: Duration = Duration::minutes(5);
 
