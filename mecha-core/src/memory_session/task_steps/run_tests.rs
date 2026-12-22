@@ -1,0 +1,1078 @@
+use super::{tests::fixture, *};
+use crate::{
+    agent::scripted_board_agent,
+    memory::{plan::PlanView, TaskSession},
+    message::{Block, Message},
+    notification::StartedBy,
+    planning::{Feedback, Verification},
+    session::{
+        record_run_messages_and_metadata, Record, RunStats, Session, SessionKind, SessionMeta,
+    },
+    testdir::TestDir,
+    tool::{
+        todo::{PlanKey, TodoTool},
+        Tool, ToolCtx, ToolOutput,
+    },
+    workflow::WorkflowStore,
+};
+use chrono::{DateTime, Utc};
+use rusqlite::TransactionBehavior;
+use serde_json::{json, Value};
+use std::{fs, sync::Arc};
+
+const ID: &str = "task-lamps";
+fn date() -> DateTime<Utc> {
+    "2026-12-24T00:00:00Z".parse().unwrap()
+}
+
+struct Board {
+    home: TestDir,
+    memory: SessionMemory,
+    workflows: WorkflowStore,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scenario {
+    Ordinary,
+    Reverse,
+    Contended,
+    BusyAtBind,
+    ExclusiveAtBind,
+    ReaderAtBind,
+    Interrupt(&'static str),
+    Compact,
+    MissingTail,
+    ChangePrefix,
+    InvalidCall,
+}
+
+impl Board {
+    fn new() -> Result<Self> {
+        let (home, memory) = fixture()?;
+        memory.enable_planning()?;
+        let workflows = WorkflowStore::at(home.join("workflows"));
+        Ok(Self {
+            home,
+            memory,
+            workflows,
+        })
+    }
+    fn session(&self, id: &str) -> Result<Session> {
+        Session::create(
+            &self.home.canonicalize()?.join("sessions"),
+            SessionMeta {
+                id: id.into(),
+                created_at: date(),
+                model: "lamps".into(),
+                provider: "crates".into(),
+                title: None,
+                workspace: self.memory.execution_workspace()?.into(),
+                kind: Some(SessionKind::Task),
+            },
+        )
+    }
+    fn task(&self) -> Result<(TaskSession, TaskRef)> {
+        let link = self.workflows.get(ID)?.memory_steps;
+        let generation = link.as_ref().map_or(1, |l| l.generation);
+        steps_task(
+            &self.memory,
+            &mut self.memory.memory()?,
+            &steps_key(ID, generation)?,
+            link.as_ref(),
+        )
+    }
+    fn head(&self) -> Result<PlanView> {
+        let (session, task) = self.task()?;
+        Ok(self.memory.memory()?.plan_read(&session, &task)?.unwrap())
+    }
+    fn rows(&self, s: &Session, run: &Run) -> Result<Vec<PlanView>> {
+        let (session, task) = self.task()?;
+        self.memory.memory()?.plan_turn_entries(
+            &session,
+            &task,
+            &attachment_digest(ID, &s.meta.id),
+            &run.turn,
+        )
+    }
+    async fn run(&self, s: &Session, inputs: Vec<Value>, enabled: bool) -> Result<Run> {
+        self.run_scenario(s, inputs, enabled, Scenario::Ordinary)
+            .await
+    }
+    async fn run_scenario(
+        &self,
+        s: &Session,
+        inputs: Vec<Value>,
+        enabled: bool,
+        scenario: Scenario,
+    ) -> Result<Run> {
+        let guard = self.workflows.start_task(
+            ID,
+            "Lamps",
+            &s.meta.id,
+            &s.meta.workspace,
+            StartedBy::Owner,
+            date(),
+        )?;
+        let tool = Arc::new(TodoTool::new());
+        let uses = inputs
+            .into_iter()
+            .enumerate()
+            .map(|(i, input)| Block::ToolUse {
+                name: "todo".into(),
+                id: if scenario == Scenario::InvalidCall {
+                    " lamp".into()
+                } else {
+                    format!("lamp-{i}")
+                },
+                input,
+            })
+            .collect();
+        let registered: Arc<dyn Tool> = if scenario == Scenario::Reverse {
+            Arc::new(DelayFirst(tool.clone()))
+        } else {
+            tool.clone()
+        };
+        let compact = matches!(scenario, Scenario::Compact | Scenario::MissingTail);
+        let agent = scripted_board_agent(uses, vec![registered, Arc::new(Check)], compact);
+        let mut cx = (**agent.context()).clone();
+        cx.tools = Arc::new(ToolCtx {
+            workspace: s.meta.workspace.clone(),
+            step_escalation: Some(Arc::default()),
+            ..(*cx.tools).clone()
+        });
+        let mut convo = Session::read(&s.path)?.convo;
+        let before = convo.messages.clone();
+        // tasks::work starts with an empty tracker even on resume.
+        assert!(tool.items_in(&PlanKey::of(&cx.tools)).is_empty());
+        crate::agent::append_user_text(&mut convo.messages, "Count lamps".into());
+        let definitions = serde_json::to_vec(&agent.registry().specs())?;
+        let behavior = match scenario {
+            Scenario::ReaderAtBind => Some(TransactionBehavior::Deferred),
+            Scenario::BusyAtBind => Some(TransactionBehavior::Immediate),
+            Scenario::ExclusiveAtBind => Some(TransactionBehavior::Exclusive),
+            _ => None,
+        };
+        let mut other;
+        let lock = if let Some(behavior) = behavior {
+            other = self.memory.memory()?;
+            let tx = other.board_transaction(behavior)?;
+            // A deferred transaction takes its SHARED lock on the first read.
+            tx.query_row("SELECT count(*) FROM task_operation", [], |_| Ok(()))?;
+            Some(tx)
+        } else {
+            None
+        };
+        let start = std::time::Instant::now();
+        let writer = if enabled {
+            self.memory
+                .bind_task_steps(s, ID, guard.run_id(), &tool, &cx.tools, &self.workflows)
+        } else {
+            Ok(None)
+        };
+        if lock.is_some() {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(2),
+                "bind waited on SQLite"
+            );
+        }
+        drop(lock);
+        assert_eq!(definitions, serde_json::to_vec(&agent.registry().specs())?);
+        assert!(tool.read_only() && tool.effect().is_none());
+        assert_eq!(tool.capabilities(), TodoTool::new().capabilities());
+        assert!(cx.tools.task_plan.is_none() && cx.controller.is_none());
+        // Let a contending run bind while this one still owns its lease.
+        tokio::task::yield_now().await;
+        let outcome = agent.run_in(&cx, &mut convo, None).await?;
+        assert_eq!(outcome.text, "Lamps counted");
+        if compact {
+            assert_eq!(outcome.compactions, 1);
+            if scenario == Scenario::MissingTail {
+                // Simulate a rewrite that lost the second batch. Its sink
+                // snapshot and execution metadata alone cannot prove it.
+                let second = convo
+                    .messages
+                    .iter()
+                    .position(|m| m.tool_uses().iter().any(|u| u.0 == "lamp-1"))
+                    .unwrap();
+                convo.messages.truncate(second);
+            }
+        }
+        // Freeze only the harness call UUID and clock for byte comparisons.
+        // The provider's call IDs, messages, outcomes and feedback stay real.
+        if before.is_empty() {
+            record_run_messages_and_metadata(
+                &mut (),
+                &s.meta.id,
+                &before,
+                &convo,
+                |_, record| {
+                    let mut record = record.clone();
+                    if let Record::Call { call, .. } = &mut record {
+                        call.run_id = "lamps".into();
+                    }
+                    s.append(&record)
+                },
+                |_, _| Ok(true),
+            )?;
+        } else {
+            s.record_run(&before, &convo)?;
+        }
+        s.append(&Record::Taint(convo.taint))?;
+        let stats = RunStats {
+            ended_at: Some(date()),
+            duration_secs: Some(1.0),
+            ..RunStats::from(&outcome)
+        };
+        s.append(&Record::Outcome(stats))?;
+        if scenario == Scenario::ChangePrefix {
+            use std::io::Write;
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&s.path)?
+                .write_all(b" ")?;
+        }
+        let bytes = fs::read(&s.path)?;
+        let mut restart = None;
+        let turn = writer_turn(&s.meta.id, guard.run_id())?;
+        let result = if scenario == Scenario::Contended {
+            use std::time::{Duration, Instant};
+            let pin = audit::checkpoint(&self.memory, &turn)?;
+            let mut other = self.memory.memory()?;
+            let lock = other.board_transaction(TransactionBehavior::Immediate)?;
+            let worker = writer?.unwrap().finish()?;
+            // BEGIN IMMEDIATE permits the worker's reads. Wait for it to
+            // pin the transcript before timing the collision at plan_commit.
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !pin.exists() && !worker.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(pin.exists() && !worker.is_finished());
+            lock.commit()?;
+            worker.join().unwrap().result
+        } else {
+            writer.and_then(|w| {
+                let Some(mut w) = w else { return Ok(0) };
+                if let Scenario::Interrupt(step) = scenario {
+                    w.interrupt_retirement(step);
+                }
+                let report = w.finish()?.join().unwrap();
+                restart = report.restart;
+                report.result
+            })
+        };
+        assert_eq!(bytes, fs::read(&s.path)?);
+        self.workflows
+            .finish_task(ID, guard.run_id(), false, vec![], vec![], date())?;
+        Ok(Run {
+            turn,
+            result,
+            restart,
+            transcript: bytes,
+            answer: outcome.text,
+        })
+    }
+}
+struct Run {
+    turn: String,
+    result: Result<usize, StepFailure>,
+    restart: Option<StepRestart>,
+    transcript: Vec<u8>,
+    answer: String,
+}
+
+// Make the second call take the ordinary tracker lock first. The
+// transcript still has the provider's authored order.
+struct DelayFirst(Arc<TodoTool>);
+#[async_trait::async_trait]
+impl Tool for DelayFirst {
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+    fn description(&self) -> &str {
+        self.0.description()
+    }
+    fn input_schema(&self) -> Value {
+        self.0.input_schema()
+    }
+    fn read_only(&self) -> bool {
+        self.0.read_only()
+    }
+    async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
+        if ctx.call_id.as_deref() == Some("lamp-0") {
+            tokio::task::yield_now().await;
+        }
+        self.0.call(input, ctx).await
+    }
+}
+
+struct Check;
+#[async_trait::async_trait]
+impl Tool for Check {
+    fn name(&self) -> &str {
+        "shell"
+    }
+    fn description(&self) -> &str {
+        "Check lamps"
+    }
+    fn input_schema(&self) -> Value {
+        json!({"type":"object"})
+    }
+    async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
+        assert!(ctx.step_escalation.is_some() && ctx.step_checks.is_some());
+        assert_eq!(input["command"], "count lamps");
+        Ok(ToolOutput::ok("two lamps"))
+    }
+}
+
+fn lamps(status: &str) -> Value {
+    json!({"items":[{"content":"Count lamps","status":status,"check":"count lamps","expect":"two lamps"}]})
+}
+fn crates() -> Value {
+    json!({"items":[{"content":"Pack crates","status":"pending"}]})
+}
+
+#[tokio::test]
+async fn fresh_resume_fresh_share_audited_task_and_forget_any_writer() -> Result<()> {
+    let b = Board::new()?;
+    let first = b.session("lamps")?;
+    let second = b.session("crates")?;
+    let a = b
+        .run(&first, vec![lamps("in_progress"), lamps("completed")], true)
+        .await?;
+    a.result?;
+    let (session, task) = b.task()?;
+    let db = b.memory.memory()?;
+    let rows = db.plan_turn_entries(&session, &task, &attachment_digest(ID, "lamps"), &a.turn)?;
+    assert_eq!(rows.len(), 2);
+    assert!(rows
+        .iter()
+        .all(|row| row.audited && board_request(&row.value.request)));
+    let r = &rows[1].value.request;
+    assert_eq!(r.provider_call_id, "lamp-1");
+    assert_eq!(r.input_json, lamps("completed").to_string());
+    assert!(r.result_text.contains("Count lamps"));
+    let feedback: Feedback = serde_json::from_str(r.feedback.text())?;
+    assert_eq!(feedback.steps[0].verification, Verification::Passed);
+    assert!(crate::planning::durable_feedback(r.feedback.text(), "lamp-1").is_err());
+    crate::tool::todo::memory::check_board_restore(r)?;
+    {
+        let chat_session = Session::create(
+            first.path.parent().unwrap(),
+            SessionMeta {
+                id: steps_key(ID, 1)?,
+                kind: Some(SessionKind::Chat),
+                ..first.meta.clone()
+            },
+        )?;
+        let chat = b.memory.clone().attach_task_chat(
+            &chat_session,
+            Some(TaskDraft {
+                title: "Crates".into(),
+                intent: "Pack crates".into(),
+            }),
+            &["goal_context".into(), "todo".into()],
+        )?;
+        let restored =
+            crate::memory_session::chat::task_plan::tests::restore_board(&chat, task.clone())?;
+        let items = restored.items_in(&PlanKey::of(&ToolCtx::default()));
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].check.as_deref(), Some("count lamps"));
+        assert_eq!(items[0].status, crate::tool::todo::Status::Completed);
+    }
+    let resumed = b.run(&first, vec![crates()], true).await?;
+    resumed.result?;
+    let fresh = b.run(&second, vec![crates()], true).await?;
+    fresh.result?;
+    let head = b.head()?;
+    let snapshot = &head.value.request.snapshot;
+    assert!(head.audited && snapshot.declarations["Count lamps"].frozen);
+    assert_eq!(snapshot.declarations["Count lamps"].check, "count lamps");
+    assert_eq!(snapshot.items.len(), 1);
+    assert_eq!(snapshot.items[0].content, "Pack crates");
+    assert_eq!(head.value.task, task);
+    let cache = b.workflows.get(ID)?.memory_steps.unwrap();
+    assert_eq!(cache.revision, task.reference.revision);
+    assert_eq!(cache.object, task.reference.object);
+    assert_eq!(cache.generation, 1);
+    assert!(db.plan_pending(&session, &task)?.is_empty());
+    assert_eq!(
+        db.plan_writers(&session, &task)?,
+        [a.turn, resumed.turn, fresh.turn]
+    );
+    b.memory.forget_session("lamp")?;
+    db.task_read(&session, &task)?;
+    b.memory.forget_session("lamps")?;
+    assert!(db.task_read(&session, &task).is_err());
+    assert!(db.plan_read(&session, &task).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn fresh_runs_keep_frozen_checks_only_in_storage() -> Result<()> {
+    for different in [false, true] {
+        let b = Board::new()?;
+        let first = b.session("first")?;
+        b.run(&first, vec![lamps("in_progress"), lamps("completed")], true)
+            .await?
+            .result?;
+        let prior = b.head()?;
+        let frozen = &prior.value.request.snapshot.declarations["Count lamps"];
+        assert!(frozen.frozen);
+        let mut input = json!({"items":[{"content":"Count lamps","status":"pending"}]});
+        if different {
+            input["items"][0]["check"] = json!("weigh lamps");
+        }
+        let second = b.session("second")?;
+        let control =
+            Session::create(&b.home.canonicalize()?.join("control"), second.meta.clone())?;
+        let off = b.run(&control, vec![input.clone()], false).await?;
+        let on = b.run(&second, vec![input.clone()], true).await?;
+        assert_eq!(on.result?, 1);
+        assert_eq!(on.transcript, off.transcript);
+        assert_eq!(on.answer, off.answer);
+        let head = b.head()?;
+        assert!(head.audited);
+        assert_eq!(head.value.task, prior.value.task);
+        let request = &head.value.request;
+        assert_eq!(request.occurrence.turn_id, on.turn);
+        assert_eq!(request.input_json, input.to_string());
+        assert_eq!(&request.snapshot.declarations["Count lamps"], frozen);
+        assert_eq!(
+            request.snapshot.items[0].check.as_ref(),
+            Some(&frozen.check)
+        );
+        // Re-listing a pending step carries no historical verification.
+        // Even the stricter chat feedback reader must accept this row.
+        crate::tool::todo::memory::validate_durable_request(request)?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_short_lock_at_bind_preserves_the_whole_list_and_the_run() -> Result<()> {
+    for scenario in [
+        Scenario::ReaderAtBind,
+        Scenario::BusyAtBind,
+        Scenario::ExclusiveAtBind,
+    ] {
+        let b = Board::new()?;
+        let s = b.session("lamps")?;
+        let control = Session::create(&b.home.canonicalize()?.join("control"), s.meta.clone())?;
+        // Completing a checked item generates a fresh harness call UUID.
+        // Keep both writes open so we can compare the whole transcript.
+        let inputs = vec![lamps("in_progress"), crates()];
+        let off = b.run(&control, inputs.clone(), false).await?;
+        let on = b.run_scenario(&s, inputs.clone(), true, scenario).await?;
+        assert_eq!(on.answer, off.answer);
+        assert_eq!(on.transcript, off.transcript);
+        on.result?;
+        let rows = b.rows(&s, &on)?;
+        assert_eq!(rows.len(), inputs.len());
+        for (i, row) in rows.iter().enumerate() {
+            assert!(row.audited);
+            assert_eq!(row.value.request.occurrence.ordinal, i as u32);
+            assert_eq!(row.value.request.input_json, inputs[i].to_string());
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lock_through_flush_reports_a_busy_store_without_changing_the_run() -> Result<()> {
+    let b = Board::new()?;
+    let s = b.session("lamps")?;
+    let control = Session::create(&b.home.canonicalize()?.join("control"), s.meta.clone())?;
+    let off = b.run(&control, vec![crates()], false).await?;
+    let mut other = b.memory.memory()?;
+    let lock = other.board_transaction(TransactionBehavior::Immediate)?;
+    let on = b.run(&s, vec![crates()], true).await?;
+    lock.commit()?;
+    assert_eq!(on.answer, off.answer);
+    assert_eq!(on.transcript, off.transcript);
+    assert_eq!(on.result.unwrap_err().to_string(), "the store was busy");
+    assert!(b.workflows.get(ID)?.memory_steps.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_short_write_lock_during_flush_preserves_the_whole_list() -> Result<()> {
+    let b = Board::new()?;
+    let s = b.session("contended")?;
+    let inputs = vec![lamps("in_progress"), lamps("completed")];
+    let run = b
+        .run_scenario(&s, inputs.clone(), true, Scenario::Contended)
+        .await?;
+    run.result?;
+    let rows = b.rows(&s, &run)?;
+    assert_eq!(rows.len(), inputs.len());
+    for (row, input) in rows.iter().zip(inputs) {
+        assert!(row.audited);
+        assert_eq!(row.value.request.input_json, input.to_string());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn compaction_audits_only_this_runs_writes_once_and_requires_the_rewritten_tail() -> Result<()>
+{
+    for scenario in [Scenario::Compact, Scenario::MissingTail] {
+        let b = Board::new()?;
+        let s = b.session("compact")?;
+        // Leave enough history to summarise, then a prior todo with a
+        // reused provider id that survives in the six-message tail.
+        s.append_messages(&[
+            Message::user("Open the store"),
+            Message::assistant(vec![Block::text("Open")]),
+            Message::user("Check the shelves"),
+            Message::assistant(vec![Block::text("Checked")]),
+        ])?;
+        let prior = b.run(&s, vec![crates()], false).await?;
+        let inputs = vec![lamps("in_progress"), lamps("completed")];
+        let run = b.run_scenario(&s, inputs.clone(), true, scenario).await?;
+        let records =
+            crate::memory_session::recording::records(&run.transcript[prior.transcript.len()..])?;
+        let rewrites: Vec<_> = records
+            .iter()
+            .filter_map(|r| match r {
+                Record::Rewrite { messages } => Some(messages),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rewrites.len(), 1);
+        let retained: Vec<_> = rewrites[0]
+            .iter()
+            .flat_map(Message::tool_uses)
+            .filter(|u| u.1 == "todo")
+            .map(|u| u.2.clone())
+            .collect();
+        let expected = if scenario == Scenario::Compact {
+            run.result?;
+            &inputs[..]
+        } else {
+            assert_eq!(run.result, Err(StepFailure::Unverified));
+            &inputs[..1]
+        };
+        assert_eq!(retained[0], crates());
+        assert_eq!(&retained[1..], expected);
+        let rows = b.rows(&s, &run)?;
+        assert_eq!(rows.len(), expected.len());
+        for (i, (row, input)) in rows.iter().zip(expected).enumerate() {
+            assert!(row.audited);
+            let request = &row.value.request;
+            assert_eq!(request.occurrence.ordinal, i as u32);
+            assert_eq!(request.provider_call_id, format!("lamp-{i}"));
+            assert_eq!(request.input_json, input.to_string());
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn extending_a_parked_user_turn_preserves_the_following_write() -> Result<()> {
+    let b = Board::new()?;
+    let s = b.session("extend")?;
+    s.append_messages(&[Message::user("Which lamps?")])?;
+    let run = b.run(&s, vec![lamps("pending")], true).await?;
+    run.result?;
+    let records = crate::memory_session::recording::records(&run.transcript)?;
+    assert!(records
+        .iter()
+        .any(|r| matches!(r, Record::Extend { index: 0, .. })));
+    let rows = b.rows(&s, &run)?;
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].audited);
+    assert_eq!(
+        rows[0].value.request.input_json,
+        lamps("pending").to_string()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn reversed_batch_never_commits_a_snapshot_to_the_wrong_call() -> Result<()> {
+    let b = Board::new()?;
+    let run = b
+        .run_scenario(
+            &b.session("reverse")?,
+            vec![lamps("pending"), crates()],
+            true,
+            Scenario::Reverse,
+        )
+        .await?;
+    assert_eq!(run.result, Err(StepFailure::Order));
+    let (session, task) = b.task()?;
+    let db = b.memory.memory()?;
+    assert!(db.plan_read(&session, &task)?.is_none());
+    assert!(db.plan_writers(&session, &task)?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_store_failure_never_changes_the_ordinary_run() -> Result<()> {
+    for boundary in ["bind", "commit", "reconcile"] {
+        let b = Board::new()?;
+        let native = b.session("lamps")?;
+        let control =
+            Session::create(&b.home.canonicalize()?.join("control"), native.meta.clone())?;
+        let off = b.run(&control, vec![crates()], false).await?;
+        b.memory.memory()?.fail_board_write(boundary)?;
+        let on = b.run(&native, vec![crates()], true).await?;
+        assert_eq!(on.result, Err(StepFailure::Unavailable), "{boundary}");
+        assert_eq!(on.answer, off.answer);
+        assert_eq!(on.transcript, off.transcript, "{boundary}");
+        b.memory.memory()?.fail_board_write("clear")?;
+        let (session, task) = b.task()?;
+        assert_eq!(
+            b.memory.memory()?.plan_pending(&session, &task)?.len(),
+            usize::from(boundary == "reconcile")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn recover_only_the_original_writers_transcript_on_next_flush() -> Result<()> {
+    for damage in [
+        "none",
+        "moved",
+        "pruned",
+        "truncated",
+        "changed",
+        "oversized",
+    ] {
+        let b = Board::new()?;
+        let db = b.memory.memory()?;
+        db.fail_board_write("reconcile")?;
+        let old = b.session("crates")?;
+        let a = b.run(&old, vec![crates()], true).await?;
+        assert_eq!(a.result, Err(StepFailure::Unavailable));
+        let (session, task) = b.task()?;
+        assert_eq!(db.plan_pending(&session, &task)?.len(), 1);
+        // A store failure on recovery must never retire valid evidence.
+        if damage == "none" {
+            let retry = b.run(&b.session("busy")?, vec![crates()], true).await?;
+            assert_eq!(retry.result, Err(StepFailure::Unavailable));
+            assert_eq!(db.plan_pending(&session, &task)?.len(), 1);
+        }
+        db.fail_board_write("clear")?;
+        match damage {
+            "none" => old.append(&Record::Taint(Default::default()))?,
+            "oversized" => {
+                // A longer append after a valid pin is harmless. Simulate
+                // an older writer whose pinned range exceeds today's cap.
+                let pin = audit::checkpoint(&b.memory, &a.turn)?;
+                let mut source: Value = serde_json::from_slice(&fs::read(&pin)?)?;
+                source["end"] = json!(authority::SOURCE_MAX + 1);
+                fs::write(pin, serde_json::to_vec(&source)?)?;
+            }
+            "moved" => fs::rename(&old.path, b.home.join("archive"))?,
+            "pruned" => fs::remove_file(&old.path)?,
+            "truncated" => fs::write(&old.path, b"")?,
+            "changed" => fs::write(
+                &old.path,
+                fs::read_to_string(&old.path)?.replace("Pack crates", "Pack lamps!"),
+            )?,
+            _ => unreachable!(),
+        }
+        let next = b.run(&b.session("lamps")?, vec![crates()], true).await?;
+        next.result?;
+        if damage == "none" {
+            assert_eq!(next.restart, None);
+            assert!(db.plan_pending(&session, &task)?.is_empty());
+            assert_eq!(db.plan_writers(&session, &task)?, [a.turn, next.turn]);
+            continue;
+        }
+        assert_eq!(next.restart, Some(StepRestart::Unverified));
+        assert!(db.task_read(&session, &task).is_err());
+        assert!(db.plan_read(&session, &task).is_err());
+        let link = b.workflows.get(ID)?.memory_steps.unwrap();
+        assert_eq!(link.generation, 2);
+        let (current, replacement) = b.task()?;
+        assert_ne!(replacement.reference.object, task.reference.object);
+        assert_eq!(link.object, replacement.reference.object);
+        assert_eq!(link.revision, replacement.reference.revision);
+        let head = db.plan_read(&current, &replacement)?.unwrap();
+        assert!(head.audited);
+        assert_eq!(head.value.request.occurrence.turn_id, next.turn);
+        let third = b
+            .run(&b.session("third")?, vec![lamps("pending")], true)
+            .await?;
+        third.result?;
+        assert_eq!(third.restart, None);
+        assert_eq!(b.workflows.get(ID)?.memory_steps, Some(link));
+        assert_eq!(
+            db.plan_writers(&current, &replacement)?,
+            [next.turn, third.turn]
+        );
+        assert!(db.plan_pending(&current, &replacement)?.is_empty());
+        // A new workflow cannot guess which later generation was current.
+        fs::remove_file(b.home.join("workflows").join(format!("{ID}.json")))?;
+        let before = db.snapshot()?.sequence;
+        let lost = b.run(&b.session("lost")?, vec![crates()], true).await?;
+        assert_eq!(lost.result, Err(StepFailure::Generation));
+        assert_eq!(before, db.snapshot()?.sequence);
+        b.memory.forget_session("crates")?;
+        db.task_read(&current, &replacement)?;
+        b.memory.forget_session("lamps")?;
+        assert!(db.task_read(&current, &replacement).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn only_sqlite_contention_defers_a_store_error() {
+    use rusqlite::ffi;
+    for (code, expected) in [
+        (ffi::SQLITE_BUSY, StepFailure::StoreBusy),
+        (ffi::SQLITE_LOCKED, StepFailure::StoreBusy),
+        (ffi::SQLITE_CANTOPEN, StepFailure::Unavailable),
+        (ffi::SQLITE_NOTADB, StepFailure::Unavailable),
+        (ffi::SQLITE_IOERR, StepFailure::Unavailable),
+    ] {
+        let error = rusqlite::Error::SqliteFailure(ffi::Error::new(code), None);
+        let error = anyhow::Error::new(error).context("checking the schema");
+        assert_eq!(store_busy(&error), expected == StepFailure::StoreBusy);
+        assert_eq!(StepFailure::from(error), expected);
+    }
+    assert!(!store_busy(&anyhow::anyhow!("database is locked")));
+}
+
+#[test]
+fn unavailable_store_fails_at_bind_or_on_the_deferred_retry_even_without_writes() -> Result<()> {
+    let b = Board::new()?;
+    let native = b.session("lamps")?;
+    let guard = b.workflows.start_task(
+        ID,
+        "Lamps",
+        &native.meta.id,
+        &native.meta.workspace,
+        StartedBy::Owner,
+        date(),
+    )?;
+    let tool = TodoTool::new();
+    let ctx = ToolCtx::default();
+    let bind = || {
+        b.memory
+            .bind_task_steps(&native, ID, guard.run_id(), &tool, &ctx, &b.workflows)
+    };
+
+    // Force the schema probe to defer, then fail the actual create on
+    // the worker. Even an empty sink must report the failed bind.
+    let mut other = b.memory.memory()?;
+    other.fail_board_write("bind")?;
+    let lock = other.board_transaction(TransactionBehavior::Exclusive)?;
+    let steps = bind()?.expect("a busy store keeps the sink");
+    lock.commit()?;
+    let report = steps.finish()?.join().unwrap();
+    assert_eq!(report.result, Err(StepFailure::Unavailable));
+    assert!(matches!(bind(), Err(StepFailure::Unavailable)));
+    drop(other);
+
+    // A missing, empty or unreadable database is never a reason to retry.
+    let db = &b.memory.request.db;
+    fs::remove_file(db)?;
+    assert!(matches!(bind(), Err(StepFailure::Unavailable)));
+    for bytes in [b"".as_slice(), b"not an encrypted store"] {
+        fs::write(db, bytes)?;
+        assert!(matches!(bind(), Err(StepFailure::Unavailable)));
+    }
+    Ok(())
+}
+
+#[test]
+fn oversized_transcript_and_changed_workflow_have_distinct_reasons() -> Result<()> {
+    let b = Board::new()?;
+    let native = b.session("lamps")?;
+    let guard = b.workflows.start_task(
+        ID,
+        "Lamps",
+        "lamps",
+        &native.meta.workspace,
+        StartedBy::Owner,
+        date(),
+    )?;
+    let tool = TodoTool::new();
+    let ctx = ToolCtx::default();
+    let bind = |run: &str| {
+        b.memory
+            .bind_task_steps(&native, ID, run, &tool, &ctx, &b.workflows)
+    };
+    assert!(matches!(bind("changed"), Err(StepFailure::Workflow)));
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&native.path)?
+        .set_len(authority::SOURCE_MAX as u64 + 1)?;
+    assert!(matches!(
+        bind(guard.run_id()),
+        Err(StepFailure::TranscriptSize)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_live_writer_only_loses_its_mirror() -> Result<()> {
+    let b = Board::new()?;
+    // Two hosts with independent workflow locks targeting the same store.
+    let other = Board {
+        home: TestDir::new("crates"),
+        memory: b.memory.clone(),
+        workflows: WorkflowStore::at(b.home.join("other-workflows")),
+    };
+    let lamps = b.session("lamps")?;
+    let crates_session = other.session("crates")?;
+    let (first, second) = tokio::join!(
+        biased;
+        b.run(&lamps, vec![crates()], true),
+        other.run(&crates_session, vec![crates()], true)
+    );
+    let first = first?;
+    first.result?;
+    assert_eq!(second?.result, Err(StepFailure::Busy));
+    let head = b.head()?;
+    assert!(head.audited);
+    assert_eq!(head.value.request.occurrence.turn_id, first.turn);
+    Ok(())
+}
+
+#[test]
+fn binding_before_planning_is_a_silent_no_op() -> Result<()> {
+    let (home, memory) = fixture()?;
+    let b = Board {
+        workflows: WorkflowStore::at(home.join("workflows")),
+        home,
+        memory,
+    };
+    let tool = TodoTool::new();
+    let ctx = ToolCtx::default();
+    let native = b.session("lamps")?;
+    let mut db = b.memory.memory()?;
+    for version in [8, 9] {
+        if version == 9 {
+            db.enable_session_tasks()?;
+        }
+        assert!(b
+            .memory
+            .bind_task_steps(&native, ID, "first", &tool, &ctx, &b.workflows)?
+            .is_none());
+        assert!(tool.step_sink.lock().unwrap().is_none());
+        assert_eq!(db.session_schema_version()?, version);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn bounds_end_only_the_mirror_and_audit_the_prefix() -> Result<()> {
+    for large in [
+        json!({"items":[{"content":"L".repeat(513),"status":"pending"}]}),
+        json!({"items":(0..33).map(|i|json!({"content":format!("Lamp {i}"),"status":"pending"})).collect::<Vec<_>>()}),
+    ] {
+        let b = Board::new()?;
+        let run = b
+            .run(
+                &b.session("lamps")?,
+                vec![crates(), large, lamps("pending")],
+                true,
+            )
+            .await?;
+        assert_eq!(run.result, Err(StepFailure::Oversize));
+        let head = b.head()?;
+        assert!(head.audited);
+        assert_eq!(head.value.request.provider_call_id, "lamp-0");
+        assert_eq!(head.value.request.snapshot.items[0].content, "Pack crates");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_next_run_writes_after_each_interrupted_retirement_step() -> Result<()> {
+    for step in ["forget", "create", "publish"] {
+        let b = Board::new()?;
+        let db = b.memory.memory()?;
+        let old = b.session("old")?;
+        db.fail_board_write("reconcile")?;
+        let first = b.run(&old, vec![crates()], true).await?;
+        assert_eq!(first.result, Err(StepFailure::Unavailable));
+        db.fail_board_write("clear")?;
+        let (session, task) = b.task()?;
+        fs::remove_file(&old.path)?;
+        // Simulate the first commit losing its cache update too.
+        b.workflows.update(ID, |w| {
+            w.memory_steps = None;
+            Ok(())
+        })?;
+        let failed = b
+            .run_scenario(
+                &b.session("interrupted")?,
+                vec![crates()],
+                true,
+                Scenario::Interrupt(step),
+            )
+            .await?;
+        assert_eq!(failed.result, Err(StepFailure::Unavailable), "{step}");
+        assert!(db.task_read(&session, &task).is_err());
+        assert_eq!(
+            b.workflows.get(ID)?.memory_steps.unwrap().generation,
+            if step == "publish" { 2 } else { 1 }
+        );
+        let next = b
+            .run(&b.session("next")?, vec![lamps("pending")], true)
+            .await?;
+        next.result?;
+        assert_eq!(
+            next.restart,
+            (step != "publish").then_some(StepRestart::Forgotten)
+        );
+        let link = b.workflows.get(ID)?.memory_steps.unwrap();
+        assert_eq!(link.generation, 2);
+        let head = b.head()?;
+        assert!(head.audited);
+        assert_eq!(head.value.request.occurrence.turn_id, next.turn);
+        assert_eq!(head.value.task.reference.object, link.object);
+        assert_ne!(link.object, task.reference.object);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_forgotten_create_with_a_workflow_link_can_advance() -> Result<()> {
+    let b = Board::new()?;
+    b.run(&b.session("first")?, vec![crates()], true)
+        .await?
+        .result?;
+    let original = b.workflows.get(ID)?.memory_steps.unwrap();
+    b.workflows.update(ID, |w| {
+        w.memory_steps.as_mut().unwrap().object = "wrong".into();
+        Ok(())
+    })?;
+    let db = b.memory.memory()?;
+    let before = db.snapshot()?.sequence;
+    let bad = b.run(&b.session("bad")?, vec![crates()], true).await?;
+    assert_eq!(bad.result, Err(StepFailure::Generation));
+    assert_eq!(before, db.snapshot()?.sequence);
+    b.workflows.update(ID, |w| {
+        w.memory_steps = Some(original);
+        Ok(())
+    })?;
+    b.memory.forget_session("first")?;
+    let next = b.run(&b.session("second")?, vec![crates()], true).await?;
+    next.result?;
+    assert_eq!(next.restart, Some(StepRestart::Forgotten));
+    assert_eq!(b.workflows.get(ID)?.memory_steps.unwrap().generation, 2);
+    assert!(b.head()?.audited);
+    Ok(())
+}
+
+#[tokio::test]
+async fn history_limits_restart_with_the_crossing_write_and_keep_storing() -> Result<()> {
+    for (width, count) in [(0, 256), (375, 60)] {
+        let b = Board::new()?;
+        let list = |start: usize, n: usize| {
+            json!({"items":(start..start+n).map(|i| json!({
+                "content":format!("Lamp {i} {}", "x".repeat(width)),
+                "status":"pending", "check":"count lamps"
+            })).collect::<Vec<_>>()})
+        };
+        // Small names reach 256 declarations. Longer ones hit the byte
+        // bound first, even with a dozen items or fewer in any live list.
+        let batch = if width == 0 { 32 } else { 12 };
+        for start in (0..count).step_by(batch) {
+            let run = b
+                .run(
+                    &b.session(&format!("run{start}"))?,
+                    vec![list(start, batch)],
+                    true,
+                )
+                .await?;
+            run.result?;
+            assert_eq!(run.restart, None);
+        }
+        let old = b.head()?;
+        assert_eq!(old.value.request.snapshot.declarations.len(), count);
+        let s = b.session("crossing")?;
+        let crossing = list(count, batch);
+        let run = b
+            .run(&s, vec![crates(), crossing.clone(), lamps("pending")], true)
+            .await?;
+        run.result?;
+        assert_eq!(run.restart, Some(StepRestart::HistoryLimit));
+        assert_eq!(b.workflows.get(ID)?.memory_steps.unwrap().generation, 2);
+        let rows = b.rows(&s, &run)?;
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.audited));
+        assert_eq!(rows[0].value.request.occurrence.ordinal, 1);
+        assert_eq!(rows[0].value.request.input_json, crossing.to_string());
+        assert_eq!(rows[0].value.request.snapshot.declarations.len(), batch);
+        assert_ne!(rows[0].value.task, old.value.task);
+        let next = b.run(&b.session("later")?, vec![crates()], true).await?;
+        next.result?;
+        assert_eq!(next.restart, None);
+        let head = b.head()?;
+        assert!(head.audited);
+        assert_eq!(head.value.request.occurrence.turn_id, next.turn);
+        assert_eq!(head.value.task, rows[0].value.task);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn changed_prefix_and_invalid_requests_are_not_store_or_size_failures() -> Result<()> {
+    for (scenario, reason) in [
+        (Scenario::ChangePrefix, StepFailure::TranscriptChanged),
+        (Scenario::InvalidCall, StepFailure::Invalid),
+    ] {
+        let b = Board::new()?;
+        let run = b
+            .run_scenario(&b.session("first")?, vec![crates()], true, scenario)
+            .await?;
+        assert_eq!(run.result, Err(reason));
+        assert_eq!(run.restart, None);
+        let (session, task) = b.task()?;
+        assert!(b.memory.memory()?.plan_read(&session, &task)?.is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn feedback_off_reports_successful_writes_only_once() -> Result<()> {
+    for writes in [false, true] {
+        let b = Board::new()?;
+        let s = b.session("first")?;
+        let guard = b.workflows.start_task(
+            ID,
+            "Lamps",
+            &s.meta.id,
+            &s.meta.workspace,
+            StartedBy::Owner,
+            date(),
+        )?;
+        let tool = TodoTool::new();
+        let ctx = ToolCtx {
+            workspace: s.meta.workspace.clone(),
+            ..Default::default()
+        };
+        assert!(ctx.plan_feedback.is_none());
+        let writer = b
+            .memory
+            .bind_task_steps(&s, ID, guard.run_id(), &tool, &ctx, &b.workflows)?
+            .unwrap();
+        assert!(tool.call(json!({}), &ctx).await?.is_error);
+        if writes {
+            for input in [lamps("pending"), crates()] {
+                assert!(!tool.call(input, &ctx).await?.is_error);
+            }
+        }
+        let report = writer.finish()?.join().unwrap();
+        assert_eq!(
+            report.result,
+            if writes {
+                Err(StepFailure::FeedbackOff)
+            } else {
+                Ok(0)
+            }
+        );
+        let (session, task) = b.task()?;
+        assert!(b.memory.memory()?.plan_read(&session, &task)?.is_none());
+    }
+    Ok(())
+}

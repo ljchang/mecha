@@ -26,6 +26,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- With memory and planning enabled, board task runs now save their steps
+  across sessions, including when a question is answered. Re-listing a
+  step keeps its frozen check for the life of the stored list. If past
+  checks fill the store's limit, saving starts a new list with the current
+  steps and tells you. The next run can also recover an interrupted restart
+  or start fresh if an earlier write cannot be verified. The transcript
+  keeps the run's own steps. If the store is busy at the start, the run
+  collects steps in order and retries saving in the background. The CLI
+  waits for the writer and reports any failure once before exiting.
+  Persistent contention reports `the store was busy`. Saving also distinguishes
+  invalid updates, oversized lists and changed transcripts.
+  With step feedback off, a run that writes steps tells you once that it
+  could not save them. If the store cannot open, one warning tells you
+  when both the recording and the steps were lost. A handed-over chat
+  warns only about its steps. Different failures still show both reasons,
+  and a pending recording still shows its retry command.
 - The web **Tasks** tab no longer has a **Jobs** sub-tab. Autopilot shows
   what it held: **Schedules** (with the machine's system timers under
   them), **Runs**, and a new **Follow-ups** view for workflows. Old

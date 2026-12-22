@@ -3259,54 +3259,174 @@ fn recording_reason(error: &anyhow::Error) -> &'static str {
 }
 
 #[cfg(feature = "memory-prototype")]
+use mecha_core::memory_session::{SessionMemory, StepFailure, StepReport, TaskSteps};
+
+#[cfg(feature = "memory-prototype")]
+pub(super) enum RecordingWarning {
+    Pending(String),
+    Failed(String),
+}
+
+/// The observation and step writers can fail independently. Wait until
+/// both have reported so a broken store emits only one diagnostic.
+#[cfg(feature = "memory-prototype")]
+#[derive(Default)]
+pub(super) struct TaskMemory {
+    pub(super) recording: Option<super::memory_profile::RunMemory>,
+    pub(super) warning: Option<RecordingWarning>,
+    store: Option<SessionMemory>,
+    steps: Option<TaskSteps>,
+    worker: Option<std::thread::JoinHandle<StepReport>>,
+    failure: Option<StepFailure>,
+}
+
+#[cfg(feature = "memory-prototype")]
 pub(super) fn begin_task_memory(
     prepared: &mut setup::Prepared,
     session: &mecha_core::session::Session,
     opening: mecha_core::memory_session::TaskOpening,
     goal: Option<&mecha_core::goal::GoalRef>,
-) -> Option<super::memory_profile::RunMemory> {
-    use mecha_core::{memory_home, memory_session::SessionMemory};
-    if session.meta.kind != Some(mecha_core::session::SessionKind::Task)
-        || !mecha_core::feature::switched_on(&prepared.config, Feature::Memory)
+) -> TaskMemory {
+    let mut state = TaskMemory::default();
+    if !mecha_core::feature::switched_on(&prepared.config, Feature::Memory)
+        || !session.meta.admitted_by_default()
     {
-        return None;
+        return state;
+    }
+    // Handed-over chats keep their native kind. Only task sessions
+    // qualify for observations, but both can write board steps.
+    let record = session.meta.kind == Some(mecha_core::session::SessionKind::Task);
+    if !record && prepared.todo.is_none() {
+        return state;
     }
     let open = || -> Result<_> {
-        let request = memory_home::request(&mecha_core::work::mecha_home()?)?;
+        let request = mecha_core::memory_home::request(&mecha_core::work::mecha_home()?)?;
         SessionMemory::open(&request, &prepared.workspace)
     };
     let memory = match open() {
         Ok(memory) => memory,
         Err(error) => {
             tracing::debug!(%error, "task memory store unavailable");
-            eprintln!("memory: this run was not recorded (the store is unavailable)");
-            return None;
+            let reason = StepFailure::from(error);
+            if prepared.todo.is_some() {
+                state.failure = Some(reason);
+            }
+            if record {
+                state.warning = Some(RecordingWarning::Failed(reason.to_string()));
+            }
+            return state;
         }
     };
-    match super::memory_profile::RunMemory::begin_task(memory, prepared, session, opening, goal) {
-        Ok(run) => Some(run),
-        Err(error) => {
-            // The plain reason is for the owner; the cause stays findable.
-            tracing::debug!(%error, "task memory recording did not begin");
-            eprintln!(
-                "memory: this run was not recorded ({})",
-                recording_reason(&error)
-            );
-            None
+    if record {
+        match super::memory_profile::RunMemory::begin_task(
+            memory.clone(),
+            prepared,
+            session,
+            opening,
+            goal,
+        ) {
+            Ok(run) => state.recording = Some(run),
+            Err(error) => {
+                tracing::debug!(%error, "task memory recording did not begin");
+                state.warning = Some(RecordingWarning::Failed(recording_reason(&error).into()));
+            }
+        }
+    }
+    state.store = Some(memory);
+    state
+}
+
+#[cfg(feature = "memory-prototype")]
+impl TaskMemory {
+    pub(super) fn bind_task_steps(
+        &mut self,
+        prepared: &setup::Prepared,
+        session: &mecha_core::session::Session,
+        id: &str,
+        run: &mecha_core::workflow::WorkflowRun,
+        workflows: &mecha_core::workflow::WorkflowStore,
+        tools: &mecha_core::tool::ToolCtx,
+    ) {
+        use mecha_core::tool::todo::PlanKey;
+        let (Some(store), Some(todo)) = (self.store.take(), prepared.todo.as_deref()) else {
+            return;
+        };
+        if PlanKey::of(&prepared.agent.context().tools) != PlanKey::of(tools) {
+            self.failure = Some(StepFailure::WrongList);
+            return;
+        }
+        match store.bind_task_steps(session, id, run.run_id(), todo, tools, workflows) {
+            Ok(steps) => self.steps = steps,
+            Err(reason) => self.failure = Some(reason),
+        }
+    }
+
+    pub(super) fn finish_task_steps(&mut self) {
+        if let Some(steps) = self.steps.take() {
+            match steps.finish() {
+                Ok(worker) => self.worker = Some(worker),
+                Err(reason) => self.failure = Some(reason),
+            }
         }
     }
 }
 
 #[cfg(feature = "memory-prototype")]
-pub(super) fn finish_task_memory(memory: super::memory_profile::RunMemory, steers: Vec<String>) {
+impl Drop for TaskMemory {
+    fn drop(&mut self) {
+        // An early return between bind and the native append can leave a
+        // deferred bind unresolved. The normal path already took the writer.
+        self.finish_task_steps();
+        // Join after presenting the task result, including on early return.
+        // main can exit immediately on a command error.
+        if let Some(worker) = self.worker.take() {
+            let report = worker.join().unwrap_or(StepReport {
+                restart: None,
+                result: Err(StepFailure::Unavailable),
+            });
+            if let Some(reason) = report.restart {
+                eprintln!("memory: this task's stored steps were started again ({reason})");
+            }
+            match report.result {
+                Ok(0) => {}
+                Ok(count) => tracing::debug!(count, "stored steps kept a different frozen check"),
+                Err(reason) => self.failure = Some(reason),
+            }
+        }
+        if let Some(reason) = self.failure {
+            if matches!(&self.warning, Some(RecordingWarning::Failed(other)) if *other == reason.to_string())
+            {
+                eprintln!(
+                    "memory: this run was not recorded and its steps were not stored ({reason})"
+                );
+                return;
+            }
+            eprintln!("memory: steps were not stored ({reason})");
+        }
+        match &self.warning {
+            Some(RecordingWarning::Pending(id)) => {
+                eprintln!(
+                    "memory: recording is pending. Retry with `mecha memory-session retry {id}`"
+                );
+            }
+            Some(RecordingWarning::Failed(reason)) => {
+                eprintln!("memory: this run was not recorded ({reason})");
+            }
+            None => {}
+        }
+    }
+}
+
+#[cfg(feature = "memory-prototype")]
+pub(super) fn finish_task_memory(
+    memory: super::memory_profile::RunMemory,
+    steers: Vec<String>,
+) -> Option<RecordingWarning> {
     use mecha_core::memory_session::{SessionMemoryReason, SessionMemoryStatus};
     let report = memory.finish_with_steers(steers);
     match report.status {
-        SessionMemoryStatus::Retained => {}
-        SessionMemoryStatus::Pending => eprintln!(
-            "memory: recording is pending. Retry with `mecha memory-session retry {}`",
-            report.run_id
-        ),
+        SessionMemoryStatus::Retained => None,
+        SessionMemoryStatus::Pending => Some(RecordingWarning::Pending(report.run_id)),
         SessionMemoryStatus::Unavailable | SessionMemoryStatus::Forgotten => {
             let reason = match report.reason {
                 Some(SessionMemoryReason::SourceUnavailable) => "the source could not be verified",
@@ -3316,7 +3436,7 @@ pub(super) fn finish_task_memory(memory: super::memory_profile::RunMemory, steer
                 Some(SessionMemoryReason::AdmissionUnavailable) => "the store is unavailable",
                 Some(SessionMemoryReason::Withdrawn) | None => "the recording is unavailable",
             };
-            eprintln!("memory: this run was not recorded ({reason})");
+            Some(RecordingWarning::Failed(reason.into()))
         }
     }
 }
@@ -3694,7 +3814,7 @@ async fn work(
         &reach,
     );
     #[cfg(feature = "memory-prototype")]
-    let (memory, seed, second) = {
+    let (mut memory, seed, second) = {
         use mecha_core::memory_session::TaskOpening;
         let lookup = task_query(fresh, &task).map(|query| {
             (
@@ -3708,7 +3828,7 @@ async fn work(
         };
         let memory =
             begin_task_memory(&mut prepared, &session, opening, convo.goal_anchor.as_ref());
-        let delivery = match (&memory, lookup) {
+        let delivery = match (&memory.recording, lookup) {
             (Some(run), Some((query, warned))) => run
                 .deliver(&prepared.agent, &mut convo, &query)
                 .await
@@ -3830,9 +3950,22 @@ async fn work(
     )
     .await;
     #[cfg(feature = "memory-prototype")]
+    memory.bind_task_steps(
+        &prepared,
+        &session,
+        task_id,
+        &_workflow_run,
+        &workflows,
+        &cx.tools,
+    );
+    #[cfg(feature = "memory-prototype")]
     let (sent, received) = std::sync::mpsc::channel();
     #[cfg(feature = "memory-prototype")]
-    let pump = steer_pump_recording(task_id, steering.clone(), memory.as_ref().map(|_| sent));
+    let pump = steer_pump_recording(
+        task_id,
+        steering.clone(),
+        memory.recording.as_ref().map(|_| sent),
+    );
     #[cfg(not(feature = "memory-prototype"))]
     let pump = steer_pump(task_id, steering);
     let outcome = crate::interrupt::run_interruptible_watching(
@@ -3892,10 +4025,12 @@ async fn work(
         }
     }
     #[cfg(feature = "memory-prototype")]
-    if let Some(memory) = memory {
+    if let Some(run) = memory.recording.take() {
         let pending = steering.lock().unwrap_or_else(|e| e.into_inner()).len();
-        finish_task_memory(memory, delivered_steers(received, pending));
+        memory.warning = finish_task_memory(run, delivered_steers(received, pending));
     }
+    #[cfg(feature = "memory-prototype")]
+    memory.finish_task_steps();
     // Keep the writer marker through the seal. An answer may already be waiting.
     #[cfg(feature = "memory-prototype")]
     run_markers.clear(task_id);
@@ -4862,8 +4997,216 @@ mod tests {
     use super::*;
 
     #[cfg(feature = "memory-prototype")]
+    #[test]
+    fn task_steps_join_and_report_even_if_flush_only_starts_at_teardown() -> Result<()> {
+        use mecha_core::{
+            memory_home,
+            notification::StartedBy,
+            session::{Session, SessionKind, SessionMeta},
+            tool::{todo::TodoTool, ToolCtx},
+            workflow::WorkflowStore,
+        };
+        const CHILD: &str = "MECHA_TEST_STEP_TEARDOWN";
+        if std::env::var_os(CHILD).is_some() {
+            mecha_core::session::ignore_kind_env_for_tests();
+            let home = crate::testenv::HomeGuard::new("step-teardown");
+            let workspace = home.dir.join("work");
+            std::fs::create_dir(&workspace)?;
+            let request = memory_home::initialize(&home.dir)?;
+            let store = SessionMemory::open(&request, &workspace)?;
+            store.enable_planning()?;
+            let now = chrono::Utc::now();
+            let session = Session::create(
+                &home.dir.join("sessions"),
+                SessionMeta {
+                    id: Session::new_id(),
+                    created_at: now,
+                    provider: "fixture".into(),
+                    model: "fixture".into(),
+                    workspace: workspace.clone(),
+                    title: None,
+                    kind: Some(SessionKind::Task),
+                },
+            )?;
+            let workflows = WorkflowStore::at(home.dir.join("workflows"));
+            let guard = workflows.start_task(
+                "task-1",
+                "Lamps",
+                &session.meta.id,
+                &workspace,
+                StartedBy::Owner,
+                now,
+            )?;
+            let tool = TodoTool::new();
+            let mut memory = TaskMemory::default();
+            memory.steps = store.bind_task_steps(
+                &session,
+                "task-1",
+                guard.run_id(),
+                &tool,
+                &ToolCtx::default(),
+                &workflows,
+            )?;
+            assert!(memory.steps.is_some());
+            // No finish_task_steps call. The worker cannot even start until
+            // drop, and opening the store there must fail.
+            std::fs::remove_file(request.db)?;
+            drop(memory);
+            eprintln!("teardown complete");
+            return Ok(());
+        }
+        let child = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()?;
+        let stderr = String::from_utf8(child.stderr)?;
+        assert!(child.status.success(), "{stderr}");
+        assert_eq!(
+            stderr,
+            "memory: steps were not stored (the store is unavailable)\nteardown complete\n"
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    #[test]
+    fn task_steps_combine_matching_failures_and_report_distinct_reasons() -> Result<()> {
+        use mecha_core::memory_session::{StepFailure::*, StepRestart};
+        const CHILD: &str = "MECHA_TEST_STEP_ERRORS";
+        if std::env::var_os(CHILD).is_some() {
+            let mut bind = TaskMemory::default();
+            bind.failure = Some(Unavailable);
+            bind.warning = Some(RecordingWarning::Failed("the store is unavailable".into()));
+            drop(bind);
+            for reason in [
+                Unavailable,
+                Disabled,
+                Unverified,
+                Oversize,
+                Busy,
+                StoreBusy,
+                WrongList,
+                Workflow,
+                Generation,
+                TranscriptSize,
+                TranscriptChanged,
+                Invalid,
+                FeedbackOff,
+                Feedback,
+                Order,
+            ] {
+                let mut run = TaskMemory::default();
+                run.worker = Some(std::thread::spawn(move || StepReport {
+                    restart: None,
+                    result: Err(reason),
+                }));
+                run.warning = match reason {
+                    Unavailable => Some(RecordingWarning::Failed(
+                        "the source could not be verified".into(),
+                    )),
+                    Busy => Some(RecordingWarning::Failed("the store is unavailable".into())),
+                    _ => None,
+                };
+            }
+            let mut pending = TaskMemory::default();
+            pending.worker = Some(std::thread::spawn(|| StepReport {
+                restart: Some(StepRestart::HistoryLimit),
+                result: Err(Unavailable),
+            }));
+            pending.warning = Some(RecordingWarning::Pending("lamp-run".into()));
+            return Ok(());
+        }
+        let child = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()?;
+        assert!(child.status.success());
+        assert_eq!(
+            String::from_utf8(child.stderr)?,
+            concat!(
+                "memory: this run was not recorded and its steps were not stored (the store is unavailable)\n",
+                "memory: steps were not stored (the store is unavailable)\n",
+                "memory: this run was not recorded (the source could not be verified)\n",
+                "memory: steps were not stored (planning is not enabled in the store)\n",
+                "memory: steps were not stored (the step write could not be verified)\n",
+                "memory: steps were not stored (the list is larger than the store keeps)\n",
+                "memory: steps were not stored (another writer holds this task's list)\n",
+                "memory: this run was not recorded (the store is unavailable)\n",
+                "memory: steps were not stored (the store was busy)\n",
+                "memory: steps were not stored (the step list belongs to a different conversation)\n",
+                "memory: steps were not stored (the workflow changed)\n",
+                "memory: steps were not stored (the stored list could not be identified)\n",
+                "memory: steps were not stored (the transcript is too large)\n",
+                "memory: steps were not stored (the transcript changed during the run)\n",
+                "memory: steps were not stored (the step update was invalid)\n",
+                "memory: steps were not stored (step feedback is off for this run)\n",
+                "memory: steps were not stored (the step feedback could not be verified)\n",
+                "memory: steps were not stored (the step updates did not match the transcript order)\n",
+                "memory: this task's stored steps were started again (the stored history reached the store's limit)\n",
+                "memory: steps were not stored (the store is unavailable)\n",
+                "memory: recording is pending. Retry with `mecha memory-session retry lamp-run`\n",
+            )
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn board_runs_never_arm_an_appraisal_controller() {
+        // Bound by the following item. A closing brace inside a multiline
+        // literal must not hide the rest of either function.
+        for (file, start, next) in [
+            (
+                include_str!("tasks.rs"),
+                "async fn work(",
+                "\n/// Register after withholding",
+            ),
+            (
+                include_str!("questions.rs"),
+                "async fn answer_and_resume(",
+                "\n#[cfg(test)]\nmod tests {",
+            ),
+        ] {
+            let body = file
+                .split_once(start)
+                .unwrap()
+                .1
+                .split_once(next)
+                .unwrap()
+                .0;
+            assert!(
+                body.trim_end().ends_with("\n    Ok(())\n}"),
+                "missing end of {start}"
+            );
+            // A helper inserted before the next item must never satisfy
+            // a positive assertion on behalf of the runner.
+            let (own, _) = body.split_once("\n}").unwrap();
+            assert!(own.ends_with("\n    Ok(())"), "missing end of {start}");
+            assert!(own.contains("run_interruptible_watching"));
+            assert!(own.contains("bind_task_steps(") && own.contains("finish_task_steps("));
+            for forbidden in [
+                "Controller::",
+                ".controller =",
+                "settle_appraiser(",
+                ".appraiser =",
+            ] {
+                assert!(!body.contains(forbidden), "{start} contains {forbidden}");
+            }
+        }
+    }
+
+    #[cfg(feature = "memory-prototype")]
     #[tokio::test]
     async fn task_memory_keeps_owner_steers_even_when_a_question_parks_after_stop() -> Result<()> {
+        // RunMemory::start selects task recording from the session header.
+        mecha_core::session::ignore_kind_env_for_tests();
         use super::super::memory_profile::RunMemory;
         use mecha_core::{
             agent::{append_owner_text, CancelReason, Conversation, StopCause},
@@ -4950,7 +5293,7 @@ mod tests {
                 ..Default::default()
             }))?;
             let steers = delivered_steers(received, queue.lock().unwrap().len());
-            finish_task_memory(run, steers);
+            let _ = finish_task_memory(run, steers);
             let mut files = fs::read_dir(&request.authority)?.map(|e| e.unwrap().path());
             let path = files
                 .find(|p| p.extension().is_some_and(|s| s == "seal"))

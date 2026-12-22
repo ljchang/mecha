@@ -134,6 +134,21 @@ pub(crate) struct PlanCommitResult {
     pub replayed: bool,
 }
 
+#[derive(Debug)]
+pub(crate) enum PlanConflict {
+    Pending,
+    Moved,
+}
+impl std::fmt::Display for PlanConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Pending => "plan has pending native audit from another live turn",
+            Self::Moved => "stale plan head",
+        })
+    }
+}
+impl std::error::Error for PlanConflict {}
+
 /// Non-serde, unique to one live host turn. The host checks its held attachment
 /// lease before invoking storage. Dropping/revoking waits for an in-flight commit.
 pub(crate) struct PlanTurnPermit {
@@ -148,7 +163,7 @@ pub(crate) struct PlanTurnPermit {
     live: Mutex<bool>,
 }
 impl PlanTurnPermit {
-    /// Trusted authenticated task-chat host only; never construct from tool/native JSON.
+    /// Trusted authenticated task-chat or board host only; never construct from tool/native JSON.
     pub(crate) fn from_host(
         session: &TaskSession,
         task: &TaskRef,
@@ -246,27 +261,35 @@ fn valid_digest(value: &str) -> Result<()> {
     );
     Ok(())
 }
+#[derive(Debug)]
+pub(crate) struct PlanSizeLimit(&'static str);
+impl std::fmt::Display for PlanSizeLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for PlanSizeLimit {}
+
 fn identifier(value: &str, max: usize) -> Result<()> {
+    ensure!(value.len() <= max, PlanSizeLimit("invalid plan identifier"));
     ensure!(
-        !value.is_empty()
-            && value.len() <= max
-            && value.trim() == value
-            && !value.chars().any(char::is_control),
+        !value.is_empty() && value.trim() == value && !value.chars().any(char::is_control),
         "invalid plan identifier"
     );
     Ok(())
 }
 fn json_object(text: &str, max: usize) -> Result<()> {
-    ensure!(text.len() <= max, "oversized plan JSON");
+    ensure!(text.len() <= max, PlanSizeLimit("oversized plan JSON"));
     let parsed: super::plan_extraction::UniqueValue = serde_json::from_str(text)?;
     ensure!(parsed.0.is_object(), "plan JSON must be an object");
     Ok(())
 }
 fn field(value: &str) -> Result<()> {
     ensure!(
-        !value.trim().is_empty() && value.len() <= 512,
-        "empty or oversized plan field"
+        value.len() <= 512,
+        PlanSizeLimit("empty or oversized plan field")
     );
+    ensure!(!value.trim().is_empty(), "empty or oversized plan field");
     Ok(())
 }
 impl PlanSnapshot {
@@ -275,7 +298,7 @@ impl PlanSnapshot {
             self.items.len() <= 32
                 && self.declarations.len() <= 256
                 && serde_json::to_vec(self)?.len() <= 32768,
-            "plan snapshot exceeds bounds"
+            PlanSizeLimit("plan snapshot exceeds bounds")
         );
         let mut seen = BTreeSet::new();
         if let Some(serves) = &self.serves {
@@ -316,18 +339,21 @@ impl PlanSnapshot {
     }
 }
 impl PlanCommitRequest {
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         identifier(&self.occurrence.turn_id, 128)?;
         ensure!(
             self.occurrence.ordinal < 256,
-            "plan occurrence exceeds bounds"
+            PlanSizeLimit("plan occurrence exceeds bounds")
         );
         self.snapshot.validate()?;
         valid_digest(&self.goal_decision_digest)?;
         valid_digest(&self.goal_version_digest)?;
         identifier(&self.provider_call_id, 256)?;
         json_object(&self.input_json, 65536)?;
-        ensure!(self.result_text.len() <= 65536, "oversized plan result");
+        ensure!(
+            self.result_text.len() <= 65536,
+            PlanSizeLimit("oversized plan result")
+        );
         self.feedback.validate()
     }
 }
@@ -520,7 +546,7 @@ impl Memory {
     }
 
     /// Every writer, including pending commits, in order of first revision.
-    #[cfg_attr(not(test), allow(dead_code))] // Board steps have no reader yet.
+    #[cfg_attr(not(test), allow(dead_code))] // For the future board reader.
     pub(crate) fn plan_writers(
         &self,
         session: &TaskSession,
@@ -544,6 +570,29 @@ impl Memory {
         tx.commit()?;
         Ok(result)
     }
+    #[cfg(all(test, feature = "memory-prototype"))]
+    pub(crate) fn board_transaction(
+        &mut self,
+        behavior: TransactionBehavior,
+    ) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+        self.conn.transaction_with_behavior(behavior)
+    }
+
+    #[cfg(all(test, feature = "memory-prototype"))]
+    pub(crate) fn fail_board_write(&self, boundary: &str) -> Result<()> {
+        let op = match boundary {
+            "bind" => "INSERT ON task_operation",
+            "commit" => "INSERT ON plan_operation",
+            "reconcile" => "UPDATE ON plan_operation",
+            "clear" => return Ok(self.conn.execute_batch("DROP TRIGGER fail_board_write")?),
+            _ => anyhow::bail!("unexpected test boundary"),
+        };
+        self.conn.execute_batch(&format!(
+            "CREATE TRIGGER fail_board_write BEFORE {op} BEGIN SELECT RAISE(ABORT,'injected failure'); END;"
+        ))?;
+        Ok(())
+    }
+
     pub(crate) fn plan_commit(
         &mut self,
         session: &TaskSession,
@@ -629,10 +678,7 @@ impl Memory {
             });
         }
         let foreign:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM plan_operation WHERE task_object=?1 AND state='pending' AND (permit_digest<>?2 OR turn_id<>?3 OR attachment_digest<>?4))",params![task.reference.object,permit.permit_digest,permit.turn_id,permit.attachment_digest],|r|r.get(0))?;
-        ensure!(
-            !foreign,
-            "plan has pending native audit from another live turn"
-        );
+        ensure!(!foreign, PlanConflict::Pending);
         let last_ordinal: Option<u32> = tx.query_row(
             "SELECT max(ordinal) FROM plan_operation WHERE task_object=?1 AND attachment_digest=?2 AND turn_id=?3 AND state<>'forgotten'",
             params![task.reference.object, permit.attachment_digest, permit.turn_id],
@@ -643,7 +689,7 @@ impl Memory {
             "plan occurrence is out of authored order"
         );
         let previous = plan_head(&tx, task)?;
-        ensure!(previous.as_ref() == expected, "stale plan head");
+        ensure!(previous.as_ref() == expected, PlanConflict::Moved);
         if let Some(previous) = &previous {
             let old = canonical(&tx, previous)?;
             ensure!(
