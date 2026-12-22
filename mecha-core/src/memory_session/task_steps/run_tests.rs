@@ -38,6 +38,7 @@ enum Scenario {
     BypassGuard,
     Pickup,
     PickupFailed,
+    ClearDuringCheck,
     Reverse,
     Contended,
     BusyAtBind,
@@ -137,14 +138,17 @@ impl Board {
             tool.clone()
         };
         let compact = matches!(scenario, Scenario::Compact | Scenario::MissingTail);
+        let pickup = matches!(
+            scenario,
+            Scenario::Pickup | Scenario::PickupFailed | Scenario::ClearDuringCheck
+        );
         let agent = scripted_board_agent(
             uses,
             vec![
                 registered,
                 Arc::new(Check {
-                    fail: scenario == Scenario::PickupFailed,
-                    tracker: matches!(scenario, Scenario::Pickup | Scenario::PickupFailed)
-                        .then(|| tool.clone()),
+                    scenario,
+                    tracker: pickup.then(|| tool.clone()),
                 }),
             ],
             compact,
@@ -201,7 +205,7 @@ impl Board {
                 .unwrap()
                 .contains_key("Count lamps"));
         }
-        if matches!(scenario, Scenario::Pickup | Scenario::PickupFailed) {
+        if pickup {
             writer
                 .as_ref()
                 .unwrap()
@@ -219,6 +223,9 @@ impl Board {
         tokio::task::yield_now().await;
         let outcome = agent.run_in(&cx, &mut convo, None).await?;
         assert_eq!(outcome.text, "Lamps counted");
+        if scenario == Scenario::ClearDuringCheck {
+            assert!(tool.items_in(&PlanKey::of(&cx.tools)).is_empty());
+        }
         if scenario == Scenario::PickupFailed {
             assert_eq!(
                 json!(tool.items_in(&PlanKey::of(&cx.tools))),
@@ -356,7 +363,7 @@ impl Tool for DelayFirst {
 }
 
 struct Check {
-    fail: bool,
+    scenario: Scenario,
     tracker: Option<Arc<TodoTool>>,
 }
 #[async_trait::async_trait]
@@ -378,8 +385,11 @@ impl Tool for Check {
                 json!(tool.items_in(&PlanKey::of(ctx))),
                 lamps("pending")["items"]
             );
+            if self.scenario == Scenario::ClearDuringCheck {
+                tool.forget_in(&PlanKey::of(ctx));
+            }
         }
-        if self.fail {
+        if self.scenario == Scenario::PickupFailed {
             return Ok(ToolOutput::err("no lamps"));
         }
         Ok(ToolOutput::ok("two lamps"))
@@ -1482,6 +1492,33 @@ async fn pickup_cannot_complete_a_checked_step_without_the_executor() -> Result<
     }
     assert!(tool.call(lamps("completed"), &ctx).await?.is_error);
     assert_eq!(json!(tool.items_in(&key)), before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn todo_steps_cleared_during_a_passing_check_stay_cleared() -> Result<()> {
+    let b = Board::new()?;
+    b.run(&b.session("author")?, vec![lamps("pending")], true)
+        .await?
+        .result?;
+    let before = b.head()?;
+    let picker = b.session("picker")?;
+    let run = b
+        .run_scenario(
+            &picker,
+            vec![lamps("completed")],
+            true,
+            Scenario::ClearDuringCheck,
+        )
+        .await?;
+    assert_eq!(run.result?, 0);
+    assert_eq!(b.head()?, before);
+    let convo = Session::read(&picker.path)?.convo;
+    assert!(TodoTool::from_transcript(&convo.messages).is_none());
+    assert!(convo.messages.iter().flat_map(|m| &m.content).any(|block| matches!(
+        block, Block::ToolResult { tool_use_id, content, is_error: true }
+        if tool_use_id == "lamp-0" && content == "The step list was cleared while the check ran. Completion was not recorded."
+    )));
     Ok(())
 }
 

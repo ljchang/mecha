@@ -14,6 +14,79 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### One step list for a task's runs and chats (2026-12-22)
+
+Five changes merged on 2026-12-22 (main `34898f7a1`), none installed
+at the time of writing, plus four web changes. They carry out the
+owner's ruling of 2026-12-21: one memory system for chat and tasks,
+web first, with transcripts still written beside it. All of the Rust
+is compiled only with `memory-prototype`.
+
+**The groundwork** (#1197). A task's list has one key in the memory
+store (`steps_key`, `parse_steps_key`), and each write names the
+session and run that made it (`writer_turn`, `parse_writer_turn`). A
+workflow keeps a link to the list (`Workflow::memory_steps`,
+`StepsLink`), which a build without memory carries through untouched.
+`session::StepTaint` reads a session file's taint as clean, unknown
+or outside, and joins by the worst; a line it cannot read makes the
+whole file unknown. These were the two parts the scoping of
+2026-12-21 named as missing: a stored step's taint and a board
+task's link.
+
+**A board-task run stores its list** (#1201,
+`memory_session/task_steps/`, `TaskMemory::bind_task_steps` and
+`finish_task_steps` in `commands/tasks.rs`). The list is written
+after the run's transcript, on its own thread, and a run whose
+transcript was not fully recorded stores nothing
+(`StepFailure::TranscriptIncomplete`). A store below schema 10 is
+skipped without a word. A session carrying a `MECHA_SESSION_KIND`
+mark stores nothing.
+
+**A remembered web chat stores its list** (#1206, `WebSteps`, held by
+`OrdinaryMemory` in `serve/web_memory.rs`). Each session has its own
+queue of writes, bounded across the server, so one chat's slow store
+does not hold up another's.
+
+**The card reads the stored list** (#1209, `read_task_steps`,
+`task_plan` in `serve/board.rs`). The current conversation's own
+list comes first; with none, the card shows the task's stored list
+with the taint of the sessions that wrote it, behind the warning and
+button `planGate` already put before a model's words. The read gives
+up after 500 ms (`stored_steps`).
+
+**A chat on a task writes that task's list, and a run or chat picks a
+stored list up** (#1210, `WebSteps::begin_task`, `TaskSteps::pick_up`,
+`TodoTool::pick_up_board`). Pick-up happens only where the
+conversation has written no list of its own. It arms private data,
+and outside content unless every writer's session reads clean
+(`reader::writer_taint`), and appends that taint to the session file
+before the words reach the tool. A step whose check an earlier
+session declared cannot be completed by a later one until that check
+passes (`BoardCompletion::settle`); where the check cannot run, the
+write is refused (`CHECK_REQUIRED`).
+
+**The Autopilot page** (#1200, web only, installed in the bundle built
+at `6878ace5d`). A filter bar, a search on the name, and a schedule's
+finished runs folded into one group led by its worst unseen run
+(`finishedView`, `emptyLine` in `web/src/lib/autopilot.js`).
+
+**The Jobs sub-tab moved into Autopilot** (#1199). Autopilot has
+Runs, Schedules (with the system timers) and Follow-ups;
+`Background.svelte` is deleted and `movedRoute` in
+`web/src/lib/work-tabs.js` sends the old hashes there. The handoff's
+small item about a board-off check made twice in `Background.svelte`
+went with the file: the Autopilot page reads the switch once.
+
+**Task capture on the web** (#1198, #1205). `n` opens the sheet with
+the name box focused and Due is always shown, where both due and
+context had sat behind `more`. The second box is Tag, stored as
+`context` as before, with the board's tags as chips (`tagChoices` in
+`web/src/lib/task-view.js`).
+
+The installed binary on 2026-12-22 is `bc88d79b1` (2026-12-21, 19:00
+UTC), which holds #1192 to #1196; the entry below was written before
+that install.
+
 ### A plan the owner approves, and task runs in memory (2026-12-21)
 
 Six changes, all installed at `c24ce2ddf` on 2026-12-21 at 12:52 UTC
@@ -15494,6 +15567,24 @@ check the timestamp before re-running anything.**
   `read`/`who`; the documents paste strips all whitespace, not just the
   ends). Each fixing lane was told to verify before editing and to report
   skips, which is how they were caught rather than written into the docs.
+
+**A check run by hand does not carry the marks its workflow sets.** The
+`memory` workflow exports `MECHA_SESSION_KIND=test`. A test's fixture
+made its own session, which took the test mark, and so correctly
+printed no memory line where the test expected one. It passed locally
+six times and was first read as a lost message. `ci.yml`'s clippy is
+`--workspace --all-targets --all-features`, and the same week a local
+clippy with narrower flags passed where CI failed. **Before pushing,
+run each check with the environment and the flags its workflow file
+gives it, read from the file.** (2026-12-22; the note under 2026-12-17
+on `session::ignore_kind_env_for_tests` is the same mark in the other
+workflow.)
+
+**A local review by an independent agent before the pull request is
+opened saves rounds.** Two changes reviewed that way each reached a
+clean first CI review; the change before them took eight rounds.
+**Pay for the first review before the push, where a round costs
+minutes and not a CI run.** (2026-12-22, n = 3 changes, one author.)
 
 ### Environment
 

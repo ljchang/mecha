@@ -16668,6 +16668,13 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   settled feedback still describe what ran. A batch that reaches the
   tracker out of order stops at the first mismatch.
 
+  Any session-kind mark (`SessionKind::test_override()` returns `Some`)
+  silently disables both saving and picking up board steps. A marked
+  run must never write to the owner's store. A smoke test with
+  `MECHA_SESSION_KIND=test` exercises neither path, a `driven` run's
+  steps are never stored on the board, and the same rule covers
+  `mecha exp` trial children marked `experiment` or `driven`.
+
   A `todo` write in the conversation, including a clear, rules out
   picking up a list. Without a pickup, `tasks work` starts with an empty
   tracker even on resume. Question resumes and the web keep their own
@@ -16785,7 +16792,8 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   A busy or unavailable store and a timeout allow another attempt.
   A pickup, a transcript list, no stored list or a refused taint checkpoint
   settles the decision. The server reports each failure reason once
-  per native task conversation and server process.
+  while the task chat is attached. Detach drops both pickup and save
+  warnings when the queue drains, just as it does for ordinary chats.
 
   The chat closes its transcript range at the taint record and submits the
   audit after sending the answer, before releasing the sessions lock.

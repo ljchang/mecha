@@ -38,8 +38,8 @@ impl Server {
         })
     }
 
-    fn chat(&self) -> Result<(Arc<Session>, ChatMemory)> {
-        let session = Arc::new(Session::create(
+    fn session(&self, kind: SessionKind) -> Result<Session> {
+        Session::create(
             &self.home.canonicalize()?.join("sessions"),
             SessionMeta {
                 id: Session::new_id(),
@@ -48,9 +48,13 @@ impl Server {
                 model: "lamps".into(),
                 workspace: self.memory.execution_workspace()?.into(),
                 title: None,
-                kind: Some(SessionKind::Web),
+                kind: Some(kind),
             },
-        )?);
+        )
+    }
+
+    fn chat(&self) -> Result<(Arc<Session>, ChatMemory)> {
+        let session = Arc::new(self.session(SessionKind::Web)?);
         let chat = self
             .memory
             .clone()
@@ -677,23 +681,42 @@ async fn web_detach_waits_only_for_its_queue_and_prunes_even_late_warnings() -> 
 }
 
 #[tokio::test]
-async fn task_steps_report_a_bind_failure_once_even_on_reopen() {
-    let steps = WebSteps::default();
-    for _ in 0..2 {
+async fn task_steps_detach_prunes_pickup_and_save_warnings_even_after_a_late_job() -> Result<()> {
+    let server = Server::new()?;
+    let steps = &server.steps;
+    let native = server.session(SessionKind::Task)?;
+    let id = &native.meta.id;
+    let workflows = crate::workflow::WorkflowStore::at(server.home.join("workflows"));
+    for running in [false, true] {
         {
             let mut queues = steps.queues.lock().unwrap();
-            let queue = queues.sessions.entry("picker".into()).or_default();
-            queue.task = true;
-            queue.pickup_decided = true;
-            WebSteps::warn(queue, StepFailure::Busy);
-            WebSteps::warn(queue, StepFailure::Timeout);
+            let queue = queues.sessions.entry(id.clone()).or_default();
+            queue.pickup_warnings.insert(StepReadError::StoreBusy);
+            WebSteps::warn(queue, StepFailure::PickedUpForgotten);
+            if running {
+                queue.running = Some(watch::channel(()).0);
+                queue.jobs.push_back(Box::new(|| Err(StepFailure::Timeout)));
+                queues.outstanding = 1;
+            }
         }
-        steps.detach("picker");
-        assert_eq!(
-            steps.warnings("picker"),
-            BTreeSet::from([StepFailure::Busy, StepFailure::Timeout])
-        );
-        assert!(!steps.queues.lock().unwrap().sessions["picker"].pickup_decided);
-        assert!(!steps.detaching("picker"));
+        // While attached, a forgotten pickup still stops the next turn before any store read.
+        assert!(steps
+            .begin_task(
+                &native,
+                &mut Default::default(),
+                Arc::from([]),
+                ("lamps", "run", &workflows),
+                &server.tool,
+                &ToolCtx::default(),
+            )
+            .await
+            .is_none());
+        steps.detach(id);
+        if running {
+            assert!(steps.detaching(id));
+            WebSteps::work(steps.queues.clone(), id.clone());
+        }
+        assert!(!steps.queues.lock().unwrap().sessions.contains_key(id));
     }
+    Ok(())
 }

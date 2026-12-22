@@ -178,6 +178,10 @@ pick up the saved steps if its conversation has never written a list.
 An empty list counts as a write. A resumed `tasks work` run that doesn’t
 pick up a list starts with an empty tracker.
 
+Runs with `MECHA_SESSION_KIND=test` or `MECHA_SESSION_KIND=driven` and
+trials launched by `mecha exp` skip saving and picking up the task’s
+steps without a warning.
+
 If a check came from another conversation and mecha can’t run checks
 here, the `todo` tool tells the model to leave that step open. It also
 refuses to remove or replace the check. When checks can run, the
@@ -197,7 +201,8 @@ try again on a later turn if it still has no list of its own.
 Forgetting a writer removes the whole saved list. A chat that picked
 it up can still show the steps already in use. It stops saving them
 so they can’t recreate the forgotten list. The server logs each reason
-for a failed pickup or save once per conversation until the server restarts.
+for a failed pickup or save once while the chat is open. If you reopen
+the chat, you may see the warning again.
 
 Open **What mecha wrote** to see the current conversation’s steps. With
 memory and planning enabled, the card can show saved steps if the current
