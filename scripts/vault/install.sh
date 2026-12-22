@@ -26,11 +26,18 @@
 #   /etc/systemd/system/mecha-vault.socket    the socket, made by systemd for
 #                                             the owner's group
 #   /etc/systemd/system/mecha-vault.service   the service, as its own user
+#   with --site, what a signed-in site's browser runs in
+#   (docs/SITE-SESSIONS-DESIGN.md §3.3):
+#     a system user `mecha-site`, which is not the vault's
+#     /usr/local/bin/mecha-vault-site
+#     /usr/local/lib/mecha-vault-site/     the policy Chrome runs under there
+#     /etc/systemd/system/mecha-vault-site.socket and mecha-vault-site@.service
+#     /var/lib/mecha-vault-site/           the sites' profiles, that user's alone
 #   /etc/sudoers.d/mecha-vault                sudo asks for the password every
 #                                             time for this one command
 #   /var/lib/mecha-vault/                     the entries, the vault user's alone
 #
-# To see the three files it would write, as any user and changing nothing:
+# To see the files it would write, as any user and changing nothing:
 #
 #   scripts/vault/install.sh --render DIR --owner NAME
 #
@@ -44,6 +51,12 @@
 # once the vault is installed:
 #
 #   sudo scripts/vault/install.sh --relay target/release/mecha-vault-relay
+#
+# To put in place what runs a signed-in site's browser, with --binary or
+# alone once the vault is installed. Chrome itself is the system's, and is
+# not installed here:
+#
+#   sudo scripts/vault/install.sh --site target/release/mecha-vault-site
 #
 # This script asks for nothing secret and reads none. The key is made here
 # from the system's random bytes and goes straight into systemd-creds.
@@ -62,6 +75,11 @@ CRED=$CRED_DIR/vault.key.cred
 # too, and compared below.
 VENDORS=/etc/mecha-vault-vendors
 UNITS=/etc/systemd/system
+SITE_USER=mecha-site
+SITE_BIN=/usr/local/bin/mecha-vault-site
+# Compiled into the vault too, and compared by a test.
+SITE_SOCKET=/run/mecha-vault-site/site.sock
+SITE_POLICY=/usr/local/lib/mecha-vault-site
 SUDOERS=/etc/sudoers.d/mecha-vault
 
 die() {
@@ -156,6 +174,112 @@ place_relay() {
   echo "installed $RELAY_BIN"
 }
 
+# Only the vault's user can open it, and each connection it opens is one
+# browser. Eight is more sites than are read at once.
+site_socket_unit() {
+  cat <<UNIT
+[Unit]
+Description=mecha vault: a signed-in site's browser (socket)
+
+[Socket]
+ListenStream=$SITE_SOCKET
+SocketUser=$VAULT_USER
+SocketGroup=$VAULT_USER
+SocketMode=0600
+DirectoryMode=0755
+RemoveOnStop=yes
+Accept=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target
+UNIT
+}
+
+# The vault's unit, less the two lines Chrome cannot run under
+# (RestrictNamespaces= and MemoryDenyWriteExecute=), less the network, and
+# as a user who can read nothing of the vault's. Its profiles are its own.
+# Each build of Chrome reads managed policy from a place of its own,
+# and the unit lays mecha's over all of them, for itself and nobody else.
+# RuntimeMaxSec= ends one whose connection was somehow never closed.
+site_service_unit() {
+  cat <<UNIT
+[Unit]
+Description=mecha vault: a signed-in site's browser
+CollectMode=inactive-or-failed
+
+[Service]
+Type=simple
+User=$SITE_USER
+Group=$SITE_USER
+ExecStart=$SITE_BIN
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+StateDirectory=mecha-vault-site
+StateDirectoryMode=0700
+UMask=0077
+RuntimeMaxSec=2h
+TimeoutStopSec=10
+KillMode=control-group
+
+PrivateNetwork=yes
+InaccessiblePaths=-/var/lib/mecha-vault -/etc/mecha-vault -/run/mecha-vault
+TemporaryFileSystem=/etc/opt:ro /etc/chromium:ro /etc/chromium-browser:ro
+BindReadOnlyPaths=$SITE_POLICY:/etc/opt/chrome/policies/managed
+BindReadOnlyPaths=$SITE_POLICY:/etc/opt/chrome_for_testing/policies/managed
+BindReadOnlyPaths=$SITE_POLICY:/etc/chromium/policies/managed
+BindReadOnlyPaths=$SITE_POLICY:/etc/chromium-browser/policies/managed
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UNIT
+}
+
+# Everything a site's browser runs in. The vault is asked for the policy
+# and not a copy in this script, so there is one.
+place_site() {
+  local program=$1 why
+  [ -f "$program" ] || die "there is no file $program; build it first: cargo build --release -p mecha-vault"
+  why=$(not_roots_alone_to_the_top "$(dirname "$SITE_BIN")")
+  [ -z "$why" ] || die "$why; what a site's browser runs from would not be root's alone"
+  if ! id -u "$SITE_USER" >/dev/null 2>&1; then
+    useradd --system --user-group --no-create-home --home-dir /nonexistent \
+      --shell /usr/sbin/nologin "$SITE_USER"
+    echo "made the user $SITE_USER"
+  fi
+  install -d -o root -g root -m 0755 "$SITE_POLICY"
+  "$BIN" browser-policy > "$SITE_POLICY/.mecha.json.new" \
+    || die "$BIN does not give the browser's policy; install the vault built beside $program first"
+  chmod 0644 "$SITE_POLICY/.mecha.json.new"
+  mv -f "$SITE_POLICY/.mecha.json.new" "$SITE_POLICY/mecha.json"
+  install -o root -g root -m 0755 "$program" "$SITE_BIN.new"
+  mv -f "$SITE_BIN.new" "$SITE_BIN"
+  site_socket_unit > "$UNITS/mecha-vault-site.socket"
+  site_service_unit > "$UNITS/mecha-vault-site@.service"
+  chmod 0644 "$UNITS/mecha-vault-site.socket" "$UNITS/mecha-vault-site@.service"
+  systemctl daemon-reload
+  systemctl enable mecha-vault-site.socket >/dev/null 2>&1 \
+    && systemctl restart mecha-vault-site.socket \
+    || die "the site browser's socket did not start; see: systemctl status mecha-vault-site.socket"
+  echo "installed $SITE_BIN, listening for the vault at $SITE_SOCKET"
+}
+
 
 # Sourced, this file gives its functions and does nothing: that is how
 # the two above are tested. Run, it goes on.
@@ -168,6 +292,7 @@ owner=${SUDO_USER:-}
 render=
 vendor=
 relay=
+site=
 while [ $# -gt 0 ]; do
   case "$1" in
     --binary) binary=${2:?--binary needs a path}; shift 2 ;;
@@ -175,15 +300,16 @@ while [ $# -gt 0 ]; do
     --render) render=${2:?--render needs a directory}; shift 2 ;;
     --vendor) vendor=${2:?--vendor needs a file}; shift 2 ;;
     --relay)  relay=${2:?--relay needs a path}; shift 2 ;;
-    -h|--help) sed -n '2,49p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --site)   site=${2:?--site needs a path}; shift 2 ;;
+    -h|--help) sed -n '2,62p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
 
-# --render writes three files for reading and places nothing, so a relay
+# --render writes the files for reading and places nothing, so a relay
 # named beside it would be left out with nothing said.
-if [ -n "$render" ] && [ -n "$relay" ]; then
-  die "--render places nothing, so --relay beside it would be dropped; give them apart"
+if [ -n "$render" ] && [ -n "$relay$site" ]; then
+  die "--render places nothing, so --relay or --site beside it would be dropped; give them apart"
 fi
 
 # ---- one vendor's definition, and nothing else -----------------------------
@@ -221,6 +347,16 @@ if [ -n "$relay" ] && [ -z "$binary" ]; then
   [ "$(id -u)" = 0 ] || die "this needs root: sudo $0 --relay $relay"
   [ -x "$BIN" ] || die "the vault is not installed; run with --binary first"
   place_relay "$relay"
+  [ -z "$site" ] || place_site "$site"
+  exit 0
+fi
+
+# ---- what runs a site's browser, beside a vault already installed ----------
+
+if [ -n "$site" ] && [ -z "$binary" ]; then
+  [ "$(id -u)" = 0 ] || die "this needs root: sudo $0 --site $site"
+  [ -x "$BIN" ] || die "the vault is not installed; run with --binary first"
+  place_site "$site"
   exit 0
 fi
 
@@ -321,6 +457,8 @@ RULE
 
 write_files() {
   local dir=$1
+  site_socket_unit > "$dir/mecha-vault-site.socket"
+  site_service_unit > "$dir/mecha-vault-site@.service"
   socket_unit > "$dir/mecha-vault.socket"
   service_unit > "$dir/mecha-vault.service"
   sudoers_rule > "$dir/mecha-vault.sudoers"
@@ -329,7 +467,7 @@ write_files() {
 if [ -n "$render" ]; then
   mkdir -p "$render"
   write_files "$render"
-  echo "wrote mecha-vault.socket, mecha-vault.service and mecha-vault.sudoers to $render"
+  echo "wrote mecha-vault.socket, mecha-vault.service, mecha-vault.sudoers, mecha-vault-site.socket and mecha-vault-site@.service to $render"
   exit 0
 fi
 
@@ -400,6 +538,9 @@ mv -f "$BIN.new" "$BIN"
 echo "installed $BIN"
 if [ -n "$relay" ]; then
   place_relay "$relay"
+fi
+if [ -n "$site" ]; then
+  place_site "$site"
 fi
 
 # Root's to write and anyone's to read: the service reads it as its own

@@ -67,6 +67,9 @@ objc2-virtualization = "0.3"
 # `scripts/vault/build-disks-macos.sh` makes, and nothing of a pull
 # request's CI. The name is mecha-core's, whose shared files read it.
 macos-vm-tests = []
+# The same tests on Linux, against the installed service: systemd, Chrome,
+# and `scripts/vault/install.sh --site`, run as the vault's user.
+linux-site-tests = []
 
 [dev-dependencies]
 tempfile = "3"

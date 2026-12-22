@@ -62,7 +62,7 @@ pub async fn open(socket: &Path, site: &SiteId, hosts: Vec<HostPattern>) -> Resu
     Browser::start(wall(stream, site), hosts).await
 }
 
-fn wall(stream: tokio::net::UnixStream, site: &SiteId) -> Wall {
+pub(super) fn wall(stream: tokio::net::UnixStream, site: &SiteId) -> Wall {
     Wall {
         process: Process::Service(stream),
         site: Some(site.clone()),

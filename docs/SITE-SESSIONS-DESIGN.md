@@ -1,9 +1,9 @@
 # Signed-in sites on both systems, and their wall on a Mac
 
-**Ruled 2026-12-22 (§5). Of step 1 (§4), the Mac's wall is built and
-nothing calls it;** so is the browser's
-update of itself. Still to come are the install, which is what runs that
-update on a schedule, and Linux's wall. The owner on the first
+**Ruled 2026-12-22 (§5). Of step 1 (§4), both walls, the Linux one's
+install and the Mac browser's update of itself are built, and nothing calls
+them.** Still to come are the Mac's install, which is what runs that update
+on a schedule, and the whole of it as the installed vault. The owner on the first
 draft, the same day: "i don't want to run a sudo command for each vault
 access. that is the entire point of the vault so that I don't need to
 supervise". Read as: no use of the vault asks for `sudo`, which was so
@@ -203,8 +203,10 @@ above and the rest of the vault unit's except the two it cannot have:
 | Can it read the vault's key, or see a network? | No; `lo` only | None taken |
 | Is the connection the instance? | One starts per connection, 3 MB comes back whole, and closing it ends it | Another user is refused at the socket |
 
-Not measured, and in step 1's gate: the inside program itself under that
-unit, x86_64, and a host whose AppArmor rules refuse user namespaces.
+The built service, placed by `install.sh --site` in the same VM, passes the
+Mac's own tests of hosts, sessions and sandbox (`site/wall_tests.rs`, eight
+runs). Not measured, and in step 1's gate: x86_64, and a host whose AppArmor
+rules refuse user namespaces.
 
 ## 4. Build steps, for both systems together
 

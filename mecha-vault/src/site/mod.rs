@@ -29,8 +29,14 @@ pub mod linux;
 pub mod mac;
 #[cfg(target_os = "macos")]
 pub mod updates;
-#[cfg(all(test, target_os = "macos", feature = "macos-vm-tests"))]
-mod vm_tests;
+#[cfg(all(
+    test,
+    any(
+        all(target_os = "macos", feature = "macos-vm-tests"),
+        all(target_os = "linux", feature = "linux-site-tests")
+    )
+))]
+mod wall_tests;
 
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::OpenOptionsExt;
@@ -365,7 +371,7 @@ impl Browser {
     }
 
     /// Go to `url` in a tab of its own and give back the page's text.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", all(test, feature = "linux-site-tests")))]
     async fn text_of(&self, url: &str) -> Result<String> {
         let made = self
             .call(None, "Target.createTarget", json!({"url": "about:blank"}))
@@ -462,7 +468,7 @@ async fn ready(from: &mut (impl AsyncRead + Unpin)) -> Result<()> {
     Ok(())
 }
 
-/// `vm_tests` is compiled only with `macos-vm-tests`, so a run that asked
+/// `wall_tests` is compiled on a Mac only with `macos-vm-tests`, so a run that asked
 /// for every backend and forgot the feature would build none of it and pass.
 /// This is built exactly then, and fails by name.
 #[cfg(all(test, target_os = "macos", not(feature = "macos-vm-tests")))]
