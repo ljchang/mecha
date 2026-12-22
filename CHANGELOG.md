@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the name box, Enter captures and Esc closes. The due date and the label
   are always shown, and the field once called `@context` is now **Label**.
 
+- Autopilot now groups repeat runs, puts problems first and lets you filter or search Finished by name.
 - With memory enabled, fresh **Contact someone** and **Gather material
   and draft** tasks start with matching evidence from earlier runs.
   Outside evidence blocks page fetches for the run. Web search still
@@ -92,7 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   schedules and retries. **Resume** or `mecha trigger resume` applies
   each schedule's usual catch-up rule. Manual runs still work.
 - **Nothing to report.** A clean scheduled run can now finish quietly.
-  It stays in Finished as a collapsed, read card, skips delivery and
+  It appears as read in Finished, skips delivery and
   leaves the last real answer available to the next run.
 - **Scheduled runs can try again** when the harness knows the model
   never answered and no tool ran. Retries are due 5, 15 and 30 minutes
