@@ -1150,10 +1150,14 @@ fn check_options(t: &Trigger) -> Result<GlobalOpts> {
     }
     opts.no_code_library = true;
     opts.no_browse = true;
-    opts.workspace = Some(match &t.workspace {
+    let workspace = match &t.workspace {
         Some(w) => w.clone(),
         None => mecha_core::work::ensure(&t.name)?,
-    });
+    };
+    // By its real path. The saved reach holds that one, so a link pointed
+    // elsewhere since is a move, and a path that merely has a link in it
+    // (every temporary directory on a Mac) is not.
+    opts.workspace = Some(workspace.canonicalize().context(Failure::WorkspaceMoved)?);
     Ok(opts)
 }
 
@@ -2510,6 +2514,26 @@ mod tests {
         assert_eq!(setup_failure(&error), Failure::CodeOff);
         t.workspace = Some(home.dir.join("not-there"));
         let error = run_sample(&t, None).await.unwrap_err();
+        assert_eq!(setup_failure(&error), Failure::WorkspaceMoved);
+        // A link in the path is not a move. The same link pointed at another
+        // folder is, for a check that has a saved reading.
+        let folders = mecha_core::testdir::TestDir::new("check-link");
+        for name in ["one", "two"] {
+            std::fs::create_dir(folders.join(name)).unwrap();
+        }
+        let link = folders.join("link");
+        std::os::unix::fs::symlink(folders.join("one"), &link).unwrap();
+        t.workspace = Some(link.clone());
+        let error = run_sample(&t, None).await.unwrap_err();
+        assert_eq!(setup_failure(&error), Failure::CodeOff);
+        let one = folders.join("one").canonicalize().unwrap();
+        let saved: CheckReach =
+            serde_json::from_value(serde_json::json!({ "check_workspace": one })).unwrap();
+        let error = run_sample(&t, Some(&saved)).await.unwrap_err();
+        assert_eq!(setup_failure(&error), Failure::CodeOff);
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(folders.join("two"), &link).unwrap();
+        let error = run_sample(&t, Some(&saved)).await.unwrap_err();
         assert_eq!(setup_failure(&error), Failure::WorkspaceMoved);
         assert_eq!(
             setup_failure(&anyhow::anyhow!("outside text")),
