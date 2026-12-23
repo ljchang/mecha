@@ -89,14 +89,13 @@ measurements. These counters do not by themselves declare a run unsuccessful.
 
 ### A step can say how to check it
 
-A plan item may carry three optional predictions beside its content:
-`expect`, one sentence saying what will be true when the step is done;
-`check`, a command whose exit code says whether it is; and `expect_calls`,
-how many tool calls the model thinks it will take. They are echoed under the
-step in every `todo` result and ride the carried block across a compaction,
-so the model meets its own prediction again after either. Once a step is
-`completed` its check is frozen: a different check on that write or any later
-one is reported back as a change, not taken.
+A plan item can describe the expected result in one sentence in `expect`.
+Use `check_command` for a shell command such as `test -s answer.txt` and
+`expect_calls` for an estimate of the number of tool calls. All three
+fields are optional. Older plans using `check` still work. The predictions
+appear under the step in every `todo` result and survive compaction.
+Once a step is `completed`, mecha freezes the check and reports any
+attempts to change it on that write or later.
 
 **Declared checks execute when a step is completed.** The harness dispatches
 the frozen command after the original tool batch, through the usual approvals,
@@ -110,13 +109,17 @@ When a completion update omits a check declared while the step was open, the
 harness restores and freezes that check and executes it through the usual guards.
 A check explicitly withdrawn while the step is still open stays withdrawn.
 
+If the shell returns 126 or 127, mecha says the check could not run.
+It counts as neither a pass nor a failure and cannot trigger a follow-up.
+For scripts and pipelines, the final exit status decides. A timeout still
+counts as a failure. On a [shared task list](../automation/tasks.md),
+an inherited check that returns 126 or 127 allows unverified completion.
+The check stays frozen and runs again if the step is reopened and completed.
+
 ## Planning feedback and goal context
 
-Plans can declare `serves`, a checkable `expect`, a shell `check`, and an
-`expect_calls` estimate. Completing a step runs its frozen check through the
-usual approvals, hooks and sandbox. At most 16 checks run per run. Refused,
-unavailable or skipped checks remain unverified; a passing check establishes
-only what that command tested at that time. Recordings that dispatched a harness
+Plans can also name the goal they support in `serves`.
+Recordings that dispatched a harness
 check are excluded from trace replay and its probes until replay can reconstruct
 the check observations. Independent artifact-task grading remains available.
 

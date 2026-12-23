@@ -42,6 +42,16 @@
       </form>
     </details>
     <h2>Sites</h2>
+    <section id="live" class="card" hidden>
+      <p id="live-says" aria-live="polite"></p>
+      <canvas id="screen" width="390" height="640" aria-label="The site, as its browser shows it. Tap to click."></canvas>
+      <form id="typing">
+        <label>Type into the page <input id="typed" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <button>Type it</button>
+      </form>
+      <div id="keys"></div>
+      <div><button id="live-check" type="button" class="main">I am signed in</button> <button id="live-close" type="button">Close the site</button></div>
+    </section>
     <div id="sites"></div>
     <details id="siting">
       <summary>Set up a site</summary>

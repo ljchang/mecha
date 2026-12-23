@@ -31,6 +31,7 @@ pub mod linux;
 pub mod mac;
 #[cfg(target_os = "macos")]
 pub mod updates;
+pub mod view;
 #[cfg(all(
     test,
     any(

@@ -78,3 +78,5 @@ linux-site-tests = []
 
 [dev-dependencies]
 tempfile = "3"
+# A clock a test moves, for limits of minutes.
+tokio = { workspace = true, features = ["test-util"] }

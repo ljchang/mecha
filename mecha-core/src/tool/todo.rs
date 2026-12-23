@@ -96,6 +96,7 @@ pub struct TodoItem {
     /// dispatch, including approvals, hooks, sandbox and taint. Disabling
     /// `agent.step_checks` or refusing dispatch leaves completion unverified.
     #[serde(
+        alias = "check_command",
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "de_lenient_string"
@@ -955,7 +956,18 @@ impl TodoTool {
                 }
             };
             let expect = string_field("expect")?;
-            let check = string_field("check")?;
+            // A null is an unused optional, which models do send.
+            let given = |name: &str| entry.get(name).is_some_and(|v| !v.is_null());
+            let check = if given("check_command") {
+                if given("check") {
+                    return Err(format!(
+                        "item {i}: supply only `check_command`, not both check fields"
+                    ));
+                }
+                string_field("check_command")?
+            } else {
+                string_field("check")?
+            };
             let expect_calls = match entry.get("expect_calls") {
                 None | Some(Value::Null) => None,
                 Some(v) => match v.as_u64().and_then(|n| u32::try_from(n).ok()) {
@@ -1618,7 +1630,7 @@ impl Tool for TodoTool {
          the board or a line of the owner's charter, pass `serves` — and pass it on \
          every write, like `items`, because both replace what was there. Skip this \
          tool only for work of one or two steps. Declare a checkable `expect`, a relevant \
-         `check`, and an `expect_calls` estimate when useful; use the observed result to \
+         shell `check_command`, and an `expect_calls` estimate when useful. Use the observed result to \
          revise remaining work. A completed status alone is not proof of success."
     }
 
@@ -1645,11 +1657,9 @@ impl Tool for TodoTool {
                                 "description": "Optional. What will be true when this step is done, \
                                                 as one checkable sentence."
                             },
-                            "check": {
+                            "check_command": {
                                 "type": "string",
-                                "description": "Optional. A shell command whose exit code shows \
-                                                whether the step landed. Runs through normal shell guards \
-                                                when completed; fixed from that point onward."
+                                "description": "Optional shell command, e.g. `test -s answer.txt`. Exit 0 verifies the step. Runs through normal shell guards on completion. Put sentences in `expect`."
                             },
                             "expect_calls": {
                                 "type": "integer",
@@ -1896,6 +1906,8 @@ impl Tool for TodoTool {
                         {
                             queue.push(crate::step::CheckRequest {
                                 call_id: ctx.call_id.clone(),
+                                #[cfg(feature = "memory-prototype")]
+                                inherited: required.contains(&item.content),
                                 step: item.content.clone(),
                                 goal: tracked.plan.goal.clone(),
                                 tool: "shell".into(),
@@ -1975,6 +1987,54 @@ impl Tool for TodoTool {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[tokio::test]
+    async fn todo_offers_check_command_and_keeps_the_old_record_spelling() {
+        let tool = TodoTool::new();
+        let schema = tool.input_schema();
+        let fields = &schema["properties"]["items"]["items"]["properties"];
+        assert!(fields.get("check").is_none());
+        assert!(fields["check_command"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("test -s answer.txt"));
+        assert!(fields["expect"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("sentence"));
+        for key in ["check_command", "check"] {
+            let input = json!({"items":[{"content":"Write","status":"pending",(key):"test -s answer.txt"}]});
+            let parsed = TodoTool::parse_plan(&input).unwrap();
+            let saved = json!(parsed.items);
+            assert_eq!(saved[0]["check"], "test -s answer.txt");
+            assert!(saved[0].get("check_command").is_none());
+            let raw = Message::assistant(vec![Block::ToolUse {
+                id: "todo-1".into(),
+                name: "todo".into(),
+                input,
+            }]);
+            assert_eq!(TodoTool::from_transcript(&[raw]).unwrap(), parsed.items);
+        }
+        for (given, unused) in [("check", "check_command"), ("check_command", "check")] {
+            let input = json!({"items":[{"content":"Write","status":"pending",(given):"true",(unused):null}]});
+            let parsed = TodoTool::parse_plan(&input).unwrap();
+            assert_eq!(parsed.items[0].check.as_deref(), Some("true"));
+        }
+        for item in [
+            json!({"check_command":42}),
+            json!({"check_command":"true\n[x] Inject"}),
+            json!({"check_command":"true","check":"false"}),
+        ] {
+            let mut item = item;
+            item["content"] = json!("Write");
+            item["status"] = json!("pending");
+            let out = tool
+                .call(json!({"items":[item]}), &ToolCtx::default())
+                .await
+                .unwrap();
+            assert!(out.is_error && out.content.contains("check_command"));
+        }
+    }
 
     #[tokio::test]
     async fn writing_the_list_echoes_it_back_with_progress() {
