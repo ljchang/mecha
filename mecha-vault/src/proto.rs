@@ -66,6 +66,8 @@ pub enum Request {
     Definitions,
     /// The browser signed-in sites are opened in, and how it is doing.
     Browser,
+    /// Where the vault's own page is.
+    Page,
     /// A code that lets one device enrol its passkey on the vault's page.
     Invite,
     /// The enrolled passkeys.
@@ -129,6 +131,13 @@ pub enum Response {
         keys: Vec<Enrolled>,
     },
     Forgotten,
+    /// Where the page can be opened. With no address, `configured` tells a
+    /// vault with no page from one whose page could not have its port,
+    /// which its installer cannot put right.
+    Page {
+        address: Option<String>,
+        configured: bool,
+    },
     /// `None` where the vault has no browser of its own to look after.
     Browser {
         browser: Option<BrowserStatus>,

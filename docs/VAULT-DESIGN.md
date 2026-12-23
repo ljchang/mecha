@@ -775,9 +775,9 @@ The `sign_in` step walks a ladder and stops at the first rung that works.
    (V8). The view exists only while a sign-in is waiting and closes itself
    when the recipe's signed-in mark appears or a short time runs out.
 
-   **What it is**: the browser's own screencast going out and the
-   owner's pointer and keys coming back as input events
-   (`Page.startScreencast`, `Input.dispatchMouseEvent`,
+   **What it is**: pictures of the page going out, asked for one at a time,
+   and the owner's pointer and keys coming back as input events
+   (`Page.captureScreenshot`, `Input.dispatchMouseEvent`,
    `Input.dispatchKeyEvent`), over the debugging pipe on the service's
    side and the vault's page on the owner's. The page sends its token as
    a header (§3), so the transport is requests that can carry one and

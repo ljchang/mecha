@@ -382,6 +382,8 @@ export const ROUTES = [
   ['*', /^\/api\/loras\/image\/layer\//, () => new Response('the demo keeps no LoRAs', { status: 501 })],
   ['*', /^\/api\/loras\/(image|video)(\/[^/]+)?$/, () => new Response('the demo keeps no LoRAs', { status: 501 })],
   ['GET', /^\/api\/settings\/lock$/, () => fx.lockSettings],
+  // The demo has no vault, so Settings shows no row for one.
+  ['GET', /^\/api\/settings\/vault$/, () => ({ installed: false })],
   ['GET', /^\/api\/settings\/chats$/, () => fx.chatsSettings],
   // Settings → Skills, made up: the demo's store holds no real procedure.
   ['GET', /^\/api\/settings\/skills$/, () => fx.skillsSettings],

@@ -136,6 +136,12 @@ enum Command {
     /// its disk.
     #[command(hide = true)]
     BrowserPolicy,
+    /// Where the vault's own page is
+    Page {
+        /// As JSON, for mecha's settings: `{"page": "https://…"}` or null
+        #[arg(long)]
+        json: bool,
+    },
     /// Which browser signed-in sites are opened in, and whether it starts
     /// and is kept up to date.
     Browser,
@@ -317,6 +323,24 @@ fn run(cli: Cli) -> Result<(), String> {
                 .forget_passkey(&id)
                 .map_err(|e| e.to_string())?;
             println!("Forgotten.");
+            Ok(())
+        }
+        Command::Page { json } => {
+            let (page, configured) = connect(&socket)?.page().map_err(|e| e.to_string())?;
+            if page.is_none() && configured {
+                return Err(
+                    "its page is set up and could not have its port, which something else \
+                     may hold; the vault's log says why"
+                        .into(),
+                );
+            }
+            match page {
+                _ if json => println!("{}", serde_json::json!({ "page": page })),
+                Some(page) => println!("{page}"),
+                None => {
+                    return Err("the vault has no page; the installer's --page gives it one".into())
+                }
+            }
             Ok(())
         }
         Command::Browser => {

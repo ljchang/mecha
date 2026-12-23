@@ -13,6 +13,8 @@
   import SettingsLoras from './SettingsLoras.svelte';
   import SettingsGithub from './SettingsGithub.svelte';
   import SettingsCalendars from './SettingsCalendars.svelte';
+  import SettingsVault from './SettingsVault.svelte';
+  import { vaultLine as vaultIndexLine } from './vault.js';
   import { autolockLine } from './autolock.js';
   import { features } from './features.svelte.js';
   import { isShown, summary } from './features.js';
@@ -25,7 +27,7 @@
   // two-tap save and the voice pane's live microphone have no business
   // sharing a scope.
   let { initial = null, navigate, backTo } = $props();
-  const PANES = ['charter', 'learning', 'skills', 'chats', 'calendars', 'voice', 'images', 'loras', 'lock', 'github', 'features'];
+  const PANES = ['charter', 'learning', 'skills', 'chats', 'calendars', 'voice', 'images', 'loras', 'lock', 'vault', 'github', 'features'];
   // Derived, never copied into state: App re-renders this with a new
   // `initial` on back/forward, and a `$state` snapshot would ignore it.
   const pane = $derived(PANES.includes(initial) ? initial : null);
@@ -40,6 +42,7 @@
     images: 'Images',
     loras: 'LoRAs',
     lock: 'Lock',
+    vault: 'Vault',
     github: 'GitHub',
     features: 'Features',
   };
@@ -57,6 +60,7 @@
   let chats = $state(null);
   let skills = $state(null);
   let github = $state(null);
+  let vault = $state(null);
 
   async function loadSummary() {
     try {
@@ -119,10 +123,24 @@
     }
   }
 
+  // On its own: it asks another program, which may take its time, and no
+  // other row waits for it.
+  async function loadVault() {
+    try {
+      const res = await fetch('/api/settings/vault');
+      vault = res.ok ? await res.json() : null;
+    } catch {
+      vault = null;
+    }
+  }
+
   // Only `pane` is read synchronously, so this re-runs on a return to the
   // index and not on its own writes.
   $effect(() => {
-    if (pane === null) loadSummary();
+    if (pane === null) {
+      loadSummary();
+      loadVault();
+    }
   });
 
   // A summary is `{ text, bad }`. Unknown renders as a dash and never as a
@@ -186,6 +204,8 @@
   // How many skills are installed, and whether a draft is waiting.
   const skillsLine = $derived(skillsIndexLine(skills));
 
+  const vaultLine = $derived(vaultIndexLine(vault));
+
   // How many repositories the collector watches now, or why that is unknown.
   const githubLine = $derived(indexLine(github));
 
@@ -208,6 +228,8 @@
     loras: 'M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4',
     // A padlock: the library's, which Personas share.
     lock: 'M7 11V7a5 5 0 0110 0v4M5 11h14v10H5z',
+    // A safe: a door with its dial, on two feet.
+    vault: 'M4 5h16v13H4zM12 8.5a3 3 0 100 6 3 3 0 000-6M12 11.5h.01M7 18v2M17 18v2',
     // A branch: one line forking off another and joining back.
     github: 'M7 4v16M7 8a5 5 0 005 5h3M17 13a2 2 0 110-4 2 2 0 010 4zM7 20a2 2 0 110-4',
     // Switches.
@@ -249,6 +271,8 @@
         name: 'Lock',
         line: lockLine,
       },
+      // Only where it is installed: root's installer places it, not this app.
+      vault?.installed && { pane: 'vault', name: 'Vault', line: vaultLine },
       isShown(features.rows, 'github') && { pane: 'github', name: 'GitHub', line: githubLine },
       { pane: 'features', name: 'Features', line: featuresLine },
     ].filter(Boolean),
@@ -326,6 +350,8 @@
       <SettingsImages />
     {:else if pane === 'loras'}
       <SettingsLoras />
+    {:else if pane === 'vault'}
+      <SettingsVault />
     {:else if pane === 'github'}
       <SettingsGithub />
     {:else if pane === 'calendars'}

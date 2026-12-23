@@ -4855,6 +4855,14 @@ the vault then runs from boot.
 - **What is typed into a site is the whole body of its request**, as an
   added password is. The vault wipes its own copy; the copies the driver
   makes for the browser, which has to have it, are not wiped.
+- **The web app links to it and shows nothing of it** (`serve/vault.rs`,
+  Settings → Vault). The address is asked of the vault's own command at the
+  path root's installer writes, and opens in a tab of its own, never in a
+  frame: a page that framed the vault could cover it, and both the page's
+  policy and `passkey::proven` refuse one.
+- **It looks like the web app and loads nothing of it.** Colours and
+  typefaces are copies the vault serves itself (`page/page.css`,
+  `page/fonts`); `brand/brand.md` stays the source of the colours.
 - **The page and the terminal show the same words** (`words.rs`), so an
   approval means the same at both.
 
