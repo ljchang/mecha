@@ -797,6 +797,19 @@ fn serve_at(
     // A browser that cannot be kept is said when it is asked about and in
     // the log. The vault's other work goes on without it.
     #[cfg(target_os = "macos")]
+    let mut opener: Option<mecha_vault::page::live::Opener> = None;
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let opener: Option<mecha_vault::page::live::Opener> = None;
+    #[cfg(target_os = "linux")]
+    let opener: Option<mecha_vault::page::live::Opener> = Some(Arc::new(|site, place| {
+        Box::pin(async move {
+            let socket = Path::new(mecha_vault::site::linux::SOCKET);
+            let id = mecha_vault::site::SiteId::parse(&site.name)?;
+            let browser = mecha_vault::site::linux::open(socket, &id, site.reaches()).await?;
+            mecha_vault::site::view::View::of(browser, place).await
+        })
+    }));
+    #[cfg(target_os = "macos")]
     let (service, keeping) = match site {
         None => (service, None),
         Some((from, state)) => {
@@ -808,17 +821,33 @@ fn serve_at(
                 known.starts = Some(false);
                 known.trouble = Some(format!("{e:#}"));
             }
+            let found = found.ok().map(Arc::new);
+            if let Some(browsers) = found.clone() {
+                opener = Some(Arc::new(move |site, place| {
+                    let browsers = browsers.clone();
+                    Box::pin(async move {
+                        let id = mecha_vault::site::SiteId::parse(&site.name)?;
+                        let (_, disks) = browsers.current()?;
+                        let browser = disks.open(&id, site.reaches()).await?;
+                        mecha_vault::site::view::View::of(browser, place).await
+                    })
+                }));
+            }
             (
                 service.browser(known.clone()),
-                found.ok().map(|found| (found, known)),
+                found.map(|found| (found, known)),
             )
         }
     };
     let door = match page {
         None => None,
-        Some(origin) => Some(Arc::new(
-            mecha_vault::page::Door::at(&origin).map_err(|e| e.to_string())?,
-        )),
+        Some(origin) => {
+            let door = mecha_vault::page::Door::at(&origin).map_err(|e| e.to_string())?;
+            Some(Arc::new(match opener {
+                Some(opener) => door.opening(opener),
+                None => door,
+            }))
+        }
     };
     let service = match &door {
         Some(door) => service.door(door.clone()),

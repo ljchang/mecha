@@ -151,6 +151,8 @@ function edit(site) {
 
 function close() {
   token = null;
+  if (live) askLive("/api/view/close").catch(() => {});
+  liveOver();
   $("site").reset();
   $("siting").open = false;
   $("review").replaceChildren();
@@ -182,8 +184,90 @@ function button(text, act, name) {
 
 let enrolled = [];
 
+// The live view: one site at a time, with a token of its own.
+let live = null;
+
+async function askLive(path, body) {
+  const answer = await fetch(path, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-vault-token": live.token },
+    body: JSON.stringify(body || {}),
+  });
+  const said = await answer.json();
+  if (!answer.ok) throw new Error(said.error);
+  return said;
+}
+
+// What is typed is the whole request, never inside JSON.
+async function typeLive(text) {
+  const answer = await fetch("/api/view/type", {
+    method: "POST",
+    headers: { "content-type": "application/octet-stream", "x-vault-token": live.token },
+    body: new TextEncoder().encode(text),
+  });
+  if (!answer.ok) throw new Error((await answer.json()).error);
+}
+
+// Set only when it changes, or a screen reader would say it over and over.
+function liveSays(text) {
+  if ($("live-says").textContent !== text) $("live-says").textContent = text;
+}
+
+function liveOver(why) {
+  live = null;
+  $("live").hidden = true;
+  $("typing").reset();
+  const screen = $("screen");
+  screen.getContext("2d").clearRect(0, 0, screen.width, screen.height);
+  if (why) say(why);
+}
+
+async function draw(picture) {
+  const bytes = Uint8Array.from(atob(picture), (c) => c.charCodeAt(0));
+  const image = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+  const screen = $("screen");
+  screen.width = image.width;
+  screen.height = image.height;
+  screen.getContext("2d").drawImage(image, 0, 0);
+}
+
+async function watchLive(mine) {
+  const width = Math.round($("live").clientWidth) || 390;
+  const size = { width, height: width < 700 ? 640 : 800 };
+  let misses = 0;
+  while (live === mine) {
+    try {
+      const said = await askLive("/api/view/look", size);
+      if (live !== mine) return;
+      misses = 0;
+      if (said.state === "closed") return liveOver(said.why);
+      if (said.state === "starting") liveSays("Starting the site's browser…");
+      else if (said.picture) {
+        liveSays(said.address);
+        await draw(said.picture);
+      } else liveSays(`Not shown: ${said.address} is not one of the site's own pages.`);
+    } catch (error) {
+      // A page between two addresses may miss a look. Many is a lost view.
+      misses += 1;
+      if (live === mine && misses > 10) return liveOver(error.message);
+    }
+    await new Promise((next) => setTimeout(next, 400));
+  }
+}
+
+async function openLive(name, shown) {
+  const { view } = await sign({ act: "view", name, shown });
+  live = { token: view };
+  liveSays("Starting the site's browser…");
+  $("live").hidden = false;
+  $("live").scrollIntoView({ block: "start" });
+  watchLive(live);
+}
+
+const hand = (act) => run(() => askLive("/api/view/act", act));
+
 async function show() {
-  const { entries, sites, passkeys, unreadable } = await ask("/api/listing");
+  const { entries, sites, sites_unreadable, passkeys, unreadable } = await ask("/api/listing");
   enrolled = sites;
   const cards = entries.map((entry) => {
     const card = element("div", "", "card");
@@ -211,6 +295,7 @@ async function show() {
   const shownSites = sites.map(({ site, says, shown }) => {
     const card = element("div", "", "card");
     card.append(element("pre", says));
+    card.append(button("Open", () => openLive(site.name, shown)));
     card.append(button("Change", async () => edit(site)));
     card.append(button("Remove", async () => {
       await sign({ act: "drop_site", name: site.name, shown });
@@ -219,7 +304,8 @@ async function show() {
     }));
     return card;
   });
-  if (!sites.length) shownSites.push(element("p", "No site is set up."));
+  if (sites_unreadable) shownSites.push(element("p", sites_unreadable));
+  else if (!sites.length) shownSites.push(element("p", "No site is set up."));
   $("sites").replaceChildren(...shownSites);
   $("passkeys").replaceChildren(...passkeys.map(({ id, name, at }) => {
     const card = element("div", "", "card");
@@ -250,10 +336,16 @@ async function run(act) {
 $("open").addEventListener("click", () => run(async () => {
   const opened = await sign({ act: "open" });
   token = opened.token;
-  closing = setTimeout(() => {
+  const end = () => {
+    // Not in the middle of signing in to a site, which has its own limit.
+    if (live) {
+      closing = setTimeout(end, 5000);
+      return;
+    }
     close();
     say("The vault closed itself. Open it again to go on.");
-  }, opened.seconds * 1000);
+  };
+  closing = setTimeout(end, opened.seconds * 1000);
   await show();
   $("closed").hidden = true;
   $("opened").hidden = false;
@@ -287,6 +379,35 @@ $("site").addEventListener("submit", (event) => {
     await review(site, now ? now.shown : null);
   });
 });
+
+$("screen").addEventListener("click", (event) => {
+  const box = $("screen").getBoundingClientRect();
+  const at = (v, size) => Math.min(1, Math.max(0, v / size));
+  hand({ do: "click", x: at(event.clientX - box.left, box.width), y: at(event.clientY - box.top, box.height) });
+});
+
+$("typing").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = $("typed").value;
+  $("typing").reset();
+  if (text) run(() => typeLive(text));
+});
+
+for (const [label, act] of [
+  ["Enter", { do: "key", key: "Enter" }],
+  ["Next field", { do: "key", key: "Tab" }],
+  ["Delete", { do: "key", key: "Backspace" }],
+  ["Up", { do: "scroll", x: 0.5, y: 0.5, dy: -400 }],
+  ["Down", { do: "scroll", x: 0.5, y: 0.5, dy: 400 }],
+  ["Go back", { do: "back" }],
+]) {
+  $("keys").append(button(label, () => askLive("/api/view/act", act)), " ");
+}
+
+$("live-check").addEventListener("click", () =>
+  run(async () => liveOver((await askLive("/api/view/check")).why)));
+$("live-close").addEventListener("click", () =>
+  run(async () => liveOver((await askLive("/api/view/close")).why)));
 
 $("invite").addEventListener("click", () => run(async () => {
   const { code } = await sign({ act: "invite" });
