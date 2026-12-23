@@ -601,7 +601,7 @@ test('Needs you counts each open record once and puts unread failures below the 
   ];
   const view = autopilotView(body, { items, gaps: [] }, notices);
   assert.deepEqual(view.groups.map(g => [g.key, g.rows.length]), [['task:a', 2], ['task:b', 1], ['draft:q', 1]]);
-  assert.equal(view.lead, 'You have 4 open asks and 1 run to check.');
+  assert.equal(view.lead, '4 things waiting on you and 1 run to check.');
   assert.equal(view.count, 5);
   assert.equal(view.checks[0].key, runKey(failed));
   assert.equal(view.targets.get(runKey(parked)), 'question:q');

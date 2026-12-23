@@ -30,8 +30,8 @@ export function askGroups(items) {
 
 export function needsLine(count, alerts, partial) {
   const parts = [];
-  if (count) parts.push(`${count} open ask${count === 1 ? '' : 's'}`);
+  if (count) parts.push(`${count} thing${count === 1 ? '' : 's'} waiting on you`);
   if (alerts) parts.push(`${alerts} run${alerts === 1 ? '' : 's'} to check`);
-  if (parts.length) return `You have ${parts.join(' and ')}${partial ? ' in the records available' : ''}.`;
+  if (parts.length) return `${parts.join(' and ')}${partial ? ' in the records available' : ''}.`;
   return partial ? 'Could not check everything that might need you.' : 'Nothing waits for you.';
 }

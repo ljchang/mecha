@@ -84,6 +84,10 @@ pub struct Ask {
     pub schedule: Option<String>,
     pub name: Option<String>,
     pub since: Option<DateTime<Utc>>,
+    /// A proposed schedule's short name: a model chose it, from lowercase
+    /// letters, digits, `-` and `_`. For a row only, never the briefing, a
+    /// title or a count.
+    pub handle: Option<String>,
     pub blocks: Blocks,
     pub due_at: Option<NaiveDate>,
     pub tainted: bool,
@@ -112,6 +116,7 @@ impl Ask {
             task: None,
             schedule: None,
             name: None,
+            handle: None,
             blocks: Blocks::Other,
             due_at: None,
             question: None,
@@ -155,7 +160,14 @@ impl Ask {
         self.name
             .as_deref()
             .or(self.schedule.as_deref())
-            .unwrap_or(if self.task.is_some() { "Task" } else { "Chat" })
+            .unwrap_or(match self.source {
+                _ if self.task.is_some() => "Task",
+                Source::Job => "A schedule proposed in chat",
+                Source::FollowUp => "A follow-up proposed in chat",
+                Source::Browse => "A web visit proposed in chat",
+                Source::Draft => "A draft",
+                Source::Question => "Chat",
+            })
     }
 }
 
@@ -230,13 +242,16 @@ impl Survey {
         ) {
             let (open, tainted) = (p.is_proposed(), p.armed());
             s.record(
-                Ask::new(
-                    Source::Job,
-                    p.id,
-                    p.session_id,
-                    Some(p.proposed_at),
-                    tainted,
-                ),
+                Ask {
+                    handle: Some(p.name),
+                    ..Ask::new(
+                        Source::Job,
+                        p.id,
+                        p.session_id,
+                        Some(p.proposed_at),
+                        tainted,
+                    )
+                },
                 open,
                 p.decided_at,
             );
@@ -640,7 +655,7 @@ impl Listing {
             return None;
         }
         let mut lines = vec![format!(
-            "{}{} open ask{}",
+            "{}{} thing{} waiting on you",
             if self.gaps.is_empty() {
                 ""
             } else {
@@ -772,13 +787,15 @@ mod tests {
         for i in 0..12 {
             let mut a = Ask::parked(question(&format!("item-{i}"), Some("task"), 0));
             a.name = Some(format!("Box\n{i}"));
+            a.handle = Some("model-chosen".into());
             s.items.push(a);
         }
         let footer = s.briefing(at(2)).unwrap();
-        assert!(footer.starts_with("12 open asks\ntell · Box 0 · waiting 2d\n"));
+        assert!(footer.starts_with("12 things waiting on you\ntell · Box 0 · waiting 2d\n"));
         assert!(footer.ends_with("Box 9 · waiting 2d\nand 2 more"));
         assert_eq!(footer.lines().count(), 12);
         assert!(!footer.contains("Private") && !footer.contains("item-"));
+        assert!(!footer.contains("model-chosen"));
     }
 
     #[test]

@@ -201,7 +201,7 @@ pub struct AddArgs {
     /// With the browser on, use a nonempty --tool list that omits browse.
     #[arg(long)]
     pub carry_last_answer: bool,
-    /// Add what is waiting on me to the delivery, up to ten open asks.
+    /// Add what is waiting on me to the delivery, up to ten things that need you.
     #[arg(long)]
     pub list_asks: bool,
     /// Create it switched off.
@@ -490,7 +490,7 @@ fn show(name: &str, last: bool) -> Result<()> {
         println!("  notify      {n}");
     }
     if t.list_asks {
-        println!("  asks        adds open asks to delivery");
+        println!("  asks        adds what is waiting on you to delivery");
     }
     if t.carry_last_answer {
         println!("  carries     its last answer, and that run's taint, into the next run");
@@ -3096,7 +3096,7 @@ mod tests {
             .unwrap();
         assert!(delivery(&morning(), &mut row, None).await.is_none());
         let text = delivery(&t, &mut row, None).await.unwrap();
-        assert_eq!(text, "1 open ask\ntell · fog · waiting 0m");
+        assert_eq!(text, "1 thing waiting on you\ntell · fog · waiting 0m");
         assert_eq!(row.ask_briefing.as_deref(), Some(text.as_str()));
         assert!(!row.is_quiet());
         assert_eq!(row.quiet_token, Some(true));
