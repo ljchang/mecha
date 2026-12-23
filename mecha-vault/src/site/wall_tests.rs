@@ -1,21 +1,28 @@
-//! Step 1's gate on a Mac (docs/SITE-SESSIONS-DESIGN.md §4), in the vault's
-//! own VM: the disks are what `scripts/vault/build-disks-macos.sh` left in
-//! `$MECHA_VAULT_DISKS`. Not run on a pull request, whose runners cannot
-//! start a VM. Run with `--features macos-vm-tests`; missing disks fail.
+//! Step 1's gate (docs/SITE-SESSIONS-DESIGN.md §4) against the real wall and
+//! a real browser. Neither runs on a pull request.
 //!
-//! They are unit tests because they serve pages on this Mac's loopback,
+//! On a Mac, the vault's own VM: `--features macos-vm-tests`, with the
+//! directory `scripts/vault/build-disks-macos.sh` was given in
+//! `$MECHA_VAULT_DISKS`. On Linux, the installed service: `--features
+//! linux-site-tests`, as the user `mecha-vault`, whose socket it is. What is
+//! missing fails.
+//!
+//! They are unit tests because they serve pages on this machine's loopback,
 //! which takes the proxy's waiver, and that exists only under `cfg(test)`.
 
 use std::net::SocketAddr;
+#[cfg(target_os = "macos")]
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+#[cfg(target_os = "macos")]
 use super::mac::Disks;
 use super::proxy::Policy;
+#[cfg(target_os = "macos")]
+use super::Process;
 use super::{Browser, SiteId};
 use crate::HostPattern;
 
@@ -25,6 +32,46 @@ localStorage.setItem("k", "signed in");
 document.cookie = "session=kept; max-age=99999";
 </script></body></html>"#;
 
+/// Where this system's walls come from, with no site in them yet.
+#[cfg(target_os = "macos")]
+struct Walls(Disks, #[allow(dead_code)] tempfile::TempDir);
+
+#[cfg(target_os = "macos")]
+impl Walls {
+    fn new() -> Walls {
+        let dir = tempfile::tempdir().unwrap();
+        Walls(disks(dir.path()), dir)
+    }
+
+    async fn wall(&self, id: &str) -> anyhow::Result<super::Wall> {
+        self.0.wall(&SiteId::parse(id).unwrap())
+    }
+}
+
+#[cfg(target_os = "linux")]
+struct Walls;
+
+#[cfg(target_os = "linux")]
+impl Walls {
+    fn new() -> Walls {
+        Walls
+    }
+
+    async fn wall(&self, id: &str) -> anyhow::Result<super::Wall> {
+        // The service keeps its profiles, so each run brings its own names.
+        let id = SiteId::parse(&format!("test-{id}-{}", std::process::id())).unwrap();
+        let stream = tokio::net::UnixStream::connect(super::linux::SOCKET).await?;
+        Ok(super::linux::wall(stream, &id))
+    }
+}
+
+impl Walls {
+    async fn open(&self, id: &str, at: SocketAddr) -> anyhow::Result<Browser> {
+        Browser::start_with(self.wall(id).await?, policy(at)).await
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn disks(sites: &std::path::Path) -> Disks {
     let built =
         PathBuf::from(std::env::var_os("MECHA_VAULT_DISKS").expect(
@@ -41,7 +88,7 @@ fn disks(sites: &std::path::Path) -> Disks {
     }
 }
 
-/// A site on this Mac's loopback, and the `Host` and cookie of each request
+/// A site on this machine's loopback, and the `Host` and cookie of each request
 /// that reached it.
 async fn site() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
@@ -87,57 +134,20 @@ fn policy(at: SocketAddr) -> Policy {
     )
 }
 
+#[cfg(target_os = "macos")]
 async fn open(disks: &Disks, id: &str, at: SocketAddr) -> Browser {
     let wall = disks.wall(&SiteId::parse(id).unwrap()).unwrap();
     Browser::start_with(wall, policy(at)).await.unwrap()
 }
 
-/// Go to `url` in a tab of its own and give back the page's text.
 async fn text_of(browser: &Browser, url: &str) -> String {
-    let made = browser
-        .call(None, "Target.createTarget", json!({"url": "about:blank"}))
-        .await
-        .unwrap();
-    let session = browser
-        .call(
-            None,
-            "Target.attachToTarget",
-            json!({"targetId": made["targetId"], "flatten": true}),
-        )
-        .await
-        .unwrap()["sessionId"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let went: Value = browser
-        .call(Some(&session), "Page.navigate", json!({ "url": url }))
-        .await
-        .unwrap();
-    if let Some(error) = went["errorText"].as_str() {
-        return format!("failed: {error}");
-    }
-    for _ in 0..100 {
-        let read = browser
-            .call(
-                Some(&session),
-                "Runtime.evaluate",
-                json!({"expression": "location.href !== 'about:blank' && document.readyState === 'complete' ? document.body.innerText : ''"}),
-            )
-            .await
-            .unwrap();
-        match read["result"]["value"].as_str() {
-            Some(text) if !text.is_empty() => return text.to_string(),
-            _ => tokio::time::sleep(Duration::from_millis(50)).await,
-        }
-    }
-    panic!("{url} never loaded")
+    browser.text_of(url).await.unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn it_reaches_its_own_hosts_and_nothing_else() {
-    let dir = tempfile::tempdir().unwrap();
     let (at, asked) = site().await;
-    let browser = open(&disks(dir.path()), "bank", at).await;
+    let browser = Walls::new().open("bank", at).await.unwrap();
     let port = at.port();
     // The control: the listed name loads, from the same server.
     let page = text_of(&browser, &format!("http://bank.example:{port}/")).await;
@@ -172,17 +182,17 @@ async fn it_reaches_its_own_hosts_and_nothing_else() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_is_kept_for_its_site_and_no_other() {
-    let dir = tempfile::tempdir().unwrap();
-    let disks = disks(dir.path());
+    let walls = Walls::new();
     let (at, asked) = site().await;
     let url = format!("http://bank.example:{}/", at.port());
-    let browser = open(&disks, "one", at).await;
+    let browser = walls.open("one", at).await.unwrap();
     assert_eq!(text_of(&browser, &url).await, "before: null");
     // One session at a time on a site's disk.
-    assert!(disks.wall(&SiteId::parse("one").unwrap()).is_err());
+    assert!(walls.open("one", at).await.is_err());
     browser.end().await.unwrap();
 
-    let (again, other) = tokio::join!(open(&disks, "one", at), open(&disks, "two", at));
+    let (again, other) = tokio::join!(walls.open("one", at), walls.open("two", at));
+    let (again, other) = (again.unwrap(), other.unwrap());
     asked.lock().unwrap().clear();
     assert_eq!(text_of(&again, &url).await, "before: signed in");
     let cookie = |asked: &[String]| asked.iter().any(|a| a.contains("session=kept"));
@@ -195,11 +205,13 @@ async fn a_session_is_kept_for_its_site_and_no_other() {
     );
 }
 
+#[cfg(target_os = "macos")]
 fn alive(pid: u32) -> bool {
     // SAFETY: signal 0 only asks.
     unsafe { libc::kill(pid as i32, 0) == 0 }
 }
 
+#[cfg(target_os = "macos")]
 async fn gone(pid: u32) -> bool {
     for _ in 0..60 {
         if !alive(pid) {
@@ -210,13 +222,17 @@ async fn gone(pid: u32) -> bool {
     false
 }
 
+#[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dropped_session_or_a_killed_vault_leaves_no_vm() {
     let dir = tempfile::tempdir().unwrap();
     let disks = disks(dir.path());
     let (at, _) = site().await;
     let wall = disks.wall(&SiteId::parse("one").unwrap()).unwrap();
-    let pid = wall.child.id().unwrap();
+    let Process::Child { child, .. } = &wall.process else {
+        panic!("a VM is a child");
+    };
+    let pid = child.id().unwrap();
     let browser = Browser::start_with(wall, policy(at)).await.unwrap();
     assert!(alive(pid));
     drop(browser);
@@ -240,7 +256,12 @@ async fn a_dropped_session_or_a_killed_vault_leaves_no_vm() {
     // A parent that dies by SIGKILL, as the vault might: here a shell, which
     // says its child's id and waits.
     let wall = disks.wall(&SiteId::parse("two").unwrap()).unwrap();
-    drop(wall);
+    // It was wanted for its disk. Waited for, so that one VM has it at a time.
+    let Process::Child { mut child, only } = wall.process else {
+        panic!("a VM is a child");
+    };
+    child.kill().await.unwrap();
+    drop(only);
     let mut parent = tokio::process::Command::new("/bin/sh")
         .args([
             "-c",
@@ -262,4 +283,101 @@ async fn a_dropped_session_or_a_killed_vault_leaves_no_vm() {
     assert!(alive(pid), "the control: it runs while its parent does");
     parent.kill().await.unwrap();
     assert!(gone(pid).await, "a killed vault's VM is still running");
+}
+
+/// A real update, from Google itself, onto an older browser: the whole of
+/// it but the version placed at install, which is made out to be old.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_browser_updates_itself_from_google_and_then_runs_a_site() {
+    use super::updates::{Browsers, Source, Updated, Version};
+    let (dir, sites) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let browsers = Browsers {
+        placed: disks(sites.path()),
+        placed_version: Version::parse("1.0.0.0").unwrap(),
+        dir: dir.path().to_path_buf(),
+    };
+    let Updated::To(version) = browsers.update(&Source::google()).await.unwrap() else {
+        panic!("there was nothing to fetch");
+    };
+    let (now, disks) = browsers.current().unwrap();
+    assert_eq!(now, version);
+    assert_ne!(disks.browser, browsers.placed.browser);
+    let (at, _) = site().await;
+    let browser = open(&disks, "one", at).await;
+    let url = format!("http://bank.example:{}/", at.port());
+    assert_eq!(text_of(&browser, &url).await, "before: null");
+    browser.end().await.unwrap();
+    // And the next look finds nothing to do.
+    let again = browsers.update(&Source::google()).await.unwrap();
+    assert_eq!(again, Updated::Already(version));
+}
+
+/// A download that is not a browser is dropped, and the one before stays.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_build_that_is_not_a_browser_leaves_the_one_before() {
+    use super::updates::{Browsers, Source, Version};
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut head = [0; 4096];
+            let _ = stream.read(&mut head).await;
+            let body = r#"{"channels":{"Stable":{"version":"999.0.0.0"}}}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes()).await;
+        }
+    });
+    let (dir, sites) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let placed_version = Version::parse("1.0.0.0").unwrap();
+    let browsers = Browsers {
+        placed: disks(sites.path()),
+        placed_version,
+        dir: dir.path().to_path_buf(),
+    };
+    let from = Source {
+        net: crate::attach::Net::fixed(vec![("google.example", "127.0.0.1".parse().unwrap())]),
+        listing: format!("http://google.example:{port}/"),
+        builds: format!("http://google.example:{port}"),
+    };
+    let e = browsers.update(&from).await.unwrap_err();
+    assert!(format!("{e:#}").contains("could not be unpacked"), "{e:#}");
+    assert_eq!(browsers.current().unwrap().0, placed_version);
+    assert!(!dir.path().join("work").exists());
+}
+
+/// Closing the connection ends the instance: the site can be opened again,
+/// which its lock would refuse while anything of the last one lived.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_session_leaves_no_service() {
+    let walls = Walls::new();
+    let (at, _) = site().await;
+    let browser = walls.open("dropped", at).await.unwrap();
+    assert!(walls.open("dropped", at).await.is_err(), "the control");
+    drop(browser);
+    for _ in 0..100 {
+        if let Ok(again) = walls.open("dropped", at).await {
+            return again.end().await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the last session still has the site");
+}
+
+/// What Chrome says of its own sandbox, and what it asks for by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_browser_keeps_its_sandbox_and_asks_for_nothing() {
+    let (at, _) = site().await;
+    let browser = Walls::new().open("sandbox", at).await.unwrap();
+    let page = text_of(&browser, "chrome://sandbox").await;
+    assert!(page.contains("You are adequately sandboxed."), "{page}");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(browser.refusals(), []);
 }

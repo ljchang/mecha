@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **mecha can set a wait for a time without guessing where the time goes.**
+  Each kind of task wait now has its own named field, and a refusal names
+  the field. A check whose result changes by itself, such as one that
+  counts seconds, is refused when it is set.
+
 ### Added
 
 - **A task can wait for a change in mail, calendars, documents or files.** With code mode
@@ -32,10 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as outside content. Nothing releases one automatically. It needs
   `[features] browser`, on Linux or a Mac.
 - The first part of signed-in sites (`docs/SITE-SESSIONS-DESIGN.md`, step 1):
-  on a Mac the vault can start a browser for one site in a Linux VM of its
-  own, which reaches that site's hosts and nothing else and stays signed in
-  between sessions. Nothing uses it yet. The open browser's image is rebuilt
-  after this upgrade: `mecha features enable browser`.
+  the vault can start a browser for one site, on a Mac in a Linux VM of its
+  own and on Linux in a service of its own (`install.sh --site`). It reaches
+  that site's hosts and nothing else, and stays signed in between sessions.
+  On a Mac it can fetch, check and switch to a newer build of that browser
+  from Google by itself. Nothing uses it yet. The open browser's image is
+  rebuilt after this upgrade: `mecha features enable browser`.
 - **You can watch a browse, pause it and take the controls.** A `browse`
   row in the web chat and a run card in Autopilot show the page while the
   browser runs. Take the controls to click and type yourself, then hand
@@ -721,6 +730,8 @@ Records these wrote still load.
   now says the list was cleared and the completion wasn’t saved.
 - A model switch could be told that another was still running when it had
   just ended, if mecha was starting a program at that moment.
+- A page the browser was refused could say "empty response" and not that
+  mecha had refused it, when the machine was busy.
 - The server now clears a task chat’s step warnings when it releases
   the chat, so reopening it can show the same warning again.
 - Parked questions now treat missing privacy or outside-content flags as set, preserving warnings when the source is unknown.

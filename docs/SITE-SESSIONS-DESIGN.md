@@ -1,8 +1,9 @@
 # Signed-in sites on both systems, and their wall on a Mac
 
-**Ruled 2026-12-22 (§5). Of step 1 (§4), the Mac's wall is built and
-nothing calls it;** still to come are its install, the browser's own
-updates, and Linux's wall. The owner on the first
+**Ruled 2026-12-22 (§5). Of step 1 (§4), both walls, the Linux one's
+install and the Mac browser's update of itself are built, and nothing calls
+them.** Still to come are the Mac's install, which is what runs that update
+on a schedule, and the whole of it as the installed vault. The owner on the first
 draft, the same day: "i don't want to run a sudo command for each vault
 access. that is the entire point of the vault so that I don't need to
 supervise". Read as: no use of the vault asks for `sudo`, which was so
@@ -91,7 +92,12 @@ input and output → the vault's proxy, which holds the site's host list.
 none.** `install-macos.sh`, already run with `sudo`, places the vault's
 binary, the helper, the kernel and the system disk, root's files that only
 root can replace. The kernel is proven by the sha256 mecha already pins, not
-by where it came from. The first browser's disk is placed with them, built
+by where it came from. **Apple's `container` is needed to install this and
+never to use it**: the kernel is copied from it and the system disk built
+with it (`scripts/vault/build-disks-macos.sh`), and a Mac without it is told
+so by that script. No session or update touches it. It needs Apple silicon:
+the kernel, the system disk and the builds the vault fetches are all arm64.
+The first browser's disk is placed with them, built
 from the open browser's pin, so a new Mac has one before its first update,
 and that build is the oldest the vault will ever take. No session,
 sign-in or scheduled run asks for anything. The helper needs one
@@ -181,13 +187,28 @@ what keeps a site to one session at a time.
 browser from another's profile, as two disks do on the Mac. Before it
 starts Chrome, the instance shuts itself out of every profile but the one
 it was started for (Landlock, which Chrome's processes inherit and cannot
-undo). A kernel without it refuses the session. Not measured, and a line
-of step 1's gate (§4).
+undo). A kernel without it refuses the session. It is a line of
+step 1's gate (§4).
 
 Inside is the same program as on the Mac, so the proxy, the host list and
-the frame layout are one for both. Not measured yet, and in step 1's gate:
-that Chrome runs with its own sandbox under that unit, and where the host's
-rules on user namespaces refuse it, that the start is refused by name.
+the frame layout are one for both.
+
+**Measured 2026-12-22**, in a Debian VM with systemd as its first program
+(kernel 6.18, arm64, Chrome 159.0.8154.112), under a unit with the lines
+above and the rest of the vault unit's except the two it cannot have:
+
+| Question | Answer | Control |
+|---|---|---|
+| Does Chrome keep its own sandbox? | Yes: each page's process has a user and a process namespace of its own | With `--no-sandbox` they have neither |
+| And where namespaces are refused? | Chrome ends with "No usable sandbox!" and opens nothing | The same unit with `RestrictNamespaces=yes` is that case |
+| Can one site's instance read another's profile? | No, with Landlock, and Chrome runs the same under it | Without it, the same user reads it |
+| Can it read the vault's key, or see a network? | No; `lo` only | None taken |
+| Is the connection the instance? | One starts per connection, 3 MB comes back whole, and closing it ends it | Another user is refused at the socket |
+
+The built service, placed by `install.sh --site` in the same VM, passes the
+Mac's own tests of hosts, sessions and sandbox (`site/wall_tests.rs`, eight
+runs). Not measured, and in step 1's gate: x86_64, and a host whose AppArmor
+rules refuse user namespaces.
 
 ## 4. Build steps, for both systems together
 

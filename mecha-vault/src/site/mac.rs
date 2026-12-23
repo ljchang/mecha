@@ -11,7 +11,7 @@ use std::process::Stdio;
 
 use anyhow::{bail, Context, Result};
 
-use super::{Browser, Lock, SiteId, Wall};
+use super::{Browser, Lock, Process, SiteId, Wall};
 use crate::HostPattern;
 
 /// Where the browser and its dictionary are, inside the VM.
@@ -42,6 +42,7 @@ pub struct Disks {
 impl Disks {
     /// Start `site`'s browser, making its disk if this is its first.
     pub async fn open(&self, site: &SiteId, hosts: Vec<HostPattern>) -> Result<Browser> {
+        super::some_hosts(&hosts)?;
         Browser::start(self.wall(site)?, hosts).await
     }
 
@@ -58,11 +59,11 @@ impl Disks {
             .spawn()
             .with_context(|| format!("starting {}", self.helper.display()))?;
         Ok(Wall {
-            child,
+            process: Process::Child { child, only },
+            site: None,
             browser: BROWSER.into(),
             dictionaries: Some(DICTIONARIES.into()),
             no_sandbox: false,
-            only,
         })
     }
 
@@ -227,6 +228,19 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("plain file"));
+    }
+
+    /// Refused before there is a VM, which here could not even start.
+    #[tokio::test]
+    async fn a_site_with_no_hosts_starts_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let disks = disks(dir.path());
+        let site = SiteId::parse("a-site").unwrap();
+        let Err(e) = disks.open(&site, Vec::new()).await else {
+            panic!("it opened");
+        };
+        assert!(e.to_string().contains("lists no hosts"), "{e:#}");
+        assert!(std::fs::read_dir(&disks.sites).unwrap().next().is_none());
     }
 
     #[test]

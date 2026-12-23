@@ -320,8 +320,11 @@ mod imp {
         nonblocking(&stdin)?;
         nonblocking(&stdout)?;
         let (driver, cdp, mut opener) = Driver::inside(
-            Receiver::from_owned_fd(stdin)?,
-            Sender::from_owned_fd(stdout)?,
+            // Unchecked, because on Linux a site's service has a socket here
+            // and not two pipes (`mecha-vault/src/site/linux.rs`). It is read,
+            // written and waited on the same way.
+            Receiver::from_owned_fd_unchecked(stdin)?,
+            Sender::from_owned_fd_unchecked(stdout)?,
         )
         .await?;
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", RELAY_PORT))
@@ -386,7 +389,53 @@ mod imp {
             result = driver.run() => { result?; bail!("browser relay stopped") }
             result = connections => result,
             result = tokio::io::copy(&mut calls, &mut to) => { result?; bail!("browser CDP input closed") }
-            result = tokio::io::copy(&mut from, &mut replies) => { result?; bail!("browser CDP output closed") }
+            result = tokio::io::copy(&mut from, &mut replies) => {
+                result?;
+                // A browser that was asked to close lets go of this first
+                // and is still writing its profile. Ending here kills it.
+                match tokio::time::timeout(LAST_WRITES, child.wait()).await {
+                    Ok(status) => Ok(status?.code().unwrap_or(1)),
+                    Err(_) => bail!("browser CDP output closed, and the browser did not end"),
+                }
+            }
+        }
+    }
+
+    /// How long a browser that let go of its pipe has to end by itself.
+    const LAST_WRITES: std::time::Duration = std::time::Duration::from_secs(5);
+    /// How long an answer may still take once nothing more can be asked.
+    const LAST_ANSWER: std::time::Duration = std::time::Duration::from_secs(5);
+
+    /// Both ways until both have ended. Not `copy_bidirectional`, which gives
+    /// up on both when either fails: a proxy that answers and hangs up at
+    /// once resets the way there while its answer is still on the way back,
+    /// and the browser was told of an empty reply where mecha had refused.
+    pub async fn carry(
+        socket: &mut (impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin),
+        stream: &mut (impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin),
+    ) {
+        use tokio::io::{copy, split, AsyncWriteExt};
+        let (mut from_browser, mut to_browser) = split(socket);
+        let (mut from_proxy, mut to_proxy) = split(stream);
+        let there = async {
+            copy(&mut from_browser, &mut to_proxy).await?;
+            to_proxy.shutdown().await
+        };
+        let back = async {
+            copy(&mut from_proxy, &mut to_browser).await?;
+            to_browser.shutdown().await
+        };
+        tokio::pin!(there, back);
+        tokio::select! {
+            asked = &mut there => match asked {
+                Ok(()) => { let _ = back.await; }
+                // Only what is already on its way: with the browser or the
+                // proxy gone, an upstream that says nothing would keep this
+                // connection's place for ever.
+                Err(_) => { let _ = tokio::time::timeout(LAST_ANSWER, back).await; }
+            },
+            // A browser that takes no more has nothing more to ask either.
+            done = &mut back => if done.is_ok() { let _ = there.await; },
         }
     }
 
@@ -400,8 +449,103 @@ mod imp {
             Err(e) => return Err(e),
         };
         tokio::spawn(async move {
-            let _ = tokio::io::copy_bidirectional(&mut socket, &mut stream).await;
+            carry(&mut socket, &mut stream).await;
         });
         Ok(())
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod carry_tests {
+    use std::io::{self, ErrorKind};
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+
+    /// A stream whose peer answered and reset it: what was delivered is
+    /// still to be read, and nothing more can be sent.
+    struct AnsweredAndReset(&'static [u8]);
+
+    impl AsyncRead for AnsweredAndReset {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            if self.0.is_empty() {
+                return Poll::Ready(Err(ErrorKind::ConnectionReset.into()));
+            }
+            buf.put_slice(self.0);
+            self.0 = &[];
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    impl AsyncWrite for AnsweredAndReset {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Ready(Ok(buf.len()))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Err(ErrorKind::ConnectionReset.into()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Err(ErrorKind::ConnectionReset.into()))
+        }
+    }
+
+    /// Gone for writing, and never says or closes anything.
+    struct Silent;
+
+    impl AsyncRead for Silent {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Poll::Pending
+        }
+    }
+
+    impl AsyncWrite for Silent {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Ready(Err(ErrorKind::ConnectionReset.into()))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_nobody_can_ask_on_is_not_kept_for_an_upstream_that_is_silent() {
+        let (mut browser, mut socket) = tokio::io::duplex(1024);
+        browser.write_all(b"more").await.unwrap();
+        let mut silent = Silent;
+        let carried = super::imp::carry(&mut socket, &mut silent);
+        let limit = std::time::Duration::from_secs(20);
+        assert!(tokio::time::timeout(limit, carried).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_not_lost_to_the_reset_behind_it() {
+        let (mut browser, mut socket) = tokio::io::duplex(1024);
+        browser.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+        let mut stream = AnsweredAndReset(b"HTTP/1.1 403 Forbidden\r\n\r\n");
+        super::imp::carry(&mut socket, &mut stream).await;
+        drop(socket);
+        let mut said = String::new();
+        browser.read_to_string(&mut said).await.unwrap();
+        assert!(said.starts_with("HTTP/1.1 403"), "{said:?}");
     }
 }

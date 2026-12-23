@@ -1,7 +1,7 @@
 //! A signed-in site's browser: one browser, for one site, that reaches the
 //! site's hosts and nothing else (docs/SITE-SESSIONS-DESIGN.md).
 //!
-//! What starts it is the wall, and there is one per system ([`mac`]). What
+//! What starts it is the wall, and there is one per system (`mac`, `linux`). What
 //! drives it is the same on both, and is mecha-core's own source, compiled
 //! here from the same files. **It is not linked**: the vault names no crate
 //! of the agent's (`tests/no_edge.rs`), and compiling the files keeps the
@@ -23,12 +23,22 @@ mod proxy;
 #[allow(dead_code)]
 mod relay;
 
+#[cfg(target_os = "linux")]
+pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod mac;
-#[cfg(all(test, target_os = "macos", feature = "macos-vm-tests"))]
-mod vm_tests;
+#[cfg(target_os = "macos")]
+pub mod updates;
+#[cfg(all(
+    test,
+    any(
+        all(target_os = "macos", feature = "macos-vm-tests"),
+        all(target_os = "linux", feature = "linux-site-tests")
+    )
+))]
+mod wall_tests;
 
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -88,6 +98,24 @@ impl Lock {
     }
 }
 
+impl Lock {
+    /// Let what this process starts hold it too: it is then free only when
+    /// the last of them has ended.
+    #[cfg(target_os = "linux")]
+    fn hand_on(&self) -> std::io::Result<()> {
+        // SAFETY: the descriptor is open for both calls.
+        unsafe {
+            let flags = libc::fcntl(self.0.as_raw_fd(), libc::F_GETFD);
+            if flags < 0
+                || libc::fcntl(self.0.as_raw_fd(), libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Drop for Lock {
     /// Let go in words and not by closing: a child being started at this
     /// moment has a copy of the descriptor until it runs its own program,
@@ -98,18 +126,143 @@ impl Drop for Lock {
     }
 }
 
-/// A started wall: the process that is it, whose standard input and output
-/// are the one way in and out.
+/// What a wall is to the vault, and the one way in and out of it.
+pub enum Process {
+    /// The vault's own child, by its standard input and output.
+    Child {
+        child: tokio::process::Child,
+        /// What keeps this the only session on the site's profile. Let go
+        /// only once the child has been waited for.
+        only: Lock,
+    },
+    /// A service systemd started for this connection. It holds the site's
+    /// lock itself, and ends when the connection does.
+    Service(tokio::net::UnixStream),
+}
+
+/// The last a service says, once its browser has ended by itself and written
+/// its profile out: a socket has no exit status to say it with. To the relay
+/// it is an empty control frame, which ends it.
+#[allow(dead_code)]
+pub const ENDED_WELL: &[u8; 9] = b"\0\0\0\0\x03\0\0\0\0";
+
+/// What came last out of a service, and whether all of it was read.
+#[derive(Default)]
+struct Last {
+    bytes: std::collections::VecDeque<u8>,
+    whole: bool,
+}
+
+/// A service's output, remembering its end.
+struct Heard<R>(R, Arc<Mutex<Last>>);
+
+impl<R: AsyncRead + Unpin> AsyncRead for Heard<R> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let (before, room) = (buf.filled().len(), buf.remaining());
+        std::task::ready!(std::pin::Pin::new(&mut self.0).poll_read(cx, buf))?;
+        let new = &buf.filled()[before..];
+        let mut last = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        last.whole = new.is_empty() && room > 0;
+        let from = new.len().saturating_sub(ENDED_WELL.len());
+        last.bytes.extend(&new[from..]);
+        let over = last.bytes.len().saturating_sub(ENDED_WELL.len());
+        last.bytes.drain(..over);
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+type FromWall = Box<dyn AsyncRead + Unpin + Send>;
+type ToWall = Box<dyn AsyncWrite + Unpin + Send>;
+
+/// What is left of a [`Process`] once its ends are taken: how it is waited
+/// for, and how it is ended.
+enum Held {
+    Child(tokio::process::Child, #[allow(dead_code)] Lock),
+    Service(std::os::unix::net::UnixStream, Arc<Mutex<Last>>),
+}
+
+impl Process {
+    /// Its two ends, what it says on the side, and the rest.
+    fn take(self) -> Result<(FromWall, ToWall, Option<tokio::process::ChildStderr>, Held)> {
+        match self {
+            Process::Child { mut child, only } => {
+                let from = child.stdout.take().context("the wall has no output")?;
+                let to = child.stdin.take().context("the wall has no input")?;
+                let said = child.stderr.take();
+                Ok((Box::new(from), Box::new(to), said, Held::Child(child, only)))
+            }
+            Process::Service(stream) => {
+                let held = stream.as_fd().try_clone_to_owned()?.into();
+                let (from, to) = stream.into_split();
+                let last = Arc::default();
+                let from = Heard(from, Arc::clone(&last));
+                let held = Held::Service(held, last);
+                Ok((Box::new(from), Box::new(to), None, held))
+            }
+        }
+    }
+}
+
+impl Held {
+    /// Until it has ended by itself, and whether it ended well.
+    async fn ended(&mut self) -> bool {
+        match self {
+            Held::Child(child, _) => child.wait().await.is_ok_and(|status| status.success()),
+            // Asked for a hang-up and nothing else, so that what is still
+            // to be read is left for whoever reads it.
+            Held::Service(stream, last) => loop {
+                let mut asked = libc::pollfd {
+                    fd: stream.as_raw_fd(),
+                    events: 0,
+                    revents: 0,
+                };
+                // SAFETY: one descriptor, open for the call, and no wait.
+                if unsafe { libc::poll(&mut asked, 1, 0) } > 0 {
+                    // Hung up. Its last words may still be being read.
+                    for _ in 0..20 {
+                        let (well, whole) = {
+                            let last = last.lock().unwrap_or_else(|e| e.into_inner());
+                            (last.bytes.iter().eq(ENDED_WELL), last.whole)
+                        };
+                        if well || whole {
+                            return well;
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    return false;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            },
+        }
+    }
+
+    async fn kill(&mut self) {
+        match self {
+            // Killed and waited for.
+            Held::Child(child, _) => {
+                let _ = child.kill().await;
+            }
+            Held::Service(stream, _) => {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+        }
+    }
+}
+
+/// A started wall.
 pub struct Wall {
-    pub child: tokio::process::Child,
+    pub process: Process,
+    /// Whose it is, for a wall that is told only once it has started.
+    pub site: Option<SiteId>,
     /// The browser, as the wall sees it.
     pub browser: String,
     pub dictionaries: Option<String>,
     /// Chrome's own sandbox is dropped only by a wall that cannot hold it.
     pub no_sandbox: bool,
-    /// What keeps this the only session on the site's profile. Let go only
-    /// once the wall's process has been waited for.
-    pub only: Lock,
 }
 
 /// A site's browser, running. Dropping it kills the wall.
@@ -122,12 +275,10 @@ pub struct Browser {
 
 impl Browser {
     /// Drive the browser behind `wall`, letting it reach `hosts` and no
-    /// other. No hosts is refused: a site with an empty list is a mistake
-    /// and not a site that reaches nothing.
+    /// other. An empty list is refused here, which no caller can go round,
+    /// and by whoever opens a site before there is a wall ([`some_hosts`]).
     pub async fn start(wall: Wall, hosts: Vec<HostPattern>) -> Result<Browser> {
-        if hosts.is_empty() {
-            bail!("the site lists no hosts, so its browser could reach nothing");
-        }
+        some_hosts(&hosts)?;
         Self::start_with(
             wall,
             Policy::only(move |host| hosts.iter().any(|h| h.matches(host))),
@@ -137,20 +288,19 @@ impl Browser {
 
     async fn start_with(wall: Wall, policy: Policy) -> Result<Browser> {
         let Wall {
-            mut child,
+            process,
+            site,
             browser,
             dictionaries,
             no_sandbox,
-            only,
         } = wall;
-        let from = child.stdout.take().context("the wall has no output")?;
-        let to = child.stdin.take().context("the wall has no input")?;
-        let mut stderr = child.stderr.take().context("the wall has no errors")?;
+        let (from, to, stderr, mut held) = process.take()?;
         // The last of what it says is what explains a start that failed.
         let said: Arc<Mutex<Vec<u8>>> = Arc::default();
         tokio::spawn({
             let said = said.clone();
             async move {
+                let Some(mut stderr) = stderr else { return };
                 let mut chunk = [0; 1024];
                 while let Ok(n @ 1..) = stderr.read(&mut chunk).await {
                     let mut said = said.lock().unwrap_or_else(|e| e.into_inner());
@@ -171,15 +321,14 @@ impl Browser {
             async move {
                 let ended = tokio::select! {
                     _ = stop.cancelled() => None,
-                    status = child.wait() => status.ok(),
+                    well = held.ended() => Some(well),
                 };
                 if ended.is_none() {
-                    // Killed and waited for.
-                    let _ = child.kill().await;
+                    held.kill().await;
                 }
                 stop.cancel();
-                drop(only);
-                ended.is_some_and(|status| status.success())
+                drop(held);
+                ended.unwrap_or(false)
             }
         });
         let told = Inside {
@@ -190,7 +339,7 @@ impl Browser {
         };
         let connected = tokio::time::timeout(
             START_LIMIT,
-            Self::connect(from, to, told, policy, stop.clone()),
+            Self::connect(from, to, site, told, policy, stop.clone()),
         )
         .await
         .unwrap_or_else(|_| {
@@ -226,14 +375,17 @@ impl Browser {
     async fn connect(
         mut from: impl AsyncRead + Unpin + Send + 'static,
         mut to: impl AsyncWrite + Unpin + Send + 'static,
+        site: Option<SiteId>,
         told: Inside,
         policy: Policy,
         stop: CancellationToken,
     ) -> Result<(Arc<Cdp>, Arc<Proxy>)> {
         ready(&mut from).await?;
         let told = serde_json::to_vec(&told)?;
-        to.write_all(&(told.len() as u32).to_be_bytes()).await?;
-        to.write_all(&told).await?;
+        for said in site.map(|s| s.0.into_bytes()).into_iter().chain([told]) {
+            to.write_all(&(said.len() as u32).to_be_bytes()).await?;
+            to.write_all(&said).await?;
+        }
         to.flush().await?;
 
         let carried = stop.child_token();
@@ -266,6 +418,42 @@ impl Browser {
     #[allow(dead_code)]
     async fn call(&self, session: Option<&str>, method: &str, params: Value) -> Result<Value> {
         self.cdp.call(session, method, params).await
+    }
+
+    /// Go to `url` in a tab of its own and give back the page's text.
+    #[cfg(any(target_os = "macos", all(test, feature = "linux-site-tests")))]
+    async fn text_of(&self, url: &str) -> Result<String> {
+        let made = self
+            .call(None, "Target.createTarget", json!({"url": "about:blank"}))
+            .await?;
+        let attached = self
+            .call(
+                None,
+                "Target.attachToTarget",
+                json!({"targetId": made["targetId"], "flatten": true}),
+            )
+            .await?;
+        let session = attached["sessionId"].as_str().context("no session")?;
+        let went = self
+            .call(Some(session), "Page.navigate", json!({ "url": url }))
+            .await?;
+        if let Some(error) = went["errorText"].as_str() {
+            return Ok(format!("failed: {error}"));
+        }
+        for _ in 0..100 {
+            let read = self
+                .call(
+                    Some(session),
+                    "Runtime.evaluate",
+                    json!({"expression": "location.href !== 'about:blank' && document.readyState === 'complete' ? document.body.innerText : ''"}),
+                )
+                .await?;
+            match read["result"]["value"].as_str() {
+                Some(text) if !text.is_empty() => return Ok(text.to_string()),
+                _ => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+        bail!("{url} never loaded")
     }
 
     /// The hosts it was refused since the last call, with why.
@@ -304,6 +492,16 @@ impl Drop for Browser {
     }
 }
 
+/// A site with an empty list is a mistake, and not a site that reaches
+/// nothing. Asked before a wall is started, so that none has to be ended,
+/// and again by [`Browser::start`].
+fn some_hosts(hosts: &[HostPattern]) -> Result<()> {
+    if hosts.is_empty() {
+        bail!("the site lists no hosts, so its browser could reach nothing");
+    }
+    Ok(())
+}
+
 /// Read up to and including [`READY`], a byte at a time, so that nothing
 /// after it is taken.
 async fn ready(from: &mut (impl AsyncRead + Unpin)) -> Result<()> {
@@ -319,6 +517,36 @@ async fn ready(from: &mut (impl AsyncRead + Unpin)) -> Result<()> {
         seen.push(byte);
     }
     Ok(())
+}
+
+/// `wall_tests` is compiled on a Mac only with `macos-vm-tests`, so a run that asked
+/// for every backend and forgot the feature would build none of it and pass.
+/// This is built exactly then, and fails by name.
+#[cfg(all(test, target_os = "macos", not(feature = "macos-vm-tests")))]
+#[test]
+fn requiring_every_backend_on_a_mac_requires_the_sites_vm_tests() {
+    // Only a Mac that has the disks can run them.
+    let built = std::env::var_os("MECHA_VAULT_DISKS").map(std::path::PathBuf::from);
+    if !built.is_some_and(|at| at.join("blank.ext4").is_file()) {
+        return;
+    }
+    assert!(
+        std::env::var_os("MECHA_TEST_REQUIRE_BACKENDS").is_none(),
+        "a site's VM tests were left out: run with --features macos-vm-tests"
+    );
+}
+
+/// The same on Linux, where the service being there says it can be run.
+#[cfg(all(test, target_os = "linux", not(feature = "linux-site-tests")))]
+#[test]
+fn requiring_every_backend_on_linux_requires_the_sites_wall_tests() {
+    if !std::path::Path::new(linux::SOCKET).exists() {
+        return;
+    }
+    assert!(
+        std::env::var_os("MECHA_TEST_REQUIRE_BACKENDS").is_none(),
+        "a site's wall tests were left out: run with --features linux-site-tests"
+    );
 }
 
 /// The program in the VM is another build, which nothing here compiles, so
@@ -347,7 +575,6 @@ impl SiteId {
         Ok(SiteId(s.to_string()))
     }
 
-    #[cfg(target_os = "macos")]
     fn file(&self, dir: &std::path::Path, extension: &str) -> std::path::PathBuf {
         dir.join(format!("{}.{extension}", self.0))
     }
@@ -374,11 +601,14 @@ mod tests {
             .unwrap();
         let pid = child.id().unwrap();
         let wall = Wall {
-            child,
+            process: Process::Child {
+                child,
+                only: Lock::take(at).unwrap().unwrap(),
+            },
+            site: None,
             browser: "/nonexistent".into(),
             dictionaries: None,
             no_sandbox: false,
-            only: Lock::take(at).unwrap().unwrap(),
         };
         (wall, pid)
     }
@@ -409,6 +639,105 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(!alive(pid), "the lock was let go and the wall is running");
+    }
+
+    /// A service that hangs up is an error and not a wait, and one that says
+    /// something else is hung up on.
+    #[tokio::test]
+    async fn a_service_ends_with_its_connection_from_either_end() {
+        let wall = |stream| Wall {
+            process: Process::Service(stream),
+            site: Some(SiteId::parse("one").unwrap()),
+            browser: String::new(),
+            dictionaries: None,
+            no_sandbox: false,
+        };
+        let limit = Duration::from_secs(5);
+        let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
+        drop(theirs);
+        let start = Browser::start_with(wall(ours), Policy::only(|_| false));
+        assert!(tokio::time::timeout(limit, start).await.unwrap().is_err());
+
+        let (ours, mut theirs) = tokio::net::UnixStream::pair().unwrap();
+        theirs.write_all(&[b'x'; MAX_BEFORE_READY]).await.unwrap();
+        let start = Browser::start_with(wall(ours), Policy::only(|_| false));
+        assert!(tokio::time::timeout(limit, start).await.unwrap().is_err());
+        let mut rest = Vec::new();
+        let read = tokio::time::timeout(limit, theirs.read_to_end(&mut rest)).await;
+        assert!(read.is_ok(), "the connection is still open");
+    }
+
+    /// A socket says nothing of how its other end died, so only a service
+    /// that said it ended well did, whatever it was in the middle of. On
+    /// Linux only, where there is a service: a Mac's `poll` does not tell of
+    /// this hang-up.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_service_that_was_killed_did_not_end_well() {
+        for (says, well) in [
+            (&b"half a fra"[..], false),
+            (&b""[..], false),
+            (&ENDED_WELL[..], true),
+            (&[b"half a fra", &ENDED_WELL[..]].concat()[..], true),
+            (&[&ENDED_WELL[..], b"more"].concat()[..], false),
+        ] {
+            let (ours, mut theirs) = tokio::net::UnixStream::pair().unwrap();
+            let (mut from, _to, _, mut held) = Process::Service(ours).take().unwrap();
+            theirs.write_all(says).await.unwrap();
+            drop(theirs);
+            let read = tokio::spawn(async move {
+                let mut all = Vec::new();
+                from.read_to_end(&mut all).await.unwrap();
+                all
+            });
+            let ended = tokio::time::timeout(Duration::from_secs(5), held.ended());
+            assert_eq!(ended.await.expect("it never ended"), well, "{says:?}");
+            assert_eq!(read.await.unwrap(), says, "what was read is changed");
+        }
+    }
+
+    /// The site is named first, and the instructions follow.
+    #[tokio::test]
+    async fn a_service_is_told_whose_it_is_and_then_what_to_run() {
+        let (ours, mut theirs) = tokio::net::UnixStream::pair().unwrap();
+        let wall = Wall {
+            process: Process::Service(ours),
+            site: Some(SiteId::parse("bank-1").unwrap()),
+            browser: String::new(),
+            dictionaries: None,
+            no_sandbox: false,
+        };
+        let start = tokio::spawn(Browser::start_with(wall, Policy::only(|_| false)));
+        theirs.write_all(READY).await.unwrap();
+        let mut said = Vec::new();
+        for _ in 0..2 {
+            let mut one = vec![0; theirs.read_u32().await.unwrap() as usize];
+            theirs.read_exact(&mut one).await.unwrap();
+            said.push(one);
+        }
+        assert_eq!(said[0], b"bank-1");
+        let told: Inside = serde_json::from_slice(&said[1]).unwrap();
+        assert!(told.probe, "the service checks its wall before Chrome runs");
+        drop(theirs);
+        assert!(start.await.unwrap().is_err());
+    }
+
+    /// Whoever holds a wall already: it is refused, and the wall is ended.
+    #[tokio::test]
+    async fn no_browser_is_started_for_a_site_with_no_hosts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (wall, pid) = shell("exec sleep 60", &dir.path().join("lock"));
+        let Err(e) = Browser::start(wall, Vec::new()).await else {
+            panic!("it started");
+        };
+        assert!(e.to_string().contains("lists no hosts"), "{e:#}");
+        for _ in 0..100 {
+            if !alive(pid) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the wall was left running");
     }
 
     /// A copy of the descriptor stands in for a child on its way to running

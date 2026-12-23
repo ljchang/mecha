@@ -515,3 +515,74 @@ fn the_relay_is_placed_by_root_under_the_name_mecha_starts() {
     assert!(said(&out).contains("give them apart"), "{}", said(&out));
     assert!(!tmp.path().join("mecha-vault.service").exists());
 }
+
+/// What runs a site's browser is its own unit and its own user: only the
+/// vault reaches it, it has no network, and it is given neither of the two
+/// lines Chrome cannot run under.
+#[test]
+fn a_sites_browser_has_a_unit_of_its_own_that_only_the_vault_opens() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = render(tmp.path(), &owner());
+    assert!(out.status.success(), "{}", said(&out));
+    let read = |name: &str| std::fs::read_to_string(tmp.path().join(name)).unwrap();
+    let socket = read("mecha-vault-site.socket");
+    assert_eq!(
+        value(&socket, "ListenStream"),
+        mecha_vault::site::linux::SOCKET
+    );
+    assert_eq!(value(&socket, "SocketUser"), "mecha-vault");
+    assert_eq!(value(&socket, "SocketMode"), "0600");
+    assert_eq!(value(&socket, "Accept"), "yes");
+    let service = read("mecha-vault-site@.service");
+    assert_eq!(value(&service, "User"), "mecha-site");
+    assert_eq!(
+        value(&service, "ExecStart"),
+        "/usr/local/bin/mecha-vault-site"
+    );
+    for (key, is) in [
+        ("StandardInput", "socket"),
+        ("StandardOutput", "socket"),
+        ("PrivateNetwork", "yes"),
+        ("StateDirectoryMode", "0700"),
+        ("NoNewPrivileges", "yes"),
+        ("CapabilityBoundingSet", ""),
+        ("ProtectSystem", "strict"),
+        ("ProtectHome", "yes"),
+        ("PrivateTmp", "yes"),
+    ] {
+        assert_eq!(value(&service, key), is, "{key}");
+    }
+    assert!(value(&service, "InaccessiblePaths").contains("/var/lib/mecha-vault"));
+    // And the vault's own unit still has both.
+    let vault = read("mecha-vault.service");
+    for key in ["RestrictNamespaces", "MemoryDenyWriteExecute"] {
+        assert_eq!(value(&vault, key), "yes");
+        assert!(!service.contains(&format!("\n{key}=")), "{key}");
+    }
+}
+
+/// `--site` alone needs root and an installed vault, like `--relay`; and
+/// every function it uses is there by the time it is reached.
+#[test]
+fn placing_the_site_browser_alone_needs_root_and_its_functions_come_first() {
+    let script = std::fs::read_to_string(INSTALL).unwrap();
+    let at = |what: &str| script.find(what).unwrap_or_else(|| panic!("no {what}"));
+    let used = at("if [ -n \"$site\" ] && [ -z \"$binary\" ]; then");
+    for function in [
+        "place_site() {",
+        "site_socket_unit() {",
+        "site_service_unit() {",
+    ] {
+        assert!(at(function) < used, "{function}");
+    }
+    // SAFETY: `geteuid` reads this process's user and cannot fail.
+    if unsafe { libc::geteuid() } != 0 {
+        let out = Command::new("bash")
+            .arg(INSTALL)
+            .args(["--site", "/bin/true"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(said(&out).contains("this needs root"), "{}", said(&out));
+    }
+}
