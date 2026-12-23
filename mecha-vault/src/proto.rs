@@ -68,6 +68,15 @@ pub enum Request {
     Browser,
     /// Where the vault's own page is.
     Page,
+    /// Signs in to an enrolled site with its approved entry.
+    SignIn {
+        site: String,
+    },
+    /// Which of the fields that were read is which.
+    SignInWith {
+        turn: String,
+        form: crate::site::signin::Form,
+    },
     /// A code that lets one device enrol its passkey on the vault's page.
     Invite,
     /// The enrolled passkeys.
@@ -131,6 +140,9 @@ pub enum Response {
         keys: Vec<Enrolled>,
     },
     Forgotten,
+    SignIn {
+        step: crate::signing::Step,
+    },
     /// Where the page can be opened. With no address, `configured` tells a
     /// vault with no page from one whose page could not have its port,
     /// which its installer cannot put right.

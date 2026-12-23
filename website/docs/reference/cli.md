@@ -1372,6 +1372,20 @@ chat that asked, marked as outside content, the next time that chat is open
 and idle. The tool is offered in the web chat wherever `browse` is, unless
 `[tools] disabled` names `propose_browse`.
 
+## `sites`
+
+Sites you set up on the vault's page.
+
+```bash
+mecha sites sign-in <site>   # have the vault sign in with the password it keeps
+```
+
+The model is shown the labels of the fields and buttons on the sign-in page,
+and says which is which. The vault fills them in; the model never sees the
+password. If the site wants something the vault cannot give, the command says
+what, and you sign in by hand on the vault's page. It needs the vault's relay
+in your configuration (`mecha features enable invoices`).
+
 ## `questions`
 
 Read and answer a question parked by a delegated run. Answering resumes its

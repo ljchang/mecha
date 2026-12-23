@@ -13,10 +13,11 @@
 //! here, before the vault is asked. That is what the tool's class in
 //! mecha rests on: nothing a model writes chooses where a request goes.
 //!
-//! **Three methods are for mecha's own code and are not tools.** A
+//! **Five methods are for mecha's own code and are not tools.** A
 //! model reaches a server only through the tools the server lists, and
 //! these are not listed: setting a month's need list ([`NEED`]), saying
-//! which files were written ([`SAVED`]), and reading the vendors whose
+//! which files were written ([`SAVED`]), signing in to a site the owner set
+//! up ([`SIGN_IN`], [`SIGN_IN_WITH`]), and reading the vendors whose
 //! definitions are approved, to match a statement's lines against
 //! ([`VENDORS`]).
 //!
@@ -63,6 +64,12 @@ pub const SAVED: &str = "mecha/vault/saved";
 /// The vendors whose definition is the one approved, with the text a
 /// card statement shows for each.
 pub const VENDORS: &str = "mecha/vault/vendors";
+
+/// Has the vault sign in to a site the owner set up. `{ "site": name }`.
+pub const SIGN_IN: &str = "mecha/vault/sign-in";
+
+/// Says which of the fields it read is which. `{ "turn": .., "form": .. }`.
+pub const SIGN_IN_WITH: &str = "mecha/vault/sign-in/with";
 
 fn tools() -> Value {
     json!([{
@@ -233,6 +240,32 @@ fn need(socket: &Path, params: &Value) -> Result<Value, Value> {
     Ok(json!({"period": need.period.to_string(), "vendors": stored}))
 }
 
+fn sign_in(socket: &Path, params: &Value) -> Result<Value, Value> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct SignIn {
+        site: String,
+    }
+    let asked: SignIn = serde_json::from_value(params.clone())
+        .map_err(|_| bad_params("a sign-in takes a site's name"))?;
+    let step = Client::connect(socket).and_then(|mut client| client.sign_in(&asked.site));
+    Ok(json!(step.map_err(|refused| failed(&refused))?))
+}
+
+fn sign_in_with(socket: &Path, params: &Value) -> Result<Value, Value> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct With {
+        turn: String,
+        form: crate::site::signin::Form,
+    }
+    let with: With = serde_json::from_value(params.clone())
+        .map_err(|_| bad_params("a sign-in goes on with its turn and a form"))?;
+    let step =
+        Client::connect(socket).and_then(|mut client| client.sign_in_with(&with.turn, with.form));
+    Ok(json!(step.map_err(|refused| failed(&refused))?))
+}
+
 fn saved(socket: &Path, params: &Value) -> Result<Value, Value> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -340,6 +373,8 @@ fn answer(socket: &Path, message: &Value) -> Option<Value> {
         NEED => need(socket, &params),
         SAVED => saved(socket, &params),
         VENDORS => vendors(socket),
+        SIGN_IN => sign_in(socket, &params),
+        SIGN_IN_WITH => sign_in_with(socket, &params),
         other => Err(json!({"code": -32601, "message": format!("unsupported method: {other}")})),
     };
     Some(match result {
@@ -625,6 +660,8 @@ mod tests {
         assert_eq!(FILENAME_KEY, "mecha-factory.ai/filename");
         assert_eq!(SAVED_KEY, "mecha-factory.ai/saved");
         assert_eq!(SAVED, "mecha/vault/saved");
+        assert_eq!(SIGN_IN, "mecha/vault/sign-in");
+        assert_eq!(SIGN_IN_WITH, "mecha/vault/sign-in/with");
         assert_eq!(TOOL, "invoice_fetch");
     }
 

@@ -48,6 +48,8 @@ fn unexpected(response: Response) -> Refused {
 
 /// How long any request but a fetch waits for its answer.
 const WAIT: Duration = Duration::from_secs(30);
+/// The longest one step of a sign-in takes.
+pub(crate) const SIGNING: Duration = Duration::from_secs(120);
 
 pub struct Client {
     stream: UnixStream,
@@ -488,6 +490,27 @@ impl Client {
             } => Ok((address, configured)),
             other => Err(unexpected(other)),
         }
+    }
+
+    pub fn sign_in(&mut self, site: &str) -> Result<crate::signing::Step, Refused> {
+        self.step(&Request::SignIn { site: site.into() })
+    }
+
+    pub fn sign_in_with(
+        &mut self,
+        turn: &str,
+        form: crate::site::signin::Form,
+    ) -> Result<crate::signing::Step, Refused> {
+        let turn = turn.into();
+        self.step(&Request::SignInWith { turn, form })
+    }
+
+    fn step(&mut self, request: &Request) -> Result<crate::signing::Step, Refused> {
+        // A site opens, answers and closes in this one request.
+        self.with_files(SIGNING, |client| match client.ask(request, None)? {
+            Response::SignIn { step } => Ok(step),
+            other => Err(unexpected(other)),
+        })
     }
 
     pub fn browser(&mut self) -> Result<Option<crate::proto::BrowserStatus>, Refused> {

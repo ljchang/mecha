@@ -232,6 +232,7 @@ pub mod search;
 pub mod session;
 pub mod shell_registry;
 pub mod sidecar;
+pub mod site_signin;
 pub mod situation;
 pub mod skill;
 pub mod speech_unit;
