@@ -738,6 +738,8 @@ Records these wrote still load.
 
 - If a check passes after the step list was cleared, the `todo` result
   now says the list was cleared and the completion wasn’t saved.
+- A model switch could be told that another was still running when it had
+  just ended, if mecha was starting a program at that moment.
 - A page the browser was refused could say "empty response" and not that
   mecha had refused it, when the machine was busy.
 - The server now clears a task chat’s step warnings when it releases
