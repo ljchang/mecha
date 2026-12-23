@@ -22,11 +22,9 @@ use tokio::io::AsyncReadExt;
 
 use super::mac::Disks;
 use super::proxy::Policy;
-use super::{Browser, Lock, SiteId};
+use super::{Browser, Lock, SiteId, UNPACKED};
 use crate::attach::{self, Limits, Net};
 
-/// `disk/init.rs`'s, said when the unpacked disk has been written out.
-const UNPACKED: &[u8] = b"MECHA-SITE-UNPACKED\n";
 const LISTING_LIMITS: Limits = Limits {
     max_bytes: 1 << 20,
     hop: Duration::from_secs(60),
@@ -463,14 +461,5 @@ mod tests {
         browsers.prune(c, b);
         assert!(!browsers.disk(a).exists());
         assert!(browsers.disk(b).exists() && browsers.disk(c).exists());
-    }
-
-    #[test]
-    fn the_vms_first_program_says_what_an_unpacking_waits_for() {
-        let said = format!(
-            "const UNPACKED: &[u8] = b{:?};",
-            std::str::from_utf8(UNPACKED).unwrap()
-        );
-        assert!(include_str!("../../disk/init.rs").contains(&said), "{said}");
     }
 }

@@ -60,6 +60,8 @@ use relay::Driver;
 /// Bytes written to a VM's console before the guest has opened it are lost
 /// (docs/SITE-SESSIONS-DESIGN.md §3.1), so the inside speaks first.
 pub const READY: &[u8] = b"MECHA-SITE-READY\n";
+/// `disk/init.rs`'s, said when an unpacked browser has been written out.
+pub const UNPACKED: &[u8] = b"MECHA-SITE-UNPACKED\n";
 /// The most read while waiting for [`READY`].
 const MAX_BEFORE_READY: usize = 4096;
 /// How long a wall has to come up, a VM's boot included.
@@ -490,15 +492,16 @@ fn requiring_every_backend_on_a_mac_requires_the_sites_vm_tests() {
 }
 
 /// The program in the VM is another build, which nothing here compiles, so
-/// the word both sides wait on is held together by this.
+/// the words both sides wait on are held together by this. It is here and
+/// not beside the Mac's updater so that it runs on every system.
 #[cfg(test)]
 #[test]
-fn the_vms_first_program_says_the_ready_this_side_waits_for() {
-    let said = format!(
-        "const READY: &[u8] = b{:?};",
-        std::str::from_utf8(READY).unwrap()
-    );
-    assert!(include_str!("../../disk/init.rs").contains(&said), "{said}");
+fn the_vms_first_program_says_the_words_this_side_waits_for() {
+    for (name, word) in [("READY", READY), ("UNPACKED", UNPACKED)] {
+        let word = std::str::from_utf8(word).unwrap();
+        let said = format!("const {name}: &[u8] = b{word:?};");
+        assert!(include_str!("../../disk/init.rs").contains(&said), "{said}");
+    }
 }
 
 /// A site's name on this machine: what its profile is filed under. Closed
