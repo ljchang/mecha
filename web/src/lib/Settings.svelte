@@ -61,6 +61,7 @@
   let skills = $state(null);
   let github = $state(null);
   let vault = $state(null);
+  let vaultAsked = $state(false);
 
   async function loadSummary() {
     try {
@@ -132,6 +133,7 @@
     } catch {
       vault = null;
     }
+    vaultAsked = true;
   }
 
   // Only `pane` is read synchronously, so this re-runs on a return to the
@@ -271,8 +273,9 @@
         name: 'Lock',
         line: lockLine,
       },
-      // Only where it is installed: root's installer places it, not this app.
-      vault?.installed && { pane: 'vault', name: 'Vault', line: vaultLine },
+      // Not where it is known not to be installed: root's installer places
+      // it, not this app. One that could not be asked about is a dash.
+      (vault ? vault.installed : vaultAsked) && { pane: 'vault', name: 'Vault', line: vaultLine },
       isShown(features.rows, 'github') && { pane: 'github', name: 'GitHub', line: githubLine },
       { pane: 'features', name: 'Features', line: featuresLine },
     ].filter(Boolean),

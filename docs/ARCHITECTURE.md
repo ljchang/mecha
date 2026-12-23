@@ -4871,6 +4871,18 @@ the vault then runs from boot.
 `docs/SITE-SESSIONS-DESIGN.md` is the design; this is what a change must
 not break. Only the live view opens a site; mecha has no tool for one yet.
 
+- **Signing in is a reading, a choice and a fill** (`site/signin.rs`). The
+  reading is what a page has to fill and press, and none is taken of a
+  document that was given a value. The fill goes into the element that was
+  read, with the origin checked in the same script as the typing: a check
+  followed by keys sent to the focused field could be overtaken by a frame
+  that takes the focus. The scripts run in an isolated world, so a page
+  cannot answer for them. A password goes only into a password field,
+  whatever the choice said. Nothing chooses or fills yet: the socket has no
+  request for it. A frame from another *site* is another process's and is
+  not read, so a form in one is the owner's, by the live view.
+- **A code from a seed** is `totp.rs`: a setup key or an `otpauth://totp/`
+  address, checked against RFC 6238's own table.
 - **The browser modules are compiled, not linked.** `site/mod.rs` names
   mecha-core's `relay`, `inside`, `proxy`, `cdp` and `flags` by `#[path]`,
   so those files name nothing of either crate. The proxy's waiver, which

@@ -17,10 +17,20 @@ use std::time::Duration;
 /// password behind.
 const VAULT: &str = "/usr/local/bin/mecha-vault";
 const LIMIT: Duration = Duration::from_secs(5);
+/// How many may be asking at once. Each starts a program that holds one of
+/// the vault's connections, and any page the owner has open can send a read.
+static ASKING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 /// GET /api/settings/vault
 pub(super) async fn show() -> Response {
-    Json(asked(Path::new(VAULT)).await).into_response()
+    Json(in_turn(&ASKING, LIMIT, Path::new(VAULT)).await).into_response()
+}
+
+async fn in_turn(turns: &tokio::sync::Semaphore, wait: Duration, vault: &Path) -> Value {
+    match tokio::time::timeout(wait, turns.acquire()).await {
+        Ok(Ok(_turn)) => asked(vault).await,
+        _ => json!({ "installed": vault.exists(), "error": "too many are asking it at once" }),
+    }
 }
 
 /// `installed`, and one of `page` (null for a vault with none) or `error`.
@@ -125,6 +135,18 @@ mod tests {
             assert!(said.get("page").is_none(), "{said}");
             assert!(said["error"].as_str().unwrap().contains(why), "{said}");
         }
+    }
+
+    #[tokio::test]
+    async fn it_is_asked_a_few_times_at_once_and_no_more() {
+        let turns = tokio::sync::Semaphore::new(1);
+        let held = turns.acquire().await.unwrap();
+        let (here, soon) = (Path::new("/bin/sh"), Duration::from_millis(20));
+        let said = in_turn(&turns, soon, here).await;
+        assert_eq!(said["error"], "too many are asking it at once");
+        drop(held);
+        let gone = in_turn(&turns, soon, Path::new("/nowhere/mecha-vault")).await;
+        assert_eq!(gone, json!({ "installed": false }));
     }
 
     #[test]

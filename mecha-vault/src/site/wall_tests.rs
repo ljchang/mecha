@@ -427,6 +427,27 @@ async fn signing_in() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
 <p>We will write to me@example.org</p>"#
                         ),
                     ),
+                    // Says what is typed into it, as a page may, and stays.
+                    "/echo" => (
+                        "",
+                        r#"<title>Acme</title><p>me@example.org</p><label>Email <input id=n name=user></label>
+<div id=h></div><button onclick="fetch('/sent')">Sign in</button>
+<script>const s = h.attachShadow({mode: 'open'}); s.innerHTML = '<input type=password placeholder=Password>';
+for (const i of [n, s.firstChild]) i.oninput = (e) => fetch('/typed?' + e.isTrusted + i.value);</script>"#
+                            .to_string(),
+                    ),
+                    "/many" => ("", r#"<iframe src="/login"></iframe>"#.repeat(35)),
+                    // A frame of the same site and another origin.
+                    "/beside" => (
+                        "",
+                        format!(
+                            r#"<input name=user><iframe src="http://ads.bank.example:{port}/echo"></iframe>"#
+                        ),
+                    ),
+                    "/framed" => (
+                        "",
+                        r#"<p>me@example.org</p><iframe src="/login"></iframe>"#.to_string(),
+                    ),
                     other => ("", format!("<p>this is {other}</p>")),
                 };
                 let status = if more.starts_with("Location") {
@@ -527,5 +548,172 @@ async fn the_owner_signs_in_by_hand_and_the_rules_stay_on() {
     view.end().await.unwrap();
     let view = start(place).await;
     assert!(at_page(&view, "/home").await.signed_in, "it was not kept");
+    view.end().await.unwrap();
+}
+
+/// The vault signs in by itself, against a real browser: only into the
+/// field that was read, only where the entry is for, and nothing is read
+/// of a page once it has been given a value.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_goes_only_where_it_is_for_and_is_never_read_back() {
+    use super::signin::{Form, Values};
+    use super::view::{Place, View};
+    let (at, asked) = signing_in().await;
+    let base = format!("http://bank.example:{}", at.port());
+    let walls = Walls::new();
+    let start = |path: &str| {
+        let place = Place::served(&format!("{base}{path}"), "me@example.org");
+        let walls = &walls;
+        async move {
+            let wall = walls.wall("filling").await.unwrap();
+            let policy = Policy::only(|host| host.ends_with("bank.example"))
+                .serving(move |_, _| std::future::ready(vec![at]), |_| true);
+            let browser = Browser::start_with(wall, policy).await.unwrap();
+            View::of(browser, place).await.unwrap()
+        }
+    };
+    async fn read(view: &View, fields: usize) -> super::signin::Reading {
+        let mut last = String::new();
+        for _ in 0..60 {
+            match view.read_sign_in().await {
+                Ok(read) if read.fields.len() == fields => return read,
+                other => last = format!("{other:?}"),
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("never read: {last}");
+    }
+    let values = |origin: &str| Values {
+        origins: vec![origin.to_string()],
+        name: "me@example.org",
+        password: Some("canary-typed"),
+        code: None,
+    };
+    let typed = || {
+        let asked = asked.lock().unwrap();
+        let of = asked.iter().filter(|a| a.contains(" /typed"));
+        of.cloned().collect::<Vec<_>>()
+    };
+
+    let view = start("/echo").await;
+    let page = read(&view, 2).await;
+    assert_eq!(
+        (page.title.as_str(), page.fields[0].label.as_str()),
+        ("Acme", "Email")
+    );
+    assert_eq!(
+        (page.fields[1].kind.as_str(), page.fields[1].hint.as_str()),
+        ("password", "Password")
+    );
+    assert_eq!(page.presses[0].text, "Sign in");
+    // Its password field is in a shadow root, and it still asks for one.
+    assert!(!view.look((400, 640)).await.unwrap().signed_in);
+    let whole = |name, password| Form {
+        name: Some(name),
+        password: Some(password),
+        code: None,
+        press: Some(0),
+    };
+    // Another site's entry; then the password in the field for the name.
+    for (form, origin) in [
+        (whole(0, 1), "http://elsewhere.example"),
+        (whole(1, 0), &base),
+    ] {
+        view.fill(&form, &values(origin)).await.unwrap_err();
+        assert!(
+            view.fill(&form, &values(&base)).await.is_err(),
+            "read once, filled once"
+        );
+        assert!(view.read_sign_in().await.is_err(), "not read after a try");
+        view.check().await.unwrap();
+        read(&view, 2).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(typed(), Vec::<String>::new());
+    view.fill(&whole(0, 1), &values(&base)).await.unwrap();
+    for _ in 0..50 {
+        if asked.lock().unwrap().iter().any(|a| a.ends_with(" /sent")) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // As a hand's typing: the page is told, and the browser vouches for it.
+    let said = typed().join(" ");
+    assert!(
+        said.contains("trueme@example.org") && said.contains("truecanary-typed"),
+        "{said}"
+    );
+    let again = view.read_sign_in().await.unwrap_err().to_string();
+    assert!(again.contains("not read again"), "{again}");
+    view.end().await.unwrap();
+
+    // A sign-in form in a frame: naming the account is not being signed in,
+    // and the frame's field is found.
+    let view = start("/framed").await;
+    read(&view, 1).await;
+    assert!(!view.look((400, 640)).await.unwrap().signed_in);
+    view.end().await.unwrap();
+
+    // A code goes in either kind of field: some sites hide it.
+    for at in [0, 1] {
+        let view = start("/echo").await;
+        read(&view, 2).await;
+        let form = Form {
+            code: Some(at),
+            press: Some(0),
+            ..Form::default()
+        };
+        let mut with = values(&base);
+        with.code = Some("287082");
+        view.fill(&form, &with).await.unwrap();
+        view.end().await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let codes = typed().iter().filter(|t| t.ends_with("true287082")).count();
+    assert_eq!(codes, 2);
+
+    // A page says how many frames it has, and not how many are read.
+    let view = start("/many").await;
+    read(&view, 29).await;
+    assert!(!view.look((400, 640)).await.unwrap().signed_in);
+    view.end().await.unwrap();
+
+    // Nothing is pressed where nothing may be typed.
+    let view = start("/beside").await;
+    let page = read(&view, 3).await;
+    assert!(page.presses[0].origin.contains("ads."), "{page:?}");
+    let before = asked.lock().unwrap().len();
+    let form = Form {
+        name: Some(0),
+        press: Some(0),
+        ..Form::default()
+    };
+    let refused = view.fill(&form, &values(&base)).await.unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("not one the entry is for"),
+        "{refused:#}"
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let sent = asked.lock().unwrap()[before..].join(" ");
+    assert!(!sent.contains("/sent"), "{sent}");
+    view.end().await.unwrap();
+
+    // The whole of it: no hand, and signed in.
+    let view = start("/home").await;
+    read(&view, 1).await;
+    let form = Form {
+        password: Some(0),
+        ..Form::default()
+    };
+    view.fill(&form, &values(&base)).await.unwrap();
+    let mut signed = false;
+    for _ in 0..60 {
+        signed = view.look((400, 640)).await.is_ok_and(|l| l.signed_in);
+        if signed {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(signed);
     view.end().await.unwrap();
 }

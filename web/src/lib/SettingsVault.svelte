@@ -53,7 +53,7 @@
       >
       <span class="sr">(opens in a new tab)</span>
     </a>
-    <p class="mono addr">{page}</p>
+    <p class="mono">{page}</p>
     <p class="quiet">
       Check that address before you type a password there. A new device is set up with a code from
       one that already is, or from <span class="mono">sudo mecha-vault passkey invite</span>.

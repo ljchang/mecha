@@ -133,6 +133,7 @@ pub struct View {
     guard: tokio::task::JoinHandle<()>,
     /// Taken when the view ends. None in a test with no browser.
     browser: Mutex<Option<Browser>>,
+    signing: Mutex<super::signin::State>,
     /// How long a test's browser takes to close, and that it has.
     #[cfg(test)]
     closing: Option<(Duration, Arc<std::sync::atomic::AtomicBool>)>,
@@ -157,6 +158,7 @@ impl View {
             tabs,
             guard,
             browser: Mutex::new(None),
+            signing: Mutex::default(),
             #[cfg(test)]
             closing: None,
         };
@@ -200,13 +202,17 @@ impl View {
         Ok(view)
     }
 
+    pub(super) fn signing(&self) -> std::sync::MutexGuard<'_, super::signin::State> {
+        self.signing.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     async fn go_to_start(&self, session: &str) -> Result<()> {
         self.ask(session, "Page.navigate", json!({"url": self.place.start}))
             .await
             .map(drop)
     }
 
-    async fn ask(&self, session: &str, method: &str, params: Value) -> Result<Value> {
+    pub(super) async fn ask(&self, session: &str, method: &str, params: Value) -> Result<Value> {
         let asking = async {
             loop {
                 match self.cdp.call(Some(session), method, params.clone()).await {
@@ -299,16 +305,16 @@ impl View {
     /// and it is the one that knows.
     async fn names_the_account(&self, session: &str) -> Result<bool> {
         let account = serde_json::to_string(&self.place.account.to_lowercase())?;
+        let asks = super::signin::ASKS;
         let asks = format!(
             "(() => {{ const b = document.body; if (!b) return false; \
-             const field = [...document.querySelectorAll('input[type=password]')] \
-             .some(i => i.getClientRects().length); \
-             return !field && b.innerText.toLowerCase().includes({account}); }})()"
+             return !{asks} && b.innerText.toLowerCase().includes({account}); }})()"
         );
         let said = self
             .ask(session, "Runtime.evaluate", json!({"expression": asks}))
             .await?;
-        Ok(said["result"]["value"] == json!(true))
+        Ok(said["result"]["value"] == json!(true)
+            && !self.a_frame_asks_for_a_password(session).await?)
     }
 
     /// Goes to where the site starts. None is signed in, by the rule a look
@@ -344,7 +350,7 @@ impl View {
     }
 
     /// The tab on top, if it is one of the site's own pages.
-    async fn driven(&self) -> Result<String> {
+    pub(super) async fn driven(&self) -> Result<String> {
         let session = self.top()?;
         if !self.place.shows(&self.address(&session).await?) {
             bail!("this page is not one of the site's own");
