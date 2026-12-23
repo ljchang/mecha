@@ -901,6 +901,70 @@ fn a_workflows_started_event_is_blanked_so_no_other_run_is_credited() {
 }
 
 #[test]
+fn an_edit_that_would_make_a_record_unreadable_is_refused_and_the_rest_go_on() {
+    let home = scratch("typed-edit");
+    let dir = home.0.join("rows");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = chrono::Utc::now();
+    for id in ["a", "b"] {
+        let w = crate::workflow::Workflow::new(id.into(), "Pack".into(), home.0.clone(), now);
+        write(
+            &dir.join(format!("{id}.json")),
+            &serde_json::to_string(&w).unwrap(),
+        );
+    }
+    let before = std::fs::read(dir.join("a.json")).unwrap();
+    let e = edit_items_as::<crate::workflow::Workflow>(&dir, |v| {
+        let key = if v["id"] == "a" { "title" } else { "notice" };
+        v[key] = Value::Null;
+        true
+    })
+    .unwrap_err();
+    assert!(e.to_string().contains("a.json") && !e.to_string().contains("b.json"));
+    assert_eq!(std::fs::read(dir.join("a.json")).unwrap(), before);
+}
+
+/// The live fault of 2026-12-22: the wait's session was nulled, so its file
+/// could not be read, and every wait and follow-up stopped with it.
+#[test]
+fn a_wait_the_conversation_set_goes_whole_and_the_store_still_reads() {
+    use crate::workflow::{Workflow, WorkflowStore};
+    let home = scratch("wait");
+    let roots = Roots::under(&home.0);
+    session(&roots, GONE, &home.0.join("work/web/a"), CANARY);
+    let store = WorkflowStore::at(&roots.workflows);
+    let now = chrono::Utc::now();
+    for (id, whose) in [("task-gone", GONE), ("task-kept", KEPT)] {
+        let mut w = Workflow::new(id.into(), "Pack".into(), home.0.clone(), now);
+        w.task_id = Some(id.into());
+        w.session_id = Some(whose.into());
+        w.state = "waiting".into();
+        w.wait = Some(
+            serde_json::from_value(serde_json::json!({
+                "id":"wait-1","kind":"check","what":CANARY,"then":CANARY,"program":CANARY,
+                "baseline":CANARY,"since":now,"deadline":now,"session":whose,"state":"waiting"
+            }))
+            .unwrap(),
+        );
+        store.create(w).unwrap();
+    }
+    forget(
+        &roots,
+        GONE,
+        &Graph::answering(vec![Ok(GraphOutcome::Absent)]),
+    )
+    .unwrap();
+    let rows = store.list().expect("every workflow still reads");
+    assert_eq!(rows.len(), 2);
+    let gone = rows.iter().find(|w| w.id == "task-gone").unwrap();
+    assert!(gone.wait.is_none() && gone.state == "awaiting_owner");
+    let kept = rows.iter().find(|w| w.id == "task-kept").unwrap();
+    assert!(kept.waiting() && kept.state == "waiting");
+    let raw = std::fs::read_to_string(roots.workflows.join("task-gone.json")).unwrap();
+    assert!(!raw.contains(CANARY), "the wait's words went with it");
+}
+
+#[test]
 fn a_workflows_failure_keeps_the_item_keys_so_the_retry_unlinks_them() {
     // The workflows store is unlinked by the outbox and question ids; were
     // the items removed first, a workflows failure would leave the retry

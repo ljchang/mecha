@@ -54,6 +54,70 @@ fn two_free_ports_from_seed(seed: u16) -> (u16, u16) {
     (a, b)
 }
 
+/// Wait for a serve just started to be `ready`: false if it lost one of its
+/// ports, and is then ended. A port found free is let go before serve binds
+/// it, and something else on the machine can take it in between. No way of
+/// choosing one closes that, so whoever started it starts another on other
+/// ports. Without its web port serve ends; without its voice port it says so
+/// and goes on. Whatever else it dies of is the test's to report.
+async fn came_up(
+    child: &mut tokio::process::Child,
+    log: &std::path::Path,
+    ready: impl AsyncFn() -> bool,
+) -> bool {
+    let lost = || {
+        let said = std::fs::read_to_string(log).unwrap();
+        (said.contains("Address already in use"), said)
+    };
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            // Asked before the log is read, so that a serve that has ended
+            // has said all it will. And before `ready`: whatever took the
+            // port may answer.
+            let ended = child.try_wait().unwrap().is_some();
+            let (lost_one, said) = lost();
+            if lost_one {
+                let _ = child.kill().await;
+                return false;
+            }
+            assert!(!ended, "{said}");
+            // Bounded, since whatever took the port may also take the
+            // question and never answer.
+            if let Ok(true) = tokio::time::timeout(Duration::from_secs(1), ready()).await {
+                // Serve says a port is lost before it answers on the other,
+                // so what took it cannot have answered for it unseen.
+                if !lost().0 {
+                    return true;
+                }
+                continue;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("serve came up")
+}
+
+/// How many times a serve is started for one test.
+const STARTS: usize = 5;
+
+/// Held by this test, as by anything else on the machine.
+#[tokio::test]
+async fn a_serve_that_loses_its_web_port_is_started_on_another() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = (taken.local_addr().unwrap().port(), taken);
+    let first = (taken.0, two_free_ports().0);
+    check_shutdown_from(Case::Partial, Some(first)).await;
+}
+
+#[tokio::test]
+async fn a_serve_that_loses_its_voice_port_is_started_on_another() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = (taken.local_addr().unwrap().port(), taken);
+    let first = (two_free_ports().0, taken.0);
+    check_shutdown_from(Case::Partial, Some(first)).await;
+}
+
 #[test]
 fn port_selection_does_not_reissue_unbound_ports_to_another_fixture() {
     // Equal seeds reproduce overlapping choices without scheduling or starting
@@ -112,6 +176,11 @@ enum Case {
 }
 
 async fn check_shutdown(case: Case) {
+    check_shutdown_from(case, None).await;
+}
+
+/// `first` is the web and voice ports tried first, for a test of losing one.
+async fn check_shutdown_from(case: Case, first: Option<(u16, u16)>) {
     let available = tokio::process::Command::new("python3")
         .arg("--version")
         .output()
@@ -129,8 +198,10 @@ async fn check_shutdown(case: Case) {
     let force = matches!(case, Case::Force);
     let delivered = matches!(case, Case::Delivered);
     let finish_normally = matches!(case, Case::Delivered | Case::OwnTurn);
-    let root =
-        std::env::temp_dir().join(format!("mecha-serve-exit-{}-{case:?}", std::process::id()));
+    let root = std::env::temp_dir().join(format!(
+        "mecha-serve-exit-{}-{case:?}-{first:?}",
+        std::process::id()
+    ));
     let _cleanup = FixtureCleanup(root.clone());
     let home = root.join("home");
     let work = root.join("work");
@@ -224,28 +295,6 @@ sandbox = false
         ),
     )
     .unwrap();
-    let (port, voice_port) = two_free_ports();
-    let log = std::fs::File::create(root.join("serve.log")).unwrap();
-    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_mecha"))
-        .args([
-            "serve",
-            "--port",
-            &port.to_string(),
-            "--voice-port",
-            &voice_port.to_string(),
-            "--owner-login",
-            "test@example.com",
-        ])
-        .env("MECHA_HOME", &home)
-        .env("MECHA_SESSION_KIND", "test")
-        .env_remove("ANTHROPIC_API_KEY")
-        .env_remove("OPENAI_API_KEY")
-        .current_dir(&work)
-        .stdout(log.try_clone().unwrap())
-        .stderr(log)
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
     let client = reqwest::Client::builder()
         .default_headers(
             [
@@ -260,29 +309,51 @@ sandbox = false
         )
         .build()
         .unwrap();
-    let base = format!("http://127.0.0.1:{port}");
-    tokio::time::timeout(Duration::from_secs(15), async {
-        loop {
-            // Both listeners: serve binds the voice facade after the web
-            // port, and a test that reached for it on `/api/ping` alone was
-            // refused (CI's 1.89 arm on #683).
-            if client.get(format!("{base}/api/ping")).send().await.is_ok()
+    let log_path = root.join("serve.log");
+    let mut first = first;
+    let mut starts = 0;
+    let (mut child, port, voice_port) = loop {
+        starts += 1;
+        assert!(starts <= STARTS, "no two ports stayed free");
+        let (port, voice_port) = first.take().unwrap_or_else(two_free_ports);
+        let log = std::fs::File::create(&log_path).unwrap();
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_mecha"))
+            .args([
+                "serve",
+                "--port",
+                &port.to_string(),
+                "--voice-port",
+                &voice_port.to_string(),
+                "--owner-login",
+                "test@example.com",
+            ])
+            .env("MECHA_HOME", &home)
+            .env("MECHA_SESSION_KIND", "test")
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("OPENAI_API_KEY")
+            .current_dir(&work)
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        // Both listeners: serve binds the voice facade after the web port, and
+        // a test that reached for it on `/api/ping` alone was refused (CI's
+        // 1.89 arm on #683).
+        let ready = async || {
+            let ping = format!("http://127.0.0.1:{port}/api/ping");
+            client.get(ping).send().await.is_ok()
                 && tokio::net::TcpStream::connect(("127.0.0.1", voice_port))
                     .await
                     .is_ok()
-            {
-                break;
-            }
-            assert!(
-                child.try_wait().unwrap().is_none(),
-                "{}",
-                std::fs::read_to_string(root.join("serve.log")).unwrap()
-            );
-            tokio::time::sleep(Duration::from_millis(30)).await;
+        };
+        if came_up(&mut child, &log_path, ready).await {
+            break (child, port, voice_port);
         }
-    })
-    .await
-    .unwrap();
+        // What it had started, before the next one's takes its pid file.
+        drop(FixtureCleanup(root.clone()));
+    };
+    let base = format!("http://127.0.0.1:{port}");
     let opened = client
         .post(format!("{base}/api/chat/shutdown"))
         .send()
@@ -532,54 +603,47 @@ async fn serve_without_voice(
         ),
     )
     .unwrap();
-    let (port, voice_port) = two_free_ports();
     let log_path = root.join("serve.log");
-    let log = std::fs::File::create(&log_path).unwrap();
-    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_mecha"))
-        .args([
-            "serve",
-            "--port",
-            &port.to_string(),
-            "--voice-port",
-            &voice_port.to_string(),
-            "--owner-login",
-            "test@example.com",
-        ])
-        .env("MECHA_HOME", &home)
-        .env("HOME", &home)
-        .env_remove("MECHA_QUESTIONS_DIR")
-        .env_remove(mecha_core::closure::POSTURE_ENV)
-        .env("MECHA_SESSION_KIND", "test")
-        .env_remove("ANTHROPIC_API_KEY")
-        .env_remove("OPENAI_API_KEY")
-        .current_dir(&work)
-        .stdout(log.try_clone().unwrap())
-        .stderr(log)
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
     let client = reqwest::Client::new();
-    tokio::time::timeout(Duration::from_secs(15), async {
-        loop {
-            let ping = client
+    for _ in 0..STARTS {
+        let (port, voice_port) = two_free_ports();
+        let log = std::fs::File::create(&log_path).unwrap();
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_mecha"))
+            .args([
+                "serve",
+                "--port",
+                &port.to_string(),
+                "--voice-port",
+                &voice_port.to_string(),
+                "--owner-login",
+                "test@example.com",
+            ])
+            .env("MECHA_HOME", &home)
+            .env("HOME", &home)
+            .env_remove("MECHA_QUESTIONS_DIR")
+            .env_remove(mecha_core::closure::POSTURE_ENV)
+            .env("MECHA_SESSION_KIND", "test")
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("OPENAI_API_KEY")
+            .current_dir(&work)
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let ready = async || {
+            client
                 .get(format!("http://127.0.0.1:{port}/api/ping"))
                 .header("Tailscale-User-Login", "test@example.com")
                 .send()
-                .await;
-            if ping.is_ok() {
-                break;
-            }
-            assert!(
-                child.try_wait().unwrap().is_none(),
-                "{}",
-                std::fs::read_to_string(&log_path).unwrap()
-            );
-            tokio::time::sleep(Duration::from_millis(30)).await;
+                .await
+                .is_ok()
+        };
+        if came_up(&mut child, &log_path, ready).await {
+            return (child, provider, port, voice_port);
         }
-    })
-    .await
-    .expect("serve came up");
-    (child, provider, port, voice_port)
+    }
+    panic!("no two ports stayed free");
 }
 
 // The unit-test router runs inside a test binary. Only the real daemon

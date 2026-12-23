@@ -983,6 +983,7 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
     findings.extend(check_followups(&home.join("followups"), now));
     findings.extend(check_job_proposals(&home.join("job-proposals")));
     findings.extend(check_browse_proposals(&home.join("browse-proposals")));
+    findings.extend(check_workflows(&home.join("workflows")));
     findings.extend(check_statements(home));
     findings.extend(check_frontdoor(&home.join("requests"), now, charter));
     findings.extend(check_triggers(&home.join("triggers"), now, charter));
@@ -1841,6 +1842,32 @@ fn check_job_proposals(root: &Path) -> Vec<Finding> {
         )),
     }
     out
+}
+
+/// The workflow store (`workflow.rs`): whether every file in it reads. A
+/// task whose file does not is one whose wait or follow-up never comes.
+fn check_workflows(root: &Path) -> Vec<Finding> {
+    if !root.is_dir() {
+        return Vec::new();
+    }
+    match crate::workflow::WorkflowStore::at(root).readable() {
+        Ok((_, unread)) => unread
+            .into_iter()
+            .map(|e| {
+                Finding::unreadable(
+                    "workflows",
+                    "a task's workflow: its waits, follow-ups and reminders are stopped",
+                    // The file, never the parse error: that can quote it.
+                    e.to_string(),
+                )
+            })
+            .collect(),
+        Err(e) => vec![Finding::unreadable(
+            "workflows",
+            "the workflow store",
+            format!("{}: {e:#}", root.display()),
+        )],
+    }
 }
 
 /// Proposed browses (`browse_proposal.rs`): whether the store reads whole,
@@ -4004,6 +4031,30 @@ mod tests {
             .summary
             .contains("1 proposed job record could not be read"));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_workflow_nobody_can_read_is_a_finding_that_names_its_file_only() {
+        let dir = crate::testdir::TestDir::new("doctor-workflows");
+        let root = dir.to_path_buf();
+        assert!(check_workflows(&root).is_empty());
+        let store = crate::workflow::WorkflowStore::at(&root);
+        let now = Utc::now();
+        store
+            .create(crate::workflow::Workflow::new(
+                "task-a".into(),
+                "Pack".into(),
+                root.clone(),
+                now,
+            ))
+            .unwrap();
+        assert!(check_workflows(&root).is_empty());
+        std::fs::write(root.join("task-b.json"), r#"{"id":7,"title":"secret"}"#).unwrap();
+        let found = check_workflows(&root);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].component, "workflows");
+        let said = format!("{:?}", found[0]);
+        assert!(said.contains("task-b.json") && !said.contains("secret"));
     }
 
     /// The same for the proposed browses.

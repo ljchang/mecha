@@ -69,7 +69,9 @@
   const overdue = $derived(Array.isArray(open) ? open.filter((t) => t.overdue).length : 0);
   // The same function the workflows view renders, so the line and the page
   // it opens cannot count differently.
-  const workflows = $derived(today ? workflowGroups(today).reduce((n, g) => n + g.items.length, 0) : today);
+  // A day with a file nobody could read is a count nobody has.
+  const workflows = $derived(
+    today?.unreadable?.length ? null : today ? workflowGroups(today).reduce((n, g) => n + g.items.length, 0) : today);
   const health = $derived(healthLine(summary?.doctor));
   const resultLine = $derived(homeLine(results));
 

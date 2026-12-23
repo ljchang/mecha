@@ -181,7 +181,11 @@ pub fn tick(dry_run: bool) -> Result<serde_json::Value> {
     let mut cache = ObservationCache::default();
     let now = Utc::now();
     let mut notices = vec![];
-    for mut w in store.list()? {
+    let (rows, unread) = store.readable()?;
+    for e in unread {
+        eprintln!("mecha: skipped a workflow that cannot be read: {e:#}");
+    }
+    for mut w in rows {
         if w.closed_at.is_some() {
             continue;
         }
@@ -217,7 +221,15 @@ pub fn today() -> Result<serde_json::Value> {
     let mut closed = vec![];
     let mut linked_outbox = std::collections::HashSet::new();
     let mut linked_questions = std::collections::HashSet::new();
-    for mut w in store.list()? {
+    let (rows, unread) = store.readable()?;
+    // Said in the answer too: the web reads this and drops stderr, and a day
+    // one task short must not look whole. The file only, never the parse
+    // error, which can quote it.
+    let unreadable: Vec<String> = unread.iter().map(|e| e.to_string()).collect();
+    for e in unread {
+        eprintln!("mecha: skipped a workflow that cannot be read: {e:#}");
+    }
+    for mut w in rows {
         if w.closed_at.is_some() {
             closed.push(serde_json::json!({"id":w.id, "title":w.title, "state":w.state, "closed_at":w.closed_at}));
             continue;
@@ -294,7 +306,7 @@ pub fn today() -> Result<serde_json::Value> {
         }
     }
     closed.sort_by(|a, b| b["closed_at"].as_str().cmp(&a["closed_at"].as_str()));
-    Ok(serde_json::json!({"as_of":now,"items":items,"closed":closed}))
+    Ok(serde_json::json!({"as_of":now,"items":items,"closed":closed,"unreadable":unreadable}))
 }
 pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
     let store = WorkflowStore::default_store()?;
@@ -501,4 +513,29 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
     };
     println!("{}", serde_json::to_string_pretty(&value)?);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn today_names_what_it_could_not_read_and_still_shows_the_rest() {
+        let home = crate::testenv::HomeGuard::new("today-unreadable");
+        let store = WorkflowStore::default_store().unwrap();
+        store
+            .create(Workflow::new(
+                "task-a".into(),
+                "Pack".into(),
+                home.dir.clone(),
+                Utc::now(),
+            ))
+            .unwrap();
+        assert_eq!(today().unwrap()["unreadable"], serde_json::json!([]));
+        std::fs::write(home.dir.join("workflows/task-b.json"), r#"{"id":"secret""#).unwrap();
+        let day = today().unwrap();
+        assert_eq!(day["items"].as_array().unwrap().len(), 1);
+        let said = day["unreadable"].to_string();
+        assert!(said.contains("task-b.json") && !said.contains("secret"));
+    }
 }

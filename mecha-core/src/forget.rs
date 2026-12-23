@@ -544,12 +544,27 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
     report.attempt(
         "workflows",
         with_lock(&roots.workflows, || {
-            edit_items(&roots.workflows, |v| {
+            edit_items_as::<crate::workflow::Workflow>(&roots.workflows, |v| {
                 // The pointers, and the board's event log: `start_task`
                 // records the session as a `started` event's `detail`, and
                 // the owner-disposition reader resolves the session back out
                 // of it — so nulling `session_id` alone would leave the
                 // deleted conversation credited with the owner's close.
+                // A wait this conversation set goes whole. What it watched,
+                // what it meant to do next, its program and what that read
+                // are the conversation's words, and a wait with no session
+                // cannot be read: nulled here, one deleted chat stopped every
+                // wait and follow-up on the machine (2026-12-22).
+                let ended = v
+                    .pointer("/wait/session")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s == id);
+                if ended {
+                    v.as_object_mut().map(|v| v.remove("wait"));
+                    if v["state"] == "waiting" {
+                        v["state"] = "awaiting_owner".into();
+                    }
+                }
                 let nulled = null_fields(v, &["session_id", "session"], id);
                 // Blanked, not dropped: the board resolves which run an owner's
                 // close disposed of *positionally* — the latest `started`
@@ -587,7 +602,7 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
                         })
                         | acc
                 });
-                nulled | dropped | unlinked
+                ended | nulled | dropped | unlinked
             })
         }),
     );
@@ -1617,10 +1632,20 @@ fn remove_items(dir: &Path, pick: impl Fn(&Value) -> bool) -> Result<Vec<String>
 /// Rewrite every `*.json` item in `dir` the edit changes. Caller holds the
 /// lock. Returns how many changed.
 fn edit_items(dir: &Path, edit: impl Fn(&mut Value) -> bool) -> Result<usize> {
+    edit_items_as::<Value>(dir, edit)
+}
+
+/// [`edit_items`] over a store whose records have a type. An edit that would
+/// leave a record its own store cannot read is refused by name and not
+/// written: one such file stopped every task wait on 2026-12-22.
+fn edit_items_as<T: serde::de::DeserializeOwned>(
+    dir: &Path,
+    edit: impl Fn(&mut Value) -> bool,
+) -> Result<usize> {
     if !dir.is_dir() {
         return Ok(0);
     }
-    let mut n = 0;
+    let (mut n, mut refused) = (0, Vec::new());
     for path in json_files(dir)? {
         let Some(mut v) = std::fs::read_to_string(&path)
             .ok()
@@ -1628,11 +1653,22 @@ fn edit_items(dir: &Path, edit: impl Fn(&mut Value) -> bool) -> Result<usize> {
         else {
             continue;
         };
+        // A record that did not read before is no worse after.
+        let read = serde_json::from_value::<T>(v.clone()).is_ok();
         if edit(&mut v) {
+            if read && serde_json::from_value::<T>(v.clone()).is_err() {
+                refused.push(path.display().to_string());
+                continue;
+            }
             write_replacing(&path, serde_json::to_string_pretty(&v)?.as_bytes())?;
             n += 1;
         }
     }
+    anyhow::ensure!(
+        refused.is_empty(),
+        "left as they were, because the edit would make them unreadable: {}",
+        refused.join(", ")
+    );
     Ok(n)
 }
 

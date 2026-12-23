@@ -105,7 +105,7 @@ pub struct Held {
 pub struct Switching {
     // Fields drop after Drop::drop runs. Keep the lock until our markers
     // and switch file have been removed.
-    _lock: File,
+    _lock: SwitchLock,
     path: PathBuf,
     pid: u32,
     started_at: DateTime<Utc>,
@@ -120,9 +120,23 @@ impl Drop for Held {
 
 const MARKERS: [&str; 3] = ["now", "past", "withdraw"];
 
+/// A held switch lock. Dropping it unlocks in words and does not leave that
+/// to closing the file: a child process being started at that moment has a
+/// copy of the descriptor until it runs its own program, and a lock that is
+/// only closed stays held, by nobody, until then.
+struct SwitchLock(File);
+
+impl Drop for SwitchLock {
+    fn drop(&mut self) {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: the descriptor is ours and open until the File drops.
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
 /// Never unlink this lock file. A new opener could then lock a different
 /// inode while the first owner still holds the old one.
-fn try_switch_lock(path: &Path, attempts: usize) -> Result<Option<File>> {
+fn try_switch_lock(path: &Path, attempts: usize) -> Result<Option<SwitchLock>> {
     use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
 
     let lock = path.with_extension("lock");
@@ -139,7 +153,7 @@ fn try_switch_lock(path: &Path, attempts: usize) -> Result<Option<File>> {
         }
         // SAFETY: we own the fd and keep it open until the File drops.
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(Some(file));
+            return Ok(Some(SwitchLock(file)));
         }
         let err = std::io::Error::last_os_error();
         if err.kind() != std::io::ErrorKind::WouldBlock {
@@ -814,6 +828,20 @@ mod tests {
         assert!(h.begin_switch(ROUTER, None, "c").unwrap().is_ok());
     }
 
+    /// A copy of the descriptor stands in for a child on its way to running
+    /// its own program.
+    #[test]
+    fn a_finished_switch_lets_go_though_a_copy_of_its_lock_is_still_open() {
+        let h = holds("copied-lock");
+        let first = h.begin_switch(ROUTER, None, "b").unwrap().unwrap();
+        let _copy = first._lock.0.try_clone().unwrap();
+        assert!(try_switch_lock(&first.path, 1).unwrap().is_none());
+        drop(first);
+        assert!(try_switch_lock(&h.switch_path(ROUTER), 1)
+            .unwrap()
+            .is_some());
+    }
+
     /// Cancel and replacement cannot slip between Drop's identity read and
     /// unlink. Even a hand-written replacement must survive the old guard.
     #[test]
@@ -903,7 +931,10 @@ mod tests {
         std::fs::create_dir_all(&h.dir).unwrap();
         let path = h.switch_path(ROUTER);
         let lock = try_switch_lock(&path, 1).unwrap().unwrap();
-        assert_eq!(lock.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            lock.0.metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         let marker = path.with_extension("now");
         std::fs::write(&marker, b"").unwrap();
         let temp = path.with_extension("withdraw.old.tmp");

@@ -9,11 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **An unavailable plan check no longer creates a “Revisit” task.**
-  `todo` now asks for a shell command in `check_command` and a sentence
-  in `expect`. A shell exit of 126 or 127 leaves the step unverified.
-  An inherited check with that result allows completion and stays
-  frozen. Completing the step again reruns the same check.
+- **mecha no longer calls finished work unfinished over a check it could
+  not run.** A plan step's check is a shell command, and about a third were
+  sentences, which failed and could file a "Revisit" task. The field is now
+  named `check_command`, sentences go in `expect`, and a check that cannot
+  run leaves its step unverified and not failed.
+
+- **Deleting a conversation no longer stops task waits and follow-ups.**
+  A wait that conversation had set was left without its session, and one
+  file mecha could not read held up every other. The wait now goes with
+  the conversation, a file that cannot be read is skipped with a warning,
+  and `mecha doctor` names it.
 
 - **mecha can set a wait for a time without guessing where the time goes.**
   Each kind of task wait now has its own named field, and a refusal names
@@ -744,6 +750,8 @@ Records these wrote still load.
 
 - If a check passes after the step list was cleared, the `todo` result
   now says the list was cleared and the completion wasn’t saved.
+- A model switch could be told that another was still running when it had
+  just ended, if mecha was starting a program at that moment.
 - A page the browser was refused could say "empty response" and not that
   mecha had refused it, when the machine was busy.
 - The server now clears a task chat’s step warnings when it releases
