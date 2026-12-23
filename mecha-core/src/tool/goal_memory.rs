@@ -234,7 +234,7 @@ impl Tool for GoalMemory {
         schema["properties"]["memory"] = json!({
             "type":"object", "additionalProperties":false, "required":["query"],
             "properties": {
-                "query":{"type":"string"},
+                "query":{"type":"string","description":"At most 4096 characters."},
                 "bindings":{"type":"array","maxItems":2,"items":{
                     "type":"object","additionalProperties":false,"required":["source","field","quote","query"],
                     "properties":{
@@ -311,6 +311,22 @@ impl GoalMemory {
             return Ok(ToolOutput::err(format!(
                 "memory context is bound to confirmed goal {}; omit serves to use it. A changed host goal requires a new invocation.", self.situation.goal
             )));
+        }
+        let over = |v: &Value, key: &str, most: usize| {
+            v.get(key)
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.chars().count() > most)
+        };
+        if over(memory_input, "query", 4096)
+            || memory_input["bindings"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|b| over(b, "query", 4096) || over(b, "quote", 256))
+        {
+            return Ok(ToolOutput::err(
+                "invalid memory request; keep each query to 4096 characters and each quote to 256",
+            ));
         }
         let request = match serde_json::from_value::<ContextRequest>(memory_input.clone()) {
             Ok(request) => request,
