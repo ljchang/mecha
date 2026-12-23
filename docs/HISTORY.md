@@ -42,8 +42,9 @@ the pass takes what it can read (`WorkflowStore::readable`), and the
 doctor names the rest (`check_workflows`).
 
 **An Outlook letter keeps its id** (#1224). A send is a draft and then
-a send, through one path, and is never tried again once it may have
-left (`MailError::NotSent`).
+a send, through one path, and is tried again only when the failure
+proves nothing left (`MailError::NotSent`). A lost acknowledgement never
+is, because the letter may be in Sent Items.
 
 **A step's check is a command or it is nothing** (#1226). The field is
 `check_command`; an exit of 126 or 127 means it could not run, and the
@@ -16674,7 +16675,7 @@ between `fork` and `exec` a child has a copy of every descriptor, so a
 lock released by closing it stays held until that child runs. With four
 threads starting programs, 14 of 200 claims nobody held were refused.
 `trigger::RunLock` now unlocks in words (#1230), as `hold::SwitchLock`
-already did; `browse_proposal::RunLock` still only closes. The
+already did; `browse_proposal::RunLock` still lets go only by closing. The
 first test for it started programs in a loop, and by doing so lent every
 other test's locks out and failed one of them. **Copy the descriptor
 (`try_clone`) to show it; a test that makes the whole process misbehave
