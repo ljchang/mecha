@@ -19,6 +19,7 @@
 //!   nothing: it is used for nothing until it is approved (§3).
 //! - *A value typed on the page is the whole body of its request*, never
 //!   inside JSON, as on the vault's socket. The page never gets one back.
+//!   What is typed into a site in the live view is sent the same way.
 //! - *What is signed is an [`Act`] and carries what was shown*, so an
 //!   entry made anew in between is not the one approved.
 
@@ -538,16 +539,19 @@ fn listing(store: &Store, definitions: &Definitions) -> Result<Value, Refused> {
         .map(|k| json!({ "id": k.key.id, "name": k.name, "at": words::date(k.at) }))
         .collect();
     unreadable.sort();
-    // Said, and the entries still shown: they are not what is wrong.
-    let sites = store.sites().unwrap_or_else(|why| {
-        unreadable.push(why.to_string());
-        Vec::new()
-    });
+    // The entries are still shown: they are not what is wrong. It is said
+    // where the sites would be, and never as there being none.
+    let (sites, sites_unreadable) = match store.sites() {
+        Ok(sites) => (sites, None),
+        Err(why) => (Vec::new(), Some(why.to_string())),
+    };
     let sites: Vec<_> = sites
         .iter()
         .map(|s| json!({ "site": s, "says": words::describe_site(s), "shown": s.digest() }))
         .collect();
-    Ok(json!({ "entries": entries, "sites": sites, "unreadable": unreadable, "passkeys": keys }))
+    Ok(
+        json!({ "entries": entries, "sites": sites, "sites_unreadable": sites_unreadable, "unreadable": unreadable, "passkeys": keys }),
+    )
 }
 
 #[derive(Deserialize)]
@@ -632,7 +636,7 @@ impl Door {
         }
         // Neither kind is one a plain form can send.
         let kind = match request.uri().path() {
-            "/api/add" => "application/octet-stream",
+            "/api/add" | "/api/view/type" => "application/octet-stream",
             _ => "application/json",
         };
         if request.method() == Method::POST
@@ -704,10 +708,13 @@ impl Door {
                 let view = self.live.is(token.as_ref())?;
                 self.live.look(&view, read(&body)?).await?
             }
-            // What is typed is in none of the words a refusal has.
             "/api/view/act" => {
                 let view = self.live.is(token.as_ref())?;
                 self.live.act(&view, read(&body)?).await?
+            }
+            "/api/view/type" => {
+                let view = self.live.is(token.as_ref())?;
+                self.live.type_text(&view, body).await?
             }
             "/api/view/check" => {
                 let view = self.live.is(token.as_ref())?;

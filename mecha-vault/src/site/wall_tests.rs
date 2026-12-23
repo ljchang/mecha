@@ -509,16 +509,18 @@ async fn the_owner_signs_in_by_hand_and_the_rules_stay_on() {
     // A pop-up is on top, under the same rules.
     view.act(&click(3.0)).await.unwrap();
     at_page(&view, "/popup").await;
+    view.act(&Hand::Back).await.unwrap();
+    at_page(&view, "/login").await;
+    assert!(view.act(&Hand::Back).await.is_err(), "nothing before it");
     view.end().await.unwrap();
 
     // Signing in, and the profile keeps it.
     let view = start(place.clone()).await;
     at_page(&view, "/login").await;
-    assert!(!view.check().await.unwrap(), "not signed in yet");
+    assert!(view.check().await.unwrap().is_some(), "not signed in yet");
     at_page(&view, "/login").await;
     view.act(&click(0.0)).await.unwrap();
-    let text = "canary-typed".to_string();
-    view.act(&Hand::Text { text }).await.unwrap();
+    view.type_text("canary-typed").await.unwrap();
     let key = "Enter".to_string();
     view.act(&Hand::Key { key }).await.unwrap();
     assert!(at_page(&view, "/home").await.signed_in);

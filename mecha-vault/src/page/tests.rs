@@ -94,6 +94,21 @@ impl Site {
         (answer.status().as_u16(), answer.json().await.unwrap())
     }
 
+    async fn typed(&self, view: &str, text: &str) -> (u16, Value) {
+        let answer = self
+            .http
+            .post(format!("{}/api/view/type", self.url))
+            .header("host", "host.example.ts.net:8445")
+            .header("origin", AT)
+            .header("content-type", "application/octet-stream")
+            .header(TOKEN, view)
+            .body(text.to_string())
+            .send()
+            .await
+            .unwrap();
+        (answer.status().as_u16(), answer.json().await.unwrap())
+    }
+
     /// The challenge a begun act gave, as the vault holds it.
     fn challenge(&self, said: &Value) -> Challenge {
         let text = said["challenge"].as_str().unwrap();
@@ -813,19 +828,26 @@ async fn a_live_view_takes_a_passkey_and_a_token_of_its_own() {
     assert_eq!(said["picture"], "cGljdHVyZQ==");
 
     // The listing's token is not this one, and this is not the listing's.
-    let typed = json!({ "do": "text", "text": CANARY });
+    let hand = json!({ "do": "click", "x": 0.5, "y": 0.5 });
     for not in ["", "made-up", token.as_str()] {
         for path in ["look", "act", "check", "close"] {
-            let (status, _) = site.ask(&format!("/api/view/{path}"), not, &typed).await;
+            let (status, _) = site.ask(&format!("/api/view/{path}"), not, &hand).await;
             assert_eq!(status, 401, "{path}");
         }
     }
     assert_eq!(site.ask("/api/listing", &view, &json!({})).await.0, 401);
     assert!(script.was_asked("Input.insertText").is_empty());
-    let (status, said) = site.ask("/api/view/act", &view, &typed).await;
-    assert_eq!(status, 200);
+    assert_eq!(site.ask("/api/view/act", &view, &hand).await.0, 200);
+    assert_eq!(site.typed(&token, CANARY).await.0, 401);
+    let (status, said) = site.typed(&view, CANARY).await;
+    assert_eq!((status, said), (200, json!({ "done": true })));
+    let typed = script.was_asked("Input.insertText");
+    assert_eq!(typed, [json!({ "text": CANARY })]);
+    // Inside JSON it is not taken, nor is it in what is said of that.
+    let inside = json!({ "do": "text", "text": CANARY });
+    let (status, said) = site.ask("/api/view/act", &view, &inside).await;
+    assert_eq!(status, 400);
     assert!(!said.to_string().contains(CANARY));
-    assert_eq!(script.was_asked("Input.insertText").len(), 1);
 
     // Another opening takes its place.
     let (_, said) = site.act(&phone, &token, open(acme.digest())).await;
@@ -842,7 +864,7 @@ async fn a_live_view_takes_a_passkey_and_a_token_of_its_own() {
         (&said["state"], &said["why"]),
         (&json!("closed"), &json!("You are signed in."))
     );
-    assert_eq!(site.ask("/api/view/act", &second, &typed).await.0, 409);
+    assert_eq!(site.typed(&second, CANARY).await.0, 409);
     assert_eq!(script.was_asked("Input.insertText").len(), 1);
 }
 
@@ -887,4 +909,26 @@ async fn a_live_view_ends_when_nobody_looks_and_when_its_time_is_up() {
         };
         assert_eq!(ended, why);
     }
+}
+
+/// A list of sites the vault did not write is said to be that, and never to
+/// be no sites; the entries are still there.
+#[tokio::test]
+async fn sites_that_cannot_be_read_are_not_shown_as_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site(tmp.path()).await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    site.add("me@example.org");
+    let token = site.open(&phone).await;
+    assert_eq!(site.listing(&token).await["sites_unreadable"], Value::Null);
+    let forged = json!({ "version": 1, "list": [], "mark": "x" });
+    std::fs::write(tmp.path().join("vault/sites.json"), forged.to_string()).unwrap();
+    let said = site.listing(&token).await;
+    assert!(said["sites_unreadable"]
+        .as_str()
+        .unwrap()
+        .contains("sites.json"));
+    assert_eq!(said["entries"].as_array().unwrap().len(), 1);
+    assert!(SCRIPT.contains("if (sites_unreadable)"));
 }

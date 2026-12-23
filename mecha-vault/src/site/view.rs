@@ -39,7 +39,6 @@ type Opens = Arc<dyn Fn(&reqwest::Url) -> bool + Send + Sync>;
 #[derive(Clone)]
 pub struct Place {
     start: String,
-    path: String,
     account: String,
     opens: Opens,
 }
@@ -49,7 +48,6 @@ impl Place {
         let own = site.clone();
         Place {
             start: format!("{}{}", site.start, site.path),
-            path: site.path.clone(),
             account: site.account.clone(),
             opens: Arc::new(move |url| {
                 url.scheme() == "https" && url.host_str().is_some_and(|host| own.may_open(host))
@@ -69,9 +67,21 @@ impl Place {
         let own = reqwest::Url::parse(start).unwrap();
         Place {
             start: start.to_string(),
-            path: own.path().to_string(),
             account: account.to_string(),
             opens: Arc::new(move |url| url.origin() == own.origin()),
+        }
+    }
+
+    /// Whether `address` is the very page the site starts at. Only there
+    /// does the account's name mean being signed in: a sign-in in two
+    /// steps names it on the page that is still asking for the code.
+    fn starts(&self, address: &str) -> bool {
+        match (
+            reqwest::Url::parse(address),
+            reqwest::Url::parse(&self.start),
+        ) {
+            (Ok(a), Ok(start)) => a.origin() == start.origin() && a.path() == start.path(),
+            _ => false,
         }
     }
 
@@ -87,7 +97,6 @@ impl Place {
 pub enum Hand {
     Click { x: f64, y: f64 },
     Scroll { x: f64, y: f64, dy: f64 },
-    Text { text: String },
     Key { key: String },
     Back,
 }
@@ -105,6 +114,8 @@ struct Tab {
     target: String,
     session: String,
     size: Option<(u32, u32)>,
+    /// One of the site's, and not the blank one Chrome starts with.
+    opened: bool,
     /// Its rules are in place. It is not shown or driven before.
     ruled: bool,
 }
@@ -177,6 +188,9 @@ impl View {
         })
         .await
         .context("the site's tab could not be watched")?;
+        if let Some(tab) = held(&view.tabs).iter_mut().find(|t| t.session == session) {
+            tab.opened = true;
+        }
         view.go_to_start(&session).await?;
         Ok(view)
     }
@@ -267,10 +281,7 @@ impl View {
             .await?;
         let data = shot["data"].as_str().context("the picture is empty")?;
         let picture = base64::engine::general_purpose::STANDARD.decode(data)?;
-        // Only on the start page itself: a sign-in in two steps names the
-        // account on the page that is still asking for the password or code.
-        let signed_in = reqwest::Url::parse(&address).is_ok_and(|a| a.path() == self.place.path)
-            && self.names_the_account(&session).await?;
+        let signed_in = self.place.starts(&address) && self.names_the_account(&session).await?;
         Ok(Look {
             address,
             picture: Some(picture),
@@ -286,7 +297,7 @@ impl View {
         let asks = format!(
             "(() => {{ const b = document.body; if (!b) return false; \
              const field = [...document.querySelectorAll('input[type=password]')] \
-             .some(i => i.offsetParent); \
+             .some(i => i.getClientRects().length); \
              return !field && b.innerText.toLowerCase().includes({account}); }})()"
         );
         let said = self
@@ -295,27 +306,52 @@ impl View {
         Ok(said["result"]["value"] == json!(true))
     }
 
-    /// Goes to where the site starts and says whether it shows the account.
-    pub async fn check(&self) -> Result<bool> {
+    /// Goes to where the site starts. None is signed in, by the rule a look
+    /// has; otherwise it is the address that was reached instead.
+    pub async fn check(&self) -> Result<Option<String>> {
         let session = self.top()?;
         self.go_to_start(&session).await?;
         let until = tokio::time::Instant::now() + SHOWS;
-        while tokio::time::Instant::now() < until {
+        loop {
             let address = self.address(&session).await?;
-            let there = address != "about:blank" && self.place.shows(&address);
-            if there && self.names_the_account(&session).await.unwrap_or(false) {
-                return Ok(true);
+            if self.place.starts(&address)
+                && self.names_the_account(&session).await.unwrap_or(false)
+            {
+                return Ok(None);
+            }
+            if tokio::time::Instant::now() >= until {
+                return Ok(Some(address));
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        Ok(false)
     }
 
-    pub async fn act(&self, hand: &Hand) -> Result<()> {
+    /// Types into the page. The caller wipes its copy; the ones made on the
+    /// way to the browser, which has to have it, are not wiped.
+    pub async fn type_text(&self, text: &str) -> Result<()> {
+        let session = self.driven().await?;
+        if text.chars().count() > MAX_TEXT {
+            bail!("that is too much to type at once");
+        }
+        self.ask(&session, "Input.insertText", json!({"text": text}))
+            .await
+            .map(drop)
+    }
+
+    /// The tab on top, if it is one of the site's own pages.
+    async fn driven(&self) -> Result<String> {
         let session = self.top()?;
         if !self.place.shows(&self.address(&session).await?) {
             bail!("this page is not one of the site's own");
         }
+        Ok(session)
+    }
+
+    pub async fn act(&self, hand: &Hand) -> Result<()> {
+        if let Hand::Back = hand {
+            return self.back().await;
+        }
+        let session = self.driven().await?;
         match hand {
             Hand::Click { x, y } => {
                 let (x, y) = self.point(&session, *x, *y).await?;
@@ -338,13 +374,6 @@ impl View {
                 )
                 .await?;
             }
-            Hand::Text { text } => {
-                if text.chars().count() > MAX_TEXT {
-                    bail!("that is too much to type at once");
-                }
-                self.ask(&session, "Input.insertText", json!({"text": text}))
-                    .await?;
-            }
             Hand::Key { key } => {
                 let code = match key.as_str() {
                     "Enter" => 13,
@@ -366,20 +395,43 @@ impl View {
                     .await?;
                 }
             }
-            Hand::Back => {
-                let (entries, at) = self.history(&session).await?;
-                // The first is the blank page the tab was made with.
-                if at < 2 {
-                    bail!("there is no page to go back to");
-                }
-                self.ask(
+            Hand::Back => {}
+        }
+        Ok(())
+    }
+
+    /// Back a page, or out of a pop-up that has none before it.
+    async fn back(&self) -> Result<()> {
+        let session = self.top()?;
+        let (entries, at) = self.history(&session).await?;
+        // The first is the blank page a tab was made with.
+        let before = at.checked_sub(1).and_then(|b| entries.get(b));
+        if let Some(before) = before.filter(|b| b["url"] != "about:blank") {
+            return self
+                .ask(
                     &session,
                     "Page.navigateToHistoryEntry",
-                    json!({"entryId": entries[at - 1]["id"]}),
+                    json!({"entryId": before["id"]}),
                 )
-                .await?;
-            }
+                .await
+                .map(drop);
         }
+        let popup = {
+            let tabs = held(&self.tabs);
+            let under = tabs
+                .iter()
+                .any(|t| t.ruled && t.opened && t.session != session);
+            let top = tabs.iter().find(|t| t.session == session);
+            top.filter(|_| under).map(|t| t.target.clone())
+        };
+        let Some(target) = popup else {
+            bail!("there is no page to go back to");
+        };
+        self.cdp
+            .call(None, "Target.closeTarget", json!({"targetId": target}))
+            .await?;
+        // Its going is said by an event too; what is under it is on top now.
+        held(&self.tabs).retain(|t| t.session != session);
         Ok(())
     }
 
@@ -507,6 +559,7 @@ async fn hold(cdp: &Cdp, session: &str, target: &str, tabs: &Tabs) -> Result<()>
             target: target.to_string(),
             session: session.to_string(),
             size: None,
+            opened: false,
             ruled: false,
         });
     }
@@ -646,14 +699,33 @@ pub(crate) mod tests {
             script.signed.store(true, Ordering::SeqCst);
             let look = view.look((400, 600)).await.unwrap();
             assert!(look.picture.is_none() && !look.signed_in, "{off}");
-            let text = "x".to_string();
-            assert!(view.act(&Hand::Text { text }).await.is_err(), "{off}");
+            assert!(view.type_text("x").await.is_err(), "{off}");
         }
         assert!(script.was_asked("Input.insertText").is_empty());
         // On the site and not where it starts, the account's name is not
         // yet being signed in.
-        *script.at.lock().unwrap() = Some("https://login.acme.example/code".into());
-        assert!(!view.look((400, 600)).await.unwrap().signed_in);
+        for still_asking in [
+            "https://login.acme.example/code",
+            "https://login.acme.example/billing",
+            "https://app.acme.example/billing/code",
+        ] {
+            *script.at.lock().unwrap() = Some(still_asking.into());
+            assert!(!view.look((400, 600)).await.unwrap().signed_in);
+        }
+    }
+
+    /// The owner's word is asked of the same page by the same rule.
+    #[tokio::test(start_paused = true)]
+    async fn saying_so_is_not_being_signed_in() {
+        let script = Script::default();
+        let place = Place::of(&crate::enrolled::tests::acme());
+        let view = script.view(place).await.unwrap();
+        script.signed.store(true, Ordering::SeqCst);
+        let code = "https://login.acme.example/code".to_string();
+        *script.at.lock().unwrap() = Some(code.clone());
+        assert_eq!(view.check().await.unwrap(), Some(code));
+        *script.at.lock().unwrap() = None;
+        assert_eq!(view.check().await.unwrap(), None);
     }
 
     #[tokio::test]
@@ -675,13 +747,12 @@ pub(crate) mod tests {
                 y: 0.5,
             },
             key("F12"),
-            Hand::Text {
-                text: "x".repeat(MAX_TEXT + 1),
-            },
             Hand::Back,
         ] {
             assert!(view.act(&refused).await.is_err(), "{refused:?}");
         }
         assert_eq!(script.was_asked("Input.dispatchMouseEvent").len(), 3);
+        assert!(view.type_text(&"x".repeat(MAX_TEXT + 1)).await.is_err());
+        assert!(script.was_asked("Input.insertText").is_empty());
     }
 }

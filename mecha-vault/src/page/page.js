@@ -198,6 +198,16 @@ async function askLive(path, body) {
   return said;
 }
 
+// What is typed is the whole request, never inside JSON.
+async function typeLive(text) {
+  const answer = await fetch("/api/view/type", {
+    method: "POST",
+    headers: { "content-type": "application/octet-stream", "x-vault-token": live.token },
+    body: new TextEncoder().encode(text),
+  });
+  if (!answer.ok) throw new Error((await answer.json()).error);
+}
+
 function liveOver(why) {
   live = null;
   $("live").hidden = true;
@@ -252,7 +262,7 @@ async function openLive(name, shown) {
 const hand = (act) => run(() => askLive("/api/view/act", act));
 
 async function show() {
-  const { entries, sites, passkeys, unreadable } = await ask("/api/listing");
+  const { entries, sites, sites_unreadable, passkeys, unreadable } = await ask("/api/listing");
   enrolled = sites;
   const cards = entries.map((entry) => {
     const card = element("div", "", "card");
@@ -289,7 +299,8 @@ async function show() {
     }));
     return card;
   });
-  if (!sites.length) shownSites.push(element("p", "No site is set up."));
+  if (sites_unreadable) shownSites.push(element("p", sites_unreadable));
+  else if (!sites.length) shownSites.push(element("p", "No site is set up."));
   $("sites").replaceChildren(...shownSites);
   $("passkeys").replaceChildren(...passkeys.map(({ id, name, at }) => {
     const card = element("div", "", "card");
@@ -374,7 +385,7 @@ $("typing").addEventListener("submit", (event) => {
   event.preventDefault();
   const text = $("typed").value;
   $("typing").reset();
-  if (text) hand({ do: "text", text });
+  if (text) run(() => typeLive(text));
 });
 
 for (const [label, act] of [

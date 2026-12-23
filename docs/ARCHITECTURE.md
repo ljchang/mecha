@@ -4848,9 +4848,13 @@ the vault then runs from boot.
   shown nor typed into.
 - **It closes the browser and does not kill it**, since the profile is
   written then: at the account's name, at fifteen minutes, or after ninety
-  seconds with nobody looking. The name counts by itself only on the start
-  page's own path and with no password field, because a sign-in in two
-  steps names the account while it is still asking.
+  seconds with nobody looking. The name counts only on the very page the
+  site starts at (`Place::starts`) and with no password field, because a
+  sign-in in two steps names the account while it is still asking; the
+  owner's "I am signed in" is held to the same rule.
+- **What is typed into a site is the whole body of its request**, as an
+  added password is. The vault wipes its own copy; the copies the driver
+  makes for the browser, which has to have it, are not wiped.
 - **The page and the terminal show the same words** (`words.rs`), so an
   approval means the same at both.
 

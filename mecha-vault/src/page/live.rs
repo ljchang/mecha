@@ -12,6 +12,7 @@ use crate::entry::Digest;
 use crate::site::view::{Hand, Place, View};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use hyper::body::Bytes;
 use hyper::header::HeaderValue;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -20,6 +21,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::Instant;
+use zeroize::{Zeroize, Zeroizing};
 
 /// The longest one view is open.
 const LONGEST: Duration = Duration::from_secs(15 * 60);
@@ -46,7 +48,12 @@ struct Live {
 
 /// The view there is, if there is one.
 #[derive(Default, Clone)]
-pub(super) struct Lives(Arc<Mutex<Option<Live>>>);
+pub(super) struct Lives {
+    live: Arc<Mutex<Option<Live>>>,
+    /// Held from before a browser starts until it is up, or gone again:
+    /// two never want one site's profile at once.
+    starting: Arc<tokio::sync::Mutex<()>>,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,7 +68,7 @@ fn trouble(e: anyhow::Error) -> Refused {
 
 impl Lives {
     fn held(&self) -> std::sync::MutexGuard<'_, Option<Live>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.live.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Opens `site`, in place of a view already open. What a passkey was
@@ -79,6 +86,7 @@ impl Lives {
         });
         let lives = self.clone();
         tokio::spawn(async move {
+            let turn = lives.starting.clone().lock_owned().await;
             // The one before may be this same site, whose profile one
             // browser holds at a time.
             if let Some(State::Open(view)) = before.map(|l| l.state) {
@@ -86,7 +94,7 @@ impl Lives {
             }
             let place = Place::of(&site);
             match opener(site, place).await {
-                Ok(view) => lives.watch(given, Arc::new(view)).await,
+                Ok(view) => lives.watch(given, Arc::new(view), turn).await,
                 Err(e) => drop(lives.over(&given, format!("The site did not open: {e:#}"))),
             }
         });
@@ -94,7 +102,7 @@ impl Lives {
     }
 
     /// Puts the view up, and takes it down when its time comes.
-    async fn watch(&self, token: Digest, view: Arc<View>) {
+    async fn watch(&self, token: Digest, view: Arc<View>, turn: tokio::sync::OwnedMutexGuard<()>) {
         let ours = {
             let mut held = self.held();
             match held.as_mut().filter(|l| l.token == token) {
@@ -111,6 +119,7 @@ impl Lives {
             let _ = view.end().await;
             return;
         }
+        drop(turn);
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
             let now = Instant::now();
@@ -203,13 +212,29 @@ impl Lives {
         Ok(json!({ "done": true }))
     }
 
+    /// `text` is the whole of a request, and is wiped here.
+    pub(super) async fn type_text(&self, token: &Digest, text: Bytes) -> Result<Value, Refused> {
+        let typed = Zeroizing::new(text.to_vec());
+        if let Ok(mut text) = text.try_into_mut() {
+            text.zeroize();
+        }
+        let typed = std::str::from_utf8(&typed)
+            .map_err(|_| Refused::new(400, "that request cannot be read"))?;
+        self.view(token)?.type_text(typed).await.map_err(trouble)?;
+        Ok(json!({ "done": true }))
+    }
+
     /// The owner says they are signed in: the start page is asked.
     pub(super) async fn check(&self, token: &Digest) -> Result<Value, Refused> {
         match self.view(token)?.check().await.map_err(trouble)? {
-            true => self.close(token, "You are signed in.".into()).await,
-            false => Err(Refused::new(
+            None => self.close(token, "You are signed in.".into()).await,
+            Some(at) => Err(Refused::new(
                 409,
-                "the page the site starts at does not show the account name you gave",
+                format!(
+                    "Not yet: the site has to show your account name on the page it starts at, \
+                     and it is at {at}. If that is where it goes once you are signed in, \
+                     change the site to start there."
+                ),
             )),
         }
     }
