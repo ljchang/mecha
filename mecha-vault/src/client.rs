@@ -49,7 +49,7 @@ fn unexpected(response: Response) -> Refused {
 /// How long any request but a fetch waits for its answer.
 const WAIT: Duration = Duration::from_secs(30);
 /// The longest one step of a sign-in takes.
-const SIGNING: Duration = Duration::from_secs(120);
+pub(crate) const SIGNING: Duration = Duration::from_secs(120);
 
 pub struct Client {
     stream: UnixStream,

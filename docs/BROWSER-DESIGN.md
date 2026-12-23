@@ -242,7 +242,8 @@ is today.
   hosts**, which is what a password manager's autofill does and why a
   look-alike page gets nothing.
 - **A document that received a password or a code is never read by a model**
-  (the account's name alone is no secret and does not close it). Not by
+  (the account's name alone is no secret and does not close it, so a page
+  may repeat the name in a label and mecha's pass may learn it). Not by
   the driver and not by the pass. The service sees only whether its
   signed-in mark appeared; before any reading is handed out again it has
   navigated or reloaded, so the field is gone. A sign-in in several steps

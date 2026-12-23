@@ -37,6 +37,9 @@ use crate::site::signin::{Form, Reading, Values};
 use crate::site::view::{Place, View};
 use crate::totp::Seed;
 
+/// How long one step may work, under what the client waits (`SIGNING`) with
+/// room for closing the site.
+const WORK: Duration = Duration::from_secs(80);
 /// How many pages one sign-in may go through.
 const STEPS: usize = 5;
 /// How long a page has to become the next one.
@@ -200,7 +203,8 @@ impl Attempt {
 
 /// What is stored for a site and approved. A value rests only while this is
 /// what it was tried with: a code's key added since is reason to try again.
-type Stored = Vec<Digest>;
+/// None is not known, which is no reason to.
+type Stored = Option<Vec<Digest>>;
 
 /// What an attempt took out of the store, and what there was.
 #[derive(Default)]
@@ -238,9 +242,10 @@ impl Signings {
     fn rests(&self, entry: &Digest, stored: &Stored) -> bool {
         let mut failed = self.failed.lock().unwrap_or_else(|e| e.into_inner());
         failed.retain(|(_, _, at)| at.elapsed() < REST);
+        let unchanged = |with: &Stored| with == stored || with.is_none() || stored.is_none();
         failed
             .iter()
-            .any(|(e, with, _)| e == entry && with == stored)
+            .any(|(e, with, _)| e == entry && unchanged(with))
     }
 
     /// An attempt is over and its site did not say it was signed in. Only
@@ -257,6 +262,13 @@ impl Signings {
             );
         }
     }
+}
+
+/// What a site is given to answer in, so whoever asked is still there when
+/// it has not.
+async fn in_time(began: Instant, next: impl std::future::Future<Output = Next>) -> Next {
+    let next = tokio::time::timeout_at(began + WORK, next).await;
+    next.unwrap_or_else(|_| Next::Owner("the site took too long to answer".into()))
 }
 
 fn busy() -> Response {
@@ -301,8 +313,14 @@ impl Service {
                 .into_iter()
                 .filter_map(|kind| {
                     let handle = Handle::new(&site.name, kind).ok()?;
-                    let approved = crate::service::approved_for(definitions, &handle).ok()?;
-                    Some(store.usable(&handle, &approved).ok()?.binding())
+                    let usable = crate::service::approved_for(definitions, &handle)
+                        .and_then(|approved| store.usable(&handle, &approved));
+                    match usable {
+                        Ok(entry) => Some(Some(entry.binding())),
+                        Err(crate::store::Refusal::Unreadable(_)) => Some(None),
+                        // There is none, or it is not approved.
+                        Err(_) => None,
+                    }
                 })
                 .collect()
         })
@@ -377,6 +395,7 @@ impl Service {
                 step: Step::Owner { why },
             };
         }
+        let began = Instant::now();
         let place = Place::of(&site);
         let attempt = match opener(site.clone(), place).await {
             Ok(view) => Attempt::of(view),
@@ -387,7 +406,7 @@ impl Service {
                 };
             }
         };
-        let next = attempt.begin().await;
+        let next = in_time(began, attempt.begin()).await;
         let tried = Tried {
             stored: self.stored(&site),
             ..Default::default()
@@ -417,7 +436,10 @@ impl Service {
             held.tried.taken.extend(&login.entries);
         }
         let next = match login {
-            Ok(login) => held.attempt.choose(&held.reading, form, &login).await,
+            Ok(login) => {
+                let next = held.attempt.choose(&held.reading, form, &login);
+                in_time(Instant::now(), next).await
+            }
             Err(why) => Next::Owner(why),
         };
         self.keep(&mut slot, held.tried, held.site, held.attempt, next)
@@ -574,7 +596,7 @@ mod tests {
     async fn a_password_that_failed_rests_and_another_does_not() {
         let signings = Signings::default();
         let (old, new) = (Digest::of(b"old"), Digest::of(b"new"));
-        let with = vec![old];
+        let with = Some(vec![old]);
         let at = Instant::now();
         signings
             .failed
@@ -582,7 +604,11 @@ mod tests {
             .unwrap()
             .push((old, with.clone(), at));
         assert!(signings.rests(&old, &with) && !signings.rests(&new, &with));
-        assert!(!signings.rests(&old, &vec![old, new]), "a code was added");
+        assert!(
+            !signings.rests(&old, &Some(vec![old, new])),
+            "a code was added"
+        );
+        assert!(signings.rests(&old, &None), "what is stored is not known");
         tokio::time::advance(REST).await;
         assert!(!signings.rests(&old, &with));
     }
@@ -639,5 +665,14 @@ mod tests {
             Next::Owner(_)
         ));
         assert_eq!(pressed(), before);
+    }
+
+    /// A site that hangs is an answer, before the client stops waiting.
+    #[tokio::test(start_paused = true)]
+    async fn a_step_ends_while_the_asker_still_waits() {
+        let began = Instant::now();
+        let next = in_time(began, std::future::pending()).await;
+        assert!(matches!(next, Next::Owner(why) if why.contains("too long")));
+        assert!(began.elapsed() + Duration::from_secs(30) < crate::client::SIGNING);
     }
 }
