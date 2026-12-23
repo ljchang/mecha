@@ -71,8 +71,26 @@ export function scheduleWords(cron) {
     case 'weekdays': return `weekdays at ${p.time}`;
     case 'weekly': return `${DAYS[p.day]}s at ${p.time}`;
     case 'hourly': return `every hour at :${pad(p.minute)}`;
-    default: return `cron ${p.cron}`;
+    default: return everyWords(p.cron) ?? `cron ${p.cron}`;
   }
+}
+
+// `*/N` restarts at the top of the hour or the day, so it is "every N" only
+// where N divides it: `*/7` leaves a four-minute gap and is shown as written.
+function everyWords(cron) {
+  const [minute, hour, ...rest] = (cron ?? '').trim().split(/\s+/);
+  if (rest.join(' ') !== '* * *') return null;
+  const step = (field, whole) => {
+    const n = Number(/^\*\/(\d{1,2})$/.exec(field)?.[1]);
+    return n > 1 && n < whole && whole % n === 0 ? n : null;
+  };
+  if (hour === '*') {
+    if (minute === '*' || minute === '*/1') return 'every minute';
+    const n = step(minute, 60);
+    return n && `every ${n} minutes`;
+  }
+  const n = /^\d{1,2}$/.test(minute) && Number(minute) < 60 ? step(hour, 24) : null;
+  return n && `every ${n} hours at :${pad(minute)}`;
 }
 
 /** A job name from a description's first few words: the file's stem, so

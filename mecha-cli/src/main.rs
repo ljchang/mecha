@@ -1162,7 +1162,7 @@ async fn dispatch() -> Result<()> {
         Command::Workflow(args) => commands::workflow::run(&cli.global, args).await,
         Command::Questions(args) => commands::questions::run(&cli.global, args).await,
         Command::Followups(args) => commands::followups::run(args),
-        Command::ProposedJobs(args) => commands::proposed_jobs::run(args),
+        Command::ProposedJobs(args) => commands::proposed_jobs::run(args).await,
         Command::Browses(args) => commands::browses::run(&cli.global, args).await,
         Command::Polls(args) => commands::polls::run(&cli.global, args).await,
         Command::Kg(args) => commands::kg::run(&cli.global, args).await,

@@ -9,7 +9,7 @@ use std::sync::{
     Arc,
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleCheck {
     pub watching: String,
@@ -124,6 +124,51 @@ impl TriggerStore {
         }
         fresh.sampled = sampled;
         Ok(fresh)
+    }
+
+    /// Under the store and run locks, before publishing a new trigger.
+    /// A crash can leave an orphan, inert under any other definition.
+    pub fn seed_proposal(&self, t: &Trigger, p: &crate::job_proposal::JobProposal) -> Result<()> {
+        let Some(sample) = &p.check else {
+            return Ok(());
+        };
+        Trigger::valid_name(&t.name)?;
+        sample.validate()?;
+        let tz = p.tz().context("Unknown proposal timezone")?;
+        let mut proposed = crate::job_proposal::trigger_for(
+            p,
+            t.accepted_by.context("Missing acceptance")?,
+            t.created_at.context("Missing creation time")?,
+        );
+        proposed.workspace.clone_from(&t.workspace);
+        let key = definition(t, tz)?;
+        // The name lives in the file stem, outside the digest.
+        if t.name != proposed.name || key != definition(&proposed, tz)? {
+            return Ok(());
+        }
+        anyhow::ensure!(!self.exists(&t.name), "Cannot seed an existing schedule");
+        let workspace = t
+            .workspace
+            .as_deref()
+            .context("Missing schedule workspace")?
+            // The real path, as every later check compares.
+            .canonicalize()
+            .context("The schedule's folder is missing")?;
+        let state = State {
+            definition: key,
+            sampled: sampled_with(t)?,
+            reach: Some(sample.reach.for_schedule(&workspace)),
+            baseline: Some(Value {
+                text: sample.reading.text.clone(),
+                taint: sample.reading.taint,
+            }),
+            ..Default::default()
+        };
+        crate::imagelib::write_atomic_mode(
+            &self.check_path(&t.name),
+            &serde_json::to_vec(&state)?,
+            Some(0o600),
+        )
     }
 
     pub fn check_failures(&self, t: &Trigger, tz: Tz) -> Result<Option<CheckFailures>> {
@@ -626,38 +671,18 @@ mod tests {
     }
 
     /// A child holds a copy of every open descriptor between its fork and its
-    /// exec, and a copy keeps a lock the owner only closed.
+    /// exec, and a copy keeps a lock the owner only closed. The copy here is
+    /// made without a fork: starting programs would lend every other test's
+    /// locks out too.
     #[test]
-    fn a_released_run_lock_is_free_while_other_threads_start_programs() {
+    fn a_released_run_lock_is_free_while_a_copy_of_its_descriptor_lives() {
         let (_home, store, t) = fixture();
-        let done = AtomicBool::new(false);
-        std::thread::scope(|s| {
-            for _ in 0..4 {
-                s.spawn(|| {
-                    while !done.load(Ordering::Relaxed) {
-                        // `pre_exec` forces a real fork and holds it open.
-                        use std::os::unix::process::CommandExt;
-                        let mut child = std::process::Command::new("true");
-                        // SAFETY: sleeping is all the forked child does.
-                        unsafe {
-                            child.pre_exec(|| {
-                                libc::usleep(2_000);
-                                Ok(())
-                            });
-                        }
-                        let _ = child.status();
-                    }
-                });
-            }
-            let busy = (0..200)
-                .filter(|_| {
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                    store.try_claim(&t.name).unwrap().is_none()
-                })
-                .count();
-            done.store(true, Ordering::Relaxed);
-            assert_eq!(busy, 0, "of 200 claims nobody else held");
-        });
+        let claim = store.try_claim(&t.name).unwrap().unwrap();
+        let copy = claim._file.try_clone().unwrap();
+        assert!(store.try_claim(&t.name).unwrap().is_none());
+        drop(claim);
+        assert!(store.try_claim(&t.name).unwrap().is_some());
+        drop(copy);
     }
 
     #[test]

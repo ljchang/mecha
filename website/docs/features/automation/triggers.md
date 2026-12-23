@@ -10,6 +10,95 @@ description: Prompts that run unattended on a cron schedule, and the five decisi
 briefing, the overnight inbox triage that stages replies, the calendar prep
 before a meeting.
 
+## Only when something changes
+
+### Ask in chat
+
+> Let me know when the number of items on the order sheet changes.
+> Check every hour and tell me the old and new counts.
+
+With **followups** and **code mode** on, mecha can write the check and
+try it twice a second apart. In web chat, look for the watch card.
+It shows what to watch, how often to check, what mecha will do and the
+current reading, for example **14 items**. Open **Show the check** to
+read the program. Check the list of allowed reads too. Both the program
+and the job can use those reads. A mail tool can cover several accounts.
+The job has its own folder, which starts empty, and mecha tries the check
+in one like it. So a watch on a file in the chat's folder is refused
+there and then. To watch a local file, set the check up from the CLI.
+
+Tap **Accept** or **Edit**. The same offer waits in **Review → Proposals →
+Jobs**. If the chat read outside content, check the wording and program
+for instructions you didn't give. With **auto** on, your standing approval
+applies to watches too, even after reading mail. Each automatic run
+then keeps the chat’s outside-content warning.
+
+Accept the watch as shown and 14 becomes the starting count. A check
+that still sees 14 uses no model. A change to 15 starts a run with both
+counts. An edited watch starts with no reading and runs at its first
+check. Use a plain schedule for a report at a set time. To continue
+one task when an event occurs, use a [task wait](/docs/features/automation/tasks#waiting-for-a-change).
+
+### Set up a check in the form
+
+In **Autopilot → Schedules**, open a schedule or create one and select
+**Only when something changes**. Say what to watch and enter a short
+[code mode](/docs/features/automation/tasks#waiting-for-a-change) program. **Try it** shows one
+reading. Both **Save** and `mecha trigger add` check twice a second apart
+and refuse a program whose answers differ. These tests never run the
+model or set the baseline. For a new schedule without an existing
+workspace, both readings use the same empty temporary directory.
+
+### Set up a check from the CLI
+
+For example, to watch a file called `count.txt` in the current workspace,
+enable code mode and run the following command.
+
+```bash
+mecha trigger add basket --schedule '*/5 * * * *' --workspace "$PWD" \
+  --tool fs_read --prompt 'Report the new count.' \
+  --watching 'Basket count' --program-file - <<'PYTHON'
+fs_read(path='count.txt').strip()
+PYTHON
+```
+
+Use a filename in place of `-` to read the program from a file.
+`mecha trigger show basket` shows the saved program. The same settings
+can go at the end of the trigger file.
+
+```toml
+[check]
+watching = "Basket count"
+program = "fs_read(path='count.txt').strip()"
+```
+
+### When the model runs
+
+For a check made in the form or CLI, the first scheduled check starts a
+run. Later checks start one when
+the trimmed text changes. That run receives the old and new text as
+quoted data. The schedule card counts consecutive unchanged checks.
+If a check fails, the schedule runs anyway and tells the model why.
+Three failures in a row ring the bell once. Until a check succeeds,
+`mecha doctor` names the schedule and failure class. The schedule card,
+`trigger list` and `trigger show` show how many checks have failed in a
+row and when that started.
+
+While a slot says **checking**, **Stop** ends the check and records the
+slot as stopped. No model starts. **Run now** and **Run
+again** bypass the check, as do `mecha trigger run basket` and its
+alias `mecha trigger --manual basket`. Pause all holds automatic checks too.
+
+Use plain file reads or admitted read-only MCP tools. Keep the program
+within 8 KiB and end with a string of 1–512 characters. Each check gets
+eight reads, 1 MiB of tool results and 30 seconds. Return just the part
+that matters. Provider reads can contact your accounts. Outside content
+can influence when the schedule runs. Checked schedules cannot browse.
+A run that read outside content cannot suppress its answer with the
+quiet token.
+
+## Set up a time-based schedule from the CLI
+
 It is a small feature because everything a scheduled run needs already
 existed: the [outbox](/docs/features/security/outbox) stages what would be sent, the
 [interlock](/docs/features/security) refuses exfiltration, the
@@ -45,59 +134,6 @@ run gets your config's defaults for them.
 The action is a **prompt**, never a command. Scheduled commands are what cron
 is for, and giving one a home here would mean re-answering how it gets
 confined and which environment it sees.
-
-## Only when something changes
-
-In **Autopilot → Schedules**, open a schedule or create one and select
-**Only when something changes**. Say what to watch and enter a short
-[code mode](/docs/features/automation/tasks#waiting-for-a-change) program. **Try it** shows one
-reading. Both **Save** and `mecha trigger add` check twice a second apart
-and refuse a program whose answers differ. These tests never run the
-model or set the baseline. For a new schedule without an existing
-workspace, both readings use the same empty temporary directory.
-
-For example, to watch a file called `count.txt` in the current workspace,
-enable code mode and run the following command.
-
-```bash
-mecha trigger add basket --schedule '*/5 * * * *' --workspace "$PWD" \
-  --tool fs_read --prompt 'Report the new count.' \
-  --watching 'Basket count' --program-file - <<'PYTHON'
-fs_read(path='count.txt').strip()
-PYTHON
-```
-
-Use a filename in place of `-` to read the program from a file.
-`mecha trigger show basket` shows the saved program. The same settings
-can go at the end of the trigger file.
-
-```toml
-[check]
-watching = "Basket count"
-program = "fs_read(path='count.txt').strip()"
-```
-
-The first scheduled check starts a run. Later checks start one when
-the trimmed text changes. That run receives the old and new text as
-quoted data. The schedule card counts consecutive unchanged checks.
-If a check fails, the schedule runs anyway and tells the model why.
-Three failures in a row ring the bell once. Until a check succeeds,
-`mecha doctor` names the schedule and failure class. The schedule card,
-`trigger list` and `trigger show` show how many checks have failed in a
-row and when that started.
-
-While a slot says **checking**, **Stop** ends the check and records the
-slot as stopped. No model starts. **Run now** and **Run
-again** bypass the check, as do `mecha trigger run basket` and its
-alias `mecha trigger --manual basket`. Pause all holds automatic checks too.
-
-Use plain file reads or admitted read-only MCP tools. Keep the program
-within 8 KiB and end with a string of 1–512 characters. Each check gets
-eight reads, 1 MiB of tool results and 30 seconds. Return just the part
-that matters. Provider reads can contact your accounts. Outside content
-can influence when the schedule runs. Checked schedules cannot browse.
-A run that read outside content cannot suppress its answer with the
-quiet token.
 
 ## Pause all
 
@@ -276,8 +312,8 @@ hand edit and a running scheduler never see a half-written file.
 A conversation can *propose* a trigger, and that does not change who writes
 this directory. With [`followups`](/docs/reference/configuration) on, the
 `propose_job` tool records a proposal elsewhere (`~/.mecha/job-proposals/`):
-a name, a one-line description, a prompt and a schedule. Only your accepting
-it, in Review → Proposals → Jobs or with
+a name, a one-line description, a prompt, a schedule and optionally a
+check. Only your acceptance, in chat, in Review → Proposals → Jobs or with
 [`mecha proposed-jobs accept`](/docs/reference/cli#proposed-jobs), writes the
 trigger file, read-only and in a work directory of its own. A proposal cannot
 name tools or a permission mode, cannot run more often than hourly, and
@@ -292,7 +328,8 @@ it cannot send to an address a model chooses once your private data is in
 the run, and what it drafts waits for you. Autopilot → Schedules shows such a job
 with a *read outside content* chip. Auto accepts at most three of them per
 conversation; the next waits in Review. A job you accept yourself carries no
-such mark, because you were shown its prompt.
+such mark, because you were shown its prompt. The readings keep their
+own outside-content marks either way.
 
 ```toml
 # ~/.mecha/triggers/briefing.toml

@@ -4703,6 +4703,155 @@ async fn tier_real_programs_replay_the_listing_and_outside_calls() {
 }
 
 #[tokio::test]
+async fn checked_proposal_uses_the_live_gate_and_stores_only_a_stable_reading() {
+    use crate::job_proposal::JobProposalStore;
+    use crate::tool::propose_job::ProposeJob;
+    let mut agent = agent_over(
+        registry_of(vec![
+            Arc::new(Fake::mail("mail_search", "14 items")),
+            Arc::new(Fake::read("ticks", "")),
+            Arc::new(Fake::read("blank", " ")),
+            Arc::new(Fake::read("large", "x".repeat(513))),
+            Arc::new(Fake::read("remote_read", "ineligible")),
+        ]),
+        vec![],
+    );
+    agent.ctx_mut().recorded_session = Some("chat-1".into());
+    let root = agent.context().tools.workspace.clone();
+    let store = Arc::new(JobProposalStore::open(root.join("proposals")).unwrap());
+    let mut input = json!({"name":"watch","description":"Watch","schedule":"@hourly","prompt":"Report changes."});
+    for (call, why) in [
+        ("ticks", "two different results"),
+        ("blank", "no text"),
+        ("large", "512"),
+        ("remote_read", "exception"),
+        ("mail_search", ""),
+    ] {
+        let script = Script::new(vec![match call {
+            "ticks" => |_| calls("ticks"),
+            "blank" => |_| calls("blank"),
+            "large" => |_| calls("large"),
+            "remote_read" => |_| calls("remote_read"),
+            _ => |_| calls("mail_search"),
+        }]);
+        agent.enable_code(Arc::new(script.clone()));
+        let tool = ProposeJob::new(
+            store.clone(),
+            root.join("triggers"),
+            Arc::new(crate::clock::SystemClock),
+            None,
+        )
+        .with_checker(agent.wait_checker());
+        for key in ["watching", "program"] {
+            assert!(tool.input_schema()["properties"][key]["description"].is_string());
+        }
+        assert!(tool.description().contains("wait_for"));
+        agent.registry_mut().insert(Arc::new(tool));
+        let mut convo = crate::agent::Conversation::user("watch");
+        if call == "ticks" {
+            let mut plain = input.clone();
+            plain["name"] = json!("plain");
+            let result = agent
+                .dispatch_one(agent.context(), &mut convo, "propose_job", plain, &None)
+                .await;
+            assert!(!result.is_error && !result.external);
+            assert_eq!(convo.taint, Taint::default());
+            input["watching"] = json!("Cart count");
+            for program in [Value::Null, json!(" "), json!("x".repeat(8193))] {
+                input["program"] = program;
+                assert!(
+                    agent
+                        .dispatch_one(
+                            agent.context(),
+                            &mut convo,
+                            "propose_job",
+                            input.clone(),
+                            &None
+                        )
+                        .await
+                        .is_error
+                );
+            }
+            assert!(script.started_with.lock().unwrap().is_empty());
+        }
+        input["program"] = json!(format!("{call}()"));
+        if call == "mail_search" {
+            // Code mode can disappear after registration. Neither a stale
+            // checker nor a model-supplied list grants anything.
+            input["tools"] = json!(["shell"]);
+            let off = agent
+                .context()
+                .as_ref()
+                .clone()
+                .withholding(["code".into()]);
+            let spec = |ctx| {
+                agent
+                    .request_tools(ctx)
+                    .into_iter()
+                    .find(|s| s.name == "propose_job")
+                    .unwrap()
+            };
+            let plain = ProposeJob::new(
+                store.clone(),
+                root.join("triggers"),
+                Arc::new(crate::clock::SystemClock),
+                None,
+            )
+            .spec();
+            assert_eq!(
+                serde_json::to_vec(&spec(&off)).unwrap(),
+                serde_json::to_vec(&plain).unwrap()
+            );
+            assert!(spec(agent.context()).input_schema["properties"]["program"].is_object());
+            let mut other = crate::agent::Conversation::user("watch");
+            assert!(
+                agent
+                    .dispatch_one(&off, &mut other, "propose_job", input.clone(), &None)
+                    .await
+                    .is_error
+            );
+            assert!(script.started_with.lock().unwrap().is_empty());
+        }
+        let then = std::time::Instant::now();
+        let out = agent
+            .dispatch_one(
+                agent.context(),
+                &mut convo,
+                "propose_job",
+                input.clone(),
+                &None,
+            )
+            .await;
+        if !why.is_empty() {
+            assert!(out.is_error && out.content.contains(why), "{}", out.content);
+            assert!(!out.external);
+            assert_eq!(store.items().unwrap().len(), 1);
+            continue;
+        }
+        assert!(then.elapsed() >= std::time::Duration::from_secs(1));
+        assert_eq!(script.started_with.lock().unwrap().len(), 2);
+        assert!(
+            !out.is_error && out.external && out.content.contains("now: 14 items"),
+            "{}",
+            out.content
+        );
+        assert!(convo.taint.trifecta_armed());
+        let p = store
+            .items()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.name == "watch")
+            .unwrap();
+        assert!(!p.armed()); // the model wrote this before the sample
+        let sample = p.check.unwrap();
+        assert!(sample.reading.taint.trifecta_armed());
+        assert!(sample.reading.tools.contains(&"mail_search".to_string()));
+        assert!(!sample.reading.tools.contains(&"remote_read".to_string()));
+        assert!(!sample.reading.tools.contains(&"shell".to_string()));
+    }
+}
+
+#[tokio::test]
 async fn wait_check_uses_the_live_gate_for_both_readings_and_offers_no_passes() {
     use crate::questions::{ParkingAsker, QuestionStore};
     use crate::tool::wait_for::WaitFor;
@@ -4867,6 +5016,56 @@ fn tally_wait() -> crate::wait::Wait {
         "baseline":"six", "check_tools":["fs_read"]
     }))
     .unwrap()
+}
+
+/// An accepted job runs in a folder of its own, so a file beside the chat is
+/// refused at the proposal and not at the job's every slot.
+#[tokio::test]
+async fn a_proposed_check_is_tried_in_an_empty_folder_and_not_the_chats() {
+    use crate::tool::builtin::FsRead;
+    use crate::tool::propose_job::ProposeJob;
+    let mut agent = agent_over(registry_of(vec![Arc::new(FsRead)]), vec![]);
+    agent.ctx_mut().recorded_session = Some("chat-1".into());
+    let root = agent.context().tools.workspace.clone();
+    std::fs::write(root.join("tally.txt"), "six").unwrap();
+    let read: fn(&Value) -> ExternalCall = |_| ExternalCall {
+        kwargs: vec![("path".into(), json!("tally.txt"))],
+        ..calls("fs_read")
+    };
+    agent.enable_code(Arc::new(Script::new(vec![read])));
+    // The same program does read it from the chat's own folder.
+    let (here, _) = agent
+        .run_check("tally", "tally()", Taint::default(), None)
+        .await
+        .unwrap();
+    assert_eq!(here.text, "six");
+    let store =
+        Arc::new(crate::job_proposal::JobProposalStore::open(root.join("proposals")).unwrap());
+    let tool = ProposeJob::new(
+        store.clone(),
+        root.join("triggers"),
+        Arc::new(crate::clock::SystemClock),
+        None,
+    )
+    .with_checker(agent.wait_checker());
+    agent.registry_mut().insert(Arc::new(tool));
+    let mut convo = crate::agent::Conversation::user("watch");
+    let out = agent
+        .dispatch_one(
+            agent.context(),
+            &mut convo,
+            "propose_job",
+            json!({"name":"tally","description":"Tally","schedule":"@hourly",
+                "prompt":"Report it.","watching":"The tally","program":"tally()"}),
+            &None,
+        )
+        .await;
+    assert!(
+        out.is_error && out.content.contains("own folder, which starts empty"),
+        "{}",
+        out.content
+    );
+    assert!(store.items().unwrap().is_empty());
 }
 
 #[tokio::test]

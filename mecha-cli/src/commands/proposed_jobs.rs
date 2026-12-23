@@ -30,9 +30,21 @@ pub enum Cmd {
     },
     /// One proposed job whole: its prompt, its schedule and coming runs, and
     /// the conversation it came from.
-    Show { id: String },
+    Show {
+        id: String,
+        /// Expand the program behind a watch.
+        #[arg(long)]
+        show_check: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// Make it a job: a read-only trigger, switched on, under its name.
-    Accept { id: String },
+    Accept {
+        id: String,
+        /// Read the edited fields from show --json's "edit" object on stdin.
+        #[arg(long)]
+        edit_stdin: bool,
+    },
     /// Decline it, saying why.
     Reject {
         id: String,
@@ -98,11 +110,17 @@ fn accepted_by(p: &JobProposal) -> Option<&'static str> {
 
 /// The reviewable object is the thing itself: the prompt is printed whole,
 /// after everything that says what accepting it would do.
-fn show(p: &JobProposal) -> String {
+fn show(p: &JobProposal, show_check: bool) -> String {
     let mut out = String::new();
     out.push_str(&format!("proposed job  {}\n", p.id));
     out.push_str(&format!("status        {}\n", p.status));
     out.push_str(&format!("name          {}\n", p.name));
+    if let Some(sample) = &p.check {
+        if p.armed() {
+            out.push_str("⚠ The conversation read outside content. Review what it watches, the prompt and every line of the check before accepting.\n");
+        }
+        out.push_str(&format!("watching      {}\n", sample.check.watching));
+    }
     out.push_str(&format!("schedule      {} ({})\n", p.schedule, p.timezone));
     if p.is_proposed() {
         let runs: Vec<String> = p
@@ -111,7 +129,12 @@ fn show(p: &JobProposal) -> String {
             .map(|t| local(p, *t))
             .collect();
         out.push_str(&format!(
-            "next runs     {}\n",
+            "{}     {}\n",
+            if p.check.is_some() {
+                "checks   "
+            } else {
+                "next runs"
+            },
             if runs.is_empty() {
                 "none could be read".to_string()
             } else {
@@ -133,6 +156,31 @@ fn show(p: &JobProposal) -> String {
     if let Some(r) = &p.reason {
         out.push_str(&format!("reason        {r}\n"));
     }
+    if let Some(sample) = &p.check {
+        out.push_str(&format!(
+            "\nWhen it changes\n{}\n\nWhat it saw when mecha tried it{}\n{}\n",
+            p.prompt,
+            if sample.reading.taint.untrusted {
+                " (outside content)"
+            } else {
+                ""
+            },
+            sample.reading.text.escape_debug()
+        ));
+        out.push_str(&format!(
+            "{}\nTools         {}\nAbout         {}\n\nShow the check\n",
+            reads(&sample.reading.tools),
+            sample.reading.tools.join(", "),
+            p.description,
+        ));
+        if show_check {
+            out.push_str(&sample.check.program);
+            out.push('\n');
+        } else {
+            out.push_str(&format!("mecha proposed-jobs show --show-check {}\n", p.id));
+        }
+        return out;
+    }
     if p.armed() {
         out.push_str(
             "\n⚠ The conversation that proposed this had read content from outside (mail, the \
@@ -145,6 +193,41 @@ fn show(p: &JobProposal) -> String {
     out.push_str(&p.prompt);
     out.push('\n');
     out
+}
+
+/// A server name is not an account boundary. Describe classes of reads
+/// and show every exact name next to them.
+fn reads(tools: &[String]) -> String {
+    let kinds = tools
+        .iter()
+        .map(|name| {
+            let leaf = name.rsplit("__").next().unwrap_or(name);
+            match leaf {
+                "fs_read" | "fs_list" => "files in the job folder and standing grants",
+                n if n.starts_with("mail_") => "mail",
+                n if n.starts_with("calendar_") => "calendars",
+                n if n.starts_with("docs_") || n.starts_with("sheets_") => "documents and sheets",
+                _ => "other connected data",
+            }
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    format!(
+        "The check and job can read your {}.",
+        kinds.into_iter().collect::<Vec<_>>().join(", ")
+    )
+}
+
+fn shown(p: &JobProposal) -> serde_json::Value {
+    serde_json::json!({
+        "text":show(p,true), "id":p.id, "pending":p.is_proposed(), "armed":p.armed(),
+        "edit":p.check.as_ref().map(|sample| serde_json::json!({
+            "name":p.name,"description":p.description,"prompt":p.prompt,"schedule":p.schedule,"timezone":p.timezone,
+            "watching":sample.check.watching,"program":sample.check.program,"tools":sample.reading.tools,
+        })),
+        "reading":p.check.as_ref().map(|s| &s.reading.text),
+        "outside":p.check.as_ref().is_some_and(|s| s.reading.taint.untrusted),
+        "reads":p.check.as_ref().map(|s|reads(&s.reading.tools)),
+    })
 }
 
 /// Accept as the owner's own hand.
@@ -168,17 +251,95 @@ pub fn accept_as(
     id: &str,
     by: Acceptance,
 ) -> Result<JobProposal> {
-    let now = Utc::now();
+    install(store, triggers, &store.find(id)?, by, None)
+}
+
+async fn accept_edited(
+    store: &JobProposalStore,
+    triggers: &TriggerStore,
+    id: &str,
+    edit: job_proposal::WatchEdit,
+) -> Result<JobProposal> {
     let found = store.find(id)?;
+    ensure!(found.is_proposed(), "This proposal was already decided");
+    let t = edit.apply(&found, Utc::now())?;
+    let original = found.check.as_ref().context("No proposed check")?;
+    // An accept that wrote the job and died before marking the proposal. The
+    // same edit finishes the record. Another edit is refused by name: the
+    // install below keeps the job as it was written, and would drop it.
+    if let Some(made) = triggers
+        .list()?
+        .0
+        .into_iter()
+        .find(|t| t.proposal.as_deref() == Some(&found.id))
+    {
+        ensure!(
+            same_watch(&made, &t),
+            "An earlier accept already made the job `{}` from this proposal. Change that job in \
+             Schedules, and accept this without edits to finish it",
+            made.name
+        );
+        return install(store, triggers, &found, Acceptance::Owner, Some(edit));
+    }
+    if t.check
+        .as_ref()
+        .is_some_and(|c| c.program != original.check.program)
+        || t.tools != original.reading.tools
+        || t.name != found.name
+    {
+        ensure!(
+            !triggers.exists(&t.name),
+            "A job with this name already exists"
+        );
+        super::trigger::validate_schedule_check(&t, None, false).await?;
+    }
+    install(store, triggers, &found, Acceptance::Owner, Some(edit))
+}
+
+/// Every field an edit can set.
+fn same_watch(a: &mecha_core::trigger::Trigger, b: &mecha_core::trigger::Trigger) -> bool {
+    a.name == b.name
+        && a.description == b.description
+        && a.prompt == b.prompt
+        && a.schedule.source() == b.schedule.source()
+        && a.timezone == b.timezone
+        && a.tools == b.tools
+        && a.check == b.check
+}
+
+fn install(
+    store: &JobProposalStore,
+    triggers: &TriggerStore,
+    found: &JobProposal,
+    by: Acceptance,
+    edit: Option<job_proposal::WatchEdit>,
+) -> Result<JobProposal> {
+    let now = Utc::now();
     store.decide(&found.id, job_proposal::ACCEPTED, now, |p| {
+        ensure!(p == found, "Proposal changed during acceptance");
         ensure!(
             p.tz().is_some(),
             "its timezone `{}` is not one this build can read",
             p.timezone
         );
-        let mut t = job_proposal::trigger_for(p, by, now);
+        let mut t = match edit {
+            Some(edit) => edit.apply(p, now)?,
+            None => job_proposal::trigger_for(p, by, now),
+        };
+        mecha_core::trigger::Trigger::valid_name(&t.name)?;
         let mut by = by;
         let _lock = triggers.lock()?;
+        // An interrupted edited acceptance may have used a different name.
+        if p.check.is_some() {
+            if let Some(existing) = triggers
+                .list()?
+                .0
+                .into_iter()
+                .find(|t| t.proposal.as_deref() == Some(&p.id))
+            {
+                t.name = existing.name;
+            }
+        }
         if triggers.exists(&t.name) {
             let existing = triggers.get(&t.name).with_context(|| {
                 format!(
@@ -200,6 +361,15 @@ pub fn accept_as(
             // Its own work directory, as the form's and `trigger add`'s jobs
             // have — never the proposing conversation's jail or its grants.
             t.workspace = Some(mecha_core::work::ensure(&t.name)?);
+            let _claim = if p.check.is_some() {
+                let claim = triggers
+                    .try_claim(&t.name)?
+                    .context(super::trigger::CHECK_BUSY)?;
+                triggers.seed_proposal(&t, p)?;
+                Some(claim)
+            } else {
+                None
+            };
             super::trigger::save_trigger(triggers, &t)?;
         }
         p.job = Some(t.name);
@@ -226,6 +396,22 @@ pub fn reject(store: &JobProposalStore, id: &str, reason: &str) -> Result<JobPro
 pub fn baseline() -> Option<std::collections::HashSet<String>> {
     let root = JobProposalStore::default_root().ok()?;
     baseline_at(&root)
+}
+
+/// Offer only this turn's still-undecided watches, after auto has settled.
+pub fn pending_watches(session: &str, baseline: &std::collections::HashSet<String>) -> Vec<String> {
+    JobProposalStore::open_existing_default()
+        .and_then(|s| s.items().ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| {
+            p.session_id == session
+                && !baseline.contains(&p.id)
+                && p.is_proposed()
+                && p.check.is_some()
+        })
+        .map(|p| p.id)
+        .collect()
 }
 
 fn baseline_at(root: &std::path::Path) -> Option<std::collections::HashSet<String>> {
@@ -444,7 +630,7 @@ pub fn unsettled_line(why: &str) -> String {
     )
 }
 
-pub fn run(args: Args) -> Result<()> {
+pub async fn run(args: Args) -> Result<()> {
     match args.cmd.unwrap_or(Cmd::List {
         json: false,
         all: false,
@@ -469,7 +655,7 @@ pub fn run(args: Args) -> Result<()> {
                     .map(|p| {
                         serde_json::json!({
                             "id": p.id,
-                            "kind": "job",
+                            "kind": if p.check.is_some() {"watch"} else {"job"},
                             "title": p.description,
                             "detail": detail(p),
                             "status": p.status,
@@ -498,13 +684,36 @@ pub fn run(args: Args) -> Result<()> {
             }
         }
         // A read: it must not create the store it reads (`List`'s rule).
-        Cmd::Show { id } => {
+        Cmd::Show {
+            id,
+            json,
+            show_check,
+        } => {
             let store = JobProposalStore::open_existing_default()
                 .with_context(|| format!("no such job proposal: {id}"))?;
-            print!("{}", show(&store.find(&id)?));
+            let p = store.find(&id)?;
+            if json {
+                println!("{}", shown(&p));
+            } else {
+                print!("{}", show(&p, show_check));
+            }
         }
-        Cmd::Accept { id } => {
-            let p = accept(&store()?, &TriggerStore::open_default()?, &id)?;
+        Cmd::Accept { id, edit_stdin } => {
+            let triggers = TriggerStore::open_default()?;
+            let p = if edit_stdin {
+                let edit = serde_json::from_reader(std::io::stdin().lock())?;
+                accept_edited(&store()?, &triggers, &id, edit).await?
+            } else {
+                accept(&store()?, &triggers, &id)?
+            };
+            if p.check.is_some() {
+                println!(
+                    "Accepted {}. Watch `{}` is on in Autopilot → Schedules.",
+                    job_proposal::short(&p.id),
+                    p.job.as_deref().unwrap_or(&p.name)
+                );
+                return Ok(());
+            }
             println!(
                 "Accepted {}: `{}` is a job now, switched on — {} ({}). Autopilot → Schedules, or `mecha \
                  trigger show {}`.",
@@ -559,6 +768,266 @@ mod tests {
         private: false,
         untrusted: true,
     };
+
+    fn watch(store: &JobProposalStore, name: &str, taint: Taint) -> JobProposal {
+        let mut p = propose(store, name, "watch-chat", taint);
+        let tools = vec!["fs_list".into(), "mail_search".into()];
+        let reach = serde_json::from_value(serde_json::json!({
+            "check_tools":tools,
+            "check_servers":{"mail_search":"letters"},
+            "check_workspace":"/chat"
+        }))
+        .unwrap();
+        p.check = Some(job_proposal::ProposedCheck {
+            check: mecha_core::trigger::ScheduleCheck {
+                watching: "cart count".into(),
+                program: "mail_search()".into(),
+            },
+            reading: mecha_core::wait::Reading {
+                text: "14 items".into(),
+                taint: OUTSIDE,
+                tools,
+            },
+            reach,
+        });
+        store.put(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn checked_offer_and_acceptance_share_the_definition_and_only_the_first_accept_seeds() {
+        let (_home, store, triggers) = stores("watch-accept");
+        let p = watch(&store, "basket", OUTSIDE);
+        let card = shown(&store.get(&p.id).unwrap());
+        let folded = show(&p, false);
+        assert!(folded.contains("--show-check") && !folded.contains("mail_search()"));
+        let text = card["text"].as_str().unwrap();
+        let offsets = [
+            "⚠",
+            "cart count",
+            "0 7 * * 1-5",
+            &p.prompt,
+            "14 items",
+            "Show the check",
+            "mail_search()",
+        ]
+        .map(|part| text.find(part).unwrap());
+        assert!(offsets.windows(2).all(|pair| pair[0] < pair[1]), "{text}");
+        assert!(text.contains("mail") && card["outside"] == true && card["armed"] == true);
+        assert_eq!(
+            pending_watches("watch-chat", &Default::default()),
+            [p.id.as_str()]
+        );
+        assert!(pending_watches("other", &Default::default()).is_empty());
+        assert!(pending_watches("watch-chat", &baseline().unwrap()).is_empty());
+        accept(&store, &triggers, &p.id).unwrap();
+        let t = triggers.get(&p.name).unwrap();
+        assert_eq!(t.prompt_taint, None);
+        let edit = &card["edit"];
+        assert_eq!(edit["name"], t.name);
+        assert_eq!(edit["prompt"], t.prompt);
+        assert_eq!(edit["description"], t.description.as_deref().unwrap());
+        assert_eq!(edit["timezone"], t.timezone.as_deref().unwrap());
+        assert_eq!(edit["schedule"], t.schedule.source());
+        assert_eq!(edit["tools"], serde_json::json!(t.tools));
+        let check = t.check.as_ref().unwrap();
+        assert_eq!(edit["watching"], check.watching);
+        assert_eq!(edit["program"], check.program);
+        let path = triggers.root().join("locks/basket.check.json");
+        let state: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(state["baseline"]["text"], card["reading"]);
+        assert_eq!(state["baseline"]["taint"]["untrusted"], true);
+        assert_eq!(
+            state["reach"]["check_workspace"],
+            serde_json::json!(t.workspace.as_ref().unwrap().canonicalize().unwrap())
+        );
+        assert_eq!(state["reach"]["check_servers"]["mail_search"], "letters");
+        assert!(pending_watches("watch-chat", &Default::default()).is_empty());
+        // Interrupt after publishing, then retry after the clock advanced.
+        store.put(&p).unwrap();
+        std::fs::write(&path, b"later state").unwrap();
+        accept(&store, &triggers, &p.id).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"later state");
+    }
+
+    #[tokio::test]
+    async fn an_edited_watch_can_only_narrow_and_starts_without_the_reading() {
+        use std::os::unix::fs::PermissionsExt;
+        let (home, store, triggers) = stores("watch-edit");
+        let p = watch(&store, "basket", OUTSIDE);
+        let mut fields = shown(&p)["edit"].clone();
+        for tools in [serde_json::json!([]), serde_json::json!(["shell"])] {
+            fields["tools"] = tools;
+            let edit: job_proposal::WatchEdit = serde_json::from_value(fields.clone()).unwrap();
+            assert!(edit.apply(&p, now()).is_err());
+        }
+        fields["tools"] = serde_json::json!(["fs_list"]);
+        fields["program"] = serde_json::json!("str(len(fs_list()))");
+        fields["watching"] = serde_json::json!("files");
+        fields["prompt"] = serde_json::json!("Report new files");
+        let child = home.dir.join("sample");
+        std::fs::write(
+            &child,
+            r#"#!/bin/sh
+set -eu
+test "$*" = "trigger check"
+cat >> "$0.calls"
+echo >> "$0.calls"
+echo '{"Ok":[{"text":"six","tools":["fs_list"]},{"check_tools":["fs_list"]}]}'
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let edit = serde_json::from_value(fields).unwrap();
+        crate::commands::serve::JSON_CHILD_EXE
+            .scope(child.clone(), accept_edited(&store, &triggers, &p.id, edit))
+            .await
+            .unwrap();
+        let calls = std::fs::read_to_string(child.with_extension("calls")).unwrap();
+        let samples: Vec<serde_json::Value> = calls
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(samples.len(), 2);
+        for sample in &samples {
+            assert_eq!(sample[1]["check"]["program"], "str(len(fs_list()))");
+            assert_eq!(sample[1]["tools"], serde_json::json!(["fs_list"]));
+        }
+        assert!(samples[0][2].is_null());
+        assert_eq!(samples[1][2]["check_tools"], serde_json::json!(["fs_list"]));
+        let t = triggers.get("basket").unwrap();
+        assert_eq!(t.prompt, "Report new files");
+        assert_eq!(t.tools, ["fs_list"]);
+        assert_eq!(t.check.unwrap().program, "str(len(fs_list()))");
+        assert!(!triggers.root().join("locks/basket.check.json").exists());
+    }
+
+    #[tokio::test]
+    async fn editing_only_the_prompt_also_discards_the_sample() {
+        let (_home, store, triggers) = stores("watch-prompt");
+        let p = watch(&store, "basket", OUTSIDE);
+        let mut fields = shown(&p)["edit"].clone();
+        fields["prompt"] = serde_json::json!("Only report increases.");
+        let edit = serde_json::from_value(fields).unwrap();
+        accept_edited(&store, &triggers, &p.id, edit).await.unwrap();
+        let t = triggers.get("basket").unwrap();
+        assert_eq!(t.prompt, "Only report increases.");
+        assert_eq!(t.check.unwrap(), p.check.unwrap().check);
+        assert!(!triggers.root().join("locks/basket.check.json").exists());
+    }
+
+    /// The retry reads nothing again: a fresh sample here would spawn a child
+    /// this test does not provide.
+    #[tokio::test]
+    async fn an_interrupted_edited_accept_is_finished_by_the_same_edit_and_no_other() {
+        let (_home, store, triggers) = stores("watch-edit-retry");
+        let p = watch(&store, "basket", OUTSIDE);
+        let mut fields = shown(&p)["edit"].clone();
+        fields["name"] = serde_json::json!("cart");
+        fields["program"] = serde_json::json!("'six'");
+        let edit = |fields: &serde_json::Value| {
+            serde_json::from_value::<job_proposal::WatchEdit>(fields.clone()).unwrap()
+        };
+        // Killed after the job was written: the job is there, still proposed.
+        let mut t = edit(&fields).apply(&p, now()).unwrap();
+        t.workspace = Some(mecha_core::work::ensure(&t.name).unwrap());
+        triggers.save(&t, false).unwrap();
+        let before = std::fs::read(triggers.path_of("cart")).unwrap();
+
+        let mut other = fields.clone();
+        other["prompt"] = serde_json::json!("Something else");
+        let why = accept_edited(&store, &triggers, &p.id, edit(&other))
+            .await
+            .unwrap_err();
+        assert!(format!("{why:#}").contains("`cart`"), "{why:#}");
+        assert!(store.get(&p.id).unwrap().is_proposed());
+
+        let done = accept_edited(&store, &triggers, &p.id, edit(&fields))
+            .await
+            .unwrap();
+        assert_eq!(done.job.as_deref(), Some("cart"));
+        assert_eq!(std::fs::read(triggers.path_of("cart")).unwrap(), before);
+        assert!(!triggers.exists("basket"));
+    }
+
+    /// Every later check compares the folder's real path, so a link in it
+    /// must not reach the saved reading.
+    #[test]
+    fn a_seeded_reading_holds_the_real_path_of_its_folder() {
+        let (home, store, triggers) = stores("watch-link");
+        let p = watch(&store, "basket", OUTSIDE);
+        let real = home.dir.join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = home.dir.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let mut t = job_proposal::trigger_for(&p, Acceptance::Owner, now());
+        t.workspace = Some(link);
+        let _claim = triggers.try_claim(&t.name).unwrap().unwrap();
+        triggers.seed_proposal(&t, &p).unwrap();
+        let state: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(triggers.root().join("locks/basket.check.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            state["reach"]["check_workspace"],
+            serde_json::json!(real.canonicalize().unwrap())
+        );
+    }
+
+    #[test]
+    fn checked_and_plain_share_the_auto_ceiling_and_unknown_content_rule() {
+        let (_home, store, triggers) = stores("watch-auto");
+        let p = watch(&store, "basket", OUTSIDE);
+        for (auto, finished) in [(false, true), (true, false)] {
+            assert!(settle_auto(
+                &store,
+                &triggers,
+                "watch-chat",
+                &Default::default(),
+                auto,
+                finished
+            )
+            .unwrap()
+            .accepted
+            .is_empty());
+            assert!(!triggers.exists(&p.name));
+        }
+        for i in 0..crate::review_policy::AUTO_JOBS_AFTER_OUTSIDE {
+            if i != 0 {
+                propose(&store, &format!("plain-{i}"), "watch-chat", OUTSIDE);
+            }
+            let s = settle_auto(
+                &store,
+                &triggers,
+                "watch-chat",
+                &Default::default(),
+                true,
+                true,
+            )
+            .unwrap();
+            assert_eq!(s.accepted.len(), 1);
+        }
+        let t = triggers.get(&p.name).unwrap();
+        assert_eq!(t.prompt_taint, Some(OUTSIDE));
+        assert!(t.check.is_some() && !t.tools.is_empty());
+        assert!(triggers.root().join("locks/basket.check.json").exists());
+        let mut last = watch(&store, "last", OUTSIDE);
+        last.taint = None;
+        store.put(&last).unwrap();
+        let settled = settle_auto(
+            &store,
+            &triggers,
+            "watch-chat",
+            &Default::default(),
+            true,
+            true,
+        )
+        .unwrap();
+        assert_eq!(settled.held[0].1, Held::Ceiling);
+        assert!(!triggers.exists("last"));
+    }
 
     #[test]
     fn accepting_writes_the_job_the_form_would_and_marks_who_accepted() {
@@ -904,7 +1373,7 @@ mod tests {
     fn show_prints_the_prompt_whole_with_the_warning_ahead_of_it() {
         let (_home, store, _triggers) = stores("proposed-jobs-show");
         let p = propose(&store, "weekday-summary", "chat-1", OUTSIDE);
-        let text = show(&p);
+        let text = show(&p, true);
         assert!(text.contains("schedule      0 7 * * 1-5 (UTC)"), "{text}");
         assert!(text.contains("next runs     "), "{text}");
         assert!(text.contains("a read-only job, switched on"), "{text}");
@@ -914,7 +1383,7 @@ mod tests {
         assert!(detail(&p).contains("proposed after reading outside content"));
 
         let clean = propose(&store, "another", "chat-1", Taint::default());
-        assert!(!show(&clean).contains('⚠'));
+        assert!(!show(&clean, true).contains('⚠'));
         assert!(detail(&clean).contains("`another` · 0 7 * * 1-5 (UTC) · next "));
     }
 }

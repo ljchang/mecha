@@ -2419,6 +2419,114 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn accepted_watch_skips_the_first_equal_slot_and_carries_both_sources_into_a_change() {
+        use mecha_core::agent::Taint;
+        use mecha_core::job_proposal::{self, JobProposalStore, ProposedCheck};
+        let home = crate::testenv::HomeGuard::new("watch-fire");
+        let proposals = JobProposalStore::open_default().unwrap();
+        let store = TriggerStore::open_default().unwrap();
+        let mut request = job_proposal::admit(
+            "basket",
+            "Cart count",
+            "Report the change",
+            "@hourly",
+            chrono_tz::UTC,
+            Utc::now(),
+        )
+        .unwrap();
+        request.check = Some(ProposedCheck {
+            check: ScheduleCheck {
+                watching: "cart count".into(),
+                program: "fs_list()".into(),
+            },
+            reading: Reading {
+                text: "six".into(),
+                tools: vec!["fs_list".into()],
+                taint: Taint {
+                    private: true,
+                    untrusted: false,
+                },
+            },
+            reach: serde_json::from_value(serde_json::json!({"check_tools":["fs_list"]})).unwrap(),
+        });
+        let p = proposals
+            .propose(
+                request,
+                chrono_tz::UTC,
+                "chat",
+                Taint {
+                    private: false,
+                    untrusted: true,
+                },
+                Utc::now(),
+            )
+            .unwrap();
+        crate::commands::proposed_jobs::accept_as(
+            &proposals,
+            &store,
+            &p.id,
+            job_proposal::Acceptance::Auto,
+        )
+        .unwrap();
+        let t = store.get("basket").unwrap();
+        assert_eq!(check_options(&t).unwrap().tools, ["fs_list", "code"]);
+        let first = t.next_fire(Utc::now(), None).unwrap();
+        let attempt = store
+            .scheduled(&t, None, first, None)
+            .claim(&store, &t, first, None)
+            .unwrap()
+            .unwrap();
+        let mut plan = CheckPlan::load(&store, &t, &attempt.record, chrono_tz::UTC)
+            .unwrap()
+            .unwrap();
+        let sample = |text: &str| Reading {
+            text: text.into(),
+            tools: vec!["fs_list".into()],
+            taint: Default::default(),
+        };
+        let reach = plan.reach().unwrap().clone();
+        assert_eq!(
+            reach.workspace(),
+            Some(&*t.workspace.as_ref().unwrap().canonicalize().unwrap())
+        );
+        plan.sample(&store, &t, Ok((sample("six"), reach.clone())))
+            .unwrap();
+        // If the slot tries to set up a model it cannot even load config.
+        std::fs::write(home.dir.join("config.toml"), "[invalid").unwrap();
+        assert!(!fire(&GlobalOpts::default(), &store, &t, attempt, None)
+            .await
+            .unwrap());
+        let rows = store.runs().unwrap();
+        assert_eq!(rows[0].status, RunStatus::Unchanged);
+        assert!(rows[0].session_id.is_none());
+        let row = RunRecord::started("basket", Some(first + chrono::Duration::hours(1)), false);
+        let mut plan = CheckPlan::load(&store, &t, &row, chrono_tz::UTC)
+            .unwrap()
+            .unwrap();
+        plan.sample(&store, &t, Ok((sample("seven"), reach)))
+            .unwrap();
+        assert!(!plan.unchanged());
+        let (mut taint, block) = plan.opening(&t);
+        assert!(taint.private && !taint.untrusted);
+        let text = block.unwrap();
+        assert!(
+            text.contains("six") && text.contains("seven") && text.contains("untrusted-content")
+        );
+        taint.merge(first_taint(&t, &first_turn(&t.prompt, Some(text))));
+        assert!(taint.trifecta_armed());
+        // A seeded watch keeps a failure through an edit like any other.
+        let row = RunRecord::started("basket", Some(first + chrono::Duration::hours(2)), false);
+        let mut plan = CheckPlan::load(&store, &t, &row, chrono_tz::UTC)
+            .unwrap()
+            .unwrap();
+        plan.sample(&store, &t, Err(Failure::Timeout)).unwrap();
+        let mut reworded = t.clone();
+        reworded.prompt = "Report it briefly".into();
+        let failures = store.check_failures(&reworded, chrono_tz::UTC).unwrap();
+        assert_eq!(failures.unwrap().count, 1);
+    }
+
+    #[tokio::test]
     async fn only_an_equal_reading_stops_before_model_setup() {
         let home = crate::testenv::HomeGuard::new("schedule-fire");
         // The first operation of run_agent fails, before any provider.

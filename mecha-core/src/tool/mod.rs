@@ -388,6 +388,12 @@ pub trait Tool: Send + Sync {
         Capabilities::default()
     }
 
+    /// Reach for one known input. A tool with an optional read can keep
+    /// calls without it clean. Unknown inputs always use the full declaration.
+    fn capabilities_for(&self, _input: &Value) -> Capabilities {
+        self.capabilities()
+    }
+
     /// What this tool does to the world, as its author declares it in code
     /// ([`effect::Effect`]), or `None` — the default — for a tool nobody has
     /// classified. `None` resolves [`effect::EffectClass::Undeclared`]:
@@ -829,6 +835,12 @@ pub trait Tool: Send + Sync {
     /// closing status).
     fn unguarded(&self) -> Option<std::sync::Arc<dyn Tool>> {
         None
+    }
+
+    /// A shared agent may have registered a check-capable tool before
+    /// this conversation restricted code mode.
+    fn spec_without_checks(&self) -> ToolSpec {
+        self.spec()
     }
 
     fn spec(&self) -> ToolSpec {
@@ -2641,6 +2653,15 @@ impl Registry {
     /// And the specs the run in `ctx` may see: a restriction one conversation
     /// set narrows that conversation's list and no other's.
     pub fn specs_for(&self, phase: crate::agent::Phase, ctx: &ToolCtx) -> Vec<ToolSpec> {
+        self.run_specs(phase, ctx, true)
+    }
+
+    pub(crate) fn run_specs(
+        &self,
+        phase: crate::agent::Phase,
+        ctx: &ToolCtx,
+        checks: bool,
+    ) -> Vec<ToolSpec> {
         let restriction = self.surface_restriction(ctx);
         self.tools
             .values()
@@ -2650,7 +2671,13 @@ impl Registry {
                     .as_ref()
                     .is_none_or(|allowed| allowed.contains(t.name()))
             })
-            .map(|t| t.spec())
+            .map(|t| {
+                if checks {
+                    t.spec()
+                } else {
+                    t.spec_without_checks()
+                }
+            })
             .collect()
     }
 

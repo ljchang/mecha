@@ -1,7 +1,7 @@
 # Waits: a task that stops until something happens
 
 **Status as of 2026-12-23.** The owner agreed to this design in
-conversation. Part 1, custom checks (2a), reply waits (3) and schedule checks (4) are built. Section 7 records the decisions and defaults.
+conversation. Part 1, custom checks (2a), reply waits (3) and schedule checks (4), including chat proposals, are built. Section 7 records the decisions and defaults.
 
 The owner said "tasks might require emailing and waiting for a response"
 and described a custom check as "just a trigger doing something
@@ -209,8 +209,10 @@ nobody has been asked.
 A task that is waiting is not waiting on the owner, and the board, the
 card and Autopilot say which.
 
-**Schedules** (part 4, built) take the same custom checks. The first
-reading starts a run so the owner sees the schedule work. A change
+**Schedules** (part 4, built) take the same custom checks. In chat,
+`propose_job` takes `watching` and `program` together. Accepting the
+unchanged proposal seeds the reading already shown. For a hand-written
+or edited definition the first reading starts a run. A change
 starts one with both readings quoted. Only a confirmed model response
 advances the baseline. A retry takes the original sample. An equal
 reading accounts for its slot as `unchanged` without a model. Contiguous
@@ -253,5 +255,5 @@ owner's act or three consecutive failed checks bring the owner in.
 4. **Schedule checks built.** The CLI and Autopilot accept owner-written
    checks. CLI add and web saves compare two samples. Try it takes one.
    Stop during a check closes the slot before a model starts. The doctor
-   reports a continuing failure streak after its one bell. Proposed
-   jobs still carry no check.
+   reports a continuing failure streak after its one bell. Checked
+   proposals share the task sampler and the job's existing auto rule.

@@ -1,6 +1,12 @@
 // Behaviour checks for Tasks → Jobs' helpers (src/lib/jobs.js).
 import { presetOf, cronOf, scheduleWords, slugFrom, validName, nextWords, atIn, proposedWords, proposedChip, OUTSIDE_WORDS, STARTERS, KINDS } from '../src/lib/jobs.js';
 
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { compile } from 'svelte/compiler';
+import { render } from 'svelte/server';
+import { watchDecision } from '../src/lib/watch-proposal.js';
+
 let pass = 0;
 let fail = 0;
 const t = (name, cond) => {
@@ -33,6 +39,9 @@ t('every kind has a label', KINDS.every(([k, l]) => k && l));
 t('words: daily', scheduleWords('0 7 * * *') === 'every day at 07:00');
 t('words: weekly', scheduleWords('0 15 * * 5') === 'Fridays at 15:00');
 t('words: hourly', scheduleWords('5 * * * *') === 'every hour at :05');
+t('words: a step that divides the hour', scheduleWords('*/15 * * * *') === 'every 15 minutes' && scheduleWords('* * * * *') === 'every minute');
+t('words: a step that divides the day', scheduleWords('0 */6 * * *') === 'every 6 hours at :00');
+t('words: an uneven step is shown as written', ['*/7 * * * *', '0 */5 * * *', '*/60 * * * *', '*/15 9 * * *', '*/15 * * * 1'].every((c) => scheduleWords(c) === `cron ${c}`));
 t('words: what it cannot say is shown as written', scheduleWords('0 7 1 * *') === 'cron 0 7 1 * *');
 
 t('a slug from a description', slugFrom('Draft replies — overnight!') === 'draft-replies-overnight');
@@ -54,6 +63,45 @@ t('a prompt nobody read says what every run pays for it', proposedWords('auto', 
 t('a job without the mark says nothing of outside content', !/outside content/.test(proposedWords('auto')) && !/outside content/.test(proposedWords('auto', false)));
 t('the chip names the mark', proposedChip('auto', true) === 'proposed · auto · read outside content' && proposedChip('auto') === 'proposed · auto' && proposedChip('owner') === 'proposed' && proposedChip(null, true) === null);
 t('every starter is complete and valid', STARTERS.every((s) => validName(s.name) && cronOf(s.preset) && s.prompt.length > 40));
+
+const source = file => readFileSync(new URL('../src/lib/' + file, import.meta.url), 'utf8');
+const watch = { id: 'work-a', pending: true, armed: true, reading: '14 items',
+  edit: { name: 'cart', description: 'Cart', watching: 'cart count', schedule: '0 * * * *', timezone: 'UTC',
+    prompt: 'Report', tools: ['mail_search'], program: 'mail_search()' } };
+const accept = watchDecision(watch, structuredClone(watch.edit), true);
+t('one tap accepts the stored watch by id', accept.url === '/api/proposals/proposedjobs/work-a/accept' &&
+  JSON.stringify(accept.body) === '{"read":true}');
+const edited = { ...watch.edit, program: "'new'" };
+const save = watchDecision(watch, edited, true);
+t('an edit sends the whole definition without the sample', JSON.stringify(save.body.edit) === JSON.stringify(edited) && !JSON.stringify(save.body).includes('14 items'));
+const two = { ...watch, edit: { ...watch.edit, tools: ['a', 'b'] } };
+t('reticking a read is not an edit', !watchDecision(two, { ...two.edit, tools: ['b', 'a'] }, true).body.edit);
+t('dropping a read is an edit', watchDecision(two, { ...two.edit, tools: ['b'] }, true).body.edit.tools.join() === 'b');
+const reject = watchDecision(watch, edited, false, '  stop  ');
+t('reject sends only a reason and read flag', reject.body.reason === 'stop' && !reject.body.edit);
+t('both views share the card and chat fetches the proposal', ['Chat.svelte','Proposals.svelte'].every(file => source(file).includes('<WatchProposal')) &&
+  source('Chat.svelte').includes("case 'proposed_jobs'") && source('Chat.svelte').includes('/api/proposals/proposedjobs/'));
+registerHooks({
+  load(url, context, next) {
+    if (!url.endsWith('.svelte')) return next(url, context);
+    const component = compile(readFileSync(new URL(url), 'utf8'), { filename: url, generate: 'server' });
+    return { format: 'module', shortCircuit: true, source: component.js.code };
+  },
+});
+const { default: Card } = await import('../src/lib/WatchProposal.svelte');
+const draw = card => render(Card, { props: { card } }).body;
+const html = draw({ ...watch, reads: 'The check and job can read your mail.' });
+const positions = ['conversation read outside content', 'cart count', 'every hour', 'Report', '14 items',
+  '<details>', 'Show the check', 'mail_search()', '</details>', 'read your mail', 'mail_search</p>', 'Accept', 'Edit']
+  .map(part => html.indexOf(part));
+t('warning, review order, collapsed program and allowed reads precede the decision',
+  positions.every((p, i) => p >= 0 && (!i || positions[i - 1] < p)));
+const outside = draw({ ...watch, armed: false, outside: true, reading: '<script>bad</script>' });
+t('outside reading is quoted separately from the authorship warning',
+  !outside.includes('conversation read outside content') && outside.includes('outside content') &&
+  outside.includes('&lt;script') && !outside.includes('<script>'));
+t('a stale offer cannot be accepted', !draw({ ...watch, pending: false }).includes('Accept'));
+t('the owner can narrow reads', source('WatchProposal.svelte').includes('bind:group={fields.tools}'));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
