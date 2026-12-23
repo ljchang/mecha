@@ -4826,7 +4826,9 @@ the vault then runs from boot.
   that any process of the owner's could enrol a key of its own and approve.
 - **Unsigned, the page gives its own files and nothing of the vault's.** A
   signature opens the listing for ten minutes; its token is a header, kept
-  in the page's memory, and changes nothing by itself. No answer sets a
+  in the page's memory, and changes nothing that is there. With it alone a
+  password can be added, which is used for nothing until it is approved; the
+  value is the whole body of its request, never inside JSON. No answer sets a
   cookie, since a cookie is the host's whatever the port.
 - **The port is what separates it from the web app**, so an address without
   one is refused (`Door::at`).

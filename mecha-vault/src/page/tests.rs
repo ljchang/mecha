@@ -78,6 +78,22 @@ impl Site {
         (answer.status().as_u16(), answer.json().await.unwrap())
     }
 
+    async fn add_at(&self, token: &str, entry: &Value, value: &str) -> (u16, Value) {
+        let answer = self
+            .http
+            .post(format!("{}/api/add", self.url))
+            .header("host", "host.example.ts.net:8445")
+            .header("origin", AT)
+            .header("content-type", "application/octet-stream")
+            .header(TOKEN, token)
+            .header(ENTRY, URL_SAFE_NO_PAD.encode(entry.to_string()))
+            .body(value.to_string())
+            .send()
+            .await
+            .unwrap();
+        (answer.status().as_u16(), answer.json().await.unwrap())
+    }
+
     /// The challenge a begun act gave, as the vault holds it.
     fn challenge(&self, said: &Value) -> Challenge {
         let text = said["challenge"].as_str().unwrap();
@@ -174,6 +190,78 @@ async fn an_enrolled_device_opens_approves_and_removes() {
     assert_eq!(site.listing(&token).await["entries"], json!([]));
 }
 
+/// Typed on the page, kept sealed, and in nothing the page is told.
+#[tokio::test]
+async fn a_password_is_added_on_the_page_and_never_comes_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site(tmp.path()).await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let entry = json!(password("me@example.org"));
+    let (status, said) = site.add_at(&token, &entry, CANARY).await;
+    assert_eq!((status, &said["added"]), (200, &json!("acme/password")));
+    assert_eq!(
+        site.standing(),
+        Standing::Unapproved,
+        "added is not approved"
+    );
+    let handle = Handle::new("acme", Kind::Password).unwrap();
+    site.service.with_store(|s, _, _| s.check(&handle)).unwrap();
+    // It is not replaced by adding again, nor is the value in any answer.
+    let mut answers = vec![site.listing(&token).await];
+    let (status, said) = site.add_at(&token, &entry, CANARY).await;
+    assert_eq!(status, 409, "{said}");
+    answers.push(said);
+    let mut other = entry.clone();
+    for (field, bad) in [
+        ("handle", json!("acme/api_token")),
+        ("handle", json!("Not A Handle/password")),
+        ("origins", json!(["http://acme.example"])),
+        ("origins", json!([])),
+    ] {
+        other["handle"] = json!("other/password");
+        other["origins"] = entry["origins"].clone();
+        other[field] = bad;
+        let (status, said) = site.add_at(&token, &other, CANARY).await;
+        assert!(status == 400 || status == 409, "{field}: {status}");
+        answers.push(said);
+    }
+    other["handle"] = json!("other/password");
+    other["origins"] = entry["origins"].clone();
+    assert_eq!(site.add_at(&token, &other, "").await.0, 400, "no value");
+    for said in answers {
+        assert!(!said.to_string().contains(CANARY), "{said}");
+    }
+    let mut files = 0;
+    for file in std::fs::read_dir(tmp.path().join("vault")).unwrap() {
+        let text = std::fs::read(file.unwrap().path()).unwrap();
+        assert!(!String::from_utf8_lossy(&text).contains(CANARY));
+        files += 1;
+    }
+    assert_eq!(files, 2, "the entry and the passkeys");
+}
+
+/// Anyone may ask to open. However often they do, a prompt the owner is
+/// answering for something else is still good.
+#[tokio::test]
+async fn a_flood_of_openings_takes_away_no_other_prompt() {
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site(tmp.path()).await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let invite = json!({ "act": "invite" });
+    let (_, said) = site.ask("/api/begin", &token, &invite).await;
+    for _ in 0..HELD + 5 {
+        let open = json!({ "act": "open" });
+        assert_eq!(site.ask("/api/begin", "", &open).await.0, 200);
+    }
+    assert_eq!(site.door.held().asked.len(), HELD + 1);
+    let body = site.signed(&phone, &said);
+    assert_eq!(site.ask("/api/finish", &token, &body).await.0, 200);
+}
+
 /// The gate's line: an unsigned request opens nothing.
 #[tokio::test]
 async fn unsigned_nothing_of_the_vaults_is_told_or_changed() {
@@ -189,6 +277,10 @@ async fn unsigned_nothing_of_the_vaults_is_told_or_changed() {
     let act = json!({ "act": "approve", "handle": "acme/password", "shown": shown,
         "definition": null });
     for token in ["", "made-up"] {
+        let (status, _) = site
+            .add_at(token, &json!(password("x@example.org")), CANARY)
+            .await;
+        assert_eq!(status, 401);
         assert_eq!(site.ask("/api/listing", token, &json!({})).await.0, 401);
         assert_eq!(site.ask("/api/begin", token, &act).await.0, 401);
         let invite = json!({ "act": "invite" });
@@ -375,6 +467,7 @@ async fn no_answer_sets_a_cookie_or_can_be_framed_or_kept() {
         (site.post("/api/enrol/begin").body("{}"), 400),
         (site.post("/api/enrol/finish").body("{}"), 400),
         (site.post("/api/elsewhere").body("{}"), 404),
+        (site.post("/api/add").header(TOKEN, &token).body("{}"), 403),
         (site.post("/api/begin").body("x".repeat(MAX_BODY + 1)), 413),
         // Another page's script, and a form, which needs no permission.
         (

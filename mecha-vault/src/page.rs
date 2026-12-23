@@ -13,15 +13,20 @@
 //!   kept in the page's memory and sent as a header. No answer sets a
 //!   cookie: a cookie is the host's whatever the port, so the web app
 //!   could read it.
-//! - *The token changes nothing.* Approving, removing, inviting and
-//!   forgetting each take a signature of their own.
+//! - *The token changes nothing that is there.* Approving, removing,
+//!   inviting and forgetting each take a signature of their own. With the
+//!   token alone an entry can be added, which gives whoever adds it
+//!   nothing: it is used for nothing until it is approved (§3).
+//! - *A value typed on the page is the whole body of its request*, never
+//!   inside JSON, as on the vault's socket. The page never gets one back.
 //! - *What is signed is an [`Act`] and carries what was shown*, so an
 //!   entry made anew in between is not the one approved.
 
 use crate::definition::Definitions;
-use crate::entry::{Digest, Handle, Invalid};
+use crate::entry::{Digest, Handle, Invalid, Kind, NewEntry};
 use crate::passkey::{enrolled, proven, Challenge, Enrolment, Page, Signed};
-use crate::proto::Response as Answer;
+use crate::proto::{Request as Asks, Response as Answer};
+use crate::seal::Secret;
 use crate::service::{approve, Service};
 use crate::store::{Enrolled, Refusal, Store};
 use crate::words;
@@ -39,18 +44,23 @@ use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
+use zeroize::Zeroize;
 
 /// How long a code to enrol with is good for.
 const INVITED: Duration = Duration::from_secs(10 * 60);
 /// How many wrong codes end an invitation. A code is 50 bits, so this is
 /// for the log's sake and not what keeps a guess out.
 const TRIES: u32 = 10;
-/// How long a browser has to answer a challenge.
-const ASKED: Duration = Duration::from_secs(2 * 60);
+/// How long a browser has to answer a challenge: enough to pick up a phone
+/// and point it at a code on another screen.
+const ASKED: Duration = Duration::from_secs(5 * 60);
 /// How long one signature shows the listing for.
 const OPEN: Duration = Duration::from_secs(10 * 60);
 /// The most challenges, and the most open listings, held at once. The
-/// oldest gives way, so asking without answering fills nothing.
+/// oldest gives way, so asking without answering fills nothing. Anyone who
+/// reaches the port may ask to open, so those give way only to each other:
+/// a flood of them can keep the owner from opening the page, and cannot
+/// take away a prompt the owner is already answering for anything else.
 const HELD: usize = 64;
 /// The largest request there is: a browser's answer to an enrolment.
 const MAX_BODY: usize = 64 * 1024;
@@ -61,6 +71,8 @@ const CONNECTIONS: usize = 32;
 const MAX_NAME: usize = 60;
 
 const TOKEN: &str = "x-vault-token";
+/// What is being added, as base64url of its JSON, beside its value.
+const ENTRY: &str = "x-vault-entry";
 /// Crockford's: none of I, L, O and U.
 const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -101,6 +113,13 @@ enum Asking {
         invitation: Digest,
     },
     Act(Act),
+}
+
+impl Asking {
+    /// Whether anyone at all could have asked it.
+    fn by_anyone(&self) -> bool {
+        matches!(self, Asking::Act(Act::Open))
+    }
 }
 
 struct Asked {
@@ -234,8 +253,11 @@ impl Door {
         let now = (self.now)();
         let mut held = self.held();
         held.asked.retain(|a| a.until > now);
-        if held.asked.len() >= HELD {
-            held.asked.remove(0);
+        let alike = |a: &Asked| a.asking.by_anyone() == asking.by_anyone();
+        if held.asked.iter().filter(|a| alike(a)).count() >= HELD {
+            if let Some(oldest) = held.asked.iter().position(alike) {
+                held.asked.remove(oldest);
+            }
         }
         held.asked.push(Asked {
             challenge,
@@ -398,6 +420,37 @@ impl Door {
     }
 }
 
+/// Adds a password. A token's entry says which requests it may go on, and
+/// is made at the terminal, where that can be read closely.
+fn add(service: &Service, entry: Option<&HeaderValue>, value: Bytes) -> Result<Value, Refused> {
+    let secret = Secret::new(value.to_vec());
+    // The vault's own copy is wiped when it goes. This one is wiped too,
+    // where nothing else holds it.
+    if let Ok(mut value) = value.try_into_mut() {
+        value.zeroize();
+    }
+    let unread = || Refused::new(400, "that request cannot be read");
+    let entry = entry
+        .and_then(|e| URL_SAFE_NO_PAD.decode(e).ok())
+        .ok_or_else(unread)?;
+    // The words for what is wrong are the entry's own and quote only it.
+    let entry: NewEntry =
+        serde_json::from_slice(&entry).map_err(|e| Refused::new(400, e.to_string()))?;
+    if entry.handle.kind() != Kind::Password {
+        return Err(Refused::new(400, "only a password is added on this page"));
+    }
+    let secret = secret.map_err(|e| Refused::new(400, e.to_string()))?;
+    let asked = Asks::Add {
+        entry,
+        secret_len: secret.expose().len(),
+    };
+    match service.answer(0, asked, Some(secret)) {
+        Answer::Added { entry } => Ok(json!({ "added": entry.handle })),
+        Answer::Refused { message, .. } => Err(Refused::new(409, message)),
+        _ => Err(Refused::new(500, "the vault answered out of turn")),
+    }
+}
+
 /// Everything the page shows, in the words the terminal uses.
 fn listing(store: &Store, definitions: &Definitions) -> Result<Value, Refused> {
     let listing = store.list()?;
@@ -514,8 +567,13 @@ impl Door {
         if !is(HOST, host) {
             return Err(Refused::new(421, "this is not the vault's address"));
         }
+        // Neither kind is one a plain form can send.
+        let kind = match request.uri().path() {
+            "/api/add" => "application/octet-stream",
+            _ => "application/json",
+        };
         if request.method() == Method::POST
-            && !(is(ORIGIN, self.origin()) && is(CONTENT_TYPE, "application/json"))
+            && !(is(ORIGIN, self.origin()) && is(CONTENT_TYPE, kind))
         {
             return Err(Refused::new(403, "that did not come from the vault's page"));
         }
@@ -527,6 +585,11 @@ impl Door {
         let method = request.method().clone();
         let path = request.uri().path().to_string();
         let token = request.headers().get(TOKEN).cloned();
+        let entry = request.headers().get(ENTRY).cloned();
+        // Before the value is read: one nobody may add is not taken in.
+        if path == "/api/add" {
+            self.is_open(token.as_ref())?;
+        }
         if method == Method::GET {
             return match path.as_str() {
                 "/" => Ok(out(200, "text/html; charset=utf-8", HTML)),
@@ -559,6 +622,7 @@ impl Door {
                 self.ask(Asking::Act(act), &digest)?
             }
             "/api/finish" => self.finish(service, read(&body)?)?,
+            "/api/add" => add(service, entry.as_ref(), body)?,
             "/api/listing" => {
                 self.is_open(token.as_ref())?;
                 service.with_store(|store, definitions, _| listing(store, definitions))?

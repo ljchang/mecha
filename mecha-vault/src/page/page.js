@@ -74,8 +74,43 @@ async function enrol(code, name) {
   });
 }
 
+// The address as the vault keeps it: where the page is, and none of what
+// follows, which can carry a search or a ticket.
+function origin(address) {
+  const url = new URL(address);
+  if (url.protocol !== "https:") throw new Error("The address has to start with https://");
+  return url.origin;
+}
+
+async function add() {
+  const entry = {
+    handle: `${$("vendor").value.trim()}/password`,
+    username: $("account").value.trim(),
+    origins: [origin($("address").value.trim())],
+    uses: [],
+    hops: [],
+    carried: null,
+  };
+  const answer = await fetch("/api/add", {
+    method: "POST",
+    headers: {
+      "content-type": "application/octet-stream",
+      "x-vault-token": token,
+      "x-vault-entry": encode(new TextEncoder().encode(JSON.stringify(entry))),
+    },
+    body: new TextEncoder().encode($("password").value),
+  });
+  const said = await answer.json();
+  if (answer.status === 401) close();
+  if (!answer.ok) throw new Error(said.error);
+  return said.added;
+}
+
 function close() {
   token = null;
+  // A password half typed is not left in a closed page.
+  $("add").reset();
+  $("adding").open = false;
   clearTimeout(closing);
   $("entries").replaceChildren();
   $("passkeys").replaceChildren();
@@ -167,6 +202,17 @@ $("enrol").addEventListener("submit", (event) => {
     await enrol($("code").value, $("name").value);
     $("enrol").reset();
     say("This device is set up. Open the vault with its passkey.");
+  });
+});
+
+$("add").addEventListener("submit", (event) => {
+  event.preventDefault();
+  run(async () => {
+    const added = await add();
+    $("add").reset();
+    $("adding").open = false;
+    await show();
+    say(`Added ${added}. Approve it to let the vault use it.`);
   });
 });
 

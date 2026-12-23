@@ -30,6 +30,17 @@
   <section id="opened" hidden>
     <h2>Entries</h2>
     <div id="entries"></div>
+    <details id="adding">
+      <summary>Add a password</summary>
+      <form id="add">
+        <label>A short name for the site <input id="vendor" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="acme" required></label>
+        <label>Its sign-in address <input id="address" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <label>Your account there <input id="account" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <label>Password <input id="password" type="password" autocomplete="off" required></label>
+        <p>The vault never shows a password again. It uses this one only after you approve it, and only at that address.</p>
+        <button>Add</button>
+      </form>
+    </details>
     <h2>Passkeys</h2>
     <div id="passkeys"></div>
     <button id="invite">Set up another device</button>
