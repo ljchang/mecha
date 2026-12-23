@@ -407,7 +407,7 @@ impl Door {
             let keys: Vec<_> = store.passkeys()?.into_iter().map(|k| k.key).collect();
             proven(&answer.signed, &self.page, &asked.challenge, &keys)
                 .map_err(|why| refused(why.to_string()))?;
-            self.done(act, store, definitions, now)
+            self.done(act, store, definitions, now, service.signings.clone())
         })
     }
 
@@ -417,6 +417,7 @@ impl Door {
         store: &Store,
         definitions: &Definitions,
         now: u64,
+        signings: crate::signing::Signings,
     ) -> Result<Value, Refused> {
         match act {
             Act::Open => {
@@ -475,7 +476,7 @@ impl Door {
                         "the vault has no browser here; run its installer with --site",
                     )
                 })?;
-                self.live.open(site, opener)
+                self.live.open(site, opener, signings)
             }
             Act::Invite => {
                 let code = self.invite().map_err(|why| Refused::new(500, why))?;

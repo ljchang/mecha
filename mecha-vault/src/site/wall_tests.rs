@@ -776,6 +776,7 @@ async fn a_sign_in_in_steps_ends_signed_in_or_with_the_owner() {
                 break why;
             }
             let login = Login {
+                entry: crate::entry::Digest([0; 32]),
                 origins: vec![base.clone()],
                 name: "me@example.org".into(),
                 password: Some(crate::seal::Secret::new(password.as_bytes().to_vec()).unwrap()),

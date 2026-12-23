@@ -4887,7 +4887,9 @@ not break. Only the live view opens a site; mecha has no tool for one yet.
   the start page whose account it shows. The asker gives a choice and
   nothing else: the entry, its origins and the account are the approval's
   and the enrolment's. A password is typed once in an attempt and so is a
-  code, since a second try is how an account gets locked. Every way out
+  code, since a second try is how an account gets locked, and one that
+  failed rests an hour however often mecha asks. Opening the live view ends
+  a sign-in that is waiting. Every way out
   closes the browser. mecha does not ask yet.
 - **A code from a seed** is `totp.rs`: a setup key or an `otpauth://totp/`
   address, checked against RFC 6238's own table.

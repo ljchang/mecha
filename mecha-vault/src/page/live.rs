@@ -73,7 +73,12 @@ impl Lives {
 
     /// Opens `site`, in place of a view already open. What a passkey was
     /// checked for is the caller's to have settled.
-    pub(super) fn open(&self, site: Site, opener: Opener) -> Result<Value, Refused> {
+    pub(super) fn open(
+        &self,
+        site: Site,
+        opener: Opener,
+        signings: crate::signing::Signings,
+    ) -> Result<Value, Refused> {
         let token: [u8; 32] = random().map_err(|why| Refused::new(500, why))?;
         let token = URL_SAFE_NO_PAD.encode(token);
         let given = Digest::of(token.as_bytes());
@@ -92,6 +97,7 @@ impl Lives {
             if let Some(State::Open(view)) = before.map(|l| l.state) {
                 let _ = view.end().await;
             }
+            signings.give_way(&site.name).await;
             let place = Place::of(&site);
             match opener(site, place).await {
                 Ok(view) => lives.watch(given, Arc::new(view), turn).await,

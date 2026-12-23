@@ -626,6 +626,8 @@ pub(crate) mod tests {
         pub(crate) asked: Arc<Mutex<Vec<(String, Value)>>>,
         /// Where its tab is, when not at the start page.
         pub(crate) at: Arc<Mutex<Option<String>>>,
+        /// What is found on its page to fill in, when that is asked.
+        pub(crate) page: Arc<Mutex<Option<Value>>>,
         /// What it says unasked, after its next answer.
         pub(crate) says: Arc<Mutex<Vec<Value>>>,
         /// How long it takes to close.
@@ -684,6 +686,10 @@ pub(crate) mod tests {
                     json!({"cssVisualViewport": {"clientWidth": 400, "clientHeight": 600}})
                 }
                 "Page.captureScreenshot" => json!({"data": "cGljdHVyZQ=="}),
+                "Runtime.callFunctionOn" => json!({"result": {"value": ""}}),
+                "Runtime.evaluate" if call["params"]["returnByValue"] == json!(true) => {
+                    json!({"result": {"value": *self.page.lock().unwrap()}})
+                }
                 "Runtime.evaluate" => {
                     json!({"result": {"value": self.signed.load(Ordering::SeqCst)}})
                 }

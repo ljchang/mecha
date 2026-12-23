@@ -908,7 +908,9 @@ async fn a_live_view_ends_when_nobody_looks_and_when_its_time_is_up() {
         let lives = live::Lives::default();
         let script = crate::site::view::tests::Script::default();
         let acme = crate::enrolled::tests::acme();
-        let said = lives.open(acme, scripted(&script)).unwrap();
+        let said = lives
+            .open(acme, scripted(&script), Default::default())
+            .unwrap();
         let token = HeaderValue::from_str(said["view"].as_str().unwrap()).unwrap();
         let token = lives.is(Some(&token)).unwrap();
         let screen = || read(br#"{"width":390,"height":640}"#).unwrap();
@@ -960,7 +962,9 @@ async fn a_browser_closes_whole_though_nobody_waits_for_it() {
         ..Default::default()
     };
     let acme = crate::enrolled::tests::acme();
-    let said = lives.open(acme, scripted(&script)).unwrap();
+    let said = lives
+        .open(acme, scripted(&script), Default::default())
+        .unwrap();
     let token = HeaderValue::from_str(said["view"].as_str().unwrap()).unwrap();
     let token = lives.is(Some(&token)).unwrap();
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -1064,6 +1068,49 @@ async fn a_site_is_signed_in_to_only_with_what_the_owner_approved() {
         .service
         .with_store(|s, _, _| s.list().unwrap().entries[0].counters.uses);
     assert_eq!(uses, 0);
+    // Waiting for a choice, and the owner opens the site: the owner has it.
+    script.signed.store(false, Ordering::SeqCst);
+    script.closed.store(false, Ordering::SeqCst);
+    *script.page.lock().unwrap() = Some(json!({
+        "origin": "https://acme.example", "fields": [{ "kind": "password" }], "presses": [],
+    }));
+    let said = sign_in().await;
+    let proto::Response::SignIn {
+        step: Step::Choose { turn, .. },
+    } = said
+    else {
+        panic!("{said:?}");
+    };
+    assert!(
+        matches!(sign_in().await, proto::Response::Refused { .. }),
+        "one at a time"
+    );
+    site.service.signings.give_way("other").await;
+    assert!(!script.closed.load(Ordering::SeqCst));
+    site.service.signings.give_way("acme").await;
+    assert!(script.closed.load(Ordering::SeqCst));
+    let password = || crate::site::signin::Form {
+        password: Some(0),
+        ..Default::default()
+    };
+    let over = site.service.sign_in_with(&turn, &password()).await;
+    assert!(matches!(over, proto::Response::Refused { .. }));
+    // A password that did not sign in is not typed again by asking again,
+    // and its place is not taken out of the store to find that out.
+    for (typed, says) in [(1, "may be wrong"), (1, "not tried again yet")] {
+        let proto::Response::SignIn {
+            step: Step::Choose { turn, .. },
+        } = sign_in().await
+        else {
+            panic!("no choice");
+        };
+        let why = owner(site.service.sign_in_with(&turn, &password()).await);
+        assert!(why.contains(says), "{why}");
+        let uses = site
+            .service
+            .with_store(|s, _, _| s.list().unwrap().entries[0].counters.uses);
+        assert_eq!(uses, typed);
+    }
     // A choice for a sign-in that is over goes nowhere.
     let late = site.service.sign_in_with("x", &Default::default()).await;
     assert!(matches!(late, proto::Response::Refused { .. }));
