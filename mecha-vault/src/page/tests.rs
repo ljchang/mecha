@@ -317,6 +317,28 @@ async fn a_site_is_enrolled_as_it_was_shown() {
         .contains("not one of its hosts"));
 }
 
+/// The first build with a page wrote `keys` and this mark. A phone set up
+/// then still opens the vault.
+#[test]
+fn passkeys_kept_by_the_first_build_are_still_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let key = || Key::from_bytes(&[1; 32]).unwrap();
+    let store = Store::open(&tmp.path().join("v"), key()).unwrap();
+    let page = crate::passkey::Page::parse(AT).unwrap();
+    let challenge = crate::passkey::Challenge::of(&[7; 32], &Digest::of(b"enrol"));
+    let made = device(b"phone").enrol(&challenge);
+    let kept = vec![Enrolled {
+        key: crate::passkey::enrolled(&made, &page, &challenge).unwrap(),
+        name: "My phone".into(),
+        at: 1,
+    }];
+    let mut record = b"mecha-vault passkeys v1\0".to_vec();
+    record.extend(serde_json::to_vec(&kept).unwrap());
+    let file = json!({ "version": 1, "keys": kept, "mark": key().mark(&record) });
+    std::fs::write(store.dir().join("passkeys.json"), file.to_string()).unwrap();
+    assert_eq!(store.passkeys().unwrap(), kept);
+}
+
 /// A site that does not fit is refused and the ones there stay readable;
 /// and one list's file is not the other's.
 #[test]

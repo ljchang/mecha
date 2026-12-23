@@ -113,14 +113,17 @@ pub struct Enrolled {
 #[serde(deny_unknown_fields)]
 struct MarkedFile<T> {
     version: u32,
+    /// `keys` is what the first build with a page called it.
+    #[serde(alias = "keys")]
     list: Vec<T>,
     mark: String,
 }
 
-/// What such a file is called, which is in its mark: one is never read as
-/// another.
-const KEYS_FILE: &str = "passkeys.json";
-const SITES_FILE: &str = "sites.json";
+/// What such a list is called: its file's name before `.json`, and in its
+/// mark, so one is never read as another. The words are on disk, so a list
+/// keeps its own.
+const PASSKEYS: &str = "passkeys";
+const SITES: &str = "sites";
 /// The most passkeys there are. An owner has a few devices.
 pub const MAX_PASSKEYS: usize = 20;
 /// The most sites. With lists as long as they may be fewer fit in the
@@ -347,11 +350,11 @@ impl Store {
     ) -> Result<Vec<T>, Refusal> {
         let unreadable = |why: String| {
             Refusal::Unreadable(Unreadable {
-                file: name.into(),
+                file: format!("{name}.json"),
                 why,
             })
         };
-        let text = match read_capped(&self.dir.join(name)) {
+        let text = match read_capped(&self.dir.join(format!("{name}.json"))) {
             Ok(text) => text,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(unreadable(e.to_string())),
@@ -371,7 +374,7 @@ impl Store {
     }
 
     fn keep_marked<T: Serialize>(&self, name: &str, list: Vec<T>) -> Result<(), Refusal> {
-        let path = self.dir.join(name);
+        let path = self.dir.join(format!("{name}.json"));
         let file = MarkedFile {
             version: VERSION,
             mark: self.key.mark(&marked_record(name, &list)?),
@@ -383,7 +386,7 @@ impl Store {
 
     /// The sites the owner enrolled.
     pub fn sites(&self) -> Result<Vec<Site>, Refusal> {
-        self.marked_list(SITES_FILE)
+        self.marked_list(SITES)
     }
 
     /// Enrols a site, in place of the one the owner was shown under that
@@ -408,7 +411,7 @@ impl Store {
             None => sites.push(site),
         }
         sites.sort_by(|a, b| a.name.cmp(&b.name));
-        self.keep_marked(SITES_FILE, sites)
+        self.keep_marked(SITES, sites)
     }
 
     /// Takes a site off the list, if it is the one that was shown.
@@ -421,12 +424,12 @@ impl Store {
                 "the site {name} is not as it was shown; look at it again"
             )));
         }
-        self.keep_marked(SITES_FILE, sites)
+        self.keep_marked(SITES, sites)
     }
 
     /// The enrolled passkeys.
     pub fn passkeys(&self) -> Result<Vec<Enrolled>, Refusal> {
-        self.marked_list(KEYS_FILE)
+        self.marked_list(PASSKEYS)
     }
 
     /// Adds a passkey. The caller has proof the owner is the one asking.
@@ -439,7 +442,7 @@ impl Store {
             )));
         }
         keys.push(new);
-        self.keep_marked(KEYS_FILE, keys)
+        self.keep_marked(PASSKEYS, keys)
     }
 
     /// Forgets a passkey, under the same proof.
@@ -450,7 +453,7 @@ impl Store {
         if keys.len() == before {
             return Err(Refusal::Store("no passkey with that id is enrolled".into()));
         }
-        self.keep_marked(KEYS_FILE, keys)
+        self.keep_marked(PASSKEYS, keys)
     }
 
     /// How many entry files the directory holds.
