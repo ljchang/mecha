@@ -56,14 +56,15 @@ order for both designs from here. Open work:
   notes, the "now" mark and the working status was exercised on a
   scratch schema-33 graph only. The bell, the page and the board were
   seen in a browser on the live server, read-only.
-- **Installed at `428b1800e` on 2026-12-23 (10:48 UTC), built with
+- **Installed at `f55288728` on 2026-12-23 (17:34 UTC), built with
   `memory-prototype`; the web bundle is a build of the same commit.**
   Everything below is in it unless it says otherwise. The Autopilot,
   Results and question pages have not been walked in a browser against
   an install, and the second machine still runs an older scheduler,
   which ignores a pause set here.
 - **A task can wait, and a schedule can run only on a change**
-  (#1213, #1214, #1216, #1218, #1223, #1224, #1226, #1230, #1231;
+  (#1213, #1214, #1216, #1218, #1223, #1224, #1226, #1230, #1231,
+  #1233, #1236, #1238;
   `TASK-WAITS-DESIGN.md`; HISTORY has the entry and what was seen live).
   Open in it:
   - **An accepted watch from chat has not been seen to stay quiet
@@ -74,8 +75,15 @@ order for both designs from here. Open work:
     and one model** (#1233: 1 of 16 usable before, 16 of 16 after, on
     made-up data). There is no eval case for it, and `wait_for` has the
     larger limit and not the wording.
-  - **A fixed web address cannot be watched** (part 2b). It needs a
-    ruling on which addresses a check may fetch with no one asking.
+  - **A page behind a robot check, a login or JavaScript is not told
+    apart from the page** where the site answers with ordinary text:
+    the check reads the notice. The card shows what it saw; nothing
+    else catches it.
+  - **A page watch from chat nearly always waits for the owner's tap.**
+    Recall at the start of a chat arms private data and opening the page
+    arms outside content, and auto holds an address after both
+    (the owner's ruling of 2026-12-23). They were told the effect that
+    day and have not said whether to change it.
   - **A watch from chat cannot read a file in the chat's folder**: its
     job has a folder of its own (`EmptyFolder`). The CLI's
     `--workspace` is the way to watch a local file.
@@ -3202,7 +3210,7 @@ binary is absent |
 ## Environment as left
 
 **2026-12-23, what is installed:** `mecha --version` reads `mecha 0.1.25
-(git 428b1800e)`, installed at 10:48Z with `--features memory-prototype`;
+(git f55288728)`, installed at 17:34Z with `--features memory-prototype`;
 `mecha-mail` and its siblings were installed with it, `deployed-local`
 names the same commit, and the web bundle is a build of it, read through
 the 8443 door. `mecha-slack`, `mecha-triggers`, `mecha-drain`,

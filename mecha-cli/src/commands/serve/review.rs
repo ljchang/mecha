@@ -1006,18 +1006,33 @@ pub(super) async fn self_json_input_within(
 }
 
 pub(crate) async fn json_child_within(
-    mut cmd: tokio::process::Command,
+    cmd: tokio::process::Command,
     secs: u64,
     input: Option<&str>,
 ) -> anyhow::Result<serde_json::Value> {
-    use tokio::io::AsyncWriteExt;
+    json_child_reply(cmd, secs, input, None).await
+}
+
+/// Read a large, typed reply without building an intermediate JSON tree.
+/// For bounded replies discard diagnostics and stop the group on overflow.
+pub(crate) async fn json_child_reply<T: serde::de::DeserializeOwned>(
+    mut cmd: tokio::process::Command,
+    secs: u64,
+    input: Option<&str>,
+    limit: Option<usize>,
+) -> anyhow::Result<T> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     cmd.stdin(if input.is_some() {
         std::process::Stdio::piped()
     } else {
         std::process::Stdio::null()
     })
     .stdout(std::process::Stdio::piped())
-    .stderr(std::process::Stdio::piped())
+    .stderr(if limit.is_some() {
+        std::process::Stdio::null()
+    } else {
+        std::process::Stdio::piped()
+    })
     .kill_on_drop(true)
     .process_group(0);
     let mut child = cmd.spawn()?;
@@ -1046,6 +1061,26 @@ pub(crate) async fn json_child_within(
             }
             Ok::<_, std::io::Error>(())
         };
+        if let Some(limit) = limit {
+            let mut stdout = child
+                .stdout
+                .take()
+                .expect("piped stdout")
+                .take(limit as u64 + 1);
+            let read = async {
+                let mut bytes = Vec::new();
+                if stdout.read_to_end(&mut bytes).await? > limit {
+                    return Err(std::io::Error::other("child reply exceeds the limit"));
+                }
+                Ok(bytes)
+            };
+            let ((), stdout, status) = tokio::try_join!(write, read, child.wait())?;
+            return Ok(std::process::Output {
+                stdout,
+                status,
+                stderr: Vec::new(),
+            });
+        }
         let (written, output) = tokio::join!(write, child.wait_with_output());
         let output = output?;
         if output.status.success() {

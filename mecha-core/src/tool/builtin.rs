@@ -1166,22 +1166,27 @@ pub(crate) async fn fetch_vetted(url: &str, ctx: &ToolCtx) -> Result<Fetched> {
         }
     };
 
+    Ok(chat_response(resp).await)
+}
+
+async fn chat_response(resp: reqwest::Response) -> Fetched {
     if resp.status().is_redirection() {
         let target = resp
             .headers()
             .get("location")
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
-        return Ok(Fetched::Redirect {
+        return Fetched::Redirect {
             status: resp.status(),
             target,
-        });
+        };
     }
 
     let status = resp.status();
     // Read at most one byte past the cap, then stop — `.text()` buffers
     // however much the server chooses to send, and the server is the
     // untrusted side of this call. The notice below marks the cut.
+    let format = page::TextFormat::from_headers(resp.headers());
     let length = resp.content_length();
     let mut whole = true;
     let mut raw: Vec<u8> = Vec::new();
@@ -1193,10 +1198,10 @@ pub(crate) async fn fetch_vetted(url: &str, ctx: &ToolCtx) -> Result<Fetched> {
                 // A body that broke partway is still what the far end
                 // sent — a malformed chunk, a bad encoding — and the
                 // conversation may already hold part of a hostile page.
-                return Ok(Fetched::Done(
+                return Fetched::Done(
                     ToolOutput::err(format!("reading the response body failed: {e}"))
                         .from_outside(),
-                ));
+                );
             }
         }
         if raw.len() > MAX_OUTPUT_BYTES {
@@ -1204,7 +1209,10 @@ pub(crate) async fn fetch_vetted(url: &str, ctx: &ToolCtx) -> Result<Fetched> {
             break;
         }
     }
-    let (body, shown) = lossy_prefix(&raw, MAX_OUTPUT_BYTES);
+    let (body, shown) = match format {
+        Some(format) => format.chat_prefix(&raw),
+        None => lossy_prefix(&raw, MAX_OUTPUT_BYTES),
+    };
     // **The cut is said first**, as `fs_read`'s is: the dispatch keeps a
     // result's head, and a note after the body moved into the spill file.
     // The size is what is known, never the bytes held: a read that stopped
@@ -1227,7 +1235,7 @@ pub(crate) async fn fetch_vetted(url: &str, ctx: &ToolCtx) -> Result<Fetched> {
     };
     // The body is third-party content even on a 4xx — an injection hides
     // just as well in an error page.
-    Ok(Fetched::Done(ToolOutput {
+    Fetched::Done(ToolOutput {
         deferred: None,
         program: None,
         reads: Vec::new(),
@@ -1239,7 +1247,7 @@ pub(crate) async fn fetch_vetted(url: &str, ctx: &ToolCtx) -> Result<Fetched> {
         not_dispatched: false,
         closes: None,
         image: None,
-    }))
+    })
 }
 
 /// Also checked before a chat offers a sample, without doing DNS.

@@ -3420,10 +3420,10 @@ impl Interpreter for Script {
     }
     async fn start_with_page(
         &self,
-        _source: &str,
+        source: &str,
         externals: &[String],
         _files: crate::interpreter::FileTools,
-        page: Option<String>,
+        page: Option<Page>,
         _cancel: tokio_util::sync::CancellationToken,
     ) -> Result<(Box<dyn Program>, Step)> {
         self.started_with.lock().unwrap().push(externals.to_vec());
@@ -3432,7 +3432,13 @@ impl Interpreter for Script {
             at: 0,
             externals: externals.to_vec(),
         };
-        let step = run.next(page.map_or(Value::Null, Value::String));
+        let step = run.next(page.map_or(Value::Null, |input| {
+            Value::String(match source {
+                "page_text" => input.page_text,
+                "''" => String::new(),
+                _ => input.page,
+            })
+        }));
         Ok((Box::new(run), step))
     }
 }
@@ -4759,6 +4765,19 @@ async fn checked_proposal_uses_the_live_gate_and_stores_only_a_stable_reading() 
         for key in ["watching", "program"] {
             assert!(tool.input_schema()["properties"][key]["description"].is_string());
         }
+        let schema = tool.input_schema();
+        let address = schema["properties"]["address"]["description"]
+            .as_str()
+            .unwrap();
+        for detail in [
+            "decoded body",
+            "opened this address",
+            "page_text",
+            "extracted text",
+            "non-HTML",
+        ] {
+            assert!(address.contains(detail), "{address}");
+        }
         assert!(tool.description().contains("wait_for"));
         agent.registry_mut().insert(Arc::new(tool));
         let mut convo = crate::agent::Conversation::user("watch");
@@ -5446,9 +5465,12 @@ impl PageReader for Pages {
         &self,
         address: &str,
         _: &crate::config::SecurityConfig,
-    ) -> Result<String, crate::wait::Failure> {
+    ) -> Result<Page, crate::wait::Failure> {
         self.0.lock().unwrap().push(address.to_owned());
-        Ok("hostile text".to_owned())
+        Ok(Page {
+            page: "hostile text".to_owned(),
+            page_text: "hostile text".to_owned(),
+        })
     }
 }
 
@@ -5555,7 +5577,11 @@ async fn page_proposal_uses_the_live_send_gate_before_either_sample() {
         "outside-ok",
     ] {
         let mut agent = agent_over(
-            registry_of(vec![Arc::new(Fake::mail("mail_search", "14 items"))]),
+            registry_of(vec![
+                Arc::new(Fake::mail("mail_search", "14 items")),
+                Arc::new(Fake::read("page", "collision")),
+                Arc::new(Fake::read("page_text", "collision")),
+            ]),
             vec![],
         );
         agent.ctx_mut().recorded_session = Some("chat".into());
@@ -5643,7 +5669,7 @@ async fn page_proposal_uses_the_live_send_gate_before_either_sample() {
                 .iter()
                 .all(|names| !names
                     .iter()
-                    .any(|n| matches!(n.as_str(), "http_fetch" | "page"))));
+                    .any(|n| matches!(n.as_str(), "http_fetch" | "page" | "page_text"))));
             if case == "attempt" {
                 assert!(out.is_error && store.items().unwrap().is_empty());
                 continue;
@@ -5670,6 +5696,9 @@ async fn page_proposal_uses_the_live_send_gate_before_either_sample() {
         if calls.is_empty() {
             assert!(check.reading.is_none() && !out.external);
             assert!(out.content.contains("has not visited"));
+            assert!(out.content.contains("NOT tried on the page"));
+            assert!(out.content.contains("open the address in this chat"));
+            assert!(out.content.contains("test the program with `code`"));
         } else {
             let reading = check.reading.unwrap();
             assert!(reading.taint.untrusted && out.external && convo.taint.untrusted);
@@ -5695,6 +5724,97 @@ async fn page_proposal_uses_the_live_send_gate_before_either_sample() {
     }
 }
 
+struct HtmlPage(&'static str);
+
+#[async_trait]
+impl PageReader for HtmlPage {
+    async fn fetch(
+        &self,
+        _: &str,
+        _: &crate::config::SecurityConfig,
+    ) -> Result<Page, crate::wait::Failure> {
+        let response = http::Response::builder()
+            .header("content-type", "text/html")
+            .body(self.0)
+            .unwrap();
+        crate::tool::builtin::page::body(response.into()).await
+    }
+}
+
+async fn check_html(
+    interpreter: Arc<dyn Interpreter>,
+    html: &'static str,
+    program: &str,
+) -> crate::wait::CheckOutcome {
+    let checker = Checker::new(&Registry::new(), |_| false, interpreter)
+        .with_page_reader(Arc::new(HtmlPage(html)));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let host = HostCalls::new(tx, "sample", 0);
+    let ctx = ToolCtx::default();
+    tokio::select! {
+        outcome = checker.run(program, &host, &ctx, None, Some("https://example.org/")) => outcome,
+        () = async {
+            while let Some(request) = rx.recv().await {
+                let HostRequest::Reach {reply, ..} = request else {
+                    panic!("a page program cannot call the host");
+                };
+                reply.send(Ok(vec![])).unwrap();
+            }
+        } => panic!("host channel closed"),
+    }
+}
+
+#[tokio::test]
+async fn page_empty_requires_both_an_empty_reading_and_no_extracted_text() {
+    use crate::wait::Failure;
+    let script: Arc<dyn Interpreter> = Arc::new(Script::new(vec![]));
+    let html = "<script>var stock = 2</script>";
+    let raw = check_html(script.clone(), html, "page").await.unwrap();
+    assert_eq!(raw.text, html);
+    assert!(raw.taint.untrusted);
+    let failure = check_html(script.clone(), html, "page_text")
+        .await
+        .unwrap_err();
+    assert_eq!(failure, Failure::PageEmpty);
+    assert!(failure.reason().contains("JavaScript"));
+    assert_eq!(
+        check_html(script, "<p>stock</p>", "''").await.unwrap_err(),
+        Failure::Empty
+    );
+}
+
+#[cfg(feature = "monty")]
+#[tokio::test]
+async fn page_link_program_matches_code_on_the_same_html() {
+    let Some(interpreter) = monty().await else {
+        return;
+    };
+    let html = r#"<p><a href="/posts/42">New post</a></p>"#;
+    let program = r#"page.split('href="')[1].split('"')[0]"#;
+    // In chat the model supplies the body it opened. The check binds it.
+    let agent = with_code(vec![], interpreter.clone());
+    let source = format!("page = {html:?}\n{program}");
+    let (answer, _) = run(&agent, &source).await;
+    assert!(!answer.is_error, "{}", answer.content);
+    let raw = check_html(interpreter.clone(), html, program)
+        .await
+        .unwrap();
+    assert_eq!(raw.text, "/posts/42");
+    assert_eq!(answer.content.trim(), format!("'{}'", raw.text));
+    let text = check_html(interpreter.clone(), html, "page_text")
+        .await
+        .unwrap();
+    assert_eq!(text.text, "New post");
+    for call in ["page()", "page_text()"] {
+        assert_eq!(
+            check_html(interpreter.clone(), html, call)
+                .await
+                .unwrap_err(),
+            crate::wait::Failure::Program
+        );
+    }
+}
+
 #[cfg(feature = "monty")]
 #[tokio::test]
 async fn page_is_a_monty_string_even_when_it_looks_like_source() {
@@ -5707,7 +5827,10 @@ async fn page_is_a_monty_string_even_when_it_looks_like_source() {
             "page",
             &[],
             Default::default(),
-            Some(page.into()),
+            Some(Page {
+                page: page.into(),
+                page_text: "other".into(),
+            }),
             Default::default(),
         )
         .await
@@ -5719,22 +5842,22 @@ async fn page_is_a_monty_string_even_when_it_looks_like_source() {
 
 #[cfg(feature = "monty")]
 #[tokio::test]
-async fn page_at_the_text_limit_leaves_monty_room_to_work() {
+async fn page_both_inputs_at_the_body_limit_leave_monty_room_to_work() {
     let Some(interpreter) = monty().await else {
         return;
     };
-    let page = format!("{}end", "a".repeat(199_997));
+    let page = format!("{}end", "a".repeat(2 * 1024 * 1024 - 3));
     let (_, step) = interpreter
         .start_with_page(
-            "copy = page.upper()\nstr(len(page)) + ':' + str(copy.count('A')) + ':' + copy[-3:]",
+            "copy = page_text.upper()\nstr(len(page)) + ':' + str(copy.count('A')) + ':' + copy[-3:]",
             &[],
             Default::default(),
-            Some(page),
+            Some(Page { page: page.clone(), page_text: page }),
             Default::default(),
         )
         .await
         .unwrap();
     assert!(
-        matches!(step, Step::Done(Finished {end: End::Complete {value: Some(Value::String(s)),..},..}) if s == "200000:199997:END")
+        matches!(step, Step::Done(Finished {end: End::Complete {value: Some(Value::String(s)),..},..}) if s == "2097152:2097149:END")
     );
 }

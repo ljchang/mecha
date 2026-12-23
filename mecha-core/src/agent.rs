@@ -3460,7 +3460,7 @@ impl Agent {
         let allowed = admission
             .names()
             .filter(|n| {
-                *n != "page"
+                !crate::interpreter::Page::reserves(n)
                     && !self.cx.hooks.guards_tool(n)
                     && ceiling.is_none_or(|saved| {
                         saved.permits_check_tool(
