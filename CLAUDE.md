@@ -211,6 +211,8 @@ grant.rs     the jail's owner-made exceptions: config, /grant, or a request_acce
              person answered through escalate — never the mecha home, never a key dir
 compact.rs   the cut, the rebuild, and the state carried across one
 pressure.rs  how big the *next* request will be, from what the last one cost
+site_signin.rs signing in to a site through the vault: a quarantined pass says which
+             field is which, by place in a list, and never sees a value
 statement.rs a card statement's rows against the vendors the owner approved: the
              month's need list, counts kept and never a row, no model; the owner's marks
 step.rs      what a finished plan step actually did, from the run's own trace

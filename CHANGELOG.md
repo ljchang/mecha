@@ -94,6 +94,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the vault stays signed in. mecha cannot use a site yet. It looks like
   the web app, whose Settings has a link to it. Set it up with the
   installer's `--page` and `sudo mecha-vault passkey invite`.
+- **The vault can sign in to a site by itself.** Store the site's password on
+  the vault's page, and its code's setup key if it asks for one, then run
+  `mecha sites sign-in <site>`. A model says which field is which from their
+  labels and never sees the password. One that fails is not tried again for
+  an hour. The assistant cannot use a signed-in site yet.
 - **You can watch a browse, pause it and take the controls.** A `browse`
   row in the web chat and a run card in Autopilot show the page while the
   browser runs. Take the controls to click and type yourself, then hand

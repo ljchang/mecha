@@ -485,6 +485,8 @@ pub enum Command {
     /// Web browses a conversation holding private data proposed: list, read
     /// the whole task, accept (runs it) or reject.
     Browses(commands::browses::Args),
+    /// Sites set up on the vault's page: have the vault sign in to one.
+    Sites(commands::sites::Args),
     /// Meeting polls: where each stands, the pick card, and the timer's sweep.
     Polls(commands::polls::Args),
 
@@ -720,6 +722,8 @@ impl Command {
             // A released browse drives the model; `--background` only starts
             // the child that does, which holds for itself.
             Command::Browses(a) => a.runs_a_model(),
+            // A pass reads the sign-in page's labels.
+            Command::Sites(_) => true,
             // Long-lived: hold per turn (`follow::Follower::enter`) or per
             // fire (`trigger::run_agent`), or do not follow yet (`chat`,
             // `tui` — REMOTE-SURFACE-DESIGN §14 step 4).
@@ -854,6 +858,8 @@ impl Command {
             // it only reports what is already judged.
             Command::Imagelearn(a) => a.runs_a_model(),
             Command::Browses(a) => a.runs_a_model(),
+            // A pass reads the sign-in page's labels.
+            Command::Sites(_) => true,
             // Readers of stores, and `mecha model`, which asks the router
             // directly rather than through a snapshot.
             Command::Reflections(_)
@@ -1169,6 +1175,7 @@ async fn dispatch() -> Result<()> {
         Command::Followups(args) => commands::followups::run(args),
         Command::ProposedJobs(args) => commands::proposed_jobs::run(args).await,
         Command::Browses(args) => commands::browses::run(&cli.global, args).await,
+        Command::Sites(args) => commands::sites::run(&cli.global, args).await,
         Command::Polls(args) => commands::polls::run(&cli.global, args).await,
         Command::Kg(args) => commands::kg::run(&cli.global, args).await,
         #[cfg(feature = "memory-prototype")]

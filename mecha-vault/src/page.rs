@@ -220,6 +220,11 @@ fn code_digest(code: &str) -> Digest {
     Digest::of(plain.as_bytes())
 }
 
+/// A name nobody can guess, for one thing that is asked about later.
+pub(crate) fn a_token() -> Result<String, String> {
+    random::<32>().map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
+}
+
 impl Door {
     /// The page at `origin`, listening on the same port of loopback. The
     /// port is always stated: 443 is where the web app is, and a page
@@ -249,6 +254,10 @@ impl Door {
     pub fn opening(mut self, opener: live::Opener) -> Door {
         self.opener = Some(opener);
         self
+    }
+
+    pub(crate) fn opener(&self) -> Option<live::Opener> {
+        self.opener.clone()
     }
 
     pub fn origin(&self) -> &str {
@@ -398,7 +407,7 @@ impl Door {
             let keys: Vec<_> = store.passkeys()?.into_iter().map(|k| k.key).collect();
             proven(&answer.signed, &self.page, &asked.challenge, &keys)
                 .map_err(|why| refused(why.to_string()))?;
-            self.done(act, store, definitions, now)
+            self.done(act, store, definitions, now, service.signings.clone())
         })
     }
 
@@ -408,6 +417,7 @@ impl Door {
         store: &Store,
         definitions: &Definitions,
         now: u64,
+        signings: crate::signing::Signings,
     ) -> Result<Value, Refused> {
         match act {
             Act::Open => {
@@ -466,7 +476,7 @@ impl Door {
                         "the vault has no browser here; run its installer with --site",
                     )
                 })?;
-                self.live.open(site, opener)
+                self.live.open(site, opener, signings)
             }
             Act::Invite => {
                 let code = self.invite().map_err(|why| Refused::new(500, why))?;

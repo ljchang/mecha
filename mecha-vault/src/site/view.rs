@@ -317,6 +317,13 @@ impl View {
             && !self.a_frame_asks_for_a_password(session).await?)
     }
 
+    /// Whether the page on top is the start page and shows the account.
+    pub async fn signed_in(&self) -> Result<bool> {
+        let session = self.top()?;
+        let address = self.address(&session).await?;
+        Ok(self.place.starts(&address) && self.names_the_account(&session).await?)
+    }
+
     /// Goes to where the site starts. None is signed in, by the rule a look
     /// has; otherwise it is the address that was reached instead.
     pub async fn check(&self) -> Result<Option<String>> {
@@ -619,6 +626,8 @@ pub(crate) mod tests {
         pub(crate) asked: Arc<Mutex<Vec<(String, Value)>>>,
         /// Where its tab is, when not at the start page.
         pub(crate) at: Arc<Mutex<Option<String>>>,
+        /// What is found on its page to fill in, when that is asked.
+        pub(crate) page: Arc<Mutex<Option<Value>>>,
         /// What it says unasked, after its next answer.
         pub(crate) says: Arc<Mutex<Vec<Value>>>,
         /// How long it takes to close.
@@ -666,6 +675,13 @@ pub(crate) mod tests {
             let at = self.at.lock().unwrap().clone();
             let result = match method {
                 "Target.createTarget" => json!({"targetId": "T"}),
+                "Page.getFrameTree" => {
+                    // A page that names its document is a new one.
+                    let page = self.page.lock().unwrap();
+                    let document = page.as_ref().and_then(|p| p["document"].as_str());
+                    let loader = document.unwrap_or("L");
+                    json!({"frameTree": {"frame": {"id": "T", "loaderId": loader}}})
+                }
                 "Page.getNavigationHistory" => json!({"currentIndex": 1, "entries": [
                     {"id": 1, "url": "about:blank"},
                     {"id": 2, "url": at.unwrap_or(start.to_string())},
@@ -674,6 +690,10 @@ pub(crate) mod tests {
                     json!({"cssVisualViewport": {"clientWidth": 400, "clientHeight": 600}})
                 }
                 "Page.captureScreenshot" => json!({"data": "cGljdHVyZQ=="}),
+                "Runtime.callFunctionOn" => json!({"result": {"value": ""}}),
+                "Runtime.evaluate" if call["params"]["returnByValue"] == json!(true) => {
+                    json!({"result": {"value": *self.page.lock().unwrap()}})
+                }
                 "Runtime.evaluate" => {
                     json!({"result": {"value": self.signed.load(Ordering::SeqCst)}})
                 }

@@ -2,8 +2,8 @@
 //! sign-in page has to fill, and the filling of it.
 //!
 //! - *What is read is read before anything is typed.* Once a page has been
-//!   given a value, nothing more is read of it: the next reading waits for
-//!   another document.
+//!   given a password or a code, nothing more is read of it: the next
+//!   reading waits for another document.
 //! - *A value goes into the element that was read*, in the document it was
 //!   read in, and only if that document's origin is one the entry is for.
 //!   The check and the typing are one step in the page, so nothing the page
@@ -42,8 +42,11 @@ const FIND: &str = r#"(() => {
   const cut = (s) => (s || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const kinds = ['text', 'email', 'tel', 'number', 'password'];
   const fields = all.filter(e => e.tagName === 'INPUT' && kinds.includes(e.type) && !e.readOnly && seen(e)).slice(0, MOST);
-  const presses = all.filter(e => (e.tagName === 'BUTTON' || e.getAttribute('role') === 'button'
-    || (e.tagName === 'INPUT' && ['submit', 'button', 'image'].includes(e.type))) && seen(e)).slice(0, MOST);
+  const button = (e) => e.tagName === 'BUTTON' || e.getAttribute('role') === 'button'
+    || (e.tagName === 'INPUT' && ['submit', 'button', 'image'].includes(e.type));
+  // Links last, so a page of them does not push its buttons out.
+  const presses = [...all.filter(button), ...all.filter(e => e.tagName === 'A' && e.href && !button(e))]
+    .filter(seen).slice(0, MOST);
   globalThis.found = {fields, presses};
   return {
     origin: location.origin,
@@ -71,10 +74,12 @@ const FILL: &str = r#"function (at, text, origins, secret) {
   return e.value === text ? '' : 'it did not take what was typed';
 }"#;
 
+/// `origins` is null when nothing was typed: following a link to the sign-in
+/// is as free as the site's own hosts are.
 const PRESS: &str = r#"function (at, origins) {
   const e = globalThis.found && globalThis.found.presses[at];
   if (!e || !e.isConnected) return 'it is not there any more';
-  if (!origins.includes(location.origin)) return 'its page is not one the entry is for';
+  if (origins && !origins.includes(location.origin)) return 'its page is not one the entry is for';
   e.click();
   return '';
 }"#;
@@ -161,6 +166,11 @@ fn place_of(
 }
 
 impl View {
+    /// Whether a password or a code was typed into any page of this view.
+    pub(crate) fn was_given_a_secret(&self) -> bool {
+        !self.signing().filled.is_empty()
+    }
+
     /// The frames whose pages this tab's process has, the main one first,
     /// and the main one's document. A frame from another site is another
     /// process's and is not among them.
@@ -286,7 +296,8 @@ impl View {
         Ok(reading)
     }
 
-    /// Fills in what was last read, once, and sends it.
+    /// Fills in what was last read, once, and sends it. With nothing to fill
+    /// in, what was chosen is only pressed.
     pub async fn fill(&self, form: &Form, values: &Values<'_>) -> Result<()> {
         let read = self.signing().read.take();
         let read = read.context("the page has not been read")?;
@@ -308,7 +319,7 @@ impl View {
                 .with_context(|| format!("no field was read there for the {what}"))?;
             typing.push((what, context, at, value, secret));
         }
-        if typing.is_empty() {
+        if typing.is_empty() && form.press.is_none() {
             bail!("there is nothing to fill in");
         }
         let press = match form.press {
@@ -318,7 +329,12 @@ impl View {
             ),
         };
         // Before the first key, so a failure half way leaves it unread too.
-        self.signing().filled.push(read.document);
+        // The account's name alone is no secret, and many sites ask for the
+        // password next on the very same page.
+        if form.password.or(form.code).is_some() {
+            self.signing().filled.push(read.document);
+        }
+        let pressed_at = (!typing.is_empty()).then_some(&values.origins);
         for (what, context, at, value, secret) in typing {
             let args = json!([
                 {"value": at}, {"value": value}, {"value": values.origins}, {"value": secret},
@@ -333,7 +349,7 @@ impl View {
                     &read.session,
                     PRESS,
                     context,
-                    json!([{"value": at}, {"value": values.origins}]),
+                    json!([{"value": at}, {"value": pressed_at}]),
                 )
                 .await
             }
@@ -359,5 +375,31 @@ impl View {
             Some(why) => bail!("{why}"),
             None => bail!("the page did not answer"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A place in the reading is found in the frame it was read in.
+    #[test]
+    fn a_choice_lands_in_the_frame_it_was_read_in() {
+        let world = |context: u64, fields, presses| World {
+            context: json!(context),
+            fields,
+            presses,
+        };
+        let worlds = [world(1, 2, 0), world(2, 0, 1), world(3, 1, 2)];
+        let field = |at| place_of(|w| w.fields, &worlds, at).map(|(c, at)| (c.clone(), at));
+        let press = |at| place_of(|w| w.presses, &worlds, at).map(|(c, at)| (c.clone(), at));
+        assert_eq!(field(0), Some((json!(1), 0)));
+        assert_eq!(field(1), Some((json!(1), 1)));
+        assert_eq!(field(2), Some((json!(3), 0)));
+        assert_eq!(field(3), None);
+        assert_eq!(press(0), Some((json!(2), 0)));
+        assert_eq!(press(2), Some((json!(3), 1)));
+        assert_eq!(press(3), None);
+        assert!(place_of(|w| w.fields, &[], 0).is_none());
     }
 }
