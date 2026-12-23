@@ -875,9 +875,13 @@ Records these wrote still load.
 
 - **Watch one public web page on a schedule.** Enter its https address
   in **Web page** or use `mecha trigger add --address`. The check receives
-  its text as `page`. Auto can accept a watch the chat has tried.
+  the page before it runs. Auto can accept a watch the chat has tried.
   It waits for you if the chat had read both private data and outside
   content before the sample, or if that history is unknown.
+
+- **Web checks can read links and HTML.** `page` now holds the decoded
+  body as opened in chat. Use `page_text` for the previous extracted text.
+  Both come from one visit, with a 2 MiB limit on the response body.
 
 ## [0.1.25] - 2026-12-11
 

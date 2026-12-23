@@ -2,6 +2,7 @@
 //! Keep this separate from the tools a program can call.
 use super::{check_url, vetted_client_builder, MAX_OUTPUT_BYTES};
 use crate::config::SecurityConfig;
+use crate::interpreter::Page;
 use crate::tool::ToolCtx;
 use crate::wait::Failure;
 use anyhow::{ensure, Result};
@@ -10,6 +11,9 @@ use reqwest::{header, Url};
 use std::future::Future;
 
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// Two strings, allowing six JSON bytes per input byte (escaped controls
+/// cost more than charset expansion), plus the Result envelope.
+pub const MAX_REPLY_BYTES: usize = 2 * 6 * MAX_BODY_BYTES + 1024;
 const PAGE_USER_AGENT: &str = "Mozilla/5.0 (compatible; PageWatch/1.0)";
 const PAGE_ACCEPT: &str = "text/html, text/plain;q=0.9, */*;q=0.5";
 
@@ -46,7 +50,7 @@ fn permitted(url: &Url) -> bool {
 
 /// The same two fixed headers on every hop, with no cookies, credentials,
 /// proxy or automatic redirects. Resolve and pin each connection anew.
-pub async fn fetch(address: &str, security: &SecurityConfig) -> Result<String, Failure> {
+pub async fn fetch(address: &str, security: &SecurityConfig) -> Result<Page, Failure> {
     fetch_with(address, security, |client, request| async move {
         client
             .execute(request)
@@ -60,7 +64,7 @@ async fn fetch_with<F: Future<Output = Result<reqwest::Response, Failure>>>(
     address: &str,
     security: &SecurityConfig,
     mut send: impl FnMut(reqwest::Client, reqwest::Request) -> F,
-) -> Result<String, Failure> {
+) -> Result<Page, Failure> {
     let mut url = Url::parse(address).map_err(|_| Failure::PageBlocked)?;
     if !permitted(&url) || url.as_str() != address {
         return Err(Failure::PageBlocked);
@@ -117,36 +121,11 @@ async fn fetch_with<F: Future<Output = Result<reqwest::Response, Failure>>>(
     Err(Failure::PageMoved)
 }
 
-async fn body(mut response: reqwest::Response) -> Result<String, Failure> {
+pub(in crate::tool) async fn body(mut response: reqwest::Response) -> Result<Page, Failure> {
     if !response.status().is_success() {
         return Err(Failure::PageStatus);
     }
-    let content_type = response
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .trim();
-    // Keep a text media type even when a bad parameter prevents parsing
-    // its charset. In that case the remaining detection steps still apply.
-    let mime = content_type
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    let html = matches!(mime.as_str(), "text/html" | "application/xhtml+xml");
-    if !(html
-        || mime.starts_with("text/")
-        || matches!(mime.as_str(), "application/json" | "application/xml")
-        || (mime.starts_with("application/")
-            && (mime.ends_with("+json") || mime.ends_with("+xml"))))
-    {
-        return Err(Failure::PageType);
-    }
-    let declared = content_type.parse::<mime::Mime>().ok().and_then(|m| {
-        Encoding::for_label_no_replacement(m.get_param(mime::CHARSET)?.as_str().as_bytes())
-    });
+    let format = TextFormat::from_headers(response.headers()).ok_or(Failure::PageType)?;
     if response
         .content_length()
         .is_some_and(|n| n > MAX_BODY_BYTES as u64)
@@ -160,55 +139,113 @@ async fn body(mut response: reqwest::Response) -> Result<String, Failure> {
         }
         bytes.extend_from_slice(&chunk);
     }
-    page_text(&bytes, declared, html)
+    format.inputs(&bytes)
 }
 
-fn page_text(
-    bytes: &[u8],
-    declared: Option<&'static Encoding>,
+/// Shared by http_fetch (including web_open) and the watch. Only chat
+/// puts a display limit and an HTTP status line around the decoded body.
+pub(super) struct TextFormat {
     html: bool,
-) -> Result<String, Failure> {
-    let encoding = declared
-        .or_else(|| Encoding::for_bom(bytes).map(|(encoding, _)| encoding))
-        .or_else(|| {
-            // Charset labels and markup are ASCII. Tokenize only this
-            // prefix so comments and scripts cannot supply a fake tag.
-            if !html {
-                return None;
+    declared: Option<&'static Encoding>,
+}
+
+impl TextFormat {
+    pub(super) fn from_headers(headers: &header::HeaderMap) -> Option<Self> {
+        let content_type = headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .trim();
+        // Keep a text media type even when a bad parameter prevents parsing
+        // its charset. In that case the remaining detection steps still apply.
+        let mime = content_type
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let html = matches!(mime.as_str(), "text/html" | "application/xhtml+xml");
+        if !(html
+            || mime.starts_with("text/")
+            || matches!(mime.as_str(), "application/json" | "application/xml")
+            || (mime.starts_with("application/")
+                && (mime.ends_with("+json") || mime.ends_with("+xml"))))
+        {
+            return None;
+        }
+        let declared = content_type.parse::<mime::Mime>().ok().and_then(|m| {
+            Encoding::for_label_no_replacement(m.get_param(mime::CHARSET)?.as_str().as_bytes())
+        });
+        Some(Self { html, declared })
+    }
+
+    fn encoding(&self, bytes: &[u8]) -> &'static Encoding {
+        self.declared
+            .or_else(|| Encoding::for_bom(bytes).map(|(encoding, _)| encoding))
+            .or_else(|| {
+                // Charset labels and markup are ASCII. Tokenize only this
+                // prefix so comments and scripts cannot supply a fake tag.
+                if !self.html {
+                    return None;
+                }
+                let prefix = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]);
+                tokenize_html(&prefix).charset
+            })
+            .unwrap_or(UTF_8)
+    }
+
+    fn decode<'a>(&self, bytes: &'a [u8]) -> std::borrow::Cow<'a, str> {
+        // Remove a matching BOM without allowing a conflicting one to
+        // override the HTTP declaration. Replace malformed input with U+FFFD.
+        self.encoding(bytes).decode_with_bom_removal(bytes).0
+    }
+
+    pub(super) fn chat_prefix(&self, bytes: &[u8]) -> (String, usize) {
+        if bytes.len() <= MAX_OUTPUT_BYTES {
+            let decoded = self.decode(bytes);
+            if decoded.len() <= MAX_OUTPUT_BYTES {
+                return (decoded.into_owned(), bytes.len());
             }
-            let prefix = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]);
-            tokenize_html(&prefix).charset
+        }
+        // Count source bytes shown even when transcoding expands them.
+        let encoding = self.encoding(bytes);
+        if encoding == UTF_8 {
+            let raw = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+            let (text, shown) = super::lossy_prefix(raw, MAX_OUTPUT_BYTES);
+            return (text, shown + bytes.len() - raw.len());
+        }
+        let mut text = String::with_capacity(MAX_OUTPUT_BYTES);
+        let (_, shown, _) = encoding.new_decoder_with_bom_removal().decode_to_string(
+            &bytes[..bytes.len().min(MAX_OUTPUT_BYTES)],
+            &mut text,
+            bytes.len() <= MAX_OUTPUT_BYTES,
+        );
+        (text, shown)
+    }
+
+    fn inputs(&self, bytes: &[u8]) -> Result<Page, Failure> {
+        let decoded = self.decode(bytes);
+        if decoded.contains('\0') {
+            return Err(Failure::PageType);
+        }
+        let page_text = if self.html {
+            let raw = tokenize_html(&decoded).text;
+            let mut text = String::new();
+            for line in raw.lines().map(str::trim).filter(|line| !line.is_empty()) {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(line);
+            }
+            text
+        } else {
+            decoded.to_string()
+        };
+        Ok(Page {
+            page: decoded.into_owned(),
+            page_text,
         })
-        .unwrap_or(UTF_8);
-    // Remove a matching BOM without allowing a conflicting one to
-    // override the HTTP declaration. Replace malformed input with U+FFFD.
-    let (decoded, _) = encoding.decode_with_bom_removal(bytes);
-    if decoded.contains('\0') {
-        return Err(Failure::PageType);
     }
-    let text = if html {
-        let raw = tokenize_html(&decoded).text;
-        let mut text = String::new();
-        for line in raw.lines().map(str::trim).filter(|line| !line.is_empty()) {
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            if line.len() + text.len() > MAX_OUTPUT_BYTES {
-                return Err(Failure::PageLarge);
-            }
-            text.push_str(line);
-        }
-        text
-    } else {
-        if decoded.len() > MAX_OUTPUT_BYTES {
-            return Err(Failure::PageLarge);
-        }
-        decoded.into_owned()
-    };
-    if text.trim().is_empty() {
-        return Err(Failure::PageEmpty);
-    }
-    Ok(text)
 }
 
 struct Html {
@@ -292,6 +329,7 @@ fn tokenize_html(html: &str) -> Html {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tool::builtin::{chat_response, Fetched};
     use std::future::ready;
 
     #[test]
@@ -349,7 +387,7 @@ mod tests {
                 ready(Ok(response.into()))
             }).await;
             if allowed {
-                assert_eq!(result.unwrap(), "one & two\nthree");
+                assert_eq!(result.unwrap().page_text, "one & two\nthree");
                 assert_eq!(count, 2);
             } else {
                 assert_eq!(result, Err(Failure::PageMoved));
@@ -414,7 +452,8 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(answer, "ok");
+        assert_eq!(answer.page, "ok");
+        assert_eq!(answer.page_text, "ok");
         let request = server.await.unwrap();
         let host = endpoint.to_string();
         let mut lines = request.lines();
@@ -449,7 +488,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn page_body_and_extracted_utf8_have_separate_byte_limits() {
+    async fn page_only_limits_the_body_before_decoding_and_extraction() {
         // Large, mostly invisible HTML. An extra byte inside the comment
         // does not change the extracted text, so only the body cap can fail.
         let cap = 2 * 1024 * 1024;
@@ -458,7 +497,10 @@ mod tests {
             format!("<!--{padding}--><p>open</p>")
         };
         assert_eq!(
-            body(response("text/html", html(cap))).await.unwrap(),
+            body(response("text/html", html(cap)))
+                .await
+                .unwrap()
+                .page_text,
             "open"
         );
         assert_eq!(
@@ -475,25 +517,66 @@ mod tests {
         assert!(streamed.content_length().is_none());
         assert_eq!(body(streamed).await, Err(Failure::PageLarge));
 
-        let exact = "é".repeat(100_000);
-        assert_eq!(
-            body(response("text/html", format!("<p>{exact}</p>")))
-                .await
-                .unwrap(),
-            exact
-        );
-        assert_eq!(
-            body(response("text/html", format!("<p>{exact}!</p>"))).await,
-            Err(Failure::PageLarge)
-        );
-        assert_eq!(
-            body(response(
-                "text/plain; charset=windows-1252",
-                vec![0xe9; 100_001]
-            ))
-            .await,
-            Err(Failure::PageLarge)
-        );
+        let exact = "é".repeat(100_001);
+        let markup = format!("<p>{exact}</p>");
+        let inputs = body(response("text/html", markup.clone())).await.unwrap();
+        assert_eq!(inputs.page, markup);
+        assert_eq!(inputs.page_text, exact);
+
+        let expanded = body(response(
+            "text/plain; charset=windows-1252",
+            vec![0x80; cap],
+        ))
+        .await
+        .unwrap();
+        assert_eq!(expanded.page, "€".repeat(cap));
+        assert_eq!(expanded.page_text, expanded.page);
+    }
+
+    #[tokio::test]
+    async fn page_body_matches_chat_decoding_and_only_the_body_keeps_links() {
+        for (kind, bytes, expected) in [
+            (
+                "text/html; charset=windows-1252",
+                &b"<a href='/42'>\x80</a>"[..],
+                "<a href='/42'>€</a>",
+            ),
+            (
+                "text/html",
+                &b"<meta charset=windows-1252><a href='/42'>\x80</a>"[..],
+                "<meta charset=windows-1252><a href='/42'>€</a>",
+            ),
+            (
+                "text/html",
+                &b"\xef\xbb\xbf<a href='/42'>\xe2\x82\xac</a>"[..],
+                "<a href='/42'>€</a>",
+            ),
+        ] {
+            let Fetched::Done(chat) = chat_response(response(kind, bytes)).await else {
+                panic!("unexpected redirect");
+            };
+            let inputs = body(response(kind, bytes)).await.unwrap();
+            assert_eq!(inputs.page, expected);
+            assert_eq!(chat.content, format!("HTTP 200 OK\n\n{}", inputs.page));
+            assert_eq!(inputs.page_text, "€");
+        }
+    }
+
+    #[tokio::test]
+    async fn page_keeps_the_part_cut_from_chat_and_chat_counts_source_bytes() {
+        let kind = "text/plain; charset=windows-1252";
+        let bytes = vec![0x80; 100_000];
+        let Fetched::Done(chat) = chat_response(response(kind, bytes.clone())).await else {
+            panic!("unexpected redirect");
+        };
+        let (notice, shown) = chat.content.split_once("\n\n").unwrap();
+        assert!(notice.contains("100000 bytes"));
+        assert!(notice.contains(&format!("first {} are shown", shown.chars().count())));
+        assert!(shown.len() <= MAX_OUTPUT_BYTES);
+        let inputs = body(response(kind, bytes)).await.unwrap();
+        assert_eq!(inputs.page, "€".repeat(100_000));
+        assert!(inputs.page.starts_with(shown));
+        assert_eq!(inputs.page_text, inputs.page);
     }
 
     #[tokio::test]
@@ -505,25 +588,31 @@ mod tests {
                 &conflicting[..]
             ))
             .await
-            .unwrap(),
+            .unwrap()
+            .page_text,
             "€"
         );
         // The UTF-8 declaration must win even over a conflicting UTF-16 BOM.
         assert_eq!(
             body(response("text/plain; charset=utf-8", &b"\xff\xfehi"[..]))
                 .await
-                .unwrap(),
+                .unwrap()
+                .page_text,
             "��hi"
         );
         let utf16: Vec<u8> = "\u{feff}<meta charset=windows-1252><p>café</p>"
             .encode_utf16()
             .flat_map(u16::to_le_bytes)
             .collect();
-        assert_eq!(body(response("text/html", utf16)).await.unwrap(), "café");
+        assert_eq!(
+            body(response("text/html", utf16)).await.unwrap().page_text,
+            "café"
+        );
         assert_eq!(
             body(response("text/plain", &b"\xef\xbb\xbfhello"[..]))
                 .await
-                .unwrap(),
+                .unwrap()
+                .page_text,
             "hello"
         );
         let meta = "<!--<meta charset=utf-8>--><META data-x='>' CHARSET='windows-1252'>";
@@ -534,18 +623,26 @@ mod tests {
             assert_eq!(
                 body(response("text/html; charset=unknown", bytes))
                     .await
-                    .unwrap(),
+                    .unwrap()
+                    .page_text,
                 expected
             );
         }
-        assert_eq!(body(response("text/plain", "東京")).await.unwrap(), "東京");
+        assert_eq!(
+            body(response("text/plain", "東京"))
+                .await
+                .unwrap()
+                .page_text,
+            "東京"
+        );
         assert_eq!(
             body(response(
                 "text/plain",
                 &b"<meta charset=windows-1252>\x80"[..]
             ))
             .await
-            .unwrap(),
+            .unwrap()
+            .page_text,
             "<meta charset=windows-1252>�"
         );
     }
@@ -556,7 +653,8 @@ mod tests {
             assert_eq!(
                 body(response("text/plain", &b"a\xffb\xe2\x82"[..]))
                     .await
-                    .unwrap(),
+                    .unwrap()
+                    .page_text,
                 "a�b�"
             );
         }
@@ -571,13 +669,14 @@ mod tests {
         assert_eq!(
             body(response("text/plain; charset=utf-16le", &b"a\0b\0"[..]))
                 .await
-                .unwrap(),
+                .unwrap()
+                .page_text,
             "ab"
         );
     }
 
     #[tokio::test]
-    async fn page_empty_text_mentions_javascript_only_for_the_page() {
+    async fn page_with_no_extracted_text_still_reaches_the_program() {
         for (kind, data) in [
             (
                 "text/html",
@@ -585,11 +684,10 @@ mod tests {
             ),
             ("text/plain", "  \n "),
         ] {
-            let failure = body(response(kind, data)).await.unwrap_err();
-            assert_eq!(serde_json::to_string(&failure).unwrap(), r#""page_empty""#);
-            assert!(failure.reason().contains("JavaScript"));
+            let inputs = body(response(kind, data)).await.unwrap();
+            assert_eq!(inputs.page, data);
+            assert!(inputs.page_text.trim().is_empty());
         }
-        assert!(!Failure::Empty.reason().contains("JavaScript"));
     }
 
     #[test]
@@ -611,7 +709,7 @@ mod tests {
         for (status, kind, size, expected) in [
             (404, "text/html", 0, Failure::PageStatus),
             (200, "image/png", 10, Failure::PageType),
-            (200, "text/plain", MAX_OUTPUT_BYTES + 1, Failure::PageLarge),
+            (200, "text/plain", MAX_BODY_BYTES + 1, Failure::PageLarge),
         ] {
             let response = http::Response::builder()
                 .status(status)
@@ -622,9 +720,12 @@ mod tests {
         }
         let response = http::Response::builder()
             .header("content-type", "text/plain")
-            .body(vec![b'x'; MAX_OUTPUT_BYTES])
+            .body(vec![b'x'; MAX_BODY_BYTES])
             .unwrap();
-        assert_eq!(body(response.into()).await.unwrap().len(), MAX_OUTPUT_BYTES);
+        assert_eq!(
+            body(response.into()).await.unwrap().page.len(),
+            MAX_BODY_BYTES
+        );
         assert_eq!(
             serde_json::from_str::<Failure>(r#""future_page_error""#).unwrap(),
             Failure::Unavailable

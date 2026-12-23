@@ -32,6 +32,20 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use std::time::Duration;
+
+/// Both inputs come from one response. A partial child reply cannot start a check.
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Page {
+    pub page: String,
+    pub page_text: String,
+}
+
+impl Page {
+    pub(crate) fn reserves(name: &str) -> bool {
+        matches!(name, "page" | "page_text")
+    }
+}
 use tokio_util::sync::CancellationToken;
 
 #[cfg(feature = "monty")]
@@ -414,13 +428,13 @@ pub trait Interpreter: Send + Sync {
         self.start(source, externals, cancel).await
     }
 
-    /// A page is a string input, never Python source or a host function.
+    /// Both page inputs are strings, never Python source or host functions.
     async fn start_with_page(
         &self,
         source: &str,
         externals: &[String],
         files: FileTools,
-        page: Option<String>,
+        page: Option<Page>,
         cancel: CancellationToken,
     ) -> Result<(Box<dyn Program>, Step)> {
         anyhow::ensure!(page.is_none(), "This interpreter cannot bind page.");

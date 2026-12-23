@@ -203,13 +203,13 @@
         <span class="label">Web page (optional)</span>
         <input type="url" bind:value={address} placeholder="https://example.org/status" maxlength="500" spellcheck="false" autocapitalize="off" />
         {#if address}
-          <span class="hint">Try it visits this public page once. Saving visits twice. Checks must be at least 15 minutes apart. The program gets the text as <code>page</code>. Login and JavaScript are unavailable.</span>
+          <span class="hint">Try it visits this public page once. Saving visits twice. Checks must be at least 15 minutes apart. <code>page</code> is the body you’d see in chat, including HTML and links. <code>page_text</code> is the extracted text. They match for non-HTML pages. Login and JavaScript are unavailable.</span>
           <WebAddress {address} />
         {/if}
       </label>
       <label class="field">
         <span class="label">Check program</span>
-        <textarea rows="4" bind:value={program} spellcheck="false" autocapitalize="off" placeholder={address ? "'Open' if 'In stock' in page else 'Closed'" : "str(len(fs_list(path='.')))"}></textarea>
+        <textarea rows="4" bind:value={program} spellcheck="false" autocapitalize="off" placeholder={address ? "'Open' if 'In stock' in page_text else 'Closed'" : "str(len(fs_list(path='.')))"}></textarea>
         <span class="hint">Requires code mode. End with a short string, up to 2,000 characters. Use plain reads only. Saving tests it twice, a second apart.</span>
       </label>
       <button disabled={!canTry} onclick={() => submit(true)}>{trying ? 'Checking…' : 'Try it'}</button>

@@ -193,7 +193,7 @@ impl ProposeJob {
             schema["properties"]["watching"] = json!({"type":"string", "minLength":1, "maxLength":300,
                 "description":"For an ongoing watch, one line saying what the program watches."});
             schema["properties"]["address"] = json!({"type":"string", "maxLength":500,
-                "description":"the one https page to watch, exactly; its text is given to `program` as `page`; pages that need a login or JavaScript are not supported"});
+                "description":"The one https page to watch, exactly. `page` is the decoded body with HTML and links, as you saw it if you opened this address. `page_text` is the extracted text, identical to `page` for non-HTML. No login or JavaScript."});
             // Measured on Qwen4 (2026-12-23), each check run against made-up
             // data: with "holding only what matters" it hashed the state or
             // kept its own copy to diff, and 1 of 16 was usable; with these
@@ -335,10 +335,13 @@ impl Tool for ProposeJob {
                     if let Some(reading) = sample.reading {
                         out.content.push_str(&format!("\nnow: {}", reading.text));
                         out.external = reading.taint.untrusted;
-                    } else if hold != Some(job_proposal::PageHold::Untried) {
-                        out.content.push('\n');
-                        out.content
-                            .push_str(job_proposal::PageHold::Untried.reason());
+                    } else {
+                        if hold != Some(job_proposal::PageHold::Untried) {
+                            out.content.push('\n');
+                            out.content
+                                .push_str(job_proposal::PageHold::Untried.reason());
+                        }
+                        out.content.push_str("\nThe program was NOT tried on the page, so do not claim it works. If you can, open the address in this chat and test the program with `code` on the body you read.");
                     }
                 }
                 Ok(out)

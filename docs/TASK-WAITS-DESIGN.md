@@ -114,8 +114,17 @@ accepted by the owner or the chat's standing auto rule. The check
 cannot change that address or add anything to it.
 A task's `wait_for` has no such card and takes no address.
 
-The harness visits one fixed https address before each sample and binds
-the text to `page`. Only the site can redirect the request, within its
+The harness visits one fixed https address before each sample. It binds
+two strings from that response. `page` is the decoded body as opened in
+chat, including markup and links, without chat's wrapper or display limit.
+`page_text` is the extracted text. Both are equal for non-HTML responses.
+The 2 MiB limit applies to the response body before decoding. An empty
+`page_text` still lets the program use the raw body. Report `PageEmpty`
+only when both `page_text` and the reading are empty. If the harness
+cannot try the watch, tell the model to open the address in chat if it
+can and test the program with `code` on the body it read.
+
+Only the site can redirect the request, within its
 own host over https. The program cannot fetch. Web checks are at least
 15 minutes apart. The model run gets the check's reads and the quoted
 change. See [Triggers](ARCHITECTURE.md#triggers) for the limits.
