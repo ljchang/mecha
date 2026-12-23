@@ -223,7 +223,9 @@ Run `mecha tasks list` to see the event, the deadline and the last check.
 `mecha serve` checks dates and task completions each minute and continues
 the same conversation. Pause all holds these starts.
 
-Except for replies, a deadline is required and can be up to 90 days away. If it passes,
+A wait for a date ends at that date, and a wait for a reply counts working
+days from when you send the mail. The others need a deadline, up to 90
+days away. If it passes,
 answer the question with **Keep waiting** to repeat the interval,
 **Go on without it** to continue on the next available pass, or **Stop**
 to end the wait. If the event happens first, the question goes away.
@@ -263,7 +265,9 @@ leaves it unknown whether a reply arrived.
 With code mode on, a task can write a short Python check. For example,
 ask mecha to continue packing when the status in `slip-status.txt`
 changes. The last expression might be `fs_read(path="slip-status.txt").strip()`.
-The first reading sets the baseline. The check must return a string of
+mecha reads twice, a second apart, when it sets the check. The first
+reading sets the baseline, and a check whose two readings differ is
+refused, because it would wake the task at once. It must return a string of
 up to 512 characters. Pick the part that matters, since a timestamp
 anywhere in a whole report can make every reading different.
 
@@ -276,8 +280,8 @@ For example, you can ask mecha to continue packing when a supplier's
 thread changes. Use a task wait to watch another board task finish.
 Checks cannot write, query the graph, fetch a web page, call a model
 or use saved functions. Each check has 30 seconds, eight reads
-and 1 MiB of read results. A failed first reading leaves the
-task running so it can fix the program.
+and 1 MiB of read results. A check that fails or is refused when it is
+set leaves the task running so it can fix the program.
 
 `mecha serve` checks again every five minutes, up to three due checks
 per pass. Checks use no background model seat. Pause all holds them.

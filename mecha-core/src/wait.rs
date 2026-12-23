@@ -1684,6 +1684,7 @@ mod tests {
         assert!(!valid(&v));
         v.as_object_mut().unwrap().remove("task");
         v["watching"] = json!("the tally");
+        assert!(!valid(&v), "a check needs its program");
         v["program"] = json!("ö".repeat(4097));
         assert!(!valid(&v));
         v["program"] = json!("ö".repeat(4096));
@@ -1784,6 +1785,10 @@ mod tests {
         let why = format!("{:#}", parse(v.clone()).unwrap_err());
         assert!(why.contains("takes no `task`"), "{why}");
         v.as_object_mut().unwrap().remove("task");
+        v["program"] = json!("'now'");
+        let why = format!("{:#}", parse(v.clone()).unwrap_err());
+        assert!(why.contains("takes no `program`"), "{why}");
+        v.as_object_mut().unwrap().remove("program");
         let mut bare = v.clone();
         bare.as_object_mut().unwrap().remove("deadline");
         let bare = parse(bare).unwrap();
