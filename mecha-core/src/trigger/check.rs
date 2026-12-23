@@ -137,10 +137,13 @@ impl TriggerStore {
         let workspace = t
             .workspace
             .as_deref()
-            .context("Missing schedule workspace")?;
+            .context("Missing schedule workspace")?
+            // The real path, as every later check compares.
+            .canonicalize()
+            .context("The schedule's folder is missing")?;
         let state = State {
             definition: key,
-            reach: Some(sample.reach.for_schedule(workspace)),
+            reach: Some(sample.reach.for_schedule(&workspace)),
             baseline: Some(Value {
                 text: sample.reading.text.clone(),
                 taint: sample.reading.taint,

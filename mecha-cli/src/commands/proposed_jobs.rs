@@ -163,7 +163,7 @@ fn show(p: &JobProposal, show_check: bool) -> String {
             sample.reading.text.escape_debug()
         ));
         out.push_str(&format!(
-            "{}\nTools         {}\n{}\n\nShow the check\n",
+            "{}\nTools         {}\nAbout         {}\n\nShow the check\n",
             reads(&sample.reading.tools),
             sample.reading.tools.join(", "),
             p.description,
@@ -259,6 +259,23 @@ async fn accept_edited(
     ensure!(found.is_proposed(), "This proposal was already decided");
     let t = edit.apply(&found, Utc::now())?;
     let original = found.check.as_ref().context("No proposed check")?;
+    // An accept that wrote the job and died before marking the proposal. The
+    // same edit finishes the record. Another edit is refused by name: the
+    // install below keeps the job as it was written, and would drop it.
+    if let Some(made) = triggers
+        .list()?
+        .0
+        .into_iter()
+        .find(|t| t.proposal.as_deref() == Some(&found.id))
+    {
+        ensure!(
+            same_watch(&made, &t),
+            "An earlier accept already made the job `{}` from this proposal. Change that job in \
+             Schedules, and accept this without edits to finish it",
+            made.name
+        );
+        return install(store, triggers, &found, Acceptance::Owner, Some(edit));
+    }
     if t.check
         .as_ref()
         .is_some_and(|c| c.program != original.check.program)
@@ -272,6 +289,17 @@ async fn accept_edited(
         super::trigger::validate_schedule_check(&t, None, false).await?;
     }
     install(store, triggers, &found, Acceptance::Owner, Some(edit))
+}
+
+/// Every field an edit can set.
+fn same_watch(a: &mecha_core::trigger::Trigger, b: &mecha_core::trigger::Trigger) -> bool {
+    a.name == b.name
+        && a.description == b.description
+        && a.prompt == b.prompt
+        && a.schedule.source() == b.schedule.source()
+        && a.timezone == b.timezone
+        && a.tools == b.tools
+        && a.check == b.check
 }
 
 fn install(
@@ -883,6 +911,64 @@ echo '{"Ok":[{"text":"six","tools":["fs_list"]},{"check_tools":["fs_list"]}]}'
         assert_eq!(t.prompt, "Only report increases.");
         assert_eq!(t.check.unwrap(), p.check.unwrap().check);
         assert!(!triggers.root().join("locks/basket.check.json").exists());
+    }
+
+    /// The retry reads nothing again: a fresh sample here would spawn a child
+    /// this test does not provide.
+    #[tokio::test]
+    async fn an_interrupted_edited_accept_is_finished_by_the_same_edit_and_no_other() {
+        let (_home, store, triggers) = stores("watch-edit-retry");
+        let p = watch(&store, "basket", OUTSIDE);
+        let mut fields = shown(&p)["edit"].clone();
+        fields["name"] = serde_json::json!("cart");
+        fields["program"] = serde_json::json!("'six'");
+        let edit = |fields: &serde_json::Value| {
+            serde_json::from_value::<job_proposal::WatchEdit>(fields.clone()).unwrap()
+        };
+        // Killed after the job was written: the job is there, still proposed.
+        let mut t = edit(&fields).apply(&p, now()).unwrap();
+        t.workspace = Some(mecha_core::work::ensure(&t.name).unwrap());
+        triggers.save(&t, false).unwrap();
+        let before = std::fs::read(triggers.path_of("cart")).unwrap();
+
+        let mut other = fields.clone();
+        other["prompt"] = serde_json::json!("Something else");
+        let why = accept_edited(&store, &triggers, &p.id, edit(&other))
+            .await
+            .unwrap_err();
+        assert!(format!("{why:#}").contains("`cart`"), "{why:#}");
+        assert!(store.get(&p.id).unwrap().is_proposed());
+
+        let done = accept_edited(&store, &triggers, &p.id, edit(&fields))
+            .await
+            .unwrap();
+        assert_eq!(done.job.as_deref(), Some("cart"));
+        assert_eq!(std::fs::read(triggers.path_of("cart")).unwrap(), before);
+        assert!(!triggers.exists("basket"));
+    }
+
+    /// Every later check compares the folder's real path, so a link in it
+    /// must not reach the saved reading.
+    #[test]
+    fn a_seeded_reading_holds_the_real_path_of_its_folder() {
+        let (home, store, triggers) = stores("watch-link");
+        let p = watch(&store, "basket", OUTSIDE);
+        let real = home.dir.join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = home.dir.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let mut t = job_proposal::trigger_for(&p, Acceptance::Owner, now());
+        t.workspace = Some(link);
+        let _claim = triggers.try_claim(&t.name).unwrap().unwrap();
+        triggers.seed_proposal(&t, &p).unwrap();
+        let state: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(triggers.root().join("locks/basket.check.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            state["reach"]["check_workspace"],
+            serde_json::json!(real.canonicalize().unwrap())
+        );
     }
 
     #[test]

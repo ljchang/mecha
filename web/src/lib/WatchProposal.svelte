@@ -1,7 +1,7 @@
 <script>
   import { apiFetch as fetch } from './api.js';
   import { scheduleWords } from './jobs.js';
-  import { watchDecision } from './watch-proposal.js';
+  import { watchDecision, watchEdit } from './watch-proposal.js';
   import { untrack } from 'svelte';
 
   let { card, ondecide = () => {} } = $props();
@@ -12,7 +12,7 @@
   let error = $state('');
   let busy = $state(false);
   let result = $state('');
-  const changed = $derived(JSON.stringify(fields) !== JSON.stringify(card.edit));
+  const changed = $derived(!!card.edit && watchEdit(card, fields) !== null);
 
   async function decide(accepting) {
     if (busy || !card.pending) return;
