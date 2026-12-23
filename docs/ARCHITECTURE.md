@@ -4826,12 +4826,20 @@ the vault then runs from boot.
   that any process of the owner's could enrol a key of its own and approve.
 - **Unsigned, the page gives its own files and nothing of the vault's.** A
   signature opens the listing for ten minutes; its token is a header, kept
-  in the page's memory, and changes nothing by itself. No answer sets a
+  in the page's memory, and changes nothing that is there. With it alone a
+  password can be added, which is used for nothing until it is approved; the
+  value is the whole body of its request, never inside JSON. No answer sets a
   cookie, since a cookie is the host's whatever the port.
 - **The port is what separates it from the web app**, so an address without
   one is refused (`Door::at`).
-- **The list of passkeys carries the vault's mark**, and a list that does
-  not is a refusal and never an empty list.
+- **The lists of passkeys and of sites carry the vault's mark** (`MarkedFile`),
+  with the file's own name in it. A list without it is a refusal and never
+  an empty list, and one list is not read as the other.
+- **A site is signed whole** (`enrolled::Site`): where it starts, the hosts a
+  page may be opened on, the hosts its pages may only fetch from, and the
+  account it must show. The signature also covers the site it replaces, so
+  one that changed after it was shown is not overwritten. Nothing opens a
+  site yet, so these lists are kept and not yet enforced.
 - **The page and the terminal show the same words** (`words.rs`), so an
   approval means the same at both.
 
