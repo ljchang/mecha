@@ -155,7 +155,12 @@ async fn run_with_edit(
             .stderr(Stdio::piped())
             .spawn()?;
         if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(edit.to_string().as_bytes()).await?;
+            if let Err(e) = stdin.write_all(edit.to_string().as_bytes()).await {
+                // The child exited before reading. Its stderr says why.
+                if e.kind() != std::io::ErrorKind::BrokenPipe {
+                    return Err(e);
+                }
+            }
         }
         child.wait_with_output().await
     })
