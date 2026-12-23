@@ -78,6 +78,22 @@ impl Site {
         (answer.status().as_u16(), answer.json().await.unwrap())
     }
 
+    async fn add_at(&self, token: &str, entry: &Value, value: &str) -> (u16, Value) {
+        let answer = self
+            .http
+            .post(format!("{}/api/add", self.url))
+            .header("host", "host.example.ts.net:8445")
+            .header("origin", AT)
+            .header("content-type", "application/octet-stream")
+            .header(TOKEN, token)
+            .header(ENTRY, URL_SAFE_NO_PAD.encode(entry.to_string()))
+            .body(value.to_string())
+            .send()
+            .await
+            .unwrap();
+        (answer.status().as_u16(), answer.json().await.unwrap())
+    }
+
     /// The challenge a begun act gave, as the vault holds it.
     fn challenge(&self, said: &Value) -> Challenge {
         let text = said["challenge"].as_str().unwrap();
@@ -174,6 +190,234 @@ async fn an_enrolled_device_opens_approves_and_removes() {
     assert_eq!(site.listing(&token).await["entries"], json!([]));
 }
 
+/// Typed on the page, kept sealed, and in nothing the page is told.
+#[tokio::test]
+async fn a_password_is_added_on_the_page_and_never_comes_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site(tmp.path()).await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let entry = json!(password("me@example.org"));
+    let (status, said) = site.add_at(&token, &entry, CANARY).await;
+    assert_eq!((status, &said["added"]), (200, &json!("acme/password")));
+    assert_eq!(
+        site.standing(),
+        Standing::Unapproved,
+        "added is not approved"
+    );
+    let handle = Handle::new("acme", Kind::Password).unwrap();
+    site.service.with_store(|s, _, _| s.check(&handle)).unwrap();
+    // It is not replaced by adding again, nor is the value in any answer.
+    let mut answers = vec![site.listing(&token).await];
+    let (status, said) = site.add_at(&token, &entry, CANARY).await;
+    assert_eq!(status, 409, "{said}");
+    answers.push(said);
+    let mut other = entry.clone();
+    for (field, bad) in [
+        ("handle", json!("acme/api_token")),
+        ("handle", json!("Not A Handle/password")),
+        ("origins", json!(["http://acme.example"])),
+        ("origins", json!([])),
+    ] {
+        other["handle"] = json!("other/password");
+        other["origins"] = entry["origins"].clone();
+        other[field] = bad;
+        let (status, said) = site.add_at(&token, &other, CANARY).await;
+        assert!(status == 400 || status == 409, "{field}: {status}");
+        answers.push(said);
+    }
+    other["handle"] = json!("other/password");
+    other["origins"] = entry["origins"].clone();
+    assert_eq!(site.add_at(&token, &other, "").await.0, 400, "no value");
+    for said in answers {
+        assert!(!said.to_string().contains(CANARY), "{said}");
+    }
+    let mut files = 0;
+    for file in std::fs::read_dir(tmp.path().join("vault")).unwrap() {
+        let text = std::fs::read(file.unwrap().path()).unwrap();
+        assert!(!String::from_utf8_lossy(&text).contains(CANARY));
+        files += 1;
+    }
+    assert_eq!(files, 2, "the entry and the passkeys");
+}
+
+/// A site is enrolled, changed and dropped by a signature over the whole of
+/// it, and over what it replaces.
+#[tokio::test]
+async fn a_site_is_enrolled_as_it_was_shown() {
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site(tmp.path()).await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let acme = json!(crate::enrolled::tests::acme());
+    let (status, said) = site.ask("/api/site", &token, &acme).await;
+    assert_eq!(status, 200, "{said}");
+    let says = said["says"].as_str().unwrap();
+    for shown in [
+        "login.acme.example",
+        "*.cdn.example",
+        "/billing",
+        "me@example.org",
+    ] {
+        assert!(says.contains(shown), "{shown}: {says}");
+    }
+    assert_eq!(site.ask("/api/site", "", &acme).await.0, 401);
+    let enrol = |site: &Value, shown: Value| json!({ "act": "site", "site": site, "shown": shown });
+    assert_eq!(
+        site.ask("/api/begin", "", &enrol(&acme, Value::Null))
+            .await
+            .0,
+        401
+    );
+    let stranger = device(b"stranger");
+    let (status, _) = site.act(&stranger, &token, enrol(&acme, Value::Null)).await;
+    assert_eq!(status, 403);
+    assert_eq!(site.listing(&token).await["sites"], json!([]));
+
+    let (status, said) = site.act(&phone, &token, enrol(&acme, Value::Null)).await;
+    assert_eq!(status, 200, "{said}");
+    let listed = site.listing(&token).await["sites"][0].clone();
+    assert_eq!(
+        (&listed["site"], listed["says"].as_str()),
+        (&acme, Some(says))
+    );
+
+    // Again as if there were none, with a host more: it is not replaced
+    // by an owner who was not shown it.
+    let mut wider = acme.clone();
+    wider["hosts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("elsewhere.example"));
+    let (status, _) = site.act(&phone, &token, enrol(&wider, Value::Null)).await;
+    assert_eq!(status, 409);
+    let (status, _) = site
+        .act(&phone, &token, enrol(&wider, listed["shown"].clone()))
+        .await;
+    assert_eq!(status, 200);
+    let drop = |shown: &Value| json!({ "act": "drop_site", "name": "acme", "shown": shown });
+    let (status, _) = site.act(&phone, &token, drop(&listed["shown"])).await;
+    assert_eq!(status, 409, "it is no longer the one that was shown");
+    let now = site.listing(&token).await["sites"][0]["shown"].clone();
+    assert_eq!(site.act(&phone, &token, drop(&now)).await.0, 200);
+    assert_eq!(site.listing(&token).await["sites"], json!([]));
+
+    // Refused before the passkey is asked for.
+    let mut off = acme;
+    off["start"] = json!("https://elsewhere.example");
+    let (status, said) = site
+        .ask("/api/begin", &token, &enrol(&off, Value::Null))
+        .await;
+    assert_eq!(status, 400);
+    assert!(said["error"]
+        .as_str()
+        .unwrap()
+        .contains("not one of its hosts"));
+}
+
+/// The first build with a page wrote `keys` and this mark. A phone set up
+/// then still opens the vault.
+#[test]
+fn passkeys_kept_by_the_first_build_are_still_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let key = || Key::from_bytes(&[1; 32]).unwrap();
+    let store = Store::open(&tmp.path().join("v"), key()).unwrap();
+    let page = crate::passkey::Page::parse(AT).unwrap();
+    let challenge = crate::passkey::Challenge::of(&[7; 32], &Digest::of(b"enrol"));
+    let made = device(b"phone").enrol(&challenge);
+    let kept = vec![Enrolled {
+        key: crate::passkey::enrolled(&made, &page, &challenge).unwrap(),
+        name: "My phone".into(),
+        at: 1,
+    }];
+    let mut record = b"mecha-vault passkeys v1\0".to_vec();
+    record.extend(serde_json::to_vec(&kept).unwrap());
+    let file = json!({ "version": 1, "keys": kept, "mark": key().mark(&record) });
+    std::fs::write(store.dir().join("passkeys.json"), file.to_string()).unwrap();
+    assert_eq!(store.passkeys().unwrap(), kept);
+}
+
+/// A site that does not fit is refused and the ones there stay readable;
+/// and one list's file is not the other's.
+#[test]
+fn a_list_of_sites_that_is_full_is_still_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(&tmp.path().join("v"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+    let label = "a".repeat(60);
+    let hosts = |n: usize| -> Vec<_> {
+        (0..n)
+            .map(|i| {
+                let host = format!("*.h{i}.{label}.{label}.{label}.example");
+                crate::entry::HostPattern::parse(&host).unwrap()
+            })
+            .collect()
+    };
+    let mut widest = crate::enrolled::tests::acme();
+    widest.hosts.extend(hosts(crate::enrolled::MAX_HOSTS - 2));
+    widest.assets = (0..crate::enrolled::MAX_HOSTS)
+        .map(|i| {
+            let host = format!("*.a{i}.{label}.{label}.{label}.example");
+            crate::entry::HostPattern::parse(&host).unwrap()
+        })
+        .collect();
+    widest.path = format!("/{}", "p".repeat(499));
+    widest.account = "\u{10348}".repeat(200);
+    let named = |site: &crate::enrolled::Site, i: usize| {
+        let mut site = site.clone();
+        site.name = format!("site-{i}");
+        site
+    };
+    let mut kept = 0;
+    while store.enrol_site(named(&widest, kept), None).is_ok() {
+        kept += 1;
+    }
+    assert!(kept >= 5, "{kept}");
+    assert_eq!(store.sites().unwrap().len(), kept);
+    let usual = Store::open(&tmp.path().join("u"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+    for i in 0..crate::store::MAX_SITES {
+        let site = named(&crate::enrolled::tests::acme(), i);
+        usual.enrol_site(site, None).unwrap();
+    }
+    let one_more = crate::enrolled::tests::acme();
+    assert!(usual.enrol_site(one_more, None).is_err());
+    assert_eq!(usual.sites().unwrap().len(), crate::store::MAX_SITES);
+
+    // Empty lists look alike but for their names, and are not each other's.
+    let other = Store::open(&tmp.path().join("w"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+    let site = crate::enrolled::tests::acme();
+    other.enrol_site(site.clone(), None).unwrap();
+    other.drop_site("acme", &site.digest()).unwrap();
+    std::fs::copy(
+        other.dir().join("sites.json"),
+        other.dir().join("passkeys.json"),
+    )
+    .unwrap();
+    assert!(other.sites().unwrap().is_empty());
+    assert!(other.passkeys().is_err());
+}
+
+/// Anyone may ask to open. However often they do, a prompt the owner is
+/// answering for something else is still good.
+#[tokio::test]
+async fn a_flood_of_openings_takes_away_no_other_prompt() {
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site(tmp.path()).await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let invite = json!({ "act": "invite" });
+    let (_, said) = site.ask("/api/begin", &token, &invite).await;
+    for _ in 0..HELD + 5 {
+        let open = json!({ "act": "open" });
+        assert_eq!(site.ask("/api/begin", "", &open).await.0, 200);
+    }
+    assert_eq!(site.door.held().asked.len(), HELD + 1);
+    let body = site.signed(&phone, &said);
+    assert_eq!(site.ask("/api/finish", &token, &body).await.0, 200);
+}
+
 /// The gate's line: an unsigned request opens nothing.
 #[tokio::test]
 async fn unsigned_nothing_of_the_vaults_is_told_or_changed() {
@@ -189,6 +433,10 @@ async fn unsigned_nothing_of_the_vaults_is_told_or_changed() {
     let act = json!({ "act": "approve", "handle": "acme/password", "shown": shown,
         "definition": null });
     for token in ["", "made-up"] {
+        let (status, _) = site
+            .add_at(token, &json!(password("x@example.org")), CANARY)
+            .await;
+        assert_eq!(status, 401);
         assert_eq!(site.ask("/api/listing", token, &json!({})).await.0, 401);
         assert_eq!(site.ask("/api/begin", token, &act).await.0, 401);
         let invite = json!({ "act": "invite" });
@@ -375,6 +623,7 @@ async fn no_answer_sets_a_cookie_or_can_be_framed_or_kept() {
         (site.post("/api/enrol/begin").body("{}"), 400),
         (site.post("/api/enrol/finish").body("{}"), 400),
         (site.post("/api/elsewhere").body("{}"), 404),
+        (site.post("/api/add").header(TOKEN, &token).body("{}"), 403),
         (site.post("/api/begin").body("x".repeat(MAX_BODY + 1)), 413),
         // Another page's script, and a form, which needs no permission.
         (

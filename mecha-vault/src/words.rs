@@ -2,6 +2,7 @@
 //! vault's page alike: one source, so an approval means the same at both.
 
 use crate::definition::{Charged, Definition};
+use crate::enrolled::Site;
 use crate::store::{Listed, Standing};
 
 /// An entry as the owner reads it before approving: every field that
@@ -115,4 +116,23 @@ pub fn date(secs: u64) -> String {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
+}
+
+/// A site as the owner reads it before enrolling it, and after.
+pub fn describe_site(site: &Site) -> String {
+    let mut out = format!("{}\n", site.name);
+    let mut row = |label: &str, value: String| out.push_str(&format!("  {label:<12}{value}\n"));
+    row("starts at", format!("{}{}", site.start, site.path));
+    for host in &site.hosts {
+        row("may open", host.to_string());
+    }
+    for host in &site.assets {
+        row("may fetch", format!("from {host}, and never open it"));
+    }
+    row("signs in", format!("with {}/password", site.name));
+    row(
+        "as",
+        format!("{:?}, and stops if it shows another", site.account),
+    );
+    out
 }
