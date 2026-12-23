@@ -70,13 +70,10 @@ order for both designs from here. Open work:
     live.** The local model wrote and proposed one in a real web chat;
     accepting it is the owner's act. The unit tests cover accept, seed
     and the first equal slot.
-  - **What the local model writes as a check could be better.** The one
-    seen returned a hash, so the card's reading meant nothing to a
-    reader; it caught its own failed read and returned a word for it,
-    so a failure reads as a change and starts no streak; and it pasted
-    a baseline list into the prompt, stale after the first change. The
-    wording in `ProposeJob::schema_for` is the first thing to try, then
-    the 512-character reading.
+  - **The wording a check is written from is measured on two requests
+    and one model** (#1233: 1 of 16 usable before, 16 of 16 after, on
+    made-up data). There is no eval case for it, and `wait_for` has the
+    larger limit and not the wording.
   - **A fixed web address cannot be watched** (part 2b). It needs a
     ruling on which addresses a check may fetch with no one asking.
   - **A watch from chat cannot read a file in the chat's folder**: its
@@ -223,6 +220,8 @@ order for both designs from here. Open work:
   - **It has not been checked against the live store.** It is
     installed, and storing, pick-up and the card are still to be
     exercised on a real task and read back.
+    Once a real chat turn has recorded cleanly, delete the copy at
+    `~/.mecha/memory-backup-before-planning-20261221`.
   - **The 500 ms bound on a stored read is untested on real
     transcripts.** The card's read (`stored_steps` in
     `serve/board.rs`) and a web chat's bind (`WebSteps::bounded_read`)

@@ -237,10 +237,7 @@ fn tokenize_html(html: &str) -> Html {
                 Token::TagToken(tag) => {
                     let name = tag.name.as_ref();
                     if name == "meta" && tag.kind == StartTag && self.charset.get().is_none() {
-                        let label = tag
-                            .attrs
-                            .iter()
-                            .find(|attr| attr.name.local.as_ref() == "charset");
+                        let label = tag.attrs.iter().find(|attr| &*attr.name.local == "charset");
                         self.charset.set(label.and_then(|attr| {
                             Encoding::for_label_no_replacement(attr.value.as_bytes())
                         }));
