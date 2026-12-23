@@ -4832,7 +4832,12 @@ for a site, and nothing opens one yet.
   instance holds the site's lock itself and hands it on to Chrome, so it is
   free only when both have ended. Every site is the same user there, so
   Landlock, set before there is a second thread, is what keeps one site
-  from another's profile; a kernel without it refuses.
+  from another's profile; a kernel without it refuses. A socket carries no
+  exit status, so the instance says when its browser ended by itself
+  (`ENDED_WELL`), and one that hangs up without saying so was killed.
+- **A browser that lets go of its pipe is not finished**: `run_inside` waits
+  for it to end, since it writes its profile last, and ending there would
+  kill it.
 - **The Mac's service looks after its browser itself** (`site/keep.rs`,
   `install-macos.sh --site`). What root placed is refused if anyone else
   could write it. A browser that is missing, does not start or was not

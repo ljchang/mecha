@@ -18,14 +18,17 @@ use landlock::{
 };
 
 use super::inside::{self, Inside, INSIDE_ENV, PROFILE};
-use super::{Browser, Lock, Process, SiteId, Wall, READY};
+use super::{Browser, Lock, Process, SiteId, Wall, ENDED_WELL, READY};
 use crate::HostPattern;
 
 /// Where systemd listens. The installer's unit names the same path.
 pub const SOCKET: &str = "/run/mecha-vault-site/site.sock";
 /// The vault's instructions are Chrome's flags and a few small fields.
 const MAX_TOLD: usize = 64 * 1024;
-/// Set by the unit when the browser is somewhere of its own.
+/// For a browser somewhere of its own: `Environment=` in a drop-in of the
+/// unit (`systemctl edit mecha-vault-site@.service`), which an install keeps.
+/// It must still be a build that reads one of the policy folders the unit
+/// binds.
 const BROWSER_ENV: &str = "MECHA_SITE_BROWSER";
 const BROWSERS: &[&str] = &[
     "/usr/bin/google-chrome-stable",
@@ -103,7 +106,27 @@ pub fn inside() -> Result<i32> {
     let ended = runtime.block_on(inside::run_inside());
     // Never let go in words: the browser may still be writing.
     std::mem::forget(only);
+    if matches!(ended, Ok(0)) {
+        // Nothing else writes here any more: the relay is gone.
+        drop(runtime);
+        let mut out =
+            std::fs::File::from(std::os::fd::AsFd::as_fd(&std::io::stdout()).try_clone_to_owned()?);
+        let _ = blocking(&out);
+        let _ = out.write_all(ENDED_WELL);
+    }
     ended
+}
+
+/// The relay left the connection not waiting, for a loop that has ended.
+fn blocking(fd: &impl std::os::fd::AsRawFd) -> std::io::Result<()> {
+    // SAFETY: the descriptor is open for both calls.
+    unsafe {
+        let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
+        if flags < 0 || libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK) < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
 }
 
 /// One length and that many bytes, from the vault, with nothing after them
@@ -191,9 +214,28 @@ fn shut_out_of_everything_but(profile: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// In a thread of its own, which is as far as it reaches.
+    /// In a thread of its own, which is as far as it reaches. The folders
+    /// are in the source tree because `/tmp` is one an instance may write:
+    /// there, both sites' would stay open and this would prove nothing.
     #[test]
     fn one_sites_instance_reads_its_own_profile_and_no_other() {
+        // A kernel, or a container's filter, without Landlock.
+        // SAFETY: asks for the version and changes nothing.
+        let version = unsafe {
+            libc::syscall(
+                libc::SYS_landlock_create_ruleset,
+                std::ptr::null::<u8>(),
+                0usize,
+                1u32,
+            )
+        };
+        if version < 1 {
+            assert!(
+                std::env::var_os("MECHA_TEST_REQUIRE_BACKENDS").is_none(),
+                "this kernel has no Landlock"
+            );
+            return;
+        }
         let state = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
         let at = |id: &str| profile(state.path(), &SiteId::parse(id).unwrap()).unwrap();
         let (one, two) = (at("one"), at("two"));
