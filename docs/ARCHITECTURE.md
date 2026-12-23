@@ -10847,7 +10847,10 @@ workspace that moved.
 **Keep the clock and the data separate.** The private
 `locks/<name>.check.json` holds a definition digest, baseline, reach,
 failure count and at most one pending sample. A different definition
-starts over. First readings run the model. A retry reuses the pending
+starts over, except that pausing is not an edit, and a failure streak ends
+only with a good reading or a change to what the sample runs with
+(`sampled_with`): a new prompt must not silence a broken check. Saving a
+schedule without its check deletes the file. First readings run the model. A retry reuses the pending
 sample, even when it failed. The slot row goes first, then an atomic
 baseline replacement only after a confirmed provider response.
 `response_possible` also covers a mailbox claim or an ambiguous error,

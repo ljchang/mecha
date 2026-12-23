@@ -1341,7 +1341,18 @@ impl TriggerStore {
         let tmp = path.with_extension("toml.tmp");
         std::fs::write(&tmp, toml::to_string_pretty(trigger)?)?;
         std::fs::rename(&tmp, &path)?;
+        if trigger.check.is_none() {
+            self.forget_check(&trigger.name)?;
+        }
         Ok(())
+    }
+
+    /// A check's readings are private, and go when it does.
+    fn forget_check(&self, name: &str) -> Result<()> {
+        match std::fs::remove_file(self.check_path(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
     }
 
     pub fn remove(&self, name: &str) -> Result<()> {
@@ -1349,11 +1360,7 @@ impl TriggerStore {
         let path = self.path_of(name);
         anyhow::ensure!(path.exists(), "no trigger named `{name}`");
         std::fs::remove_file(&path)?;
-        match std::fs::remove_file(self.check_path(name)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
-        }
-        Ok(())
+        self.forget_check(name)
     }
 
     /// Append one row. Held under the store lock so two ticks cannot interleave
