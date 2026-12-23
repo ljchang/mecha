@@ -57,7 +57,7 @@ impl Failure {
             Self::WorkspaceMoved => "Check workspace moved or is unavailable.",
             Self::Empty => "The check returned no text. End with a nonempty string expression.",
             Self::NotText => "The check must end with a string expression.",
-            Self::TooLong => "The check returned more than 512 characters.",
+            Self::TooLong => "The check returned more than 2000 characters.",
             Self::Program => "The program raised an exception.",
             Self::Limit => "The interpreter stopped the program at a resource limit.",
             Self::Timeout => "The check exceeded 30 seconds.",
@@ -89,8 +89,12 @@ pub enum Sample {
 }
 pub type PollOutcome = Result<Sample, Failure>;
 
+/// Room for a week of events or a page of rows, one line each. At 512 the
+/// local model returned a hash of them, which told the owner nothing.
+pub const RESULT_CHARS: usize = 2000;
+
 pub(crate) fn result_text(text: &str) -> Result<&str, Failure> {
-    if text.chars().nth(512).is_some() {
+    if text.chars().nth(RESULT_CHARS).is_some() {
         return Err(Failure::TooLong);
     }
     let text = text.trim();
@@ -1723,7 +1727,7 @@ mod tests {
         assert_eq!(wait.checked.unwrap().result, ResultOfCheck::CannotCheck);
         let q = f.questions.open_items().unwrap().pop().unwrap();
         assert!(
-            q.question.contains("512")
+            q.question.contains("2000")
                 && !q.question.contains("the box count")
                 && !q.question.contains("red")
         );
@@ -1759,8 +1763,20 @@ mod tests {
         assert!(valid(&v));
         v["watching"] = json!("two\nlines");
         assert!(!valid(&v));
-        assert_eq!(result_text(&"ö".repeat(513)), Err(Failure::TooLong));
-        assert_eq!(result_text(&"ö".repeat(512)).unwrap().chars().count(), 512);
+        assert_eq!(
+            result_text(&"ö".repeat(RESULT_CHARS + 1)),
+            Err(Failure::TooLong)
+        );
+        assert_eq!(
+            result_text(&"ö".repeat(RESULT_CHARS))
+                .unwrap()
+                .chars()
+                .count(),
+            RESULT_CHARS
+        );
+        assert!(Failure::TooLong
+            .reason()
+            .contains(&RESULT_CHARS.to_string()));
         let unknown: Reading = serde_json::from_value(json!({"text":"seven","tools":[]})).unwrap();
         assert!(unknown.taint.trifecta_armed());
         v["watching"] = json!("two\u{2028}lines");

@@ -7729,7 +7729,7 @@ budget fail the reading. These tools assume local storage. A network
 mount can expose paths and timing to its operator.
 
 **Compare only successful string results.** The final expression must yield
-1 to 512 characters with some non-whitespace. Comparison trims both ends.
+1 to 2000 characters (`RESULT_CHARS`) with some non-whitespace. Comparison trims both ends.
 Printed text, a traceback and a failed host call cannot become a reading.
 `Wait::sample` latches the first difference even while seats are full.
 It merges the reading's taint, as `set_baseline` does. `Wait::opening`

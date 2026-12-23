@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sentences, which failed and could file a "Revisit" task. The field is now
   named `check_command`, sentences go in `expect`, and a check that cannot
   run leaves its step unverified and not failed.
+- A check can return 2,000 characters, up from 512, and the model is told
+  to return what is there now, in lines a person can read. It had returned
+  hashes, and lists of what was new against a copy it made once.
 
 ### Added
 

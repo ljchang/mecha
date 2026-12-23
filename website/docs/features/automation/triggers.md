@@ -90,7 +90,7 @@ again** bypass the check, as do `mecha trigger run basket` and its
 alias `mecha trigger --manual basket`. Pause all holds automatic checks too.
 
 Use plain file reads or admitted read-only MCP tools. Keep the program
-within 8 KiB and end with a string of 1–512 characters. Each check gets
+within 8 KiB and end with a string of 1–2,000 characters. Each check gets
 eight reads, 1 MiB of tool results and 30 seconds. Return just the part
 that matters. Provider reads can contact your accounts. Outside content
 can influence when the schedule runs. Checked schedules cannot browse.

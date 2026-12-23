@@ -129,7 +129,7 @@ impl ProposeJob {
 
     fn description_for(checks: bool) -> &'static str {
         if checks {
-            return "Propose one read-only job for the user to accept. For a recurring time, give a plain schedule. For an ongoing watch, add both `watching` and `program` to run only on change. To continue a task once something happens use `wait_for` in that task. Each job starts fresh: give a stand-alone prompt. A watch and its job have only the check's available reads and their own work directory, which starts empty: no file from this conversation is in it. At most hourly.";
+            return "Propose one read-only job for the user to accept. For a recurring time, give a plain schedule. For an ongoing watch, add both `watching` and `program` to run only on change. To continue a task once something happens use `wait_for` in that task. Each job starts fresh: give a stand-alone prompt. A watch and its job have only the check's available reads and their own work directory, which starts empty: no file from this conversation is in it. At most hourly. A watch's run is given what the check returned before and now, so do not copy the current state into `prompt`.";
         }
         "Propose a scheduled job — work that runs on its own on a repeating schedule, such as \
          a morning summary or a weekly check — when the user asks for something to recur. It \
@@ -172,8 +172,12 @@ impl ProposeJob {
         if checks {
             schema["properties"]["watching"] = json!({"type":"string", "minLength":1, "maxLength":300,
                 "description":"For an ongoing watch, one line saying what the program watches."});
+            // Measured on Qwen4 (2026-12-23), each check run against made-up
+            // data: with "holding only what matters" it hashed the state or
+            // kept its own copy to diff, and 1 of 16 was usable; with these
+            // words 16 of 16, half of them on a request they were not tuned on.
             schema["properties"]["program"] = json!({"type":"string", "minLength":1,"maxLength":crate::wait::PROGRAM_BYTES,
-                "description":"Code mode Python, up to 8192 bytes. Use up to eight plain file or MCP reads, no models or library. End with a stable string expression (1–512 characters) holding only what matters, never a clock or a whole page. Tried twice now."});
+                "description":"Code mode Python, up to 8192 bytes. Use up to eight plain file or MCP reads, no models or library. End with a string expression of 1–2000 characters, the same each time nothing has changed: no clock, no whole page. The user reads this text before accepting, and a run is given the text before and after a change, so return what is there now, one short sorted line per item, not a hash or a count, and not only what is new: the comparison is made for you. Do not catch a failed read: it has to fail, or it looks like a change. Import what you use (`json`, `re`), and make the last line the expression itself, not an if. Tried twice now."});
         }
         schema
     }
