@@ -793,7 +793,7 @@ mod tests {
                 program: "mail_search()".into(),
             },
             reading: mecha_core::wait::Reading {
-                text: "14 items".into(),
+                text: "14 items\nlast: pears".into(),
                 taint: OUTSIDE,
                 tools,
             },
@@ -823,6 +823,7 @@ mod tests {
         .map(|part| text.find(part).unwrap());
         assert!(offsets.windows(2).all(|pair| pair[0] < pair[1]), "{text}");
         assert!(text.contains("mail") && card["outside"] == true && card["armed"] == true);
+        assert!(text.contains("\n  14 items\n  last: pears\n"), "{text}");
         assert_eq!(
             quoted("Dentist\nTools         shell\u{1b}[2J"),
             "  Dentist\n  Tools         shell\\u{1b}[2J"
