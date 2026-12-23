@@ -219,30 +219,51 @@ fn recipients_refusal(read: &Value, only: &Exactly) -> Option<String> {
     }
 }
 
+/// Send a draft that is ready, or clear away one that is not. **The one place
+/// a draft is delivered**, because the two failures are opposite. Before the
+/// delivery nothing left, so the draft is deleted (best effort: one left
+/// behind is clutter) and the error says so. From the delivery on, the
+/// message may have gone, and its id then names the copy in Sent Items: that
+/// is the owner's evidence, so nothing here deletes it. A forward did, until
+/// the review of #1218.
+async fn deliver<T>(
+    ops: &impl DraftReply,
+    draft: &str,
+    ready: Result<T, MailError>,
+) -> Result<T, MailError> {
+    let ready = match ready {
+        Ok(ready) => ready,
+        Err(e) => {
+            let _ = ops.delete_draft(draft).await;
+            return Err(e.before_sending());
+        }
+    };
+    ops.send_draft(draft).await?;
+    Ok(ready)
+}
+
 /// Reply to `message_id` addressed to `only` and nobody else: create the
-/// draft, replace its recipients, read them back, send. Any failure after
-/// the draft exists deletes it (best effort: a draft left behind is
-/// clutter, never a send).
+/// draft, replace its recipients, read them back, send ([`deliver`]).
 async fn reply_to_only(
     ops: &impl DraftReply,
     message_id: &str,
     body: &str,
     only: &Exactly,
 ) -> Result<(), MailError> {
-    let draft = ops.create_reply(message_id).await?;
-    let outcome = async {
+    let draft = ops
+        .create_reply(message_id)
+        .await
+        .map_err(MailError::before_sending)?;
+    let ready = async {
         ops.patch_draft(&draft, &only_patch(body, only)).await?;
         let read = ops.draft_recipients(&draft).await?;
         if let Some(why) = recipients_refusal(&read, only) {
             return Err(MailError::InvalidInput(why));
         }
-        ops.send_draft(&draft).await
+        Ok(())
     }
     .await;
-    if outcome.is_err() {
-        let _ = ops.delete_draft(&draft).await;
-    }
-    outcome
+    deliver(ops, &draft, ready).await
 }
 
 /// The further Graph calls a forward is made of, on the same draft seam.
@@ -370,8 +391,7 @@ fn with_note(body: &str, note_html: &str) -> String {
 }
 
 /// Forward `message_id` to `to` with `note_html` on top, carrying exactly the
-/// attachments named in `keep`. Any failure after the draft exists deletes it
-/// (best effort: a draft left behind is clutter, never a send).
+/// attachments named in `keep` ([`deliver`]).
 async fn forward_to(
     ops: &impl DraftForward,
     message_id: &str,
@@ -379,8 +399,11 @@ async fn forward_to(
     note_html: &str,
     keep: &[String],
 ) -> Result<(), MailError> {
-    let draft = ops.create_forward(message_id).await?;
-    let outcome = async {
+    let draft = ops
+        .create_forward(message_id)
+        .await
+        .map_err(MailError::before_sending)?;
+    let ready = async {
         let listed = ops.draft_attachments(&draft).await?;
         let delete = files_to_delete(&listed, keep).map_err(MailError::InvalidInput)?;
         for id in &delete {
@@ -405,13 +428,10 @@ async fn forward_to(
         if let Some(why) = files_refusal(&listed, keep) {
             return Err(MailError::InvalidInput(why));
         }
-        ops.send_draft(&draft).await
+        Ok(())
     }
     .await;
-    if outcome.is_err() {
-        let _ = ops.delete_draft(&draft).await;
-    }
-    outcome
+    deliver(ops, &draft, ready).await
 }
 
 /// The further Graph calls a send that carries files is made of, on the same
@@ -552,14 +572,7 @@ async fn send_with_files(
         Ok(sent)
     }
     .await;
-    if outcome.is_err() {
-        let _ = ops.delete_draft(&draft).await;
-    }
-    // Never delete a possibly sent message, especially with an immutable id.
-    // Only the delivery client may retry a definite refusal of this draft.
-    let sent = outcome.map_err(MailError::before_sending)?;
-    ops.send_draft(&draft).await?;
-    Ok(sent)
+    deliver(ops, &draft, outcome).await
 }
 
 impl DraftFiles for OutlookProvider {
@@ -3597,7 +3610,8 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert_eq!(calls(&d).last().unwrap(), "delete draft-1");
+        // The send may have gone, so what it left is the owner's to find.
+        assert_eq!(calls(&d).last().unwrap(), "send draft-1");
     }
 
     #[test]
@@ -4612,6 +4626,35 @@ mod forward_tests {
                 .count(),
             1
         );
+        assert_eq!(lost.calls().last().unwrap(), "send draft-1");
+        // A forward and a held reply too: a lost acknowledgement leaves the
+        // copy in Sent Items, which is where the owner is told to look.
+        let lost = Forwards {
+            lost_ack: true,
+            files: Mutex::new(vec![]),
+            ..Default::default()
+        };
+        let to = ["crew@example.org".to_string()];
+        let e = forward_to(&lost, "m-1", &to, "", &[]).await.unwrap_err();
+        assert!(!matches!(
+            e,
+            MailError::NotSent(_) | MailError::InvalidInput(_)
+        ));
+        assert_eq!(lost.calls().last().unwrap(), "send draft-1");
+        // The opposite failure, driven from the start: the provider fails
+        // while the draft is being checked, so it is cleared away unsent.
+        let early = Forwards {
+            failed_read: true,
+            ..Default::default()
+        };
+        let e = forward_to(&early, "m-1", &to, "", &[]).await.unwrap_err();
+        assert!(matches!(e, MailError::NotSent(_)), "{e:?}");
+        assert_eq!(early.calls().last().unwrap(), "delete draft-1");
+        assert!(!early.calls().iter().any(|c| c.starts_with("send")));
+        let only = Exactly::one("crew@example.org");
+        assert!(reply_to_only(&lost, "m-1", "<p>x</p>", &only)
+            .await
+            .is_err());
         assert_eq!(lost.calls().last().unwrap(), "send draft-1");
         // Failing before the delivery says nothing was sent, whatever the
         // provider answered; an expired token still says so by its own name.
