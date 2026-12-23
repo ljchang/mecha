@@ -5873,6 +5873,12 @@ or thread id is absent. The wait asks the owner if it cannot watch.
 Poll invitations and booking reminders call `send_mail_quiet`. They
 need no receipt and keep the single Outlook `sendMail` POST.
 
+**Nothing is deleted once a send has begun.** Every Outlook draft is sent by
+`deliver`, and by nothing else. Before the delivery a failure deletes the
+draft and is `NotSent`. After it the id names the copy in Sent Items, which
+is what the owner is told to check. A forward deleted that copy until
+2026-12-23.
+
 For either provider, disable redirects and implicit retries on dispatch.
 A 429 or failure to open a connection permits up to three attempts. Honor
 `Retry-After` in seconds or as an HTTP date. For a delay over 30 seconds,

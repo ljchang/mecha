@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A forward from Outlook whose confirmation is lost stays in Sent.**
+  mecha deleted that message and then asked you to check Sent for it. Now
+  nothing is deleted once sending has begun, and a forward that fails
+  before it says nothing was sent.
+
 - **Deleting a conversation no longer stops task waits and follow-ups.**
   A wait that conversation had set was left without its session, and one
   file mecha could not read held up every other. The wait now goes with
