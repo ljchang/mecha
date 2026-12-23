@@ -3338,6 +3338,8 @@ mod tests {
             ("POST", "/api/outbox/test/reconcile"),
             ("GET", "/api/settings/charter"),
             ("POST", "/api/settings/charter"),
+            // Starts a program.
+            ("GET", "/api/settings/vault"),
             ("GET", "/api/settings/images"),
             ("POST", "/api/settings/images"),
             ("GET", "/api/settings/chats"),

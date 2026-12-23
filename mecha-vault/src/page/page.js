@@ -126,7 +126,7 @@ async function review(site, shown) {
   const { says } = await ask("/api/site", site);
   const card = element("div", "", "card");
   card.append(element("pre", says));
-  if (shown) card.append(element("p", "This replaces the site as it is now."));
+  if (shown) card.append(element("p", "This replaces the site as it is now.", "why"));
   card.append(button("Enrol this site", async () => {
     await sign({ act: "site", site, shown });
     $("site").reset();
