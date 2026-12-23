@@ -140,6 +140,41 @@ pub enum Process {
     Service(tokio::net::UnixStream),
 }
 
+/// The last a service says, once its browser has ended by itself and written
+/// its profile out: a socket has no exit status to say it with. To the relay
+/// it is an empty control frame, which ends it.
+#[allow(dead_code)]
+pub const ENDED_WELL: &[u8; 9] = b"\0\0\0\0\x03\0\0\0\0";
+
+/// What came last out of a service, and whether all of it was read.
+#[derive(Default)]
+struct Last {
+    bytes: std::collections::VecDeque<u8>,
+    whole: bool,
+}
+
+/// A service's output, remembering its end.
+struct Heard<R>(R, Arc<Mutex<Last>>);
+
+impl<R: AsyncRead + Unpin> AsyncRead for Heard<R> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let (before, room) = (buf.filled().len(), buf.remaining());
+        std::task::ready!(std::pin::Pin::new(&mut self.0).poll_read(cx, buf))?;
+        let new = &buf.filled()[before..];
+        let mut last = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        last.whole = new.is_empty() && room > 0;
+        let from = new.len().saturating_sub(ENDED_WELL.len());
+        last.bytes.extend(&new[from..]);
+        let over = last.bytes.len().saturating_sub(ENDED_WELL.len());
+        last.bytes.drain(..over);
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
 type FromWall = Box<dyn AsyncRead + Unpin + Send>;
 type ToWall = Box<dyn AsyncWrite + Unpin + Send>;
 
@@ -147,7 +182,7 @@ type ToWall = Box<dyn AsyncWrite + Unpin + Send>;
 /// for, and how it is ended.
 enum Held {
     Child(tokio::process::Child, #[allow(dead_code)] Lock),
-    Service(std::os::unix::net::UnixStream),
+    Service(std::os::unix::net::UnixStream, Arc<Mutex<Last>>),
 }
 
 impl Process {
@@ -163,7 +198,10 @@ impl Process {
             Process::Service(stream) => {
                 let held = stream.as_fd().try_clone_to_owned()?.into();
                 let (from, to) = stream.into_split();
-                Ok((Box::new(from), Box::new(to), None, Held::Service(held)))
+                let last = Arc::default();
+                let from = Heard(from, Arc::clone(&last));
+                let held = Held::Service(held, last);
+                Ok((Box::new(from), Box::new(to), None, held))
             }
         }
     }
@@ -176,15 +214,26 @@ impl Held {
             Held::Child(child, _) => child.wait().await.is_ok_and(|status| status.success()),
             // Asked for a hang-up and nothing else, so that what is still
             // to be read is left for whoever reads it.
-            Held::Service(stream) => loop {
+            Held::Service(stream, last) => loop {
                 let mut asked = libc::pollfd {
                     fd: stream.as_raw_fd(),
                     events: 0,
                     revents: 0,
                 };
                 // SAFETY: one descriptor, open for the call, and no wait.
-                if unsafe { libc::poll(&mut asked, 1, 0) } != 0 {
-                    return true;
+                if unsafe { libc::poll(&mut asked, 1, 0) } > 0 {
+                    // Hung up. Its last words may still be being read.
+                    for _ in 0..20 {
+                        let (well, whole) = {
+                            let last = last.lock().unwrap_or_else(|e| e.into_inner());
+                            (last.bytes.iter().eq(ENDED_WELL), last.whole)
+                        };
+                        if well || whole {
+                            return well;
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    return false;
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             },
@@ -197,7 +246,7 @@ impl Held {
             Held::Child(child, _) => {
                 let _ = child.kill().await;
             }
-            Held::Service(stream) => {
+            Held::Service(stream, _) => {
                 let _ = stream.shutdown(std::net::Shutdown::Both);
             }
         }
@@ -487,6 +536,19 @@ fn requiring_every_backend_on_a_mac_requires_the_sites_vm_tests() {
     );
 }
 
+/// The same on Linux, where the service being there says it can be run.
+#[cfg(all(test, target_os = "linux", not(feature = "linux-site-tests")))]
+#[test]
+fn requiring_every_backend_on_linux_requires_the_sites_wall_tests() {
+    if !std::path::Path::new(linux::SOCKET).exists() {
+        return;
+    }
+    assert!(
+        std::env::var_os("MECHA_TEST_REQUIRE_BACKENDS").is_none(),
+        "a site's wall tests were left out: run with --features linux-site-tests"
+    );
+}
+
 /// The program in the VM is another build, which nothing here compiles, so
 /// the word both sides wait on is held together by this.
 #[cfg(test)]
@@ -603,6 +665,35 @@ mod tests {
         let mut rest = Vec::new();
         let read = tokio::time::timeout(limit, theirs.read_to_end(&mut rest)).await;
         assert!(read.is_ok(), "the connection is still open");
+    }
+
+    /// A socket says nothing of how its other end died, so only a service
+    /// that said it ended well did, whatever it was in the middle of. On
+    /// Linux only, where there is a service: a Mac's `poll` does not tell of
+    /// this hang-up.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_service_that_was_killed_did_not_end_well() {
+        for (says, well) in [
+            (&b"half a fra"[..], false),
+            (&b""[..], false),
+            (&ENDED_WELL[..], true),
+            (&[b"half a fra", &ENDED_WELL[..]].concat()[..], true),
+            (&[&ENDED_WELL[..], b"more"].concat()[..], false),
+        ] {
+            let (ours, mut theirs) = tokio::net::UnixStream::pair().unwrap();
+            let (mut from, _to, _, mut held) = Process::Service(ours).take().unwrap();
+            theirs.write_all(says).await.unwrap();
+            drop(theirs);
+            let read = tokio::spawn(async move {
+                let mut all = Vec::new();
+                from.read_to_end(&mut all).await.unwrap();
+                all
+            });
+            let ended = tokio::time::timeout(Duration::from_secs(5), held.ended());
+            assert_eq!(ended.await.expect("it never ended"), well, "{says:?}");
+            assert_eq!(read.await.unwrap(), says, "what was read is changed");
+        }
     }
 
     /// The site is named first, and the instructions follow.

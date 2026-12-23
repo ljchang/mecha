@@ -30,7 +30,7 @@
 #   (docs/SITE-SESSIONS-DESIGN.md §3.3):
 #     a system user `mecha-site`, which is not the vault's
 #     /usr/local/bin/mecha-vault-site
-#     /usr/local/lib/mecha-vault-site/     the policy Chrome runs under there
+#     /etc/mecha-vault-site/               the policy Chrome runs under there
 #     /etc/systemd/system/mecha-vault-site.socket and mecha-vault-site@.service
 #     /var/lib/mecha-vault-site/           the sites' profiles, that user's alone
 #   /etc/sudoers.d/mecha-vault                sudo asks for the password every
@@ -79,7 +79,7 @@ SITE_USER=mecha-site
 SITE_BIN=/usr/local/bin/mecha-vault-site
 # Compiled into the vault too, and compared by a test.
 SITE_SOCKET=/run/mecha-vault-site/site.sock
-SITE_POLICY=/usr/local/lib/mecha-vault-site
+SITE_POLICY=/etc/mecha-vault-site
 SUDOERS=/etc/sudoers.d/mecha-vault
 
 die() {
@@ -263,7 +263,12 @@ place_site() {
       --shell /usr/sbin/nologin "$SITE_USER"
     echo "made the user $SITE_USER"
   fi
+  # Who can put another file here chooses what the browser holding a
+  # session may do. The folder is asked about once made, for a list its
+  # parent hands down.
   install -d -o root -g root -m 0755 "$SITE_POLICY"
+  why=$(not_roots_alone_to_the_top "$SITE_POLICY")
+  [ -z "$why" ] || die "$why; the policy a site's browser runs under would not be root's alone"
   "$BIN" browser-policy > "$SITE_POLICY/.mecha.json.new" \
     || die "$BIN does not give the browser's policy; install the vault built beside $program first"
   chmod 0644 "$SITE_POLICY/.mecha.json.new"
