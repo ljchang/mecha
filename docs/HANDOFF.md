@@ -56,30 +56,38 @@ order for both designs from here. Open work:
   notes, the "now" mark and the working status was exercised on a
   scratch schema-33 graph only. The bell, the page and the board were
   seen in a browser on the live server, read-only.
-- **Installed at `bc88d79b1` on 2026-12-21 (19:00 UTC), built with
-  `memory-prototype`; the web bundle is a build of `6878ace5d`** (both
-  read on 2026-12-22; the graph was at schema 34, mecha-graph #50, at
-  the 12:52 UTC install of `c24ce2ddf` and was not read again):
-  a model's step words in their own part of the card (#1184), a plan
-  the owner approves (#1186), task runs recorded in memory (#1187,
-  #1188), memory handed to two shapes of task at their start
-  (#1189, #1190) and the small fixes of #1192 to #1194 with the
-  checkpoint change after them (#1196), all below; in the web bundle
-  only, the Autopilot page's new layout (#1200, below). Merged and
-  **not installed** (main is `34898f7a1`): the shared step list
-  (#1197, #1201, #1206, #1209, #1210, below), and in the web the
-  capture sheet's keys and Tag box (#1198, #1205) and the Jobs
-  sub-tab's move into Autopilot (#1199). Before that, at `33ae65735` on
-  2026-12-20: names for mail tasks (#1181) and
-  the offer on a task to reach someone (#1182), both below, on top of
-  Pause all and the quiet token (#1175), a failed manual run ringing
-  the bell, Dismiss on a parked question (#1176),
-  answering a question as the owner only and the pause time on the
-  owner's clock (#1177), and the first part of the work manager's
-  step 5 (#1178, below). No question is parked: the old ones were
-  abandoned earlier. The Autopilot, Results and question pages have not
-  been walked in a browser against the install, and the second machine
-  still runs an older scheduler, which ignores a pause set here.
+- **Installed at `428b1800e` on 2026-12-23 (10:48 UTC), built with
+  `memory-prototype`; the web bundle is a build of the same commit.**
+  Everything below is in it unless it says otherwise. The Autopilot,
+  Results and question pages have not been walked in a browser against
+  an install, and the second machine still runs an older scheduler,
+  which ignores a pause set here.
+- **A task can wait, and a schedule can run only on a change**
+  (#1213, #1214, #1216, #1218, #1223, #1224, #1226, #1230, #1231;
+  `TASK-WAITS-DESIGN.md`; HISTORY has the entry and what was seen live).
+  Open in it:
+  - **An accepted watch from chat has not been seen to stay quiet
+    live.** The local model wrote and proposed one in a real web chat;
+    accepting it is the owner's act. The unit tests cover accept, seed
+    and the first equal slot.
+  - **What the local model writes as a check could be better.** The one
+    seen returned a hash, so the card's reading meant nothing to a
+    reader; it caught its own failed read and returned a word for it,
+    so a failure reads as a change and starts no streak; and it pasted
+    a baseline list into the prompt, stale after the first change. The
+    wording in `ProposeJob::schema_for` is the first thing to try, then
+    the 512-character reading.
+  - **A fixed web address cannot be watched** (part 2b). It needs a
+    ruling on which addresses a check may fetch with no one asking.
+  - **A watch from chat cannot read a file in the chat's folder**: its
+    job has a folder of its own (`EmptyFolder`). The CLI's
+    `--workspace` is the way to watch a local file.
+  - **An unchanged slot rewrites the whole schedule log**
+    (`record_unchanged`). It was 58 KB on 2026-12-23.
+  - **Step checks are to be counted again.** Before #1226, 49 of 137
+    recorded step checks did not begin with a command.
+  - **Recall handed a waiting task an unrelated record**: a delivery
+    has no floor on relevance.
 - **A capture is read, and a look-up is offered** (#1178,
   `capture::read_shape`, `lane_of`, `offer`). `mecha tasks read` reads the
   name of an open, unread task into a closed shape, and the
@@ -141,7 +149,7 @@ order for both designs from here. Open work:
   refuses to stage it. A task to gather and draft is shared and
   carries an offer, and its run is told to propose a plan first and
   to send nothing. A run's `todo` steps are also stored in memory
-  since #1201 (the shared step list, below; not installed). Not
+  since #1201 (the shared step list, below). Not
   checked: any real run proposing a plan, and the plan on the card in
   a browser, because no such task is on the live board. Open in it:
   no task-log event for a plan proposed, approved or edited, or for a
@@ -180,7 +188,7 @@ order for both designs from here. Open work:
   `http_fetch`; it is told so in one fixed sentence, which also rides
   on an all-local delivery that does not in fact lose the fetch. Not
   checked: a real delivery.
-- **Small fixes, installed at `bc88d79b1`** (#1192, #1193, #1194, #1196). A parked
+- **Small fixes, installed** (#1192, #1193, #1194, #1196). A parked
   question and a staged draft read a taint axis their record does not
   state as armed (`StoredTaint`), so the warning before an answer or a
   send is not lost to a hand edit; a plan that could not be saved
@@ -191,8 +199,8 @@ order for both designs from here. Open work:
   A checkpoint in a session file follows the same rule (#1196;
   `ARCHITECTURE.md` has what stays as it was).
 - **A task's step list is kept in the memory store and shared by its
-  runs and chats; merged, not installed** (#1197, #1201, #1206, #1209,
-  #1210, all merged 2026-12-22; HISTORY has the entry). It is compiled
+  runs and chats** (#1197, #1201, #1206, #1209,
+  #1210, all merged and installed 2026-12-22; HISTORY has the entry). It is compiled
   only with `memory-prototype` and needs `[features] memory` and a
   store at schema 10. A `tasks work` run stores its `todo` list under
   the board task (`TaskMemory::bind_task_steps`, `finish_task_steps`,
@@ -213,11 +221,9 @@ order for both designs from here. Open work:
   behind the same warning and button as before, on the list's own
   taint (`planGate`). The transcript is written as before. Open in
   it:
-  - **Nothing of it has run against the live store.** Install main,
-    then exercise storing, pick-up and the card. The live store was
-    moved to schema 10 on 2026-12-21 (Environment as left), and no
-    real task run, plan proposal or web chat turn has written steps to
-    it yet.
+  - **It has not been checked against the live store.** It is
+    installed, and storing, pick-up and the card are still to be
+    exercised on a real task and read back.
   - **The 500 ms bound on a stored read is untested on real
     transcripts.** The card's read (`stored_steps` in
     `serve/board.rs`) and a web chat's bind (`WebSteps::bounded_read`)
@@ -245,14 +251,14 @@ order for both designs from here. Open work:
   name). Open in it: "All runs", paging back through the whole
   run log. The page reads one bounded feed (`TASK_ROWS` in
   `serve/background.rs`), so it needs a server addition.
-- **The Jobs sub-tab is in Autopilot; merged, not installed** (#1199).
+- **The Jobs sub-tab is in Autopilot** (#1199, installed).
   Autopilot has Runs, Schedules (with the system timers,
   `SystemTimers.svelte`) and Follow-ups (`Workflows.svelte`), and the
   old hashes land there (`movedRoute` in `web/src/lib/work-tabs.js`).
   Where this file says the Jobs tab or Tasks → Jobs, read Autopilot →
   Schedules. Not seen in a browser.
 - **Unbuilt in §8 and §13:** the live turn and tool on a
-  run card; the no-model pre-check for schedules, which has no design; a
+  run card; a
   harness-sourced pick for a run's question; and everything after the
   work manager's step 6
   (offers for the other shapes, the owner's setting per shape, the
@@ -273,8 +279,7 @@ order for both designs from here. Open work:
   parked question can be dismissed, a run that read outside content
   never goes quiet). No decision in `AUTOPILOT-DESIGN.md` is open. W16
   to W23 of `WORK-MANAGER-DESIGN.md` §12 were all ruled on 2026-12-20
-  and are recorded in #1172, which is not merged; until it is, §12 on
-  main stops at W9.
+  and are recorded in §12 since #1172 merged on 2026-12-22.
 - **A task run recorded by a build before #1122 reads `unknown` in the
   feed**, for as long as it stays in the window the feed reads.
 - **A torn line in the notification log survives every cut**, and the
@@ -702,7 +707,7 @@ mecha-core, which every front end shares. Open work:
 deployed (#937, #938, #940, #944, #945, #950, #951, #952; main `660b698f9`,
 installed 2026-12-07 with the monty 1.7.0 worker #949 needs): a finished
 job's result in Review, the Jobs tab (moved into Autopilot → Schedules by
-#1199, merged 2026-12-22 and not installed), a task card's *run in background*, a
+#1199, installed 2026-12-22), a task card's *run in background*, a
 chat reply's *Schedule*, a background run that outlives a restart of
 `mecha-serve`, a second tap that continues the task's conversation, and a
 conversation's proposed job. HISTORY has the entry. Open work:
@@ -3197,6 +3202,15 @@ binary is absent |
 `cargo clippy --all-targets` is clean and should stay that way.
 
 ## Environment as left
+
+**2026-12-23, what is installed:** `mecha --version` reads `mecha 0.1.25
+(git 428b1800e)`, installed at 10:48Z with `--features memory-prototype`;
+`mecha-mail` and its siblings were installed with it, `deployed-local`
+names the same commit, and the web bundle is a build of it, read through
+the 8443 door. `mecha-slack`, `mecha-triggers`, `mecha-drain`,
+`mecha-voice-worker` and `mecha-serve` were restarted then. The binaries
+each install replaced are in `~/.mecha/deploy-backups/`. `mecha-vault` is
+root's and was not touched. This replaces the install lines below.
 
 **2026-12-22, what is installed:** `mecha --version` reads `mecha 0.1.25
 (git bc88d79b1)`, installed on 2026-12-21 at 19:00Z with `--features

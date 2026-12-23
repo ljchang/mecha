@@ -14,6 +14,58 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Waits: a task that stops until something happens, and a schedule that runs only on a change (2026-12-22 to 12-23)
+
+Nine changes, all installed by 10:48 UTC on 2026-12-23 (`428b1800e`).
+The owner's frame: one watcher for any task, typed for the common
+cases, custom programs for the rest. `TASK-WAITS-DESIGN.md` has the
+design, and `ARCHITECTURE.md` §Task waits and §Triggers the rules.
+
+**A task waits for a date, another task, a check or a reply** (#1213,
+#1214, #1218; `WaitFor`, `Wait`, `board::wake_waits`,
+`board::run_checks`). The run records what it waits for and stops. The
+scheduler's minute pass looks, with no model, and starts the same
+conversation again when it happens. A custom check is a code-mode
+program whose only reach is reads, tried twice a second apart when it is
+set. A reply wait follows one staged letter from its release. A deadline,
+five wakes without the owner, or three failed checks ask the owner.
+
+**The field names decided whether the model could use it** (#1216).
+One field named `what` had carried the date, the task and the program
+by turns, and the local model misused it seven times running; `at`,
+`task` and `watching` with `program` were right on the first call.
+
+**Deleting a waited conversation stopped every wait** (#1223). It left
+one workflow file unreadable, and one unreadable file stopped the pass
+for all of them, from 22:59 to 01:11 UTC. Deletion now removes the wait,
+the pass takes what it can read (`WorkflowStore::readable`), and the
+doctor names the rest (`check_workflows`).
+
+**An Outlook letter keeps its id** (#1224). A send is a draft and then
+a send, through one path, and is never tried again once it may have
+left (`MailError::NotSent`).
+
+**A step's check is a command or it is nothing** (#1226). The field is
+`check_command`; an exit of 126 or 127 means it could not run, and the
+step is unverified rather than failed. Of 137
+recorded checks, 49 had not begun with a command.
+
+**A schedule runs only when its check changes** (#1230; `CheckPlan`,
+`record_unchanged`, `sampled_with`). **A chat proposes one** (#1231;
+`ProposeJob`, `seed_proposal`): one card shows what is watched, how
+often, what mecha will do, what it saw when it tried it, what it may
+read and the program. Accepting it as shown starts from that reading.
+
+Seen live: a parked question answered and the task finished; a date, a
+mail check and a reply between the owner's two accounts each waking
+their task; a one-minute file schedule that ran at its first slot, stayed
+quiet through equal ones at about 0.15 s each, ran once on a new line
+and said what it was, ran and said so when its file was gone, kept that
+warning through a pause, and cleared it when the file came back; and the
+local model, asked in a web chat to say when something is added to a
+week of the calendar, proposing a working hourly watch at the first
+attempt. That watch was not accepted by the session that asked for it.
+
 ### One step list for a task's runs and chats (2026-12-22)
 
 Five changes merged on 2026-12-22 (main `34898f7a1`), none installed
@@ -16613,6 +16665,31 @@ clear. Resolve a foreign store through a helper that copies the owner's rule
 owner's variable. Test harnesses must isolate `HOME` too, not only
 `MECHA_HOME`, or the fallback lands on the developer's real store (#428,
 #432).
+
+### A lock that is only closed is still held by whatever is being started
+
+A test failed once in several full runs: a schedule's run lock read as
+taken just after its guard dropped. `flock` belongs to the open file, and
+between `fork` and `exec` a child has a copy of every descriptor, so a
+lock released by closing it stays held until that child runs. With four
+threads starting programs, 14 of 200 claims nobody held were refused.
+`RunLock` now unlocks in words, as `hold::SwitchLock` already did. The
+first test for it started programs in a loop, and by doing so lent every
+other test's locks out and failed one of them. **Copy the descriptor
+(`try_clone`) to show it; a test that makes the whole process misbehave
+is a fault in the suite.**
+
+### A check proved in one folder and run in another
+
+The chat's proposed watch was tried in the chat's folder, shown on the
+card, and would have run in the job's own empty one: right on the card
+and failing at every slot. The docs said the folders differed, three
+reviews and the author read past it, and the fourth review asked what the
+program would do there. **What is tried must run where it will run; a
+sentence that says it does not is a bug report.** The macOS suite caught
+the same shape once more: a folder compared as written against its real
+path, which differ in every temporary directory on a Mac. Running the
+suite with `TMPDIR` set to a symlink shows it on Linux.
 
 ### A merge, made under a standing authorization, can race a fix in flight elsewhere
 
