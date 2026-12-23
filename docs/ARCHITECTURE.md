@@ -4878,9 +4878,21 @@ not break. Only the live view opens a site; mecha has no tool for one yet.
   followed by keys sent to the focused field could be overtaken by a frame
   that takes the focus. The scripts run in an isolated world, so a page
   cannot answer for them. A password goes only into a password field,
-  whatever the choice said. Nothing chooses or fills yet: the socket has no
-  request for it. A frame from another *site* is another process's and is
+  whatever the choice said. The account's name is no secret and does not
+  close a page to reading: many sites ask for the password next on the very
+  same page. A frame from another *site* is another process's and is
   not read, so a form in one is the owner's, by the live view.
+- **`signing.rs` is the conversation** (`Request::SignIn`, `SignInWith`):
+  open, say what the page asks, be told which field is which, fill, and ask
+  the start page whose account it shows. The asker gives a choice and
+  nothing else: the entry, its origins and the account are the approval's
+  and the enrolment's. A password is typed once in an attempt and so is a
+  code, since a second try is how an account gets locked, and one that
+  failed rests an hour however often mecha asks, or until what is stored
+  for the site changes (a password that was right, where the code was
+  missing, is tried again once there is a code). Opening the live view ends
+  a sign-in that is waiting. Every way out
+  closes the browser. mecha does not ask yet.
 - **A code from a seed** is `totp.rs`: a setup key or an `otpauth://totp/`
   address, checked against RFC 6238's own table.
 - **The browser modules are compiled, not linked.** `site/mod.rs` names

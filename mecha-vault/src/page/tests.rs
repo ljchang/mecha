@@ -908,7 +908,9 @@ async fn a_live_view_ends_when_nobody_looks_and_when_its_time_is_up() {
         let lives = live::Lives::default();
         let script = crate::site::view::tests::Script::default();
         let acme = crate::enrolled::tests::acme();
-        let said = lives.open(acme, scripted(&script)).unwrap();
+        let said = lives
+            .open(acme, scripted(&script), Default::default())
+            .unwrap();
         let token = HeaderValue::from_str(said["view"].as_str().unwrap()).unwrap();
         let token = lives.is(Some(&token)).unwrap();
         let screen = || read(br#"{"width":390,"height":640}"#).unwrap();
@@ -960,7 +962,9 @@ async fn a_browser_closes_whole_though_nobody_waits_for_it() {
         ..Default::default()
     };
     let acme = crate::enrolled::tests::acme();
-    let said = lives.open(acme, scripted(&script)).unwrap();
+    let said = lives
+        .open(acme, scripted(&script), Default::default())
+        .unwrap();
     let token = HeaderValue::from_str(said["view"].as_str().unwrap()).unwrap();
     let token = lives.is(Some(&token)).unwrap();
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -1002,4 +1006,231 @@ async fn the_pages_address_is_given_only_once_it_listens() {
     assert_eq!(address(&service, OWNER), (Some(AT.to_string()), true));
     let stranger = service.answer(OWNER + 1, proto::Request::Page, None);
     assert!(matches!(stranger, proto::Response::Refused { .. }));
+}
+
+/// Over the socket: only the owner, only a site that is set up, only with
+/// an approved entry, and the browser is closed whatever comes of it.
+#[tokio::test(start_paused = true)]
+async fn a_site_is_signed_in_to_only_with_what_the_owner_approved() {
+    use crate::signing::Step;
+    let tmp = tempfile::tempdir().unwrap();
+    let script = crate::site::view::tests::Script::default();
+    let opener = scripted(&script);
+    let site = site_with(tmp.path(), |d| d.opener = Some(opener)).await;
+    let sign_in = || site.service.sign_in("acme");
+    let owner = |answer: proto::Response| match answer {
+        proto::Response::SignIn {
+            step: Step::Owner { why },
+        } => why,
+        other => panic!("{other:?}"),
+    };
+    let opened = || !script.asked.lock().unwrap().is_empty();
+
+    assert!(
+        matches!(sign_in().await, proto::Response::Refused { .. }),
+        "no such site"
+    );
+    let acme = crate::enrolled::tests::acme();
+    site.service
+        .with_store(|s, _, _| s.enrol_site(acme, None))
+        .unwrap();
+    owner(sign_in().await);
+    site.add("me@example.org");
+    assert!(
+        owner(sign_in().await).contains("approve"),
+        "added, and not approved"
+    );
+    assert!(
+        !opened(),
+        "a site was opened for an entry that is not approved"
+    );
+
+    site.service.with_store(|store, _, now| {
+        let handle = Handle::new("acme", Kind::Password).unwrap();
+        store
+            .approve(&handle, &crate::service::listed_only(), now)
+            .unwrap();
+    });
+    // The page has nothing to fill in.
+    assert!(owner(sign_in().await).contains("nothing to sign in with"));
+    assert!(opened() && script.closed.swap(false, Ordering::SeqCst));
+    // Still signed in from before: no value leaves the store.
+    script.signed.store(true, Ordering::SeqCst);
+    let said = sign_in().await;
+    assert_eq!(
+        said,
+        proto::Response::SignIn {
+            step: Step::SignedIn
+        }
+    );
+    assert!(script.closed.load(Ordering::SeqCst));
+    let uses = site
+        .service
+        .with_store(|s, _, _| s.list().unwrap().entries[0].counters.uses);
+    assert_eq!(uses, 0);
+    // Waiting for a choice, and the owner opens the site: the owner has it.
+    script.signed.store(false, Ordering::SeqCst);
+    script.closed.store(false, Ordering::SeqCst);
+    *script.page.lock().unwrap() = Some(json!({
+        "origin": "https://acme.example", "fields": [{ "kind": "password" }], "presses": [],
+    }));
+    let said = sign_in().await;
+    let proto::Response::SignIn {
+        step: Step::Choose { turn, .. },
+    } = said
+    else {
+        panic!("{said:?}");
+    };
+    assert!(
+        matches!(sign_in().await, proto::Response::Refused { .. }),
+        "one at a time"
+    );
+    site.service.signings.give_way("other").await;
+    assert!(!script.closed.load(Ordering::SeqCst));
+    site.service.signings.give_way("acme").await;
+    assert!(script.closed.load(Ordering::SeqCst));
+    let entry = password;
+    let password = || crate::site::signin::Form {
+        password: Some(0),
+        ..Default::default()
+    };
+    let over = site.service.sign_in_with(&turn, &password()).await;
+    assert!(matches!(over, proto::Response::Refused { .. }));
+    // A password that did not sign in is not typed again by asking again,
+    // and its place is not taken out of the store to find that out.
+    for (typed, says) in [(1, "may be wrong"), (1, "not tried again yet")] {
+        let proto::Response::SignIn {
+            step: Step::Choose { turn, .. },
+        } = sign_in().await
+        else {
+            panic!("no choice");
+        };
+        let why = owner(site.service.sign_in_with(&turn, &password()).await);
+        assert!(why.contains(says), "{why}");
+        let uses = site
+            .service
+            .with_store(|s, _, _| s.list().unwrap().entries[0].counters.uses);
+        assert_eq!(uses, typed);
+    }
+    // The owner has signed in by hand meanwhile: no password is needed.
+    script.signed.store(true, Ordering::SeqCst);
+    let said = sign_in().await;
+    assert_eq!(
+        said,
+        proto::Response::SignIn {
+            step: Step::SignedIn
+        }
+    );
+    script.signed.store(false, Ordering::SeqCst);
+    // A choice nobody makes closes the site.
+    script.closed.store(false, Ordering::SeqCst);
+    assert!(matches!(
+        sign_in().await,
+        proto::Response::SignIn {
+            step: Step::Choose { .. }
+        }
+    ));
+    tokio::time::sleep(Duration::from_secs(170)).await;
+    assert!(!script.closed.load(Ordering::SeqCst));
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert!(script.closed.load(Ordering::SeqCst));
+    // The password is taken, the site asks for a code, and there is none.
+    // Until there is one, the password is not typed again.
+    let uses = || {
+        site.service
+            .with_store(|s, _, _| s.list().unwrap().entries[0].counters.uses)
+    };
+    let page = |document: &str| {
+        Some(json!({
+            "document": document, "title": document, "origin": "https://acme.example",
+            "fields": [{ "kind": "password" }], "presses": [],
+        }))
+    };
+    let start = || async {
+        *script.page.lock().unwrap() = page("L");
+        match sign_in().await {
+            proto::Response::SignIn {
+                step: Step::Choose { turn, .. },
+            } => turn,
+            other => panic!("{other:?}"),
+        }
+    };
+    let moves_on = || async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        *script.page.lock().unwrap() = page("M");
+    };
+    let code = crate::site::signin::Form {
+        code: Some(0),
+        ..Default::default()
+    };
+    // Nobody finishes one whose password was typed: it has failed too.
+    tokio::time::sleep(Duration::from_secs(3601)).await;
+    let turn = start().await;
+    let form = password();
+    let (next, ()) = tokio::join!(site.service.sign_in_with(&turn, &form), moves_on());
+    let next_is_a_choice = matches!(
+        &next,
+        proto::Response::SignIn {
+            step: Step::Choose { .. }
+        }
+    );
+    assert!(next_is_a_choice, "{next:?}");
+    assert_eq!(uses(), 2);
+    tokio::time::sleep(Duration::from_secs(190)).await;
+    let turn = start().await;
+    let why = owner(site.service.sign_in_with(&turn, &password()).await);
+    assert!(why.contains("not tried again yet"), "{why}");
+    // An hour on, the same, and it is the code that is missing.
+    tokio::time::sleep(Duration::from_secs(3601)).await;
+    let turn = start().await;
+    let (next, ()) = tokio::join!(site.service.sign_in_with(&turn, &form), moves_on());
+    let proto::Response::SignIn {
+        step: Step::Choose { turn, .. },
+    } = next
+    else {
+        panic!("{next:?}");
+    };
+    owner(site.service.sign_in_with(&turn, &code).await);
+    let turn = start().await;
+    let why = owner(site.service.sign_in_with(&turn, &password()).await);
+    assert!(why.contains("not tried again yet"), "{why}");
+    assert_eq!(uses(), 3);
+    // A code that is not taken rests as a password does.
+    let mut seed = entry("me@example.org");
+    seed.handle = Handle::new("acme", Kind::TotpSeed).unwrap();
+    site.service.with_store(|store, _, now| {
+        let value = Secret::new(b"GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".to_vec()).unwrap();
+        store.add(seed.clone(), value, now).unwrap();
+        store
+            .approve(&seed.handle, &crate::service::listed_only(), now)
+            .unwrap();
+    });
+    // With the code there, the password is worth typing again.
+    let turn = start().await;
+    let why = owner(site.service.sign_in_with(&turn, &password()).await);
+    assert!(why.contains("may be wrong"), "{why}");
+    for says in ["may be wrong", "setup key did not finish"] {
+        let proto::Response::SignIn {
+            step: Step::Choose { turn, .. },
+        } = sign_in().await
+        else {
+            panic!("no choice");
+        };
+        let why = owner(site.service.sign_in_with(&turn, &code).await);
+        assert!(why.contains(says), "{why}");
+    }
+    // A choice for a sign-in that is over goes nowhere.
+    let late = site.service.sign_in_with("x", &Default::default()).await;
+    assert!(matches!(late, proto::Response::Refused { .. }));
+    for request in [
+        proto::Request::SignIn {
+            site: "acme".into(),
+        },
+        proto::Request::SignInWith {
+            turn: "x".into(),
+            form: Default::default(),
+        },
+    ] {
+        assert!(!site.service.may(OWNER + 1, &request));
+    }
 }

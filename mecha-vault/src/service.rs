@@ -58,6 +58,7 @@ pub struct Service {
     /// The months' need lists, what was fetched for them, and the
     /// fetches running.
     pub(crate) months: crate::month::Months,
+    pub(crate) signings: crate::signing::Signings,
 }
 
 fn unix_now() -> u64 {
@@ -71,6 +72,15 @@ fn unix_now() -> u64 {
 /// entry as listed, and nothing more.
 pub fn listed_only() -> Digest {
     Digest::of(b"mecha-vault: the entry as listed, v1")
+}
+
+/// What an approval of `handle` has to be for, by these definitions.
+pub(crate) fn approved_for(definitions: &Definitions, handle: &Handle) -> Result<Digest, Refusal> {
+    match definitions.of(handle) {
+        Ok(Some(definition)) => Ok(definition.digest()),
+        Ok(None) => Ok(listed_only()),
+        Err(unreadable) => Err(Refusal::Unreadable(unreadable)),
+    }
 }
 
 impl Service {
@@ -95,6 +105,7 @@ impl Service {
             vendors: None,
             browser: None,
             door: None,
+            signings: Default::default(),
             net: Net::system(),
             fetch_limits: FetchLimits::default(),
         })
@@ -172,10 +183,26 @@ impl Service {
     /// has none. `Err` when there is a definition that cannot be read,
     /// which is not the same as there being none.
     fn approved_for(&self, handle: &Handle) -> Result<Digest, Refusal> {
-        match self.definitions().of(handle) {
-            Ok(Some(definition)) => Ok(definition.digest()),
-            Ok(None) => Ok(listed_only()),
-            Err(unreadable) => Err(Refusal::Unreadable(unreadable)),
+        approved_for(&self.definitions(), handle)
+    }
+
+    pub(crate) fn site_opener(&self) -> Option<crate::page::live::Opener> {
+        self.door.as_ref()?.opener()
+    }
+
+    /// Answers a sign-in from the user `peer`. It waits on a site, so it is
+    /// not among what [`Service::answer`] does.
+    async fn signing(&self, peer: u32, request: &Request) -> Response {
+        if !self.may(peer, request) {
+            return Response::refused(
+                RefusalKind::NotAllowed,
+                "the vault answers its owner, and this is another user",
+            );
+        }
+        match request {
+            Request::SignIn { site } => self.sign_in(site).await,
+            Request::SignInWith { turn, form } => self.sign_in_with(turn, form).await,
+            _ => Response::refused(RefusalKind::Protocol, "that is not a sign-in"),
         }
     }
 
@@ -196,6 +223,8 @@ impl Service {
             | Request::Fetch { .. }
             | Request::Need { .. }
             | Request::Month { .. }
+            | Request::SignIn { .. }
+            | Request::SignInWith { .. }
             | Request::Saved { .. } => peer == 0 || peer == self.owner,
         }
     }
@@ -322,9 +351,15 @@ impl Service {
             },
             // A fetch waits on a vendor, and nothing here waits while it
             // holds the store. The connection answers it (`fetched`).
-            (Request::Fetch { .. } | Request::Month { .. }, _) => Response::refused(
+            (
+                Request::Fetch { .. }
+                | Request::Month { .. }
+                | Request::SignIn { .. }
+                | Request::SignInWith { .. },
+                _,
+            ) => Response::refused(
                 RefusalKind::Protocol,
-                "a fetch is answered on its connection",
+                "what waits on a site is answered on its connection",
             ),
             (
                 Request::Need { .. }
@@ -679,6 +714,13 @@ async fn connection(service: Arc<Service>, mut stream: UnixStream) -> io::Result
                     stream.flush().await?;
                 }
             }
+            continue;
+        }
+        if matches!(request, Request::SignIn { .. } | Request::SignInWith { .. }) {
+            // In a task of its own: a site closes cleanly whoever hangs up.
+            let signing = service.clone();
+            let step = tokio::spawn(async move { signing.signing(peer, &request).await });
+            write_frame(&mut stream, &step.await.map_err(io::Error::other)?).await?;
             continue;
         }
         // The store's work is short and on disk; it runs where it will
