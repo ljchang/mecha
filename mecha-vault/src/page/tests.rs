@@ -1089,6 +1089,7 @@ async fn a_site_is_signed_in_to_only_with_what_the_owner_approved() {
     assert!(!script.closed.load(Ordering::SeqCst));
     site.service.signings.give_way("acme").await;
     assert!(script.closed.load(Ordering::SeqCst));
+    let entry = password;
     let password = || crate::site::signin::Form {
         password: Some(0),
         ..Default::default()
@@ -1110,6 +1111,52 @@ async fn a_site_is_signed_in_to_only_with_what_the_owner_approved() {
             .service
             .with_store(|s, _, _| s.list().unwrap().entries[0].counters.uses);
         assert_eq!(uses, typed);
+    }
+    // The owner has signed in by hand meanwhile: no password is needed.
+    script.signed.store(true, Ordering::SeqCst);
+    let said = sign_in().await;
+    assert_eq!(
+        said,
+        proto::Response::SignIn {
+            step: Step::SignedIn
+        }
+    );
+    script.signed.store(false, Ordering::SeqCst);
+    // A choice nobody makes closes the site.
+    script.closed.store(false, Ordering::SeqCst);
+    assert!(matches!(
+        sign_in().await,
+        proto::Response::SignIn {
+            step: Step::Choose { .. }
+        }
+    ));
+    tokio::time::sleep(Duration::from_secs(170)).await;
+    assert!(!script.closed.load(Ordering::SeqCst));
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert!(script.closed.load(Ordering::SeqCst));
+    // A code that is not taken rests as a password does.
+    let mut seed = entry("me@example.org");
+    seed.handle = Handle::new("acme", Kind::TotpSeed).unwrap();
+    site.service.with_store(|store, _, now| {
+        let value = Secret::new(b"GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".to_vec()).unwrap();
+        store.add(seed.clone(), value, now).unwrap();
+        store
+            .approve(&seed.handle, &crate::service::listed_only(), now)
+            .unwrap();
+    });
+    for says in ["may be wrong", "setup key did not sign in"] {
+        let proto::Response::SignIn {
+            step: Step::Choose { turn, .. },
+        } = sign_in().await
+        else {
+            panic!("no choice");
+        };
+        let code = crate::site::signin::Form {
+            code: Some(0),
+            ..Default::default()
+        };
+        let why = owner(site.service.sign_in_with(&turn, &code).await);
+        assert!(why.contains(says), "{why}");
     }
     // A choice for a sign-in that is over goes nowhere.
     let late = site.service.sign_in_with("x", &Default::default()).await;

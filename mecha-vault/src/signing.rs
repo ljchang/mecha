@@ -11,8 +11,8 @@
 //! - *A password is typed once in an attempt, and so is a code.* A site
 //!   that asks again did not take it, and trying again is how an account
 //!   gets locked.
-//! - *Nor is a password that failed typed again in the next attempt*, for an
-//!   hour, or until the owner stores another: the asker may ask as often as
+//! - *Nor is a password or a code's seed that failed used in the next attempt*,
+//!   for an hour, or until the owner stores another: the asker may ask as often as
 //!   it likes, and the account is the owner's. In memory only, so a vault
 //!   that starts again forgets it.
 //! - *The owner comes first.* The live view of a site ends a sign-in that is
@@ -45,7 +45,7 @@ const CHOICE: Duration = Duration::from_secs(180);
 /// A code with less than this left would be stale when it arrives.
 const FRESH: u64 = 5;
 
-/// How long a password that did not sign in is left alone.
+/// How long a password or a seed that did not sign in is left alone.
 const REST: Duration = Duration::from_secs(60 * 60);
 
 /// Where a sign-in is.
@@ -66,8 +66,8 @@ pub(crate) struct Login {
     pub(crate) name: String,
     pub(crate) password: Option<Secret>,
     pub(crate) code: Option<Zeroizing<String>>,
-    /// The entry the password is in, as this value of it.
-    pub(crate) entry: Digest,
+    /// The entries whose values these are, each as this value of it.
+    pub(crate) entries: Vec<Digest>,
 }
 
 pub(crate) enum Next {
@@ -183,8 +183,8 @@ impl Attempt {
 }
 
 struct Held {
-    /// The entry whose password was typed, once it was.
-    typed: Option<Digest>,
+    /// The entries a value was taken from.
+    taken: Vec<Digest>,
     turn: String,
     site: Site,
     attempt: Attempt,
@@ -195,7 +195,7 @@ struct Held {
 #[derive(Default, Clone)]
 pub(crate) struct Signings {
     one: Arc<tokio::sync::Mutex<Option<Held>>>,
-    /// The entries whose password did not sign in, and when.
+    /// The entries whose value did not sign in, and when.
     failed: Arc<std::sync::Mutex<Vec<(Digest, Instant)>>>,
 }
 
@@ -215,9 +215,9 @@ impl Signings {
         failed.iter().any(|(e, _)| e == entry)
     }
 
-    fn failed(&self, entry: Digest) {
+    fn failed(&self, entries: Vec<Digest>) {
         let mut failed = self.failed.lock().unwrap_or_else(|e| e.into_inner());
-        failed.push((entry, Instant::now()));
+        failed.extend(entries.into_iter().map(|entry| (entry, Instant::now())));
     }
 }
 
@@ -238,7 +238,7 @@ impl Service {
             let name = entry.username.clone().unwrap_or(site.account.clone());
             let origins = entry.origins.iter().map(|o| o.to_string()).collect();
             let login = Login {
-                entry: entry.binding(),
+                entries: Vec::new(),
                 origins,
                 name,
                 password: None,
@@ -247,17 +247,24 @@ impl Service {
             Ok::<_, String>((login, handle, approved))
         })?;
         if form.password.is_some() {
-            if self.signings.rests(&login.entry) {
-                return Err(
-                    "the stored password did not sign in a short while ago, so it is \
-                            not tried again yet: sign in by hand, or store another"
-                        .into(),
-                );
-            }
+            let entry = self.with_store(|store, _, _| store.usable(&handle, &approved));
+            let entry = entry.map_err(|e| words(&e))?.binding();
+            self.rested(&entry, "password")?;
+            login.entries.push(entry);
             let taken = self.with_store(|store, _, now| store.take(&handle, &approved, now));
             login.password = Some(taken.map_err(|e| words(&e))?.1);
         }
         Ok(login)
+    }
+
+    fn rested(&self, entry: &Digest, what: &str) -> Result<(), String> {
+        if self.signings.rests(entry) {
+            return Err(format!(
+                "the stored {what} did not sign in a short while ago, so it is not tried again \
+                 yet: sign in by hand, or store another"
+            ));
+        }
+        Ok(())
     }
 
     /// A code worth typing: one about to end is waited out. It goes only
@@ -265,12 +272,16 @@ impl Service {
     async fn add_code(&self, site: &Site, login: &mut Login) -> Result<(), String> {
         let words = |e: &dyn std::fmt::Display| e.to_string();
         let handle = Handle::new(&site.name, Kind::TotpSeed).map_err(|e| words(&e))?;
-        let (entry, secret) = self
-            .with_store(|store, definitions, now| {
+        let (approved, entry) = self
+            .with_store(|store, definitions, _| {
                 let approved = crate::service::approved_for(definitions, &handle)?;
-                store.take(&handle, &approved, now)
+                store.usable(&handle, &approved).map(|e| (approved, e))
             })
             .map_err(|e| words(&e))?;
+        self.rested(&entry.binding(), "code's setup key")?;
+        login.entries.push(entry.binding());
+        let secret = self.with_store(|store, _, now| store.take(&handle, &approved, now));
+        let (entry, secret) = secret.map_err(|e| words(&e))?;
         login
             .origins
             .retain(|o| entry.origins.iter().any(|e| e.to_string() == *o));
@@ -307,7 +318,9 @@ impl Service {
         let Some(opener) = self.site_opener() else {
             return Response::refused(RefusalKind::Invalid, "the vault has no browser here");
         };
-        // Nothing is opened for an entry that would not be used.
+        // Nothing is opened for an entry the owner has not approved. One that
+        // rests is no reason not to look: the owner may have signed in by
+        // hand since, and then no password is needed.
         if let Err(why) = self.login(&site, &Form::default()) {
             return Response::SignIn {
                 step: Step::Owner { why },
@@ -324,7 +337,7 @@ impl Service {
             }
         };
         let next = attempt.begin().await;
-        self.keep(&mut held, None, site, attempt, next).await
+        self.keep(&mut held, Vec::new(), site, attempt, next).await
     }
 
     /// Goes on with the sign-in that `turn` was given for.
@@ -345,21 +358,21 @@ impl Service {
             },
             Err(why) => Err(why),
         };
-        if let (Ok(login), Some(_)) = (&login, form.password) {
-            held.typed = Some(login.entry);
+        if let Ok(login) = &login {
+            held.taken.extend(&login.entries);
         }
         let next = match login {
             Ok(login) => held.attempt.choose(&held.reading, form, &login).await,
             Err(why) => Next::Owner(why),
         };
-        self.keep(&mut slot, held.typed, held.site, held.attempt, next)
+        self.keep(&mut slot, held.taken, held.site, held.attempt, next)
             .await
     }
 
     async fn keep(
         &self,
         slot: &mut Option<Held>,
-        typed: Option<Digest>,
+        taken: Vec<Digest>,
         site: Site,
         attempt: Attempt,
         next: Next,
@@ -368,7 +381,7 @@ impl Service {
             Next::Choose(reading) => match crate::page::a_token() {
                 Ok(turn) => {
                     *slot = Some(Held {
-                        typed,
+                        taken,
                         turn: turn.clone(),
                         site,
                         attempt,
@@ -384,8 +397,10 @@ impl Service {
             Next::SignedIn => Step::SignedIn,
             Next::Owner(why) => Step::Owner { why },
         };
-        if let (Step::Owner { .. }, Some(entry)) = (&step, typed) {
-            self.signings.failed(entry);
+        // Only what was typed has failed: a page that could not be filled in
+        // says nothing of the password.
+        if matches!(step, Step::Owner { .. }) && attempt.view.was_given_a_secret() {
+            self.signings.failed(taken);
         }
         // What it is signed in to is written down as it closes, so one that
         // did not close is not said to be signed in.
@@ -423,7 +438,7 @@ mod tests {
             name: "me@example.org".into(),
             password: Some(Secret::new(b"canary".to_vec()).unwrap()),
             code: Some("287082".to_string().into()),
-            entry: Digest::of(b"x"),
+            entries: vec![],
         }
     }
 
@@ -505,7 +520,7 @@ mod tests {
     async fn a_password_that_failed_rests_and_another_does_not() {
         let signings = Signings::default();
         let (old, new) = (Digest::of(b"old"), Digest::of(b"new"));
-        signings.failed(old);
+        signings.failed(vec![old]);
         assert!(signings.rests(&old) && !signings.rests(&new));
         tokio::time::advance(REST).await;
         assert!(!signings.rests(&old));

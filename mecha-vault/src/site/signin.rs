@@ -161,6 +161,11 @@ fn place_of(
 }
 
 impl View {
+    /// Whether a password or a code was typed into any page of this view.
+    pub(crate) fn was_given_a_secret(&self) -> bool {
+        !self.signing().filled.is_empty()
+    }
+
     /// The frames whose pages this tab's process has, the main one first,
     /// and the main one's document. A frame from another site is another
     /// process's and is not among them.
