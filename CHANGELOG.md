@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the field. A check whose result changes by itself, such as one that
   counts seconds, is refused when it is set.
 
+- **mecha no longer calls finished work unfinished over a check it could
+  not run.** A plan step's check is a shell command, and about a third were
+  sentences, which failed and could file a "Revisit" task. The field is now
+  named `check_command`, sentences go in `expect`, and a check that cannot
+  run leaves its step unverified and not failed.
+
 ### Added
 
 - **A task can wait for a reply to mail you send from its drafts.** The

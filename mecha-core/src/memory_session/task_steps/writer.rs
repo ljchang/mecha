@@ -131,6 +131,9 @@ fn inherited_checks(
 
 struct Write {
     can_check: bool,
+    // Populated only when the live proposal was accepted. It travels with
+    // this occurrence to the writer, never through the native transcript.
+    unrunnable: HashMap<String, String>,
     goal: Option<GoalDecisionStamp>,
     call: String,
     input: String,
@@ -220,14 +223,16 @@ pub(crate) struct StepSink {
 
 impl StepSink {
     // No later todo can advance this list while a completion is pending.
-    pub(crate) fn discard_completion(&self, call: &str) {
+    // None discards a rejected proposal. An accepted one may have no
+    // unrunnable checks at all (every inherited check passed).
+    pub(crate) fn settle_completion(&self, call: &str, accepted: Option<HashMap<String, String>>) {
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        if pending
-            .writes
-            .last()
-            .is_some_and(|write| write.call == call)
-        {
-            pending.writes.pop();
+        if let Some(write) = pending.writes.last_mut().filter(|w| w.call == call) {
+            if let Some(unrunnable) = accepted {
+                write.unrunnable = unrunnable;
+            } else {
+                pending.writes.pop();
+            }
         }
     }
 
@@ -285,6 +290,7 @@ impl StepSink {
         let start = batch.steps.len();
         pending.writes.push(Write {
             can_check: ctx.step_checks.is_some(),
+            unrunnable: HashMap::new(),
             goal: ctx.goal_decision.lock().ok().and_then(|g| g.clone()),
             call: call.clone(),
             input,
@@ -1041,8 +1047,8 @@ impl Write {
             .map_err(validation_failure)?;
         let settled = crate::planning::board_feedback(feedback.text(), &self.call)
             .map_err(|_| StepFailure::Feedback)?;
-        // Carrying a declaration forward cannot turn a skipped check (or
-        // a successful check of a different command) into a completion.
+        // Recheck the native verdict against the original declaration
+        // and the exact command the executor saw for this occurrence.
         if let Some(prior) = prior {
             let old = &prior.value.request.snapshot;
             for item in &self.snapshot.items {
@@ -1060,12 +1066,17 @@ impl Write {
                 {
                     continue;
                 }
+                let mut steps = settled.steps.iter().filter(|s| s.step == item.content);
+                let (Some(step), None) = (steps.next(), steps.next()) else {
+                    return Err(StepFailure::Feedback);
+                };
                 if !self.can_check
                     || item.check.as_ref() != Some(command)
-                    || !settled.steps.iter().any(|s| {
-                        s.step == item.content
-                            && s.verification == crate::planning::Verification::Passed
-                    })
+                    || !crate::tool::todo::memory::accepts_inherited_check(
+                        step,
+                        command,
+                        &self.unrunnable,
+                    )
                 {
                     return Err(StepFailure::Feedback);
                 }
