@@ -825,12 +825,12 @@ fn serve_at(
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let opener: Option<mecha_vault::page::live::Opener> = None;
     #[cfg(target_os = "linux")]
-    let opener: Option<mecha_vault::page::live::Opener> = Some(Arc::new(|site, place| {
+    let opener: Option<mecha_vault::page::live::Opener> = Some(Arc::new(|visit| {
         Box::pin(async move {
             let socket = Path::new(mecha_vault::site::linux::SOCKET);
-            let id = mecha_vault::site::SiteId::parse(&site.name)?;
-            let browser = mecha_vault::site::linux::open(socket, &id, site.reaches()).await?;
-            mecha_vault::site::view::View::of(browser, place).await
+            let id = mecha_vault::site::SiteId::parse(&visit.id)?;
+            let browser = mecha_vault::site::linux::open(socket, &id, visit.reach).await?;
+            mecha_vault::site::view::View::of(browser, visit.place).await
         })
     }));
     #[cfg(target_os = "macos")]
@@ -847,13 +847,13 @@ fn serve_at(
             }
             let found = found.ok().map(Arc::new);
             if let Some(browsers) = found.clone() {
-                opener = Some(Arc::new(move |site, place| {
+                opener = Some(Arc::new(move |visit| {
                     let browsers = browsers.clone();
                     Box::pin(async move {
-                        let id = mecha_vault::site::SiteId::parse(&site.name)?;
+                        let id = mecha_vault::site::SiteId::parse(&visit.id)?;
                         let (_, disks) = browsers.current()?;
-                        let browser = disks.open(&id, site.reaches()).await?;
-                        mecha_vault::site::view::View::of(browser, place).await
+                        let browser = disks.open(&id, visit.reach).await?;
+                        mecha_vault::site::view::View::of(browser, visit.place).await
                     })
                 }));
             }

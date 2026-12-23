@@ -45,3 +45,4 @@ input, textarea { display: block; width: 100%; min-height: 44px; margin-top: 6px
 #invited { font-size: 15px; color: var(--text); }
 #passkeys p { color: var(--text); font-size: 14px; }
 canvas { display: block; width: 100%; height: auto; margin: 12px 0; border: 1px solid var(--accent-700); border-radius: 4px; touch-action: manipulation; }
+details details { margin: 0 0 14px; background: none; padding: 0 12px; }

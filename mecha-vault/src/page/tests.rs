@@ -78,20 +78,30 @@ impl Site {
         (answer.status().as_u16(), answer.json().await.unwrap())
     }
 
-    async fn add_at(&self, token: &str, entry: &Value, value: &str) -> (u16, Value) {
+    async fn ask_setup(&self, token: &str, all: &Value, value: &str) -> (u16, Value) {
         let answer = self
             .http
-            .post(format!("{}/api/add", self.url))
+            .post(format!("{}/api/setup", self.url))
             .header("host", "host.example.ts.net:8445")
             .header("origin", AT)
             .header("content-type", "application/octet-stream")
             .header(TOKEN, token)
-            .header(ENTRY, URL_SAFE_NO_PAD.encode(entry.to_string()))
+            .header(ENTRY, URL_SAFE_NO_PAD.encode(all.to_string()))
             .body(value.to_string())
             .send()
             .await
             .unwrap();
         (answer.status().as_u16(), answer.json().await.unwrap())
+    }
+
+    /// A site and its password, set up with one signature.
+    async fn set_up(&self, device: &Device, token: &str, all: &Value, value: &str) -> (u16, Value) {
+        let (status, said) = self.ask_setup(token, all, value).await;
+        if status != 200 {
+            return (status, said);
+        }
+        let body = self.signed(device, &said);
+        self.ask("/api/finish", token, &body).await
     }
 
     async fn typed(&self, view: &str, text: &str) -> (u16, Value) {
@@ -205,131 +215,242 @@ async fn an_enrolled_device_opens_approves_and_removes() {
     assert_eq!(site.listing(&token).await["entries"], json!([]));
 }
 
-/// Typed on the page, kept sealed, and in nothing the page is told.
-#[tokio::test]
-async fn a_password_is_added_on_the_page_and_never_comes_back() {
-    let tmp = tempfile::tempdir().unwrap();
-    let site = site(tmp.path()).await;
-    let phone = device(b"phone");
-    site.enrol(&phone).await;
-    let token = site.open(&phone).await;
-    let entry = json!(password("me@example.org"));
-    let (status, said) = site.add_at(&token, &entry, CANARY).await;
-    assert_eq!((status, &said["added"]), (200, &json!("acme/password")));
-    assert_eq!(
-        site.standing(),
-        Standing::Unapproved,
-        "added is not approved"
-    );
-    let handle = Handle::new("acme", Kind::Password).unwrap();
-    site.service.with_store(|s, _, _| s.check(&handle)).unwrap();
-    // It is not replaced by adding again, nor is the value in any answer.
-    let mut answers = vec![site.listing(&token).await];
-    let (status, said) = site.add_at(&token, &entry, CANARY).await;
-    assert_eq!(status, 409, "{said}");
-    answers.push(said);
-    let mut other = entry.clone();
-    for (field, bad) in [
-        ("handle", json!("acme/api_token")),
-        ("handle", json!("Not A Handle/password")),
-        ("origins", json!(["http://acme.example"])),
-        ("origins", json!([])),
-    ] {
-        other["handle"] = json!("other/password");
-        other["origins"] = entry["origins"].clone();
-        other[field] = bad;
-        let (status, said) = site.add_at(&token, &other, CANARY).await;
-        assert!(status == 400 || status == 409, "{field}: {status}");
-        answers.push(said);
-    }
-    other["handle"] = json!("other/password");
-    other["origins"] = entry["origins"].clone();
-    assert_eq!(site.add_at(&token, &other, "").await.0, 400, "no value");
-    for said in answers {
-        assert!(!said.to_string().contains(CANARY), "{said}");
-    }
-    let mut files = 0;
-    for file in std::fs::read_dir(tmp.path().join("vault")).unwrap() {
-        let text = std::fs::read(file.unwrap().path()).unwrap();
-        assert!(!String::from_utf8_lossy(&text).contains(CANARY));
-        files += 1;
-    }
-    assert_eq!(files, 2, "the entry and the passkeys");
+/// `acme` and its password, with what each replaces.
+fn acme_with(login: &str, was: (Value, Value)) -> Value {
+    let mut entry = json!(password(login));
+    entry["origins"] = json!(["https://login.acme.example"]);
+    json!({ "site": crate::enrolled::tests::acme(), "was_site": was.0,
+        "entry": entry, "was_entry": was.1 })
 }
 
-/// A site is enrolled, changed and dropped by a signature over the whole of
-/// it, and over what it replaces.
+/// One signature sets up the site and approves its password. Before it
+/// nothing is kept, and the value is in nothing the page is told.
 #[tokio::test]
-async fn a_site_is_enrolled_as_it_was_shown() {
+async fn a_site_and_its_password_are_one_thing_to_sign() {
     let tmp = tempfile::tempdir().unwrap();
     let site = site(tmp.path()).await;
     let phone = device(b"phone");
     site.enrol(&phone).await;
     let token = site.open(&phone).await;
-    let acme = json!(crate::enrolled::tests::acme());
-    let (status, said) = site.ask("/api/site", &token, &acme).await;
-    assert_eq!(status, 200, "{said}");
-    let says = said["says"].as_str().unwrap();
+    let none = || (Value::Null, Value::Null);
+    let all = acme_with("me@example.org", none());
+    assert_eq!(site.ask_setup("", &all, CANARY).await.0, 401);
+    let (status, asked) = site.ask_setup(&token, &all, CANARY).await;
+    assert_eq!(status, 200, "{asked}");
+    let says = asked["says"].as_str().unwrap();
     for shown in [
         "login.acme.example",
         "*.cdn.example",
         "/billing",
         "me@example.org",
+        "types it at",
     ] {
         assert!(says.contains(shown), "{shown}: {says}");
     }
-    assert_eq!(site.ask("/api/site", "", &acme).await.0, 401);
-    let enrol = |site: &Value, shown: Value| json!({ "act": "site", "site": site, "shown": shown });
-    assert_eq!(
-        site.ask("/api/begin", "", &enrol(&acme, Value::Null))
-            .await
-            .0,
-        401
+    let nothing = |said: &Value| said["sites"] == json!([]) && said["entries"] == json!([]);
+    let forged = site.signed(&device(b"stranger"), &asked);
+    assert_eq!(site.ask("/api/finish", &token, &forged).await.0, 403);
+    assert!(
+        nothing(&site.listing(&token).await),
+        "kept without a signature"
     );
-    let stranger = device(b"stranger");
-    let (status, _) = site.act(&stranger, &token, enrol(&acme, Value::Null)).await;
-    assert_eq!(status, 403);
-    assert_eq!(site.listing(&token).await["sites"], json!([]));
 
-    let (status, said) = site.act(&phone, &token, enrol(&acme, Value::Null)).await;
+    let (status, said) = site.set_up(&phone, &token, &all, CANARY).await;
     assert_eq!(status, 200, "{said}");
-    let listed = site.listing(&token).await["sites"][0].clone();
-    assert_eq!(
-        (&listed["site"], listed["says"].as_str()),
-        (&acme, Some(says))
+    assert!(matches!(site.standing(), Standing::Approved { .. }));
+    let listed = site.listing(&token).await;
+    assert_eq!(listed["sites"][0]["site"], all["site"]);
+    let value = || {
+        let handle = Handle::new("acme", Kind::Password).unwrap();
+        site.service.with_store(|s, _, now| {
+            let took = s.take(&handle, &crate::service::listed_only(), now);
+            took.unwrap().1.expose().to_vec()
+        })
+    };
+    assert_eq!(value(), CANARY.as_bytes());
+
+    // Again as if there were none: an owner who was not shown what is
+    // there does not replace it, by either half.
+    let shown = |of: &str| listed[of][0]["shown"].clone();
+    for was in [
+        none(),
+        (shown("sites"), Value::Null),
+        (Value::Null, shown("entries")),
+    ] {
+        let again = acme_with("other@example.org", was);
+        assert_eq!(site.set_up(&phone, &token, &again, "x").await.0, 409);
+    }
+    assert_eq!(value(), CANARY.as_bytes());
+
+    // Changed with no password typed: the same value, for the new entry,
+    // approved. One set up before for another address is mended this way.
+    let mut moved = acme_with("me@example.org", (shown("sites"), shown("entries")));
+    moved["entry"]["origins"] = json!(["https://app.acme.example"]);
+    let (status, said) = site.set_up(&phone, &token, &moved, "").await;
+    assert_eq!(status, 200, "{said}");
+    assert!(matches!(site.standing(), Standing::Approved { .. }));
+    assert_eq!(value(), CANARY.as_bytes());
+    let now = site.listing(&token).await;
+    let says = now["entries"][0]["says"].as_str().unwrap();
+    assert!(
+        says.contains("app.acme.example") && !says.contains("login."),
+        "{says}"
     );
 
-    // Again as if there were none, with a host more: it is not replaced
-    // by an owner who was not shown it.
-    let mut wider = acme.clone();
-    wider["hosts"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("elsewhere.example"));
-    let (status, _) = site.act(&phone, &token, enrol(&wider, Value::Null)).await;
-    assert_eq!(status, 409);
-    let (status, _) = site
-        .act(&phone, &token, enrol(&wider, listed["shown"].clone()))
-        .await;
-    assert_eq!(status, 200);
-    let drop = |shown: &Value| json!({ "act": "drop_site", "name": "acme", "shown": shown });
-    let (status, _) = site.act(&phone, &token, drop(&listed["shown"])).await;
-    assert_eq!(status, 409, "it is no longer the one that was shown");
-    let now = site.listing(&token).await["sites"][0]["shown"].clone();
-    assert_eq!(site.act(&phone, &token, drop(&now)).await.0, 200);
-    assert_eq!(site.listing(&token).await["sites"], json!([]));
+    for said in [asked, said, now.clone()] {
+        assert!(!said.to_string().contains(CANARY), "{said}");
+    }
+    for file in std::fs::read_dir(tmp.path().join("vault")).unwrap() {
+        let text = std::fs::read(file.unwrap().path()).unwrap();
+        assert!(!String::from_utf8_lossy(&text).contains(CANARY));
+    }
 
-    // Refused before the passkey is asked for.
-    let mut off = acme;
-    off["start"] = json!("https://elsewhere.example");
-    let (status, said) = site
-        .ask("/api/begin", &token, &enrol(&off, Value::Null))
-        .await;
-    assert_eq!(status, 400);
-    assert!(said["error"]
-        .as_str()
-        .unwrap()
-        .contains("not one of its hosts"));
+    // Dropped as it was shown, its password with it.
+    let drop = |site: &Value, password: &Value| json!({ "act": "drop_site", "name": "acme", "shown": site, "password": password });
+    let (a_site, a_password) = (&now["sites"][0]["shown"], &now["entries"][0]["shown"]);
+    for stale in [
+        drop(&listed["sites"][0]["shown"], &listed["entries"][0]["shown"]),
+        drop(a_site, &Value::Null),
+    ] {
+        assert_eq!(site.act(&phone, &token, stale).await.0, 409);
+    }
+    let (status, _) = site.act(&phone, &token, drop(a_site, a_password)).await;
+    assert_eq!(status, 200);
+    assert!(nothing(&site.listing(&token).await));
+}
+
+/// What is wrong with it is said before the passkey is asked for.
+#[tokio::test]
+async fn a_set_up_that_does_not_fit_together_is_refused_unsigned() {
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site(tmp.path()).await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let good = acme_with("me@example.org", (Value::Null, Value::Null));
+    let with = |at: &str, value: Value| {
+        let mut all = good.clone();
+        *all.pointer_mut(at).unwrap() = value;
+        all
+    };
+    for (all, says) in [
+        (
+            with("/entry/handle", json!("other/password")),
+            "not this site's",
+        ),
+        (with("/entry/handle", json!("acme/api_token")), ""),
+        (with("/entry/origins", json!([])), ""),
+        (
+            with("/entry/origins", json!(["http://login.acme.example"])),
+            "",
+        ),
+        (
+            with("/entry/origins", json!(["https://elsewhere.example"])),
+            "not one of the site's own",
+        ),
+        (
+            with("/site/start", json!("https://elsewhere.example")),
+            "not one of its hosts",
+        ),
+    ] {
+        let (status, said) = site.ask_setup(&token, &all, CANARY).await;
+        assert_eq!(status, 400, "{said}");
+        assert!(said["error"].as_str().unwrap().contains(says), "{said}");
+        assert!(!said.to_string().contains(CANARY));
+    }
+    let (status, said) = site.ask_setup(&token, &good, "").await;
+    assert_eq!((status, &said["error"]), (400, &json!("type the password")));
+    assert!(
+        site.door.held().asked.is_empty(),
+        "a refused password waits"
+    );
+}
+
+/// The password of a question nobody answered does not wait for the next
+/// request to be dropped.
+#[tokio::test]
+async fn an_unanswered_set_up_is_dropped_with_its_password() {
+    use std::sync::atomic::AtomicU64;
+    use std::sync::LazyLock;
+    static AHEAD: AtomicU64 = AtomicU64::new(0);
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site_with(tmp.path(), |door| {
+        door.now = || *START + Duration::from_secs(AHEAD.load(Ordering::SeqCst));
+    })
+    .await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let all = acme_with("me@example.org", (Value::Null, Value::Null));
+    assert_eq!(site.ask_setup(&token, &all, CANARY).await.0, 200);
+    tokio::time::pause();
+    tokio::time::sleep(SWEPT * 2).await;
+    assert_eq!(site.door.held().asked.len(), 1, "dropped before its time");
+    AHEAD.store(ASKED.as_secs() + 1, Ordering::SeqCst);
+    tokio::time::sleep(SWEPT * 2).await;
+    assert!(site.door.held().asked.is_empty());
+}
+
+/// The look goes to the address typed, in a private window, and proposes
+/// what the site's own pages say.
+#[tokio::test]
+async fn a_site_is_looked_at_by_a_browser_that_holds_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let script = crate::site::view::tests::Script::default();
+    *script.page.lock().unwrap() = Some(json!({
+        "origin": "https://acme.example", "fields": [{ "kind": "password" }], "presses": [],
+    }));
+    let visits: Arc<Mutex<Vec<String>>> = Arc::default();
+    let opener: live::Opener = {
+        let (script, visits) = (script.clone(), visits.clone());
+        Arc::new(move |visit| {
+            let public = matches!(visit.reach, crate::site::view::Reach::Public(_));
+            visits
+                .lock()
+                .unwrap()
+                .push(format!("{} {public}", visit.id));
+            let script = script.clone();
+            Box::pin(async move { script.view(visit.place).await })
+        })
+    };
+    let site = site_with(tmp.path(), |d| d.opener = Some(opener)).await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let ask = |address: &str| json!({ "address": address });
+    let good = ask("https://acme.example/account?ticket=secret");
+    assert_eq!(site.ask("/api/find", "", &good).await.0, 401);
+    for bad in [
+        "http://acme.example",
+        "https://127.0.0.1/",
+        "https://acme.example:8443/",
+        "acme",
+    ] {
+        assert_eq!(
+            site.ask("/api/find", &token, &ask(bad)).await.0,
+            400,
+            "{bad}"
+        );
+    }
+    assert!(visits.lock().unwrap().is_empty());
+    let (status, found) = site.ask("/api/find", &token, &good).await;
+    assert_eq!(status, 200, "{found}");
+    assert_eq!(found["signs_in_at"], "https://acme.example");
+    assert_eq!(found["name"], "acme");
+    assert_eq!(*visits.lock().unwrap(), ["looking- true"]);
+    assert!(Handle::new("looking-", Kind::Password).is_err(), "a site's");
+    assert!(script.closed.load(Ordering::SeqCst));
+    assert_eq!(
+        script.was_asked("Target.createTarget")[0]["browserContextId"],
+        "W"
+    );
+    assert_eq!(
+        script.was_asked("Browser.setDownloadBehavior")[0]["browserContextId"],
+        "W"
+    );
+    let went = script.was_asked("Page.navigate");
+    assert_eq!(went[0]["url"], "https://acme.example/account");
 }
 
 /// The first build with a page wrote `keys` and this mark. A phone set up
@@ -449,10 +570,16 @@ async fn unsigned_nothing_of_the_vaults_is_told_or_changed() {
         "definition": null });
     for token in ["", "made-up"] {
         let (status, _) = site
-            .add_at(token, &json!(password("x@example.org")), CANARY)
+            .ask_setup(
+                token,
+                &acme_with("x@example.org", (Value::Null, Value::Null)),
+                CANARY,
+            )
             .await;
         assert_eq!(status, 401);
         assert_eq!(site.ask("/api/listing", token, &json!({})).await.0, 401);
+        let find = json!({ "address": "https://acme.example" });
+        assert_eq!(site.ask("/api/find", token, &find).await.0, 401);
         assert_eq!(site.ask("/api/begin", token, &act).await.0, 401);
         let invite = json!({ "act": "invite" });
         assert_eq!(site.ask("/api/begin", token, &invite).await.0, 401);
@@ -641,7 +768,10 @@ async fn no_answer_sets_a_cookie_or_can_be_framed_or_kept() {
         (site.post("/api/enrol/begin").body("{}"), 400),
         (site.post("/api/enrol/finish").body("{}"), 400),
         (site.post("/api/elsewhere").body("{}"), 404),
-        (site.post("/api/add").header(TOKEN, &token).body("{}"), 403),
+        (
+            site.post("/api/setup").header(TOKEN, &token).body("{}"),
+            403,
+        ),
         (site.post("/api/begin").body("x".repeat(MAX_BODY + 1)), 413),
         // Another page's script, and a form, which needs no permission.
         (
@@ -786,9 +916,9 @@ fn a_list_of_passkeys_the_vault_did_not_write_is_refused() {
 /// An opener that starts a script, with the site at its start page.
 fn scripted(script: &crate::site::view::tests::Script) -> live::Opener {
     let script = script.clone();
-    Arc::new(move |_, place| {
+    Arc::new(move |visit| {
         let script = script.clone();
-        Box::pin(async move { script.view(place).await })
+        Box::pin(async move { script.view(visit.place).await })
     })
 }
 
@@ -815,8 +945,9 @@ async fn a_live_view_takes_a_passkey_and_a_token_of_its_own() {
     site.enrol(&phone).await;
     let token = site.open(&phone).await;
     let acme = crate::enrolled::tests::acme();
-    let enrol = json!({ "act": "site", "site": acme, "shown": null });
-    assert_eq!(site.act(&phone, &token, enrol).await.0, 200);
+    site.service
+        .with_store(|s, _, _| s.enrol_site(acme.clone(), None))
+        .unwrap();
     let open = |shown: Digest| json!({ "act": "view", "name": "acme", "shown": shown });
 
     assert_eq!(
@@ -893,8 +1024,9 @@ async fn a_vault_with_no_browser_says_so() {
     site.enrol(&phone).await;
     let token = site.open(&phone).await;
     let acme = crate::enrolled::tests::acme();
-    let enrol = json!({ "act": "site", "site": acme, "shown": null });
-    assert_eq!(site.act(&phone, &token, enrol).await.0, 200);
+    site.service
+        .with_store(|s, _, _| s.enrol_site(acme.clone(), None))
+        .unwrap();
     let open = json!({ "act": "view", "name": "acme", "shown": acme.digest() });
     let (status, said) = site.act(&phone, &token, open).await;
     assert_eq!(status, 409);

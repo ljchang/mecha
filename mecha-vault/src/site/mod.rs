@@ -23,6 +23,7 @@ mod proxy;
 #[allow(dead_code)]
 mod relay;
 
+pub mod find;
 #[cfg(target_os = "macos")]
 pub mod keep;
 #[cfg(target_os = "linux")]
@@ -52,11 +53,11 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
-use crate::HostPattern;
 use cdp::Cdp;
 use inside::{Inside, PROFILE, RELAY_PORT};
 use proxy::{Policy, Proxy};
 use relay::Driver;
+use view::Reach;
 
 /// What the far side says once it can hear. **Nothing is sent before it.**
 /// Bytes written to a VM's console before the guest has opened it are lost
@@ -280,16 +281,12 @@ pub struct Browser {
 }
 
 impl Browser {
-    /// Drive the browser behind `wall`, letting it reach `hosts` and no
-    /// other. An empty list is refused here, which no caller can go round,
+    /// Drive the browser behind `wall`, letting it reach what `reach` says
+    /// and no other. An empty list is refused here, which no caller can go round,
     /// and by whoever opens a site before there is a wall ([`some_hosts`]).
-    pub async fn start(wall: Wall, hosts: Vec<HostPattern>) -> Result<Browser> {
-        some_hosts(&hosts)?;
-        Self::start_with(
-            wall,
-            Policy::only(move |host| hosts.iter().any(|h| h.matches(host))),
-        )
-        .await
+    pub async fn start(wall: Wall, reach: Reach) -> Result<Browser> {
+        some_hosts(&reach)?;
+        Self::start_with(wall, reach.policy()).await
     }
 
     async fn start_with(wall: Wall, policy: Policy) -> Result<Browser> {
@@ -501,8 +498,8 @@ impl Drop for Browser {
 /// A site with an empty list is a mistake, and not a site that reaches
 /// nothing. Asked before a wall is started, so that none has to be ended,
 /// and again by [`Browser::start`].
-fn some_hosts(hosts: &[HostPattern]) -> Result<()> {
-    if hosts.is_empty() {
+fn some_hosts(reach: &Reach) -> Result<()> {
+    if matches!(reach, Reach::Only(hosts) if hosts.is_empty()) {
         bail!("the site lists no hosts, so its browser could reach nothing");
     }
     Ok(())
@@ -750,7 +747,7 @@ mod tests {
     async fn no_browser_is_started_for_a_site_with_no_hosts() {
         let dir = tempfile::tempdir().unwrap();
         let (wall, pid) = shell("exec sleep 60", &dir.path().join("lock"));
-        let Err(e) = Browser::start(wall, Vec::new()).await else {
+        let Err(e) = Browser::start(wall, Reach::Only(Vec::new())).await else {
             panic!("it started");
         };
         assert!(e.to_string().contains("lists no hosts"), "{e:#}");

@@ -89,8 +89,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   this upgrade: `mecha features enable browser`.
 - **The vault has a page of its own, opened with a passkey.** From any of
   your devices you can see what the vault holds, never a value, add a
-  password, set up a site it may sign in to, and approve or remove an
-  entry with a fingerprint or face. You can open a site there and sign in to it by hand;
+  site with its password, and approve or remove one with a fingerprint or
+  face. You give the site's address, your login and the password; the vault
+  looks at the site to find where it signs in and which addresses it uses,
+  shows you what it found, and one confirmation saves it all. You can open a site there and sign in to it by hand;
   the vault stays signed in. mecha cannot use a site yet. It looks like
   the web app, whose Settings has a link to it. Set it up with the
   installer's `--page` and `sudo mecha-vault passkey invite`.

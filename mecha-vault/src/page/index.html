@@ -32,19 +32,6 @@
   </section>
 
   <section id="opened" hidden>
-    <h2>Entries</h2>
-    <div id="entries"></div>
-    <details id="adding">
-      <summary>Add a password</summary>
-      <form id="add">
-        <label>A short name for the site <input id="vendor" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="acme" required></label>
-        <label>Its sign-in address <input id="address" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
-        <label>Your account there <input id="account" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
-        <label>Password <input id="password" type="password" autocomplete="off" required></label>
-        <p>The vault never shows a password again. It uses this one only after you approve it, and only at that address.</p>
-        <button>Add</button>
-      </form>
-    </details>
     <h2>Sites</h2>
     <section id="live" class="card" hidden>
       <p id="live-says" aria-live="polite"></p>
@@ -57,19 +44,30 @@
       <div><button id="live-check" type="button" class="main">I am signed in</button> <button id="live-close" type="button">Close the site</button></div>
     </section>
     <div id="sites"></div>
-    <details id="siting">
-      <summary>Set up a site</summary>
+    <details id="adding">
+      <summary>Add a site</summary>
       <form id="site">
-        <label>Its short name, the same as its password's <input id="site-name" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="acme" required></label>
-        <label>The full address to start at <input id="site-start" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
-        <label>Its other addresses, one a line. Its sign-in page may be on one <textarea id="site-hosts" rows="3" autocapitalize="off" spellcheck="false" placeholder="login.acme.example"></textarea></label>
-        <label>Addresses its pages load pictures and scripts from, one a line <textarea id="site-assets" rows="3" autocapitalize="off" spellcheck="false" placeholder="*.acme-static.example"></textarea></label>
-        <label>The account name it shows when you are signed in <input id="site-account" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
-        <p>Its browser reaches these addresses and nothing else.</p>
-        <button>Look it over</button>
+        <label>Its web address. Best is a page that shows who you are once you are signed in <input id="address" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="app.acme.example" required></label>
+        <label>Your login there <input id="login" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="you@example.org" required></label>
+        <label>Password <input id="password" type="password" autocomplete="off"></label>
+        <p id="kept" hidden>Leave the password empty to keep the one that is stored.</p>
+        <details id="more">
+          <summary>More</summary>
+          <p>The vault looks at the site and fills these in.</p>
+          <label>A short name for it <input id="name-of" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="acme"></label>
+          <label>Where it asks for the password <input id="signs-in" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="login.acme.example"></label>
+          <label>What that first page calls you, if not your login <input id="shows" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <label>Its own addresses, one a line <textarea id="hosts" rows="3" autocapitalize="off" spellcheck="false"></textarea></label>
+          <label>Addresses its pages load things from, one a line <textarea id="assets" rows="5" autocapitalize="off" spellcheck="false"></textarea></label>
+        </details>
+        <button id="next">Next</button>
       </form>
+      <div id="review"></div>
     </details>
-    <div id="review"></div>
+    <section id="others" hidden>
+      <h2>Other entries</h2>
+      <div id="entries"></div>
+    </section>
     <h2>Passkeys</h2>
     <div id="passkeys"></div>
     <button id="invite" type="button">Set up another device</button>

@@ -342,6 +342,59 @@ impl Store {
         }
     }
 
+    /// Puts `new` where the entry `was` is, or where there is none, and
+    /// approves nothing. With no secret the value is the one that is there,
+    /// sealed again to the entry as it now reads. One that changes nothing
+    /// is left as it is, with its counters.
+    pub(crate) fn settle(
+        &self,
+        new: NewEntry,
+        secret: Option<Secret>,
+        was: Option<&Digest>,
+        now: u64,
+    ) -> Result<Entry, Refusal> {
+        let there = match self.load(&new.handle) {
+            Ok(file) => Some(file),
+            Err(Refusal::NoSuchEntry(_)) => None,
+            Err(e) => return Err(e),
+        };
+        if there.as_ref().map(|f| f.entry.binding()).as_ref() != was {
+            return Err(Refusal::Store(format!(
+                "the entry {} is not as it was shown; look at it again",
+                new.handle
+            )));
+        }
+        let Some(file) = there else {
+            let secret = secret.ok_or_else(|| Refusal::NoSuchEntry(new.handle.clone()))?;
+            return self.add(new, secret, now);
+        };
+        let kept = secret.is_none();
+        let secret = match secret {
+            Some(secret) => secret,
+            None => seal::unseal(&self.key, &file.entry.binding(), &file.sealed)
+                .map_err(|_| Refusal::SealBroken(new.handle.clone()))?,
+        };
+        let same = Entry::make(new.clone(), file.entry.id, file.entry.added)?;
+        if kept && same == file.entry {
+            return Ok(file.entry);
+        }
+        let mut id = [0u8; 16];
+        SystemRandom::new()
+            .fill(&mut id)
+            .map_err(|_| Refusal::Store("the system gave no random bytes".into()))?;
+        let entry = Entry::make(new, EntryId(id), now)?;
+        let path = self.entry_path(&entry.handle);
+        let file = EntryFile {
+            version: VERSION,
+            sealed: seal::seal(&self.key, &entry.binding(), &secret)?,
+            entry,
+            counters: Counters::default(),
+        };
+        self.write(&path, &file, Replace::Always)
+            .map_err(|e| store_err("write", &path, e))?;
+        Ok(file.entry)
+    }
+
     /// A marked list. A file that is not one this vault wrote is a refusal
     /// and never an empty list, which would read as nothing enrolled yet.
     fn marked_list<T: Serialize + serde::de::DeserializeOwned>(
