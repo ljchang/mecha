@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing is deleted once sending has begun, and a forward that fails
   before it says nothing was sent.
 
+- **Deleting a conversation no longer stops task waits and follow-ups.**
+  A wait that conversation had set was left without its session, and one
+  file mecha could not read held up every other. The wait now goes with
+  the conversation, a file that cannot be read is skipped with a warning,
+  and `mecha doctor` names it.
+
 - **mecha can set a wait for a time without guessing where the time goes.**
   Each kind of task wait now has its own named field, and a refusal names
   the field. A check whose result changes by itself, such as one that
@@ -743,6 +749,8 @@ Records these wrote still load.
 
 - If a check passes after the step list was cleared, the `todo` result
   now says the list was cleared and the completion wasn’t saved.
+- A model switch could be told that another was still running when it had
+  just ended, if mecha was starting a program at that moment.
 - A page the browser was refused could say "empty response" and not that
   mecha had refused it, when the machine was busy.
 - The server now clears a task chat’s step warnings when it releases

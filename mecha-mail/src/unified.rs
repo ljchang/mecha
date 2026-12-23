@@ -5073,13 +5073,18 @@ mod tests {
     /// delivered, so it is unclaimed and says to look before forwarding again.
     #[test]
     fn a_failed_forward_claims_nothing_it_cannot_know() {
-        let own = forward_failed(MailError::InvalidInput("the draft differs".into()));
-        assert!(own.is_error && own.not_dispatched, "{own:?}");
-        assert!(
-            own.text.starts_with("nothing was forwarded"),
-            "{}",
-            own.text
-        );
+        for before in [
+            MailError::InvalidInput("the draft differs".into()),
+            MailError::NotSent("API error (500): no draft".into()),
+        ] {
+            let own = forward_failed(before);
+            assert!(own.is_error && own.not_dispatched, "{own:?}");
+            assert!(
+                own.text.starts_with("nothing was forwarded"),
+                "{}",
+                own.text
+            );
+        }
         let sent = forward_failed(MailError::ApiError {
             status: 504,
             message: "gateway timeout".into(),

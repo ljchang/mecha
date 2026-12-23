@@ -4641,6 +4641,16 @@ mod forward_tests {
             MailError::NotSent(_) | MailError::InvalidInput(_)
         ));
         assert_eq!(lost.calls().last().unwrap(), "send draft-1");
+        // The opposite failure, driven from the start: the provider fails
+        // while the draft is being checked, so it is cleared away unsent.
+        let early = Forwards {
+            failed_read: true,
+            ..Default::default()
+        };
+        let e = forward_to(&early, "m-1", &to, "", &[]).await.unwrap_err();
+        assert!(matches!(e, MailError::NotSent(_)), "{e:?}");
+        assert_eq!(early.calls().last().unwrap(), "delete draft-1");
+        assert!(!early.calls().iter().any(|c| c.starts_with("send")));
         let only = Exactly::one("crew@example.org");
         assert!(reply_to_only(&lost, "m-1", "<p>x</p>", &only)
             .await
