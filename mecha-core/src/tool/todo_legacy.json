@@ -1,0 +1,54 @@
+{
+  "name": "todo",
+  "description": "Record and update your task list for multi-step work. If a task will take more than three tool calls, call this FIRST, before any other tool, and keep the list updated as you work. Pass the COMPLETE list every time — it replaces what was there, so include finished items with status `completed`. Exactly one item should be `in_progress` at a time, and an item should be marked `completed` as soon as it is done rather than in a batch at the end. If the work serves a task on the board or a line of the owner's charter, pass `serves` — and pass it on every write, like `items`, because both replace what was there. Skip this tool only for work of one or two steps. Declare a checkable `expect`, a relevant `check`, and an `expect_calls` estimate when useful; use the observed result to revise remaining work. A completed status alone is not proof of success.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "description": "The complete task list, in order.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "content": {
+              "type": "string",
+              "description": "One concrete step, phrased as an action."
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "in_progress",
+                "completed"
+              ]
+            },
+            "expect": {
+              "type": "string",
+              "description": "Optional. What will be true when this step is done, as one checkable sentence."
+            },
+            "check": {
+              "type": "string",
+              "description": "Optional. A shell command whose exit code shows whether the step landed. Runs through normal shell guards when completed; fixed from that point onward."
+            },
+            "expect_calls": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Optional. How many tool calls you expect this step to take."
+            }
+          },
+          "required": [
+            "content",
+            "status"
+          ]
+        }
+      },
+      "serves": {
+        "type": "string",
+        "description": "Optional. What this whole plan is working toward: `task:<id>` for a task on the board, or `charter:<id>` for the charter line it serves (the ids are listed in the Charter section of your instructions). Pass it on every write, like `items` — it is replaced, not merged."
+      }
+    },
+    "required": [
+      "items"
+    ]
+  }
+}

@@ -1005,6 +1005,7 @@ impl ArtifactCase {
                 expected_calls: None,
                 actual_calls: None,
                 verification,
+                unrunnable_check: None,
                 check_tampered: false,
             });
         }

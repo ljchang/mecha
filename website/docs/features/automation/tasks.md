@@ -184,8 +184,10 @@ steps without a warning.
 
 If a check came from another conversation and mecha can’t run checks
 here, the `todo` tool tells the model to leave that step open. It also
-refuses to remove or replace the check. When checks can run, the
-step stays open until that inherited check passes. The model must
+refuses to remove or replace the check. A failed or refused inherited
+check keeps the step open. If the shell returns 126 or 127, mecha records
+the completion as unverified and removes that check. It keeps the text
+in `expect` if the step has no expectation yet. The model must
 wait for the result before revising the list again. A run can still
 record its own steps with an unverified or failed check.
 

@@ -7074,6 +7074,117 @@ mod tests {
         assert!(!worth_a_follow_up("done", &rejected));
     }
 
+    #[tokio::test]
+    async fn closing_finished_work_with_sentence_checks_does_not_file_a_follow_up() -> Result<()> {
+        use mecha_core::{
+            agent::{Agent, Conversation},
+            config::PermissionMode,
+            message::{Block, CompletionRequest, CompletionResponse, Message, StopReason},
+            provider::{Provider, StreamSink},
+            session::{Record, RunStats, Session, SessionMeta},
+            tool::{builtin::Shell, todo::TodoTool, ModeApprover, Registry, ToolCtx},
+        };
+        use std::sync::Arc;
+        struct Finish(&'static str);
+        #[async_trait::async_trait]
+        impl Provider for Finish {
+            fn id(&self) -> &str {
+                "fixture"
+            }
+            fn default_model(&self) -> &str {
+                "fixture"
+            }
+            fn local(&self) -> bool {
+                true
+            }
+            async fn complete(
+                &self,
+                request: &CompletionRequest,
+                _: Option<&StreamSink>,
+            ) -> Result<CompletionResponse> {
+                let (block, stop_reason) = if request
+                    .messages
+                    .iter()
+                    .any(|m| !m.tool_uses().is_empty())
+                {
+                    (Block::text("Finished"), StopReason::EndTurn)
+                } else {
+                    (
+                        Block::ToolUse {
+                            id: "plan".into(),
+                            name: "todo".into(),
+                            input: json!({"items":[{"content":"Write answer","status":"completed","check":self.0}]}),
+                        },
+                        StopReason::ToolUse,
+                    )
+                };
+                Ok(CompletionResponse {
+                    stop_reason,
+                    message: Message::assistant(vec![block]),
+                    usage: Default::default(),
+                    refusal: None,
+                    model: request.model.clone(),
+                    malformed_tool_args: 0,
+                })
+            }
+        }
+        let home = crate::testenv::HomeGuard::new("closure-check");
+        let workspace = home.dir.join("work");
+        std::fs::create_dir_all(&workspace)?;
+        std::fs::write(workspace.join("answer.txt"), "blue")?;
+        for (id, check, revisit) in [
+            ("sentence", "answer.txt exists with the colour", false),
+            ("failed", "test -s absent.txt", true),
+        ] {
+            let session = Session::create(
+                &Session::default_dir()?,
+                SessionMeta {
+                    id: id.into(),
+                    created_at: chrono::Utc::now(),
+                    model: "fixture".into(),
+                    provider: "fixture".into(),
+                    title: None,
+                    workspace: workspace.clone(),
+                    kind: None,
+                },
+            )?;
+            let mut registry = Registry::new();
+            registry.insert(Arc::new(TodoTool::new()));
+            registry.insert(Arc::new(Shell::new(Arc::new(
+                mecha_core::sandbox::Sandbox::new(Default::default()),
+            ))));
+            let agent = Agent::new(
+                Box::new(Finish(check)),
+                registry,
+                Arc::new(ModeApprover {
+                    mode: PermissionMode::Allow,
+                }),
+                ToolCtx {
+                    workspace: workspace.clone(),
+                    shell_registry: Some(home.dir.join("shells")),
+                    ..Default::default()
+                },
+                Default::default(),
+                None,
+            )?;
+            let mut convo = Conversation::user("Write the colour");
+            let outcome = agent.run(&mut convo, None).await?;
+            session.record_run(&[], &convo)?;
+            session.append(&Record::Taint(convo.taint))?;
+            session.append(&Record::Outcome(RunStats::from(&outcome)))?;
+            let mut a = appraise_session_with(
+                id,
+                "task-1",
+                None,
+                &LazyStores::ready(ClosureStores::default()),
+            )?
+            .unwrap();
+            mecha_core::appraisal::note_task_closure(&mut a, "task-1", "done");
+            assert_eq!(worth_a_follow_up("done", &a), revisit, "{check}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_ceiling_cut_run_accepted_anyway_stages_the_residue() {
         let mut cut = appraisal();

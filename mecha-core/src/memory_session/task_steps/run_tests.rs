@@ -37,6 +37,7 @@ enum Scenario {
     ChecksOff,
     BypassGuard,
     Pickup,
+    PickupShell,
     PickupFailed,
     ClearDuringCheck,
     Reverse,
@@ -140,16 +141,25 @@ impl Board {
         let compact = matches!(scenario, Scenario::Compact | Scenario::MissingTail);
         let pickup = matches!(
             scenario,
-            Scenario::Pickup | Scenario::PickupFailed | Scenario::ClearDuringCheck
+            Scenario::Pickup
+                | Scenario::PickupShell
+                | Scenario::PickupFailed
+                | Scenario::ClearDuringCheck
         );
         let agent = scripted_board_agent(
             uses,
             vec![
                 registered,
-                Arc::new(Check {
-                    scenario,
-                    tracker: pickup.then(|| tool.clone()),
-                }),
+                if scenario == Scenario::PickupShell {
+                    Arc::new(crate::tool::builtin::Shell::new(Arc::new(
+                        crate::sandbox::Sandbox::new(Default::default()),
+                    )))
+                } else {
+                    Arc::new(Check {
+                        scenario,
+                        tracker: pickup.then(|| tool.clone()),
+                    })
+                },
             ],
             compact,
             !matches!(scenario, Scenario::ChecksOff | Scenario::BypassGuard),
@@ -1519,6 +1529,131 @@ async fn todo_steps_cleared_during_a_passing_check_stay_cleared() -> Result<()> 
         block, Block::ToolResult { tool_use_id, content, is_error: true }
         if tool_use_id == "lamp-0" && content == "The step list was cleared while the check ran. Completion was not recorded."
     )));
+    Ok(())
+}
+
+#[tokio::test]
+async fn inherited_check_command_must_pass_or_be_unrunnable_to_close() -> Result<()> {
+    use crate::memory::plan::PlanItemStatus;
+    for (command, expect, verdict) in [
+        (
+            "answer.txt exists with the colour",
+            None,
+            Verification::Skipped,
+        ),
+        ("exit 126", Some("two lamps"), Verification::Skipped),
+        (
+            "printf 'exit status 127\\n'; false",
+            None,
+            Verification::Failed,
+        ),
+        ("true", None, Verification::Passed),
+    ] {
+        let b = Board::new()?;
+        let pending = json!({"items":[{"content":"Count lamps","status":"pending","check":command,"expect":expect}]});
+        b.run(&b.session("author")?, vec![pending], true)
+            .await?
+            .result?;
+        let before = b.head()?;
+        let completed = json!({"items":[{"content":"Count lamps","status":"completed","check_command":command,"expect":expect}]});
+        let picker = b.session("picker")?;
+        b.run_scenario(&picker, vec![completed], true, Scenario::PickupShell)
+            .await?
+            .result?;
+        let head = b.head()?;
+        let convo = Session::read(&picker.path)?.convo;
+        assert_eq!(
+            convo
+                .messages
+                .iter()
+                .find_map(|m| m.planning.as_ref())
+                .unwrap()
+                .steps[0]
+                .verification,
+            verdict
+        );
+        if verdict == Verification::Failed {
+            assert_eq!(head, before);
+            assert!(TodoTool::from_transcript(&convo.messages).is_none());
+            continue;
+        }
+        let request = &head.value.request;
+        let feedback: Feedback = serde_json::from_str(request.feedback.text())?;
+        assert_eq!(feedback.steps[0].verification, verdict);
+        assert!(head.audited);
+        let item = &request.snapshot.items[0];
+        assert_eq!(item.status, PlanItemStatus::Completed);
+        if verdict == Verification::Passed {
+            assert_eq!(item.check.as_deref(), Some(command));
+            continue;
+        }
+        assert!(request.snapshot.declarations.is_empty());
+        assert!(item.check.is_none());
+        assert_eq!(item.expect.as_deref(), Some(expect.unwrap_or(command)));
+        let echoed = TodoTool::from_transcript(&convo.messages).unwrap();
+        assert_eq!(echoed[0].expect, item.expect);
+        assert!(echoed[0].check.is_none());
+        assert!(TodoTool::frozen_checks_from_transcript(&convo.messages).is_empty());
+        let mut shortened = convo.messages.clone();
+        for block in shortened.iter_mut().flat_map(|m| &mut m.content) {
+            if let Block::ToolResult { content, .. } = block {
+                content.clear();
+            }
+        }
+        assert_eq!(TodoTool::from_transcript(&shortened).unwrap(), echoed);
+        let prior = &before.value.request.snapshot.declarations["Count lamps"];
+        assert!(request.retires(item, prior));
+        for evidence in [None, Some("another command".to_string())] {
+            let mut changed = feedback.clone();
+            changed.steps[0].unrunnable_check = evidence;
+            let mut copy = request.clone();
+            copy.feedback = crate::memory::plan::StoredPlanFeedback::from_host_text(
+                serde_json::to_string(&changed)?,
+            )?;
+            assert!(!copy.retires(item, prior));
+        }
+        let replacement =
+            json!({"items":[{"content":"Count lamps","status":"pending","check_command":"true"}]});
+        b.run_scenario(
+            &b.session("next")?,
+            vec![replacement],
+            true,
+            Scenario::Pickup,
+        )
+        .await?
+        .result?;
+        assert_eq!(
+            b.head()?.value.request.snapshot.items[0].check.as_deref(),
+            Some("true")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn inherited_check_command_cannot_discharge_a_failed_sibling() -> Result<()> {
+    let b = Board::new()?;
+    let list = |status: &str| {
+        json!({"items":[
+            {"content":"Write", "check":"exit 127", "status":status},
+            {"content":"Verify", "check":"false", "status":status}
+        ]})
+    };
+    b.run(&b.session("author")?, vec![list("pending")], true)
+        .await?
+        .result?;
+    let before = b.head()?;
+    let picker = b.session("picker")?;
+    b.run_scenario(
+        &picker,
+        vec![list("completed")],
+        true,
+        Scenario::PickupShell,
+    )
+    .await?
+    .result?;
+    assert_eq!(b.head()?, before);
+    assert!(TodoTool::from_transcript(&Session::read(&picker.path)?.convo.messages).is_none());
     Ok(())
 }
 

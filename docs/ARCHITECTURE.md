@@ -13621,9 +13621,29 @@ one. A board that names a project without identifying it — a graph server
 from before `project_id`, or an id that is not one token — is said once on
 stderr rather than read as no project: the silently-degrading-guard shape.
 
+**Offer `check_command` for a shell command and `expect` for prose.
+Count only checks that returned a verdict.** On 2026-12-23, 49 of 137
+declared checks in real sessions did not start with a command, and shell
+status 127 turned finished work into negative appraisals and “Revisit”
+tasks when the owner closed it.
+
+Keep `check` on stored items and rendered plans, and accept it on input.
+Raw tool calls preserve the provider's spelling. Older readers that
+fall back to raw input after a truncated echo miss `check_command`.
+Replay uses the recorded schema when available. If only the dynamic
+decision survives, `restore_tool_surface` tries the old `todo` specification
+and verifies the entire surface and tool choice again before sending it.
+
+Only the shell adapter sees the process status. It marks 126 and 127 as
+`ToolFailureKind::ShellNotRunnable` before rendering. The loop keeps the
+error in the call record and reports `Verification::Skipped` to planning.
+Neither counter moves. Commands, scripts and pipelines all use the status
+that reaches the shell boundary. A timeout still fails the check. Never
+infer a status from output or reinterpret historical counter pairs.
+
 **The plan is the prediction, and the record of it is the appraisal
 lane's.** `TodoItem` carries three optional fields — `expect` (one
-checkable sentence), `check` (a command whose exit code says whether the
+checkable sentence), `check` (the stored `check_command` whose exit code says whether the
 step landed), `expect_calls` (the model's own forecast) — strict from the
 model (`TodoTool::call` names the item and the field) and lenient from a
 record, on `serves:`'s two policies; they render as indented lines under
@@ -13656,7 +13676,7 @@ shell, consuming context while contributing no verification. Disabled, denied,
 unavailable, staged or skipped checks remain unverified. At most sixteen checks run per run. The result is a
 trace named `step::CHECK_TRACE`: `Work::of` keeps those out of `calls` (the harness's work is not the
 model's, and `expect_calls` forecasts the model's), counts `checks_declared`
-/ `checks_passed` (a refused check in neither), lets a passing check count
+/ `checks_passed` (refused and unrunnable checks in neither), lets a passing check count
 as `verify_like`, and **never lets a check set `last`** — the `continue` in
 `Work::of` is the enforcement; `Tracked::observe` is why it matters, since
 it refreshes its copy of `last` on the model's own call count, so a check
@@ -16980,6 +17000,16 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   advancing the tracker. Otherwise an open write could drop the check
   and the next could complete the step. With an executor, a new completion
   against an inherited check waits for a passing result for that command.
+  The one exception is a shell status of 126 or 127 for that exact
+  command. Record unverified completion, remove its declaration and use
+  the former command as `expect` if empty. `BoardCompletion::settle`,
+  the writer and `validate_transition` must agree on the exception.
+  An ordinary skip, including a spent check budget, cannot release it.
+  **Downgrade boundary.** A build that requires every completing write
+  to keep its declaration will reject a memory database containing such
+  a removal. `plan::validate_schema` checks every revision at open, even
+  after later writers have changed the list. The item JSON still uses
+  `check` and existing declarations need no migration.
   Checks run after sibling tools. Keep the proposed tracker separate
   and refuse further revisions in that batch until the verdict. On
   failure, mark the original tool result as an error before the next

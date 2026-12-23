@@ -36,6 +36,7 @@ fn main() -> Result<()> {
         expected_calls: Some(1),
         actual_calls: Some(8),
         verification: Verification::NotDeclared,
+        unrunnable_check: None,
         check_tampered: false,
     };
     let mut message = Message::user("Synthetic mismatch fixture for the artifact validator drill.");

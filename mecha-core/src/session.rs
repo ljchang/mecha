@@ -1493,8 +1493,8 @@ pub struct RunStats {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered: Option<Vec<Delivery>>,
     /// Declared post-condition checks the loop ran, and how many passed,
-    /// counted from `step::CHECK_TRACE`. Refused, staged and unavailable checks
-    /// are not executed checks. Harness checks are excluded from model-work
+    /// counted from `step::CHECK_TRACE`. Refused, staged, unavailable and
+    /// unrunnable checks contribute to neither. Harness checks are excluded from model-work
     /// counters and `ended_on_failed_call`; their own signed discrepancy is
     /// recorded separately. `None` means a record predating this measurement,
     /// never a run with zero checks.
@@ -1867,6 +1867,7 @@ impl RunStats {
         // Every `code` call's program, a declared check's included: a
         // program's passes and bytes were spent whichever asked for it.
         let programs = o.tool_calls.iter().filter_map(|c| c.program.as_ref());
+        let work = crate::step::Work::of(&o.tool_calls);
         RunStats {
             turns: o.turns,
             usage: o.usage.clone(),
@@ -1928,24 +1929,8 @@ impl RunStats {
             // delivers no rule mid-run yet, and a record that says so is what
             // keeps a later replay from reading the absence as unknown.
             delivered: Some(Vec::new()),
-            checks_declared: Some(
-                o.tool_calls
-                    .iter()
-                    .filter(|c| {
-                        c.name == crate::step::CHECK_TRACE
-                            && crate::step::Outcome::of(c) != crate::step::Outcome::Refused
-                    })
-                    .count() as u32,
-            ),
-            checks_passed: Some(
-                o.tool_calls
-                    .iter()
-                    .filter(|c| {
-                        c.name == crate::step::CHECK_TRACE
-                            && crate::step::Outcome::of(c) == crate::step::Outcome::Ok
-                    })
-                    .count() as u32,
-            ),
+            checks_declared: Some(work.checks_declared),
+            checks_passed: Some(work.checks_passed),
             programs: Some(programs.clone().count() as u32),
             program_errors: Some(programs.clone().filter(|p| p.failed()).count() as u32),
             subcalls: Some(
@@ -4645,6 +4630,7 @@ mod tests {
                 expected_calls: Some(1),
                 actual_calls: Some(1),
                 verification: Verification::Passed,
+                unrunnable_check: None,
                 check_tampered: false,
             }],
             decisions: Vec::new(),

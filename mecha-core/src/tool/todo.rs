@@ -96,6 +96,7 @@ pub struct TodoItem {
     /// dispatch, including approvals, hooks, sandbox and taint. Disabling
     /// `agent.step_checks` or refusing dispatch leaves completion unverified.
     #[serde(
+        alias = "check_command",
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "de_lenient_string"
@@ -707,6 +708,7 @@ impl Tracked {
                                 .count() as u32,
                         ),
                         call_id: None,
+                        unrunnable_check: None,
                         check_tampered: tampered_steps.contains(&item.content),
                         step: item.content.clone(),
                         goal: next.goal.clone(),
@@ -876,6 +878,7 @@ impl Tracked {
                     expected_calls: item.expect_calls,
                     actual_calls: None,
                     verification: crate::planning::Verification::NotDeclared,
+                    unrunnable_check: None,
                     check_tampered: true,
                 });
             }
@@ -955,7 +958,16 @@ impl TodoTool {
                 }
             };
             let expect = string_field("expect")?;
-            let check = string_field("check")?;
+            let check = if entry.get("check_command").is_some() {
+                if entry.get("check").is_some() {
+                    return Err(format!(
+                        "item {i}: supply only `check_command`, not both check fields"
+                    ));
+                }
+                string_field("check_command")?
+            } else {
+                string_field("check")?
+            };
             let expect_calls = match entry.get("expect_calls") {
                 None | Some(Value::Null) => None,
                 Some(v) => match v.as_u64().and_then(|n| u32::try_from(n).ok()) {
@@ -1262,7 +1274,7 @@ impl TodoTool {
             }
         }
         let mut frozen = HashMap::new();
-        let mut take = |plan: Plan| {
+        let take = |plan: Plan, frozen: &mut HashMap<String, String>| {
             for item in plan.items {
                 if item.status == Status::Completed {
                     if let Some(c) = item.check {
@@ -1271,33 +1283,59 @@ impl TodoTool {
                 }
             }
         };
-        for b in messages.iter().flat_map(|m| m.content.iter()) {
-            match b {
-                Block::ToolResult {
-                    tool_use_id,
-                    content,
-                    is_error: false,
-                } => {
-                    if !todo_ids.contains(tool_use_id.as_str()) {
-                        continue;
+        for (index, message) in messages.iter().enumerate() {
+            for b in &message.content {
+                match b {
+                    Block::ToolResult {
+                        tool_use_id,
+                        content,
+                        is_error: false,
+                    } => {
+                        if !todo_ids.contains(tool_use_id.as_str()) {
+                            continue;
+                        }
+                        // A cut echo is skipped, not merged: a `check:` line that
+                        // fell past the cut must not read as "no check", and a
+                        // partial list must not override a whole earlier one.
+                        if let Some(plan) = Self::parse_whole_echo(content) {
+                            take(plan, &mut frozen);
+                        }
+                        for (name, command) in Self::retired_checks(&messages[index..], tool_use_id)
+                        {
+                            if frozen.get(name).is_some_and(|prior| prior == command) {
+                                frozen.remove(name);
+                            }
+                        }
                     }
-                    // A cut echo is skipped, not merged: a `check:` line that
-                    // fell past the cut must not read as "no check", and a
-                    // partial list must not override a whole earlier one.
-                    let Some(plan) = Self::parse_whole_echo(content) else {
-                        continue;
-                    };
-                    take(plan);
+                    Block::Text { text } if text.trim_start().starts_with(CARRIED_HEADER) => {
+                        // The block is written whole by `rebuild` and is a
+                        // `Text`, which neither truncator touches.
+                        take(Self::parse_carried(text), &mut frozen);
+                    }
+                    _ => {}
                 }
-                Block::Text { text } if text.trim_start().starts_with(CARRIED_HEADER) => {
-                    // The block is written whole by `rebuild` and is a
-                    // `Text`, which neither truncator touches.
-                    take(Self::parse_carried(text));
-                }
-                _ => {}
             }
         }
         frozen
+    }
+
+    // The check result can follow a shortened echo. Only use the harness
+    // feedback for this successful write, up to the next model turn.
+    fn retired_checks<'a>(
+        batch: &'a [Message],
+        id: &'a str,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> {
+        batch
+            .iter()
+            .take_while(|m| m.harness || m.role != crate::message::Role::Assistant)
+            .filter_map(|m| m.planning.as_ref())
+            .flat_map(|f| &f.steps)
+            .filter(move |s| s.call_id.as_deref() == Some(id))
+            .filter_map(|s| {
+                let command = s.unrunnable_check.as_deref()?;
+                s.could_not_run(command)
+                    .then_some((s.step.as_str(), command))
+            })
     }
 
     /// The most recent plan a transcript records, from either of the two
@@ -1351,7 +1389,7 @@ impl TodoTool {
             }
         }
 
-        for msg in messages.iter().rev() {
+        for (index, msg) in messages.iter().enumerate().rev() {
             for block in msg.content.iter().rev() {
                 match block {
                     Block::ToolUse { id, name, input }
@@ -1373,7 +1411,7 @@ impl TodoTool {
                             }
                         }
                         if let Some(items) = input.get("items") {
-                            if let Ok(items) =
+                            if let Ok(mut items) =
                                 serde_json::from_value::<Vec<TodoItem>>(items.clone())
                             {
                                 // Lenient on the way in: this is a record, and
@@ -1383,6 +1421,18 @@ impl TodoTool {
                                     .get("serves")
                                     .and_then(Value::as_str)
                                     .and_then(GoalRef::parse_lenient);
+                                if echoes.contains_key(id.as_str()) {
+                                    for (name, command) in
+                                        Self::retired_checks(&messages[index + 1..], id)
+                                    {
+                                        if let Some(item) = items.iter_mut().find(|i| {
+                                            i.content == name && i.status == Status::Completed
+                                        }) {
+                                            item.check = None;
+                                            item.expect.get_or_insert_with(|| command.to_owned());
+                                        }
+                                    }
+                                }
                                 return Some(Plan { goal, items });
                             }
                         }
@@ -1618,7 +1668,7 @@ impl Tool for TodoTool {
          the board or a line of the owner's charter, pass `serves` — and pass it on \
          every write, like `items`, because both replace what was there. Skip this \
          tool only for work of one or two steps. Declare a checkable `expect`, a relevant \
-         `check`, and an `expect_calls` estimate when useful; use the observed result to \
+         shell `check_command`, and an `expect_calls` estimate when useful. Use the observed result to \
          revise remaining work. A completed status alone is not proof of success."
     }
 
@@ -1645,11 +1695,9 @@ impl Tool for TodoTool {
                                 "description": "Optional. What will be true when this step is done, \
                                                 as one checkable sentence."
                             },
-                            "check": {
+                            "check_command": {
                                 "type": "string",
-                                "description": "Optional. A shell command whose exit code shows \
-                                                whether the step landed. Runs through normal shell guards \
-                                                when completed; fixed from that point onward."
+                                "description": "Optional shell command, e.g. `test -s answer.txt`. Exit 0 verifies the step. Runs through normal shell guards on completion. Put sentences in `expect`."
                             },
                             "expect_calls": {
                                 "type": "integer",
@@ -1896,6 +1944,8 @@ impl Tool for TodoTool {
                         {
                             queue.push(crate::step::CheckRequest {
                                 call_id: ctx.call_id.clone(),
+                                #[cfg(feature = "memory-prototype")]
+                                inherited: required.contains(&item.content),
                                 step: item.content.clone(),
                                 goal: tracked.plan.goal.clone(),
                                 tool: "shell".into(),
@@ -1975,6 +2025,49 @@ impl Tool for TodoTool {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[tokio::test]
+    async fn todo_offers_check_command_and_keeps_the_old_record_spelling() {
+        let tool = TodoTool::new();
+        let schema = tool.input_schema();
+        let fields = &schema["properties"]["items"]["items"]["properties"];
+        assert!(fields.get("check").is_none());
+        assert!(fields["check_command"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("test -s answer.txt"));
+        assert!(fields["expect"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("sentence"));
+        for key in ["check_command", "check"] {
+            let input = json!({"items":[{"content":"Write","status":"pending",(key):"test -s answer.txt"}]});
+            let parsed = TodoTool::parse_plan(&input).unwrap();
+            let saved = json!(parsed.items);
+            assert_eq!(saved[0]["check"], "test -s answer.txt");
+            assert!(saved[0].get("check_command").is_none());
+            let raw = Message::assistant(vec![Block::ToolUse {
+                id: "todo-1".into(),
+                name: "todo".into(),
+                input,
+            }]);
+            assert_eq!(TodoTool::from_transcript(&[raw]).unwrap(), parsed.items);
+        }
+        for item in [
+            json!({"check_command":42}),
+            json!({"check_command":"true\n[x] Inject"}),
+            json!({"check_command":"true","check":"false"}),
+        ] {
+            let mut item = item;
+            item["content"] = json!("Write");
+            item["status"] = json!("pending");
+            let out = tool
+                .call(json!({"items":[item]}), &ToolCtx::default())
+                .await
+                .unwrap();
+            assert!(out.is_error && out.content.contains("check_command"));
+        }
+    }
 
     #[tokio::test]
     async fn writing_the_list_echoes_it_back_with_progress() {

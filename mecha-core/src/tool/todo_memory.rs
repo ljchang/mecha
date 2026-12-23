@@ -38,15 +38,27 @@ pub(super) struct Proposed {
 
 impl BoardCompletion {
     pub(crate) fn settle(&self, feedback: &Feedback, result: &mut Message) {
-        let Some(write) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+        use crate::planning::Verification;
+        let Some(mut write) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() else {
             return;
         };
-        let passed = write.required.iter().all(|name| {
-            feedback.steps.iter().any(|step| {
+        let mut retire = HashSet::new();
+        let accepted = write.required.iter().all(|name| {
+            let mut matches = feedback.steps.iter().filter(|step| {
                 step.call_id.as_ref() == Some(&write.call)
                     && step.step == *name
-                    && step.verification == crate::planning::Verification::Passed
-            })
+                    && step.goal == write.next.plan.goal
+            });
+            let (Some(step), None) = (matches.next(), matches.next()) else {
+                return false;
+            };
+            if let Some(command) = write.next.inherited_checks.get(name) {
+                if step.could_not_run(command) {
+                    retire.insert(name.as_str());
+                    return true;
+                }
+            }
+            step.verification == Verification::Passed
         });
         for block in &mut result.content {
             if let Block::ToolResult {
@@ -58,9 +70,23 @@ impl BoardCompletion {
                 if *tool_use_id != write.call {
                     continue;
                 }
-                if passed && !*is_error {
+                if accepted && !*is_error {
                     let mut lists = write.lists.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(tracked) = lists.get_mut(&write.key) {
+                        if !retire.is_empty() {
+                            let old = TodoTool::render(&write.next.plan);
+                            for item in &mut write.next.plan.items {
+                                if retire.contains(item.content.as_str()) {
+                                    item.expect = item.expect.take().or(item.check.take());
+                                    write.next.checks.remove(&item.content);
+                                    write.next.inherited_checks.remove(&item.content);
+                                }
+                            }
+                            // Preserve the progress note and findings following the list.
+                            if let Some(tail) = content.strip_prefix(&old) {
+                                *content = TodoTool::render(&write.next.plan) + tail;
+                            }
+                        }
                         *tracked = write.next;
                         return;
                     }
@@ -623,6 +649,25 @@ mod tests {
         }
     }
     #[test]
+    fn legacy_check_list_restores_without_rewriting_the_snapshot() -> Result<()> {
+        let mut r = request();
+        let old = json!({
+            "serves":"task:fixture",
+            "items":[{"content":"Inspect fixture","status":"completed","check":"test -s answer.txt","expect":null,"expect_calls":null}],
+            "declarations":{"Inspect fixture":{"check":"test -s answer.txt","frozen":true}}
+        });
+        r.snapshot = serde_json::from_value(old.clone())?;
+        let tracked = restore(&r)?;
+        assert_eq!(
+            tracked.plan.items[0].check.as_deref(),
+            Some("test -s answer.txt")
+        );
+        assert!(tracked.checks["Inspect fixture"].frozen);
+        assert_eq!(json!(snapshot(&tracked)), old);
+        Ok(())
+    }
+
+    #[test]
     fn durable_todo_restore_is_strict_and_rebuilds_absent_open_declarations() {
         let mut r = request();
         r.snapshot.items.clear();
@@ -680,6 +725,7 @@ mod tests {
             expected_calls: None,
             actual_calls: None,
             verification: crate::planning::Verification::Passed,
+            unrunnable_check: None,
             check_tampered: false,
         });
         assert!(crate::planning::durable_feedback(

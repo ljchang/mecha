@@ -339,6 +339,26 @@ impl PlanSnapshot {
     }
 }
 impl PlanCommitRequest {
+    // The sole exception to lifetime freezing. Verify the same evidence
+    // on append and on subsequent ledger validation, including the exact
+    // command and occurrence. An ordinary skipped check proves nothing.
+    pub(crate) fn retires(&self, item: &PlanItem, prior: &PlanCheckDeclaration) -> bool {
+        if item.status != PlanItemStatus::Completed
+            || item.check.is_some()
+            || item.expect.is_none()
+            || !crate::memory_session::task_steps::board_request(self)
+        {
+            return false;
+        }
+        let Ok(feedback) =
+            crate::planning::board_feedback(self.feedback.text(), &self.provider_call_id)
+        else {
+            return false;
+        };
+        let mut steps = feedback.steps.iter().filter(|s| s.step == item.content);
+        matches!((steps.next(), steps.next()), (Some(step), None) if step.could_not_run(&prior.check))
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         identifier(&self.occurrence.turn_id, 128)?;
         ensure!(
@@ -773,9 +793,9 @@ impl Memory {
                     )?,
                 "plan unavailable"
             );
-            validate_transition(Some(&old.request.snapshot), &request.snapshot)?;
+            validate_transition(Some(&old.request.snapshot), &request)?;
         } else {
-            validate_transition(None, &request.snapshot)?;
+            validate_transition(None, &request)?;
         }
         let reference = append(
             &tx,
@@ -1060,9 +1080,9 @@ pub(super) fn validate_schema(conn: &Connection) -> Result<()> {
         if let Some(expected) = expected {
             let prior = canonical(conn, &expected)?;
             ensure!(prior.task == entry.value.task, "plan task binding changed");
-            validate_transition(Some(&prior.request.snapshot), &entry.value.request.snapshot)?;
+            validate_transition(Some(&prior.request.snapshot), &entry.value.request)?;
         } else {
-            validate_transition(None, &entry.value.request.snapshot)?;
+            validate_transition(None, &entry.value.request)?;
         }
         let earlier: Option<u32> = conn.query_row(
             "SELECT max(p.ordinal) FROM plan_operation p JOIN revision r ON r.id=p.after_revision WHERE p.task_object=?1 AND p.attachment_digest=?2 AND p.turn_id=?3 AND r.seq<?4",
@@ -1075,7 +1095,8 @@ pub(super) fn validate_schema(conn: &Connection) -> Result<()> {
     }
     Ok(())
 }
-fn validate_transition(old: Option<&PlanSnapshot>, new: &PlanSnapshot) -> Result<()> {
+fn validate_transition(old: Option<&PlanSnapshot>, request: &PlanCommitRequest) -> Result<()> {
+    let new = &request.snapshot;
     // A declaration originates only from a present item. Once its item is
     // absent, carry it verbatim: dropping cannot rewrite the last open check
     // or manufacture a completion. Initial revisions use the same rules.
@@ -1112,10 +1133,10 @@ fn validate_transition(old: Option<&PlanSnapshot>, new: &PlanSnapshot) -> Result
     for (content, prior) in old.into_iter().flat_map(|snapshot| &snapshot.declarations) {
         if !new.declarations.contains_key(content) {
             ensure!(
-                !prior.frozen
-                    && new.items.iter().any(|item| item.content == *content
-                        && item.status != PlanItemStatus::Completed
-                        && item.check.is_none()),
+                new.items.iter().any(|item| item.content == *content
+                    && item.check.is_none()
+                    && ((!prior.frozen && item.status != PlanItemStatus::Completed)
+                        || request.retires(item, prior))),
                 "lost lifetime check declaration"
             );
         }

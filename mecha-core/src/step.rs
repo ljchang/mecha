@@ -51,11 +51,7 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    /// `pub(crate)` so `RunStats::of_run` classifies a check trace through
-    /// the same predicate `Work::of` does — two readers spelling `unknown`
-    /// differently is the drift `CHECK_TRACE` exists to prevent, one field
-    /// over (found on review).
-    pub(crate) fn of(call: &ToolCallTrace) -> Self {
+    fn of(call: &ToolCallTrace) -> Self {
         if call.denied {
             // Includes a call withheld by policy: nothing ran, and nobody
             // claimed it did.
@@ -123,7 +119,7 @@ pub struct Work {
     /// `calls`**: the model did not make the call, so a step's span must
     /// not grow by one for every check the harness ran on its behalf, and a
     /// forecast in `expect_calls` is a forecast of the model's own work. A
-    /// refused check is in neither counter — it never ran — **and no check
+    /// refused or unrunnable check is in neither counter — **and no check
     /// ever sets `last`**: `last` is the model's most recent attempt, and
     /// `Tracked::observe` refreshes its own copy of it whenever the model's
     /// call count moves, so a check landing last in a turn beside real work
@@ -201,6 +197,8 @@ pub struct Work {
 #[derive(Debug, Clone)]
 pub struct CheckRequest {
     pub call_id: Option<String>,
+    #[cfg(feature = "memory-prototype")]
+    pub inherited: bool,
     pub step: String,
     pub goal: Option<crate::goal::GoalRef>,
     pub tool: String,
@@ -210,6 +208,21 @@ pub struct CheckRequest {
 pub const MAX_CHECKS_PER_RUN: usize = 16;
 
 pub const CHECK_TRACE: &str = "step.check";
+
+/// Only the harness builds a check trace, including the status annotation
+/// beside its step and goal. A missing annotation preserves older traces.
+pub(crate) fn check_verification(call: &ToolCallTrace) -> crate::planning::Verification {
+    use crate::planning::Verification;
+    debug_assert_eq!(call.name, CHECK_TRACE);
+    match Outcome::of(call) {
+        Outcome::Refused => Verification::Refused,
+        Outcome::Failed if call.input.get("unrunnable").and_then(|v| v.as_bool()) == Some(true) => {
+            Verification::Skipped
+        }
+        Outcome::Failed => Verification::Failed,
+        Outcome::Ok => Verification::Passed,
+    }
+}
 
 /// Frozen attribution stem: check advice may share a result message with a
 /// real owner steer, so the learner must classify each text block separately.
@@ -230,15 +243,16 @@ impl Work {
     pub fn of(trace: &[ToolCallTrace]) -> Self {
         let mut work = Work::default();
         for call in trace {
-            let outcome = Outcome::of(call);
             if call.name == CHECK_TRACE {
                 // The harness's own call, on the model's declaration. See
                 // `checks_declared`: counted apart from `calls`, and a
                 // passing check is verification by construction.
-                if outcome != Outcome::Refused {
+                use crate::planning::Verification;
+                let verification = check_verification(call);
+                if matches!(verification, Verification::Passed | Verification::Failed) {
                     work.checks_declared += 1;
                 }
-                if outcome == Outcome::Ok {
+                if verification == Verification::Passed {
                     work.checks_passed += 1;
                     // Both counters, so `shell_calls` stays the population
                     // `verify_like` draws from once checks run: a check is a
@@ -251,6 +265,7 @@ impl Work {
                 }
                 continue;
             }
+            let outcome = Outcome::of(call);
             work.calls += 1;
             match outcome {
                 Outcome::Failed => work.failed += 1,

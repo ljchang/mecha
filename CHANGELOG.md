@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An unavailable plan check no longer creates a “Revisit” task.**
+  `todo` now asks for a shell command in `check_command` and a sentence
+  in `expect`. A shell exit of 126 or 127 leaves the step unverified.
+  An inherited check with that result no longer holds the step open.
+  **Downgrade warning for shared lists.** After mecha removes an
+  inherited check this way, earlier builds that enforce the original
+  completion rule cannot open that memory database.
+
 - **mecha can set a wait for a time without guessing where the time goes.**
   Each kind of task wait now has its own named field, and a refusal names
   the field. A check whose result changes by itself, such as one that

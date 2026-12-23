@@ -5579,15 +5579,17 @@ impl Agent {
                         // Preserve refused checks in their trace, without reporting
                         // harness dispatch as a model-initiated send attempt.
                         let mut check_blocks = 0;
+                        let records =
+                            convo
+                                .calls
+                                .issue(request.tool_uses(), true, offered, |name| {
+                                    self.call_effect(cx, name)
+                                });
                         let (results, provenance, reads, plan_batch) = self
                             .run_tools(
                                 cx,
                                 &request,
-                                convo
-                                    .calls
-                                    .issue(request.tool_uses(), true, offered, |name| {
-                                        self.call_effect(cx, name)
-                                    }),
+                                records,
                                 &events,
                                 &mut trace,
                                 &mut taint,
@@ -5604,14 +5606,29 @@ impl Agent {
                         usage.add(&program_usage(&trace[start..]));
                         crate::tool::code::record::extend_bounded(&mut convo.program_calls, reads);
                         convo.taint = taint;
+                        // This batch contains exactly one harness-issued shell call.
+                        // No text (including a command's stdout) is status evidence.
+                        let unrunnable =
+                            records.first().and_then(Option::as_ref).is_some_and(|row| {
+                                matches!(row.disposition, Disposition::Ran)
+                                    && row.failure_kind
+                                        == Some(crate::tool::ToolFailureKind::ShellNotRunnable)
+                            });
                         for result in &mut trace[start..] {
                             result.name = crate::step::CHECK_TRACE.into();
                             // Unknown or staged is unverified, never a failed/passed check.
                             result.denied |= result.unknown || result.staged;
                             result.input["step"] = Value::String(check.step.clone());
+                            if unrunnable {
+                                result.input["unrunnable"] = Value::Bool(true);
+                            }
                             result.input["goal"] =
                                 serde_json::to_value(&check.goal).unwrap_or(Value::Null);
                         }
+                        let verification = trace.get(start).map_or(
+                            crate::planning::Verification::Skipped,
+                            crate::step::check_verification,
+                        );
                         if let Some(feedback) = &cx.tools.plan_feedback {
                             if let Some(step) = feedback
                                 .lock()
@@ -5625,12 +5642,14 @@ impl Agent {
                                         && s.goal == check.goal
                                 })
                             {
-                                step.verification = match trace.get(start) {
-                                    Some(t) if t.denied => crate::planning::Verification::Refused,
-                                    Some(t) if t.is_error => crate::planning::Verification::Failed,
-                                    Some(_) => crate::planning::Verification::Passed,
-                                    None => crate::planning::Verification::Skipped,
-                                };
+                                step.verification = verification;
+                                #[cfg(feature = "memory-prototype")]
+                                if unrunnable && check.inherited {
+                                    step.unrunnable_check = trace
+                                        .get(start)
+                                        .and_then(|t| t.input["command"].as_str())
+                                        .map(str::to_owned);
+                                }
                                 if step.verification == crate::planning::Verification::Passed {
                                     cx.tools
                                         .verified_steps
@@ -5647,7 +5666,12 @@ impl Agent {
                         answer.tool_provenance = provenance;
                         plan_batch.attach(&mut answer);
                         messages.push(answer);
-                        if trace[start..].iter().any(|c| c.is_error && !c.denied) {
+                        if unrunnable {
+                            append_user_text(messages, format!(
+                                "{}Step \"{}\" has a check that is not a runnable command. Give a shell command in `check_command` or move the sentence to `expect`.",
+                                crate::step::CHECK_FEEDBACK_STEM, crate::step::ellipsize(&check.step, 60)
+                            ));
+                        } else if verification == crate::planning::Verification::Failed {
                             // The executor knows which step this check belongs to.
                             // A global span delta can include a previous step's check.
                             if let Some(line) =
@@ -5658,7 +5682,7 @@ impl Agent {
                                     format!("{}{line}", crate::step::CHECK_FEEDBACK_STEM),
                                 );
                             }
-                        } else if trace[start..].iter().any(|c| c.denied) {
+                        } else if verification == crate::planning::Verification::Refused {
                             append_user_text(messages, "The declared plan check did not establish completion. Review its result before claiming the step is verified.".into());
                         }
                     }
@@ -5863,7 +5887,11 @@ impl Agent {
                 Self::attach_owner_evidence(request, version)
             };
             binding.verify_messages(&request.messages)?;
-            binding.verify_tool_surface(&request.tools, request.tool_choice)?;
+            crate::replay_run::restore_tool_surface(
+                binding,
+                &mut request.tools,
+                request.tool_choice,
+            )?;
             anyhow::ensure!(
                 request.trailing_notes == binding.trailing_notes(),
                 "dynamic goal replay changed recorded trailing notes"
@@ -19007,6 +19035,164 @@ justification = "echo is off on this box"
         assert_eq!(stats.goal_plan_writes, Some(2));
         assert_eq!(stats.goal_drift_writes, Some(1));
         assert_eq!(stats.goal_unnamed_writes, Some(0));
+    }
+
+    #[tokio::test]
+    async fn declared_check_command_grades_only_the_shell_status() {
+        use crate::planning::Verification::{Failed, Passed, Refused, Skipped};
+        use crate::sandbox::{Backend, Sandbox, SandboxConfig};
+        for (command, field, verdict) in [
+            (
+                "answer.txt exists with the colour",
+                "check_command",
+                Skipped,
+            ),
+            (
+                "mail__mail_send returns a staged draft id",
+                "check",
+                Skipped,
+            ),
+            ("true | mecha_no_such_binary", "check_command", Skipped),
+            (
+                "set -o pipefail; mecha_no_such_binary | true",
+                "check_command",
+                Skipped,
+            ),
+            (
+                "set +o pipefail; mecha_no_such_binary | true",
+                "check_command",
+                Passed,
+            ),
+            ("PATH=/nonexistent npm test", "check_command", Skipped),
+            ("exit 126", "check_command", Skipped),
+            (
+                "printf 'exit status 127\\n'; exit 1",
+                "check_command",
+                Failed,
+            ),
+            ("printf 'exit status 127\\n'", "check_command", Passed),
+            ("exec sleep 5", "check_command", Failed),
+            ("exit 127", "check_command", Refused),
+        ] {
+            let input = json!({"items":[{"content":"Write answer", "status":"completed", (field):command}]});
+            let (mut agent, _) = agent_with_tools(
+                vec![
+                    assistant(
+                        vec![Block::ToolUse {
+                            id: "plan".into(),
+                            name: "todo".into(),
+                            input,
+                        }],
+                        StopReason::ToolUse,
+                    ),
+                    assistant(vec![Block::text("Done")], StopReason::EndTurn),
+                ],
+                vec![
+                    Arc::new(crate::tool::todo::TodoTool::new()),
+                    Arc::new(crate::tool::builtin::Shell::new(Arc::new(Sandbox::new(
+                        SandboxConfig {
+                            kind: Backend::None,
+                            ..Default::default()
+                        },
+                    )))),
+                ],
+                PermissionMode::Allow,
+            );
+            if command == "exec sleep 5" {
+                agent.ctx_mut().shell_timeout = std::time::Duration::from_millis(100);
+            }
+            let mut convo = Conversation::user("Write the answer");
+            let mut cx = (**agent.context()).clone();
+            if verdict == Refused {
+                cx.approver = Arc::new(crate::tool::WorkFolderApprover {
+                    routed: Vec::new(),
+                    commands_confined: false,
+                });
+            }
+            let outcome = agent.run_in(&cx, &mut convo, None).await.unwrap();
+            let trace = outcome
+                .tool_calls
+                .iter()
+                .find(|c| c.name == crate::step::CHECK_TRACE)
+                .expect(command);
+            assert_eq!(trace.denied, verdict == Refused, "{command}");
+            let step = convo
+                .messages
+                .iter()
+                .filter_map(|m| m.planning.as_ref())
+                .flat_map(|f| &f.steps)
+                .next()
+                .unwrap();
+            assert_eq!(step.verification, verdict, "{command}");
+            let work = crate::step::Work::of(&outcome.tool_calls);
+            let counts = (
+                u32::from(matches!(verdict, Passed | Failed)),
+                u32::from(verdict == Passed),
+            );
+            assert_eq!(
+                (work.checks_declared, work.checks_passed),
+                counts,
+                "{command}"
+            );
+            assert_eq!(work.verify_like, counts.1);
+            let stats = crate::session::RunStats::from(&outcome);
+            assert_eq!(
+                (stats.checks_declared, stats.checks_passed),
+                (Some(counts.0), Some(counts.1))
+            );
+            let advice: Vec<_> = convo
+                .messages
+                .iter()
+                .flat_map(|m| &m.content)
+                .filter_map(|b| match b {
+                    Block::Text { text } if text.starts_with(crate::step::CHECK_FEEDBACK_STEM) => {
+                        Some(text)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                advice.len(),
+                usize::from(matches!(verdict, Skipped | Failed))
+            );
+            if verdict == Skipped {
+                assert_eq!(advice[0].lines().count(), 1);
+                for part in [
+                    "Write answer",
+                    "not a runnable command",
+                    "check_command",
+                    "expect",
+                ] {
+                    assert!(advice[0].contains(part), "{advice:?}");
+                }
+                assert!(!crate::replay::extract(&convo.messages).steered);
+                assert!(!step.mismatch());
+            }
+            assert_eq!(
+                advice
+                    .iter()
+                    .any(|s| s.contains("Fix what the check found")),
+                verdict == Failed
+            );
+            let mut appraisal = crate::appraisal::of_session(
+                "fixture",
+                &stats,
+                &[],
+                &[],
+                Default::default(),
+                None,
+                String::new(),
+            );
+            assert_eq!(appraisal.cut_short(), verdict == Failed, "{command}");
+            crate::appraisal::attribute_events(
+                &mut appraisal,
+                &convo.messages,
+                Default::default(),
+                None,
+            );
+            crate::appraisal::note_task_closure(&mut appraisal, "fixture", "done");
+            assert_eq!(appraisal.cut_short(), verdict == Failed, "{command}");
+        }
     }
 
     /// The check is a real guarded tool call, and only its observed outcome

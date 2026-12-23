@@ -43,10 +43,20 @@ pub struct StepFeedback {
     pub expected_calls: Option<u32>,
     pub actual_calls: Option<u32>,
     pub verification: Verification,
+    /// Exact inherited command that returned shell status 126/127. A generic skip
+    /// cannot release another writer's frozen declaration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unrunnable_check: Option<String>,
     #[serde(default)]
     pub check_tampered: bool,
 }
 impl StepFeedback {
+    pub(crate) fn could_not_run(&self, command: &str) -> bool {
+        self.verification == Verification::Skipped
+            && self.unrunnable_check.as_deref() == Some(command)
+            && self.criterion.is_none()
+    }
+
     /// An estimate is evidence only when declared before completion and its
     /// work span is unambiguous. The threshold avoids learning from small noise.
     pub fn forecast_miss(&self) -> bool {
@@ -340,6 +350,7 @@ mod tests {
             expected_calls: Some(2),
             actual_calls: None,
             verification: Verification::Skipped,
+            unrunnable_check: None,
             check_tampered: false,
         };
         assert!(!s.mismatch());
@@ -1357,6 +1368,7 @@ pub(crate) fn durable_feedback(text: &str, call_id: &str) -> anyhow::Result<Feed
     let feedback = board_feedback(text, call_id)?;
     anyhow::ensure!(
         feedback.steps.iter().all(|s| s.criterion.is_none()
+            && s.unrunnable_check.is_none()
             && matches!(
                 s.verification,
                 Verification::NotDeclared | Verification::Skipped

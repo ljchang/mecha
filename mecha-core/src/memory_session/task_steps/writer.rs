@@ -958,7 +958,7 @@ impl Batch {
             )?;
             if let Some(head) = &self.head {
                 let mut combined = request.snapshot.clone();
-                let count = carry(&mut combined, &head.value.request.snapshot);
+                let count = carry(&mut combined, &head.value.request.snapshot, &request);
                 match combined.validate().map_err(validation_failure) {
                     Ok(()) => {
                         request.snapshot = combined;
@@ -1019,7 +1019,7 @@ impl Batch {
 
 impl Write {
     fn request(
-        self,
+        mut self,
         turn: &str,
         ordinal: u32,
         call: &audit::Call,
@@ -1045,7 +1045,7 @@ impl Write {
         // a successful check of a different command) into a completion.
         if let Some(prior) = prior {
             let old = &prior.value.request.snapshot;
-            for item in &self.snapshot.items {
+            for item in &mut self.snapshot.items {
                 let Some(command) = inherited.get(&item.content) else {
                     continue;
                 };
@@ -1060,13 +1060,17 @@ impl Write {
                 {
                     continue;
                 }
-                if !self.can_check
-                    || item.check.as_ref() != Some(command)
-                    || !settled.steps.iter().any(|s| {
-                        s.step == item.content
-                            && s.verification == crate::planning::Verification::Passed
-                    })
-                {
+                if !self.can_check || item.check.as_ref() != Some(command) {
+                    return Err(StepFailure::Feedback);
+                }
+                let mut steps = settled.steps.iter().filter(|s| s.step == item.content);
+                let (Some(step), None) = (steps.next(), steps.next()) else {
+                    return Err(StepFailure::Feedback);
+                };
+                if step.could_not_run(command) {
+                    item.expect = item.expect.take().or(item.check.take());
+                    self.snapshot.declarations.remove(&item.content);
+                } else if step.verification != crate::planning::Verification::Passed {
                     return Err(StepFailure::Feedback);
                 }
             }
@@ -1095,11 +1099,14 @@ impl Write {
 // validate_transition requires absent declarations verbatim. An open
 // check may change or be withdrawn while open, but completion freezes
 // its last value. Only this stored copy changes, never the native echo.
-fn carry(snapshot: &mut PlanSnapshot, prior: &PlanSnapshot) -> usize {
+fn carry(snapshot: &mut PlanSnapshot, prior: &PlanSnapshot, request: &PlanCommitRequest) -> usize {
     let mut conflicts = 0;
     for (key, declaration) in &prior.declarations {
         let mut carried = declaration.clone();
         if let Some(item) = snapshot.items.iter_mut().find(|i| &i.content == key) {
+            if item.check.is_none() && request.retires(item, declaration) {
+                continue;
+            }
             if !declaration.frozen && item.status != PlanItemStatus::Completed {
                 continue;
             }

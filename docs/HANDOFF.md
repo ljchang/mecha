@@ -206,8 +206,11 @@ order for both designs from here. Open work:
   armed, outside content too unless every session that wrote the list
   reads clean (`StepTaint`, `reader::writer_taint`), and that taint is
   appended to the session file before the words reach the tool. A
-  step whose check an earlier session declared is completed only when
-  that check passes (`BoardCompletion::settle`, `CHECK_REQUIRED`). The
+  step whose check an earlier session declared requires a pass
+  (`BoardCompletion::settle`, `CHECK_REQUIRED`). On this branch, shell
+  status 126 or 127 instead records an unverified completion and drops
+  the check. Older builds reject a database containing that transition
+  at open (`plan::validate_schema`). The
   card reads the stored list when the current conversation has
   written none (`read_task_steps`, `task_plan` in `serve/board.rs`),
   behind the same warning and button as before, on the list's own
