@@ -977,7 +977,7 @@ impl std::fmt::Display for JsonChildFailure {
 impl std::error::Error for JsonChildFailure {}
 
 #[cfg(test)]
-tokio::task_local! { pub(super) static JSON_CHILD_EXE: std::path::PathBuf; }
+tokio::task_local! { pub(crate) static JSON_CHILD_EXE: std::path::PathBuf; }
 
 pub(crate) fn json_child_exe() -> std::path::PathBuf {
     #[cfg(test)]

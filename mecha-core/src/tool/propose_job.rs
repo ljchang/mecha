@@ -33,6 +33,7 @@ pub struct ProposeJob {
     clock: Arc<dyn Clock>,
     /// The owner's zone (`[agent] timezone`): what the cron line is read in.
     tz: Tz,
+    checker: Option<super::code::Checker>,
 }
 
 impl ProposeJob {
@@ -43,6 +44,7 @@ impl ProposeJob {
         tz: Option<Tz>,
     ) -> Self {
         ProposeJob {
+            checker: None,
             store,
             triggers,
             clock,
@@ -51,15 +53,43 @@ impl ProposeJob {
             tz: tz.unwrap_or(chrono_tz::UTC),
         }
     }
-}
-
-#[async_trait]
-impl Tool for ProposeJob {
-    fn name(&self) -> &str {
-        "propose_job"
+    pub fn with_checker(mut self, checker: Option<super::code::Checker>) -> Self {
+        self.checker = checker;
+        self
     }
 
-    fn description(&self) -> &str {
+    fn checked(input: &Value) -> bool {
+        input.get("watching").is_some() || input.get("program").is_some()
+    }
+
+    async fn sample(&self, input: &Value, ctx: &ToolCtx) -> Result<job_proposal::ProposedCheck> {
+        use anyhow::Context as _;
+        let checker = self
+            .checker
+            .as_ref()
+            .context("This run does not offer code mode.")?;
+        let field = |key: &str| {
+            input
+                .get(key)
+                .and_then(Value::as_str)
+                .with_context(|| format!("A checked job needs `{key}` as text."))
+        };
+        let watching = field("watching")?.to_owned();
+        let program = field("program")?.to_owned();
+        let check = crate::trigger::ScheduleCheck { watching, program };
+        job_proposal::ProposedCheck::validate_source(&check)?;
+        let reading = checker.stable_reading(&check.program, ctx).await?;
+        Ok(job_proposal::ProposedCheck {
+            check,
+            reach: crate::wait::CheckReach::capture(ctx, checker, &reading),
+            reading,
+        })
+    }
+
+    fn description_for(checks: bool) -> &'static str {
+        if checks {
+            return "Propose one read-only job for the user to accept. For a recurring time, give a plain schedule. For an ongoing watch, add both `watching` and `program` to run only on change. To continue a task once something happens use `wait_for` in that task. Each job starts fresh: give a stand-alone prompt. A watch and its job have only the check's available reads and their own work directory. At most hourly.";
+        }
         "Propose a scheduled job — work that runs on its own on a repeating schedule, such as \
          a morning summary or a weekly check — when the user asks for something to recur. It \
          is only a proposal: the user accepts or rejects it, and nothing is scheduled until \
@@ -75,8 +105,8 @@ impl Tool for ProposeJob {
          per request."
     }
 
-    fn input_schema(&self) -> Value {
-        json!({
+    fn schema_for(checks: bool) -> Value {
+        let mut schema = json!({
             "type": "object",
             "properties": {
                 "name": {
@@ -97,18 +127,61 @@ impl Tool for ProposeJob {
                 }
             },
             "required": ["name", "description", "prompt", "schedule"]
-        })
+        });
+        if checks {
+            schema["properties"]["watching"] = json!({"type":"string", "minLength":1, "maxLength":300,
+                "description":"For an ongoing watch, one line saying what the program watches."});
+            schema["properties"]["program"] = json!({"type":"string", "minLength":1,"maxLength":crate::wait::PROGRAM_BYTES,
+                "description":"Code mode Python, up to 8192 bytes. Use up to eight plain file or MCP reads, no models or library. End with a stable string expression (1–512 characters) holding only what matters, never a clock or a whole page. Tried twice now."});
+        }
+        schema
+    }
+}
+
+#[async_trait]
+impl Tool for ProposeJob {
+    fn name(&self) -> &str {
+        "propose_job"
     }
 
-    /// A proposal reaches nobody and changes nothing the owner has not
-    /// decided, so it is available while planning, as `ask_user` is.
+    fn description(&self) -> &str {
+        Self::description_for(self.checker.is_some())
+    }
+
+    fn input_schema(&self) -> Value {
+        Self::schema_for(self.checker.is_some())
+    }
+
+    fn spec_without_checks(&self) -> crate::message::ToolSpec {
+        crate::message::ToolSpec {
+            name: self.name().into(),
+            description: Self::description_for(false).into(),
+            input_schema: Self::schema_for(false),
+        }
+    }
+
+    fn hosts_programs(&self) -> bool {
+        self.checker.is_some()
+    }
+
+    /// Available while planning. Each sample read still takes the live
+    /// gate and cannot prompt for additional access.
     fn read_only(&self) -> bool {
         true
     }
 
-    /// Nothing: it returns only its own confirmation.
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        self.checker
+            .as_ref()
+            .map_or_else(Capabilities::default, super::code::Checker::capabilities)
+    }
+
+    fn capabilities_for(&self, input: &Value) -> Capabilities {
+        if Self::checked(input) {
+            self.capabilities()
+        } else {
+            Capabilities::default()
+        }
     }
 
     fn effect(&self) -> Option<crate::tool::effect::Effect> {
@@ -126,7 +199,7 @@ impl Tool for ProposeJob {
         };
         let field = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or("");
         let now = self.clock.now();
-        let asked = match job_proposal::admit(
+        let mut asked = match job_proposal::admit(
             field("name"),
             field("description"),
             field("prompt"),
@@ -153,6 +226,12 @@ impl Tool for ProposeJob {
             private: true,
             untrusted: true,
         });
+        if Self::checked(&input) {
+            asked.check = match self.sample(&input, ctx).await {
+                Ok(sample) => Some(sample),
+                Err(e) => return Ok(ToolOutput::err(format!("Job not proposed. {e:#}"))),
+            };
+        }
         match self.store.propose(asked, self.tz, session, taint, now) {
             Ok(p) => {
                 let runs: Vec<String> = p
@@ -164,7 +243,7 @@ impl Tool for ProposeJob {
                             .to_string()
                     })
                     .collect();
-                Ok(ToolOutput::ok(format!(
+                let mut out = ToolOutput::ok(format!(
                     "Proposed job `{}` ({}): \"{}\". On `{}` it would next run {} ({}). The user \
                      accepts or rejects it; nothing is scheduled until they do.",
                     p.name,
@@ -173,7 +252,13 @@ impl Tool for ProposeJob {
                     p.schedule,
                     runs.join(", "),
                     p.timezone
-                )))
+                ));
+                if let Some(sample) = p.check {
+                    out.content
+                        .push_str(&format!("\nnow: {}", sample.reading.text));
+                    out.external = sample.reading.taint.untrusted;
+                }
+                Ok(out)
             }
             // A store that cannot be written is said, never reported as
             // proposed: the user would wait for a job nobody recorded.
@@ -226,6 +311,31 @@ mod tests {
             "prompt": "Summarise what changed on the board since yesterday.",
             "schedule": "0 7 * * 1-5",
         })
+    }
+
+    #[tokio::test]
+    async fn plain_schema_and_refusal_without_code() {
+        let (_d, store, t) = tool();
+        let old = json!({
+            "type":"object","properties":{
+            "name":{"type":"string","description":"A short lowercase handle, e.g. weekday-summary."},
+            "description":{"type":"string","description":"What the job is, in one line."},
+            "prompt":{"type":"string","description":"What each run is asked. It must stand alone."},
+            "schedule":{"type":"string","description":"Five cron fields in the user's timezone, e.g. 0 7 * * 1-5."}
+            },"required":["name","description","prompt","schedule"]
+        });
+        assert_eq!(
+            serde_json::to_vec(&t.input_schema()).unwrap(),
+            serde_json::to_vec(&old).unwrap()
+        );
+        assert!(!t.hosts_programs());
+        for key in ["watching", "program"] {
+            let mut input = weekday_summary();
+            input[key] = json!("something");
+            let out = t.call(input, &ctx(Some("s"), None)).await.unwrap();
+            assert!(out.is_error && out.content.contains("code mode"));
+        }
+        assert!(store.items().unwrap().is_empty());
     }
 
     #[tokio::test]

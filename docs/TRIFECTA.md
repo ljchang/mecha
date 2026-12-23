@@ -57,7 +57,7 @@ apply. See [Task waits](ARCHITECTURE.md#task-waits).
 
 ### A check can choose when a schedule starts a model
 
-A schedule's owner-written check can branch on private data at every
+A schedule's check can branch on private data at every
 cron slot. The read limits and provider disclosures above apply. A
 five-minute schedule permits 288 samples a day plus previews. Even a
 one-bit comparison can disclose a change through run timing or a
@@ -70,9 +70,13 @@ as outside data and arms the union of their taint before the opening
 turn is recorded. Check errors conservatively arm both flags. A checked
 schedule withholds the browser. Ordinary interlock and outbox rules
 still apply, and an outside read prevents quiet output. Treat the
-private baseline, pending sample and transcript as sensitive. Preview
-returns the result to the owner only. A conversation cannot propose a
-check.
+private baseline, pending sample, checked proposal and transcript as
+sensitive. A form preview returns the result only to the owner. In chat
+the proposing model also receives the reading, marked outside if either
+sample was external. The model can choose a comparison that embeds
+instructions or private data. The seed keeps that taint even on a
+hand acceptance. Equality starts no model. The first change carries the
+seed and new reading together with any standing prompt mark.
 
 ### A reply can choose when a task resumes
 
@@ -325,9 +329,9 @@ records a proposal; the trigger is written by an acceptance, and the
 proposal keeps the conversation's recorded taint (unknown counts as outside
 content). There are two acceptances:
 
-- *The owner's own.* Both owner surfaces show the whole prompt before the
-  accept, with a warning ahead of it where the conversation had read outside
-  content. The read is the gate, and the job runs from a clean start.
+- *The owner's own.* Review shows the whole prompt and offers the program
+  for inspection, with a warning when the conversation read outside
+  content. This clears the prompt mark. Readings keep their own taint.
 - *A chat's auto setting* (the owner's ruling, 2026-12-07: auto accepts a
   proposal made after reading outside content too, so that work started
   from an email can finish itself). Nobody reads that prompt, so the job
@@ -340,9 +344,16 @@ content). There are two acceptances:
   drafts never release themselves, and what is learned from it is classified
   as from outside.
 
-What an accepted job can do is narrowed by the shape either way, not the
-prompt: read-only, no tool overrides, its own work directory, and a routed
-send stages to the outbox. A woken or handed-over turn cannot have a job
+Every accepted job is read-only in its own work directory. A routed
+send stages to the outbox. A plain proposal has no tool overrides.
+With code mode the model can also write a watch and a program. The same
+warning covers all three pieces of model text. The harness chooses the
+named reads the first sample could use and shows them for both the job
+and the check. One mail tool can cover several accounts. No extra tools
+are inferred from the prompt. Auto applies the same ceiling to both
+kinds together. A hostile message can thus arrange repeated reads and
+choose run timing even without a human opening the program. The check
+has no sending tools or model calls. See the schedule check above. A woken or handed-over turn cannot have a job
 accepted for it.
 
 **A third case beside these, designed and not built.** A task started

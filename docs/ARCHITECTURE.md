@@ -7671,7 +7671,7 @@ the question. Arm both taint flags before seeding the conversation and
 pass only the address and pointers to the message. See W21 and TRIFECTA.
 
 **Run a custom check through code mode, with fewer reads.**
-`Agent::wait_checker` is available only on a task that has code mode.
+`Agent::wait_checker` is available only to an agent that offers code mode.
 `Checker` uses `CodeTool::drive`, the preflighted interpreter and
 `Agent::serve_host_calls` at both readings. `Admission::for_check` narrows
 ordinary admission to exactly `Read`. MCP tools must be read-only,
@@ -10379,11 +10379,14 @@ without the owner. Drafts are not covered (F7); the drafts' own
 **A conversation proposes a scheduled job the same way, and only an
 acceptance writes the trigger** (design §Jobs from the web, step 4; ruling
 J2). `propose_job` writes `~/.mecha/job-proposals/`
-(`job_proposal::JobProposalStore`), never the trigger store. Its schema is
-four fields — name, description, prompt, schedule — so a proposal cannot name
-tools, a permission mode, a notify command or a workspace, and
+(`job_proposal::JobProposalStore`), never the trigger store. Its four fields
+are name, description, prompt and schedule. Only a conversation with
+`Agent::wait_checker` also gets `watching` and `program`. A shared agent
+can outlive a change in one conversation's restrictions. Check code mode
+again when building the request and at program start. Neither variant
+can name tools, a permission mode, a notify command or a workspace, and
 `job_proposal::admit` refuses a schedule that fires more than hourly. The one
-writer is `proposed_jobs::accept_as` (the Proposals pane's Accept and
+writer is `proposed_jobs::install` (the Proposals pane's Accept and
 `mecha proposed-jobs accept`): a read-only trigger, switched on, in its own
 work directory, carrying `proposal` and `accepted_by`. It re-checks the name
 under the trigger store's lock, so a job of that name made since the proposal
@@ -10407,6 +10410,26 @@ a path that builds a trigger run's conversation without it. Auto stops at
 from the proposal records. `Feature::ProposedJobs` is a part of
 `followups` with no switch of its own. `forget` removes a session's
 proposals and keeps the job an accepted one became, naming it in the report.
+
+**Review the same watch the clock will run.** A checked proposal uses
+`Checker::stable_reading` like a task wait. The result is outside if either
+sample read outside content. Keep its taint separate from the authorship
+stamp taken before dispatch. `Tool::capabilities_for` forecasts a check's
+reads for simultaneous sends and keeps a plain proposal clean. The job and
+the program get the first sample's reachable read names, including branches
+the samples missed. Never infer reach by searching program text. Refuse an
+empty set because `Trigger::tools` would then allow the usual full registry.
+
+The live web offer sends only pending ids from this chat and turn after
+auto settles. Both cards read `proposed-jobs show --json`. Owner edits go
+on stdin, can narrow the reads and cannot replace evidence. The CLI and
+TUI expand the source with `--show-check`. On disk `checked_schedule`
+replaces the required `schedule` key for a watch. The old reader ignores
+extra fields, so simply adding a check would let it accept a plain job.
+Instead it counts an unreadable record and refuses acceptance. Its
+whole-store checks also block new proposals and auto while that record
+is present, including after a decision. Keep
+`session_id`, `id` and `job` at the top level for forget.
 
 **A due follow-up wakes its conversation, in `mecha serve` only**
 (`ChatState::spawn_follow_up_waker`, design §Step 2). Serve holds the web
@@ -10814,7 +10837,19 @@ the store lock. Try it takes one. Neither sets the baseline. A new name
 with no existing workspace uses a private temporary directory until
 validation passes. Web save checks the file version again before writing.
 
-The owner supplies the program. The child uses global config, the trigger's
+A chat proposal has already shown a reading. Under the proposal, trigger
+and run locks, `TriggerStore::seed_proposal` writes that reading and its
+taint before publishing the new trigger. Match the name separately (it
+is the file stem) and compare the complete definition digest in the
+proposed zone, including the actual acceptance, creation time and job
+workspace. Carry over the sampled server bindings and standing grant
+ceiling, rebinding the workspace to the job's own directory. A changed
+definition starts without a baseline. A crash before publication can
+leave private state keyed to an unpublished definition. A retry after
+publication only finishes the proposal record, even after an owner rename.
+Never reseed a running job.
+
+The child uses global config, the trigger's
 workspace, permissions, tool list and profile. With a nonempty list the
 child adds only the interpreter itself. It has the same smaller admission,
 limits and gate as [task waits](#task-waits). The first reading discovers
@@ -10833,7 +10868,7 @@ workspace that moved.
 **Keep the clock and the data separate.** The private
 `locks/<name>.check.json` holds a definition digest, baseline, reach,
 failure count and at most one pending sample. A different definition
-starts over. First readings run the model. A retry reuses the pending
+starts over. A first reading without a seed runs the model. A retry reuses the pending
 sample, even when it failed. The slot row goes first, then an atomic
 baseline replacement only after a confirmed provider response.
 `response_possible` also covers a mailbox claim or an ambiguous error,

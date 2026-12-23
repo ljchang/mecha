@@ -68,7 +68,7 @@ impl Failure {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Reading {
     pub text: String,
     #[serde(
@@ -1436,7 +1436,7 @@ pub(crate) fn changed_results(id: &str, old: Option<&str>, new: Option<&str>) ->
 }
 
 /// A later check can lose reads, never acquire new ones.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CheckReach {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     check_tools: Vec<String>,
@@ -1449,6 +1449,13 @@ pub struct CheckReach {
 }
 
 impl CheckReach {
+    pub(crate) fn for_schedule(&self, workspace: &std::path::Path) -> Self {
+        Self {
+            check_workspace: Some(workspace.to_owned()),
+            ..self.clone()
+        }
+    }
+
     pub fn workspace(&self) -> Option<&std::path::Path> {
         self.check_workspace.as_deref()
     }
@@ -1486,9 +1493,8 @@ impl CheckReach {
 }
 
 pub const UNSTABLE_CHECK: &str =
-    "The program gave two different results a second apart, so it would wake you at \
-                 once. Return only the status that matters, with no time or counter in it. To \
-                 wait for a time use kind date.";
+    "The program gave two different results a second apart. Return only the status \
+     that matters, with no clock or running counter in it.";
 
 #[cfg(test)]
 mod tests {

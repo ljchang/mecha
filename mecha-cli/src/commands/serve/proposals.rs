@@ -123,19 +123,42 @@ fn graph_bin() -> String {
 /// build with — so a local `RUSTFLAGS="-D warnings" cargo clippy --workspace
 /// --all-targets --all-features` is CI's lint.
 async fn run(src: &ReviewSource, argv: &[String]) -> Result<String, Box<Response>> {
+    run_with_edit(src, argv, None).await
+}
+
+async fn run_with_edit(
+    src: &ReviewSource,
+    argv: &[String],
+    edit: Option<serde_json::Value>,
+) -> Result<String, Box<Response>> {
     let bin = if src.graph {
         std::path::PathBuf::from(graph_bin())
     } else {
-        crate::exe::self_exe()
+        super::json_child_exe()
     };
     let mut cmd = tokio::process::Command::new(&bin);
     if let Some(dir) = super::child_cwd() {
         cmd.current_dir(dir);
     }
-    let out = match tokio::time::timeout(
-        std::time::Duration::from_secs(VERB_TIMEOUT_SECS),
-        cmd.args(argv).output(),
-    )
+    let out = match tokio::time::timeout(std::time::Duration::from_secs(VERB_TIMEOUT_SECS), async {
+        cmd.args(argv);
+        let Some(edit) = edit else {
+            return cmd.output().await;
+        };
+        // Owner text and program may contain private data. Never put
+        // either on the process command line.
+        use std::process::Stdio;
+        use tokio::io::AsyncWriteExt;
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(edit.to_string().as_bytes()).await?;
+        }
+        child.wait_with_output().await
+    })
     .await
     {
         // Dropping `output()` does NOT kill the child — `tokio::process`
@@ -306,6 +329,9 @@ pub async fn detail(
         Err(r) => return *r,
     };
     let mut argv = src.show.clone();
+    if store == "proposedjobs" {
+        argv.push("--json".into());
+    }
     // The id is a URL path segment, so it is caller-controlled text, and
     // without the separator `GET /api/proposals/rules/--help` runs
     // `mecha proposals show --help`, exits 0, and renders clap's help as the
@@ -315,6 +341,14 @@ pub async fn detail(
     argv.push("--".into());
     argv.push(id);
     match run(&src, &argv).await {
+        Ok(text) if store == "proposedjobs" => {
+            match serde_json::from_str::<serde_json::Value>(&text) {
+                Ok(card) => Json(card).into_response(),
+                Err(_) => {
+                    (StatusCode::BAD_GATEWAY, "Could not read the proposed job.").into_response()
+                }
+            }
+        }
         Ok(text) => Json(Detail { text }).into_response(),
         Err(r) => *r,
     }
@@ -357,6 +391,7 @@ pub struct DecideBody {
     /// a suggestion.
     #[serde(default)]
     pub read: bool,
+    pub edit: Option<serde_json::Value>,
 }
 
 /// The argv for one decision, as a function so it can be tested — the bug
@@ -402,8 +437,14 @@ async fn decide(store: &str, id: &str, accepting: bool, body: DecideBody) -> Res
     if !accepting && !src.graph && reason.is_empty() {
         return (StatusCode::BAD_REQUEST, "a reject needs a reason\n").into_response();
     }
-    let argv = decide_argv(&src, id, accepting, reason);
-    match run(&src, &argv).await {
+    let mut argv = decide_argv(&src, id, accepting, reason);
+    if body.edit.is_some() {
+        if !accepting || store != "proposedjobs" {
+            return (StatusCode::BAD_REQUEST, "Edits need a job acceptance.").into_response();
+        }
+        argv.insert(src.accept.len(), "--edit-stdin".into());
+    }
+    match run_with_edit(&src, &argv, body.edit).await {
         // A zero exit is not the graph's answer — see `graph_item_failed`.
         // Checked before the success shape is built, so a refusal can never
         // be dressed as one.
@@ -444,6 +485,48 @@ pub async fn reject(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn watch_edits_require_a_read_and_travel_on_stdin_only_for_job_acceptance() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = crate::testenv::HomeGuard::new("edit-watch");
+        let child = home.dir.join("verb");
+        std::fs::write(
+            &child,
+            r#"#!/bin/sh
+set -eu
+test "$*" = "proposed-jobs accept --edit-stdin -- --id"
+cat > "$0.body"
+echo 'Accepted.'
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let body = |read| DecideBody {
+            read,
+            reason: "no".into(),
+            edit: Some(serde_json::json!({"program":"private"})),
+        };
+        super::super::review::JSON_CHILD_EXE
+            .scope(child.clone(), async {
+                for (store, accept, read) in [
+                    ("proposedjobs", true, false),
+                    ("proposedjobs", false, true),
+                    ("rules", true, true),
+                ] {
+                    let res = decide(store, "--id", accept, body(read)).await;
+                    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+                }
+                assert!(!child.with_extension("body").exists());
+                let res = decide("proposedjobs", "--id", true, body(true)).await;
+                assert_eq!(res.status(), StatusCode::OK);
+            })
+            .await;
+        assert_eq!(
+            std::fs::read_to_string(child.with_extension("body")).unwrap(),
+            r#"{"program":"private"}"#
+        );
+    }
 
     /// Every store this pane offers must still be a queue the backlog reports
     /// *and* a store `review_source` knows the verbs for. A renamed queue

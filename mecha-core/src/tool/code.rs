@@ -1055,6 +1055,32 @@ impl Checker {
         servers
     }
 
+    /// Use the proposing conversation's live gate twice. Even when the text
+    /// matches, either sample can have read outside content.
+    pub(crate) async fn stable_reading(
+        &self,
+        source: &str,
+        ctx: &ToolCtx,
+    ) -> anyhow::Result<crate::wait::Reading> {
+        use anyhow::Context as _;
+        let host = ctx.host_calls.as_ref().context("No code mode dispatch.")?;
+        let refused = |failure: crate::wait::Failure| {
+            anyhow::anyhow!(
+                "{} Run the same program with `code` to see its full error.",
+                failure.reason()
+            )
+        };
+        let mut reading = self.run(source, host, ctx, None).await.map_err(refused)?;
+        // A program that reads a clock or a counter differs from itself,
+        // and would wake the task at its first check whatever it watches.
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        let again = self.run(source, host, ctx, None).await.map_err(refused)?;
+        anyhow::ensure!(again.text == reading.text, crate::wait::UNSTABLE_CHECK);
+        // The second run may have read what the first did not.
+        reading.taint.merge(again.taint);
+        Ok(reading)
+    }
+
     pub(crate) async fn run(
         &self,
         source: &str,

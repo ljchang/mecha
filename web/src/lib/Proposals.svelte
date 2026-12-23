@@ -1,4 +1,5 @@
 <script>
+  import WatchProposal from './WatchProposal.svelte';
   import { features } from './features.svelte.js';
   import { refuses } from './features.js';
   import { apiFetch as fetch } from './api.js';
@@ -73,12 +74,17 @@
 
   async function open(row) {
     reading = { row, text: null };
+    const opened = reading;
     try {
       const res = await fetch(`/api/proposals/${store}/${encodeURIComponent(row.id)}`);
       if (!res.ok) throw new Error((await res.text()).trim());
-      reading = { row, text: (await res.json()).text };
+      const card = await res.json();
+      if (reading !== opened) return;
+      if (store === 'proposedjobs' && card.id !== row.id) throw new Error('Proposal id changed.');
+      reading = { row, text: card.text, card: store === 'proposedjobs' && card.edit ? card : null };
       error = null;
     } catch (e) {
+      if (reading !== opened) return;
       error = String(e?.message ?? e);
       reading = null;
     }
@@ -216,13 +222,21 @@
       {#if error}<div class="warnline">{@render hazardGlyph()}<span>{error}</span></div>{/if}
       {#if reading.text === null}
         <div class="empty">reading the candidate…</div>
+      {:else if reading.card}
+        {#key reading.card.id}
+          <WatchProposal card={reading.card} ondecide={(line) => {
+            toast = line;
+            setTimeout(() => (toast = null), 5000);
+            back();
+          }} />
+        {/key}
       {:else if thirdParty}
         <div class="quoted"><span class="gutter"></span><div class="qtext">{reading.text}</div></div>
       {:else}
         <div class="qtext">{reading.text}</div>
       {/if}
     </div>
-    {#if reading.text !== null && !sheet}
+    {#if reading.text !== null && !reading.card && !sheet}
       <div class="actionbar">
         <button
           class="abtn primary"

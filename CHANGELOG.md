@@ -855,6 +855,14 @@ Records these wrote still load.
   write, or wrote a sentence in their place: about half of all support
   was dropped. It is asked for the claims first.
 
+### Added
+
+- **Ask in chat to hear when something changes.** With code mode on,
+  mecha tries a check twice and shows the reading, schedule, program
+  and allowed reads. Accept in chat or Review, or edit first. An
+  unchanged proposal skips the model until the reading changes or the
+  check fails.
+
 ## [0.1.25] - 2026-12-11
 
 ### Changed

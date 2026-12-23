@@ -599,10 +599,11 @@ Switching it off stops new proposals only; ones already made stay in Review,
 and `mecha followups` still lists, accepts and rejects them.
 
 The same switch offers `propose_job`: a conversation can propose a scheduled
-job, as a name, a one-line description, a prompt and a schedule. Each one
-waits in Review → Proposals → Jobs, and nothing is scheduled until you accept
-it. An accepted proposal becomes a read-only job in Autopilot → Schedules, where you
-can edit it. `[tools] disabled = ["propose_job"]` takes this tool away and
+job with a name, a description, a prompt and a schedule. Code mode adds an
+optional [check](/docs/features/automation/triggers#only-when-something-changes).
+Accept or edit a watch in web chat or Review → Proposals → Jobs.
+An accepted proposal becomes a read-only job in Autopilot → Schedules,
+where you can edit it. `[tools] disabled = ["propose_job"]` takes this tool away and
 leaves follow-ups on. `mecha proposed-jobs` lists, shows, accepts and rejects
 them.
 

@@ -1322,13 +1322,16 @@ when the proposing conversation had read content from outside.
 
 Scheduled jobs a conversation proposed with `propose_job`, waiting on your
 answer. A proposal is a name, a one-line description, a prompt and a
-schedule. Nothing is scheduled until you accept one: accepting creates the
+schedule, optionally with a check. Acceptance creates the
 job, read-only and switched on, in Autopilot → Schedules.
 
 ```bash
 mecha proposed-jobs list [--json] [--all]   # waiting on you (--all: decided too)
 mecha proposed-jobs show <id>               # one whole: the prompt, the schedule, its next runs
+mecha proposed-jobs show --show-check <id>  # expand the program
+mecha proposed-jobs show --json <id>        # includes the editable fields under edit
 mecha proposed-jobs accept <id>             # make it a job
+mecha proposed-jobs accept --edit-stdin <id>  # read a watch’s edited object from stdin
 mecha proposed-jobs reject <id> --reason "…"
 ```
 

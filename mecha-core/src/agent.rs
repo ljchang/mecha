@@ -3893,6 +3893,11 @@ impl Agent {
         Ok(outcome)
     }
 
+    pub(crate) fn request_tools(&self, cx: &RunContext) -> Vec<crate::message::ToolSpec> {
+        self.registry
+            .run_specs(cx.phase, &cx.tools, self.checks_enabled(cx))
+    }
+
     /// What this run's requests look like apart from their messages.
     ///
     /// Read once per run rather than per turn: the surface *can* move mid-run
@@ -3901,7 +3906,7 @@ impl Agent {
     /// prediction and corrects itself. The case worth catching is the one that
     /// happens *between* runs, where nothing else would notice.
     fn request_surface(&self, cx: &RunContext) -> u64 {
-        let specs = self.registry.specs_for(cx.phase, &cx.tools);
+        let specs = self.request_tools(cx);
         crate::pressure::surface_fingerprint(
             &self.model,
             self.system.as_deref(),
@@ -4576,7 +4581,7 @@ impl Agent {
                 model: self.model.clone(),
                 system: self.system.clone(),
                 messages: self.wire(request_history, &notes).into_owned(),
-                tools: self.registry.specs_for(cx.phase, &cx.tools),
+                tools: self.request_tools(cx),
                 max_tokens: self.cfg.max_tokens,
                 effort: self.cfg.effort,
                 thinking: self.cfg.thinking,
@@ -7121,7 +7126,7 @@ impl Agent {
         // it here. That is deliberately conservative: this value only ever
         // *blocks* a send, never marks the conversation — the real taint is
         // still recorded from what actually came back.
-        let turn_taint = self.turn_taint(cx, *taint, calls.iter().map(|(_, name, _)| name));
+        let turn_taint = self.turn_taint(cx, *taint, calls.iter());
         // What was recorded before this batch: authorship, not reach
         // (`ToolCtx::recorded_taint`).
         let recorded_taint = *taint;
@@ -7306,7 +7311,7 @@ impl Agent {
                             .iter()
                             .enumerate()
                             .filter(|(j, _)| *j != i)
-                            .map(|(_, (_, n, _))| n),
+                            .map(|(_, call)| call),
                     )
                 } else {
                     turn_taint
@@ -7426,7 +7431,7 @@ impl Agent {
             // failure); or, with no host, awaited here — linked to this run's
             // cancellation, so the call behaves as it did before it deferred
             // (`docs/BACKGROUND-JOBS-DESIGN.md` §2.1–2.2).
-            let terms = self.terms(cx, &name, result_cap);
+            let terms = self.terms(cx, &name, &calls[i].2, result_cap);
             if let Some(closing) = out.closes.take() {
                 run_pictures.closed_by = Some(*closing);
             }
@@ -7663,7 +7668,7 @@ impl Agent {
         &self,
         cx: &RunContext,
         taint: Taint,
-        names: impl IntoIterator<Item = &'a String>,
+        calls: impl IntoIterator<Item = &'a (String, String, Value)>,
     ) -> Taint {
         let mut turn_taint = taint;
         // And a job still out from an earlier turn (`JobSink::pending_tools`):
@@ -7675,9 +7680,9 @@ impl Agent {
             .as_ref()
             .map(|j| j.pending_tools())
             .unwrap_or_default();
-        for name in names {
+        for (_, name, input) in calls {
             if let Some(tool) = self.registry.get(name) {
-                let caps = tool.capabilities();
+                let caps = tool.capabilities_for(input);
                 turn_taint.private |= caps.private_data;
                 turn_taint.untrusted |= caps.untrusted_input;
             }
@@ -7702,10 +7707,10 @@ impl Agent {
     /// How a result of `name` is armed and rendered: `cap` bytes, the tool's
     /// declared reach, the spill directory, and whether an outside result
     /// is wrapped (`[security] mark_untrusted_output`).
-    fn terms(&self, cx: &RunContext, name: &str, cap: usize) -> crate::jobs::Terms {
+    fn terms(&self, cx: &RunContext, name: &str, input: &Value, cap: usize) -> crate::jobs::Terms {
         crate::jobs::Terms {
             cap,
-            caps: self.registry.get(name).map(|t| t.capabilities()),
+            caps: self.registry.get(name).map(|t| t.capabilities_for(input)),
             spill_dir: cx.tools.spill_dir.clone(),
             mark_untrusted: cx.tools.security.mark_untrusted_output,
         }
@@ -7770,7 +7775,7 @@ impl Agent {
     ) -> Gated {
         let (id, name, input) = call;
         let grants_before = cx.tools.grants.live();
-        let turn_taint = self.turn_taint(cx, *taint, [name]);
+        let turn_taint = self.turn_taint(cx, *taint, [call]);
         let recorded_taint = *taint;
         let checked = self
             .check(
@@ -7810,6 +7815,7 @@ impl Agent {
         let terms = self.terms(
             cx,
             name,
+            input,
             cx.tools
                 .output_budget_bytes
                 .max(crate::tool::SPILL_FLOOR_BYTES),

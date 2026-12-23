@@ -5887,6 +5887,9 @@ fn handle_queues_key(app: &mut App, key: KeyEvent) -> Result<()> {
                     return Ok(());
                 };
                 let mut argv: Vec<String> = src.show.clone();
+                if modal.review_detail.is_some() && modal.reviewing_watch() {
+                    argv.push("--show-check".into());
+                }
                 argv.push(row.id.clone());
                 let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
                 let out = if src.graph {
@@ -6076,6 +6079,10 @@ fn handle_queues_key(app: &mut App, key: KeyEvent) -> Result<()> {
             };
             let (id, title) = (row.id.clone(), row.title.clone());
             let accepting = key.code == KeyCode::Char('a');
+            if accepting && modal.reviewing_watch() && modal.review_detail.is_none() {
+                modal.status = Some("Press Enter to review the watch before accepting.".into());
+                return Ok(());
+            }
             let base = if accepting { &src.accept } else { &src.reject };
             let mut argv: Vec<String> = base.clone();
             argv.push(id.clone());
@@ -10236,6 +10243,29 @@ mod tests {
             m.review_detail.is_some() || m.status.is_some(),
             "Enter did nothing at all — it is advertised as 'read it'"
         );
+    }
+
+    #[test]
+    fn a_watch_cannot_be_accepted_from_the_tui_list() {
+        let mut app = test_app();
+        let mut modal = queues::QueuesModal::new(vec![]);
+        modal.level = queues::Level::Review;
+        modal.review_source = crate::commands::review::review_source("proposed jobs");
+        modal.review =
+            queues::review_from_json(r#"[{"id":"example","kind":"watch","title":"Basket"}]"#)
+                .unwrap();
+        app.queues = Some(modal);
+        handle_queues_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
+        )
+        .unwrap();
+        assert!(app
+            .queues
+            .unwrap()
+            .status
+            .unwrap()
+            .contains("review the watch"));
     }
 
     /// Merging is two keystrokes on two rows, and the first one only marks.

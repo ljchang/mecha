@@ -963,6 +963,7 @@ mod tests {
         let job = |taint: Option<Taint>| JobProposal {
             id: "20261207T090000-rule5678".into(),
             status: job_proposal::PROPOSED.into(),
+            check: None,
             name: "weekday-summary".into(),
             description: "A weekday summary".into(),
             prompt: "Summarise the board.".into(),

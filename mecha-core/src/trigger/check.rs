@@ -9,7 +9,7 @@ use std::sync::{
     Arc,
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleCheck {
     pub watching: String,
@@ -111,6 +111,47 @@ impl TriggerStore {
                 ..Default::default()
             })
         }
+    }
+
+    /// Under the store and run locks, before publishing a new trigger.
+    /// A crash can leave an orphan, inert under any other definition.
+    pub fn seed_proposal(&self, t: &Trigger, p: &crate::job_proposal::JobProposal) -> Result<()> {
+        let Some(sample) = &p.check else {
+            return Ok(());
+        };
+        Trigger::valid_name(&t.name)?;
+        sample.validate()?;
+        let tz = p.tz().context("Unknown proposal timezone")?;
+        let mut proposed = crate::job_proposal::trigger_for(
+            p,
+            t.accepted_by.context("Missing acceptance")?,
+            t.created_at.context("Missing creation time")?,
+        );
+        proposed.workspace.clone_from(&t.workspace);
+        let key = definition(t, tz)?;
+        // The name lives in the file stem, outside the digest.
+        if t.name != proposed.name || key != definition(&proposed, tz)? {
+            return Ok(());
+        }
+        anyhow::ensure!(!self.exists(&t.name), "Cannot seed an existing schedule");
+        let workspace = t
+            .workspace
+            .as_deref()
+            .context("Missing schedule workspace")?;
+        let state = State {
+            definition: key,
+            reach: Some(sample.reach.for_schedule(workspace)),
+            baseline: Some(Value {
+                text: sample.reading.text.clone(),
+                taint: sample.reading.taint,
+            }),
+            ..Default::default()
+        };
+        crate::imagelib::write_atomic_mode(
+            &self.check_path(&t.name),
+            &serde_json::to_vec(&state)?,
+            Some(0o600),
+        )
     }
 
     pub fn check_failures(&self, t: &Trigger, tz: Tz) -> Result<Option<CheckFailures>> {

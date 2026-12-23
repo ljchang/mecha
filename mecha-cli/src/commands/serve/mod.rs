@@ -75,6 +75,8 @@ mod results;
 // pane's own read.
 pub(crate) use results::waiting as results_waiting;
 mod review;
+#[cfg(test)]
+pub(crate) use review::JSON_CHILD_EXE;
 #[cfg(feature = "memory-prototype")]
 mod web_memory;
 // The terminal review of a dashboard publish prints the same loader rows the

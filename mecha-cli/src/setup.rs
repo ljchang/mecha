@@ -3689,14 +3689,14 @@ pub fn register_proposed_jobs(
         .and_then(|store| Ok((store, mecha_core::trigger::TriggerStore::default_root()?)));
     match opened {
         Ok((store, triggers)) => {
-            agent
-                .registry_mut()
-                .insert(Arc::new(mecha_core::tool::propose_job::ProposeJob::new(
-                    Arc::new(store),
-                    triggers,
-                    Arc::new(mecha_core::clock::SystemClock),
-                    cfg.agent.timezone(),
-                )));
+            let tool = mecha_core::tool::propose_job::ProposeJob::new(
+                Arc::new(store),
+                triggers,
+                Arc::new(mecha_core::clock::SystemClock),
+                cfg.agent.timezone(),
+            )
+            .with_checker(agent.wait_checker());
+            agent.registry_mut().insert(Arc::new(tool));
             None
         }
         Err(e) => Some(format!(
