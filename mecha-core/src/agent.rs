@@ -5673,8 +5673,10 @@ impl Agent {
                         plan_batch.attach(&mut answer);
                         messages.push(answer);
                         if unrunnable {
+                            // The declaration froze on this write, so changing
+                            // it now counts as tampering. Never ask for that.
                             append_user_text(messages, format!(
-                                "{}Step \"{}\" has a check that is not a runnable command. Give a shell command in `check_command` or move the sentence to `expect`.",
+                                "{}Step \"{}\" has a check that is not a runnable command, so the step stays unverified. Leave that step as it is. On steps not yet completed, put a shell command in `check_command` and a sentence in `expect`.",
                                 crate::step::CHECK_FEEDBACK_STEM, crate::step::ellipsize(&check.step, 60)
                             ));
                         } else if verification == crate::planning::Verification::Failed {
@@ -19080,6 +19082,7 @@ justification = "echo is off on this box"
             ),
             ("printf 'exit status 127\\n'", "check_command", Passed),
             ("exec sleep 5", "check_command", Failed),
+            // Refused by the approver swapped in below, before it could exit.
             ("exit 127", "check_command", Refused),
         ] {
             let input = json!({"items":[{"content":"Write answer", "status":"completed", (field):command}]});
@@ -19168,6 +19171,7 @@ justification = "echo is off on this box"
                 for part in [
                     "Write answer",
                     "not a runnable command",
+                    "Leave that step as it is",
                     "check_command",
                     "expect",
                 ] {

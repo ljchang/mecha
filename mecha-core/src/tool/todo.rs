@@ -956,8 +956,10 @@ impl TodoTool {
                 }
             };
             let expect = string_field("expect")?;
-            let check = if entry.get("check_command").is_some() {
-                if entry.get("check").is_some() {
+            // A null is an unused optional, which models do send.
+            let given = |name: &str| entry.get(name).is_some_and(|v| !v.is_null());
+            let check = if given("check_command") {
+                if given("check") {
                     return Err(format!(
                         "item {i}: supply only `check_command`, not both check fields"
                     ));
@@ -2012,6 +2014,11 @@ mod tests {
                 input,
             }]);
             assert_eq!(TodoTool::from_transcript(&[raw]).unwrap(), parsed.items);
+        }
+        for (given, unused) in [("check", "check_command"), ("check_command", "check")] {
+            let input = json!({"items":[{"content":"Write","status":"pending",(given):"true",(unused):null}]});
+            let parsed = TodoTool::parse_plan(&input).unwrap();
+            assert_eq!(parsed.items[0].check.as_deref(), Some("true"));
         }
         for item in [
             json!({"check_command":42}),
