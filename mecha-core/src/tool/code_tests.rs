@@ -4711,7 +4711,10 @@ async fn checked_proposal_uses_the_live_gate_and_stores_only_a_stable_reading() 
             Arc::new(Fake::mail("mail_search", "14 items")),
             Arc::new(Fake::read("ticks", "")),
             Arc::new(Fake::read("blank", " ")),
-            Arc::new(Fake::read("large", "x".repeat(513))),
+            Arc::new(Fake::read(
+                "large",
+                "x".repeat(crate::wait::RESULT_CHARS + 1),
+            )),
             Arc::new(Fake::read("remote_read", "ineligible")),
         ]),
         vec![],
@@ -4723,7 +4726,7 @@ async fn checked_proposal_uses_the_live_gate_and_stores_only_a_stable_reading() 
     for (call, why) in [
         ("ticks", "two different results"),
         ("blank", "no text"),
-        ("large", "512"),
+        ("large", "2000"),
         ("remote_read", "exception"),
         ("mail_search", ""),
     ] {
@@ -4871,7 +4874,10 @@ async fn wait_check_uses_the_live_gate_for_both_readings_and_offers_no_passes() 
             Arc::new(Fake::mail("tally", "  seven  ")),
             Arc::new(Fake::read("blank", "   ")),
             Arc::new(Fake::read("ticks", "")),
-            Arc::new(Fake::read("large", "ö".repeat(513))),
+            Arc::new(Fake::read(
+                "large",
+                "ö".repeat(crate::wait::RESULT_CHARS + 1),
+            )),
             Arc::new(Fake::read("broken", "PRIVATE ERROR").failing()),
         ]),
         vec![],
@@ -4912,7 +4918,7 @@ async fn wait_check_uses_the_live_gate_for_both_readings_and_offers_no_passes() 
         ("broken", "file could not be read"),
         ("none", "no text"),
         ("blank", "no text"),
-        ("large", "512"),
+        ("large", "2000"),
         ("ticks", "two different results"),
         ("llm_query", "exception"),
         ("tally", ""),

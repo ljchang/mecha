@@ -200,7 +200,7 @@
       <label class="field">
         <span class="label">Check program</span>
         <textarea rows="4" bind:value={program} spellcheck="false" autocapitalize="off" placeholder="str(len(fs_list(path='.')))"></textarea>
-        <span class="hint">Requires code mode. End with a short string, up to 512 characters. Use plain reads only. Saving tests it twice, a second apart.</span>
+        <span class="hint">Requires code mode. End with a short string, up to 2,000 characters. Use plain reads only. Saving tests it twice, a second apart.</span>
       </label>
       <button disabled={!canTry} onclick={() => submit(true)}>{trying ? 'Checking…' : 'Try it'}</button>
       {#if sample && sample.request.name === name && sample.request.check.program === program && sample.request.check.watching === watching}

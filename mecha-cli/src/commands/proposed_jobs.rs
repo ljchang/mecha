@@ -165,7 +165,7 @@ fn show(p: &JobProposal, show_check: bool) -> String {
             } else {
                 ""
             },
-            sample.reading.text.escape_debug()
+            quoted(&sample.reading.text)
         ));
         out.push_str(&format!(
             "{}\nTools         {}\nAbout         {}\n\nShow the check\n",
@@ -193,6 +193,15 @@ fn show(p: &JobProposal, show_check: bool) -> String {
     out.push_str(&p.prompt);
     out.push('\n');
     out
+}
+
+/// A reading's own lines, each escaped and set in, so a line of outside text
+/// cannot pass for one of the card's.
+fn quoted(text: &str) -> String {
+    text.lines()
+        .map(|line| format!("  {}", line.escape_debug()))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// A server name is not an account boundary. Describe classes of reads
@@ -814,6 +823,10 @@ mod tests {
         .map(|part| text.find(part).unwrap());
         assert!(offsets.windows(2).all(|pair| pair[0] < pair[1]), "{text}");
         assert!(text.contains("mail") && card["outside"] == true && card["armed"] == true);
+        assert_eq!(
+            quoted("Dentist\nTools         shell\u{1b}[2J"),
+            "  Dentist\n  Tools         shell\\u{1b}[2J"
+        );
         assert_eq!(
             pending_watches("watch-chat", &Default::default()),
             [p.id.as_str()]

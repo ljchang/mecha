@@ -271,7 +271,7 @@ changes. The last expression might be `fs_read(path="slip-status.txt").strip()`.
 mecha reads twice, a second apart, when it sets the check. The first
 reading sets the baseline, and a check whose two readings differ is
 refused, because it would wake the task at once. It must return a string of
-up to 512 characters. Pick the part that matters, since a timestamp
+up to 2,000 characters. Pick the part that matters, since a timestamp
 anywhere in a whole report can make every reading different.
 
 A program of up to 8 KiB can list directories and read UTF-8 files
