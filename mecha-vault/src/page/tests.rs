@@ -1134,6 +1134,67 @@ async fn a_site_is_signed_in_to_only_with_what_the_owner_approved() {
     assert!(!script.closed.load(Ordering::SeqCst));
     tokio::time::sleep(Duration::from_secs(20)).await;
     assert!(script.closed.load(Ordering::SeqCst));
+    // The password is taken, the site asks for a code, and there is none.
+    // Until there is one, the password is not typed again.
+    let uses = || {
+        site.service
+            .with_store(|s, _, _| s.list().unwrap().entries[0].counters.uses)
+    };
+    let page = |document: &str| {
+        Some(json!({
+            "document": document, "title": document, "origin": "https://acme.example",
+            "fields": [{ "kind": "password" }], "presses": [],
+        }))
+    };
+    let start = || async {
+        *script.page.lock().unwrap() = page("L");
+        match sign_in().await {
+            proto::Response::SignIn {
+                step: Step::Choose { turn, .. },
+            } => turn,
+            other => panic!("{other:?}"),
+        }
+    };
+    let moves_on = || async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        *script.page.lock().unwrap() = page("M");
+    };
+    let code = crate::site::signin::Form {
+        code: Some(0),
+        ..Default::default()
+    };
+    // Nobody finishes one whose password was typed: it has failed too.
+    tokio::time::sleep(Duration::from_secs(3601)).await;
+    let turn = start().await;
+    let form = password();
+    let (next, ()) = tokio::join!(site.service.sign_in_with(&turn, &form), moves_on());
+    let next_is_a_choice = matches!(
+        &next,
+        proto::Response::SignIn {
+            step: Step::Choose { .. }
+        }
+    );
+    assert!(next_is_a_choice, "{next:?}");
+    assert_eq!(uses(), 2);
+    tokio::time::sleep(Duration::from_secs(190)).await;
+    let turn = start().await;
+    let why = owner(site.service.sign_in_with(&turn, &password()).await);
+    assert!(why.contains("not tried again yet"), "{why}");
+    // An hour on, the same, and it is the code that is missing.
+    tokio::time::sleep(Duration::from_secs(3601)).await;
+    let turn = start().await;
+    let (next, ()) = tokio::join!(site.service.sign_in_with(&turn, &form), moves_on());
+    let proto::Response::SignIn {
+        step: Step::Choose { turn, .. },
+    } = next
+    else {
+        panic!("{next:?}");
+    };
+    owner(site.service.sign_in_with(&turn, &code).await);
+    let turn = start().await;
+    let why = owner(site.service.sign_in_with(&turn, &password()).await);
+    assert!(why.contains("not tried again yet"), "{why}");
+    assert_eq!(uses(), 3);
     // A code that is not taken rests as a password does.
     let mut seed = entry("me@example.org");
     seed.handle = Handle::new("acme", Kind::TotpSeed).unwrap();
@@ -1144,16 +1205,16 @@ async fn a_site_is_signed_in_to_only_with_what_the_owner_approved() {
             .approve(&seed.handle, &crate::service::listed_only(), now)
             .unwrap();
     });
-    for says in ["may be wrong", "setup key did not sign in"] {
+    // With the code there, the password is worth typing again.
+    let turn = start().await;
+    let why = owner(site.service.sign_in_with(&turn, &password()).await);
+    assert!(why.contains("may be wrong"), "{why}");
+    for says in ["may be wrong", "setup key did not finish"] {
         let proto::Response::SignIn {
             step: Step::Choose { turn, .. },
         } = sign_in().await
         else {
             panic!("no choice");
-        };
-        let code = crate::site::signin::Form {
-            code: Some(0),
-            ..Default::default()
         };
         let why = owner(site.service.sign_in_with(&turn, &code).await);
         assert!(why.contains(says), "{why}");

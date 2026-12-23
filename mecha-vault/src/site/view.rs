@@ -676,7 +676,11 @@ pub(crate) mod tests {
             let result = match method {
                 "Target.createTarget" => json!({"targetId": "T"}),
                 "Page.getFrameTree" => {
-                    json!({"frameTree": {"frame": {"id": "T", "loaderId": "L"}}})
+                    // A page that names its document is a new one.
+                    let page = self.page.lock().unwrap();
+                    let document = page.as_ref().and_then(|p| p["document"].as_str());
+                    let loader = document.unwrap_or("L");
+                    json!({"frameTree": {"frame": {"id": "T", "loaderId": loader}}})
                 }
                 "Page.getNavigationHistory" => json!({"currentIndex": 1, "entries": [
                     {"id": 1, "url": "about:blank"},
