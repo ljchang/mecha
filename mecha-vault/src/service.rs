@@ -49,6 +49,8 @@ pub struct Service {
     vendors: Option<(PathBuf, u32)>,
     /// The browser signed-in sites use, where the vault keeps one.
     browser: Option<Arc<Mutex<BrowserStatus>>>,
+    /// The vault's own page, where it has one.
+    door: Option<Arc<crate::page::Door>>,
     /// How a vendor is reached: the system's resolver and the list of
     /// internal addresses, except in a test.
     net: Net,
@@ -92,6 +94,7 @@ impl Service {
             idle: IDLE,
             vendors: None,
             browser: None,
+            door: None,
             net: Net::system(),
             fetch_limits: FetchLimits::default(),
         })
@@ -144,6 +147,19 @@ impl Service {
         self
     }
 
+    /// The vault's own page, which gives out a code to enrol with.
+    pub fn door(mut self, door: Arc<crate::page::Door>) -> Service {
+        self.door = Some(door);
+        self
+    }
+
+    /// Runs one act on the store, alone with it. What a passkey was
+    /// checked for is the caller's to have settled.
+    pub(crate) fn with_store<T>(&self, act: impl FnOnce(&Store, &Definitions, u64) -> T) -> T {
+        let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        act(&store, &self.definitions(), (self.now)())
+    }
+
     pub(crate) fn definitions(&self) -> Definitions {
         match &self.vendors {
             Some((dir, whose)) => Definitions::load(dir, *whose),
@@ -165,13 +181,17 @@ impl Service {
 
     pub(crate) fn may(&self, peer: u32, request: &Request) -> bool {
         match request {
-            Request::Approve { .. } | Request::Remove { .. } => peer == 0,
+            Request::Approve { .. }
+            | Request::Remove { .. }
+            | Request::Invite
+            | Request::ForgetPasskey { .. } => peer == 0,
             Request::Add { .. }
             | Request::List
             | Request::Get { .. }
             | Request::Check { .. }
             | Request::Definitions
             | Request::Browser
+            | Request::Passkeys
             | Request::Fetch { .. }
             | Request::Need { .. }
             | Request::Month { .. }
@@ -184,7 +204,10 @@ impl Service {
     pub fn answer(&self, peer: u32, request: Request, secret: Option<Secret>) -> Response {
         if !self.may(peer, &request) {
             let why = match request {
-                Request::Approve { .. } | Request::Remove { .. } => {
+                Request::Approve { .. }
+                | Request::Remove { .. }
+                | Request::Invite
+                | Request::ForgetPasskey { .. } => {
                     "this needs the owner's password: run it with sudo"
                 }
                 _ => "the vault answers its owner, and this is another user",
@@ -201,6 +224,21 @@ impl Service {
                 return Response::Browser {
                     browser: known.map(|k| k.lock().unwrap_or_else(|e| e.into_inner()).clone()),
                 };
+            }
+            Request::Invite => {
+                return match &self.door {
+                    None => Response::refused(
+                        RefusalKind::Invalid,
+                        "the vault has no page; the installer's --page gives it one",
+                    ),
+                    Some(door) => match door.invite() {
+                        Ok(code) => Response::Invited {
+                            code,
+                            page: door.origin().into(),
+                        },
+                        Err(why) => Response::refused(RefusalKind::Store, why),
+                    },
+                }
             }
             request => request,
         };
@@ -258,6 +296,14 @@ impl Service {
                 Ok(()) => Response::Opens,
                 Err(refusal) => refusal.into(),
             },
+            (Request::Passkeys, _) => match store.passkeys() {
+                Ok(keys) => Response::Passkeys { keys },
+                Err(refusal) => refusal.into(),
+            },
+            (Request::ForgetPasskey { id }, _) => match store.forget(&id) {
+                Ok(()) => Response::Forgotten,
+                Err(refusal) => refusal.into(),
+            },
             (Request::Definitions, _) => Response::Definitions {
                 definitions: self.definitions(),
             },
@@ -267,7 +313,10 @@ impl Service {
                 RefusalKind::Protocol,
                 "a fetch is answered on its connection",
             ),
-            (Request::Need { .. } | Request::Saved { .. } | Request::Browser, _) => {
+            (
+                Request::Need { .. } | Request::Saved { .. } | Request::Browser | Request::Invite,
+                _,
+            ) => {
                 unreachable!("answered above, before the store is taken")
             }
         }
@@ -427,7 +476,7 @@ fn misfit(definitions: &Definitions, entry: &NewEntry) -> Option<Response> {
 /// entry can have been made anew and the definition's file replaced, and
 /// an approval of "whatever is there now" would be for something the
 /// owner never saw.
-fn approve(
+pub(crate) fn approve(
     store: &Store,
     definitions: &Definitions,
     handle: &Handle,

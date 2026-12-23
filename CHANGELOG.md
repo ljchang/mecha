@@ -61,6 +61,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   date from Google by itself, and `mecha-vault browser` says how it is
   doing. Nothing uses it yet. The open browser's image is rebuilt after
   this upgrade: `mecha features enable browser`.
+- **The vault has a page of its own, opened with a passkey.** From any of
+  your devices you can see what the vault holds, never a value, and approve
+  or remove an entry with a fingerprint or face. Set it up with the
+  installer's `--page` and `sudo mecha-vault passkey invite`.
 - **You can watch a browse, pause it and take the controls.** A `browse`
   row in the web chat and a run card in Autopilot show the page while the
   browser runs. Take the controls to click and type yourself, then hand

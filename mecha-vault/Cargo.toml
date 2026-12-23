@@ -41,6 +41,11 @@ mecha-netguard = { path = "../mecha-netguard", version = "0.1.25" }
 # The request a token goes on. The workspace's own client and TLS, so the
 # vault speaks to a vendor with the stack the rest of mecha is run on.
 reqwest.workspace = true
+# The vault's own page. What reqwest and the web app's server are already
+# made of, used directly: the page is a handful of fixed routes.
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
 # What the browser modules shared with mecha-core are written on. They are
 # compiled here from the same files (`src/site`), not linked: the vault
 # still names no crate of the agent's.

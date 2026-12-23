@@ -1,0 +1,617 @@
+//! The vault's own page (docs/VAULT-DESIGN.md §3, V8, V9): what the owner
+//! opens from any of their devices to look into the vault and to approve.
+//!
+//! It listens on loopback, behind `tailscale serve`, so whoever connects
+//! is anyone at all: a process of the owner's, a device on the tailnet.
+//! Nothing about the connection is proof. **The proof is the passkey
+//! ([`crate::passkey`]), asked for each act and over exactly that act.**
+//!
+//! - *Unsigned, the page gives its own three files and nothing of the
+//!   vault's.* Not even which passkeys are enrolled: a browser finds its
+//!   own.
+//! - *A signature opens the listing for ten minutes.* The token for it is
+//!   kept in the page's memory and sent as a header. No answer sets a
+//!   cookie: a cookie is the host's whatever the port, so the web app
+//!   could read it.
+//! - *The token changes nothing.* Approving, removing, inviting and
+//!   forgetting each take a signature of their own.
+//! - *What is signed is an [`Act`] and carries what was shown*, so an
+//!   entry made anew in between is not the one approved.
+
+use crate::definition::Definitions;
+use crate::entry::{Digest, Handle, Invalid};
+use crate::passkey::{enrolled, proven, Challenge, Enrolment, Page, Signed};
+use crate::proto::Response as Answer;
+use crate::service::{approve, Service};
+use crate::store::{Enrolled, Refusal, Store};
+use crate::words;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::body::{Bytes, Incoming};
+use hyper::header::{HeaderName, HeaderValue, CONTENT_TYPE, HOST, ORIGIN};
+use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::convert::Infallible;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::net::TcpListener;
+
+/// How long a code to enrol with is good for.
+const INVITED: Duration = Duration::from_secs(10 * 60);
+/// How many wrong codes end an invitation. A code is 50 bits, so this is
+/// for the log's sake and not what keeps a guess out.
+const TRIES: u32 = 10;
+/// How long a browser has to answer a challenge.
+const ASKED: Duration = Duration::from_secs(2 * 60);
+/// How long one signature shows the listing for.
+const OPEN: Duration = Duration::from_secs(10 * 60);
+/// The most challenges, and the most open listings, held at once. The
+/// oldest gives way, so asking without answering fills nothing.
+const HELD: usize = 64;
+/// The largest request there is: a browser's answer to an enrolment.
+const MAX_BODY: usize = 64 * 1024;
+/// The longest one connection is kept, which bounds a slow one as well.
+const CONNECTION: Duration = Duration::from_secs(60);
+const CONNECTIONS: usize = 32;
+/// The longest name a passkey is given.
+const MAX_NAME: usize = 60;
+
+const TOKEN: &str = "x-vault-token";
+/// Crockford's: none of I, L, O and U.
+const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// One thing a passkey is asked to sign for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Act {
+    /// Show the listing, for a while.
+    Open,
+    /// `shown` and `definition` are what the owner had in front of them.
+    Approve {
+        handle: Handle,
+        shown: Digest,
+        definition: Option<Digest>,
+    },
+    Remove {
+        handle: Handle,
+        shown: Digest,
+    },
+    /// A code for another device.
+    Invite,
+    Forget {
+        id: String,
+    },
+}
+
+impl Act {
+    fn digest(&self) -> Result<Digest, Refused> {
+        let text = serde_json::to_vec(self).map_err(|e| Refused::new(500, e.to_string()))?;
+        Ok(Digest::of(&text))
+    }
+}
+
+enum Asking {
+    /// Enrolling, with the invitation it was asked under.
+    Enrol {
+        name: String,
+        invitation: Digest,
+    },
+    Act(Act),
+}
+
+struct Asked {
+    challenge: Challenge,
+    asking: Asking,
+    until: Instant,
+}
+
+struct Invitation {
+    code: Digest,
+    until: Instant,
+    tries: u32,
+}
+
+#[derive(Default)]
+struct Held {
+    invitation: Option<Invitation>,
+    asked: Vec<Asked>,
+    /// Digests of the tokens given out.
+    open: Vec<(Digest, Instant)>,
+}
+
+/// Where the page is, and what it has asked and given out. All of it is in
+/// memory, so a restart ends every invitation and every open listing.
+pub struct Door {
+    page: Page,
+    port: u16,
+    held: Mutex<Held>,
+    now: fn() -> Instant,
+}
+
+/// Why a request to the page was not done.
+#[derive(Debug)]
+struct Refused {
+    status: u16,
+    why: String,
+}
+
+impl Refused {
+    fn new(status: u16, why: impl Into<String>) -> Refused {
+        Refused {
+            status,
+            why: why.into(),
+        }
+    }
+}
+
+impl From<Refusal> for Refused {
+    fn from(refusal: Refusal) -> Refused {
+        Refused::new(409, refusal.to_string())
+    }
+}
+
+fn random<const N: usize>() -> Result<[u8; N], String> {
+    let mut out = [0; N];
+    SystemRandom::new()
+        .fill(&mut out)
+        .map_err(|_| "the system gave no random bytes".to_string())?;
+    Ok(out)
+}
+
+/// A code as it is compared: a person may type it in small letters, with
+/// or without its dash, and take a 0 for an O.
+fn code_digest(code: &str) -> Digest {
+    let plain: String = code
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            c => c,
+        })
+        .collect();
+    Digest::of(plain.as_bytes())
+}
+
+impl Door {
+    /// The page at `origin`, listening on the same port of loopback. The
+    /// port is always stated: 443 is where the web app is, and a page
+    /// with no port would be on its origin (§3).
+    pub fn at(origin: &str) -> Result<Door, Invalid> {
+        let page = Page::parse(origin)?;
+        let port = origin
+            .rsplit_once(':')
+            .and_then(|(_, port)| port.parse().ok())
+            .ok_or_else(|| {
+                Invalid(format!(
+                    "{origin:?} names no port: the vault's page has one of its own"
+                ))
+            })?;
+        Ok(Door {
+            page,
+            port,
+            held: Mutex::default(),
+            now: Instant::now,
+        })
+    }
+
+    pub fn origin(&self) -> &str {
+        self.page.origin()
+    }
+
+    pub async fn listen(&self) -> std::io::Result<TcpListener> {
+        TcpListener::bind(("127.0.0.1", self.port)).await
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A new code, in place of any before it. Whoever asks has proven to
+    /// be the owner: by `sudo`, or by a passkey already enrolled.
+    pub(crate) fn invite(&self) -> Result<String, String> {
+        let bytes: [u8; 10] = random()?;
+        let mut code: String = bytes
+            .iter()
+            .map(|b| LETTERS[usize::from(b % 32)] as char)
+            .collect();
+        self.held().invitation = Some(Invitation {
+            code: code_digest(&code),
+            until: (self.now)() + INVITED,
+            tries: 0,
+        });
+        code.insert(5, '-');
+        Ok(code)
+    }
+
+    fn ask(&self, asking: Asking, act: &Digest) -> Result<Value, Refused> {
+        let once = random().map_err(|why| Refused::new(500, why))?;
+        let challenge = Challenge::of(&once, act);
+        let now = (self.now)();
+        let mut held = self.held();
+        held.asked.retain(|a| a.until > now);
+        if held.asked.len() >= HELD {
+            held.asked.remove(0);
+        }
+        held.asked.push(Asked {
+            challenge,
+            asking,
+            until: now + ASKED,
+        });
+        Ok(json!({ "challenge": challenge.text(), "host": self.page.host() }))
+    }
+
+    /// What was asked under this challenge. It is taken: whatever comes of
+    /// the answer, the challenge is not good again.
+    fn answered(&self, challenge: &str) -> Result<Asked, Refused> {
+        let now = (self.now)();
+        let mut held = self.held();
+        held.asked.retain(|a| a.until > now);
+        let at = held
+            .asked
+            .iter()
+            .position(|a| a.challenge.text() == challenge)
+            .ok_or_else(|| Refused::new(403, "that took too long, or was used; start again"))?;
+        Ok(held.asked.remove(at))
+    }
+
+    fn enrol_begin(&self, code: &str, name: &str) -> Result<Value, Refused> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > MAX_NAME || name.contains(char::is_control) {
+            return Err(Refused::new(400, "give this device a short name"));
+        }
+        let given = code_digest(code);
+        let now = (self.now)();
+        {
+            let mut held = self.held();
+            let refused = || Refused::new(403, "that code is not good, or no longer");
+            let invitation = held.invitation.as_mut().ok_or_else(refused)?;
+            if invitation.until <= now {
+                held.invitation = None;
+                return Err(refused());
+            }
+            if invitation.code != given {
+                invitation.tries += 1;
+                if invitation.tries >= TRIES {
+                    held.invitation = None;
+                }
+                return Err(refused());
+            }
+        }
+        let asking = Asking::Enrol {
+            name: name.into(),
+            invitation: given,
+        };
+        self.ask(asking, &given)
+    }
+
+    fn enrol_finish(&self, service: &Service, answer: EnrolFinish) -> Result<Value, Refused> {
+        let asked = self.answered(&answer.challenge)?;
+        let Asking::Enrol { name, invitation } = asked.asking else {
+            return Err(Refused::new(403, "that challenge was not for an enrolment"));
+        };
+        let key = enrolled(&answer.enrolment, &self.page, &asked.challenge)
+            .map_err(|why| Refused::new(403, why.to_string()))?;
+        // The code is spent here, on a key that was made, so a prompt the
+        // owner dismissed can be tried again.
+        let spent = {
+            let mut held = self.held();
+            let now = (self.now)();
+            held.invitation
+                .take_if(|i| i.code == invitation)
+                .is_some_and(|i| i.until > now)
+        };
+        if !spent {
+            return Err(Refused::new(403, "that code is not good, or no longer"));
+        }
+        service.with_store(|store, _, at| store.enrol(Enrolled { key, name, at }))?;
+        Ok(json!({ "enrolled": true }))
+    }
+
+    fn is_open(&self, token: Option<&HeaderValue>) -> Result<(), Refused> {
+        let now = (self.now)();
+        let mut held = self.held();
+        held.open.retain(|(_, until)| *until > now);
+        let given = token.map(|t| Digest::of(t.as_bytes()));
+        match given {
+            Some(given) if held.open.iter().any(|(t, _)| *t == given) => Ok(()),
+            _ => Err(Refused::new(401, "open the vault with your passkey first")),
+        }
+    }
+
+    fn finish(&self, service: &Service, answer: Finish) -> Result<Value, Refused> {
+        let asked = self.answered(&answer.challenge)?;
+        let Asking::Act(act) = asked.asking else {
+            return Err(Refused::new(403, "that challenge was for an enrolment"));
+        };
+        let refused = |why: String| Refused::new(403, why);
+        // The key is looked up and the act done under one hold of the
+        // store, so a passkey forgotten meanwhile does nothing more.
+        service.with_store(|store, definitions, now| {
+            let keys: Vec<_> = store.passkeys()?.into_iter().map(|k| k.key).collect();
+            proven(&answer.signed, &self.page, &asked.challenge, &keys)
+                .map_err(|why| refused(why.to_string()))?;
+            self.done(act, store, definitions, now)
+        })
+    }
+
+    fn done(
+        &self,
+        act: Act,
+        store: &Store,
+        definitions: &Definitions,
+        now: u64,
+    ) -> Result<Value, Refused> {
+        match act {
+            Act::Open => {
+                let token: [u8; 32] = random().map_err(|why| Refused::new(500, why))?;
+                let token = URL_SAFE_NO_PAD.encode(token);
+                let mut held = self.held();
+                if held.open.len() >= HELD {
+                    held.open.remove(0);
+                }
+                held.open
+                    .push((Digest::of(token.as_bytes()), (self.now)() + OPEN));
+                Ok(json!({ "token": token, "seconds": OPEN.as_secs() }))
+            }
+            Act::Approve {
+                handle,
+                shown,
+                definition,
+            } => match approve(
+                store,
+                definitions,
+                &handle,
+                &shown,
+                definition.as_ref(),
+                now,
+            ) {
+                Answer::Approved { .. } => Ok(json!({ "done": "approved" })),
+                Answer::Refused { message, .. } => Err(Refused::new(409, message)),
+                _ => Err(Refused::new(500, "the vault answered out of turn")),
+            },
+            Act::Remove { handle, shown } => {
+                if store.get(&handle)?.entry.binding() != shown {
+                    return Err(Refused::new(
+                        409,
+                        format!("the entry {handle} is not the one that was shown"),
+                    ));
+                }
+                store.remove(&handle)?;
+                Ok(json!({ "done": "removed" }))
+            }
+            Act::Invite => {
+                let code = self.invite().map_err(|why| Refused::new(500, why))?;
+                Ok(json!({ "code": code }))
+            }
+            Act::Forget { id } => {
+                store.forget(&id)?;
+                // It may be the one that opened a listing somewhere.
+                self.held().open.clear();
+                Ok(json!({ "done": "forgotten" }))
+            }
+        }
+    }
+}
+
+/// Everything the page shows, in the words the terminal uses.
+fn listing(store: &Store, definitions: &Definitions) -> Result<Value, Refused> {
+    let listing = store.list()?;
+    let mut unreadable: Vec<String> = listing.unreadable.iter().map(|u| u.to_string()).collect();
+    let mut entries = Vec::new();
+    for listed in &listing.entries {
+        let handle = &listed.entry.handle;
+        let mut says = words::describe(listed);
+        let mut definition = None;
+        // Why it cannot be approved as it stands, if it cannot.
+        let mut cannot = None;
+        match definitions.of(handle) {
+            Ok(None) => {}
+            Ok(Some(found)) => {
+                says += &words::describe_definition(found);
+                definition = Some(found.digest());
+                if !found.describes(&listed.entry) {
+                    cannot = Some("it is not the entry its vendor's definition describes".into());
+                }
+            }
+            Err(why) => cannot = Some(format!("its vendor's definition is not usable: {why}")),
+        }
+        let current = definition.unwrap_or_else(crate::service::listed_only);
+        entries.push(json!({
+            "handle": handle,
+            "says": says,
+            "shown": listed.entry.binding(),
+            "definition": definition,
+            "cannot": cannot,
+            "approved": store.usable(handle, &current).is_ok(),
+        }));
+    }
+    let keys = store.passkeys()?;
+    let keys: Vec<_> = keys
+        .iter()
+        .map(|k| json!({ "id": k.key.id, "name": k.name, "at": words::date(k.at) }))
+        .collect();
+    unreadable.sort();
+    Ok(json!({ "entries": entries, "unreadable": unreadable, "passkeys": keys }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnrolBegin {
+    code: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnrolFinish {
+    challenge: String,
+    enrolment: Enrolment,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Finish {
+    challenge: String,
+    signed: Signed,
+}
+
+fn read<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Refused> {
+    serde_json::from_slice(body).map_err(|_| Refused::new(400, "that request cannot be read"))
+}
+
+const HTML: &str = include_str!("page/index.html");
+const SCRIPT: &str = include_str!("page/page.js");
+const STYLE: &str = include_str!("page/page.css");
+
+type Out = Response<Full<Bytes>>;
+
+/// Every answer goes out through here, so every one carries the same
+/// rules: the page's own files and nothing inline, never in a frame, never
+/// kept.
+fn out(status: u16, kind: &'static str, body: impl Into<Bytes>) -> Out {
+    let mut response = Response::new(Full::new(body.into()));
+    *response.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
+    let headers = response.headers_mut();
+    for (name, value) in [
+        ("content-type", kind),
+        (
+            "content-security-policy",
+            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
+             base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        ),
+        ("x-frame-options", "DENY"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+        ("cross-origin-opener-policy", "same-origin"),
+        ("cross-origin-resource-policy", "same-origin"),
+        ("cache-control", "no-store"),
+    ] {
+        headers.insert(
+            HeaderName::from_static(name),
+            HeaderValue::from_static(value),
+        );
+    }
+    response
+}
+
+impl Door {
+    /// Whether a request is one the page itself would send. The host is
+    /// looked at so that another name pointed at this port is not the
+    /// page, and the origin so that another page's script does not write.
+    fn sent_by_the_page(&self, request: &Request<Incoming>) -> Result<(), Refused> {
+        let headers = request.headers();
+        // Said once: of two, which one counts is not left to a guess.
+        let is = |name, value: &str| {
+            let mut said = headers.get_all(name).iter();
+            said.next().is_some_and(|v| v == value) && said.next().is_none()
+        };
+        let host = self.origin().trim_start_matches("https://");
+        if !is(HOST, host) {
+            return Err(Refused::new(421, "this is not the vault's address"));
+        }
+        if request.method() == Method::POST
+            && !(is(ORIGIN, self.origin()) && is(CONTENT_TYPE, "application/json"))
+        {
+            return Err(Refused::new(403, "that did not come from the vault's page"));
+        }
+        Ok(())
+    }
+
+    async fn route(&self, service: &Service, request: Request<Incoming>) -> Result<Out, Refused> {
+        self.sent_by_the_page(&request)?;
+        let method = request.method().clone();
+        let path = request.uri().path().to_string();
+        let token = request.headers().get(TOKEN).cloned();
+        if method == Method::GET {
+            return match path.as_str() {
+                "/" => Ok(out(200, "text/html; charset=utf-8", HTML)),
+                "/page.js" => Ok(out(200, "text/javascript; charset=utf-8", SCRIPT)),
+                "/page.css" => Ok(out(200, "text/css; charset=utf-8", STYLE)),
+                _ => Err(Refused::new(404, "there is nothing here")),
+            };
+        }
+        if method != Method::POST {
+            return Err(Refused::new(405, "there is nothing here"));
+        }
+        let body = Limited::new(request.into_body(), MAX_BODY)
+            .collect()
+            .await
+            .map_err(|_| Refused::new(413, "that request cannot be read"))?
+            .to_bytes();
+        let said = match path.as_str() {
+            "/api/enrol/begin" => {
+                let asked: EnrolBegin = read(&body)?;
+                self.enrol_begin(&asked.code, &asked.name)?
+            }
+            "/api/enrol/finish" => self.enrol_finish(service, read(&body)?)?,
+            "/api/begin" => {
+                let act: Act = read(&body)?;
+                // Opening is the one act that can be asked for unopened.
+                if act != Act::Open {
+                    self.is_open(token.as_ref())?;
+                }
+                let digest = act.digest()?;
+                self.ask(Asking::Act(act), &digest)?
+            }
+            "/api/finish" => self.finish(service, read(&body)?)?,
+            "/api/listing" => {
+                self.is_open(token.as_ref())?;
+                service.with_store(|store, definitions, _| listing(store, definitions))?
+            }
+            _ => return Err(Refused::new(404, "there is nothing here")),
+        };
+        Ok(out(200, "application/json", said.to_string()))
+    }
+}
+
+/// Answers the page until the process ends.
+pub async fn serve(listener: TcpListener, door: Arc<Door>, service: Arc<Service>) {
+    let room = Arc::new(tokio::sync::Semaphore::new(CONNECTIONS));
+    loop {
+        let Ok(place) = room.clone().acquire_owned().await else {
+            return;
+        };
+        let stream = match listener.accept().await {
+            Ok((stream, _)) => stream,
+            Err(_) => {
+                // Out of descriptors, most likely: not a loop to spin in.
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        let (door, service) = (door.clone(), service.clone());
+        tokio::spawn(async move {
+            let _place = place;
+            let answer = hyper::service::service_fn(move |request| {
+                let (door, service) = (door.clone(), service.clone());
+                async move {
+                    let response = match door.route(&service, request).await {
+                        Ok(response) => response,
+                        Err(refused) => out(
+                            refused.status,
+                            "application/json",
+                            json!({ "error": refused.why }).to_string(),
+                        ),
+                    };
+                    Ok::<_, Infallible>(response)
+                }
+            });
+            let talk = hyper::server::conn::http1::Builder::new()
+                .timer(TokioTimer::new())
+                // One request each, so none is cut off by the limit on a
+                // connection that was open before it.
+                .keep_alive(false)
+                .header_read_timeout(Duration::from_secs(10))
+                .serve_connection(TokioIo::new(stream), answer);
+            let _ = tokio::time::timeout(CONNECTION, talk).await;
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests;
