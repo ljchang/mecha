@@ -102,7 +102,8 @@ The harness issues one unconditional GET per sample, with no credentials
 or referrer. Each hop uses the same PageWatch user agent and Accept
 header. Only the server can redirect within the same https host.
 Every hop is vetted and pinned. The program has no sending tool and gets
-`page` as outside text. The job has only the check's reads. Quoting and
+the decoded body (`page`) and extracted text (`page_text`) as outside
+content. The job has only the check's reads. Quoting and
 taint apply even to a reading that looks like a number. Task waits have
 no equivalent acceptance and cannot visit a page.
 

@@ -544,7 +544,7 @@ impl Interpreter for Monty {
         source: &str,
         externals: &[String],
         files: FileTools,
-        page: Option<String>,
+        page: Option<super::Page>,
         cancel: CancellationToken,
     ) -> Result<(Box<dyn Program>, Step)> {
         for name in externals {
@@ -590,8 +590,9 @@ impl Interpreter for Monty {
             .iter()
             .map(|n| (n.clone(), MontyObject::function(n.clone(), None)))
             .collect();
-        if let Some(text) = page {
-            inputs.push(("page".into(), MontyObject::string(text)));
+        if let Some(input) = page {
+            inputs.push(("page".into(), MontyObject::string(input.page)));
+            inputs.push(("page_text".into(), MontyObject::string(input.page_text)));
         }
         let mut program = MontyProgram::new(checkout, externals, self.backstops, started, cancel);
         // Only a tool the program was given, in the shape the shims need.

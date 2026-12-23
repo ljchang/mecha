@@ -128,6 +128,9 @@ t('accept binds the address on the card and sends an explicit change or removal'
 const form = source('JobForm.svelte');
 t('page precedes required program and changing it hides the last preview',
   form.indexOf('Web page (optional)') < form.indexOf('Check program') &&
-  form.includes('sample.request.check.address') && form.includes('program.trim()') && form.includes("in page else"));
+  form.includes('sample.request.check.address') && form.includes('program.trim()') && form.includes("in page_text else"));
+t('web checks explain both forms of the same response',
+  form.includes('<code>page</code>') && form.includes('including HTML and links') &&
+  form.includes('<code>page_text</code>') && form.includes('extracted text'));
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

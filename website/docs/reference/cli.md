@@ -1653,7 +1653,7 @@ mecha trigger [list|add|show|edit|rm|enable|disable|pause|resume|next|run|tick|d
 | `add` | `--notify <CMD>` | Command run with the answer on stdin. |
 | `add` | `--watching <TEXT>` | What the check watches. Requires `--program-file`. |
 | `add` | `--program-file <PATH>` | Read the check program from a file or `-` for stdin. Requires `--watching`. |
-| `add` | `--address <URL>` | One public https address for the check, up to 500 characters. The program receives its text as `page`. Requires `--program-file` and at least 15 minutes between checks. |
+| `add` | `--address <URL>` | One public https address for the check, up to 500 characters. The program receives the decoded body as `page` and extracted text as `page_text`. Requires `--program-file` and at least 15 minutes between checks. |
 | `add` | `--carry-last-answer` | Give each run the previous answer. With browsing on, name the tools to keep with `--tool` and leave out `browse`, or omit this flag. See [Browsing on a schedule](/docs/features/automation/triggers#browsing-on-a-schedule). |
 | `add` | `--disabled` | Create it switched off. |
 | `add` | `--force` | Overwrite an existing trigger of the same name. |

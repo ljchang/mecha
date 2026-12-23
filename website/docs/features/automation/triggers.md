@@ -56,21 +56,29 @@ the command line. Leave at least 15 minutes between checks. For example,
 to hear when an item becomes available, use a program like this one.
 
 ```python
-"In stock" if "In stock" in page else "Unavailable"
+"In stock" if "In stock" in page_text else "Unavailable"
 ```
 
 Choose words that appear on the page and use **Try it** to check the
 reading. Each sample visits the address once before the program runs.
-The program gets the text as `page`. It cannot change the request.
+The program cannot change the request. It gets two strings from that visit.
+
+- `page` is the decoded body you’d see if you opened the address in chat,
+  including HTML and links. The check gets the whole body without chat’s
+  status line or display limit. Use it to find links or read HTML attributes.
+- `page_text` is the extracted text with HTML tags, scripts and styles
+  removed. For a non-HTML response both strings are the same. If your
+  check used `page` for extracted text, change it to `page_text`.
+
 The site sees the address, your IP and when you check. Pages that need
 a login or JavaScript are unsupported. Every visit uses the same
 PageWatch user agent and asks for HTML or plain text. The request
 includes no details about your machine or account in those headers.
 
-The response body can be up to 2 MiB. After decoding and removing HTML
-markup, the text must fit in 200,000 UTF-8 bytes. An empty page, a
-larger response, binary content or an unsuccessful response fails the
-check. If the site redirects to another host, open the address in a
+The response body can be up to 2 MiB. Larger responses, binary content
+and unsuccessful responses fail the check. Even when `page_text` is
+empty, the program can read `page`. It must return a nonempty reading.
+If the site redirects to another host, open the address in a
 browser and use the address it ends at. The job has only the check’s
 reads and works from the two quoted readings when something changes.
 

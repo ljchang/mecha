@@ -75,7 +75,7 @@
 use super::effect::{self, Effect, EffectClass};
 use super::{Capabilities, Egress, Registry, Tool, ToolCtx, ToolOutput};
 use crate::interpreter::{
-    registrable, End, ExternalCall, Finished, HostRaise, Interpreter, Step, Tag, Value,
+    registrable, End, ExternalCall, Finished, HostRaise, Interpreter, Page, Step, Tag, Value,
 };
 use crate::message::{Block, CompletionRequest, CompletionResponse, StopReason};
 use crate::quarantine::QuarantinedPass;
@@ -898,7 +898,7 @@ impl CodeTool {
         host: &HostCalls,
         cancel: tokio_util::sync::CancellationToken,
         ceiling: Option<&crate::wait::CheckReach>,
-        page: Option<String>,
+        page: Option<Page>,
     ) -> Result<(Finished, Run), Box<ToolOutput>> {
         let source = program;
         let mut reach = match host.reach(&self.admission).await {
@@ -925,7 +925,7 @@ impl CodeTool {
             });
         }
         if page.is_some() {
-            reach.retain(|n| n != "page");
+            reach.retain(|n| !Page::reserves(n));
         }
         let check = self.admission.is_check();
         let mut externals: Vec<String> = HOST_FUNCTIONS
@@ -1047,7 +1047,7 @@ pub trait PageReader: Send + Sync {
         &self,
         address: &str,
         security: &crate::config::SecurityConfig,
-    ) -> Result<String, crate::wait::Failure>;
+    ) -> Result<Page, crate::wait::Failure>;
 }
 
 impl Checker {
@@ -1086,7 +1086,7 @@ impl Checker {
             .reach(&self.0.admission)
             .await
             .map_err(anyhow::Error::msg)?;
-        tools.retain(|name| name != "page");
+        tools.retain(|name| !Page::reserves(name));
         let (reply, answer) = oneshot::channel();
         host.tx
             .send(HostRequest::MayVisit {
@@ -1188,26 +1188,29 @@ impl Checker {
             check: Some(ctx.workspace.clone()),
             ..host.clone()
         };
-        let (finished, state) = tokio::time::timeout(crate::wait::CHECK_TIMEOUT, async {
-            let page = match address {
-                Some(address) => Some(match &self.1 {
-                    Some(reader) => reader.fetch(address, &ctx.security).await?,
-                    None => super::builtin::page::fetch(address, &ctx.security).await?,
-                }),
-                None => None,
-            };
-            self.0
-                .drive(source, &host, cancel, ceiling, page)
-                .await
-                .map_err(|out| {
-                    [Failure::Provider, Failure::LocalRead, Failure::Program]
-                        .into_iter()
-                        .find(|f| f.reason() == out.content)
-                        .unwrap_or(Failure::Unavailable)
-                })
-        })
-        .await
-        .map_err(|_| Failure::Timeout)??;
+        let ((finished, state), empty_page) =
+            tokio::time::timeout(crate::wait::CHECK_TIMEOUT, async {
+                let page = match address {
+                    Some(address) => Some(match &self.1 {
+                        Some(reader) => reader.fetch(address, &ctx.security).await?,
+                        None => super::builtin::page::fetch(address, &ctx.security).await?,
+                    }),
+                    None => None,
+                };
+                let empty_page = page.as_ref().is_some_and(|p| p.page_text.trim().is_empty());
+                self.0
+                    .drive(source, &host, cancel, ceiling, page)
+                    .await
+                    .map(|out| (out, empty_page))
+                    .map_err(|out| {
+                        [Failure::Provider, Failure::LocalRead, Failure::Program]
+                            .into_iter()
+                            .find(|f| f.reason() == out.content)
+                            .unwrap_or(Failure::Unavailable)
+                    })
+            })
+            .await
+            .map_err(|_| Failure::Timeout)??;
         let text = match finished.end {
             End::Complete {
                 value: Some(Value::String(s)),
@@ -1216,7 +1219,7 @@ impl Checker {
             End::Complete {
                 value: Some(Value::Null),
                 ..
-            } => return Err(Failure::Empty),
+            } => String::new(),
             End::Complete { .. } => return Err(Failure::NotText),
             End::Raised(_) => return Err(Failure::Program),
             End::Backstop(_) => return Err(Failure::Limit),
@@ -1230,7 +1233,10 @@ impl Checker {
                 .is_none_or(|(caps, _)| caps.private_data)
         });
         Ok(Reading {
-            text: crate::wait::result_text(&text)?.to_owned(),
+            text: match crate::wait::result_text(&text) {
+                Err(Failure::Empty) if empty_page => return Err(Failure::PageEmpty),
+                result => result?.to_owned(),
+            },
             taint: crate::agent::Taint {
                 private,
                 untrusted: address.is_some() || state.external,

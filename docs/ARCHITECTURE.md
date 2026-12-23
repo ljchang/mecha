@@ -10883,7 +10883,7 @@ the interpreter starts. It uses the same pinned, no-redirect client as
 `http_fetch` with private addresses always blocked, automatic retries off
 and at most five same-host https redirects. Each hop is vetted anew.
 The page client sets two fixed headers on every hop. They carry no
-local version, platform or owner data. Leave `http_fetch` unchanged.
+local version, platform or owner data. These headers apply only to watches.
 
 ```http
 User-Agent: Mozilla/5.0 (compatible; PageWatch/1.0)
@@ -10894,11 +10894,21 @@ Require a successful text response and count at most 2 MiB while reading.
 Use the declared charset, then a byte order mark, then an HTML
 `<meta charset>` within the first 1,024 bytes, then UTF-8. Replace
 malformed sequences with U+FFFD. Check for NUL after decoding because
-UTF-16 can contain zero bytes even in ordinary text. Tokenize HTML
-without executing scripts or following links. Fail on empty text or
-more than 200,000 UTF-8 bytes after extraction. Truncation could hide a
-change. Bind this text to Monty's `page` input and mark the reading
-outside even if the program ignores it.
+UTF-16 can contain zero bytes even in ordinary text.
+
+A chat tested a link parser with `code` on HTML from `web_open`
+and the check lost every link at acceptance. Share charset detection
+with `http_fetch` and `web_open`. Bind the decoded body as `page`,
+including markup, without chat's wrapper or display limit. Tokenize
+HTML without executing scripts or following links to produce `page_text`.
+For other text responses the two strings are identical. Never truncate
+either input. Only the response body has a size limit.
+
+Reserve both names for string inputs on addressed checks. The proposal
+child returns both in one bounded JSON reply. A missing field fails the
+sample. Run even on empty extracted text because the body can still hold
+useful data. Report `PageEmpty` only if the reading is empty too. Mark
+the reading outside even if the program ignores both strings.
 Start the second sample on its own timer. Waiting for a private read to
 finish or succeed before sending another GET would expose that result.
 

@@ -81,7 +81,7 @@ pub(crate) use review::JSON_CHILD_EXE;
 mod web_memory;
 // The terminal review of a dashboard publish prints the same loader rows the
 // web outbox shows, from the same producer (review of #651).
-pub(crate) use review::{dashboard_loaders, json_child_exe, json_child_within};
+pub(crate) use review::{dashboard_loaders, json_child_exe, json_child_reply, json_child_within};
 mod settings;
 mod skills;
 mod vault;

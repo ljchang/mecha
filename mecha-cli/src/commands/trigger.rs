@@ -169,7 +169,7 @@ pub struct AddArgs {
     #[arg(long, requires = "program_file")]
     pub watching: Option<String>,
 
-    /// Watch one public https page. The check receives its text as page.
+    /// Watch one public https page. Use page for the body and page_text for extracted text.
     #[arg(long, requires = "program_file")]
     pub address: Option<String>,
 
@@ -1184,7 +1184,7 @@ impl mecha_core::tool::code::PageReader for ProposalPage {
         &self,
         address: &str,
         security: &mecha_core::config::SecurityConfig,
-    ) -> Result<String, Failure> {
+    ) -> Result<mecha_core::interpreter::Page, Failure> {
         let input =
             serde_json::to_string(&(address, security)).map_err(|_| Failure::Unavailable)?;
         let mut cmd = tokio::process::Command::new(super::serve::json_child_exe());
@@ -1192,11 +1192,14 @@ impl mecha_core::tool::code::PageReader for ProposalPage {
         if let Some(dir) = super::serve::child_cwd() {
             cmd.current_dir(dir);
         }
-        let value =
-            super::serve::json_child_within(cmd, CHECK_CHILD_TIMEOUT.as_secs(), Some(&input))
-                .await
-                .map_err(|_| Failure::PageFetch)?;
-        serde_json::from_value(value).unwrap_or(Err(Failure::PageFetch))
+        super::serve::json_child_reply(
+            cmd,
+            CHECK_CHILD_TIMEOUT.as_secs(),
+            Some(&input),
+            Some(mecha_core::tool::builtin::page::MAX_REPLY_BYTES),
+        )
+        .await
+        .map_err(|_| Failure::PageFetch)?
     }
 }
 
@@ -2484,6 +2487,29 @@ mod tests {
 
     use super::*;
     use clap::CommandFactory;
+
+    #[tokio::test]
+    async fn page_child_requires_both_strings_and_stops_at_the_reply_limit() {
+        use mecha_core::interpreter::Page;
+        async fn reply(json: &str, limit: usize) -> Result<Result<Page, Failure>> {
+            let mut cmd = tokio::process::Command::new("cat");
+            cmd.arg("-");
+            crate::commands::serve::json_child_reply(cmd, 5, Some(json), Some(limit)).await
+        }
+        let json = r#"{"Ok":{"page":"<p>ok</p>","page_text":"ok"}}"#;
+        let input = reply(json, json.len()).await.unwrap().unwrap();
+        assert_eq!(input.page, "<p>ok</p>");
+        assert_eq!(input.page_text, "ok");
+        assert!(reply(json, json.len() - 1).await.is_err());
+        for incomplete in [
+            r#"{"Ok":"old text"}"#,
+            r#"{"Ok":{"page_text":"ok"}}"#,
+            r#"{"Ok":{"page":"<p>ok</p>"}}"#,
+            r#"{"Ok":{"page":"ok","page_text":null}}"#,
+        ] {
+            assert!(reply(incomplete, 1024).await.is_err(), "{incomplete}");
+        }
+    }
 
     #[test]
     fn page_only_proposal_never_restores_the_default_tools() {
