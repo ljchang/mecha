@@ -39,6 +39,7 @@ options and a recommendation. The owner's words are quoted.
 | BR4 | **A browse proposed from a chat that holds private data is staged**: the owner reads the whole task and releases it (§8). "staged". |
 | BR5 | **Unattended runs may browse**: the open browser for owner-written schedules, site sessions read-only, writes wait (§8). "go with recs". Refined 2026-12-15, "go with your recs": a schedule that carries its last answer may not browse, and the owner is told when it is written or edited (§8 item 2); step 6 later lets a browse-only schedule carry. |
 | BR6 | **The open browser's live view needs no passkey**; a site session's keeps it (V16). "go with recs". |
+| BR7 | **Using a signed-in site happens in mecha, and managing the vault on the vault's page** (2026-12-23). The owner: "using the browser and vault should be seamlessly integrated into the webui not the vault UI. It is a bad UX to have to be clicking and going to different sites to approve something from an autopilot task or chat." So a held write, an allowed kind and a site session's live view are cards in the chat or the task that met them (§6, §7), with the passkey asked for in place. Adding a secret, enrolling a site or a device, and approving or removing an entry stay on the vault's page. The cost was put to the owner before the "yes": mecha shows what is approved, and pictures of signed-in pages pass through it. Changes where BR6 and V16 are carried out, and not that they ask for the passkey. |
 
 The rulings from the macOS work, BRM1 to BRM7 (2026-12-15 to 17), are in
 §12, beside the measurements they rest on.
@@ -282,6 +283,19 @@ stands, the request's method and address, and what it carries. Approve
 sends that one request. This is an outbox draft whose recipient is a
 website.
 
+**The owner approves where they are** (BR7): a card in the chat or the
+Autopilot task that met the write, showing the page, the address and what
+the request carries, and the passkey asked for on that page. A passkey is
+bound to a host and not to a port, so one enrolled on the vault's page
+answers on the web app's (measured in Chrome, 2026-12-23, with another host
+refused as the control). What the owner signs is the vault's own digest of
+that one request, so mecha can neither approve nor change it after.
+**The vault takes a signature made on the web app's origin for three acts
+only**: sending a held write, allowing a kind of read, and opening a site
+session's view. For adding, enrolling, approving or removing it takes its
+own page's origin and no other. What this gives up: a taken-over `mecha
+serve` could show one request and ask the owner to sign another.
+
 **Top-level navigation goes only to the site's own hosts.** A page needs
 its asset hosts to render, and those are listed as assets: fetched by the
 page, never navigated to by the model. Otherwise a listed content host is
@@ -316,7 +330,12 @@ page that shows a run card is not built.
   failed fetch is then debugged by looking at the page it failed on.
 - **A site session's view and screenshots open only with the passkey**
   (V16) and are held on the vault's side: they are pictures of the
-  owner's account. The open browser's are ordinary run files.
+  owner's account. The open browser's are ordinary run files. The view is
+  shown in the chat or the task (BR7): `serve` relays the pictures and
+  the hand, as it does the open browser's, and keeps neither. **Text typed
+  through mecha never goes into a password field**: the vault refuses it
+  there and the card links to the vault's page, whose own view stays for
+  that case.
 - **While the owner drives a site session, the request rule is off**, as
   `VAULT-DESIGN.md` §8 already states for rung 4, and the host list is
   not.

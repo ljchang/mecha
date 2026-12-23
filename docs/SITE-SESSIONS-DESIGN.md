@@ -235,7 +235,9 @@ have it and as V3 rules.
 site, with a passkey; a CAPTCHA, a new-device check or a site that signs in
 only by its own passkey or through Google, in the live view; the first time
 a site needs a new kind of read allowed; and, from step 6, a write. A run
-that meets one stops with a question and does not wait at a screen.
+that meets one stops with a question and does not wait at a screen. After setting up,
+none of these sends the owner to another page: each is a card where the run
+is shown (`BROWSER-DESIGN.md` BR7).
 
 The Mac's Seatbelt profile lets the vault listen on its socket only, so
 step 2 adds one grant: its page's port, on loopback, behind `tailscale
