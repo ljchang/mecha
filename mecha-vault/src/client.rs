@@ -478,10 +478,14 @@ impl Client {
         }
     }
 
-    /// Where the vault's own page is, if it has one that can be opened.
-    pub fn page(&mut self) -> Result<Option<String>, Refused> {
+    /// Where the vault's own page can be opened, and whether it is meant to
+    /// have one at all.
+    pub fn page(&mut self) -> Result<(Option<String>, bool), Refused> {
         match self.ask(&Request::Page, None)? {
-            Response::Page { address } => Ok(address),
+            Response::Page {
+                address,
+                configured,
+            } => Ok((address, configured)),
             other => Err(unexpected(other)),
         }
     }

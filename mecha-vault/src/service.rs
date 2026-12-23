@@ -230,6 +230,7 @@ impl Service {
                 let door = self.door.as_ref();
                 return Response::Page {
                     address: door.and_then(|d| d.address()).map(str::to_string),
+                    configured: door.is_some(),
                 };
             }
             Request::Invite => {

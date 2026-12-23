@@ -131,9 +131,12 @@ pub enum Response {
         keys: Vec<Enrolled>,
     },
     Forgotten,
-    /// `None` where the vault has no page, or it could not have its port.
+    /// Where the page can be opened. With no address, `configured` tells a
+    /// vault with no page from one whose page could not have its port,
+    /// which its installer cannot put right.
     Page {
         address: Option<String>,
+        configured: bool,
     },
     /// `None` where the vault has no browser of its own to look after.
     Browser {

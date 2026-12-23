@@ -326,7 +326,14 @@ fn run(cli: Cli) -> Result<(), String> {
             Ok(())
         }
         Command::Page { json } => {
-            let page = connect(&socket)?.page().map_err(|e| e.to_string())?;
+            let (page, configured) = connect(&socket)?.page().map_err(|e| e.to_string())?;
+            if page.is_none() && configured {
+                return Err(
+                    "its page is set up and could not have its port, which something else \
+                     may hold; the vault's log says why"
+                        .into(),
+                );
+            }
             match page {
                 _ if json => println!("{}", serde_json::json!({ "page": page })),
                 Some(page) => println!("{page}"),

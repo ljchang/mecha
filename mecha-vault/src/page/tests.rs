@@ -712,6 +712,7 @@ fn the_pages_files_keep_to_the_policy() {
         let named = named.split('"').next().unwrap();
         assert!(FONTS.iter().any(|(name, _)| *name == named), "{named}");
     }
+    assert!(!ICON.contains("href") && !ICON.contains("url("));
     assert!(!STYLE.contains("//") && !STYLE.contains("@import"));
     for inline in ["style=", "onclick", "<style", "http://", "https://"] {
         assert!(!HTML.contains(inline), "{inline}");
@@ -971,17 +972,27 @@ async fn the_pages_address_is_given_only_once_it_listens() {
     let store = || Store::open(&tmp.path().join("v"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
     let address =
         |service: &Service, who: u32| match service.answer(who, proto::Request::Page, None) {
-            proto::Response::Page { address } => address,
+            proto::Response::Page {
+                address,
+                configured,
+            } => (address, configured),
             other => panic!("{other:?}"),
         };
-    assert_eq!(address(&Service::new(store(), OWNER).unwrap(), OWNER), None);
+    assert_eq!(
+        address(&Service::new(store(), OWNER).unwrap(), OWNER),
+        (None, false)
+    );
     let mut door = Door::at(AT).unwrap();
     door.port = 0;
     let door = Arc::new(door);
     let service = Service::new(store(), OWNER).unwrap().door(door.clone());
-    assert_eq!(address(&service, OWNER), None);
+    assert_eq!(
+        address(&service, OWNER),
+        (None, true),
+        "not the same as none"
+    );
     let _listener = door.listen().await.unwrap();
-    assert_eq!(address(&service, OWNER).as_deref(), Some(AT));
+    assert_eq!(address(&service, OWNER), (Some(AT.to_string()), true));
     let stranger = service.answer(OWNER + 1, proto::Request::Page, None);
     assert!(matches!(stranger, proto::Response::Refused { .. }));
 }

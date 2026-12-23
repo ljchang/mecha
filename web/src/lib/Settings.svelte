@@ -112,12 +112,6 @@
     } catch {
       skills = null;
     }
-    try {
-      const res = await fetch('/api/settings/vault');
-      vault = res.ok ? await res.json() : null;
-    } catch {
-      vault = null;
-    }
     // Only while the feature shows: off, its route answers `feature_off`.
     if (isShown(features.rows, 'github')) {
       try {
@@ -129,10 +123,24 @@
     }
   }
 
+  // On its own: it asks another program, which may take its time, and no
+  // other row waits for it.
+  async function loadVault() {
+    try {
+      const res = await fetch('/api/settings/vault');
+      vault = res.ok ? await res.json() : null;
+    } catch {
+      vault = null;
+    }
+  }
+
   // Only `pane` is read synchronously, so this re-runs on a return to the
   // index and not on its own writes.
   $effect(() => {
-    if (pane === null) loadSummary();
+    if (pane === null) {
+      loadSummary();
+      loadVault();
+    }
   });
 
   // A summary is `{ text, bad }`. Unknown renders as a dash and never as a
