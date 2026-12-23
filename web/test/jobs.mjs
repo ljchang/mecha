@@ -103,5 +103,31 @@ t('outside reading is quoted separately from the authorship warning',
 t('a stale offer cannot be accepted', !draw({ ...watch, pending: false }).includes('Accept'));
 t('the owner can narrow reads', source('WatchProposal.svelte').includes('bind:group={fields.tools}'));
 
+const address = 'https://status.example.org/' + 'a'.repeat(412) + '?region=west';
+const untried = { ...watch, reading: null, edit: { ...watch.edit, address } };
+const page = draw(untried);
+t('the whole page follows the watch before its time, with a distinct host and query warning',
+  page.indexOf('cart count') < page.indexOf('https://') && page.includes('>status.example.org</b>') &&
+  page.includes(address.slice(address.indexOf('/aaa'))) && page.indexOf('?region=west') < page.indexOf('every hour') &&
+  page.includes('extra text after the ?'));
+t('an untried page has no reading', !page.includes('What it saw') &&
+  page.includes('mecha has not visited this page yet. It will when you accept'));
+const both = 'This chat has read private things and outside content, so the address waits for you.';
+const unknown = 'mecha cannot tell what this chat has read, so the address waits for you.';
+t('a sampled watch explains why both kinds of content require a decision',
+  draw({ ...untried, reading: 'open', address_hold: both }).includes(both));
+t('an unknown stamp explains the hold without claiming the chat read outside content',
+  draw({ ...untried, address_hold: unknown }).includes(unknown) &&
+  !draw({ ...untried, address_hold: unknown }).includes('This conversation read outside content.'));
+t('outside content alone does not display the two-part hold', !draw({ ...untried, reading: 'open' }).includes(both));
+t('edits show and send the same normalized destination',
+  watchDecision(untried, { ...untried.edit, address: 'HTTPS://EXAMPLE.org:443/a/../café?q=x' }, true).body.edit.address === 'https://example.org/caf%C3%A9?q=x');
+t('accept binds the address on the card and sends an explicit change or removal',
+  ['', address, address + '2'].every(a =>
+    watchDecision(untried, { ...untried.edit, address: a }, true).body.edit.address === a));
+const form = source('JobForm.svelte');
+t('page precedes required program and changing it hides the last preview',
+  form.indexOf('Web page (optional)') < form.indexOf('Check program') &&
+  form.includes('sample.request.check.address') && form.includes('program.trim()') && form.includes("in page else"));
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

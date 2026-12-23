@@ -7684,6 +7684,9 @@ ask the owner. A matching answer withdraws
 the question. Arm both taint flags before seeding the conversation and
 pass only the address and pointers to the message. See W21 and TRIFECTA.
 
+**A task cannot name a page.** Only a schedule has an owner acceptance
+for an exact address. Keep that field off `Wait` and `wait_for`.
+
 **Run a custom check through code mode, with fewer reads.**
 `Agent::wait_checker` is available only to an agent that offers code mode.
 `Checker` uses `CodeTool::drive`, the preflighted interpreter and
@@ -10395,7 +10398,8 @@ acceptance writes the trigger** (design §Jobs from the web, step 4; ruling
 J2). `propose_job` writes `~/.mecha/job-proposals/`
 (`job_proposal::JobProposalStore`), never the trigger store. Its four fields
 are name, description, prompt and schedule. Only a conversation with
-`Agent::wait_checker` also gets `watching` and `program`. A shared agent
+`Agent::wait_checker` also gets `watching`, `program` and the optional
+`address`. A shared agent
 can outlive a change in one conversation's restrictions. Check code mode
 again when building the request and at program start. The sample's reads
 resolve in an empty folder standing in for the job's (`HostCalls::check`
@@ -10414,7 +10418,8 @@ older than this one cannot load a trigger that carries them**, which matters
 to a second machine sharing the store and to a rollback. Auto follows the
 follow-ups' rule through `review_policy::auto_accepts_job` and
 `proposed_jobs::settle_auto_lines`, with the same baseline, the same scope
-and the same refusal of a woken turn. **A job's runs start a fresh
+and the same refusal of a woken turn. A web address also needs a reading
+and a known proposal stamp without both taint flags set. **A job's runs start a fresh
 conversation, so a proposal accepted with nobody reading it carries its
 taint onto the job**: where it had read outside content and the acceptance
 was not the owner's hand, `job_proposal::trigger_for` sets
@@ -10431,11 +10436,14 @@ proposals and keeps the job an accepted one became, naming it in the report.
 **Review the same watch the clock will run.** A checked proposal uses
 `Checker::stable_reading` like a task wait. The result is outside if either
 sample read outside content. Keep its taint separate from the authorship
-stamp taken before dispatch. `Tool::capabilities_for` forecasts a check's
+stamp taken before the batch for ordinary proposals and just before
+sampling for web addresses. `Tool::capabilities_for` forecasts a check's
 reads for simultaneous sends and keeps a plain proposal clean. The job and
 the program get the first sample's reachable read names, including branches
 the samples missed. Never infer reach by searching program text. Refuse an
-empty set because `Trigger::tools` would then allow the usual full registry.
+empty set for ordinary checks because `Trigger::tools` would then allow
+the usual full registry. A page-only proposal can have zero reads.
+Its child gets only the interpreter and its model gets no tools.
 
 The live web offer sends only pending ids from this chat and turn after
 auto settles. Both cards read `proposed-jobs show --json`. Owner edits go
@@ -10854,9 +10862,67 @@ the store lock. Try it takes one. Neither sets the baseline. A new name
 with no existing workspace uses a private temporary directory until
 validation passes. Web save checks the file version again before writing.
 
-A chat proposal has already shown a reading. Under the proposal, trigger
-and run locks, `TriggerStore::seed_proposal` writes that reading and its
-taint before publishing the new trigger. Match the name separately (it
+**A page is a harness input.** Normalize `ScheduleCheck.address` at
+authoring. Require that exact spelling on disk and compare the whole check
+in both digests. The strict check table makes an older reader refuse
+either file. `Trigger::validate` enforces the 15-minute cron spacing on
+save and load. An addressed run takes only `Admission::for_check` reads,
+even when its check failed or the trigger tool list was empty. Both
+the check and job limit standing grants to the saved roots when bound.
+
+The child calls `builtin::page::fetch` inside the sample deadline before
+the interpreter starts. It uses the same pinned, no-redirect client as
+`http_fetch` with private addresses always blocked, automatic retries off
+and at most five same-host https redirects. Each hop is vetted anew.
+The page client sets two fixed headers on every hop. They carry no
+local version, platform or owner data. Leave `http_fetch` unchanged.
+
+```http
+User-Agent: Mozilla/5.0 (compatible; PageWatch/1.0)
+Accept: text/html, text/plain;q=0.9, */*;q=0.5
+```
+
+Require a successful text response and count at most 2 MiB while reading.
+Use the declared charset, then a byte order mark, then an HTML
+`<meta charset>` within the first 1,024 bytes, then UTF-8. Replace
+malformed sequences with U+FFFD. Check for NUL after decoding because
+UTF-16 can contain zero bytes even in ordinary text. Tokenize HTML
+without executing scripts or following links. Fail on empty text or
+more than 200,000 UTF-8 bytes after extraction. Truncation could hide a
+change. Bind this text to Monty's `page` input and mark the reading
+outside even if the program ignores it.
+Start the second sample on its own timer. Waiting for a private read to
+finish or succeed before sending another GET would expose that result.
+
+**Freeze authorship before sampling a page.** `Agent::dispatch` gates
+the whole batch first. It settles the calls preceding an addressed
+proposal, stamps `recorded_taint` from the live conversation and executes
+the proposal alone before starting later calls. This includes earlier
+host reads and actual outside results. Using the initial batch stamp
+would miss them. Using the capability forecast or the final conversation
+would count the page's own outside content. Other proposals keep the
+pre-batch stamp.
+
+`JobProposal::page_hold` requires the owner if both flags were set, the
+record was absent or unreadable, or the page was untried. A sampled
+address with neither or just one flag follows the existing auto rules.
+`settle_auto` hands the exact proposal it judged to the writer, which
+compares it under lock. The card and chat line use the same hold reason.
+An owner edit remains an explicit acceptance.
+
+**The preview has its own send gate.** `HostRequest::MayVisit` asks
+`Agent::check` about the exact GET with the live taint and sibling
+forecast and `Asking::Refuse`. A hook or an outbox route precludes a
+side-effect-free check. A cleared chat uses a fetch child and the
+conversation's usual read gate. Otherwise keep only the reach and no
+reading. `accept_watch` samples untried and changed addresses twice
+before publication, under the proposed ceiling, and checks the proposal
+again under lock. A failed sample leaves it pending. Never apply an old
+reading to an edited address.
+
+Once a chat proposal has a reading, `TriggerStore::seed_proposal` writes
+it and its taint under the proposal, trigger and run locks before
+publishing the new trigger. Match the name separately (it
 is the file stem) and compare the complete definition digest in the
 proposed zone, including the actual acceptance, creation time and job
 workspace. Carry over the sampled server bindings and standing grant
@@ -12615,7 +12681,9 @@ Decisions, each a bug if undone:
   question (`Question::taint`), a message between sessions
   (`MailboxMessage::taint`), a follow-up, a job proposal and the taint a
   trigger carries from one (`Trigger::prompt_taint`): a stored record
-  arms the axis it does not state. `Record::Taint` in a session file
+  arms the axis it does not state. For a proposed web address, an
+  incomplete stamp makes both axes unknown before this shim runs.
+  `Record::Taint` in a session file
   uses it too, for a checkpoint that is present: one stating a single
   axis reads the other as armed, on resume and in
   `TaintTimeline::covering`. No checkpoint at all is a different case

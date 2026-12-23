@@ -47,6 +47,9 @@ pub enum Cmd {
     /// Internal worker. The program and the schedule arrive on stdin.
     #[command(hide = true)]
     Check,
+    /// The network half of a chat's live check, already gated by the run.
+    #[command(hide = true)]
+    CheckPage,
     /// List triggers, when each next fires, and how the last run went (default).
     List,
 
@@ -166,6 +169,10 @@ pub struct AddArgs {
     #[arg(long, requires = "program_file")]
     pub watching: Option<String>,
 
+    /// Watch one public https page. The check receives its text as page.
+    #[arg(long, requires = "program_file")]
+    pub address: Option<String>,
+
     /// Run only on change. Read the check program from a file or - for stdin.
     #[arg(long, requires = "watching", value_name = "PATH")]
     pub program_file: Option<std::path::PathBuf>,
@@ -214,6 +221,13 @@ pub struct AddArgs {
 pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
     match args.cmd.unwrap_or(Cmd::List) {
         Cmd::List => list(),
+        Cmd::CheckPage => {
+            let (address, security): (String, mecha_core::config::SecurityConfig) =
+                serde_json::from_reader(std::io::stdin().lock())?;
+            let result = mecha_core::tool::builtin::page::fetch(&address, &security).await;
+            println!("{}", serde_json::to_string(&result)?);
+            Ok(())
+        }
         Cmd::Check => {
             let result = check_child()
                 .await
@@ -356,6 +370,7 @@ fn list() -> Result<()> {
         );
         if let Some(check) = &t.check {
             println!("{:22}watching {}", "", check.watching);
+            print!("{}", address_lines(check));
             if store.live_marker(&t.name)?.is_some_and(|m| m.checking) {
                 println!("{:22}checking", "");
             }
@@ -407,8 +422,9 @@ fn show(name: &str, last: bool) -> Result<()> {
     println!("  catch up    {}", t.catch_up);
     if let Some(check) = &t.check {
         println!(
-            "  watching    {}\n  program\n{}",
+            "  watching    {}\n{}  program\n{}",
             check.watching,
+            address_lines(check),
             indent(&check.program)
         );
         if store.live_marker(&t.name)?.is_some_and(|m| m.checking) {
@@ -712,7 +728,13 @@ async fn add(global: &GlobalOpts, a: AddArgs) -> Result<()> {
             .take((mecha_core::wait::PROGRAM_BYTES + 1) as u64)
             .read_to_string(&mut program)?;
         mecha_core::wait::validate_check(&watching, &program)?;
-        t.check = Some(ScheduleCheck { watching, program });
+        let mut check = ScheduleCheck {
+            watching,
+            program,
+            address: a.address,
+        };
+        check.normalize_address()?;
+        t.check = Some(check);
     }
     t.description = a.description;
     t.skills = a.skills.clone();
@@ -1141,6 +1163,43 @@ pub(crate) fn live_writer_checked(session: &str) -> anyhow::Result<Option<String
 
 type Sample = Result<(Reading, CheckReach), Failure>;
 
+pub(crate) fn address_lines(check: &ScheduleCheck) -> String {
+    let Some(address) = &check.address else {
+        return String::new();
+    };
+    let mut text = format!("  Web page    {address}\n");
+    if address.contains('?') {
+        text.push_str(
+            "  This address carries extra text after the ?; make sure none of it is about you.\n",
+        );
+    }
+    text
+}
+
+pub(crate) struct ProposalPage;
+
+#[async_trait::async_trait]
+impl mecha_core::tool::code::PageReader for ProposalPage {
+    async fn fetch(
+        &self,
+        address: &str,
+        security: &mecha_core::config::SecurityConfig,
+    ) -> Result<String, Failure> {
+        let input =
+            serde_json::to_string(&(address, security)).map_err(|_| Failure::Unavailable)?;
+        let mut cmd = tokio::process::Command::new(super::serve::json_child_exe());
+        cmd.args(["trigger", "check-page"]);
+        if let Some(dir) = super::serve::child_cwd() {
+            cmd.current_dir(dir);
+        }
+        let value =
+            super::serve::json_child_within(cmd, CHECK_CHILD_TIMEOUT.as_secs(), Some(&input))
+                .await
+                .map_err(|_| Failure::PageFetch)?;
+        serde_json::from_value(value).unwrap_or(Err(Failure::PageFetch))
+    }
+}
+
 /// Take the same gate as a task wait. A nonempty list limits reads. The
 /// interpreter itself is infrastructure, never a callable host function.
 fn check_options(t: &Trigger) -> Result<GlobalOpts> {
@@ -1197,9 +1256,10 @@ async fn run_sample(t: &Trigger, reach: Option<&CheckReach>) -> Result<Sample> {
     let prepared = setup::prepare_schedule_check(&opts, &check.program, reach).await?;
     Ok(prepared
         .agent
-        .run_check(
+        .run_schedule_check(
             &t.name,
             &check.program,
+            check.address.as_deref(),
             t.prompt_taint.unwrap_or_default(),
             reach,
         )
@@ -1224,7 +1284,17 @@ pub(super) async fn validate_schedule_check(
     claim: Option<&RunLock>,
     preview: bool,
 ) -> Result<Reading> {
+    Ok(validate_samples(t, claim, preview, None).await?.0)
+}
+
+pub(super) async fn validate_samples(
+    t: &Trigger,
+    claim: Option<&RunLock>,
+    preview: bool,
+    ceiling: Option<&CheckReach>,
+) -> Result<(Reading, CheckReach)> {
     use std::os::unix::fs::DirBuilderExt;
+    t.validate()?;
     let mut candidate = t.clone();
     let _scratch;
     if candidate.workspace.is_none() {
@@ -1239,13 +1309,33 @@ pub(super) async fn validate_schedule_check(
             _scratch.0.canonicalize()?
         });
     }
+    let ceiling =
+        ceiling.map(|c| c.for_schedule(candidate.workspace.as_deref().expect("preview workspace")));
+    if candidate.watches_page() && !preview {
+        // Even a failure or a slow private read in the first program
+        // must not choose whether or when the second request is made.
+        let sample = || sample_check(&candidate, ceiling.as_ref(), claim);
+        let (first, second) = tokio::join!(sample(), async {
+            tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+            sample().await
+        });
+        let (mut reading, reach) = first?;
+        let (again, second_reach) = second?;
+        anyhow::ensure!(
+            reading.text == again.text && reach == second_reach,
+            mecha_core::wait::UNSTABLE_CHECK
+        );
+        reading.taint.merge(again.taint);
+        reading.taint.untrusted = true;
+        return Ok((reading, reach));
+    }
     let (first, reach) = sample_check(&candidate, None, claim).await?;
     if !preview {
         tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
         let (again, _) = sample_check(&candidate, Some(&reach), claim).await?;
         anyhow::ensure!(first.text == again.text, mecha_core::wait::UNSTABLE_CHECK);
     }
-    Ok(first)
+    Ok((first, reach))
 }
 
 /// Delay creation of the durable workspace until all checks have passed.
@@ -1806,6 +1896,14 @@ fn first_turn(prompt: &str, carried: Option<String>) -> Message {
 }
 
 fn run_options(global: &GlobalOpts, t: &Trigger) -> GlobalOpts {
+    // Empty normally selects the default registry. A page-only proposal
+    // with no allowed reads must get only the interpreter in its child.
+    // restrict_to_check_reads removes the interpreter from the model.
+    let tools = if t.watches_page() && t.proposal.is_some() && t.tools.is_empty() {
+        vec!["code".into()]
+    } else {
+        t.tools.clone()
+    };
     GlobalOpts {
         provider: t.provider.clone().or_else(|| global.provider.clone()),
         model: t.model.clone().or_else(|| global.model.clone()),
@@ -1817,9 +1915,9 @@ fn run_options(global: &GlobalOpts, t: &Trigger) -> GlobalOpts {
         max_turns: t.max_turns,
         max_output_tokens: t.max_output_tokens,
         max_cost: t.max_cost_usd,
-        tools: t.tools.clone(),
+        tools_from_trigger: !tools.is_empty(),
+        tools,
         tool_profile: t.tool_profile,
-        tools_from_trigger: !t.tools.is_empty(),
         // Default closed: a scheduled run carries only the skills its file
         // names. See `Trigger::skills` for why this is the opposite of the
         // `tools` allowlist directly above it.
@@ -1981,6 +2079,11 @@ async fn run_agent(
             None
         }
     };
+    if t.watches_page() {
+        prepared
+            .agent
+            .restrict_to_check_reads(check.and_then(CheckPlan::reach));
+    }
     // After the insert, never before: `RunConfig::of` reads the registry at
     // call time, and the record must hold the surface the run had.
     session.append(&Record::Config(RunConfig::of(
@@ -2383,6 +2486,20 @@ mod tests {
     use clap::CommandFactory;
 
     #[test]
+    fn page_only_proposal_never_restores_the_default_tools() {
+        let mut t = Trigger::new("basket", "@hourly".parse().unwrap(), "Report");
+        t.proposal = Some("offer".into());
+        t.check = Some(ScheduleCheck {
+            address: Some("https://example.org/".into()),
+            watching: "stock".into(),
+            program: "page".into(),
+        });
+        assert_eq!(run_options(&GlobalOpts::default(), &t).tools, ["code"]);
+        t.check.as_mut().unwrap().address = None;
+        assert!(run_options(&GlobalOpts::default(), &t).tools.is_empty());
+    }
+
+    #[test]
     fn cli_takes_programs_only_from_files_or_stdin() {
         use clap::Parser;
         for verb in ["run", "--manual"] {
@@ -2436,17 +2553,18 @@ mod tests {
         .unwrap();
         request.check = Some(ProposedCheck {
             check: ScheduleCheck {
+                address: None,
                 watching: "cart count".into(),
                 program: "fs_list()".into(),
             },
-            reading: Reading {
+            reading: Some(Reading {
                 text: "six".into(),
                 tools: vec!["fs_list".into()],
                 taint: Taint {
                     private: true,
                     untrusted: false,
                 },
-            },
+            }),
             reach: serde_json::from_value(serde_json::json!({"check_tools":["fs_list"]})).unwrap(),
         });
         let p = proposals
@@ -2464,7 +2582,7 @@ mod tests {
         crate::commands::proposed_jobs::accept_as(
             &proposals,
             &store,
-            &p.id,
+            &p,
             job_proposal::Acceptance::Auto,
         )
         .unwrap();
@@ -2536,6 +2654,7 @@ mod tests {
         let mut t = morning();
         t.timezone = Some("UTC".into());
         t.check = Some(ScheduleCheck {
+            address: None,
             watching: "the count".into(),
             program: "'six'".into(),
         });
@@ -2615,6 +2734,7 @@ mod tests {
         let mut t = morning();
         t.no_mcp = true;
         t.check = Some(ScheduleCheck {
+            address: None,
             watching: "the count".into(),
             program: "'six'".into(),
         });
@@ -2657,6 +2777,7 @@ mod tests {
         t.workspace = Some(workspace.canonicalize().unwrap());
         t.no_mcp = true;
         t.check = Some(ScheduleCheck {
+            address: None,
             watching: "the count".into(),
             program: "'six'".into(),
         });

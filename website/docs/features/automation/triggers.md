@@ -30,12 +30,12 @@ there and then. To watch a local file, set the check up from the CLI.
 Tap **Accept** or **Edit**. The same offer waits in **Review → Proposals →
 Jobs**. If the chat read outside content, check the wording and program
 for instructions you didn't give. With **auto** on, your standing approval
-applies to watches too, even after reading mail. Each automatic run
-then keeps the chat’s outside-content warning.
+can apply to watches too. Web pages have extra conditions below.
+An automatically accepted job keeps the chat’s outside-content warning.
 
 Accept the watch as shown and 14 becomes the starting count. A check
 that still sees 14 uses no model. A change to 15 starts a run with both
-counts. An edited watch starts with no reading and runs at its first
+counts. An edited watch without a web page starts with no reading and runs at its first
 check. Use a plain schedule for a report at a set time. To continue
 one task when an event occurs, use a [task wait](/docs/features/automation/tasks#waiting-for-a-change).
 
@@ -48,6 +48,45 @@ reading. Both **Save** and `mecha trigger add` check twice a second apart
 and refuse a program whose answers differ. These tests never run the
 model or set the baseline. For a new schedule without an existing
 workspace, both readings use the same empty temporary directory.
+
+### Watch a web page
+
+Enter one public https address in **Web page**, or add `--address` on
+the command line. Leave at least 15 minutes between checks. For example,
+to hear when an item becomes available, use a program like this one.
+
+```python
+"In stock" if "In stock" in page else "Unavailable"
+```
+
+Choose words that appear on the page and use **Try it** to check the
+reading. Each sample visits the address once before the program runs.
+The program gets the text as `page`. It cannot change the request.
+The site sees the address, your IP and when you check. Pages that need
+a login or JavaScript are unsupported. Every visit uses the same
+PageWatch user agent and asks for HTML or plain text. The request
+includes no details about your machine or account in those headers.
+
+The response body can be up to 2 MiB. After decoding and removing HTML
+markup, the text must fit in 200,000 UTF-8 bytes. An empty page, a
+larger response, binary content or an unsuccessful response fails the
+check. If the site redirects to another host, open the address in a
+browser and use the address it ends at. The job has only the check’s
+reads and works from the two quoted readings when something changes.
+
+With **auto** on, mecha can accept a web watch it has already tried.
+Reading private data alone or outside content alone allows this. If
+the chat had read both, the address waits for you. Earlier reads in
+the same turn count. The page being
+tried does not count against its own proposal. If mecha cannot tell
+what the chat had read, or has not tried the page, it also waits.
+The card and the chat tell you why.
+
+Read the whole address, including anything after the question mark.
+Edit it if it contains information you don’t want to send. A chat can
+try the page only if it could fetch it directly without asking.
+Otherwise **Accept** visits it twice. Changing the address also takes
+two fresh readings. They must agree before the job is saved.
 
 ### Set up a check from the CLI
 
@@ -313,15 +352,16 @@ A conversation can *propose* a trigger, and that does not change who writes
 this directory. With [`followups`](/docs/reference/configuration) on, the
 `propose_job` tool records a proposal elsewhere (`~/.mecha/job-proposals/`):
 a name, a one-line description, a prompt, a schedule and optionally a
-check. Only your acceptance, in chat, in Review → Proposals → Jobs or with
-[`mecha proposed-jobs accept`](/docs/reference/cli#proposed-jobs), writes the
-trigger file, read-only and in a work directory of its own. A proposal cannot
+check. Accept in chat, in Review → Proposals → Jobs or with
+[`mecha proposed-jobs accept`](/docs/reference/cli#proposed-jobs). Acceptance
+creates a read-only job with its own work directory. A proposal cannot
 name tools or a permission mode, cannot run more often than hourly, and
 cannot replace a trigger that already exists.
 
-A chat's **auto** setting is your standing accept for that conversation, and
-it accepts a proposed job without showing it to you. Where the conversation
-had read outside content (mail, a web page, a document) nobody has read that
+A chat's **auto** setting accepts proposed jobs without showing them to
+you when the run finishes successfully. A web watch must also meet
+[the page conditions](#watch-a-web-page). Where the conversation had
+read outside content (mail, a web page, a document) nobody has read that
 prompt, so the trigger file records what the conversation had read
 (`prompt_taint`) and every run starts as one that has read outside content:
 it cannot send to an address a model chooses once your private data is in

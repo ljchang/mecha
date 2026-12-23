@@ -13,7 +13,38 @@ use std::sync::{
 #[serde(deny_unknown_fields)]
 pub struct ScheduleCheck {
     pub watching: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
     pub program: String,
+}
+
+impl ScheduleCheck {
+    pub fn normalize_address(&mut self) -> Result<()> {
+        if let Some(address) = &mut self.address {
+            *address = crate::tool::builtin::page::normalize(address)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        crate::wait::validate_check(&self.watching, &self.program)?;
+        if let Some(address) = &self.address {
+            let normalized = crate::tool::builtin::page::normalize(address)?;
+            anyhow::ensure!(
+                normalized == *address,
+                "Use the normalized web address {normalized}"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn validate_interval(&self, schedule: &crate::cron::Schedule) -> Result<()> {
+        anyhow::ensure!(
+            self.address.is_none() || schedule.quarter_hour_apart(),
+            "A schedule that visits a web page must leave at least 15 minutes between checks."
+        );
+        Ok(())
+    }
 }
 
 /// Only consecutive slots in the same schedule and zone share a row.
@@ -154,13 +185,17 @@ impl TriggerStore {
             // The real path, as every later check compares.
             .canonicalize()
             .context("The schedule's folder is missing")?;
+        let reading = sample
+            .reading
+            .as_ref()
+            .context("The web page has not been tried.")?;
         let state = State {
             definition: key,
             sampled: sampled_with(t)?,
             reach: Some(sample.reach.for_schedule(&workspace)),
             baseline: Some(Value {
-                text: sample.reading.text.clone(),
-                taint: sample.reading.taint,
+                text: reading.text.clone(),
+                taint: reading.taint,
             }),
             ..Default::default()
         };
@@ -330,7 +365,8 @@ impl CheckPlan {
         sample: Result<(Reading, CheckReach), Failure>,
     ) -> Result<Option<Notification>> {
         let mut bell = None;
-        let value = sample.and_then(|(reading, reach)| {
+        let value = sample.and_then(|(mut reading, reach)| {
+            reading.taint.untrusted |= t.watches_page();
             let text = result_text(&reading.text)?.to_owned();
             self.state.reach = Some(reach);
             Ok(Value {
@@ -435,6 +471,7 @@ mod tests {
         let mut t = Trigger::new("basket", "@hourly".parse().unwrap(), "Report the count");
         t.created_at = Some(at(-1));
         t.check = Some(ScheduleCheck {
+            address: None,
             watching: "the count".into(),
             program: "'six'".into(),
         });
@@ -468,6 +505,62 @@ mod tests {
     }
 
     #[test]
+    fn page_clock_and_wire_survive_pause_and_refuse_incompatible_files() {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct PreviousCheck {
+            #[serde(rename = "watching")]
+            _watching: String,
+            #[serde(rename = "program")]
+            _program: String,
+        }
+        let (_home, store, mut t) = fixture();
+        let old = serde_json::to_value(t.check.as_ref().unwrap()).unwrap();
+        assert!(old.get("address").is_none());
+        assert!(serde_json::from_value::<PreviousCheck>(old).is_ok());
+        let address = "https://example.org/status?q=x";
+        t.check.as_mut().unwrap().address = Some(address.into());
+        t.schedule = "*/15 * * * *".parse().unwrap();
+        store.save(&t, false).unwrap();
+        store.pause().unwrap();
+        store.resume().unwrap();
+        let saved = store.get(&t.name).unwrap();
+        assert_eq!(t.check, saved.check);
+        assert!(serde_json::from_value::<PreviousCheck>(
+            serde_json::to_value(&saved.check).unwrap()
+        )
+        .is_err());
+        let mut check = plan(&store, &t, &claim(&store, &t, 0));
+        check
+            .sample(&store, &t, sample("status", Taint::default()))
+            .unwrap();
+        assert!(check.opening(&t).0.untrusted);
+        assert!(store
+            .check_state(&t, chrono_tz::UTC)
+            .unwrap()
+            .pending
+            .is_some());
+        t.check.as_mut().unwrap().address = Some(format!("{address}y"));
+        assert!(store
+            .check_state(&t, chrono_tz::UTC)
+            .unwrap()
+            .pending
+            .is_none());
+        for cron in ["*/14 * * * *", "1,59 * * * *", "0,50 0,23 * * *"] {
+            t.schedule = cron.parse().unwrap();
+            assert!(store
+                .save(&t, false)
+                .unwrap_err()
+                .to_string()
+                .contains("15 minutes"));
+            fs::write(store.path_of(&t.name), toml::to_string(&t).unwrap()).unwrap();
+            assert!(format!("{:#}", store.get(&t.name).unwrap_err()).contains("15 minutes"));
+        }
+        t.check.as_mut().unwrap().address = None;
+        store.save(&t, false).unwrap();
+    }
+
+    #[test]
     fn no_check_changes_neither_the_file_nor_the_fire() {
         let (_home, store, mut t) = fixture();
         t.check = None;
@@ -487,6 +580,7 @@ mod tests {
             ("a", " ".into()),
         ] {
             t.check = Some(ScheduleCheck {
+                address: None,
                 watching: watching.into(),
                 program,
             });

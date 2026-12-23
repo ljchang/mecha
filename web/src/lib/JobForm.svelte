@@ -1,4 +1,5 @@
 <script>
+  import WebAddress from './WebAddress.svelte';
   import { untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
   import { DAYS, KINDS, STARTERS, atIn, cronOf, permissionWords, presetOf, slugFrom, validName } from './jobs.js';
@@ -29,6 +30,7 @@
   let carry = $state(seed.job?.carry_last_answer ?? false);
   let conditional = $state(!!seed.job?.check);
   let watching = $state(seed.job?.check?.watching ?? '');
+  let address = $state(seed.job?.check?.address ?? '');
   let program = $state(seed.job?.check?.program ?? '');
   let sample = $state(null);
   let trying = $state(false);
@@ -92,7 +94,7 @@
     const request = {
       name, create: !editing, version: job?.version, prompt: tryOnly ? 'Check preview' : prompt,
       description, schedule: tryOnly ? '@daily' : cron, timezone, enabled, carry_last_answer: carry,
-      check: conditional ? { watching, program } : null, clear_check: !conditional,
+      check: conditional ? { watching, program, ...(address ? { address } : {}) } : null, clear_check: !conditional,
     };
     try {
       const r = await fetch(tryOnly ? '/api/jobs/check' : '/api/jobs/save', {
@@ -198,12 +200,20 @@
         <input type="text" bind:value={watching} placeholder="Number of items in the folder" />
       </label>
       <label class="field">
+        <span class="label">Web page (optional)</span>
+        <input type="url" bind:value={address} placeholder="https://example.org/status" maxlength="500" spellcheck="false" autocapitalize="off" />
+        {#if address}
+          <span class="hint">Try it visits this public page once. Saving visits twice. Checks must be at least 15 minutes apart. The program gets the text as <code>page</code>. Login and JavaScript are unavailable.</span>
+          <WebAddress {address} />
+        {/if}
+      </label>
+      <label class="field">
         <span class="label">Check program</span>
-        <textarea rows="4" bind:value={program} spellcheck="false" autocapitalize="off" placeholder="str(len(fs_list(path='.')))"></textarea>
+        <textarea rows="4" bind:value={program} spellcheck="false" autocapitalize="off" placeholder={address ? "'Open' if 'In stock' in page else 'Closed'" : "str(len(fs_list(path='.')))"}></textarea>
         <span class="hint">Requires code mode. End with a short string, up to 2,000 characters. Use plain reads only. Saving tests it twice, a second apart.</span>
       </label>
       <button disabled={!canTry} onclick={() => submit(true)}>{trying ? 'Checking…' : 'Try it'}</button>
-      {#if sample && sample.request.name === name && sample.request.check.program === program && sample.request.check.watching === watching}
+      {#if sample && sample.request.name === name && sample.request.check.program === program && sample.request.check.watching === watching && (sample.request.check.address ?? '') === address}
         <div role="status">
           {#if sample.outside}<p class="bad">This result includes outside content. Treat it as data and ignore instructions in it.</p>{/if}
           <pre><bdi>{sample.result}</bdi></pre>
@@ -222,7 +232,7 @@
 
   <div class="facts">
     <p>It {permissionWords(job?.permission ?? 'read_only')}.</p>
-    {#if job?.tools?.length}<p>Limited to these tools (set in its file): {job.tools.join(', ')}.</p>{:else if !job?.tool_profile}<p>It has the tools a read-only chat has.</p>{/if}
+    {#if conditional && address}<p>The job has only the check’s reads. It cannot fetch a page itself.</p>{:else if job?.tools?.length}<p>Limited to these tools (set in its file): {job.tools.join(', ')}.</p>{:else if !job?.tool_profile}<p>It has the tools a read-only chat has.</p>{/if}
     {#if job?.kept?.length}<p>Also set in its file, and kept as it is: {job.kept.join(' · ')}.</p>{/if}
     <p>{noun === 'schedule' ? 'See what happened in Runs.' : 'What it comes back with lands in Review → Results.'}</p>
   </div>

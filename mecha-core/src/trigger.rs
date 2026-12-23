@@ -555,6 +555,10 @@ impl Trigger {
         Ok(())
     }
 
+    pub fn watches_page(&self) -> bool {
+        self.check.as_ref().is_some_and(|c| c.address.is_some())
+    }
+
     /// Everything that can be wrong with a trigger before it ever runs.
     ///
     /// Called on load, so a typo surfaces on `mecha trigger list` at a
@@ -562,7 +566,8 @@ impl Trigger {
     pub fn validate(&self) -> Result<()> {
         Self::valid_name(&self.name)?;
         if let Some(check) = &self.check {
-            crate::wait::validate_check(&check.watching, &check.program)?;
+            check.validate()?;
+            check.validate_interval(&self.schedule)?;
         }
         anyhow::ensure!(
             !self.prompt.trim().is_empty(),

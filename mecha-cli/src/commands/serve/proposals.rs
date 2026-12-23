@@ -448,6 +448,10 @@ async fn decide(store: &str, id: &str, accepting: bool, body: DecideBody) -> Res
             return (StatusCode::BAD_REQUEST, "Edits need a job acceptance.").into_response();
         }
         argv.insert(src.accept.len(), "--edit-stdin".into());
+    } else if accepting && store == "proposedjobs" {
+        // Older cards did not display addresses. Check under the same
+        // proposal lock as the decision, even for an unedited acceptance.
+        argv.insert(src.accept.len(), "--without-address".into());
     }
     match run_with_edit(&src, &argv, body.edit).await {
         // A zero exit is not the graph's answer — see `graph_item_failed`.

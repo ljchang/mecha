@@ -3695,7 +3695,9 @@ pub fn register_proposed_jobs(
                 Arc::new(mecha_core::clock::SystemClock),
                 cfg.agent.timezone(),
             )
-            .with_checker(agent.wait_checker());
+            .with_checker(agent.wait_checker().map(|checker| {
+                checker.with_page_reader(Arc::new(crate::commands::trigger::ProposalPage))
+            }));
             agent.registry_mut().insert(Arc::new(tool));
             None
         }

@@ -1,7 +1,8 @@
 <script>
+  import WebAddress from './WebAddress.svelte';
   import { apiFetch as fetch } from './api.js';
   import { scheduleWords } from './jobs.js';
-  import { watchDecision, watchEdit } from './watch-proposal.js';
+  import { reviewAddress, watchDecision, watchEdit } from './watch-proposal.js';
   import { untrack } from 'svelte';
 
   let { card, ondecide = () => {} } = $props();
@@ -12,7 +13,12 @@
   let error = $state('');
   let busy = $state(false);
   let result = $state('');
+  const address = $derived(reviewAddress(card, fields));
   const changed = $derived(!!card.edit && watchEdit(card, fields) !== null);
+
+  const resample = $derived(address && (card.reading == null || address !== card.edit.address
+    || fields.program !== card.edit.program || fields.name !== card.edit.name
+    || fields.tools.length !== card.edit.tools.length));
 
   async function decide(accepting) {
     if (busy || !card.pending) return;
@@ -38,12 +44,23 @@
   <div role="status">{result}</div>
 {:else}
   <article>
-    {#if card.armed}
-      <p class="warning">This conversation read outside content. Check what mecha will watch, the prompt and every line of the program before accepting.</p>
+    {#if card.address_hold || card.armed}
+      <p class="warning">{card.address_hold || 'This conversation read outside content.'} Check what mecha will watch, the prompt and every line of the program before accepting.</p>
     {/if}
+    {#snippet page()}
+      {#if address}
+        <div><strong>Web page</strong><WebAddress {address} />
+          {#if card.reading == null || address !== card.edit.address}
+            <p>mecha has not visited this page yet. It will when you accept.</p>
+          {/if}
+        </div>
+      {/if}
+    {/snippet}
     {#if editing}
       <fieldset disabled={busy}>
         <label>Watching<input bind:value={fields.watching} maxlength="300" /></label>
+        <label>Web page (optional)<input bind:value={fields.address} maxlength="500" spellcheck="false" autocapitalize="off" /></label>
+        {@render page()}
         <label>Schedule (cron)<input bind:value={fields.schedule} /></label>
         <label>Time zone<input bind:value={fields.timezone} /></label>
         <label>When it changes<textarea rows="4" bind:value={fields.prompt}></textarea></label>
@@ -57,14 +74,15 @@
       </fieldset>
     {:else}
       <div><strong>Watching</strong><h3>{fields.watching}</h3></div>
+      {@render page()}
       <div><strong>How often</strong>{scheduleWords(fields.schedule)} · {fields.timezone}</div>
       <div><strong>When it changes</strong><p>{fields.prompt}</p></div>
-      <div><strong>What it saw when mecha tried it{card.outside ? ' · outside content' : ''}</strong><pre>{card.reading}</pre></div>
+      {#if card.reading != null}<div><strong>What it saw when mecha tried it{card.outside ? ' · outside content' : ''}</strong><pre>{card.reading}</pre></div>{/if}
       <details><summary>Show the check</summary><pre>{fields.program}</pre></details>
       <div><strong>What it may read</strong>{card.reads}<p class="code">{fields.tools.join(', ')}</p></div>
       <small>{fields.name} · {fields.description}</small>
     {/if}
-    <small>{changed ? 'You changed it, so it runs once at its first check.' : 'Nothing runs until this changes.'} If a check fails, it runs anyway and says so. It can only read.</small>
+    <small>{resample ? 'Accept checks twice and saves only a stable reading.' : changed ? 'You changed it, so it runs once at its first check.' : 'Nothing runs until this changes.'} If a check fails, it runs anyway and says so. It can only read.</small>
     {#if error}<p class="warning" role="alert">{error}</p>{/if}
     {#if !card.pending}
       <p>Already decided.</p>
@@ -76,7 +94,7 @@
       </div>
     {:else}
       <div class="actions">
-        <button class="primary" disabled={busy || !fields.tools.length} onclick={() => decide(true)}>
+        <button class="primary" disabled={busy || (!address && !fields.tools.length)} onclick={() => decide(true)}>
           {busy ? 'Saving…' : editing ? 'Accept edits' : 'Accept'}
         </button>
         {#if editing}

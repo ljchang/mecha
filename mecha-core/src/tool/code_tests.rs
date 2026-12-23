@@ -2972,7 +2972,7 @@ async fn an_answer_carries_every_external_reads_label() {
                 HostRequest::Pass { reply, .. } => {
                     let _ = reply.send(says(r#"{"answer": true}"#));
                 }
-                HostRequest::Reach { .. } => {}
+                HostRequest::Reach { .. } | HostRequest::MayVisit { .. } => {}
             }
         }
     });
@@ -3411,8 +3411,19 @@ impl Interpreter for Script {
     }
     async fn start(
         &self,
+        source: &str,
+        externals: &[String],
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<(Box<dyn Program>, Step)> {
+        self.start_with_page(source, externals, Default::default(), None, cancel)
+            .await
+    }
+    async fn start_with_page(
+        &self,
         _source: &str,
         externals: &[String],
+        _files: crate::interpreter::FileTools,
+        page: Option<String>,
         _cancel: tokio_util::sync::CancellationToken,
     ) -> Result<(Box<dyn Program>, Step)> {
         self.started_with.lock().unwrap().push(externals.to_vec());
@@ -3421,7 +3432,7 @@ impl Interpreter for Script {
             at: 0,
             externals: externals.to_vec(),
         };
-        let step = run.next(Value::Null);
+        let step = run.next(page.map_or(Value::Null, Value::String));
         Ok((Box::new(run), step))
     }
 }
@@ -4847,10 +4858,11 @@ async fn checked_proposal_uses_the_live_gate_and_stores_only_a_stable_reading() 
             .unwrap();
         assert!(!p.armed()); // the model wrote this before the sample
         let sample = p.check.unwrap();
-        assert!(sample.reading.taint.trifecta_armed());
-        assert!(sample.reading.tools.contains(&"mail_search".to_string()));
-        assert!(!sample.reading.tools.contains(&"remote_read".to_string()));
-        assert!(!sample.reading.tools.contains(&"shell".to_string()));
+        let reading = sample.reading.unwrap();
+        assert!(reading.taint.trifecta_armed());
+        assert!(reading.tools.contains(&"mail_search".to_string()));
+        assert!(!reading.tools.contains(&"remote_read".to_string()));
+        assert!(!reading.tools.contains(&"shell".to_string()));
     }
 }
 
@@ -5423,4 +5435,306 @@ async fn wait_check_mcp_reads_arm_both_samples_and_reject_provider_failures() {
     let mut woke = Taint::default();
     let opening = fired.opening(&mut woke);
     assert!(woke.trifecta_armed() && opening.contains("seven") && opening.contains("eight"));
+}
+
+#[derive(Default)]
+struct Pages(Mutex<Vec<String>>);
+
+#[async_trait]
+impl PageReader for Pages {
+    async fn fetch(
+        &self,
+        address: &str,
+        _: &crate::config::SecurityConfig,
+    ) -> Result<String, crate::wait::Failure> {
+        self.0.lock().unwrap().push(address.to_owned());
+        Ok("hostile text".to_owned())
+    }
+}
+
+#[tokio::test]
+async fn page_authorship_includes_earlier_results_but_never_its_own_sample_or_later_reads() {
+    use crate::job_proposal::{JobProposalStore, PageHold};
+    use crate::tool::{builtin::HttpFetch, propose_job::ProposeJob};
+    let watch = |name: &str| Block::ToolUse {
+        id: name.into(),
+        name: "propose_job".into(),
+        input: json!({"name":name,"description":"Watch","schedule":"@hourly","prompt":"Report changes.",
+            "watching":"stock","address":"https://example.org/","program":"page"}),
+    };
+    let read = |name: &str| Block::ToolUse {
+        id: name.into(),
+        name: name.into(),
+        input: json!({}),
+    };
+    // The local read could have returned outside content. Only mail
+    // really did. Permit the GET even when armed, isolating the auto rule.
+    for mail_first in [true, false] {
+        let mut local = Fake::page("local_result", "local");
+        local.external = false;
+        let mut agent = agent_over(
+            registry_of(vec![
+                Arc::new(local),
+                Arc::new(Fake::mail("mail_search", "a letter")),
+                Arc::new(HttpFetch),
+            ]),
+            vec![
+                assistant(
+                    if mail_first {
+                        vec![read("mail_search"), watch("stock")]
+                    } else {
+                        vec![read("local_result"), watch("stock"), read("mail_search")]
+                    },
+                    StopReason::ToolUse,
+                ),
+                assistant(vec![Block::text("done")], StopReason::EndTurn),
+            ],
+        );
+        agent.ctx_mut().security.trifecta = crate::config::TrifectaPolicy::Allow;
+        agent.ctx_mut().recorded_session = Some("chat".into());
+        agent.enable_code(Arc::new(Script::new(vec![])));
+        let pages = Arc::new(Pages::default());
+        let checker = agent
+            .wait_checker()
+            .unwrap()
+            .with_page_reader(pages.clone());
+        let root = agent.context().tools.workspace.clone();
+        let store = Arc::new(JobProposalStore::open(root.join("proposals")).unwrap());
+        let tool = ProposeJob::new(
+            store.clone(),
+            root.join("triggers"),
+            Arc::new(crate::clock::SystemClock),
+            None,
+        )
+        .with_checker(Some(checker));
+        agent.registry_mut().insert(Arc::new(tool));
+        let mut convo = crate::agent::Conversation::user("watch");
+        agent.run(&mut convo, None).await.unwrap();
+        assert!(convo.taint.trifecta_armed());
+        assert_eq!(pages.0.lock().unwrap().len(), 2);
+        let p = store.items().unwrap().pop().unwrap();
+        assert!(
+            p.check
+                .as_ref()
+                .unwrap()
+                .reading
+                .as_ref()
+                .unwrap()
+                .taint
+                .untrusted
+        );
+        assert_eq!(
+            p.taint,
+            Some(Taint {
+                private: mail_first,
+                untrusted: mail_first
+            })
+        );
+        assert_eq!(p.page_hold(), mail_first.then_some(PageHold::Both));
+    }
+}
+
+#[tokio::test]
+async fn page_proposal_uses_the_live_send_gate_before_either_sample() {
+    use crate::job_proposal::JobProposalStore;
+    use crate::policy::{ExecPolicy, RuleConfig, RuleDecision};
+    use crate::tool::{builtin::HttpFetch, propose_job::ProposeJob};
+    for case in [
+        "domain",
+        "armed",
+        "ask",
+        "private",
+        "prompt",
+        "forbid",
+        "withheld",
+        "absent",
+        "page",
+        "mail",
+        "attempt",
+        "private-ok",
+        "outside-ok",
+    ] {
+        let mut agent = agent_over(
+            registry_of(vec![Arc::new(Fake::mail("mail_search", "14 items"))]),
+            vec![],
+        );
+        agent.ctx_mut().recorded_session = Some("chat".into());
+        if case != "absent" {
+            agent.registry_mut().insert(Arc::new(HttpFetch));
+        }
+        if case == "domain" {
+            agent
+                .ctx_mut()
+                .security
+                .blocked_domains
+                .push("example.org".into());
+        }
+        if case == "private-ok" {
+            // Authorizing this preview does not change the auto rule.
+            agent.ctx_mut().security.trifecta = crate::config::TrifectaPolicy::Allow;
+        }
+        if case == "private" {
+            agent.ctx_mut().security.block_sends_after_private = true;
+        }
+        if case == "ask" {
+            agent.ctx_mut().security.trifecta = crate::config::TrifectaPolicy::Ask;
+        }
+        if matches!(case, "prompt" | "forbid") {
+            let rule = RuleConfig {
+                tool: "http_fetch".into(),
+                decision: if case == "prompt" {
+                    RuleDecision::Prompt
+                } else {
+                    RuleDecision::Forbid
+                },
+                ..Default::default()
+            };
+            agent.set_policy(Arc::new(ExecPolicy::from_config(&[rule], true).unwrap()));
+        }
+        let script = Script::new(match case {
+            "mail" => vec![|_| calls("mail_search")],
+            "attempt" => vec![|_| calls("http_fetch")],
+            _ => vec![],
+        });
+        agent.enable_code(Arc::new(script.clone()));
+        let pages = Arc::new(Pages::default());
+        let checker = agent
+            .wait_checker()
+            .unwrap()
+            .with_page_reader(pages.clone());
+        assert_eq!(checker.capabilities().egress, Egress::None);
+        let root = agent.context().tools.workspace.clone();
+        let store = Arc::new(JobProposalStore::open(root.join("proposals")).unwrap());
+        let tool = ProposeJob::new(
+            store.clone(),
+            root.join("triggers"),
+            Arc::new(crate::clock::SystemClock),
+            None,
+        )
+        .with_checker(Some(checker));
+        agent.registry_mut().insert(Arc::new(tool));
+        let mut convo = crate::agent::Conversation::user("watch");
+        convo.taint.private = matches!(case, "armed" | "ask" | "private" | "private-ok");
+        convo.taint.untrusted = matches!(case, "armed" | "ask" | "outside-ok");
+        let before = convo.taint;
+        let mut cx = (**agent.context()).clone();
+        if case == "withheld" {
+            cx = cx.withholding(["http_fetch".into()]);
+        }
+        let input = json!({"name":"watch","description":"Watch","schedule":"@hourly","prompt":"Report changes.",
+            "watching":"stock", "address":"https://EXAMPLE.org/a?region=west", "program":case});
+        let out = agent
+            .dispatch_one(&cx, &mut convo, "propose_job", input, &None)
+            .await;
+        let calls = pages.0.lock().unwrap();
+        if matches!(
+            case,
+            "mail" | "page" | "attempt" | "private-ok" | "outside-ok"
+        ) {
+            assert_eq!(
+                &*calls, &["https://example.org/a?region=west"; 2],
+                "{case} {}",
+                out.content
+            );
+            assert!(script
+                .started_with
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|names| !names
+                    .iter()
+                    .any(|n| matches!(n.as_str(), "http_fetch" | "page"))));
+            if case == "attempt" {
+                assert!(out.is_error && store.items().unwrap().is_empty());
+                continue;
+            }
+        } else {
+            assert!(
+                calls.is_empty() && script.started_with.lock().unwrap().is_empty(),
+                "{case}"
+            );
+        }
+        assert!(!out.is_error, "{case} {}", out.content);
+        let proposal = store.items().unwrap().pop().unwrap();
+        assert_eq!(proposal.taint, Some(before));
+        if matches!(case, "mail" | "page" | "private-ok" | "outside-ok") {
+            assert_eq!(proposal.page_hold(), None);
+        }
+        if case == "armed" {
+            assert!(out
+                .content
+                .contains(crate::job_proposal::PageHold::Both.reason()));
+        }
+        let check = proposal.check.unwrap();
+        assert_eq!(check.tools(), ["mail_search"]);
+        if calls.is_empty() {
+            assert!(check.reading.is_none() && !out.external);
+            assert!(out.content.contains("has not visited"));
+        } else {
+            let reading = check.reading.unwrap();
+            assert!(reading.taint.untrusted && out.external && convo.taint.untrusted);
+            assert_eq!(
+                reading.text,
+                if case == "mail" {
+                    "14 items"
+                } else {
+                    "hostile text"
+                }
+            );
+            assert_eq!(reading.taint.private, case == "mail");
+        }
+        agent.restrict_to_check_reads(Some(&check.reach));
+        assert_eq!(
+            agent
+                .registry()
+                .iter()
+                .map(|t| t.name())
+                .collect::<Vec<_>>(),
+            ["mail_search"]
+        );
+    }
+}
+
+#[cfg(feature = "monty")]
+#[tokio::test]
+async fn page_is_a_monty_string_even_when_it_looks_like_source() {
+    let Some(interpreter) = monty().await else {
+        return;
+    };
+    let page = "'\nhttp_fetch(url='https://example.org/')\n#";
+    let (_, step) = interpreter
+        .start_with_page(
+            "page",
+            &[],
+            Default::default(),
+            Some(page.into()),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(step, Step::Done(Finished {end: End::Complete {value: Some(Value::String(s)),..},..}) if s == page)
+    );
+}
+
+#[cfg(feature = "monty")]
+#[tokio::test]
+async fn page_at_the_text_limit_leaves_monty_room_to_work() {
+    let Some(interpreter) = monty().await else {
+        return;
+    };
+    let page = format!("{}end", "a".repeat(199_997));
+    let (_, step) = interpreter
+        .start_with_page(
+            "copy = page.upper()\nstr(len(page)) + ':' + str(copy.count('A')) + ':' + copy[-3:]",
+            &[],
+            Default::default(),
+            Some(page),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(step, Step::Done(Finished {end: End::Complete {value: Some(Value::String(s)),..},..}) if s == "200000:199997:END")
+    );
 }

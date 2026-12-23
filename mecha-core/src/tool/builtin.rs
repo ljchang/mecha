@@ -1026,6 +1026,8 @@ async fn drain_capped(
     (kept, total)
 }
 
+pub mod page;
+
 pub struct HttpFetch;
 
 #[async_trait]
@@ -1096,9 +1098,9 @@ pub(crate) enum Fetched {
 
 /// The client one vetted hop is made with: no redirect followed, and the
 /// connection pinned to the addresses `check_url` passed.
-fn vetted_client(
+fn vetted_client_builder(
     vetted: Option<&(String, Vec<std::net::SocketAddr>)>,
-) -> reqwest::Result<reqwest::Client> {
+) -> reqwest::ClientBuilder {
     let mut builder = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
         // Following a redirect re-opens everything check_url just closed:
@@ -1119,7 +1121,13 @@ fn vetted_client(
             // before.
             .no_proxy();
     }
-    builder.build()
+    builder
+}
+
+fn vetted_client(
+    vetted: Option<&(String, Vec<std::net::SocketAddr>)>,
+) -> reqwest::Result<reqwest::Client> {
+    vetted_client_builder(vetted).build()
 }
 
 /// One GET of `url`, vetted by `check_url` and pinned to the addresses that
@@ -1234,6 +1242,23 @@ pub(crate) async fn fetch_vetted(url: &str, ctx: &ToolCtx) -> Result<Fetched> {
     }))
 }
 
+/// Also checked before a chat offers a sample, without doing DNS.
+pub(super) fn check_domain(host: &str, policy: &crate::config::SecurityConfig) -> Result<()> {
+    let matches = |pattern: &str| {
+        let pattern = pattern.trim_start_matches('.').to_ascii_lowercase();
+        host == pattern || host.ends_with(&format!(".{pattern}"))
+    };
+
+    if policy.blocked_domains.iter().any(|d| matches(d)) {
+        anyhow::bail!("{host} is on the blocked-domain list");
+    }
+    if !policy.allowed_domains.is_empty() && !policy.allowed_domains.iter().any(|d| matches(d)) {
+        anyhow::bail!("{host} is not on the allowed-domain list");
+    }
+
+    Ok(())
+}
+
 /// Refuse a URL before any packet leaves. Model output decides where this
 /// request goes, so "it's just a GET" is not a defense: the LAN, localhost,
 /// and cloud metadata endpoints are all reachable from here by default.
@@ -1257,17 +1282,7 @@ async fn check_url(
         .to_ascii_lowercase();
 
     let policy = &ctx.security;
-    let matches = |pattern: &str| {
-        let pattern = pattern.trim_start_matches('.').to_ascii_lowercase();
-        host == pattern || host.ends_with(&format!(".{pattern}"))
-    };
-
-    if policy.blocked_domains.iter().any(|d| matches(d)) {
-        anyhow::bail!("{host} is on the blocked-domain list");
-    }
-    if !policy.allowed_domains.is_empty() && !policy.allowed_domains.iter().any(|d| matches(d)) {
-        anyhow::bail!("{host} is not on the allowed-domain list");
-    }
+    check_domain(&host, policy)?;
 
     if policy.block_private_ips {
         // Resolve first and check every address: a hostname under the

@@ -543,6 +543,9 @@ pub(super) fn apply(t: &mut Trigger, body: &SaveBody, fallback: Option<Tz>) -> R
     }
     if body.clear_check || body.check.is_some() {
         t.check = body.check.clone();
+        if let Some(check) = &mut t.check {
+            check.normalize_address().map_err(|e| e.to_string())?;
+        }
     }
     t.validate().map_err(|e| format!("{e:#}"))
 }
@@ -1232,6 +1235,7 @@ echo '{"Ok":[{"text":"'"$value"'","tools":[],"taint":{"private":true,"untrusted"
         let mut t = Trigger::new("basket", "* * * * *".parse().unwrap(), "Count");
         t.created_at = Some(Utc::now() - chrono::Duration::minutes(5));
         t.check = Some(ScheduleCheck {
+            address: None,
             watching: "the count".into(),
             program: "'six'".into(),
         });
@@ -1321,6 +1325,7 @@ exec sleep 30"#,
         let store = TriggerStore::open_default().unwrap();
         let mut t = Trigger::new("basket", "@hourly".parse().unwrap(), "Count");
         t.check = Some(ScheduleCheck {
+            address: None,
             watching: "the count".into(),
             program: "'six'".into(),
         });
@@ -1389,6 +1394,45 @@ exit 1"#,
     }
 
     #[tokio::test]
+    async fn page_form_and_cli_refuse_fast_clocks_before_sampling() {
+        use clap::Parser;
+        let _home = crate::testenv::HomeGuard::new("web-check-clock");
+        let dir = mecha_core::testdir::TestDir::new("page-form");
+        let program = dir.join("program");
+        std::fs::write(&program, "page").unwrap();
+        let address = "https://EXAMPLE.org/status";
+        let body = serde_json::json!({"name":"basket","create":true,"schedule":"*/10 * * * *","prompt":"Report",
+            "check":{"program":"page","watching":"status","address":address}});
+        let (status, text) = post("/api/jobs/save", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(text.contains("15 minutes"), "{text}");
+        let cli = crate::Cli::try_parse_from([
+            "mecha",
+            "trigger",
+            "add",
+            "basket",
+            "--schedule",
+            "*/10 * * * *",
+            "--prompt",
+            "Report",
+            "--address",
+            address,
+            "--watching",
+            "status",
+            "--program-file",
+            program.to_str().unwrap(),
+        ])
+        .unwrap();
+        let crate::Command::Trigger(args) = cli.command else {
+            panic!()
+        };
+        let err = crate::commands::trigger::execute(&cli.global, args)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("15 minutes"), "{err}");
+    }
+
+    #[tokio::test]
     async fn trigger_add_refuses_the_same_unstable_pair_without_installing_anything() {
         use clap::Parser;
         let home = crate::testenv::HomeGuard::new("clock-add");
@@ -1448,6 +1492,7 @@ echo '{"Ok":[{"text":"'"$n"'","tools":[],"taint":{"private":false,"untrusted":fa
         let store = TriggerStore::open_default().unwrap();
         let mut t = Trigger::new("basket", "@hourly".parse().unwrap(), "Count");
         t.check = Some(ScheduleCheck {
+            address: None,
             watching: "the count".into(),
             program: "'six'".into(),
         });
@@ -1487,6 +1532,7 @@ echo '{"Ok":[{"text":"'"$n"'","tools":[],"taint":{"private":false,"untrusted":fa
         let mut t = Trigger::new("basket", "@hourly".parse().unwrap(), "Count");
         t.timezone = Some("UTC".into());
         t.check = Some(ScheduleCheck {
+            address: None,
             watching: "the count".into(),
             program: "'six'".into(),
         });

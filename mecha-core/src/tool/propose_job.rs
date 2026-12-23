@@ -79,7 +79,9 @@ impl ProposeJob {
     }
 
     fn checked(input: &Value) -> bool {
-        input.get("watching").is_some() || input.get("program").is_some()
+        input.get("watching").is_some()
+            || input.get("program").is_some()
+            || input.get("address").is_some()
     }
 
     async fn sample(&self, input: &Value, ctx: &ToolCtx) -> Result<job_proposal::ProposedCheck> {
@@ -96,7 +98,16 @@ impl ProposeJob {
         };
         let watching = field("watching")?.to_owned();
         let program = field("program")?.to_owned();
-        let check = crate::trigger::ScheduleCheck { watching, program };
+        let address = input
+            .get("address")
+            .map(|_| field("address").map(str::to_owned))
+            .transpose()?;
+        let mut check = crate::trigger::ScheduleCheck {
+            watching,
+            program,
+            address,
+        };
+        check.normalize_address()?;
         job_proposal::ProposedCheck::validate_source(&check)?;
         // Tried where the job will run it. A file in this conversation's
         // folder would read well here and fail at every slot.
@@ -105,31 +116,40 @@ impl ProposeJob {
             workspace: folder.0.clone(),
             ..ctx.clone()
         };
-        let reading = checker
-            .stable_reading(&check.program, &ctx)
-            .await
-            .map_err(|e| {
-                let why = e.to_string();
-                if why.contains(crate::wait::Failure::LocalRead.reason()) {
-                    e.context(
-                        "The check is tried in the job's own folder, which starts empty: a file \
+        let reading = if let Some(address) = &check.address {
+            if let Some(reach) = checker.proposal_reach(&ctx, address).await? {
+                return Ok(job_proposal::ProposedCheck {
+                    check,
+                    reading: None,
+                    reach,
+                });
+            }
+            checker.stable_page(&check.program, address, &ctx).await
+        } else {
+            checker.stable_reading(&check.program, &ctx).await
+        }
+        .map_err(|e| {
+            let why = e.to_string();
+            if why.contains(crate::wait::Failure::LocalRead.reason()) {
+                e.context(
+                    "The check is tried in the job's own folder, which starts empty: a file \
                          in this conversation's folder is not in it, and `code` would still find \
                          it here",
-                    )
-                } else {
-                    e
-                }
-            })?;
+                )
+            } else {
+                e
+            }
+        })?;
         Ok(job_proposal::ProposedCheck {
             check,
             reach: crate::wait::CheckReach::capture(&ctx, checker, &reading),
-            reading,
+            reading: Some(reading),
         })
     }
 
     fn description_for(checks: bool) -> &'static str {
         if checks {
-            return "Propose one read-only job for the user to accept. For a recurring time, give a plain schedule. For an ongoing watch, add both `watching` and `program` to run only on change. To continue a task once something happens use `wait_for` in that task. Each job starts fresh: give a stand-alone prompt. A watch and its job have only the check's available reads and their own work directory, which starts empty: no file from this conversation is in it. At most hourly. A watch's run is given what the check returned before and now, so do not copy the current state into `prompt`.";
+            return "Propose one read-only job for the user to accept. For a recurring time, give a plain schedule. For an ongoing watch, add both `watching` and `program` to run only on change. To continue a task once something happens use `wait_for` in that task. Each job starts fresh: give a stand-alone prompt. A watch and its job have only the check's available reads and their own work directory, which starts empty: no file from this conversation is in it. At most hourly. A watch's run is given what the check returned before and now, so do not copy the current state into `prompt`. For a web page the job has no fetch of its own and works from the two quoted texts. Auto needs a sampled page and waits for the user if the chat read both private and outside content. If the chat cannot fetch it without asking, it is tried on acceptance.";
         }
         "Propose a scheduled job — work that runs on its own on a repeating schedule, such as \
          a morning summary or a weekly check — when the user asks for something to recur. It \
@@ -172,6 +192,8 @@ impl ProposeJob {
         if checks {
             schema["properties"]["watching"] = json!({"type":"string", "minLength":1, "maxLength":300,
                 "description":"For an ongoing watch, one line saying what the program watches."});
+            schema["properties"]["address"] = json!({"type":"string", "maxLength":500,
+                "description":"the one https page to watch, exactly; its text is given to `program` as `page`; pages that need a login or JavaScript are not supported"});
             // Measured on Qwen4 (2026-12-23), each check run against made-up
             // data: with "holding only what matters" it hashed the state or
             // kept its own copy to diff, and 1 of 16 was usable; with these
@@ -223,7 +245,9 @@ impl Tool for ProposeJob {
 
     fn capabilities_for(&self, input: &Value) -> Capabilities {
         if Self::checked(input) {
-            self.capabilities()
+            let mut caps = self.capabilities();
+            caps.untrusted_input |= input.get("address").is_some();
+            caps
         } else {
             Capabilities::default()
         }
@@ -265,8 +289,9 @@ impl Tool for ProposeJob {
                 asked.name
             )));
         }
-        // The conversation's taint as recorded before this batch, and full
-        // taint where nobody stamped one (`tool::follow_up`, same reasons).
+        // For a page, dispatch has settled earlier siblings and stamped
+        // the live taint. Capture it before either sample. Other proposals
+        // keep the ordinary pre-batch authorship stamp.
         let taint = ctx.recorded_taint.unwrap_or(Taint {
             private: true,
             untrusted: true,
@@ -288,9 +313,16 @@ impl Tool for ProposeJob {
                             .to_string()
                     })
                     .collect();
+                let hold = p.page_hold();
+                let decision = match hold {
+                    Some(hold) => hold.reason(),
+                    None if p.watches_page() => {
+                        "The user's auto setting may accept this watch when the run finishes."
+                    }
+                    None => "The user accepts or rejects it; nothing is scheduled until they do.",
+                };
                 let mut out = ToolOutput::ok(format!(
-                    "Proposed job `{}` ({}): \"{}\". On `{}` it would next {} {} ({}). The user \
-                     accepts or rejects it; nothing is scheduled until they do.",
+                    "Proposed job `{}` ({}): \"{}\". On `{}` it would next {} {} ({}). {decision}",
                     p.name,
                     job_proposal::short(&p.id),
                     p.description,
@@ -300,9 +332,14 @@ impl Tool for ProposeJob {
                     p.timezone
                 ));
                 if let Some(sample) = p.check {
-                    out.content
-                        .push_str(&format!("\nnow: {}", sample.reading.text));
-                    out.external = sample.reading.taint.untrusted;
+                    if let Some(reading) = sample.reading {
+                        out.content.push_str(&format!("\nnow: {}", reading.text));
+                        out.external = reading.taint.untrusted;
+                    } else if hold != Some(job_proposal::PageHold::Untried) {
+                        out.content.push('\n');
+                        out.content
+                            .push_str(job_proposal::PageHold::Untried.reason());
+                    }
                 }
                 Ok(out)
             }
