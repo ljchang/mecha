@@ -133,6 +133,9 @@ pub struct View {
     guard: tokio::task::JoinHandle<()>,
     /// Taken when the view ends. None in a test with no browser.
     browser: Mutex<Option<Browser>>,
+    /// How long a test's browser takes to close, and that it has.
+    #[cfg(test)]
+    closing: Option<(Duration, Arc<std::sync::atomic::AtomicBool>)>,
 }
 
 impl View {
@@ -154,6 +157,8 @@ impl View {
             tabs,
             guard,
             browser: Mutex::new(None),
+            #[cfg(test)]
+            closing: None,
         };
         view.cdp
             .call(
@@ -462,6 +467,11 @@ impl View {
             Some(browser) => browser.end().await,
             None => Ok(()),
         };
+        #[cfg(test)]
+        if let Some((takes, closed)) = &self.closing {
+            tokio::time::sleep(*takes).await;
+            closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         self.guard.abort();
         ended
     }
@@ -524,10 +534,14 @@ async fn watch(
                 };
                 // A tab's main frame has the tab's own id.
                 let frame = text(&event.params["frameId"]);
-                let main = held(&tabs)
+                let of = held(&tabs)
                     .iter()
-                    .any(|t| t.session == session && t.target == frame);
-                let may = !main || place.shows(&text(&event.params["request"]["url"]));
+                    .find(|t| t.session == session)
+                    .map(|t| t.target.clone());
+                // One from a tab that is not known is not guessed to be a
+                // frame's: it is held to the same rule as a main page.
+                let framed = of.is_some_and(|target| target != frame);
+                let may = framed || place.shows(&text(&event.params["request"]["url"]));
                 let id = event.params["requestId"].clone();
                 let cdp = cdp.clone();
                 tokio::spawn(async move {
@@ -599,6 +613,10 @@ pub(crate) mod tests {
         pub(crate) asked: Arc<Mutex<Vec<(String, Value)>>>,
         /// Where its tab is, when not at the start page.
         pub(crate) at: Arc<Mutex<Option<String>>>,
+        /// How long it takes to close.
+        pub(crate) closes_in: Duration,
+        /// It has closed by itself.
+        pub(crate) closed: Arc<AtomicBool>,
     }
 
     impl Script {
@@ -628,7 +646,9 @@ pub(crate) mod tests {
                     }
                 }
             });
-            View::over(Arc::new(Cdp::over(from, to)), place).await
+            let mut view = View::over(Arc::new(Cdp::over(from, to)), place).await?;
+            view.closing = Some((self.closes_in, self.closed.clone()));
+            Ok(view)
         }
 
         fn answer(&self, call: &Value, start: &str) -> Vec<Value> {

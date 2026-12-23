@@ -208,6 +208,11 @@ async function typeLive(text) {
   if (!answer.ok) throw new Error((await answer.json()).error);
 }
 
+// Set only when it changes, or a screen reader would say it over and over.
+function liveSays(text) {
+  if ($("live-says").textContent !== text) $("live-says").textContent = text;
+}
+
 function liveOver(why) {
   live = null;
   $("live").hidden = true;
@@ -236,11 +241,11 @@ async function watchLive(mine) {
       if (live !== mine) return;
       misses = 0;
       if (said.state === "closed") return liveOver(said.why);
-      if (said.state === "starting") $("live-says").textContent = "Starting the site's browser…";
+      if (said.state === "starting") liveSays("Starting the site's browser…");
       else if (said.picture) {
-        $("live-says").textContent = said.address;
+        liveSays(said.address);
         await draw(said.picture);
-      } else $("live-says").textContent = `Not shown: ${said.address} is not one of the site's own pages.`;
+      } else liveSays(`Not shown: ${said.address} is not one of the site's own pages.`);
     } catch (error) {
       // A page between two addresses may miss a look. Many is a lost view.
       misses += 1;
@@ -253,7 +258,7 @@ async function watchLive(mine) {
 async function openLive(name, shown) {
   const { view } = await sign({ act: "view", name, shown });
   live = { token: view };
-  $("live-says").textContent = "Starting the site's browser…";
+  liveSays("Starting the site's browser…");
   $("live").hidden = false;
   $("live").scrollIntoView({ block: "start" });
   watchLive(live);

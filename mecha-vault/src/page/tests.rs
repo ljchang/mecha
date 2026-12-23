@@ -932,3 +932,25 @@ async fn sites_that_cannot_be_read_are_not_shown_as_none() {
     assert_eq!(said["entries"].as_array().unwrap().len(), 1);
     assert!(SCRIPT.contains("if (sites_unreadable)"));
 }
+
+/// A phone that locks as it says "I am signed in" takes its request with
+/// it, and not the sign-in.
+#[tokio::test(start_paused = true)]
+async fn a_browser_closes_whole_though_nobody_waits_for_it() {
+    let lives = live::Lives::default();
+    let script = crate::site::view::tests::Script {
+        closes_in: Duration::from_secs(5),
+        ..Default::default()
+    };
+    let acme = crate::enrolled::tests::acme();
+    let said = lives.open(acme, scripted(&script)).unwrap();
+    let token = HeaderValue::from_str(said["view"].as_str().unwrap()).unwrap();
+    let token = lives.is(Some(&token)).unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let gone = tokio::time::timeout(Duration::from_millis(100), lives.stop(&token)).await;
+    assert!(gone.is_err(), "the request was not waiting");
+    let closed = || script.closed.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(!closed());
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(closed(), "it was let go of half way");
+}

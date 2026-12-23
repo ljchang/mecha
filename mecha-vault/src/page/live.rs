@@ -144,22 +144,35 @@ impl Lives {
         }
     }
 
+    /// Closes it in a task of its own: whoever asked may be gone before it
+    /// has closed, and a browser let go of half way is killed, with what
+    /// the owner has just signed in to not written out.
     async fn close(&self, token: &Digest, why: String) -> Result<Value, Refused> {
-        if let Some(view) = self.over(token, why.clone()) {
-            // Killed instead: what it was signed in to may not be kept.
-            if let Err(e) = view.end().await {
-                let why = format!("{why} It did not close cleanly: {e:#}");
-                self.over(token, why.clone());
-                return Ok(json!({ "state": "closed", "why": why }));
+        let (lives, token) = (self.clone(), *token);
+        let closing = tokio::spawn(async move {
+            if let Some(view) = lives.over(&token, why.clone()) {
+                if let Err(e) = view.end().await {
+                    let why = format!("{why} It did not close cleanly: {e:#}");
+                    lives.over(&token, why.clone());
+                    return why;
+                }
             }
-        }
+            why
+        });
+        let why = closing
+            .await
+            .map_err(|_| Refused::new(500, "the site did not close"))?;
         Ok(json!({ "state": "closed", "why": why }))
     }
 
     /// Ends whatever view there is, whoever has it.
     pub(super) fn end_all(&self) {
         if let Some(State::Open(view)) = self.held().take().map(|l| l.state) {
-            tokio::spawn(async move { view.end().await });
+            let starting = self.starting.clone();
+            tokio::spawn(async move {
+                let _turn = starting.lock_owned().await;
+                view.end().await
+            });
         }
     }
 
