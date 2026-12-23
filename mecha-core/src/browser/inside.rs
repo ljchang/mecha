@@ -320,8 +320,11 @@ mod imp {
         nonblocking(&stdin)?;
         nonblocking(&stdout)?;
         let (driver, cdp, mut opener) = Driver::inside(
-            Receiver::from_owned_fd(stdin)?,
-            Sender::from_owned_fd(stdout)?,
+            // Unchecked, because on Linux a site's service has a socket here
+            // and not two pipes (`mecha-vault/src/site/linux.rs`). It is read,
+            // written and waited on the same way.
+            Receiver::from_owned_fd_unchecked(stdin)?,
+            Sender::from_owned_fd_unchecked(stdout)?,
         )
         .await?;
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", RELAY_PORT))
@@ -386,9 +389,22 @@ mod imp {
             result = driver.run() => { result?; bail!("browser relay stopped") }
             result = connections => result,
             result = tokio::io::copy(&mut calls, &mut to) => { result?; bail!("browser CDP input closed") }
-            result = tokio::io::copy(&mut from, &mut replies) => { result?; bail!("browser CDP output closed") }
+            result = tokio::io::copy(&mut from, &mut replies) => {
+                result?;
+                // A browser that was asked to close lets go of this first
+                // and is still writing its profile. Ending here kills it.
+                match tokio::time::timeout(LAST_WRITES, child.wait()).await {
+                    Ok(status) => Ok(status?.code().unwrap_or(1)),
+                    Err(_) => bail!("browser CDP output closed, and the browser did not end"),
+                }
+            }
         }
     }
+
+    /// How long a browser that let go of its pipe has to end by itself.
+    const LAST_WRITES: std::time::Duration = std::time::Duration::from_secs(5);
+    /// How long an answer may still take once nothing more can be asked.
+    const LAST_ANSWER: std::time::Duration = std::time::Duration::from_secs(5);
 
     /// Both ways until both have ended. Not `copy_bidirectional`, which gives
     /// up on both when either fails: a proxy that answers and hangs up at
@@ -411,7 +427,13 @@ mod imp {
         };
         tokio::pin!(there, back);
         tokio::select! {
-            _ = &mut there => { let _ = back.await; }
+            asked = &mut there => match asked {
+                Ok(()) => { let _ = back.await; }
+                // Only what is already on its way: with the browser or the
+                // proxy gone, an upstream that says nothing would keep this
+                // connection's place for ever.
+                Err(_) => { let _ = tokio::time::timeout(LAST_ANSWER, back).await; }
+            },
             // A browser that takes no more has nothing more to ask either.
             done = &mut back => if done.is_ok() { let _ = there.await; },
         }
@@ -474,6 +496,45 @@ mod carry_tests {
         fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
             Poll::Ready(Err(ErrorKind::ConnectionReset.into()))
         }
+    }
+
+    /// Gone for writing, and never says or closes anything.
+    struct Silent;
+
+    impl AsyncRead for Silent {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Poll::Pending
+        }
+    }
+
+    impl AsyncWrite for Silent {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Ready(Err(ErrorKind::ConnectionReset.into()))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_nobody_can_ask_on_is_not_kept_for_an_upstream_that_is_silent() {
+        let (mut browser, mut socket) = tokio::io::duplex(1024);
+        browser.write_all(b"more").await.unwrap();
+        let mut silent = Silent;
+        let carried = super::imp::carry(&mut socket, &mut silent);
+        let limit = std::time::Duration::from_secs(20);
+        assert!(tokio::time::timeout(limit, carried).await.is_ok());
     }
 
     #[tokio::test]

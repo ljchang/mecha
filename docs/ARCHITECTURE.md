@@ -4814,7 +4814,7 @@ forever, and this is a store with nothing in front of it.
 
 `docs/SITE-SESSIONS-DESIGN.md` is the design; this is what a change must
 not break. Nothing calls it yet: the service has no command, page or tool
-for a site, and the wall on Linux is not built.
+for a site, and no install on a Mac places its wall.
 
 - **The browser modules are compiled, not linked.** `site/mod.rs` names
   mecha-core's `relay`, `inside`, `proxy`, `cdp` and `flags` by `#[path]`,
@@ -4825,6 +4825,19 @@ for a site, and the wall on Linux is not built.
   `HostPattern`. The open browser's `allowed_domains` admits every name
   under an entry, and admits everything when it is empty; a site's must do
   neither.
+- **On Linux the wall is a unit of its own** (`site/linux.rs`,
+  `mecha-vault-site`, `install.sh --site`), because the vault's unit
+  refuses what Chrome needs and holds the key. A connection only the vault's
+  user can open is one instance, and closing it ends the instance. The
+  instance holds the site's lock itself and hands it on to Chrome, so it is
+  free only when both have ended. Every site is the same user there, so
+  Landlock, set before there is a second thread, is what keeps one site
+  from another's profile; a kernel without it refuses. A socket carries no
+  exit status, so the instance says when its browser ended by itself
+  (`ENDED_WELL`), and one that hangs up without saying so was killed.
+- **A browser that lets go of its pipe is not finished**: `run_inside` waits
+  for it to end, since it writes its profile last, and ending there would
+  kill it.
 - **A reply is not lost to the reset behind it** (`inside::carry`): each
   direction ends by itself. `copy_bidirectional` dropped a proxy's answer
   when its hang-up came first, and the page said "empty response" where
@@ -4853,9 +4866,10 @@ for a site, and the wall on Linux is not built.
 - **A lock is let go in words** (`site::Lock`), not by closing its file: a
   child being started has a copy of the descriptor until it runs its own
   program, and a session just ended looked held.
-- **The VM tests run on no CI** (`--features macos-vm-tests`,
-  `MECHA_VAULT_DISKS`): build the disks with
-  `scripts/vault/build-disks-macos.sh`, then run them on a Mac.
+- **The tests against a real wall run on no CI** (`site/wall_tests.rs`). On a
+  Mac: `--features macos-vm-tests`, with `MECHA_VAULT_DISKS` naming what
+  `scripts/vault/build-disks-macos.sh` built. On Linux: `--features
+  linux-site-tests`, run as `mecha-vault` against the installed service.
 
 ## Code mode's interpreter
 

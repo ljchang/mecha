@@ -11,7 +11,7 @@ use std::process::Stdio;
 
 use anyhow::{bail, Context, Result};
 
-use super::{Browser, Lock, SiteId, Wall};
+use super::{Browser, Lock, Process, SiteId, Wall};
 use crate::HostPattern;
 
 /// Where the browser and its dictionary are, inside the VM.
@@ -59,11 +59,11 @@ impl Disks {
             .spawn()
             .with_context(|| format!("starting {}", self.helper.display()))?;
         Ok(Wall {
-            child,
+            process: Process::Child { child, only },
+            site: None,
             browser: BROWSER.into(),
             dictionaries: Some(DICTIONARIES.into()),
             no_sandbox: false,
-            only,
         })
     }
 
