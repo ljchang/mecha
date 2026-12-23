@@ -8,14 +8,14 @@ mod tty;
 
 use clap::{Parser, Subcommand};
 use mecha_vault::client::Client;
-use mecha_vault::definition::{plain_segment, Charged, Definition};
+use mecha_vault::definition::{plain_segment, Definition};
 use mecha_vault::fetch::{Invoice, Period};
 use mecha_vault::month::{SavedFile, VendorRow, VendorState};
 use mecha_vault::proto::RefusalKind;
 use mecha_vault::service::{serve, Service};
+use mecha_vault::words::{date, describe, describe_definition};
 use mecha_vault::{
-    Carried, Handle, HostPattern, Key, Listed, NewEntry, Origin, Secret, Standing, Store, Use,
-    MAX_SECRET,
+    Carried, Handle, HostPattern, Key, NewEntry, Origin, Secret, Store, Use, MAX_SECRET,
 };
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -44,6 +44,19 @@ struct Cli {
     socket: PathBuf,
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Subcommand)]
+enum Passkeys {
+    /// A code that lets one device enrol its passkey on the vault's page.
+    /// Good once, for ten minutes. Needs the owner's password: run with
+    /// sudo.
+    Invite,
+    /// Every enrolled passkey.
+    List,
+    /// Forget one, as `list` names it. Needs the owner's password: run
+    /// with sudo.
+    Forget { id: String },
 }
 
 #[derive(Subcommand)]
@@ -76,6 +89,11 @@ enum Command {
         /// fetches.
         #[arg(long, requires = "site")]
         site_state: Option<PathBuf>,
+        /// Where a browser finds the vault's own page, with its port:
+        /// `https://host.example.ts.net:8445`. The page listens on that
+        /// port of this machine's loopback. Without it there is no page.
+        #[arg(long)]
+        page: Option<String>,
     },
     /// Add an entry. The value is typed here, with echo off, and goes
     /// nowhere but the vault. It is not used until it is approved.
@@ -111,6 +129,9 @@ enum Command {
     Remove { handle: Handle },
     /// Every entry, and where it stands. Never a value.
     List,
+    /// The passkeys that approve on the vault's page.
+    #[command(subcommand)]
+    Passkey(Passkeys),
     /// The policy a site's browser runs under, for the script that builds
     /// its disk.
     #[command(hide = true)]
@@ -184,6 +205,7 @@ fn run(cli: Cli) -> Result<(), String> {
             vendors_uid,
             site,
             site_state,
+            page,
         } => serve_at(
             &socket,
             dir,
@@ -191,6 +213,7 @@ fn run(cli: Cli) -> Result<(), String> {
             owner_uid,
             (vendors, vendors_uid),
             site.zip(site_state),
+            page,
         ),
         Command::Add {
             handle,
@@ -265,6 +288,36 @@ fn run(cli: Cli) -> Result<(), String> {
             } else {
                 Err("some of the vault's files could not be read".into())
             }
+        }
+        Command::Passkey(Passkeys::Invite) => {
+            needs_root_for("sudo mecha-vault passkey invite")?;
+            let (code, page) = connect(&socket)?.invite().map_err(|e| e.to_string())?;
+            println!("On the device to enrol, open {page}");
+            println!("and enter this code within ten minutes: {code}");
+            Ok(())
+        }
+        Command::Passkey(Passkeys::List) => {
+            let keys = connect(&socket)?.passkeys().map_err(|e| e.to_string())?;
+            if keys.is_empty() {
+                println!("No passkey is enrolled.");
+            }
+            for key in keys {
+                println!(
+                    "{:?}, enrolled {}\n  {}",
+                    key.name,
+                    date(key.at),
+                    key.key.id
+                );
+            }
+            Ok(())
+        }
+        Command::Passkey(Passkeys::Forget { id }) => {
+            needs_root_for("sudo mecha-vault passkey forget <id>")?;
+            connect(&socket)?
+                .forget_passkey(&id)
+                .map_err(|e| e.to_string())?;
+            println!("Forgotten.");
+            Ok(())
         }
         Command::Browser => {
             let known = connect(&socket)?.browser().map_err(|e| e.to_string())?;
@@ -454,13 +507,15 @@ fn entry_to_add(socket: &Path, stated: NewEntry) -> Result<(NewEntry, Option<Def
 /// what refuses; this only spares a question whose answer would be thrown
 /// away.
 fn needs_root(verb: &str, handle: &Handle) -> Result<(), String> {
+    needs_root_for(&format!("sudo mecha-vault {verb} {handle}"))
+}
+
+fn needs_root_for(command: &str) -> Result<(), String> {
     // SAFETY: `geteuid` reads this process's user and cannot fail.
     if unsafe { libc::geteuid() } == 0 {
         Ok(())
     } else {
-        Err(format!(
-            "this needs the owner's password: sudo mecha-vault {verb} {handle}"
-        ))
+        Err(format!("this needs the owner's password: {command}"))
     }
 }
 
@@ -551,54 +606,6 @@ fn remove(
     connect(socket)?.remove(handle).map_err(|e| e.to_string())
 }
 
-/// An entry as the owner reads it before approving: every field that
-/// decides where the secret can go, and no value.
-fn describe(listed: &Listed) -> String {
-    let entry = &listed.entry;
-    let mut out = format!("{}\n", entry.handle);
-    let mut row = |label: &str, value: String| out.push_str(&format!("  {label:<12}{value}\n"));
-    if let Some(account) = &entry.username {
-        // Debug-quoted, so a name with odd characters cannot draw a line
-        // of its own into what the owner is approving.
-        row("account", format!("{account:?}"));
-    }
-    for origin in &entry.origins {
-        row("used at", origin.to_string());
-    }
-    if let Some(carried) = &entry.carried {
-        row(
-            "sent as",
-            format!("the header {}: {}…", carried.header(), carried.prefix()),
-        );
-    }
-    for request in &entry.uses {
-        row("goes on", request.to_string());
-    }
-    for hop in &entry.hops {
-        row(
-            "may follow",
-            format!("a redirect to {hop}, once, with nothing attached"),
-        );
-    }
-    row("added", date(entry.added));
-    row(
-        "standing",
-        match listed.standing {
-            Standing::Unapproved => "not approved".into(),
-            Standing::Changed => "made or changed after its approval; needs one again".into(),
-            Standing::Approved { at, .. } => format!("approved {}", date(at)),
-        },
-    );
-    row(
-        "used",
-        match listed.counters.last_used {
-            None => "never".into(),
-            Some(at) => format!("{} times, last {}", listed.counters.uses, date(at)),
-        },
-    );
-    out
-}
-
 /// Writes one invoice as `<vendor>-<month>-<id>.pdf`, the owner's alone,
 /// and never over a file that is there.
 fn save(dir: &Path, vendor: &str, invoice: &Invoice) -> Result<PathBuf, String> {
@@ -685,71 +692,6 @@ fn size(bytes: usize) -> String {
     }
 }
 
-/// A vendor's definition as the owner reads it: what is fetched, how an
-/// invoice is found in the answer, and which charges it answers.
-fn describe_definition(definition: &Definition) -> String {
-    let mut out = String::new();
-    let mut row = |label: &str, value: String| out.push_str(&format!("  {label:<12}{value}\n"));
-    // Quoted like an account name: text from a file, shown where the
-    // owner is deciding.
-    row(
-        "fetches",
-        format!("invoices from {:?}, by its definition", definition.name),
-    );
-    let names: Vec<String> = definition
-        .descriptors
-        .iter()
-        .map(|d| format!("{d:?}"))
-        .collect();
-    row("on a card", names.join(", "));
-    row(
-        "charged",
-        match definition.charged {
-            Charged::SameMonth => "in the month an invoice is for".into(),
-            Charged::NextMonth => "in the month after the one an invoice is for".into(),
-        },
-    );
-    let list = &definition.list;
-    row(
-        "lists with",
-        match &list.pages {
-            None => format!("GET {}", definition.list_target(1)),
-            Some(pages) => format!(
-                "GET {}, up to page {}",
-                definition.list_target(1),
-                pages.max
-            ),
-        },
-    );
-    let mut places = format!("id {:?}, month {:?}", list.id, list.period);
-    if let Some(amount) = &list.amount {
-        places.push_str(&format!(", amount {amount:?}"));
-    }
-    row(
-        "reads",
-        format!("each invoice in {:?}: {places}", list.items),
-    );
-    row("file from", format!("GET {}", definition.file.path));
-    out
-}
-
-/// Seconds since the epoch as `2026-12-13 14:05 UTC`.
-fn date(secs: u64) -> String {
-    let days = (secs / 86_400) as i64;
-    let (hour, minute) = ((secs % 86_400) / 3600, (secs % 3600) / 60);
-    // Days to a civil date, after Howard Hinnant's `civil_from_days`.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
-}
-
 /// A week without Google's answer. A browser that old has missed a release
 /// with fixes in it.
 const STALE: u64 = 7 * 24 * 60 * 60;
@@ -794,6 +736,7 @@ fn serve_at(
     owner: u32,
     vendors: (PathBuf, u32),
     site: Option<(PathBuf, PathBuf)>,
+    page: Option<String>,
 ) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     if site.is_some() {
@@ -871,6 +814,16 @@ fn serve_at(
             )
         }
     };
+    let door = match page {
+        None => None,
+        Some(origin) => Some(Arc::new(
+            mecha_vault::page::Door::at(&origin).map_err(|e| e.to_string())?,
+        )),
+    };
+    let service = match &door {
+        Some(door) => service.door(door.clone()),
+        None => service,
+    };
     let service = Arc::new(service);
 
     #[cfg(target_os = "macos")]
@@ -940,6 +893,17 @@ fn serve_at(
         #[cfg(target_os = "macos")]
         if let Some((browsers, known)) = keeping {
             tokio::spawn(mecha_vault::site::keep::keep(browsers, known));
+        }
+        // A page that cannot listen is said, and the vault's other work
+        // goes on: it is how the owner would find out.
+        if let Some(door) = door {
+            match door.listen().await {
+                Ok(at) => {
+                    eprintln!("mecha-vault: its page is {}", door.origin());
+                    tokio::spawn(mecha_vault::page::serve(at, door, service.clone()));
+                }
+                Err(e) => eprintln!("mecha-vault: there is no page: {e}"),
+            }
         }
         let served = serve(listener, service, stop).await;
         // A socket the unit made is the unit's to remove. Taking it away
@@ -1400,6 +1364,7 @@ mod key_file_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mecha_vault::{Listed, Standing};
 
     #[test]
     fn a_browser_that_stopped_updating_or_starting_is_not_well() {

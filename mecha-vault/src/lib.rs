@@ -33,6 +33,7 @@ pub mod definition;
 mod entry;
 pub mod fetch;
 pub mod month;
+pub mod page;
 pub mod passkey;
 pub mod proto;
 pub mod relay;
@@ -41,13 +42,16 @@ pub mod service;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod site;
 mod store;
+pub mod words;
 
 pub use entry::{
     Carried, Digest, Entry, EntryId, Handle, HostPattern, Invalid, Kind, Method, NewEntry, Origin,
     PathPattern, Use,
 };
 pub use seal::{Key, Secret, MAX_SECRET};
-pub use store::{Counters, Listed, Listing, Refusal, Standing, Store, Unreadable, MAX_ENTRIES};
+pub use store::{
+    Counters, Enrolled, Listed, Listing, Refusal, Standing, Store, Unreadable, MAX_ENTRIES,
+};
 
 pub(crate) fn to_hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);

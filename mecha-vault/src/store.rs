@@ -13,6 +13,7 @@
 //! entry is the one that was approved.
 
 use crate::entry::{Digest, Entry, EntryId, Handle, Invalid, NewEntry};
+use crate::passkey::Passkey;
 use crate::seal::{self, Key, Sealed, Secret};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -92,6 +93,37 @@ impl ApprovalFile {
         }
         buf
     }
+}
+
+/// A passkey the owner enrolled, and what they called it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Enrolled {
+    pub key: Passkey,
+    pub name: String,
+    /// Seconds since the epoch.
+    pub at: u64,
+}
+
+/// The enrolled passkeys as stored. Whoever can add one can approve, so
+/// the vault marks the file as it does an approval.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeysFile {
+    version: u32,
+    keys: Vec<Enrolled>,
+    mark: String,
+}
+
+const KEYS_FILE: &str = "passkeys.json";
+/// The most passkeys there are. An owner has a few devices.
+pub const MAX_PASSKEYS: usize = 20;
+
+fn keys_record(keys: &[Enrolled]) -> Result<Vec<u8>, Refusal> {
+    let mut record = b"mecha-vault passkeys v1\0".to_vec();
+    let text = serde_json::to_vec(keys).map_err(|e| Refusal::Store(e.to_string()))?;
+    record.extend_from_slice(&text);
+    Ok(record)
 }
 
 /// Why the store would not do what was asked. Each is a different thing
@@ -297,6 +329,67 @@ impl Store {
             Err(e) => Err(store_err("write", &path, e)),
             Ok(()) => Ok(file.entry),
         }
+    }
+
+    /// The enrolled passkeys. A file that is not one this vault wrote is
+    /// a refusal and never an empty list, which would read as a vault
+    /// nobody has enrolled at yet.
+    pub fn passkeys(&self) -> Result<Vec<Enrolled>, Refusal> {
+        let path = self.dir.join(KEYS_FILE);
+        let unreadable = |why: String| {
+            Refusal::Unreadable(Unreadable {
+                file: KEYS_FILE.into(),
+                why,
+            })
+        };
+        let text = match read_capped(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(unreadable(e.to_string())),
+        };
+        let file: KeysFile = serde_json::from_str(&text).map_err(|e| unreadable(e.to_string()))?;
+        if file.version != VERSION {
+            return Err(unreadable(format!("it is version {}", file.version)));
+        }
+        if !self.key.marked(&keys_record(&file.keys)?, &file.mark) {
+            return Err(unreadable("this vault did not write it".into()));
+        }
+        Ok(file.keys)
+    }
+
+    fn keep_passkeys(&self, keys: Vec<Enrolled>) -> Result<(), Refusal> {
+        let path = self.dir.join(KEYS_FILE);
+        let file = KeysFile {
+            version: VERSION,
+            mark: self.key.mark(&keys_record(&keys)?),
+            keys,
+        };
+        self.write(&path, &file, Replace::Always)
+            .map_err(|e| store_err("write", &path, e))
+    }
+
+    /// Adds a passkey. The caller has proof the owner is the one asking.
+    pub fn enrol(&self, new: Enrolled) -> Result<(), Refusal> {
+        let mut keys = self.passkeys()?;
+        keys.retain(|k| k.key.id != new.key.id);
+        if keys.len() >= MAX_PASSKEYS {
+            return Err(Refusal::Store(format!(
+                "the vault holds {MAX_PASSKEYS} passkeys and no more; forget one first"
+            )));
+        }
+        keys.push(new);
+        self.keep_passkeys(keys)
+    }
+
+    /// Forgets a passkey, under the same proof.
+    pub fn forget(&self, id: &str) -> Result<(), Refusal> {
+        let mut keys = self.passkeys()?;
+        let before = keys.len();
+        keys.retain(|k| k.key.id != id);
+        if keys.len() == before {
+            return Err(Refusal::Store("no passkey with that id is enrolled".into()));
+        }
+        self.keep_passkeys(keys)
     }
 
     /// How many entry files the directory holds.

@@ -4810,6 +4810,31 @@ access list. The files it writes can be seen by any user with `--render`, and
 **Not on crates.io yet** (`publish = false`): a published version is
 forever, and this is a store with nothing in front of it.
 
+### The vault's own page (`mecha-vault/src/page.rs`, `passkey.rs`)
+
+`serve --page https://NAME:PORT` answers a small page on that port of
+loopback, behind `tailscale serve`. The installers' `--page` sets it, and
+the vault then runs from boot.
+
+- **The connection proves nothing; a passkey does, for each act.** A
+  challenge is over a number used once and the act itself, with the digest
+  of what was shown, so a signature is good once and an entry made anew in
+  between is not approved. `passkey::proven` holds the origin, the host,
+  that the owner was verified, and that no frame was in the way.
+- **The first passkey takes `sudo`**, `mecha-vault passkey invite`: a code
+  good once, for ten minutes. An enrolled one can invite the next. Without
+  that any process of the owner's could enrol a key of its own and approve.
+- **Unsigned, the page gives its own files and nothing of the vault's.** A
+  signature opens the listing for ten minutes; its token is a header, kept
+  in the page's memory, and changes nothing by itself. No answer sets a
+  cookie, since a cookie is the host's whatever the port.
+- **The port is what separates it from the web app**, so an address without
+  one is refused (`Door::at`).
+- **The list of passkeys carries the vault's mark**, and a list that does
+  not is a refusal and never an empty list.
+- **The page and the terminal show the same words** (`words.rs`), so an
+  approval means the same at both.
+
 ### A site's browser (`mecha-vault/src/site`)
 
 `docs/SITE-SESSIONS-DESIGN.md` is the design; this is what a change must

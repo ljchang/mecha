@@ -1,8 +1,11 @@
 # Signed-in sites on both systems, and their wall on a Mac
 
 **Ruled 2026-12-22 (§5). Of step 1 (§4), both walls, their installs and the
-Mac browser's update of itself are built. No site is opened yet.** Still to
-come is the whole of it as the installed vault, on both. The owner on the
+Mac browser's update of itself are built; the Mac's was installed on the
+owner's Mac on 2026-12-22, where the vault's daemon starts the browser. Of
+step 2, the page, the passkey and approving with it are built. No site is
+opened yet.** Still to come in step 1: a restart nobody logs in after, and
+the installed vault on Linux. The owner on the
 first draft, the same day: "i don't want to run a sudo command for each vault
 access. that is the entire point of the vault so that I don't need to
 supervise". Read as: no use of the vault asks for `sudo`, which was so
@@ -238,6 +241,13 @@ The Mac's Seatbelt profile lets the vault listen on its socket only, so
 step 2 adds one grant: its page's port, on loopback, behind `tailscale
 serve` as on Linux.
 
+**Step 2 lands in three parts**: the page, the passkey and approving with it
+(built); adding a password and enrolling a site there; the live view. The
+owner agreed to the page having an address of its own on the tailnet, on a
+port of its own (2026-12-22). The first passkey is enrolled with a code from
+`sudo mecha-vault passkey invite`, once; one that is enrolled invites the
+next.
+
 Invoice recipes (`VAULT-DESIGN.md` §5) use the same service and page and
 can follow step 3. They run in this same
 browser: a recipe's steps are the vault's, and only the window moves out of
@@ -283,6 +293,14 @@ exactly (2026-12-22). So a release needs no Swift build.
   cannot drop the rest by itself: macOS refuses a second sandbox inside a
   first (measured 2026-12-22; outside one, the same call takes both away).
   Closing it takes a launchd service of the helper's own.
+- **Who answers at the page's address.** `tailscale serve` decides it, and
+  where the owner's account may change that without a password (a Mac, or a
+  Linux machine that made the owner its operator), so may any process of the
+  owner's. It could put a page of its own at the vault's exact address,
+  read what is typed there, and show one act while the passkey signs
+  another. The port keeps out a taken-over web page; it does not keep out a
+  program already running as the owner, which could as well sit between the
+  owner and `sudo` in a terminal.
 - **A disk taken out of the Mac, with FileVault off.** A site's disk is a
   signed-in session in the clear, and FileVault is what covers it, as it
   covers the vault's key there (V21).

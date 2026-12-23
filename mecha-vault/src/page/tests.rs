@@ -1,0 +1,503 @@
+//! The page over its own port, driven as a browser would, with a device
+//! that signs as a passkey does.
+
+use super::*;
+use crate::entry::{Kind, NewEntry, Origin};
+use crate::passkey::tests::Device;
+use crate::proto;
+use crate::seal::{Key, Secret};
+use crate::store::Standing;
+use std::path::Path;
+
+const CANARY: &str = "canary-7d21c0de55aa";
+const OWNER: u32 = 4242;
+const AT: &str = "https://host.example.ts.net:8445";
+
+struct Site {
+    door: Arc<Door>,
+    service: Arc<Service>,
+    url: String,
+    http: reqwest::Client,
+}
+
+fn password(account: &str) -> NewEntry {
+    NewEntry {
+        handle: Handle::new("acme", Kind::Password).unwrap(),
+        username: Some(account.into()),
+        origins: vec![Origin::parse("https://acme.example").unwrap()],
+        uses: vec![],
+        hops: vec![],
+        carried: None,
+    }
+}
+
+async fn site_with(dir: &Path, change: impl FnOnce(&mut Door)) -> Site {
+    let store = Store::open(&dir.join("vault"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+    let mut door = Door::at(AT).unwrap();
+    door.port = 0;
+    change(&mut door);
+    let door = Arc::new(door);
+    let service = Arc::new(Service::new(store, OWNER).unwrap().door(door.clone()));
+    let listener = door.listen().await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(serve(listener, door.clone(), service.clone()));
+    Site {
+        door,
+        service,
+        url,
+        http: reqwest::Client::new(),
+    }
+}
+
+async fn site(dir: &Path) -> Site {
+    site_with(dir, |_| {}).await
+}
+
+impl Site {
+    fn add(&self, account: &str) {
+        let secret = Secret::new(CANARY.as_bytes().to_vec()).unwrap();
+        self.service
+            .with_store(|s, _, now| s.add(password(account), secret, now))
+            .unwrap();
+    }
+
+    fn post(&self, path: &str) -> reqwest::RequestBuilder {
+        self.http
+            .post(format!("{}{path}", self.url))
+            .header("host", "host.example.ts.net:8445")
+            .header("origin", AT)
+            .header("content-type", "application/json")
+    }
+
+    async fn ask(&self, path: &str, token: &str, body: &Value) -> (u16, Value) {
+        let mut request = self.post(path).body(body.to_string());
+        if !token.is_empty() {
+            request = request.header(TOKEN, token);
+        }
+        let answer = request.send().await.unwrap();
+        (answer.status().as_u16(), answer.json().await.unwrap())
+    }
+
+    /// The challenge a begun act gave, as the vault holds it.
+    fn challenge(&self, said: &Value) -> Challenge {
+        let text = said["challenge"].as_str().unwrap();
+        let held = self.door.held();
+        held.asked
+            .iter()
+            .find(|a| a.challenge.text() == text)
+            .unwrap()
+            .challenge
+    }
+
+    async fn enrol(&self, device: &Device) -> (u16, Value) {
+        let code = self.door.invite().unwrap();
+        let body = json!({ "code": code, "name": "phone" });
+        let (status, said) = self.ask("/api/enrol/begin", "", &body).await;
+        assert_eq!(status, 200, "{said}");
+        self.enrol_with(device, &said).await
+    }
+
+    async fn enrol_with(&self, device: &Device, said: &Value) -> (u16, Value) {
+        let made = device.enrol(&self.challenge(said));
+        let body = json!({ "challenge": said["challenge"], "enrolment": {
+            "client_data": made.client_data, "authenticator_data": made.authenticator_data } });
+        self.ask("/api/enrol/finish", "", &body).await
+    }
+
+    fn signed(&self, device: &Device, said: &Value) -> Value {
+        let signed = device.sign(&self.challenge(said));
+        json!({ "challenge": said["challenge"], "signed": {
+            "id": signed.id, "client_data": signed.client_data,
+            "authenticator_data": signed.authenticator_data, "signature": signed.signature } })
+    }
+
+    async fn act(&self, device: &Device, token: &str, act: Value) -> (u16, Value) {
+        let (status, said) = self.ask("/api/begin", token, &act).await;
+        if status != 200 {
+            return (status, said);
+        }
+        let body = self.signed(device, &said);
+        self.ask("/api/finish", token, &body).await
+    }
+
+    async fn open(&self, device: &Device) -> String {
+        let (status, said) = self.act(device, "", json!({ "act": "open" })).await;
+        assert_eq!(status, 200, "{said}");
+        said["token"].as_str().unwrap().into()
+    }
+
+    async fn listing(&self, token: &str) -> Value {
+        let (status, said) = self.ask("/api/listing", token, &json!({})).await;
+        assert_eq!(status, 200, "{said}");
+        said
+    }
+
+    fn standing(&self) -> Standing {
+        let handle = Handle::new("acme", Kind::Password).unwrap();
+        self.service
+            .with_store(|s, _, _| s.get(&handle))
+            .unwrap()
+            .standing
+    }
+}
+
+fn device(id: &[u8]) -> Device {
+    Device::new(&Page::parse(AT).unwrap(), id)
+}
+
+#[tokio::test]
+async fn an_enrolled_device_opens_approves_and_removes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site(tmp.path()).await;
+    site.add("me@example.org");
+    let phone = device(b"phone");
+    assert_eq!(site.enrol(&phone).await.0, 200);
+    let token = site.open(&phone).await;
+    let said = site.listing(&token).await;
+    let entry = &said["entries"][0];
+    let says = entry["says"].as_str().unwrap();
+    assert!(says.contains("me@example.org") && says.contains("https://acme.example"));
+    assert!(!said.to_string().contains(CANARY));
+    assert_eq!(entry["approved"], false);
+    assert_eq!(said["passkeys"][0]["name"], "phone");
+
+    let approve = json!({ "act": "approve", "handle": entry["handle"],
+        "shown": entry["shown"], "definition": entry["definition"] });
+    let (status, said) = site.act(&phone, &token, approve).await;
+    assert_eq!(status, 200, "{said}");
+    assert!(matches!(site.standing(), Standing::Approved { .. }));
+    let entry = &site.listing(&token).await["entries"][0];
+    assert_eq!(entry["approved"], true);
+
+    let remove = json!({ "act": "remove", "handle": entry["handle"], "shown": entry["shown"] });
+    assert_eq!(site.act(&phone, &token, remove).await.0, 200);
+    assert_eq!(site.listing(&token).await["entries"], json!([]));
+}
+
+/// The gate's line: an unsigned request opens nothing.
+#[tokio::test]
+async fn unsigned_nothing_of_the_vaults_is_told_or_changed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site(tmp.path()).await;
+    site.add("me@example.org");
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let shown = {
+        let token = site.open(&phone).await;
+        site.listing(&token).await["entries"][0]["shown"].clone()
+    };
+    let act = json!({ "act": "approve", "handle": "acme/password", "shown": shown,
+        "definition": null });
+    for token in ["", "made-up"] {
+        assert_eq!(site.ask("/api/listing", token, &json!({})).await.0, 401);
+        assert_eq!(site.ask("/api/begin", token, &act).await.0, 401);
+        let invite = json!({ "act": "invite" });
+        assert_eq!(site.ask("/api/begin", token, &invite).await.0, 401);
+    }
+    // A token shows the listing and is no signature: a device that was
+    // never enrolled approves nothing with one.
+    let token = site.open(&phone).await;
+    let stranger = device(b"stranger");
+    assert_eq!(site.act(&stranger, &token, act.clone()).await.0, 403);
+    // Nor does a signature made on the web app's origin, by the owner's
+    // own passkey.
+    let mut elsewhere = phone;
+    elsewhere.origin = "https://host.example.ts.net".into();
+    assert_eq!(site.act(&elsewhere, &token, act.clone()).await.0, 403);
+    assert_eq!(site.standing(), Standing::Unapproved);
+    // The same device on the vault's page does.
+    elsewhere.origin = AT.into();
+    assert_eq!(site.act(&elsewhere, &token, act).await.0, 200);
+    assert!(matches!(site.standing(), Standing::Approved { .. }));
+}
+
+#[tokio::test]
+async fn a_signature_is_good_once_and_for_what_was_shown() {
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site(tmp.path()).await;
+    site.add("me@example.org");
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let entry = site.listing(&token).await["entries"][0].clone();
+    let act = json!({ "act": "approve", "handle": entry["handle"], "shown": entry["shown"],
+        "definition": entry["definition"] });
+
+    // A signature for one act, handed over under another's challenge.
+    let (_, open) = site
+        .ask("/api/begin", &token, &json!({ "act": "open" }))
+        .await;
+    let (_, approve) = site.ask("/api/begin", &token, &act).await;
+    let mut body = site.signed(&phone, &open);
+    body["challenge"] = approve["challenge"].clone();
+    assert_eq!(site.ask("/api/finish", &token, &body).await.0, 403);
+
+    // The entry made anew, with another account, after it was shown.
+    let (_, said) = site.ask("/api/begin", &token, &act).await;
+    let body = site.signed(&phone, &said);
+    let handle = Handle::new("acme", Kind::Password).unwrap();
+    site.service
+        .with_store(|s, _, _| s.remove(&handle))
+        .unwrap();
+    site.add("stranger@example.org");
+    let (status, why) = site.ask("/api/finish", &token, &body).await;
+    assert_eq!(status, 409, "{why}");
+    let remove = json!({ "act": "remove", "handle": entry["handle"], "shown": entry["shown"] });
+    assert_eq!(site.act(&phone, &token, remove).await.0, 409);
+    assert_eq!(site.standing(), Standing::Unapproved);
+
+    // The same answer twice.
+    let (_, said) = site
+        .ask("/api/begin", &token, &json!({ "act": "open" }))
+        .await;
+    let body = site.signed(&phone, &said);
+    assert_eq!(site.ask("/api/finish", &token, &body).await.0, 200);
+    assert_eq!(site.ask("/api/finish", &token, &body).await.0, 403);
+}
+
+#[tokio::test]
+async fn a_passkey_is_enrolled_by_a_code_and_a_code_is_good_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site(tmp.path()).await;
+    let begin = |code: String| {
+        let body = json!({ "code": code, "name": "phone" });
+        let site = &site;
+        async move { site.ask("/api/enrol/begin", "", &body).await }
+    };
+    assert_eq!(begin("00000-00000".into()).await.0, 403, "none was given");
+    let code = site.door.invite().unwrap();
+    assert_eq!(begin(code.to_lowercase().replace('-', " ")).await.0, 200);
+    // Two devices begun under one code: the first to finish has it.
+    let (_, first) = begin(code.clone()).await;
+    let (_, second) = begin(code.clone()).await;
+    let (phone, other) = (device(b"phone"), device(b"other"));
+    assert_eq!(site.enrol_with(&phone, &first).await.0, 200);
+    assert_eq!(site.enrol_with(&other, &second).await.0, 403);
+    assert_eq!(begin(code).await.0, 403);
+    // One begun under a code that another has since replaced.
+    let old = site.door.invite().unwrap();
+    let (_, said) = begin(old).await;
+    let code = site.door.invite().unwrap();
+    assert_eq!(site.enrol_with(&other, &said).await.0, 403);
+    // Guesses end it, the right one after them included.
+    for _ in 0..TRIES {
+        assert_eq!(begin("00000-00000".into()).await.0, 403);
+    }
+    assert_eq!(begin(code).await.0, 403);
+
+    // An enrolled device invites another, and one forgotten is refused.
+    let token = site.open(&phone).await;
+    let (status, said) = site.act(&phone, &token, json!({ "act": "invite" })).await;
+    assert_eq!(status, 200, "{said}");
+    let (_, said) = begin(said["code"].as_str().unwrap().into()).await;
+    assert_eq!(site.enrol_with(&other, &said).await.0, 200);
+    let keys = site.listing(&token).await["passkeys"].clone();
+    let forget = json!({ "act": "forget", "id": keys[0]["id"] });
+    assert_eq!(site.act(&other, &token, forget).await.0, 200);
+    assert_eq!(
+        site.ask("/api/listing", &token, &json!({})).await.0,
+        401,
+        "what the forgotten one opened is closed"
+    );
+    assert_eq!(site.act(&phone, "", json!({ "act": "open" })).await.0, 403);
+    site.open(&other).await;
+}
+
+#[tokio::test]
+async fn codes_challenges_and_open_listings_run_out() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static AHEAD: AtomicU64 = AtomicU64::new(0);
+    static START: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+    let ahead = |by: Duration| {
+        AHEAD.fetch_add(by.as_secs() + 1, Ordering::SeqCst);
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site_with(tmp.path(), |door| {
+        door.now = || *START + Duration::from_secs(AHEAD.load(Ordering::SeqCst));
+    })
+    .await;
+    let phone = device(b"phone");
+    assert_eq!(site.enrol(&phone).await.0, 200);
+
+    let code = site.door.invite().unwrap();
+    ahead(INVITED);
+    let body = json!({ "code": code, "name": "late" });
+    assert_eq!(site.ask("/api/enrol/begin", "", &body).await.0, 403);
+
+    let (_, said) = site.ask("/api/begin", "", &json!({ "act": "open" })).await;
+    let body = site.signed(&phone, &said);
+    ahead(ASKED);
+    assert_eq!(site.ask("/api/finish", "", &body).await.0, 403);
+
+    let token = site.open(&phone).await;
+    site.listing(&token).await;
+    ahead(OPEN);
+    assert_eq!(site.ask("/api/listing", &token, &json!({})).await.0, 401);
+}
+
+/// Every route, right and wrong, with what each answer must carry and must
+/// not. The gate's line on cookies is over all of them.
+#[tokio::test]
+async fn no_answer_sets_a_cookie_or_can_be_framed_or_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site(tmp.path()).await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let get = |path: &str| {
+        site.http
+            .get(format!("{}{path}", site.url))
+            .header("host", "host.example.ts.net:8445")
+    };
+    let open = json!({ "act": "open" }).to_string();
+    let requests = [
+        (get("/"), 200),
+        (get("/page.js"), 200),
+        (get("/page.css"), 200),
+        (get("/elsewhere"), 404),
+        (get("/api/listing").header(TOKEN, &token), 404),
+        (site.http.get(&site.url), 421),
+        // Both the right host and another.
+        (get("/").header("host", "127.0.0.1:8445"), 421),
+        (
+            site.http
+                .put(&site.url)
+                .header("host", "host.example.ts.net:8445"),
+            405,
+        ),
+        (
+            site.post("/api/listing").header(TOKEN, &token).body("{}"),
+            200,
+        ),
+        (site.post("/api/begin").body(open.clone()), 200),
+        (site.post("/api/begin").body("{}"), 400),
+        (site.post("/api/finish").body("{}"), 400),
+        (site.post("/api/enrol/begin").body("{}"), 400),
+        (site.post("/api/enrol/finish").body("{}"), 400),
+        (site.post("/api/elsewhere").body("{}"), 404),
+        (site.post("/api/begin").body("x".repeat(MAX_BODY + 1)), 413),
+        // Another page's script, and a form, which needs no permission.
+        (
+            site.http
+                .post(format!("{}/api/begin", site.url))
+                .header("host", "host.example.ts.net:8445")
+                .header("origin", "https://host.example.ts.net")
+                .header("content-type", "application/json")
+                .body(open.clone()),
+            403,
+        ),
+        (
+            site.http
+                .post(format!("{}/api/begin", site.url))
+                .header("host", "host.example.ts.net:8445")
+                .header("origin", AT)
+                .header("content-type", "text/plain")
+                .body(open),
+            403,
+        ),
+    ];
+    for (at, (request, status)) in requests.into_iter().enumerate() {
+        let answer = request.send().await.unwrap();
+        assert_eq!(answer.status().as_u16(), status, "request {at}");
+        let headers = answer.headers();
+        assert!(!headers.contains_key("set-cookie"), "request {at}");
+        let policy = headers["content-security-policy"].to_str().unwrap();
+        assert!(policy.contains("default-src 'none'") && policy.contains("frame-ancestors 'none'"));
+        assert_eq!(headers["cache-control"], "no-store");
+        assert_eq!(headers["x-content-type-options"], "nosniff");
+    }
+}
+
+#[test]
+fn the_page_has_a_port_of_its_own() {
+    for bad in [
+        "https://host.example.ts.net",
+        "http://host.example.ts.net:8445",
+    ] {
+        assert!(Door::at(bad).is_err(), "{bad}");
+    }
+    assert_eq!(Door::at(AT).unwrap().port, 8445);
+}
+
+/// Nothing from the vault is ever markup, and nothing runs inline: the
+/// policy would stop it, so a page that needed it would be broken.
+#[test]
+fn the_pages_files_keep_to_the_policy() {
+    for sink in [
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+    ] {
+        assert!(!SCRIPT.contains(sink), "{sink}");
+    }
+    for kept in [
+        "localStorage",
+        "sessionStorage",
+        "document.cookie",
+        "indexedDB",
+    ] {
+        assert!(!SCRIPT.contains(kept), "{kept}");
+    }
+    for inline in ["style=", "onclick", "<style", "http://", "https://"] {
+        assert!(!HTML.contains(inline), "{inline}");
+    }
+}
+
+#[test]
+fn only_root_invites_or_forgets_from_the_terminal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(&tmp.path().join("v"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+    let without = Service::new(store, OWNER).unwrap();
+    let kind = |answer: &proto::Response| match answer {
+        proto::Response::Refused { kind, .. } => Some(*kind),
+        _ => None,
+    };
+    let not = Some(proto::RefusalKind::NotAllowed);
+    let forget = || proto::Request::ForgetPasskey { id: "x".into() };
+    assert_eq!(
+        kind(&without.answer(OWNER, proto::Request::Invite, None)),
+        not
+    );
+    assert_eq!(kind(&without.answer(OWNER, forget(), None)), not);
+    // With no page there is nowhere to take a code.
+    let answer = without.answer(0, proto::Request::Invite, None);
+    assert_eq!(kind(&answer), Some(proto::RefusalKind::Invalid));
+    let with = without.door(Arc::new(Door::at(AT).unwrap()));
+    let answer = with.answer(0, proto::Request::Invite, None);
+    assert!(matches!(answer, proto::Response::Invited { page, .. } if page == AT));
+}
+
+/// Whoever could write the file could approve, so one the vault did not
+/// mark is refused, and is not taken for a vault with no passkeys.
+#[test]
+fn a_list_of_passkeys_the_vault_did_not_write_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path(), Key::from_bytes(&[1; 32]).unwrap());
+    // The test's folder is open to others on some systems.
+    let store = match store {
+        Ok(store) => store,
+        Err(_) => Store::open(&tmp.path().join("v"), Key::from_bytes(&[1; 32]).unwrap()).unwrap(),
+    };
+    let page = Page::parse(AT).unwrap();
+    let asked = Challenge::of(&[0; 32], &Digest::of(b"x"));
+    let key = |id: &[u8]| Enrolled {
+        key: enrolled(&device(id).enrol(&asked), &page, &asked).unwrap(),
+        name: "phone".into(),
+        at: 1,
+    };
+    assert_eq!(store.passkeys().unwrap(), []);
+    store.enrol(key(b"one")).unwrap();
+    store.enrol(key(b"two")).unwrap();
+    assert_eq!(store.passkeys().unwrap().len(), 2);
+    let path = store.dir().join("passkeys.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replacen("phone", "stolen", 1)).unwrap();
+    assert!(store.passkeys().is_err());
+    assert!(store.enrol(key(b"three")).is_err(), "nor is it added to");
+    assert!(
+        store.list().unwrap().unreadable.is_empty(),
+        "it is no entry"
+    );
+}

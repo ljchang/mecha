@@ -590,7 +590,7 @@ fn placing_the_site_browser_alone_needs_root_and_its_functions_come_first() {
 /// Neither is dropped with nothing said.
 #[test]
 fn a_definition_is_placed_by_itself() {
-    for other in ["--relay", "--site"] {
+    for other in ["--relay", "--site", "--page"] {
         let out = Command::new("bash")
             .arg(INSTALL)
             .args(["--vendor", "/nonexistent", other, "/nonexistent"])
@@ -599,4 +599,52 @@ fn a_definition_is_placed_by_itself() {
         assert!(!out.status.success());
         assert!(said(&out).contains("give them apart"), "{}", said(&out));
     }
+}
+
+#[test]
+fn a_page_has_a_whole_name_and_a_port_of_its_own() {
+    let good = "https://host.example.ts.net:8445";
+    assert_eq!(function("not_a_page", &[good]), "");
+    for bad in [
+        "https://host.example.ts.net",
+        "https://host.example.ts.net:443",
+        "http://host.example.ts.net:8445",
+        "https://host:8445",
+        "https://host.example.ts.net:8445/",
+        "https://Host.example.ts.net:8445",
+        "https://host.example.ts.net:99999",
+        "https://a.example:8445 --vendors-uid 1",
+        "https://a.example:8445</string>",
+    ] {
+        assert_ne!(function("not_a_page", &[bad]), "", "{bad}");
+    }
+}
+
+/// With a page the service runs from boot at that address, and an install
+/// after it reads the address back.
+#[test]
+fn a_vault_with_a_page_runs_from_boot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let without = render(tmp.path(), &owner());
+    assert!(without.status.success(), "{}", said(&without));
+    let unit = tmp.path().join("mecha-vault.service");
+    let text = std::fs::read_to_string(&unit).unwrap();
+    assert!(!text.contains("--page") && !text.contains("[Install]"));
+    let unit_path = unit.to_str().unwrap();
+    assert_eq!(function("page_of", &[unit_path]), "");
+    let page = "https://host.example.ts.net:8445";
+    let out = Command::new("bash")
+        .arg(INSTALL)
+        .args(["--render", tmp.path().to_str().unwrap()])
+        .args(["--owner", &owner(), "--page", page])
+        .env_remove("SUDO_USER")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", said(&out));
+    let text = std::fs::read_to_string(&unit).unwrap();
+    assert!(
+        text.ends_with("\n[Install]\nWantedBy=multi-user.target\n"),
+        "{text}"
+    );
+    assert_eq!(function("page_of", &[unit_path]).trim(), page);
 }
