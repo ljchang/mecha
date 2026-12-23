@@ -84,6 +84,15 @@ impl Net {
             any_port: true,
         }
     }
+
+    /// The same, with the real list of internal addresses.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn refusing_internal(self) -> Net {
+        Net {
+            internal: mecha_netguard::is_internal,
+            ..self
+        }
+    }
 }
 
 /// What one call may take.
@@ -408,6 +417,50 @@ async fn link_hop(net: &Net, entry: &Entry, url: Url, limits: &Limits) -> Result
         return Err(Refused::SecondHop { host });
     }
     answer(response, &host, limits).await
+}
+
+/// A fetch of the vault's own, with no entry behind it: its browser. The
+/// URL is one the vault wrote, no redirect is followed, and the hop is
+/// vetted like every other. Only a `200` is written, and its length given.
+#[cfg(target_os = "macos")]
+pub(crate) async fn save(
+    net: &Net,
+    url: &str,
+    limits: &Limits,
+    to: &mut impl std::io::Write,
+) -> Result<u64, Refused> {
+    let url = Url::parse(url).map_err(|_| Refused::BadHop)?;
+    if url.scheme() != net.scheme || (!net.any_port && url.port().is_some()) {
+        return Err(Refused::BadHop);
+    }
+    let host = url.host_str().ok_or(Refused::BadHop)?.to_string();
+    let failed = |why: String| Refused::Transport {
+        host: host.clone(),
+        why,
+    };
+    let mut response = hop(net, &url, Method::Get, None, limits).await?;
+    let status = response.status().as_u16();
+    if redirects(status) {
+        return Err(Refused::SecondHop { host });
+    }
+    if status != 200 {
+        return Err(failed(format!("it answered {status}")));
+    }
+    let mut written = 0u64;
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| failed(e.without_url().to_string()))?
+    {
+        written += chunk.len() as u64;
+        if written > limits.max_bytes as u64 {
+            return Err(Refused::TooLarge {
+                limit: limits.max_bytes,
+            });
+        }
+        to.write_all(&chunk).map_err(|e| failed(e.to_string()))?;
+    }
+    Ok(written)
 }
 
 #[cfg(test)]

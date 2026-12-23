@@ -7,6 +7,11 @@
 //! capability, which is what runs the browser. It carries bytes between the
 //! VM's console and that child, and when the child ends it writes the
 //! site's disk out and powers the VM off.
+//!
+//! Told `unpack <bytes>` it starts no browser. The second disk is then a
+//! build of Chrome as Google ships it, a zip of that many bytes, and the
+//! third is an empty disk that it is unpacked onto. A zip nobody has run
+//! yet is read here, where there is no network and nothing of a site's.
 
 #![allow(dead_code)]
 
@@ -29,6 +34,8 @@ const READY: &[u8] = b"MECHA-SITE-READY\n";
 const MAX_TOLD: usize = 64 * 1024;
 const NOBODY: u32 = 65534;
 const BROWSER_DISK: &str = "/opt/chrome";
+/// Said once the unpacked disk has been written out and let go.
+const UNPACKED: &[u8] = b"MECHA-SITE-UNPACKED\n";
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("browser") {
@@ -43,13 +50,22 @@ fn main() {
             }
         }
     }
-    if let Err(e) = first() {
+    let unpacking = match std::env::args().nth(1).as_deref() {
+        Some("unpack") => std::env::args().nth(2),
+        _ => None,
+    };
+    let done = match unpacking {
+        Some(bytes) => unpack(&bytes),
+        None => first(),
+    };
+    if let Err(e) = done {
         eprintln!("mecha-site: {e:#}");
     }
     power_off();
 }
 
-fn first() -> Result<()> {
+/// What a session and an unpacking both start with.
+fn system_mounts() -> Result<()> {
     let s = libc::MS_NOSUID | libc::MS_NODEV;
     mount("proc", "/proc", "proc", s | libc::MS_NOEXEC, "")?;
     mount("sys", "/sys", "sysfs", s | libc::MS_NOEXEC | libc::MS_RDONLY, "")?;
@@ -61,11 +77,88 @@ fn first() -> Result<()> {
     mount("shm", "/dev/shm", "tmpfs", s | libc::MS_NOEXEC, "mode=1777")?;
     mount("pts", "/dev/pts", "devpts", libc::MS_NOSUID | libc::MS_NOEXEC, "")?;
     mount("tmp", "/tmp", "tmpfs", s | libc::MS_NOEXEC, "size=256m,mode=1777")?;
-    mount("/dev/vdb", BROWSER_DISK, "erofs", s | libc::MS_RDONLY, "")?;
-    // The site's profile, at the path the shared inside program knows.
     std::fs::create_dir(inside::PROFILE)?;
-    mount("/dev/vdc", inside::PROFILE, "ext4", s | libc::MS_NOEXEC, "errors=remount-ro")
-        .context("the site's disk")?;
+    Ok(())
+}
+
+/// The third disk, writable, at the path [`power_off`] writes out.
+fn mount_kept() -> Result<()> {
+    let s = libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC;
+    mount("/dev/vdc", inside::PROFILE, "ext4", s, "errors=remount-ro")
+}
+
+fn unpack(bytes: &str) -> Result<()> {
+    let bytes: u64 = bytes.parse().context("the zip's length")?;
+    system_mounts()?;
+    mount_kept().context("the empty disk")?;
+    let at = std::path::Path::new(inside::PROFILE);
+    let (zip, out) = (at.join("chrome.zip"), at.join("out"));
+    // `unzip` seeks from a file's end, and a disk is rounded up to a
+    // sector, so it is given a file of the length that was fetched.
+    let copied = io::copy(
+        &mut File::open("/dev/vdb")?.take(bytes),
+        &mut File::create(&zip)?,
+    )?;
+    if copied != bytes {
+        bail!("the zip is {copied} bytes and not {bytes}");
+    }
+    let status = Command::new("/usr/bin/unzip")
+        .env_clear()
+        .arg("-q")
+        .arg(&zip)
+        .arg("-d")
+        .arg(&out)
+        .stdin(Stdio::null())
+        .status()
+        .context("starting unzip")?;
+    if !status.success() {
+        bail!("unzip ended with {status}");
+    }
+    std::fs::remove_file(&zip)?;
+    // Google's zip holds one folder, and the browser's disk is what is in it.
+    // Paths and not entries: an entry holds its directory open, and the disk
+    // could then not be let go.
+    let mut held = std::fs::read_dir(&out)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<io::Result<Vec<_>>>()?;
+    let (Some(folder), true) = (held.pop(), held.is_empty()) else {
+        bail!("the zip does not hold one folder");
+    };
+    for entry in std::fs::read_dir(&folder)? {
+        let entry = entry?;
+        std::fs::rename(entry.path(), at.join(entry.file_name()))?;
+    }
+    std::fs::remove_dir(&folder)?;
+    std::fs::remove_dir(&out)?;
+    if !at.join("chrome").is_file() {
+        bail!("the zip holds no chrome");
+    }
+    let held = CString::new(inside::PROFILE).expect("no NUL");
+    // SAFETY: a NUL-terminated string that lives for the call.
+    if unsafe { libc::umount2(held.as_ptr(), 0) } != 0 {
+        return Err(io::Error::last_os_error()).context("writing the disk out");
+    }
+    // SAFETY: takes nothing.
+    unsafe { libc::sync() };
+    let mut console = OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOCTTY)
+        .open("/dev/hvc1")
+        .context("the console")?;
+    raw(&console)?;
+    console.write_all(UNPACKED)?;
+    Ok(())
+}
+
+fn first() -> Result<()> {
+    system_mounts()?;
+    let s = libc::MS_NOSUID | libc::MS_NODEV | libc::MS_RDONLY;
+    // The one placed at install is erofs; one the vault unpacked is ext4.
+    mount("/dev/vdb", BROWSER_DISK, "erofs", s, "")
+        .or_else(|_| mount("/dev/vdb", BROWSER_DISK, "ext4", s, ""))
+        .context("the browser's disk")?;
+    // The site's profile, at the path the shared inside program knows.
+    mount_kept().context("the site's disk")?;
     std::os::unix::fs::chown(inside::PROFILE, Some(NOBODY), Some(NOBODY))?;
 
     loopback_up().context("bringing up lo")?;

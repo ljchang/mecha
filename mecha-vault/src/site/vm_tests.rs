@@ -11,7 +11,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::mac::Disks;
@@ -92,45 +91,8 @@ async fn open(disks: &Disks, id: &str, at: SocketAddr) -> Browser {
     Browser::start_with(wall, policy(at)).await.unwrap()
 }
 
-/// Go to `url` in a tab of its own and give back the page's text.
 async fn text_of(browser: &Browser, url: &str) -> String {
-    let made = browser
-        .call(None, "Target.createTarget", json!({"url": "about:blank"}))
-        .await
-        .unwrap();
-    let session = browser
-        .call(
-            None,
-            "Target.attachToTarget",
-            json!({"targetId": made["targetId"], "flatten": true}),
-        )
-        .await
-        .unwrap()["sessionId"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let went: Value = browser
-        .call(Some(&session), "Page.navigate", json!({ "url": url }))
-        .await
-        .unwrap();
-    if let Some(error) = went["errorText"].as_str() {
-        return format!("failed: {error}");
-    }
-    for _ in 0..100 {
-        let read = browser
-            .call(
-                Some(&session),
-                "Runtime.evaluate",
-                json!({"expression": "location.href !== 'about:blank' && document.readyState === 'complete' ? document.body.innerText : ''"}),
-            )
-            .await
-            .unwrap();
-        match read["result"]["value"].as_str() {
-            Some(text) if !text.is_empty() => return text.to_string(),
-            _ => tokio::time::sleep(Duration::from_millis(50)).await,
-        }
-    }
-    panic!("{url} never loaded")
+    browser.text_of(url).await.unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -239,7 +201,9 @@ async fn a_dropped_session_or_a_killed_vault_leaves_no_vm() {
 
     // A parent that dies by SIGKILL, as the vault might: here a shell, which
     // says its child's id and waits.
-    let wall = disks.wall(&SiteId::parse("two").unwrap()).unwrap();
+    let mut wall = disks.wall(&SiteId::parse("two").unwrap()).unwrap();
+    // It was wanted for its disk. Waited for, so that one VM has it at a time.
+    wall.child.kill().await.unwrap();
     drop(wall);
     let mut parent = tokio::process::Command::new("/bin/sh")
         .args([
@@ -262,4 +226,69 @@ async fn a_dropped_session_or_a_killed_vault_leaves_no_vm() {
     assert!(alive(pid), "the control: it runs while its parent does");
     parent.kill().await.unwrap();
     assert!(gone(pid).await, "a killed vault's VM is still running");
+}
+
+/// A real update, from Google itself, onto an older browser: the whole of
+/// it but the version placed at install, which is made out to be old.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_browser_updates_itself_from_google_and_then_runs_a_site() {
+    use super::updates::{Browsers, Source, Updated, Version};
+    let (dir, sites) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let browsers = Browsers {
+        placed: disks(sites.path()),
+        placed_version: Version::parse("1.0.0.0").unwrap(),
+        dir: dir.path().to_path_buf(),
+    };
+    let Updated::To(version) = browsers.update(&Source::google()).await.unwrap() else {
+        panic!("there was nothing to fetch");
+    };
+    let (now, disks) = browsers.current().unwrap();
+    assert_eq!(now, version);
+    assert_ne!(disks.browser, browsers.placed.browser);
+    let (at, _) = site().await;
+    let browser = open(&disks, "one", at).await;
+    let url = format!("http://bank.example:{}/", at.port());
+    assert_eq!(text_of(&browser, &url).await, "before: null");
+    browser.end().await.unwrap();
+    // And the next look finds nothing to do.
+    let again = browsers.update(&Source::google()).await.unwrap();
+    assert_eq!(again, Updated::Already(version));
+}
+
+/// A download that is not a browser is dropped, and the one before stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_build_that_is_not_a_browser_leaves_the_one_before() {
+    use super::updates::{Browsers, Source, Version};
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut head = [0; 4096];
+            let _ = stream.read(&mut head).await;
+            let body = r#"{"channels":{"Stable":{"version":"999.0.0.0"}}}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes()).await;
+        }
+    });
+    let (dir, sites) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let placed_version = Version::parse("1.0.0.0").unwrap();
+    let browsers = Browsers {
+        placed: disks(sites.path()),
+        placed_version,
+        dir: dir.path().to_path_buf(),
+    };
+    let from = Source {
+        net: crate::attach::Net::fixed(vec![("google.example", "127.0.0.1".parse().unwrap())]),
+        listing: format!("http://google.example:{port}/"),
+        builds: format!("http://google.example:{port}"),
+    };
+    let e = browsers.update(&from).await.unwrap_err();
+    assert!(format!("{e:#}").contains("could not be unpacked"), "{e:#}");
+    assert_eq!(browsers.current().unwrap().0, placed_version);
+    assert!(!dir.path().join("work").exists());
 }

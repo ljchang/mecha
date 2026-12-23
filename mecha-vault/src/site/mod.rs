@@ -25,6 +25,8 @@ mod relay;
 
 #[cfg(target_os = "macos")]
 pub mod mac;
+#[cfg(target_os = "macos")]
+pub mod updates;
 #[cfg(all(test, target_os = "macos", feature = "macos-vm-tests"))]
 mod vm_tests;
 
@@ -122,12 +124,10 @@ pub struct Browser {
 
 impl Browser {
     /// Drive the browser behind `wall`, letting it reach `hosts` and no
-    /// other. No hosts is refused: a site with an empty list is a mistake
-    /// and not a site that reaches nothing.
+    /// other. An empty list is refused here, which no caller can go round,
+    /// and by whoever opens a site before there is a wall ([`some_hosts`]).
     pub async fn start(wall: Wall, hosts: Vec<HostPattern>) -> Result<Browser> {
-        if hosts.is_empty() {
-            bail!("the site lists no hosts, so its browser could reach nothing");
-        }
+        some_hosts(&hosts)?;
         Self::start_with(
             wall,
             Policy::only(move |host| hosts.iter().any(|h| h.matches(host))),
@@ -268,6 +268,42 @@ impl Browser {
         self.cdp.call(session, method, params).await
     }
 
+    /// Go to `url` in a tab of its own and give back the page's text.
+    #[cfg(target_os = "macos")]
+    async fn text_of(&self, url: &str) -> Result<String> {
+        let made = self
+            .call(None, "Target.createTarget", json!({"url": "about:blank"}))
+            .await?;
+        let attached = self
+            .call(
+                None,
+                "Target.attachToTarget",
+                json!({"targetId": made["targetId"], "flatten": true}),
+            )
+            .await?;
+        let session = attached["sessionId"].as_str().context("no session")?;
+        let went = self
+            .call(Some(session), "Page.navigate", json!({ "url": url }))
+            .await?;
+        if let Some(error) = went["errorText"].as_str() {
+            return Ok(format!("failed: {error}"));
+        }
+        for _ in 0..100 {
+            let read = self
+                .call(
+                    Some(session),
+                    "Runtime.evaluate",
+                    json!({"expression": "location.href !== 'about:blank' && document.readyState === 'complete' ? document.body.innerText : ''"}),
+                )
+                .await?;
+            match read["result"]["value"].as_str() {
+                Some(text) if !text.is_empty() => return Ok(text.to_string()),
+                _ => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+        bail!("{url} never loaded")
+    }
+
     /// The hosts it was refused since the last call, with why.
     pub fn refusals(&self) -> Vec<(String, &'static str)> {
         self.proxy
@@ -304,6 +340,16 @@ impl Drop for Browser {
     }
 }
 
+/// A site with an empty list is a mistake, and not a site that reaches
+/// nothing. Asked before a wall is started, so that none has to be ended,
+/// and again by [`Browser::start`].
+fn some_hosts(hosts: &[HostPattern]) -> Result<()> {
+    if hosts.is_empty() {
+        bail!("the site lists no hosts, so its browser could reach nothing");
+    }
+    Ok(())
+}
+
 /// Read up to and including [`READY`], a byte at a time, so that nothing
 /// after it is taken.
 async fn ready(from: &mut (impl AsyncRead + Unpin)) -> Result<()> {
@@ -319,6 +365,23 @@ async fn ready(from: &mut (impl AsyncRead + Unpin)) -> Result<()> {
         seen.push(byte);
     }
     Ok(())
+}
+
+/// `vm_tests` is compiled only with `macos-vm-tests`, so a run that asked
+/// for every backend and forgot the feature would build none of it and pass.
+/// This is built exactly then, and fails by name.
+#[cfg(all(test, target_os = "macos", not(feature = "macos-vm-tests")))]
+#[test]
+fn requiring_every_backend_on_a_mac_requires_the_sites_vm_tests() {
+    // Only a Mac that has the disks can run them.
+    let built = std::env::var_os("MECHA_VAULT_DISKS").map(std::path::PathBuf::from);
+    if !built.is_some_and(|at| at.join("blank.ext4").is_file()) {
+        return;
+    }
+    assert!(
+        std::env::var_os("MECHA_TEST_REQUIRE_BACKENDS").is_none(),
+        "a site's VM tests were left out: run with --features macos-vm-tests"
+    );
 }
 
 /// The program in the VM is another build, which nothing here compiles, so
@@ -409,6 +472,24 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(!alive(pid), "the lock was let go and the wall is running");
+    }
+
+    /// Whoever holds a wall already: it is refused, and the wall is ended.
+    #[tokio::test]
+    async fn no_browser_is_started_for_a_site_with_no_hosts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (wall, pid) = shell("exec sleep 60", &dir.path().join("lock"));
+        let Err(e) = Browser::start(wall, Vec::new()).await else {
+            panic!("it started");
+        };
+        assert!(e.to_string().contains("lists no hosts"), "{e:#}");
+        for _ in 0..100 {
+            if !alive(pid) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the wall was left running");
     }
 
     /// A copy of the descriptor stands in for a child on its way to running

@@ -4825,6 +4825,10 @@ for a site, and the wall on Linux is not built.
   `HostPattern`. The open browser's `allowed_domains` admits every name
   under an entry, and admits everything when it is empty; a site's must do
   neither.
+- **A reply is not lost to the reset behind it** (`inside::carry`): each
+  direction ends by itself. `copy_bidirectional` dropped a proxy's answer
+  when its hang-up came first, and the page said "empty response" where
+  mecha had refused.
 - **The VM's devices are the ones `mecha-vault-vm` names**: two consoles,
   three disks, a random source. It refuses to start one that would have a
   network, socket or shared-folder device, whoever added it.
@@ -4839,6 +4843,16 @@ for a site, and the wall on Linux is not built.
   does for the open browser's: mounts, loopback up, no capability, power
   off after the profile is written out. The disks' pins and the open
   browser image's are held together by a test.
+- **A browser the vault fetched is trusted for where it came from and what
+  it did** (`site/updates.rs`), since no hash of mecha's is over it. Two
+  hosts named in the code, no redirect, the vetted hop; unpacked in a VM
+  with no network; then it must start, be the version asked for, hold its
+  own sandbox and ask for nothing. The version is all that is taken from
+  Google's listing: the address is made here. Never older than the one in
+  use, and a record that cannot be read is an error, not the old browser.
+- **A lock is let go in words** (`site::Lock`), not by closing its file: a
+  child being started has a copy of the descriptor until it runs its own
+  program, and a session just ended looked held.
 - **The VM tests run on no CI** (`--features macos-vm-tests`,
   `MECHA_VAULT_DISKS`): build the disks with
   `scripts/vault/build-disks-macos.sh`, then run them on a Mac.

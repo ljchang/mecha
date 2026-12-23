@@ -2,6 +2,10 @@
 //! (docs/SITE-SESSIONS-DESIGN.md §3), and is the vault's own child.
 //!
 //! `mecha-vault-vm <kernel> <system disk> <browser disk> <site's disk>`
+//! `mecha-vault-vm <kernel> <system disk> <zip> <empty disk> <zip's bytes>`
+//!
+//! The second is the same VM with other work: it unpacks a build of Chrome
+//! onto the empty disk (`disk/init.rs`) and starts no browser.
 //!
 //! Its standard input and output are the VM's second console, the one way
 //! in and out; the first is the kernel's log, on standard error. The
@@ -54,11 +58,21 @@ mod mac {
 
     pub fn main() {
         let args: Vec<String> = std::env::args().skip(1).collect();
-        let [kernel, system, browser, site] = args.as_slice() else {
-            fail(
+        let (disks, told) = match args.len() {
+            4 => (&args[..], String::new()),
+            // A number and nothing else, since it goes on the kernel's
+            // command line.
+            5 => match args[4].parse::<u64>() {
+                Ok(bytes) => (&args[..4], format!(" -- unpack {bytes}")),
+                Err(_) => fail(2, "the zip's length is not a number"),
+            },
+            _ => fail(
                 2,
                 "it takes a kernel, the system disk, the browser's disk and the site's disk",
-            );
+            ),
+        };
+        let [kernel, system, browser, site] = disks else {
+            unreachable!("four, by the match above")
         };
         // SAFETY: reads the parent's id, and cannot fail.
         let parent = unsafe { libc::getppid() };
@@ -78,7 +92,7 @@ mod mac {
             config.setMemorySize(MEMORY);
             let loader =
                 VZLinuxBootLoader::initWithKernelURL(VZLinuxBootLoader::alloc(), &url(kernel));
-            loader.setCommandLine(&NSString::from_str(COMMAND_LINE));
+            loader.setCommandLine(&NSString::from_str(&format!("{COMMAND_LINE}{told}")));
             config.setBootLoader(Some(&loader));
 
             let console = |read: Option<&NSFileHandle>,
