@@ -31,6 +31,7 @@ pub struct TriggerRow {
     pub last: String,
     /// A run is in flight right now.
     pub running: bool,
+    pub checking: bool,
     /// The prompt, wrapped into the detail view.
     pub prompt: String,
     /// Settings worth seeing before you trust it unattended: permission mode,
@@ -44,7 +45,9 @@ pub struct TriggerRow {
 
 impl TriggerRow {
     fn badge(&self) -> &'static str {
-        if self.running {
+        if self.checking {
+            "checking"
+        } else if self.running {
             "running"
         } else if self.enabled {
             "on"
@@ -310,6 +313,7 @@ fn problem_row(p: &str) -> TriggerRow {
         .to_string();
     TriggerRow {
         running: false,
+        checking: false,
         schedule: "—".to_string(),
         enabled: false,
         description: Some("will not load, so it will not fire".to_string()),
@@ -371,6 +375,17 @@ pub fn load(limit_runs: usize) -> anyhow::Result<TriggersModal> {
             mecha_core::trigger::render_duration(t.timeout_duration()),
             t.catch_up
         )];
+        if let Some(check) = &t.check {
+            settings.push(format!("watching {}", check.watching));
+            settings.extend(
+                crate::commands::trigger::address_lines(check)
+                    .lines()
+                    .map(str::to_owned),
+            );
+            if let Some(line) = crate::commands::trigger::check_status(&store, &t, tz) {
+                settings.push(line);
+            }
+        }
         if let Some(p) = &t.provider {
             settings.push(format!("provider {p}"));
         }
@@ -394,6 +409,13 @@ pub fn load(limit_runs: usize) -> anyhow::Result<TriggersModal> {
                     r.started_at.with_timezone(&tz).format("%d %b %H:%M"),
                     r.status.as_str()
                 );
+                if let Some(span) = &r.unchanged {
+                    line.push_str(&format!(
+                        " · checked {} times since {}",
+                        span.count,
+                        local(span.since, tz)
+                    ));
+                }
                 if r.manual {
                     line.push_str(" manual");
                 }
@@ -419,8 +441,10 @@ pub fn load(limit_runs: usize) -> anyhow::Result<TriggersModal> {
                 }
             });
 
+        let live = store.running(&t.name);
         rows.push(TriggerRow {
-            running: store.running(&t.name).is_some(),
+            running: live.is_some(),
+            checking: live.is_some_and(|m| m.checking),
             name: t.name.clone(),
             schedule: t.schedule.source().to_string(),
             enabled: t.enabled,
@@ -505,11 +529,48 @@ mod tests {
             when: "in 3h".into(),
             last: String::new(),
             running: false,
+            checking: false,
             prompt: "brief me".into(),
             settings: Vec::new(),
             runs: Vec::new(),
             last_answer: None,
         }
+    }
+
+    #[test]
+    fn a_checked_schedule_shows_what_and_how_many_times() {
+        use mecha_core::trigger::{RunRecord, ScheduleCheck, Trigger, TriggerStore};
+        let _home = crate::testenv::HomeGuard::new("clock-modal");
+        let store = TriggerStore::open_default().unwrap();
+        let mut t = Trigger::new("basket", "@hourly".parse().unwrap(), "Count");
+        let address = format!("https://example.org/{}?region=west", "a".repeat(400));
+        t.check = Some(ScheduleCheck {
+            address: Some(address.clone()),
+            watching: "the count".into(),
+            program: "'six'".into(),
+        });
+        store.save(&t, false).unwrap();
+        let slot: DateTime<Utc> = "2031-05-02T07:00:00Z".parse().unwrap();
+        for at in [slot, slot + chrono::Duration::hours(1)] {
+            let mut row = RunRecord::started(&t.name, Some(at), false);
+            store
+                .record_unchanged(&t, &mut row, chrono_tz::UTC, at)
+                .unwrap();
+        }
+        store
+            .mark_checking(&t.name, slot + chrono::Duration::hours(2))
+            .unwrap();
+        let modal = load(5).unwrap();
+        let row = modal.selected_row().unwrap();
+        assert_eq!(row.badge(), "checking");
+        let watching = row
+            .settings
+            .iter()
+            .position(|s| s == "watching the count")
+            .unwrap();
+        assert!(row.settings[watching + 1].ends_with(&address));
+        assert!(row.settings[watching + 2].contains("extra text after the ?"));
+        assert!(row.runs[0].contains("checked 2 times since"));
     }
 
     #[test]

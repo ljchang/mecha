@@ -316,6 +316,9 @@ pub struct RunContext {
     /// message claimed. Sticky, and readable after an error that leaves
     /// the caller without a RunOutcome.
     pub response_possible: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Positive evidence distinct from retry suppression (a mailbox claim,
+    /// cancellation or ambiguous transport error also prevents retry).
+    pub response_received: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The host's original run deadline, never extended by completion checks.
     pub completion_deadline: Option<tokio::time::Instant>,
     /// Cancels this run. `None` means it cannot be interrupted.
@@ -1122,6 +1125,7 @@ impl RunContext {
             budget: Budget::default(),
             budget_notice: false,
             completion_observer: None,
+            response_received: None,
             response_possible: None,
             completion_deadline: None,
             cancel: None,
@@ -3427,27 +3431,99 @@ impl Agent {
 
     /// Serve the same host channel without a model turn or a transcript.
     pub async fn run_wait_check(&self, wait: &crate::wait::Wait) -> crate::wait::CheckOutcome {
+        self.run_check(
+            &wait.id,
+            wait.check_program()?,
+            wait.taint,
+            Some(&wait.reach),
+        )
+        .await
+        .map(|(r, _)| r)
+    }
+
+    fn check_grants(&self, ceiling: Option<&crate::wait::CheckReach>) -> crate::grant::Grants {
+        let mut grants = self.cx.tools.grants.standing_only().all();
+        if let Some(saved) = ceiling {
+            grants.retain(|g| saved.check_roots.contains(&g.path));
+        }
+        crate::grant::Grants::standing(grants).reading_only()
+    }
+
+    /// Narrow an addressed schedule's model to the same plain reads as
+    /// its check. An empty set here means no tools, even on a failed check.
+    pub fn restrict_to_check_reads(&mut self, ceiling: Option<&crate::wait::CheckReach>) {
+        self.ctx_mut().grants = self.check_grants(ceiling);
+        let admission = crate::tool::code::Admission::over(&self.registry, |n| {
+            self.cx.outbox.as_ref().is_some_and(|o| o.routes(n))
+        })
+        .for_check(&self.registry);
+        let allowed = admission
+            .names()
+            .filter(|n| {
+                *n != "page"
+                    && !self.cx.hooks.guards_tool(n)
+                    && ceiling.is_none_or(|saved| {
+                        saved.permits_check_tool(
+                            n,
+                            self.registry.get(n).and_then(|t| t.mcp_server()),
+                        )
+                    })
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let remove: Vec<_> = self
+            .registry
+            .iter()
+            .filter(|t| !allowed.contains(t.name()))
+            .map(|t| t.name().to_owned())
+            .collect();
+        let mut registry = self.registry_mut();
+        for name in remove {
+            registry.remove(&name);
+        }
+    }
+
+    /// No provider request. A first sample also binds its reachable tools
+    /// to their servers and its standing grants to this workspace.
+    pub async fn run_check(
+        &self,
+        id: &str,
+        program: &str,
+        taint: Taint,
+        ceiling: Option<&crate::wait::CheckReach>,
+    ) -> Result<(crate::wait::Reading, crate::wait::CheckReach), crate::wait::Failure> {
+        self.run_schedule_check(id, program, None, taint, ceiling)
+            .await
+    }
+
+    pub async fn run_schedule_check(
+        &self,
+        id: &str,
+        program: &str,
+        address: Option<&str>,
+        mut taint: Taint,
+        ceiling: Option<&crate::wait::CheckReach>,
+    ) -> Result<(crate::wait::Reading, crate::wait::CheckReach), crate::wait::Failure> {
         use crate::wait::Failure;
         let checker = self.wait_checker().ok_or(Failure::Unavailable)?;
-        let program = wait.check_program()?;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let host = crate::tool::code::HostCalls::new(tx, &wait.id, 0);
+        let host = crate::tool::code::HostCalls::new(tx, id, 0);
         // A new grant cannot silently widen a program written earlier.
         let mut cx = (*self.cx).clone();
-        let mut grants = cx.tools.grants.standing_only().all();
-        grants.retain(|g| wait.check_roots.contains(&g.path));
         cx.tools = Arc::new(ToolCtx {
-            grants: crate::grant::Grants::standing(grants).reading_only(),
+            grants: self.check_grants(ceiling),
             ..(*cx.tools).clone()
         });
-        let mut taint = wait.taint;
         let mut trace = Vec::new();
         let mut blocked = 0;
         let mut pictures = RunPictures::default();
-        tokio::select! {
-            result = checker.run(program, &host, &cx.tools, Some(wait)) => result,
+        let reading = tokio::select! {
+            result = checker.run(program, &host, &cx.tools, ceiling, address) => result,
             () = self.serve_host_calls(&cx, &mut rx, &mut trace, &mut taint, &mut blocked, &mut pictures, None) => Err(Failure::Unavailable),
-        }
+        }?;
+        let reach = ceiling
+            .cloned()
+            .unwrap_or_else(|| crate::wait::CheckReach::capture(&cx.tools, &checker, &reading));
+        Ok((reading, reach))
     }
 
     /// Hold `code` to `profile` from now on: judged now, and again after
@@ -3866,6 +3942,11 @@ impl Agent {
         Ok(outcome)
     }
 
+    pub(crate) fn request_tools(&self, cx: &RunContext) -> Vec<crate::message::ToolSpec> {
+        self.registry
+            .run_specs(cx.phase, &cx.tools, self.checks_enabled(cx))
+    }
+
     /// What this run's requests look like apart from their messages.
     ///
     /// Read once per run rather than per turn: the surface *can* move mid-run
@@ -3874,7 +3955,7 @@ impl Agent {
     /// prediction and corrects itself. The case worth catching is the one that
     /// happens *between* runs, where nothing else would notice.
     fn request_surface(&self, cx: &RunContext) -> u64 {
-        let specs = self.registry.specs_for(cx.phase, &cx.tools);
+        let specs = self.request_tools(cx);
         crate::pressure::surface_fingerprint(
             &self.model,
             self.system.as_deref(),
@@ -4549,7 +4630,7 @@ impl Agent {
                 model: self.model.clone(),
                 system: self.system.clone(),
                 messages: self.wire(request_history, &notes).into_owned(),
-                tools: self.registry.specs_for(cx.phase, &cx.tools),
+                tools: self.request_tools(cx),
                 max_tokens: self.cfg.max_tokens,
                 effort: self.cfg.effort,
                 thinking: self.cfg.thinking,
@@ -5535,6 +5616,10 @@ impl Agent {
                             std::mem::take(&mut *queue.lock().unwrap_or_else(|e| e.into_inner()))
                         })
                         .unwrap_or_default();
+                    // At most one inherited completion awaits settlement in this
+                    // batch. Only the live writer needs the reason for a skip.
+                    #[cfg(feature = "memory-prototype")]
+                    let mut unrunnable_checks = std::collections::HashMap::new();
                     for check in checks {
                         if cx.cancelled() || checks_used >= crate::step::MAX_CHECKS_PER_RUN {
                             if let Some(feedback) = &cx.tools.plan_feedback {
@@ -5579,15 +5664,17 @@ impl Agent {
                         // Preserve refused checks in their trace, without reporting
                         // harness dispatch as a model-initiated send attempt.
                         let mut check_blocks = 0;
+                        let records =
+                            convo
+                                .calls
+                                .issue(request.tool_uses(), true, offered, |name| {
+                                    self.call_effect(cx, name)
+                                });
                         let (results, provenance, reads, plan_batch) = self
                             .run_tools(
                                 cx,
                                 &request,
-                                convo
-                                    .calls
-                                    .issue(request.tool_uses(), true, offered, |name| {
-                                        self.call_effect(cx, name)
-                                    }),
+                                records,
                                 &events,
                                 &mut trace,
                                 &mut taint,
@@ -5604,14 +5691,29 @@ impl Agent {
                         usage.add(&program_usage(&trace[start..]));
                         crate::tool::code::record::extend_bounded(&mut convo.program_calls, reads);
                         convo.taint = taint;
+                        // This batch contains exactly one harness-issued shell call.
+                        // No text (including a command's stdout) is status evidence.
+                        let unrunnable =
+                            records.first().and_then(Option::as_ref).is_some_and(|row| {
+                                matches!(row.disposition, Disposition::Ran)
+                                    && row.failure_kind
+                                        == Some(crate::tool::ToolFailureKind::ShellNotRunnable)
+                            });
                         for result in &mut trace[start..] {
                             result.name = crate::step::CHECK_TRACE.into();
                             // Unknown or staged is unverified, never a failed/passed check.
                             result.denied |= result.unknown || result.staged;
                             result.input["step"] = Value::String(check.step.clone());
+                            if unrunnable {
+                                result.input["unrunnable"] = Value::Bool(true);
+                            }
                             result.input["goal"] =
                                 serde_json::to_value(&check.goal).unwrap_or(Value::Null);
                         }
+                        let verification = trace.get(start).map_or(
+                            crate::planning::Verification::Skipped,
+                            crate::step::check_verification,
+                        );
                         if let Some(feedback) = &cx.tools.plan_feedback {
                             if let Some(step) = feedback
                                 .lock()
@@ -5625,12 +5727,16 @@ impl Agent {
                                         && s.goal == check.goal
                                 })
                             {
-                                step.verification = match trace.get(start) {
-                                    Some(t) if t.denied => crate::planning::Verification::Refused,
-                                    Some(t) if t.is_error => crate::planning::Verification::Failed,
-                                    Some(_) => crate::planning::Verification::Passed,
-                                    None => crate::planning::Verification::Skipped,
-                                };
+                                step.verification = verification;
+                                #[cfg(feature = "memory-prototype")]
+                                if unrunnable && check.inherited {
+                                    if let Some(command) =
+                                        trace.get(start).and_then(|t| t.input["command"].as_str())
+                                    {
+                                        unrunnable_checks
+                                            .insert(step.step.clone(), command.to_owned());
+                                    }
+                                }
                                 if step.verification == crate::planning::Verification::Passed {
                                     cx.tools
                                         .verified_steps
@@ -5647,7 +5753,14 @@ impl Agent {
                         answer.tool_provenance = provenance;
                         plan_batch.attach(&mut answer);
                         messages.push(answer);
-                        if trace[start..].iter().any(|c| c.is_error && !c.denied) {
+                        if unrunnable {
+                            // The declaration froze on this write, so changing
+                            // it now counts as tampering. Never ask for that.
+                            append_user_text(messages, format!(
+                                "{}Step \"{}\" has a check that is not a runnable command, so the step stays unverified. Leave that step as it is. On steps not yet completed, put a shell command in `check_command` and a sentence in `expect`.",
+                                crate::step::CHECK_FEEDBACK_STEM, crate::step::ellipsize(&check.step, 60)
+                            ));
+                        } else if verification == crate::planning::Verification::Failed {
                             // The executor knows which step this check belongs to.
                             // A global span delta can include a previous step's check.
                             if let Some(line) =
@@ -5658,7 +5771,7 @@ impl Agent {
                                     format!("{}{line}", crate::step::CHECK_FEEDBACK_STEM),
                                 );
                             }
-                        } else if trace[start..].iter().any(|c| c.denied) {
+                        } else if verification == crate::planning::Verification::Refused {
                             append_user_text(messages, "The declared plan check did not establish completion. Review its result before claiming the step is verified.".into());
                         }
                     }
@@ -5667,9 +5780,11 @@ impl Agent {
                             &mut *feedback.lock().unwrap_or_else(|e| e.into_inner()),
                         );
                         #[cfg(feature = "memory-prototype")]
-                        cx.tools
-                            .board_completion
-                            .settle(&observed, &mut messages[batch_result]);
+                        cx.tools.board_completion.settle(
+                            &observed,
+                            &mut messages[batch_result],
+                            unrunnable_checks,
+                        );
                         if !observed.steps.is_empty() || !observed.decisions.is_empty() {
                             if let Some(last) = messages.last_mut() {
                                 last.planning = Some(observed);
@@ -5863,7 +5978,11 @@ impl Agent {
                 Self::attach_owner_evidence(request, version)
             };
             binding.verify_messages(&request.messages)?;
-            binding.verify_tool_surface(&request.tools, request.tool_choice)?;
+            crate::replay_run::restore_tool_surface(
+                binding,
+                &mut request.tools,
+                request.tool_choice,
+            )?;
             anyhow::ensure!(
                 request.trailing_notes == binding.trailing_notes(),
                 "dynamic goal replay changed recorded trailing notes"
@@ -6545,6 +6664,11 @@ impl Agent {
         events: &Option<UnboundedSender<AgentEvent>>,
     ) -> Result<Completion> {
         let result = self.request_completion(cx, request, events).await;
+        if result.is_ok() {
+            if let Some(received) = &cx.response_received {
+                received.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         if let Some(seen) = &cx.response_possible {
             // Only the send/status boundary and a local refusal prove
             // nothing came back. An unclassified error can be mid-stream.
@@ -7078,7 +7202,7 @@ impl Agent {
         // What this turn will arm, gated against *before* any of it runs.
         //
         // Every call in a turn is gated in this loop, but `taint` is only
-        // updated after the whole batch executes — so without this, a model
+        // normally updated after execution — so without this, a model
         // that reads a secret and sends it **in the same turn** sees a clean
         // slate at both gates and the interlock never fires. That is the
         // whole guarantee, defeated by batching. Found by running it: an
@@ -7089,7 +7213,7 @@ impl Agent {
         // it here. That is deliberately conservative: this value only ever
         // *blocks* a send, never marks the conversation — the real taint is
         // still recorded from what actually came back.
-        let turn_taint = self.turn_taint(cx, *taint, calls.iter().map(|(_, name, _)| name));
+        let turn_taint = self.turn_taint(cx, *taint, calls.iter());
         // What was recorded before this batch: authorship, not reach
         // (`ToolCtx::recorded_taint`).
         let recorded_taint = *taint;
@@ -7228,14 +7352,7 @@ impl Agent {
         // result is rendered at its share of the turn's budget, the same
         // `result_cap` computed below for every result, so the program can
         // lay its ending out to survive the cut.
-        let hosts = approved.iter().any(|(_, tool, ..)| tool.hosts_programs());
         let host_cap = (output_budget / approved.len().max(1)).max(crate::tool::SPILL_FLOOR_BYTES);
-        let (host_tx, mut host_rx) = if hosts {
-            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-            (Some(tx), Some(rx))
-        } else {
-            (None, None)
-        };
         // The other door a grant comes through is a call's own execution
         // (`request_access` adds its grant when it runs, and the batch is
         // polled in the order the model listed it). A call judged confined
@@ -7243,378 +7360,413 @@ impl Agent {
         // so nothing a sibling adds mid-batch widens the sandbox nobody was
         // asked about (review of #1001). It sees the new grant next turn.
         let grants_at_run = cx.tools.grants.frozen();
-        let execution_futures = approved
-            .into_iter()
-            .map(|(i, tool, id, name, input)| {
-                // Stamp the call's own id onto the context it runs under, so
-                // a tool that contains a run — a subagent — can tag the
-                // events it forwards. Only when somebody is watching: the
-                // clone buys nothing on a run without an event channel.
-                // With a mailbox attached, the turn's conservative taint is
-                // stamped too, so `message_send` labels its messages with
-                // what this conversation (and this turn's batch) has read —
-                // the harness's snapshot, never the model's claim.
-                // The reading changes every turn, so it cannot ride on the
-                // run's shared context — this per-call clone is where a
-                // per-turn value can live. The `else` arm is gone: `context`
-                // is `Some` on any run with a compaction threshold, which is
-                // every run against a provider that declares its window.
-                let host_calls = host_tx
-                    .as_ref()
-                    .filter(|_| tool.hosts_programs())
-                    .map(|tx| crate::tool::code::HostCalls::new(tx.clone(), &id, host_cap));
-                // The wait saves the actual reads of its own program. Keep
-                // siblings and pending jobs in its forecast, without tagging
-                // a file-only wait just because mail is available.
-                let saved_taint = if name == crate::tool::wait_for::NAME && tool.hosts_programs() {
-                    self.turn_taint(
-                        cx,
-                        recorded_taint,
-                        calls
-                            .iter()
-                            .enumerate()
-                            .filter(|(j, _)| *j != i)
-                            .map(|(_, (_, n, _))| n),
-                    )
-                } else {
-                    turn_taint
-                };
-                let tool_ctx = Self::call_ctx(
-                    cx,
-                    &id,
-                    saved_taint,
-                    recorded_taint,
-                    context,
-                    work,
-                    host_calls,
-                    None,
-                );
-                let tool_ctx = if tool.confines_commands(&cx.tools) {
-                    Arc::new(ToolCtx {
-                        grants: grants_at_run.clone(),
-                        ..(*tool_ctx).clone()
-                    })
-                } else {
-                    tool_ctx
-                };
-                #[cfg(feature = "memory-prototype")]
-                let tool_ctx = {
-                    let mut tool_ctx = (*tool_ctx).clone();
-                    if let (Some(live), Some((start, batch)), Some(goal)) = (
-                        &cx.tools.task_plan,
-                        task_batch,
-                        cx.tools
-                            .goal_decision
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .clone(),
-                    ) {
-                        tool_ctx.plan_call =
-                            Some(Arc::new(crate::tool::todo::memory::PlanCall::new(
-                                Arc::clone(live),
-                                start + i as u32,
-                                batch,
-                                goal,
-                                cx.tools.goal_track.as_ref().and_then(|g| g.anchor()),
-                                host_cap,
-                            )));
-                    }
-                    Arc::new(tool_ctx)
-                };
-                async move {
-                    let out = Self::execute(&tool, &name, input, &tool_ctx).await;
-                    #[cfg(feature = "memory-prototype")]
-                    let contribution = tool_ctx.plan_call.as_ref().and_then(|call| call.take());
-                    #[cfg(not(feature = "memory-prototype"))]
-                    let contribution: Option<(
-                        crate::message::PlanResultAudit,
-                        crate::planning::Feedback,
-                    )> = None;
-                    let order = out.deferred.is_none().then(next);
-                    (i, id, name, out, contribution, order)
-                }
-            })
-            .collect::<Vec<_>>();
-        let executing = async {
-            #[cfg(feature = "memory-prototype")]
-            if task_batch.is_some() {
-                let mut executed = Vec::with_capacity(execution_futures.len());
-                for execution in execution_futures {
-                    executed.push(execution.await);
-                }
-                return executed;
-            }
-            futures::future::join_all(execution_futures).await
-        };
-        // Only the calls' contexts hold a sender now, so the serving loop ends
-        // when the last of them is done.
-        drop(host_tx);
-        let executed = match host_rx.as_mut() {
-            None => executing.await,
-            Some(rx) => {
-                let serving = self.serve_host_calls(
-                    cx,
-                    rx,
-                    trace,
-                    taint,
-                    blocked_sends,
-                    run_pictures,
-                    context,
-                );
-                futures::pin_mut!(executing);
-                futures::pin_mut!(serving);
-                match futures::future::select(executing, serving).await {
-                    futures::future::Either::Left((executed, _)) => executed,
-                    futures::future::Either::Right(((), executing)) => executing.await,
-                }
-            }
-        };
-
-        // The turn's results share one byte budget, divided equally across
-        // the batch — the calls land together, so an unbounded one starves
-        // its siblings, and a cap applied here rather than inside each tool
-        // covers MCP results too, which have no cap of their own. Applied
-        // before the untrusted wrapper so the wrapper's closing tag can
-        // never be what gets cut off.
-        let result_cap =
-            (output_budget / executed.len().max(1)).max(crate::tool::SPILL_FLOOR_BYTES);
-
-        // Pictures a tool made, each behind its caption, appended after every
-        // result rather than beside its own: Anthropic wants a turn's
-        // `tool_result` blocks first, and the OpenAI dialect lifts them out
-        // into `role: "tool"` messages ahead of the parts array anyway.
         let mut pictures = Vec::new();
         let mut batch_reads = Vec::new();
         let mut plan_batch = PlanBatch::default();
-        for (i, id, name, mut out, contribution, order) in executed {
-            // A deferred call's slow half (`ToolOutput::deferred`): handed to
-            // the host's queue, where it outlives this run and its output
-            // answers the call late; refused in the tool's own words when the
-            // conversation already has one running (a refusal, never a tool
-            // failure); or, with no host, awaited here — linked to this run's
-            // cancellation, so the call behaves as it did before it deferred
-            // (`docs/BACKGROUND-JOBS-DESIGN.md` §2.1–2.2).
-            let terms = self.terms(cx, &name, result_cap);
-            if let Some(closing) = out.closes.take() {
-                run_pictures.closed_by = Some(*closing);
-            }
-            // Dispatch can synthesize a refusal in place of the tool's result.
-            let mut refusal = None;
-            if let Some(job) = out.deferred.take() {
-                job.set_terms(terms.clone());
-                // **A sender is never deferred.** The interlock cleared this
-                // call against this turn's taint; a job of a tool whose
-                // destination the model names, run past the turn, would send
-                // against that snapshot whatever entered the conversation
-                // since. So a `Chosen` tool — or one whose reach is unknown —
-                // is awaited here, inside the turn that cleared it (review of
-                // #573, pass 15).
-                let may_defer = terms
-                    .caps
-                    .as_ref()
-                    .is_some_and(|c| c.egress != Egress::Chosen);
-                let sink = cx.jobs.as_ref().filter(|_| may_defer);
-                out = match sink {
-                    // A second call of a tool this run already started, in the
-                    // same batch: its gate ran before the first was submitted,
-                    // so it is caught here. With a queue it would otherwise be
-                    // queued, a second picture from one run (one picture per
-                    // run, IMAGE-DESIGN.md §5.5).
-                    Some(_) if defer && run_pictures.started.contains(&name) => {
-                        run_pictures.repeated = true;
-                        run_pictures.note_repeat(&name);
-                        refusal = Some(BlockedBy::PictureAlreadyStarted);
-                        ToolOutput::refusal(format!(
+        // Freeze confinement before any sibling can add a grant. Keep
+        // the original batch's gate, budget, completion order and work.
+        let mut remaining = approved
+            .into_iter()
+            .map(|(i, tool, id, name, input)| {
+                let confined = tool.confines_commands(&cx.tools);
+                let page = tool.hosts_programs()
+                    && name == crate::tool::propose_job::NAME
+                    && input.get("address").is_some();
+                (i, tool, id, name, input, confined, page)
+            })
+            .collect::<Vec<_>>()
+            .into_iter();
+
+        // A page proposal needs the live record *before* its first GET.
+        // Settle all earlier siblings (including inline deferred reads)
+        // and run it alone. Ordinary stretches still execute in parallel.
+        // A later read or this proposal's own sample cannot enter its stamp.
+        while !remaining.as_slice().is_empty() {
+            let count = remaining
+                .as_slice()
+                .iter()
+                .position(|(.., page)| *page)
+                .map_or(remaining.len(), |i| i.max(1));
+            let live = *taint;
+            let hosts = remaining.as_slice()[..count]
+                .iter()
+                .any(|(_, tool, ..)| tool.hosts_programs());
+            let (host_tx, mut host_rx) = if hosts {
+                let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+                (Some(tx), Some(rx))
+            } else {
+                (None, None)
+            };
+            let execution_futures = remaining
+                .by_ref()
+                .take(count)
+                .map(|(i, tool, id, name, input, confined, page)| {
+                    // Stamp the call's own id onto the context it runs under, so
+                    // a tool that contains a run — a subagent — can tag the
+                    // events it forwards. Only when somebody is watching: the
+                    // clone buys nothing on a run without an event channel.
+                    // With a mailbox attached, the turn's conservative taint is
+                    // stamped too, so `message_send` labels its messages with
+                    // what this conversation (and this turn's batch) has read —
+                    // the harness's snapshot, never the model's claim.
+                    // The reading changes every turn, so it cannot ride on the
+                    // run's shared context — this per-call clone is where a
+                    // per-turn value can live. The `else` arm is gone: `context`
+                    // is `Some` on any run with a compaction threshold, which is
+                    // every run against a provider that declares its window.
+                    let host_calls = host_tx
+                        .as_ref()
+                        .filter(|_| tool.hosts_programs())
+                        .map(|tx| crate::tool::code::HostCalls::new(tx.clone(), &id, host_cap));
+                    // The wait saves the actual reads of its own program. Keep
+                    // siblings and pending jobs in its forecast, without tagging
+                    // a file-only wait just because mail is available.
+                    let saved_taint =
+                        if page || (tool.hosts_programs() && name == crate::tool::wait_for::NAME) {
+                            self.turn_taint(
+                                cx,
+                                recorded_taint,
+                                calls
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(j, _)| *j != i)
+                                    .map(|(_, call)| call),
+                            )
+                        } else {
+                            turn_taint
+                        };
+                    let tool_ctx = Self::call_ctx(
+                        cx,
+                        &id,
+                        saved_taint,
+                        if page { live } else { recorded_taint },
+                        context,
+                        work,
+                        host_calls,
+                        None,
+                    );
+                    let tool_ctx = if confined {
+                        Arc::new(ToolCtx {
+                            grants: grants_at_run.clone(),
+                            ..(*tool_ctx).clone()
+                        })
+                    } else {
+                        tool_ctx
+                    };
+                    #[cfg(feature = "memory-prototype")]
+                    let tool_ctx = {
+                        let mut tool_ctx = (*tool_ctx).clone();
+                        if let (Some(live), Some((start, batch)), Some(goal)) = (
+                            &cx.tools.task_plan,
+                            task_batch,
+                            cx.tools
+                                .goal_decision
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .clone(),
+                        ) {
+                            tool_ctx.plan_call =
+                                Some(Arc::new(crate::tool::todo::memory::PlanCall::new(
+                                    Arc::clone(live),
+                                    start + i as u32,
+                                    batch,
+                                    goal,
+                                    cx.tools.goal_track.as_ref().and_then(|g| g.anchor()),
+                                    host_cap,
+                                )));
+                        }
+                        Arc::new(tool_ctx)
+                    };
+                    async move {
+                        let out = Self::execute(&tool, &name, input, &tool_ctx).await;
+                        #[cfg(feature = "memory-prototype")]
+                        let contribution = tool_ctx.plan_call.as_ref().and_then(|call| call.take());
+                        #[cfg(not(feature = "memory-prototype"))]
+                        let contribution: Option<(
+                            crate::message::PlanResultAudit,
+                            crate::planning::Feedback,
+                        )> = None;
+                        let order = out.deferred.is_none().then(next);
+                        (i, id, name, out, contribution, order)
+                    }
+                })
+                .collect::<Vec<_>>();
+            let executing = async {
+                #[cfg(feature = "memory-prototype")]
+                if task_batch.is_some() {
+                    let mut executed = Vec::with_capacity(execution_futures.len());
+                    for execution in execution_futures {
+                        executed.push(execution.await);
+                    }
+                    return executed;
+                }
+                futures::future::join_all(execution_futures).await
+            };
+            // Only the calls' contexts hold a sender now, so the serving loop ends
+            // when the last of them is done.
+            drop(host_tx);
+            let executed = match host_rx.as_mut() {
+                None => executing.await,
+                Some(rx) => {
+                    let serving = self.serve_host_calls(
+                        cx,
+                        rx,
+                        trace,
+                        taint,
+                        blocked_sends,
+                        run_pictures,
+                        context,
+                    );
+                    futures::pin_mut!(executing);
+                    futures::pin_mut!(serving);
+                    match futures::future::select(executing, serving).await {
+                        futures::future::Either::Left((executed, _)) => executed,
+                        futures::future::Either::Right(((), executing)) => executing.await,
+                    }
+                }
+            };
+
+            // The turn's results share one byte budget, divided equally across
+            // the batch — the calls land together, so an unbounded one starves
+            // its siblings, and a cap applied here rather than inside each tool
+            // covers MCP results too, which have no cap of their own. Applied
+            // before the untrusted wrapper so the wrapper's closing tag can
+            // never be what gets cut off.
+            let result_cap = host_cap;
+
+            // Pictures a tool made, each behind its caption, appended after every
+            // result rather than beside its own: Anthropic wants a turn's
+            // `tool_result` blocks first, and the OpenAI dialect lifts them out
+            // into `role: "tool"` messages ahead of the parts array anyway.
+            for (i, id, name, mut out, contribution, order) in executed {
+                // A deferred call's slow half (`ToolOutput::deferred`): handed to
+                // the host's queue, where it outlives this run and its output
+                // answers the call late; refused in the tool's own words when the
+                // conversation already has one running (a refusal, never a tool
+                // failure); or, with no host, awaited here — linked to this run's
+                // cancellation, so the call behaves as it did before it deferred
+                // (`docs/BACKGROUND-JOBS-DESIGN.md` §2.1–2.2).
+                let terms = self.terms(cx, &name, &calls[i].2, result_cap);
+                if let Some(closing) = out.closes.take() {
+                    run_pictures.closed_by = Some(*closing);
+                }
+                // Dispatch can synthesize a refusal in place of the tool's result.
+                let mut refusal = None;
+                if let Some(job) = out.deferred.take() {
+                    job.set_terms(terms.clone());
+                    // **A sender is never deferred.** The interlock cleared this
+                    // call against this turn's taint; a job of a tool whose
+                    // destination the model names, run past the turn, would send
+                    // against that snapshot whatever entered the conversation
+                    // since. So a `Chosen` tool — or one whose reach is unknown —
+                    // is awaited here, inside the turn that cleared it (review of
+                    // #573, pass 15).
+                    let may_defer = terms
+                        .caps
+                        .as_ref()
+                        .is_some_and(|c| c.egress != Egress::Chosen);
+                    let sink = cx.jobs.as_ref().filter(|_| may_defer);
+                    out = match sink {
+                        // A second call of a tool this run already started, in the
+                        // same batch: its gate ran before the first was submitted,
+                        // so it is caught here. With a queue it would otherwise be
+                        // queued, a second picture from one run (one picture per
+                        // run, IMAGE-DESIGN.md §5.5).
+                        Some(_) if defer && run_pictures.started.contains(&name) => {
+                            run_pictures.repeated = true;
+                            run_pictures.note_repeat(&name);
+                            refusal = Some(BlockedBy::PictureAlreadyStarted);
+                            ToolOutput::refusal(format!(
                             "Not run: `{name}` was already started in this run, and its result \
                              is on its way. Answer the owner now."
                         ))
-                    }
-                    Some(sink) if defer => {
-                        match sink.submit(&id, &name, std::sync::Arc::clone(&job)) {
-                            Ok(submitted) => {
-                                // A queue notice is not a completed result:
-                                // the call is kept as pending, with no
-                                // output, for a later slice to settle.
-                                if let Some(Some(row)) = records.get_mut(i) {
-                                    row.pending(order.unwrap_or_else(next));
-                                }
-                                run_pictures.started.insert(name.clone());
-                                run_pictures.started_now = true;
-                                run_pictures.note_started(&name, &job);
-                                // Queued, not started: the first line stays the
-                                // tool's own ("being made: …"), which the page
-                                // and the restart repair read; the queue's words
-                                // follow it (owner, 2026-10-08: a queue, not a
-                                // refusal).
-                                if let crate::jobs::Submitted::Queued { ahead } = submitted {
-                                    let mut out = out;
-                                    out.content.push_str(&format!(
+                        }
+                        Some(sink) if defer => {
+                            match sink.submit(&id, &name, std::sync::Arc::clone(&job)) {
+                                Ok(submitted) => {
+                                    // A queue notice is not a completed result:
+                                    // the call is kept as pending, with no
+                                    // output, for a later slice to settle.
+                                    if let Some(Some(row)) = records.get_mut(i) {
+                                        row.pending(order.unwrap_or_else(next));
+                                    }
+                                    run_pictures.started.insert(name.clone());
+                                    run_pictures.started_now = true;
+                                    run_pictures.note_started(&name, &job);
+                                    // Queued, not started: the first line stays the
+                                    // tool's own ("being made: …"), which the page
+                                    // and the restart repair read; the queue's words
+                                    // follow it (owner, 2026-10-08: a queue, not a
+                                    // refusal).
+                                    if let crate::jobs::Submitted::Queued { ahead } = submitted {
+                                        let mut out = out;
+                                        out.content.push_str(&format!(
                                         "\nQueued: {ahead} ahead of it in this conversation. It \
                                          starts when the one before it is done."
                                     ));
-                                    out
-                                } else {
-                                    out
+                                        out
+                                    } else {
+                                        out
+                                    }
                                 }
-                            }
-                            // Busy — the queue is full — because this run's own
-                            // picture is out (a second call in one batch) is a
-                            // repeat; busy from an earlier turn is said once,
-                            // and a retry of it is the loop (review of #596,
-                            // pass 3).
-                            Err(crate::jobs::Busy) => {
-                                refusal = Some(BlockedBy::QueueBusy);
-                                run_pictures.note_busy(&job);
-                                if run_pictures.started.contains(&name) {
-                                    run_pictures.repeated = true;
-                                    run_pictures.note_repeat(&name);
-                                } else if run_pictures.refused_busy.insert(name.clone()) {
-                                    run_pictures.busy = true;
-                                } else {
-                                    run_pictures.busy_again = true;
+                                // Busy — the queue is full — because this run's own
+                                // picture is out (a second call in one batch) is a
+                                // repeat; busy from an earlier turn is said once,
+                                // and a retry of it is the loop (review of #596,
+                                // pass 3).
+                                Err(crate::jobs::Busy) => {
+                                    refusal = Some(BlockedBy::QueueBusy);
+                                    run_pictures.note_busy(&job);
+                                    if run_pictures.started.contains(&name) {
+                                        run_pictures.repeated = true;
+                                        run_pictures.note_repeat(&name);
+                                    } else if run_pictures.refused_busy.insert(name.clone()) {
+                                        run_pictures.busy = true;
+                                    } else {
+                                        run_pictures.busy_again = true;
+                                    }
+                                    ToolOutput::refusal(job.busy())
                                 }
-                                ToolOutput::refusal(job.busy())
                             }
                         }
-                    }
-                    // A harness call (the edit panel's draw) renders inline, so
-                    // its result reaches its caller's own path. While the chat
-                    // has a job running or waiting it takes its turn behind
-                    // them, rather than being refused (owner, 2026-10-08). It
-                    // waits on running and waiting jobs only: a finished one
-                    // not yet landed lands at this very run's hand-back, and
-                    // waiting on it would never end. A Stop while it waits
-                    // ends it undrawn. It takes no seat itself (review of
-                    // #592, passes 2 and 3).
-                    Some(sink) => {
-                        // A picture Stop empties the line and so would let
-                        // this wait resolve into a draw; it is read before and
-                        // after, and a Stop meanwhile ends it undrawn as a
-                        // run's own Stop does (review of #606).
-                        let stops = sink.stops();
-                        let stop = cx.cancel.clone();
-                        let waited = match &stop {
-                            Some(stop) => tokio::select! {
-                                () = sink.idle() => true,
-                                () = stop.cancelled() => false,
-                            },
-                            None => {
-                                sink.idle().await;
-                                true
-                            }
-                        };
-                        if waited && sink.stops() == stops {
-                            crate::jobs::run_inline(&job, cx.cancel.as_ref()).await
-                        } else {
-                            refusal = Some(BlockedBy::StoppedWhileWaiting);
-                            ToolOutput::refusal(
-                                "Nothing was drawn: stopped while it waited for the picture \
+                        // A harness call (the edit panel's draw) renders inline, so
+                        // its result reaches its caller's own path. While the chat
+                        // has a job running or waiting it takes its turn behind
+                        // them, rather than being refused (owner, 2026-10-08). It
+                        // waits on running and waiting jobs only: a finished one
+                        // not yet landed lands at this very run's hand-back, and
+                        // waiting on it would never end. A Stop while it waits
+                        // ends it undrawn. It takes no seat itself (review of
+                        // #592, passes 2 and 3).
+                        Some(sink) => {
+                            // A picture Stop empties the line and so would let
+                            // this wait resolve into a draw; it is read before and
+                            // after, and a Stop meanwhile ends it undrawn as a
+                            // run's own Stop does (review of #606).
+                            let stops = sink.stops();
+                            let stop = cx.cancel.clone();
+                            let waited = match &stop {
+                                Some(stop) => tokio::select! {
+                                    () = sink.idle() => true,
+                                    () = stop.cancelled() => false,
+                                },
+                                None => {
+                                    sink.idle().await;
+                                    true
+                                }
+                            };
+                            if waited && sink.stops() == stops {
+                                crate::jobs::run_inline(&job, cx.cancel.as_ref()).await
+                            } else {
+                                refusal = Some(BlockedBy::StoppedWhileWaiting);
+                                ToolOutput::refusal(
+                                    "Nothing was drawn: stopped while it waited for the picture \
                                  before it.",
-                            )
+                                )
+                            }
                         }
-                    }
-                    _ => crate::jobs::run_inline(&job, cx.cancel.as_ref()).await,
-                };
-            }
-            if let Some(Some(row)) = records.get_mut(i) {
-                let order = order.unwrap_or_else(next);
-                if let Some(guard) = refusal {
-                    row.blocked(order, guard, &out.content);
-                } else {
-                    row.executed(order, &out);
-                }
-            }
-            provenance.insert(id.clone(), out.external);
-            // What a program read (§7): a `code` call's own host calls, or a
-            // child's carried up by a subagent, which this call's id is the
-            // only place to name.
-            batch_reads.extend(
-                std::mem::take(&mut out.reads)
-                    .into_iter()
-                    .map(|r| r.anchored_at(&id)),
-            );
-            // The gate's last step, then the rendering (`CODE-MODE-DESIGN.md`
-            // §7): taint armed from what actually ran, read off the raw
-            // result; then capped, and an outside result marked as data. The
-            // same two functions `jobs::settle` composes for a late result,
-            // so the two cannot drift.
-            crate::jobs::arm(&out, &terms, taint);
-            out = crate::jobs::render(&name, &id, out, &terms);
-
-            // Only for a model that can see: to one that cannot, the image
-            // would render as a placeholder line every turn for the life of
-            // the conversation. It is told so in the result instead; the
-            // fold arms nothing then, while the tool's own declaration (read
-            // just above) still does — a read of the owner's file is private
-            // whether or not anyone could see it.
-            // Armed here rather than left to `arm_for_content` at the next
-            // run's start, so the pixels are counted from the turn they
-            // arrive — the same answer, a run sooner.
-            if let Some(image) = out.image.take() {
-                if self.vision() {
-                    taint.private = true;
-                    let source = match &image {
-                        Block::Image {
-                            source: Some(s), ..
-                        } => s.clone(),
-                        _ => "an image".to_string(),
+                        _ => crate::jobs::run_inline(&job, cx.cancel.as_ref()).await,
                     };
-                    pictures.push(Block::text(format!("{TOOL_IMAGE_STEM}{name}: {source}]")));
-                    pictures.push(image);
-                } else {
-                    out.content.push_str(
+                }
+                if let Some(Some(row)) = records.get_mut(i) {
+                    let order = order.unwrap_or_else(next);
+                    if let Some(guard) = refusal {
+                        row.blocked(order, guard, &out.content);
+                    } else {
+                        row.executed(order, &out);
+                    }
+                }
+                provenance.insert(id.clone(), out.external);
+                // What a program read (§7): a `code` call's own host calls, or a
+                // child's carried up by a subagent, which this call's id is the
+                // only place to name.
+                batch_reads.extend(
+                    std::mem::take(&mut out.reads)
+                        .into_iter()
+                        .map(|r| r.anchored_at(&id)),
+                );
+                // The gate's last step, then the rendering (`CODE-MODE-DESIGN.md`
+                // §7): taint armed from what actually ran, read off the raw
+                // result; then capped, and an outside result marked as data. The
+                // same two functions `jobs::settle` composes for a late result,
+                // so the two cannot drift.
+                crate::jobs::arm(&out, &terms, taint);
+                out = crate::jobs::render(&name, &id, out, &terms);
+
+                // Only for a model that can see: to one that cannot, the image
+                // would render as a placeholder line every turn for the life of
+                // the conversation. It is told so in the result instead; the
+                // fold arms nothing then, while the tool's own declaration (read
+                // just above) still does — a read of the owner's file is private
+                // whether or not anyone could see it.
+                // Armed here rather than left to `arm_for_content` at the next
+                // run's start, so the pixels are counted from the turn they
+                // arrive — the same answer, a run sooner.
+                if let Some(image) = out.image.take() {
+                    if self.vision() {
+                        taint.private = true;
+                        let source = match &image {
+                            Block::Image {
+                                source: Some(s), ..
+                            } => s.clone(),
+                            _ => "an image".to_string(),
+                        };
+                        pictures.push(Block::text(format!("{TOOL_IMAGE_STEM}{name}: {source}]")));
+                        pictures.push(image);
+                    } else {
+                        out.content.push_str(
                         "\n(Not shown to you: this model cannot see images. The user can, so do \
                          not describe what it shows.)",
                     );
+                    }
                 }
-            }
 
-            if cx.hooks.watches_tools() {
-                cx.hooks
-                    .post_tool(
-                        &name,
-                        &calls[i].2,
-                        out.is_error,
-                        &out.content,
-                        &cx.tools.workspace,
-                    )
-                    .await;
-            }
+                if cx.hooks.watches_tools() {
+                    cx.hooks
+                        .post_tool(
+                            &name,
+                            &calls[i].2,
+                            out.is_error,
+                            &out.content,
+                            &cx.tools.workspace,
+                        )
+                        .await;
+                }
 
-            // `out.refusal` is an in-process guard's "no" — the harness
-            // working, exactly as an approver or hook denial is — so it
-            // lands on the denied side of the failure accounting rather
-            // than in `ended_on_failed_call` and the tool-error rate.
-            // (`denied_this_turn` is deliberately not incremented: it was
-            // consumed earlier in the turn, before execution, and a dead
-            // add here would claim an effect it cannot have.)
-            trace.push(ToolCallTrace::ran(&name, &calls[i].2, &out));
-            emit(
-                events,
-                AgentEvent::ToolResult {
-                    id: id.clone(),
-                    name,
+                // `out.refusal` is an in-process guard's "no" — the harness
+                // working, exactly as an approver or hook denial is — so it
+                // lands on the denied side of the failure accounting rather
+                // than in `ended_on_failed_call` and the tool-error rate.
+                // (`denied_this_turn` is deliberately not incremented: it was
+                // consumed earlier in the turn, before execution, and a dead
+                // add here would claim an effect it cannot have.)
+                trace.push(ToolCallTrace::ran(&name, &calls[i].2, &out));
+                emit(
+                    events,
+                    AgentEvent::ToolResult {
+                        id: id.clone(),
+                        name,
+                        is_error: out.is_error,
+                        content: out.content.clone(),
+                    },
+                );
+                if let Some((mut audit, feedback)) = contribution {
+                    audit.result_index = i;
+                    audit.steps_start = plan_batch.feedback.steps.len();
+                    audit.decisions_start = plan_batch.feedback.decisions.len();
+                    plan_batch.feedback.steps.extend(feedback.steps);
+                    plan_batch.feedback.decisions.extend(feedback.decisions);
+                    audit.steps_end = plan_batch.feedback.steps.len();
+                    audit.decisions_end = plan_batch.feedback.decisions.len();
+                    plan_batch.audits.push(audit);
+                }
+                results[i] = Some(Block::ToolResult {
+                    tool_use_id: id,
+                    content: out.content,
                     is_error: out.is_error,
-                    content: out.content.clone(),
-                },
-            );
-            if let Some((mut audit, feedback)) = contribution {
-                audit.result_index = i;
-                audit.steps_start = plan_batch.feedback.steps.len();
-                audit.decisions_start = plan_batch.feedback.decisions.len();
-                plan_batch.feedback.steps.extend(feedback.steps);
-                plan_batch.feedback.decisions.extend(feedback.decisions);
-                audit.steps_end = plan_batch.feedback.steps.len();
-                audit.decisions_end = plan_batch.feedback.decisions.len();
-                plan_batch.audits.push(audit);
+                });
             }
-            results[i] = Some(Block::ToolResult {
-                tool_use_id: id,
-                content: out.content,
-                is_error: out.is_error,
-            });
         }
-
         if cx.tools.grants.live() != grants_before {
             emit(events, AgentEvent::Grants(cx.tools.grants.all()));
         }
@@ -7631,7 +7783,7 @@ impl Agent {
         &self,
         cx: &RunContext,
         taint: Taint,
-        names: impl IntoIterator<Item = &'a String>,
+        calls: impl IntoIterator<Item = &'a (String, String, Value)>,
     ) -> Taint {
         let mut turn_taint = taint;
         // And a job still out from an earlier turn (`JobSink::pending_tools`):
@@ -7643,9 +7795,9 @@ impl Agent {
             .as_ref()
             .map(|j| j.pending_tools())
             .unwrap_or_default();
-        for name in names {
+        for (_, name, input) in calls {
             if let Some(tool) = self.registry.get(name) {
-                let caps = tool.capabilities();
+                let caps = tool.capabilities_for(input);
                 turn_taint.private |= caps.private_data;
                 turn_taint.untrusted |= caps.untrusted_input;
             }
@@ -7670,10 +7822,10 @@ impl Agent {
     /// How a result of `name` is armed and rendered: `cap` bytes, the tool's
     /// declared reach, the spill directory, and whether an outside result
     /// is wrapped (`[security] mark_untrusted_output`).
-    fn terms(&self, cx: &RunContext, name: &str, cap: usize) -> crate::jobs::Terms {
+    fn terms(&self, cx: &RunContext, name: &str, input: &Value, cap: usize) -> crate::jobs::Terms {
         crate::jobs::Terms {
             cap,
-            caps: self.registry.get(name).map(|t| t.capabilities()),
+            caps: self.registry.get(name).map(|t| t.capabilities_for(input)),
             spill_dir: cx.tools.spill_dir.clone(),
             mark_untrusted: cx.tools.security.mark_untrusted_output,
         }
@@ -7738,7 +7890,7 @@ impl Agent {
     ) -> Gated {
         let (id, name, input) = call;
         let grants_before = cx.tools.grants.live();
-        let turn_taint = self.turn_taint(cx, *taint, [name]);
+        let turn_taint = self.turn_taint(cx, *taint, [call]);
         let recorded_taint = *taint;
         let checked = self
             .check(
@@ -7778,6 +7930,7 @@ impl Agent {
         let terms = self.terms(
             cx,
             name,
+            input,
             cx.tools
                 .output_budget_bytes
                 .max(crate::tool::SPILL_FLOOR_BYTES),
@@ -7826,6 +7979,45 @@ impl Agent {
         let mut made = 0u32;
         while let Some(request) = requests.recv().await {
             match request {
+                HostRequest::MayVisit {
+                    address,
+                    mut forecast,
+                    reply,
+                } => {
+                    // Judge the exact GET as a sibling of this turn's other
+                    // calls. A dry run must neither run hooks nor stage a draft.
+                    const FETCH: &str = "http_fetch";
+                    let available = self.registry.available(FETCH, &cx.tools).is_some_and(|t| {
+                        t.mcp_server().is_none()
+                            && t.capabilities()
+                                == crate::tool::Tool::capabilities(&crate::tool::builtin::HttpFetch)
+                    }) && !cx.hooks.guards_tool(FETCH)
+                        && !cx.outbox.as_ref().is_some_and(|o| o.routes(FETCH));
+                    forecast.merge(*taint);
+                    let call = (
+                        "proposal-page".into(),
+                        FETCH.into(),
+                        serde_json::json!({"url":address}),
+                    );
+                    let forecast = self.turn_taint(cx, forecast, [&call]);
+                    let allowed = available
+                        && matches!(
+                            self.check(
+                                cx,
+                                &call,
+                                &None,
+                                &mut Vec::new(),
+                                forecast,
+                                taint,
+                                &mut 0,
+                                run_pictures,
+                                Asking::Refuse
+                            )
+                            .await,
+                            Checked::Cleared(_)
+                        );
+                    let _ = reply.send(allowed);
+                }
                 HostRequest::Reach { admission, reply } => {
                     let _ = reply.send(self.program_reach(cx, &admission));
                 }
@@ -7840,9 +8032,11 @@ impl Agent {
                     // A detached check has no conversation grants. Use
                     // only standing grants even at the first reading.
                     let mut narrowed;
-                    let cx = if check {
+                    let checking = check.is_some();
+                    let cx = if let Some(workspace) = check {
                         narrowed = cx.clone();
                         narrowed.tools = Arc::new(ToolCtx {
+                            workspace,
                             wait_check: true,
                             // A later reading has no transcript or spills.
                             spill_dir: None,
@@ -7880,7 +8074,7 @@ impl Agent {
                         Gated::Ran { output, .. } => {
                             // Checks treat every outside reading as untrusted,
                             // including private servers without openWorldHint.
-                            taint.untrusted |= check && output.external;
+                            taint.untrusted |= checking && output.external;
                             HostAnswer::Ran {
                                 id: host_id,
                                 output: *output,
@@ -19009,6 +19203,166 @@ justification = "echo is off on this box"
         assert_eq!(stats.goal_unnamed_writes, Some(0));
     }
 
+    #[tokio::test]
+    async fn declared_check_command_grades_only_the_shell_status() {
+        use crate::planning::Verification::{Failed, Passed, Refused, Skipped};
+        use crate::sandbox::{Backend, Sandbox, SandboxConfig};
+        for (command, field, verdict) in [
+            (
+                "answer.txt exists with the colour",
+                "check_command",
+                Skipped,
+            ),
+            (
+                "mail__mail_send returns a staged draft id",
+                "check",
+                Skipped,
+            ),
+            ("true | mecha_no_such_binary", "check_command", Skipped),
+            (
+                "set -o pipefail; mecha_no_such_binary | true",
+                "check_command",
+                Skipped,
+            ),
+            (
+                "set +o pipefail; mecha_no_such_binary | true",
+                "check_command",
+                Passed,
+            ),
+            ("PATH=/nonexistent npm test", "check_command", Skipped),
+            ("exit 126", "check_command", Skipped),
+            (
+                "printf 'exit status 127\\n'; exit 1",
+                "check_command",
+                Failed,
+            ),
+            ("printf 'exit status 127\\n'", "check_command", Passed),
+            ("exec sleep 5", "check_command", Failed),
+            // Refused by the approver swapped in below, before it could exit.
+            ("exit 127", "check_command", Refused),
+        ] {
+            let input = json!({"items":[{"content":"Write answer", "status":"completed", (field):command}]});
+            let (mut agent, _) = agent_with_tools(
+                vec![
+                    assistant(
+                        vec![Block::ToolUse {
+                            id: "plan".into(),
+                            name: "todo".into(),
+                            input,
+                        }],
+                        StopReason::ToolUse,
+                    ),
+                    assistant(vec![Block::text("Done")], StopReason::EndTurn),
+                ],
+                vec![
+                    Arc::new(crate::tool::todo::TodoTool::new()),
+                    Arc::new(crate::tool::builtin::Shell::new(Arc::new(Sandbox::new(
+                        SandboxConfig {
+                            kind: Backend::None,
+                            ..Default::default()
+                        },
+                    )))),
+                ],
+                PermissionMode::Allow,
+            );
+            if command == "exec sleep 5" {
+                agent.ctx_mut().shell_timeout = std::time::Duration::from_millis(100);
+            }
+            let mut convo = Conversation::user("Write the answer");
+            let mut cx = (**agent.context()).clone();
+            if verdict == Refused {
+                cx.approver = Arc::new(crate::tool::WorkFolderApprover {
+                    routed: Vec::new(),
+                    commands_confined: false,
+                });
+            }
+            let outcome = agent.run_in(&cx, &mut convo, None).await.unwrap();
+            let trace = outcome
+                .tool_calls
+                .iter()
+                .find(|c| c.name == crate::step::CHECK_TRACE)
+                .expect(command);
+            assert_eq!(trace.denied, verdict == Refused, "{command}");
+            let step = convo
+                .messages
+                .iter()
+                .filter_map(|m| m.planning.as_ref())
+                .flat_map(|f| &f.steps)
+                .next()
+                .unwrap();
+            assert_eq!(step.verification, verdict, "{command}");
+            let work = crate::step::Work::of(&outcome.tool_calls);
+            let counts = (
+                u32::from(matches!(verdict, Passed | Failed)),
+                u32::from(verdict == Passed),
+            );
+            assert_eq!(
+                (work.checks_declared, work.checks_passed),
+                counts,
+                "{command}"
+            );
+            assert_eq!(work.verify_like, counts.1);
+            let stats = crate::session::RunStats::from(&outcome);
+            assert_eq!(
+                (stats.checks_declared, stats.checks_passed),
+                (Some(counts.0), Some(counts.1))
+            );
+            let advice: Vec<_> = convo
+                .messages
+                .iter()
+                .flat_map(|m| &m.content)
+                .filter_map(|b| match b {
+                    Block::Text { text } if text.starts_with(crate::step::CHECK_FEEDBACK_STEM) => {
+                        Some(text)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                advice.len(),
+                usize::from(matches!(verdict, Skipped | Failed))
+            );
+            if verdict == Skipped {
+                assert_eq!(advice[0].lines().count(), 1);
+                for part in [
+                    "Write answer",
+                    "not a runnable command",
+                    "Leave that step as it is",
+                    "check_command",
+                    "expect",
+                ] {
+                    assert!(advice[0].contains(part), "{advice:?}");
+                }
+                assert!(!crate::replay::extract(&convo.messages).steered);
+                assert!(!step.mismatch());
+            }
+            assert_eq!(
+                advice
+                    .iter()
+                    .any(|s| s.contains("Fix what the check found")),
+                verdict == Failed
+            );
+            let mut appraisal = crate::appraisal::of_session(
+                "fixture",
+                &stats,
+                &[],
+                &[],
+                Default::default(),
+                None,
+                String::new(),
+            );
+            assert_eq!(appraisal.cut_short(), verdict == Failed, "{command}");
+            crate::appraisal::attribute_events(
+                &mut appraisal,
+                &convo.messages,
+                Default::default(),
+                None,
+            );
+            crate::appraisal::note_task_closure(&mut appraisal, "fixture", "done");
+            assert_eq!(appraisal.cut_short(), verdict == Failed, "{command}");
+        }
+    }
+
     /// The check is a real guarded tool call, and only its observed outcome
     /// can produce mismatch evidence. The model's completion claim cannot.
     #[tokio::test]
@@ -24504,6 +24858,8 @@ justification = "echo is off on this box"
             agent.provider = Arc::new(Disconnect(agent.provider_shared()));
             let mut cx = RunContext::clone(agent.context()).with_cancel(CancellationToken::new());
             let mut convo = Conversation::user("check the bin");
+            let received = Arc::new(std::sync::atomic::AtomicBool::default());
+            cx.response_received = Some(received.clone());
             fire.progress.observe(&mut cx);
             let error = agent.run_in(&cx, &mut convo, None).await.unwrap_err();
             fire.progress.ended(&cx, &convo);
@@ -24512,6 +24868,7 @@ justification = "echo is off on this box"
                 provider.seen.lock().unwrap().len(),
                 if retry { 1 } else { 2 }
             );
+            assert_eq!(received.load(std::sync::atomic::Ordering::Relaxed), !retry);
             fire.record.status = RunStatus::Error;
             fire.finish(&store, now);
             assert_eq!(store.retry_at(&fire.record, now).is_some(), retry);

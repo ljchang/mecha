@@ -729,25 +729,32 @@ reading its prompt keeps what its conversation had read.
 tool, `propose_job`, writes a record to a store of its own
 (`job_proposal::JobProposalStore`, `~/.mecha/job-proposals/`, one file each).
 Nothing is scheduled by the tool. Accepting a record writes the trigger
-(`proposed_jobs::accept_as`), and that is the only writer.
+(`proposed_jobs::install`), and that is the only writer.
 
 - **What a proposal may say.** Four things: a name, a one-line description,
-  the prompt, and a five-field schedule (`job_proposal::admit`). Nothing
-  else is in the tool's schema, so a proposal cannot name tools, a
+  the prompt, and a five-field schedule (`job_proposal::admit`). With
+  code mode it can add `watching` and `program` for an ongoing watch
+  (built 2026-12-23, `TASK-WAITS-DESIGN.md` §6). It cannot name tools, a
   permission mode, a notify command, a workspace or a model. The schedule
   must parse, fire, and never fire twice within an hour over its next 48
   runs; the prompt is capped at 4,000 characters and the description at
   200, both printable text only. The time zone is the owner's configured
   one, never the model's.
 - **What it becomes.** A read-only job, switched on, in a work directory of
-  its own (`work::ensure`, never the chat's jail), with no tool overrides
-  and no notify command (`job_proposal::trigger_for`). Its results land in
+  its own (`work::ensure`, never the chat's jail), with no notify command
+  (`job_proposal::trigger_for`). Its results land in
   Review as any job's do (step 1), and the owner widens or edits it in the
   Jobs form. The trigger records which proposal it came from and who
   accepted it (`Trigger::proposal`, `Trigger::accepted_by`); the Jobs row
   shows a *proposed* chip, and the form keeps both across an edit.
-- **Where the owner answers.** Review → Proposals → Jobs
-  (`/api/proposals/proposedjobs`), and `mecha proposed-jobs list | show |
+- **What a watch adds.** The two samples run in the chat's gate. The
+  watch and job get only the reachable reads shown to the owner. The
+  live chat and Review share one card. Accepting an unchanged watch
+  seeds its first reading including taint. An edit starts fresh. Auto
+  and its ceiling apply unchanged.
+- **Where the owner answers.** The web chat card for a watch, the TUI
+  review queue, Review → Proposals → Jobs (`/api/proposals/proposedjobs`)
+  and `mecha proposed-jobs list | show |
   accept | reject`. `show` prints the whole prompt, since the prompt is what
   will run, with the warning ahead of it when the proposing conversation
   had read outside content. A proposal is one of the queues Home and

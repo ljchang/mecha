@@ -2312,9 +2312,62 @@ fn check_triggers(
         }
     }
 
+    // Use the same definition and zone as the clock, even for files
+    // without an explicit created_at or timezone. Never open a store here.
+    let store = crate::trigger::TriggerStore::existing_at(root);
+    let fallback = std::cell::OnceCell::new();
     for trigger in &triggers {
         if !trigger.enabled {
             continue;
+        }
+
+        if let Some(store) = store.as_ref().filter(|_| trigger.check.is_some()) {
+            let zone = trigger.tz(*fallback.get_or_init(|| {
+                let path = root.parent()?.join("config.toml");
+                crate::config::Config::load_layers(Some(&path), None)
+                    .ok()?
+                    .agent
+                    .timezone()
+            }));
+            let mut definition = trigger.clone();
+            if definition.created_at.is_none() {
+                definition.created_at = std::fs::metadata(store.path_of(&trigger.name))
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .map(DateTime::<Utc>::from);
+            }
+            let health = store.check_failures(&definition, zone);
+            match health {
+                Ok(Some(f)) if f.count >= crate::trigger::CheckFailures::ALERT_AT => {
+                    out.push(Finding {
+                        component: "triggers".into(),
+                        severity: Severity::Attention,
+                        summary: format!(
+                            "trigger `{}` check keeps failing ({})",
+                            trigger.name,
+                            crate::appraisal::enum_name(&f.failure)
+                        ),
+                        detail: f.description(zone),
+                        remedy: Some(Remedy {
+                            description: format!("inspect the check on `{}`", trigger.name),
+                            argv: vec![
+                                "mecha".into(),
+                                "trigger".into(),
+                                "show".into(),
+                                "--".into(),
+                                trigger.name.clone(),
+                            ],
+                            needs_terminal: false,
+                        }),
+                    })
+                }
+                Err(_) => out.push(Finding::unreadable(
+                    "triggers",
+                    &format!("check state for `{}`", trigger.name),
+                    "The check state could not be read.",
+                )),
+                _ => {}
+            }
         }
 
         // The most recent run failed: a manual run is the safe probe, because
@@ -6010,6 +6063,63 @@ mod tests {
             ["mecha", "system", "sample"]
         );
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_schedule_check_stays_in_the_doctor_after_its_bell_until_recovery() {
+        use crate::trigger::{CheckPlan, RunRecord, ScheduleCheck, Trigger, TriggerStore};
+        use crate::wait::{CheckReach, Failure, Reading};
+        let dir = crate::testdir::TestDir::new("check-health");
+        let store = TriggerStore::open(dir.join("triggers")).unwrap();
+        let mut t = Trigger::new("basket", "@hourly".parse().unwrap(), "Count");
+        t.check = Some(ScheduleCheck {
+            address: None,
+            watching: "the count".into(),
+            program: "'outside script'".into(),
+        });
+        store.save(&t, false).unwrap();
+        let _claim = store.try_claim(&t.name).unwrap().unwrap();
+        let now = utc(NOW);
+        let mut since = None;
+        for n in 1..=5 {
+            let slot = now + chrono::Duration::hours(n);
+            let row = RunRecord::started(&t.name, Some(slot), false);
+            let mut plan = CheckPlan::load(&store, &t, &row, chrono_tz::UTC)
+                .unwrap()
+                .unwrap();
+            let sample = match n {
+                5 => Ok((
+                    Reading {
+                        text: "private value".into(),
+                        tools: vec![],
+                        taint: Default::default(),
+                    },
+                    CheckReach::default(),
+                )),
+                4 => Err(Failure::CodeOff),
+                _ => Err(Failure::LocalRead),
+            };
+            assert_eq!(plan.sample(&store, &t, sample).unwrap().is_some(), n == 3);
+            store.append_run(&row).unwrap();
+            let streak = store.check_failures(&t, chrono_tz::UTC).unwrap();
+            if n == 5 {
+                assert!(streak.is_none());
+            } else {
+                let at = streak.unwrap().since.unwrap();
+                assert_eq!(*since.get_or_insert(at), at);
+            }
+            let findings = check_triggers(store.root(), now, None);
+            if n == 3 || n == 4 {
+                let class = if n == 3 { "local_read" } else { "code_off" };
+                assert_eq!(findings.len(), 1);
+                let f = &findings[0];
+                assert!(f.summary.contains("basket") && f.summary.contains(class));
+                assert!(f.detail.contains(&format!("{n} times in a row since")));
+                assert!(!f.detail.contains("outside script"));
+            } else {
+                assert!(findings.is_empty());
+            }
+        }
     }
 
     #[test]

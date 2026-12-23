@@ -8,8 +8,8 @@
 //! stop is the run marker's cancel request, delete removes the file and
 //! leaves the ledger as the record.
 //!
-//! **The form owns five fields and nothing else.** What to ask, the one-line
-//! description, the schedule, its zone, and whether the run is handed what
+//! **The form owns six fields and nothing else.** What to ask, the one-line
+//! description, the schedule, its zone, the optional check, and whether the run is handed what
 //! it said last time — plus on/off. Everything else a trigger file can say
 //! (its tool allowlist, a `notify` command, skills, a provider, a model, a
 //! workspace, `allow` permission) is kept exactly as the file has it on every
@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 
 use mecha_core::config::PermissionMode;
 use mecha_core::cron::Schedule;
-use mecha_core::trigger::{RunRecord, RunStatus, Trigger, TriggerStore};
+use mecha_core::trigger::{RunRecord, RunStatus, ScheduleCheck, Trigger, TriggerStore};
 
 type St = State<super::WebState>;
 
@@ -53,6 +53,7 @@ pub(super) struct Last {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub(super) struct Running {
+    pub checking: bool,
     pub started_at: DateTime<Utc>,
     pub manual: bool,
     pub session: Option<String>,
@@ -70,6 +71,9 @@ pub(super) struct Job {
     pub timezone: String,
     pub enabled: bool,
     pub carry_last_answer: bool,
+    pub check: Option<ScheduleCheck>,
+    pub check_status: Option<String>,
+    pub unchanged: Option<CheckSummary>,
     /// `read_only`, `allow` or `ask` — shown, never set here.
     pub permission: &'static str,
     pub tools: Vec<String>,
@@ -94,6 +98,13 @@ pub(super) struct Job {
     pub version: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub(super) struct CheckSummary {
+    count: u64,
+    since: DateTime<Utc>,
+    last: DateTime<Utc>,
+}
+
 fn permission_word(p: PermissionMode) -> &'static str {
     match p {
         PermissionMode::ReadOnly => "read_only",
@@ -104,6 +115,8 @@ fn permission_word(p: PermissionMode) -> &'static str {
 
 fn status_word(s: RunStatus) -> &'static str {
     match s {
+        RunStatus::Unchanged => "unchanged",
+        RunStatus::Stopped => "stopped while checking",
         RunStatus::Ok => "finished",
         RunStatus::Error => "failed",
         RunStatus::Waiting => "asked you a question",
@@ -129,6 +142,7 @@ pub(super) fn kept_fields(t: &Trigger) -> Vec<String> {
         timezone: _,
         enabled: _,
         carry_last_answer: _,
+        check: _,
         // Shown on the job in their own words (`permission`, `tools`).
         permission_mode: _,
         tools: _,
@@ -270,6 +284,7 @@ fn job_of(
     let (running, running_unknown) = match store.live_marker(&t.name) {
         Ok(m) => (
             m.map(|m| Running {
+                checking: m.checking,
                 started_at: m.started_at,
                 manual: m.slot.is_none(),
                 session: m.session.clone(),
@@ -286,6 +301,19 @@ fn job_of(
         timezone: t.tz(fallback).to_string(),
         enabled: t.enabled,
         carry_last_answer: t.carry_last_answer,
+        check: t.check.clone(),
+        check_status: crate::commands::trigger::check_status(store, t, t.tz(fallback)),
+        unchanged: scheduled.and_then(|r| {
+            let span = r
+                .unchanged
+                .as_ref()
+                .filter(|s| r.status == RunStatus::Unchanged && s.applies_to(t, t.tz(fallback)))?;
+            Some(CheckSummary {
+                count: span.count,
+                since: span.since,
+                last: r.finished_at?,
+            })
+        }),
         permission: permission_word(t.permission_mode),
         tools: t.tools.clone(),
         tool_profile: t.tool_profile.map(profile_word),
@@ -356,7 +384,7 @@ fn read_jobs() -> Result<serde_json::Value, String> {
     let mut last = HashMap::new();
     let skipped = store
         .scan_runs_rev(|row| {
-            if missing.remove(row.trigger.as_str()) {
+            if row.status != RunStatus::Unchanged && missing.remove(row.trigger.as_str()) {
                 last.insert(row.trigger.clone(), row);
             }
             !missing.is_empty()
@@ -473,6 +501,10 @@ pub struct SaveBody {
     /// Absent keeps the file's, as `enabled` does.
     #[serde(default)]
     pub carry_last_answer: Option<bool>,
+    // Older clients omit both. Only explicit removal clears a check.
+    pub check: Option<ScheduleCheck>,
+    #[serde(default)]
+    pub clear_check: bool,
 }
 
 /// The form's fields onto `t`, leaving every other field as it was.
@@ -508,6 +540,12 @@ pub(super) fn apply(t: &mut Trigger, body: &SaveBody, fallback: Option<Tz>) -> R
     }
     if let Some(carry) = body.carry_last_answer {
         t.carry_last_answer = carry;
+    }
+    if body.clear_check || body.check.is_some() {
+        t.check = body.check.clone();
+        if let Some(check) = &mut t.check {
+            check.normalize_address().map_err(|e| e.to_string())?;
+        }
     }
     t.validate().map_err(|e| format!("{e:#}"))
 }
@@ -547,78 +585,118 @@ fn check_version(store: &TriggerStore, name: &str, version: Option<&str>) -> Res
 
 /// POST /api/jobs/save — create a job, or edit the form's fields of one.
 pub async fn save(State(_): St, Json(body): Json<SaveBody>) -> Response {
-    match tokio::task::spawn_blocking(move || save_blocking(body)).await {
-        Ok(r) => r,
-        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, e),
-    }
+    submit(body, false).await
 }
 
-fn save_blocking(body: SaveBody) -> Response {
-    let name = body.name.trim().to_string();
-    if let Err(e) = Trigger::valid_name(&name) {
-        return refuse(StatusCode::BAD_REQUEST, format!("{e:#}"));
+pub async fn try_check(State(_): St, Json(body): Json<SaveBody>) -> Response {
+    submit(body, true).await
+}
+
+async fn submit(body: SaveBody, preview: bool) -> Response {
+    let (store, mut t, body) = match tokio::task::spawn_blocking(move || candidate(body)).await {
+        Ok(Ok(candidate)) => candidate,
+        Ok(Err((code, why))) => return refuse(code, why),
+        Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    if preview && t.check.is_none() {
+        return refuse(StatusCode::BAD_REQUEST, "Supply a check to try.");
     }
-    let store = match TriggerStore::open_default() {
-        Ok(s) => s,
-        Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    // A candidate with no schedule yet has nothing to exclude. Never
+    // create a durable run lock for a preview or refused creation.
+    let claim = if !body.create && t.check.is_some() {
+        match store.try_claim(&t.name) {
+            Ok(Some(lock)) => Some(lock),
+            Ok(None) => return refuse(StatusCode::CONFLICT, crate::commands::trigger::CHECK_BUSY),
+            Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, e),
+        }
+    } else {
+        None
     };
-    // Held across read, check and write, so two saves cannot interleave.
-    let _lock = match store.lock() {
-        Ok(l) => l,
-        Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
-    };
-    let fallback = config_tz();
-    let mut t = if body.create {
-        if store.exists(&name) {
-            return refuse(
+    if t.check.is_some() {
+        let result =
+            crate::commands::trigger::validate_schedule_check(&t, claim.as_ref(), preview).await;
+        match result {
+            Err(e) => return refuse(StatusCode::BAD_REQUEST, e),
+            Ok(first) if preview => {
+                return Json(
+                    serde_json::json!({"result":first.text, "outside":first.taint.untrusted}),
+                )
+                .into_response()
+            }
+            Ok(_) => {}
+        }
+    }
+    blocking(move || {
+        let _claim = claim;
+        let _lock = match store.lock() {
+            Ok(l) => l,
+            Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, e),
+        };
+        if let Err((code, why)) = check_target(&store, &t.name, &body) {
+            return refuse(code, why);
+        }
+        let saved = if body.create {
+            crate::commands::trigger::save_new_trigger(&store, &mut t)
+        } else {
+            crate::commands::trigger::save_trigger(&store, &t)
+        };
+        if let Err(e) = saved {
+            return refuse(StatusCode::BAD_REQUEST, format!("{e:#}"));
+        }
+        let now = Utc::now();
+        Json(serde_json::json!({
+            "ok": true,
+            "version": version_of(&store.path_of(&t.name)),
+            "next": (t.enabled && store.paused().is_none()).then(|| t.next_fire(now, config_tz())).flatten(),
+        }))
+        .into_response()
+    })
+    .await
+}
+
+// Verify both on opening and again under the writer lock after sampling.
+fn check_target(store: &TriggerStore, name: &str, body: &SaveBody) -> Result<(), Refusal> {
+    if body.create {
+        if store.exists(name) {
+            return Err((
                 StatusCode::CONFLICT,
                 format!(
                     "a job named `{name}` already exists — pick another name, or edit that one"
                 ),
-            );
+            ));
         }
+    } else {
+        if !store.exists(name) {
+            return Err((StatusCode::NOT_FOUND, format!("no job named `{name}`")));
+        }
+        check_version(store, name, body.version.as_deref())?;
+    }
+    Ok(())
+}
+
+fn candidate(body: SaveBody) -> Result<(TriggerStore, Trigger, SaveBody), Refusal> {
+    let name = body.name.trim().to_string();
+    let bad = |e: anyhow::Error| (StatusCode::BAD_REQUEST, format!("{e:#}"));
+    let internal = |e: anyhow::Error| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}"));
+    Trigger::valid_name(&name).map_err(bad)?;
+    let store = TriggerStore::open_default().map_err(internal)?;
+    let _lock = store.lock().map_err(internal)?;
+    check_target(&store, &name, &body)?;
+    let fallback = config_tz();
+    let mut t = if body.create {
         let mut t = Trigger::new(&name, "@daily".parse().expect("a fixed schedule"), "");
         t.timezone = Some(fallback.map(|z| z.to_string()).unwrap_or("UTC".into()));
         t
     } else {
-        if !store.exists(&name) {
-            return refuse(StatusCode::NOT_FOUND, format!("no job named `{name}`"));
-        }
-        if let Err((code, why)) = check_version(&store, &name, body.version.as_deref()) {
-            return refuse(code, why);
-        }
-        match store.get(&name) {
-            Ok(t) => t,
-            Err(e) => {
-                return refuse(
-                    StatusCode::CONFLICT,
-                    format!("`{name}`'s file does not load, so it is not edited here: {e:#}"),
-                )
-            }
-        }
+        store.get(&name).map_err(|e| {
+            (
+                StatusCode::CONFLICT,
+                format!("`{name}`'s file does not load, so it is not edited here: {e:#}"),
+            )
+        })?
     };
-    if let Err(e) = apply(&mut t, &body, fallback) {
-        return refuse(StatusCode::BAD_REQUEST, e);
-    }
-    // Its own work directory, as `trigger add` writes — made only once the
-    // job is valid, so a refused create leaves nothing behind. Unset, the
-    // run would be jailed wherever the daemon was started.
-    if body.create {
-        match mecha_core::work::ensure(&name) {
-            Ok(dir) => t.workspace = Some(dir),
-            Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
-        }
-    }
-    if let Err(e) = crate::commands::trigger::save_trigger(&store, &t) {
-        return refuse(StatusCode::BAD_REQUEST, format!("{e:#}"));
-    }
-    let now = Utc::now();
-    Json(serde_json::json!({
-        "ok": true,
-        "version": version_of(&store.path_of(&name)),
-        "next": (t.enabled && store.paused().is_none()).then(|| t.next_fire(now, fallback)).flatten(),
-    }))
-    .into_response()
+    apply(&mut t, &body, fallback).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok((store, t, body))
 }
 
 #[derive(Deserialize)]
@@ -709,12 +787,8 @@ pub async fn set_enabled(State(_): St, Json(body): Json<NameBody>) -> Response {
 /// POST /api/jobs/run — run a job now, whatever its schedule says, in a
 /// detached `mecha trigger run`. Recorded with no slot, so it never stands in
 /// for the scheduled run. Refused while a run of it is in flight; the child's
-/// own claim is what enforces one at a time, this is the page's answer.
+/// own claim enforces one at a time. Wait for that child to announce itself.
 pub async fn run_now(State(_): St, Json(body): Json<NameBody>) -> Response {
-    blocking(move || run_now_blocking(body)).await
-}
-
-fn run_now_blocking(body: NameBody) -> Response {
     let name = body.name.trim().to_string();
     let store = match store_with(&name) {
         Ok(s) => s,
@@ -731,10 +805,24 @@ fn run_now_blocking(body: NameBody) -> Response {
             )
         }
     }
-    super::mail::spawn_detached_note(
-        // `--` first: a valid name may start with `-`, and clap would read
-        // `--help` as its own flag and run nothing (review of #938).
-        &["trigger".into(), "run".into(), "--".into(), name],
+    // An explicit action may test the lock. Passive readers never do.
+    // A web sample or an orphaned check child can hold it without a marker.
+    match store.try_claim(&name) {
+        Ok(Some(_)) => {}
+        Ok(None) => return refuse(StatusCode::CONFLICT, crate::commands::trigger::CHECK_BUSY),
+        Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+    // The lock may change hands before dispatch. Only this child's
+    // announcement or a clean exit warrants saying it started.
+    let args = ["trigger".into(), "run".into(), "--".into(), name.clone()];
+    let start = super::mail::spawn_announced(&args, |pid| {
+        store
+            .live_marker(&name)
+            .is_ok_and(|m| m.is_some_and(|m| m.pid == pid))
+    })
+    .await;
+    super::mail::start_response(
+        start,
         "started — it runs in the background, and what it comes back with lands in Review",
     )
 }
@@ -807,6 +895,11 @@ pub async fn delete(State(_): St, Json(body): Json<NameBody>) -> Response {
                 )
             }
         }
+        let _claim = match store.try_claim(name) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => return refuse(StatusCode::CONFLICT, crate::commands::trigger::CHECK_BUSY),
+            Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, e),
+        };
         match store.remove(name) {
             Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
             Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
@@ -831,6 +924,8 @@ mod tests {
             timezone: Some("Europe/London".into()),
             enabled: Some(false),
             carry_last_answer: Some(true),
+            check: None,
+            clear_check: false,
         }
     }
 
@@ -1058,6 +1153,418 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn try_once_and_save_twice_without_recording_a_baseline() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = crate::testenv::HomeGuard::new("schedule-preview");
+        let store = TriggerStore::open_default().unwrap();
+        let fake = home.dir.join("sample");
+        std::fs::write(
+            &fake,
+            r#"#!/bin/sh
+set -eu
+test "$*" = "trigger check"
+test . -ef "$MECHA_HOME/work/web"
+cat >/dev/null
+echo called >> "$0.calls"
+n=$(wc -l < "$0.calls")
+if test "$n" -eq 3; then value=eight; else value=seven; fi
+echo '{"Ok":[{"text":"'"$value"'","tools":[],"taint":{"private":true,"untrusted":true}},{}]}'
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let log = fake.with_extension("calls");
+        let count = || std::fs::read_to_string(&log).unwrap().lines().count();
+        let untouched = || {
+            assert!(!store.exists("basket"));
+            assert!(!home.dir.join("work/basket").exists());
+            assert!(!store.root().join("locks/basket.lock").exists());
+        };
+        let mut body = serde_json::json!({"name":"basket","create":true,"schedule":"@hourly","prompt":"Count","check":{"program":"tally()","watching":"the count"}});
+        super::super::review::JSON_CHILD_EXE
+            .scope(fake, async {
+                let (status, text) = post("/api/jobs/check", body.clone()).await;
+                assert_eq!(status, StatusCode::OK, "{text}");
+                let response: serde_json::Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(response["outside"], true);
+                assert_eq!(response["result"], "seven");
+                assert_eq!(count(), 1);
+                untouched();
+                let (status, text) = post("/api/jobs/save", body.clone()).await;
+                assert_eq!(status, StatusCode::BAD_REQUEST);
+                assert_eq!(text.trim(), mecha_core::wait::UNSTABLE_CHECK);
+                assert_eq!(count(), 3);
+                untouched();
+                let (status, text) = post("/api/jobs/save", body.clone()).await;
+                assert_eq!(status, StatusCode::OK, "{text}");
+                assert_eq!(count(), 5);
+                assert!(home.dir.join("work/basket").is_dir());
+                body["create"] = false.into();
+                body["version"] = version_of(&store.path_of("basket")).into();
+                body["prompt"] = "Recount".into();
+                let (status, text) = post("/api/jobs/save", body).await;
+                assert_eq!(status, StatusCode::OK, "{text}");
+                assert_eq!(count(), 7);
+                assert!(store.get("basket").unwrap().check.is_some());
+                assert!(store.runs().unwrap().is_empty());
+                assert!(!store.root().join("locks/basket.check.json").exists());
+            })
+            .await;
+    }
+
+    fn fixture_child(dir: &std::path::Path, script: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("sample");
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\nset -eu\ncat >/dev/null\n{script}\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn stop_during_a_check_kills_the_child_and_closes_only_the_slot() {
+        use crate::commands::trigger::{execute, Args, Cmd};
+        use mecha_core::conclusion::Conclusion;
+        let home = crate::testenv::HomeGuard::new("clock-stop");
+        // Even if dispatch regresses, setup cannot reach a provider.
+        std::fs::write(home.dir.join("config.toml"), "[invalid").unwrap();
+        let store = TriggerStore::open_default().unwrap();
+        let mut t = Trigger::new("basket", "* * * * *".parse().unwrap(), "Count");
+        t.created_at = Some(Utc::now() - chrono::Duration::minutes(5));
+        t.check = Some(ScheduleCheck {
+            address: None,
+            watching: "the count".into(),
+            program: "'six'".into(),
+        });
+        store.save(&t, false).unwrap();
+        let fake = fixture_child(
+            &home.dir,
+            r#"test -n "$MECHA_CHECK_LOCK"
+echo $$ > "$0.pid"
+exec sleep 30"#,
+        );
+        let pid_file = fake.with_extension("pid");
+        let body =
+            serde_json::json!({"name":"basket","version":version_of(&store.path_of("basket"))});
+        let run = async {
+            execute(
+                &crate::GlobalOpts::default(),
+                Args {
+                    cmd: Some(Cmd::Tick { dry_run: false }),
+                },
+            )
+            .await
+            .unwrap();
+        };
+        let stop = async {
+            let pid = loop {
+                if let Some(pid) = std::fs::read_to_string(&pid_file)
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+                {
+                    break pid;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            };
+            assert!(mecha_core::process_alive(pid));
+            let live = store.live_marker("basket").unwrap().unwrap();
+            assert!(live.checking && live.session.is_none());
+            assert_eq!(
+                get("/api/jobs").await["jobs"][0]["running"]["checking"],
+                true
+            );
+            let feed = super::super::review::JSON_CHILD_EXE
+                .scope("/bin/false".into(), get("/api/background"))
+                .await;
+            assert_eq!(feed["triggers"]["rows"][0]["checking"], true);
+            for path in ["/api/jobs/run", "/api/jobs/delete"] {
+                assert_eq!(post(path, body.clone()).await.0, StatusCode::CONFLICT);
+            }
+            assert_eq!(post("/api/jobs/stop", body).await.0, StatusCode::OK);
+            // The child inherits the claim. Its release proves the sleeper
+            // exited even when Tokio hasn't reaped the zombie yet (signal
+            // zero still succeeds then, especially under parallel tests).
+            while store.try_claim("basket").unwrap().is_none() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            live.slot.unwrap()
+        };
+        let (_, slot) = tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            super::super::review::JSON_CHILD_EXE.scope(fake, async { tokio::join!(run, stop) }),
+        )
+        .await
+        .unwrap();
+        assert!(store.exists("basket"));
+        assert!(
+            store.live_marker("basket").unwrap().is_none() && !store.cancel_requested("basket")
+        );
+        assert!(!store.root().join("locks/basket.check.json").exists());
+        let rows = store.runs().unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.conclusion(), Conclusion::Stopped);
+        assert!(!row.status.ran() && row.session_id.is_none());
+        assert!(store.retry_at(row, Utc::now()).is_none());
+        assert_eq!(store.last_slots().unwrap()["basket"], slot);
+        assert_eq!(
+            store
+                .tally(slot, chrono::Duration::seconds(1), None)
+                .unwrap()
+                .missed,
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn a_preview_or_save_refuses_run_again_and_delete_without_a_run_marker() {
+        let home = crate::testenv::HomeGuard::new("clock-preview");
+        let store = TriggerStore::open_default().unwrap();
+        let mut t = Trigger::new("basket", "@hourly".parse().unwrap(), "Count");
+        t.check = Some(ScheduleCheck {
+            address: None,
+            watching: "the count".into(),
+            program: "'six'".into(),
+        });
+        store.save(&t, false).unwrap();
+        let fake = fixture_child(
+            &home.dir,
+            r#"test "$*" = "trigger check"
+touch "$0.ready"
+while test ! -e "$0.go"; do sleep 0.02; done
+echo '{"Err":"code_off"}'"#,
+        );
+        let body = serde_json::json!({"name":"basket","version":version_of(&store.path_of("basket")),
+            "create":false,"prompt":"Count","schedule":"@hourly","check":t.check});
+        for path in ["/api/jobs/check", "/api/jobs/save"] {
+            let concurrent = async {
+                while !fake.with_extension("ready").exists() {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                assert!(store.live_marker("basket").unwrap().is_none());
+                for action in ["/api/jobs/run", "/api/jobs/delete"] {
+                    let (status, text) = post(action, body.clone()).await;
+                    assert_eq!(status, StatusCode::CONFLICT, "{text}");
+                    assert!(text.contains("busy"));
+                }
+                std::fs::write(fake.with_extension("go"), "").unwrap();
+            };
+            let ((status, text), ()) = tokio::time::timeout(
+                std::time::Duration::from_secs(8),
+                super::super::review::JSON_CHILD_EXE.scope(fake.clone(), async {
+                    tokio::join!(post(path, body.clone()), concurrent)
+                }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(text.trim(), "Code mode is off.");
+            std::fs::remove_file(fake.with_extension("ready")).unwrap();
+            std::fs::remove_file(fake.with_extension("go")).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn run_again_reports_a_lost_race_after_the_marker_check() {
+        let home = crate::testenv::HomeGuard::new("clock-start");
+        let store = TriggerStore::open_default().unwrap();
+        store
+            .save(
+                &Trigger::new("basket", "@hourly".parse().unwrap(), "Count"),
+                false,
+            )
+            .unwrap();
+        let fake = fixture_child(
+            &home.dir,
+            r#"test "$*" = "trigger run -- basket"
+echo "mecha: already running" >&2
+exit 1"#,
+        );
+        let (status, text) = super::super::review::JSON_CHILD_EXE
+            .scope(
+                fake,
+                post("/api/jobs/run", serde_json::json!({"name":"basket"})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(text.trim(), "already running");
+    }
+
+    #[tokio::test]
+    async fn page_form_and_cli_refuse_fast_clocks_before_sampling() {
+        use clap::Parser;
+        let _home = crate::testenv::HomeGuard::new("web-check-clock");
+        let dir = mecha_core::testdir::TestDir::new("page-form");
+        let program = dir.join("program");
+        std::fs::write(&program, "page").unwrap();
+        let address = "https://EXAMPLE.org/status";
+        let body = serde_json::json!({"name":"basket","create":true,"schedule":"*/10 * * * *","prompt":"Report",
+            "check":{"program":"page","watching":"status","address":address}});
+        let (status, text) = post("/api/jobs/save", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(text.contains("15 minutes"), "{text}");
+        let cli = crate::Cli::try_parse_from([
+            "mecha",
+            "trigger",
+            "add",
+            "basket",
+            "--schedule",
+            "*/10 * * * *",
+            "--prompt",
+            "Report",
+            "--address",
+            address,
+            "--watching",
+            "status",
+            "--program-file",
+            program.to_str().unwrap(),
+        ])
+        .unwrap();
+        let crate::Command::Trigger(args) = cli.command else {
+            panic!()
+        };
+        let err = crate::commands::trigger::execute(&cli.global, args)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("15 minutes"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn trigger_add_refuses_the_same_unstable_pair_without_installing_anything() {
+        use clap::Parser;
+        let home = crate::testenv::HomeGuard::new("clock-add");
+        let fake = fixture_child(
+            &home.dir,
+            r#"test "$*" = "trigger check"
+echo called >> "$0.calls"
+n=$(wc -l < "$0.calls")
+echo '{"Ok":[{"text":"'"$n"'","tools":[],"taint":{"private":false,"untrusted":false}},{}]}'"#,
+        );
+        let source = home.dir.join("count.py");
+        std::fs::write(&source, "'six'").unwrap();
+        let cli = crate::Cli::try_parse_from([
+            "mecha",
+            "trigger",
+            "add",
+            "basket",
+            "--schedule",
+            "@hourly",
+            "--prompt",
+            "Count",
+            "--watching",
+            "the count",
+            "--program-file",
+            source.to_str().unwrap(),
+        ])
+        .unwrap();
+        let crate::Command::Trigger(args) = cli.command else {
+            panic!()
+        };
+        let start = std::time::Instant::now();
+        let err = super::super::review::JSON_CHILD_EXE
+            .scope(
+                fake.clone(),
+                crate::commands::trigger::execute(&cli.global, args),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), mecha_core::wait::UNSTABLE_CHECK);
+        assert!(start.elapsed() >= std::time::Duration::from_secs(1));
+        assert_eq!(
+            std::fs::read_to_string(fake.with_extension("calls"))
+                .unwrap()
+                .lines()
+                .count(),
+            2
+        );
+        assert!(!home.dir.join("work/basket").exists());
+        assert!(!home.dir.join("triggers/locks/basket.lock").exists());
+        assert!(!home.dir.join("triggers/basket.toml").exists());
+    }
+
+    #[tokio::test]
+    async fn check_health_is_visible_on_the_card_after_the_bell_and_on_the_cli() {
+        use mecha_core::{trigger::CheckPlan, wait::Failure};
+        let _home = crate::testenv::HomeGuard::new("clock-health");
+        let store = TriggerStore::open_default().unwrap();
+        let mut t = Trigger::new("basket", "@hourly".parse().unwrap(), "Count");
+        t.check = Some(ScheduleCheck {
+            address: None,
+            watching: "the count".into(),
+            program: "'six'".into(),
+        });
+        store.save(&t, false).unwrap();
+        let _claim = store.try_claim(&t.name).unwrap().unwrap();
+        for n in 0..4 {
+            let r = RunRecord::started(
+                &t.name,
+                Some(Utc::now() + chrono::Duration::hours(n)),
+                false,
+            );
+            let mut plan = CheckPlan::load(&store, &t, &r, chrono_tz::UTC)
+                .unwrap()
+                .unwrap();
+            let bell = plan.sample(&store, &t, Err(Failure::Timeout)).unwrap();
+            assert_eq!(bell.is_some(), n == 2);
+        }
+        let line = crate::commands::trigger::check_status(&store, &t, chrono_tz::UTC).unwrap();
+        assert!(
+            line.contains("failed 4 times in a row since ") && line.contains("30 seconds"),
+            "{line}"
+        );
+        assert_eq!(get("/api/jobs").await["jobs"][0]["check_status"], line);
+        // Another prompt does not mend the check. Another program may.
+        t.prompt = "Recount".into();
+        store.save(&t, false).unwrap();
+        assert_eq!(get("/api/jobs").await["jobs"][0]["check_status"], line);
+        t.check.as_mut().unwrap().program = "'seven'".into();
+        store.save(&t, false).unwrap();
+        assert!(get("/api/jobs").await["jobs"][0]["check_status"].is_null());
+    }
+
+    #[tokio::test]
+    async fn unchanged_counts_on_the_job_and_never_becomes_a_run_or_result() {
+        let _home = crate::testenv::HomeGuard::new("schedule-count");
+        let store = TriggerStore::open_default().unwrap();
+        let mut t = Trigger::new("basket", "@hourly".parse().unwrap(), "Count");
+        t.timezone = Some("UTC".into());
+        t.check = Some(ScheduleCheck {
+            address: None,
+            watching: "the count".into(),
+            program: "'six'".into(),
+        });
+        store.save(&t, false).unwrap();
+        let now = Utc::now();
+        let mut r = RunRecord::started(&t.name, Some(now), false);
+        r.session_id = Some("earlier".into());
+        r.tool_denied = Some(0);
+        store.append_run(&r).unwrap();
+        let mut r = RunRecord::started(&t.name, Some(now + chrono::Duration::hours(1)), false);
+        store
+            .record_unchanged(&t, &mut r, chrono_tz::UTC, now)
+            .unwrap();
+        let jobs = get("/api/jobs").await;
+        let job = &jobs["jobs"][0];
+        assert_eq!(job["last"]["session"], "earlier");
+        assert_eq!(job["unchanged"]["count"], 1);
+        assert_eq!(job["check"]["program"], "'six'");
+        let feed = super::super::review::JSON_CHILD_EXE
+            .scope("/bin/false".into(), get("/api/background"))
+            .await;
+        assert_eq!(feed["triggers"]["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(get("/api/results?count=1").await["count"], 1);
+        let mut edit = body("@hourly");
+        apply(&mut t, &edit, None).unwrap();
+        assert!(t.check.is_some());
+        edit.clear_check = true;
+        apply(&mut t, &edit, None).unwrap();
+        assert!(t.check.is_none());
+    }
+
+    #[tokio::test]
     async fn quiet_rows_are_read_without_clearing_an_earlier_result() {
         let _home = crate::testenv::HomeGuard::new("jobs-quiet");
         let store = TriggerStore::open_default().unwrap();
@@ -1145,6 +1652,7 @@ mod tests {
             "{why}"
         );
 
+        assert!(!home.dir.join("work/brief").exists());
         job["carry_last_answer"] = false.into();
         let (status, body) = post("/api/jobs/save", job.clone()).await;
         assert_eq!(status, StatusCode::OK, "{body}");

@@ -26,6 +26,26 @@ pub const NAME: &str = "propose_job";
 /// How many coming runs the confirmation reads back.
 const RUNS_SAID: usize = 3;
 
+/// Stands in for the work directory an accepted job is given.
+struct EmptyFolder(PathBuf);
+
+impl EmptyFolder {
+    fn new() -> Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = std::env::temp_dir().join(format!("mecha-check-{}", uuid::Uuid::new_v4()));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let mut folder = Self(dir);
+        folder.0 = folder.0.canonicalize()?;
+        Ok(folder)
+    }
+}
+
+impl Drop for EmptyFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 pub struct ProposeJob {
     store: Arc<JobProposalStore>,
     /// The trigger store's root, read only to refuse a name already taken.
@@ -33,6 +53,7 @@ pub struct ProposeJob {
     clock: Arc<dyn Clock>,
     /// The owner's zone (`[agent] timezone`): what the cron line is read in.
     tz: Tz,
+    checker: Option<super::code::Checker>,
 }
 
 impl ProposeJob {
@@ -43,6 +64,7 @@ impl ProposeJob {
         tz: Option<Tz>,
     ) -> Self {
         ProposeJob {
+            checker: None,
             store,
             triggers,
             clock,
@@ -51,15 +73,84 @@ impl ProposeJob {
             tz: tz.unwrap_or(chrono_tz::UTC),
         }
     }
-}
-
-#[async_trait]
-impl Tool for ProposeJob {
-    fn name(&self) -> &str {
-        "propose_job"
+    pub fn with_checker(mut self, checker: Option<super::code::Checker>) -> Self {
+        self.checker = checker;
+        self
     }
 
-    fn description(&self) -> &str {
+    fn checked(input: &Value) -> bool {
+        input.get("watching").is_some()
+            || input.get("program").is_some()
+            || input.get("address").is_some()
+    }
+
+    async fn sample(&self, input: &Value, ctx: &ToolCtx) -> Result<job_proposal::ProposedCheck> {
+        use anyhow::Context as _;
+        let checker = self
+            .checker
+            .as_ref()
+            .context("This run does not offer code mode.")?;
+        let field = |key: &str| {
+            input
+                .get(key)
+                .and_then(Value::as_str)
+                .with_context(|| format!("A checked job needs `{key}` as text."))
+        };
+        let watching = field("watching")?.to_owned();
+        let program = field("program")?.to_owned();
+        let address = input
+            .get("address")
+            .map(|_| field("address").map(str::to_owned))
+            .transpose()?;
+        let mut check = crate::trigger::ScheduleCheck {
+            watching,
+            program,
+            address,
+        };
+        check.normalize_address()?;
+        job_proposal::ProposedCheck::validate_source(&check)?;
+        // Tried where the job will run it. A file in this conversation's
+        // folder would read well here and fail at every slot.
+        let folder = EmptyFolder::new()?;
+        let ctx = ToolCtx {
+            workspace: folder.0.clone(),
+            ..ctx.clone()
+        };
+        let reading = if let Some(address) = &check.address {
+            if let Some(reach) = checker.proposal_reach(&ctx, address).await? {
+                return Ok(job_proposal::ProposedCheck {
+                    check,
+                    reading: None,
+                    reach,
+                });
+            }
+            checker.stable_page(&check.program, address, &ctx).await
+        } else {
+            checker.stable_reading(&check.program, &ctx).await
+        }
+        .map_err(|e| {
+            let why = e.to_string();
+            if why.contains(crate::wait::Failure::LocalRead.reason()) {
+                e.context(
+                    "The check is tried in the job's own folder, which starts empty: a file \
+                         in this conversation's folder is not in it, and `code` would still find \
+                         it here",
+                )
+            } else {
+                e
+            }
+        })?;
+        Ok(job_proposal::ProposedCheck {
+            check,
+            reach: crate::wait::CheckReach::capture(&ctx, checker, &reading),
+            reading: Some(reading),
+        })
+    }
+
+    fn description_for(checks: bool) -> &'static str {
+        if checks {
+            return "Propose one read-only job for the user to accept. For a recurring time, give a plain schedule. For an ongoing watch, add both `watching` and `program` to run only on change. To continue a task once something happens use `wait_for` in that task. Each job starts fresh: give a stand-alone prompt. A watch and its job have only the check's available reads and their own work directory, which starts empty: no file from this conversation is in it. At most hourly. A watch's run is given what the check returned before and now, so do not copy the current state into `prompt`. For a web page the job has no fetch of its own and works from the two quoted texts. Auto needs a sampled page and waits for the user if the chat read both private and outside content. If the chat cannot fetch it without asking, it is tried on acceptance.";
+        }
         "Propose a scheduled job — work that runs on its own on a repeating schedule, such as \
          a morning summary or a weekly check — when the user asks for something to recur. It \
          is only a proposal: the user accepts or rejects it, and nothing is scheduled until \
@@ -75,8 +166,8 @@ impl Tool for ProposeJob {
          per request."
     }
 
-    fn input_schema(&self) -> Value {
-        json!({
+    fn schema_for(checks: bool) -> Value {
+        let mut schema = json!({
             "type": "object",
             "properties": {
                 "name": {
@@ -97,18 +188,69 @@ impl Tool for ProposeJob {
                 }
             },
             "required": ["name", "description", "prompt", "schedule"]
-        })
+        });
+        if checks {
+            schema["properties"]["watching"] = json!({"type":"string", "minLength":1, "maxLength":300,
+                "description":"For an ongoing watch, one line saying what the program watches."});
+            schema["properties"]["address"] = json!({"type":"string", "maxLength":500,
+                "description":"the one https page to watch, exactly; its text is given to `program` as `page`; pages that need a login or JavaScript are not supported"});
+            // Measured on Qwen4 (2026-12-23), each check run against made-up
+            // data: with "holding only what matters" it hashed the state or
+            // kept its own copy to diff, and 1 of 16 was usable; with these
+            // words 16 of 16, half of them on a request they were not tuned on.
+            schema["properties"]["program"] = json!({"type":"string", "minLength":1,"maxLength":crate::wait::PROGRAM_BYTES,
+                "description":"Code mode Python, up to 8192 bytes. Use up to eight plain file or MCP reads, no models or library. End with a string expression of 1–2000 characters, the same each time nothing has changed: no clock, no whole page. The user reads this text before accepting, and a run is given the text before and after a change, so return what is there now, one short sorted line per item, not a hash or a count, and not only what is new: the comparison is made for you. Do not catch a failed read: it has to fail, or it looks like a change. Import what you use (`json`, `re`), and make the last line the expression itself, not an if. Tried twice now."});
+        }
+        schema
+    }
+}
+
+#[async_trait]
+impl Tool for ProposeJob {
+    fn name(&self) -> &str {
+        "propose_job"
     }
 
-    /// A proposal reaches nobody and changes nothing the owner has not
-    /// decided, so it is available while planning, as `ask_user` is.
+    fn description(&self) -> &str {
+        Self::description_for(self.checker.is_some())
+    }
+
+    fn input_schema(&self) -> Value {
+        Self::schema_for(self.checker.is_some())
+    }
+
+    fn spec_without_checks(&self) -> crate::message::ToolSpec {
+        crate::message::ToolSpec {
+            name: self.name().into(),
+            description: Self::description_for(false).into(),
+            input_schema: Self::schema_for(false),
+        }
+    }
+
+    fn hosts_programs(&self) -> bool {
+        self.checker.is_some()
+    }
+
+    /// Available while planning. Each sample read still takes the live
+    /// gate and cannot prompt for additional access.
     fn read_only(&self) -> bool {
         true
     }
 
-    /// Nothing: it returns only its own confirmation.
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        self.checker
+            .as_ref()
+            .map_or_else(Capabilities::default, super::code::Checker::capabilities)
+    }
+
+    fn capabilities_for(&self, input: &Value) -> Capabilities {
+        if Self::checked(input) {
+            let mut caps = self.capabilities();
+            caps.untrusted_input |= input.get("address").is_some();
+            caps
+        } else {
+            Capabilities::default()
+        }
     }
 
     fn effect(&self) -> Option<crate::tool::effect::Effect> {
@@ -126,7 +268,7 @@ impl Tool for ProposeJob {
         };
         let field = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or("");
         let now = self.clock.now();
-        let asked = match job_proposal::admit(
+        let mut asked = match job_proposal::admit(
             field("name"),
             field("description"),
             field("prompt"),
@@ -147,12 +289,19 @@ impl Tool for ProposeJob {
                 asked.name
             )));
         }
-        // The conversation's taint as recorded before this batch, and full
-        // taint where nobody stamped one (`tool::follow_up`, same reasons).
+        // For a page, dispatch has settled earlier siblings and stamped
+        // the live taint. Capture it before either sample. Other proposals
+        // keep the ordinary pre-batch authorship stamp.
         let taint = ctx.recorded_taint.unwrap_or(Taint {
             private: true,
             untrusted: true,
         });
+        if Self::checked(&input) {
+            asked.check = match self.sample(&input, ctx).await {
+                Ok(sample) => Some(sample),
+                Err(e) => return Ok(ToolOutput::err(format!("Job not proposed. {e:#}"))),
+            };
+        }
         match self.store.propose(asked, self.tz, session, taint, now) {
             Ok(p) => {
                 let runs: Vec<String> = p
@@ -164,16 +313,35 @@ impl Tool for ProposeJob {
                             .to_string()
                     })
                     .collect();
-                Ok(ToolOutput::ok(format!(
-                    "Proposed job `{}` ({}): \"{}\". On `{}` it would next run {} ({}). The user \
-                     accepts or rejects it; nothing is scheduled until they do.",
+                let hold = p.page_hold();
+                let decision = match hold {
+                    Some(hold) => hold.reason(),
+                    None if p.watches_page() => {
+                        "The user's auto setting may accept this watch when the run finishes."
+                    }
+                    None => "The user accepts or rejects it; nothing is scheduled until they do.",
+                };
+                let mut out = ToolOutput::ok(format!(
+                    "Proposed job `{}` ({}): \"{}\". On `{}` it would next {} {} ({}). {decision}",
                     p.name,
                     job_proposal::short(&p.id),
                     p.description,
                     p.schedule,
+                    if p.check.is_some() { "check" } else { "run" },
                     runs.join(", "),
                     p.timezone
-                )))
+                ));
+                if let Some(sample) = p.check {
+                    if let Some(reading) = sample.reading {
+                        out.content.push_str(&format!("\nnow: {}", reading.text));
+                        out.external = reading.taint.untrusted;
+                    } else if hold != Some(job_proposal::PageHold::Untried) {
+                        out.content.push('\n');
+                        out.content
+                            .push_str(job_proposal::PageHold::Untried.reason());
+                    }
+                }
+                Ok(out)
             }
             // A store that cannot be written is said, never reported as
             // proposed: the user would wait for a job nobody recorded.
@@ -226,6 +394,31 @@ mod tests {
             "prompt": "Summarise what changed on the board since yesterday.",
             "schedule": "0 7 * * 1-5",
         })
+    }
+
+    #[tokio::test]
+    async fn plain_schema_and_refusal_without_code() {
+        let (_d, store, t) = tool();
+        let old = json!({
+            "type":"object","properties":{
+            "name":{"type":"string","description":"A short lowercase handle, e.g. weekday-summary."},
+            "description":{"type":"string","description":"What the job is, in one line."},
+            "prompt":{"type":"string","description":"What each run is asked. It must stand alone."},
+            "schedule":{"type":"string","description":"Five cron fields in the user's timezone, e.g. 0 7 * * 1-5."}
+            },"required":["name","description","prompt","schedule"]
+        });
+        assert_eq!(
+            serde_json::to_vec(&t.input_schema()).unwrap(),
+            serde_json::to_vec(&old).unwrap()
+        );
+        assert!(!t.hosts_programs());
+        for key in ["watching", "program"] {
+            let mut input = weekday_summary();
+            input[key] = json!("something");
+            let out = t.call(input, &ctx(Some("s"), None)).await.unwrap();
+            assert!(out.is_error && out.content.contains("code mode"));
+        }
+        assert!(store.items().unwrap().is_empty());
     }
 
     #[tokio::test]

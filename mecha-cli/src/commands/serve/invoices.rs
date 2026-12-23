@@ -502,6 +502,9 @@ for line in sys.stdin:
     }
 
     struct World {
+        /// The relay's start reads the config under `MECHA_HOME`, so without
+        /// a home of its own a test reads whichever one another test set.
+        _home: crate::testenv::HomeGuard,
         dir: Scratch,
         mail: std::path::PathBuf,
         config: Config,
@@ -509,6 +512,7 @@ for line in sys.stdin:
     }
 
     fn world() -> World {
+        let home = crate::testenv::HomeGuard::new("invoices");
         let made = std::env::temp_dir().join(format!("mecha-invoices-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&made).unwrap();
         let dir = Scratch(made.canonicalize().unwrap());
@@ -530,6 +534,7 @@ for line in sys.stdin:
         });
         let marks = Marks::under(&dir.path().join("home"));
         World {
+            _home: home,
             dir,
             mail,
             config,

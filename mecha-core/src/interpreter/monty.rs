@@ -535,6 +535,18 @@ impl Interpreter for Monty {
         files: FileTools,
         cancel: CancellationToken,
     ) -> Result<(Box<dyn Program>, Step)> {
+        self.start_with_page(source, externals, files, None, cancel)
+            .await
+    }
+
+    async fn start_with_page(
+        &self,
+        source: &str,
+        externals: &[String],
+        files: FileTools,
+        page: Option<String>,
+        cancel: CancellationToken,
+    ) -> Result<(Box<dyn Program>, Step)> {
         for name in externals {
             if !registrable(name) {
                 bail!("`{name}` cannot be registered as an external function");
@@ -574,10 +586,13 @@ impl Interpreter for Monty {
         };
         let cancelled_waiting = checkout.is_none();
         let externals: BTreeSet<String> = externals.iter().cloned().collect();
-        let inputs: Vec<(String, MontyObject)> = externals
+        let mut inputs: Vec<(String, MontyObject)> = externals
             .iter()
             .map(|n| (n.clone(), MontyObject::function(n.clone(), None)))
             .collect();
+        if let Some(text) = page {
+            inputs.push(("page".into(), MontyObject::string(text)));
+        }
         let mut program = MontyProgram::new(checkout, externals, self.backstops, started, cancel);
         // Only a tool the program was given, in the shape the shims need.
         program.files = FileTools {

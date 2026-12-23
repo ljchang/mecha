@@ -2201,6 +2201,10 @@ pub enum WireEvent {
     Staged {
         ids: Vec<String>,
     },
+    /// Like drafts, fetch the reviewable object from the store by id.
+    ProposedJobs {
+        ids: Vec<String>,
+    },
     /// This conversation has a name now — see `mecha_core::title`. Sent when
     /// a run's end earns one, carrying the name without its `web: ` prefix,
     /// which is a storage detail no header should render. The page reloads
@@ -6118,24 +6122,30 @@ fn begin_turn(
         // `review_policy::auto_accepts_job`, through the accept the
         // proposals pane drives. Before `Done`, like the drafts' offer.
         if let (Some(baseline), Some(session_id)) = (job_baseline, follow_session.clone()) {
-            if follow_auto.load(std::sync::atomic::Ordering::SeqCst) {
-                let finished_clean = matches!(&outcome, Ok(o) if !o.stop_cause.is_early());
-                let lines = tokio::task::spawn_blocking(move || {
+            let auto = follow_auto.load(std::sync::atomic::Ordering::SeqCst);
+            let finished_clean = matches!(&outcome, Ok(o) if !o.stop_cause.is_early());
+            let (lines, ids) = tokio::task::spawn_blocking(move || {
+                let lines = if auto {
                     crate::commands::proposed_jobs::settle_auto_lines(
                         &session_id,
                         &baseline,
                         finished_clean,
                     )
-                })
-                .await
-                .unwrap_or_else(|e| {
-                    vec![crate::commands::proposed_jobs::unsettled_line(
-                        &e.to_string(),
-                    )]
-                });
-                for text in lines {
-                    let _ = bcast.send(WireEvent::Notice { text });
-                }
+                } else {
+                    vec![]
+                };
+                let ids = crate::commands::proposed_jobs::pending_watches(&session_id, &baseline);
+                (lines, ids)
+            })
+            .await
+            .unwrap_or_else(|e| {
+                (vec![crate::commands::proposed_jobs::unsettled_line(&e.to_string())], vec![])
+            });
+            for text in lines {
+                let _ = bcast.send(WireEvent::Notice { text });
+            }
+            if !ids.is_empty() {
+                let _ = bcast.send(WireEvent::ProposedJobs { ids });
             }
         }
         // F7: this run's follow-up proposals, by the same switch read at
@@ -13376,6 +13386,7 @@ mod wake_tests {
     #[test]
     fn the_trigger_guard_refuses_whatever_it_cannot_tell_apart() {
         let marker = |session: Option<&str>| mecha_core::runmarker::RunMarker {
+            checking: false,
             pid: std::process::id(),
             started_at: chrono::Utc::now(),
             slot: None,

@@ -1,4 +1,5 @@
 <script>
+  import WatchProposal from './WatchProposal.svelte';
   import { continuingLine, continuingSeed, followUpWake } from './chat-wake.js';
   import { handoverOutcome, jobDraftFrom, offerBoardNote, offerJobDraft, scheduleOffered, scheduleRequests } from './job-handoff.js';
   import { tick, untrack } from 'svelte';
@@ -438,6 +439,7 @@
   const pageOnly = (e) =>
     e.kind === 'draft' ||
     e.kind === 'drafted' ||
+    e.kind === 'watch' ||
     e.kind === 'notice' ||
     (e.kind === 'user' && !!e.queued && e.delivery !== 'delivered');
 
@@ -754,6 +756,9 @@
         case 'question_done':
           entries = entries.filter((e) => !(e.kind === 'question' && e.qid === ev.qid));
           break;
+        case 'proposed_jobs':
+          for (const id of ev.ids) offerWatch(sessionKey, id);
+          break;
         case 'staged':
           // The reply that produced the draft lands first, then the offer —
           // a card above the sentence explaining it reads as a non sequitur.
@@ -788,6 +793,20 @@
       }
     };
     return source;
+  }
+
+  async function offerWatch(sessionKey, id) {
+    try {
+      const res = await fetch(`/api/proposals/proposedjobs/${encodeURIComponent(id)}`, { signal: viewSignal });
+      if (!res.ok) throw new Error((await res.text()).trim());
+      const card = await res.json();
+      if (sessionKey !== key || !card.pending || !card.edit || card.id !== id) return;
+      if (!entries.some(e => e.kind === 'watch' && e.id === id)) pushEntry({ kind: 'watch', id, card });
+    } catch (e) {
+      if (sessionKey === key && e.name !== 'AbortError') {
+        pushEntry({ kind: 'notice', text: 'Could not open the watch. Check Review → Proposals → Jobs.' });
+      }
+    }
   }
 
   // A draft this run staged, put in front of you rather than left to a badge
@@ -2628,7 +2647,7 @@
     {/if}
     <!-- A catch-up can move the live card under its call. Key it by id
          so a read cannot lose an edit or give it to the next draft. -->
-    {#each entries as entry, i (entry.kind === 'draft' ? `draft:${entry.id}` : i)}
+    {#each entries as entry, i (entry.kind === 'draft' ? `draft:${entry.id}` : entry.kind === 'watch' ? `watch:${entry.id}` : i)}
       {#if entry.kind === 'user' && followUpWake(entry.text) !== null}
         <!-- The harness waking this chat for a follow-up it proposed: not the
              owner's words, so not the owner's bubble. -->
@@ -2827,6 +2846,8 @@
         {/if}
       {:else if entry.kind === 'notice'}
         <div class="notice">{entry.text}</div>
+      {:else if entry.kind === 'watch'}
+        <WatchProposal card={entry.card} />
       {:else if entry.kind === 'drafted'}
         <div class="notice">{draftedLine(entry, draftClock)}{entry.note ? ` ${entry.note}` : ''}</div>
       {:else if entry.kind === 'draft' && !entry.draft}

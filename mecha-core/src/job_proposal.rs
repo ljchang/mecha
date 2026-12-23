@@ -10,14 +10,14 @@
 //! (`tool::propose_job`), and only an accept writes a trigger
 //! (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from the web, ruling J2).
 //!
-//! - **The prompt is the model's, and it is the whole risk.** A job's prompt
+//! - **The prompt and optional check are the model's.** A job's prompt
 //!   rides in every run the job ever makes, so a proposal written after the
 //!   conversation read third-party text may be that text scheduling itself.
 //!   The taint is recorded, fail-closed; `show` prints the prompt whole
-//!   beside the warning, and nothing accepts an armed proposal on the
-//!   owner's behalf.
+//!   beside the warning. Auto carries the mark into every run.
 //! - **What a proposal may say is what the Jobs form owns**: a name, one
-//!   line of description, the prompt, a schedule. Nothing else a trigger
+//!   line of description, the prompt, a schedule and optionally a check.
+//!   Its reach is measured by the harness. Nothing else a trigger
 //!   file can carry — a tool list, a permission level, `notify`'s shell
 //!   command, a workspace — is a field here, so an accepted job is exactly
 //!   the read-only job the form makes ([`trigger_for`]).
@@ -37,7 +37,56 @@ use std::path::{Path, PathBuf};
 use crate::agent::Taint;
 use crate::cron::Schedule;
 pub use crate::followup::Acceptance;
-use crate::trigger::Trigger;
+use crate::trigger::{ScheduleCheck, Trigger};
+use crate::wait::{CheckReach, Reading};
+
+/// The program and its evidence travel together. Only the harness can
+/// supply a reading, tool names, server bindings and standing grant roots.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProposedCheck {
+    pub check: ScheduleCheck,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<Reading>,
+    pub reach: CheckReach,
+}
+
+impl ProposedCheck {
+    pub(crate) fn validate_source(check: &ScheduleCheck) -> Result<()> {
+        check.validate()?;
+        ensure!(
+            renders_as_itself(&check.watching, false) && renders_as_itself(&check.program, true),
+            "Keep watching and program to printable text without formatting controls."
+        );
+        Ok(())
+    }
+
+    pub fn tools(&self) -> &[String] {
+        self.reading
+            .as_ref()
+            .map_or_else(|| self.reach.tools(), |r| &r.tools)
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        Self::validate_source(&self.check)?;
+        ensure!(
+            self.check.address.is_some() || !self.tools().is_empty(),
+            "This conversation has no reads available for a scheduled check."
+        );
+        let Some(reading) = &self.reading else {
+            ensure!(self.check.address.is_some(), "Missing proposal reading.");
+            return Ok(());
+        };
+        ensure!(
+            self.check.address.is_none() || reading.taint.untrusted,
+            "Missing page provenance."
+        );
+        ensure!(
+            crate::wait::result_text(&reading.text)? == reading.text,
+            "Invalid proposal reading."
+        );
+        Ok(())
+    }
+}
 
 /// `proposed` | `accepted` | `rejected`.
 pub const PROPOSED: &str = "proposed";
@@ -72,6 +121,8 @@ pub struct JobProposal {
     pub prompt: String,
     /// When, as the cron line the model gave.
     pub schedule: Schedule,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<ProposedCheck>,
     /// The zone that line was read in when it was proposed, and is written
     /// in on accept: the owner's `[agent] timezone` then, or `UTC`.
     pub timezone: String,
@@ -97,7 +148,43 @@ pub struct JobProposal {
     pub accepted_by: Option<Acceptance>,
 }
 
+/// A web address needs its own decision in addition to the ordinary
+/// session, run and ceiling checks. The sample's taint is never authorship.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageHold {
+    Both,
+    Unknown,
+    Untried,
+}
+
+impl PageHold {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Both => "This chat has read private things and outside content, so the address waits for you.",
+            Self::Unknown => "mecha cannot tell what this chat has read, so the address waits for you.",
+            Self::Untried => "mecha has not visited this page yet. It will when you accept.",
+        }
+    }
+}
+
 impl JobProposal {
+    pub fn page_hold(&self) -> Option<PageHold> {
+        let sample = self.check.as_ref()?;
+        sample.check.address.as_ref()?;
+        match self.taint {
+            None => Some(PageHold::Unknown),
+            Some(t) if t.trifecta_armed() => Some(PageHold::Both),
+            Some(_) if sample.reading.is_none() => Some(PageHold::Untried),
+            Some(_) => None,
+        }
+    }
+
+    pub fn watches_page(&self) -> bool {
+        self.check
+            .as_ref()
+            .is_some_and(|s| s.check.address.is_some())
+    }
+
     pub fn is_proposed(&self) -> bool {
         self.status == PROPOSED
     }
@@ -139,6 +226,64 @@ impl JobProposal {
     }
 }
 
+/// The only fields an owner can change at acceptance. No sampled value,
+/// provenance, server binding or privilege is read back from a client.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchEdit {
+    name: String,
+    description: String,
+    prompt: String,
+    schedule: String,
+    timezone: String,
+    watching: String,
+    address: Option<String>,
+    program: String,
+    tools: Vec<String>,
+}
+
+impl WatchEdit {
+    pub fn apply(&self, p: &JobProposal, now: DateTime<Utc>) -> Result<Trigger> {
+        let sample = p.check.as_ref().context("No proposed check")?;
+        let tz = self.timezone.parse::<Tz>().context("Unknown timezone")?;
+        let asked = admit(
+            &self.name,
+            &self.description,
+            &self.prompt,
+            &self.schedule,
+            tz,
+            now,
+        )
+        .map_err(anyhow::Error::msg)?;
+        ensure!(
+            (!self.tools.is_empty() || self.address.as_ref().is_some_and(|s| !s.is_empty()))
+                && self.tools.iter().all(|n| sample.tools().contains(n)),
+            "Select one or more of the proposed reads."
+        );
+        let mut t = trigger_for(p, Acceptance::Owner, now);
+        t.name = asked.name;
+        t.description = Some(asked.description);
+        t.prompt = asked.prompt;
+        t.schedule = asked.schedule;
+        t.timezone = Some(tz.to_string());
+        ensure!(
+            sample.check.address.is_none() || self.address.is_some(),
+            "Review the web address before accepting."
+        );
+        let mut check = ScheduleCheck {
+            address: self.address.clone().filter(|a| !a.is_empty()),
+            watching: self.watching.clone(),
+            program: self.program.clone(),
+        };
+        check.normalize_address()?;
+        ProposedCheck::validate_source(&check)?;
+        t.check = Some(check);
+        t.tools.clone_from(&self.tools);
+        t.validate()?;
+        Ok(t)
+    }
+}
+
 /// The next `n` times `schedule` fires in `tz` after `after`.
 pub fn next_runs(
     schedule: &Schedule,
@@ -167,6 +312,7 @@ pub struct Admitted {
     pub description: String,
     pub prompt: String,
     pub schedule: Schedule,
+    pub check: Option<ProposedCheck>,
 }
 
 /// Text that renders as itself: no control character past the ones a
@@ -250,6 +396,7 @@ pub fn admit(
         description,
         prompt: prompt.to_string(),
         schedule,
+        check: None,
     })
 }
 
@@ -350,7 +497,7 @@ impl JobProposalStore {
             }
             match std::fs::read_to_string(&path)
                 .ok()
-                .and_then(|t| serde_json::from_str::<JobProposal>(&t).ok())
+                .and_then(|t| Self::decode(&t).ok())
             {
                 Some(p) => out.push(p),
                 None => {
@@ -370,8 +517,7 @@ impl JobProposalStore {
     pub fn get(&self, id: &str) -> Result<JobProposal> {
         let text = std::fs::read_to_string(self.path(id)?)
             .with_context(|| format!("no such job proposal: {id}"))?;
-        let p: JobProposal = serde_json::from_str(&text)
-            .with_context(|| format!("unreadable job proposal: {id}"))?;
+        let p = Self::decode(&text).with_context(|| format!("unreadable job proposal: {id}"))?;
         ensure!(p.id == id, "job proposal id does not match its file name");
         Ok(p)
     }
@@ -396,6 +542,35 @@ impl JobProposalStore {
         }
     }
 
+    fn decode(text: &str) -> Result<JobProposal> {
+        let mut v: serde_json::Value = serde_json::from_str(text)?;
+        let checked = v.get_mut("checked_schedule").map(serde_json::Value::take);
+        let has_check = checked.is_some();
+        if let Some(schedule) = checked {
+            ensure!(v.get("schedule").is_none(), "Ambiguous proposal schedule");
+            v["schedule"] = schedule;
+        }
+        // Keep a watch reviewable even if its authorship stamp is torn.
+        // Both booleans must be readable. Ordinary proposals retain their
+        // existing per-axis defaults and decoding errors.
+        if v.pointer("/check/check/address")
+            .is_some_and(|a| a.is_string())
+            && !(v["taint"]["private"].is_boolean() && v["taint"]["untrusted"].is_boolean())
+        {
+            v["taint"] = serde_json::Value::Null;
+        }
+        let p: JobProposal = serde_json::from_value(v)?;
+        ensure!(
+            has_check == p.check.is_some(),
+            "Incomplete checked proposal"
+        );
+        if let Some(check) = &p.check {
+            check.validate()?;
+            check.check.validate_interval(&p.schedule)?;
+        }
+        Ok(p)
+    }
+
     pub fn put(&self, p: &JobProposal) -> Result<()> {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
@@ -407,7 +582,18 @@ impl JobProposalStore {
             .write(true)
             .mode(0o600)
             .open(&tmp)?;
-        file.write_all(serde_json::to_string_pretty(p)?.as_bytes())?;
+        if let Some(check) = &p.check {
+            check.validate()?;
+            check.check.validate_interval(&p.schedule)?;
+            // Older builds ignore extra fields. Withhold their required
+            // schedule so they cannot turn a watch into an unconditional job.
+            let mut v = serde_json::to_value(p)?;
+            let schedule = v.as_object_mut().unwrap().remove("schedule").unwrap();
+            v["checked_schedule"] = schedule;
+            serde_json::to_writer_pretty(&mut file, &v)?;
+        } else {
+            file.write_all(serde_json::to_string_pretty(p)?.as_bytes())?;
+        }
         file.sync_all()?;
         std::fs::rename(&tmp, &path)?;
         Ok(())
@@ -427,6 +613,10 @@ impl JobProposalStore {
             !session_id.is_empty(),
             "a proposed job needs its conversation"
         );
+        if let Some(check) = &asked.check {
+            check.validate()?;
+            check.check.validate_interval(&asked.schedule)?;
+        }
         let p = JobProposal {
             id: crate::session::Session::new_id(),
             status: PROPOSED.into(),
@@ -434,6 +624,7 @@ impl JobProposalStore {
             description: asked.description,
             prompt: asked.prompt,
             schedule: asked.schedule,
+            check: asked.check,
             timezone: tz.to_string(),
             session_id: session_id.into(),
             taint: Some(taint),
@@ -510,9 +701,9 @@ pub fn short(id: &str) -> &str {
     id.rsplit_once('-').map(|(_, tail)| tail).unwrap_or(id)
 }
 
-/// The trigger an accepted proposal becomes: the job the Jobs form would
-/// make from the same four fields — read-only, switched on, nothing else
-/// set — and marked with where it came from and who accepted it. The work
+/// The trigger an accepted proposal becomes, read-only and switched on.
+/// A watch pins its sample's reachable reads for the job as well as the
+/// program. Both kinds record their origin and acceptance. The work
 /// directory is the caller's to make, once the job is known to be writable.
 ///
 /// **A prompt nobody read keeps what its conversation had read.** The owner
@@ -524,6 +715,10 @@ pub fn short(id: &str) -> &str {
 /// that has read outside content from its first turn.
 pub fn trigger_for(p: &JobProposal, by: Acceptance, now: DateTime<Utc>) -> Trigger {
     let mut t = Trigger::new(&p.name, p.schedule.clone(), &p.prompt);
+    if let Some(sample) = &p.check {
+        t.check = Some(sample.check.clone());
+        t.tools = sample.tools().to_vec();
+    }
     t.description = Some(p.description.clone());
     t.timezone = Some(p.timezone.clone());
     t.created_at = Some(now);
@@ -722,6 +917,64 @@ mod tests {
         unknown.taint = None;
         assert!(unknown.armed());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn legacy_records_load_but_legacy_readers_cannot_accept_a_checked_schedule_as_plain() {
+        let (s, root) = store("watch-wire");
+        let old = serde_json::json!({"id":"old","name":"basket","description":"Basket","session_id":"chat","status":"proposed","prompt":"Count","schedule":"@daily","timezone":"UTC","proposed_at":now()});
+        std::fs::write(s.path("old").unwrap(), old.to_string()).unwrap();
+        let mut p = s.get("old").unwrap();
+        assert!(p.check.is_none() && p.armed());
+        p.check = Some(ProposedCheck {
+            check: ScheduleCheck {
+                address: None,
+                watching: "cart count".into(),
+                program: "'one'".into(),
+            },
+            reading: Some(Reading {
+                text: "one".into(),
+                taint: clean(),
+                tools: vec!["fs_list".into()],
+            }),
+            reach: CheckReach::default(),
+        });
+        s.put(&p).unwrap();
+        let wire = std::fs::read(s.path("old").unwrap()).unwrap();
+        // Like the old JobProposal, this reader requires schedule and ignores additions.
+        #[derive(Deserialize)]
+        struct Legacy {
+            #[serde(rename = "schedule")]
+            _schedule: Schedule,
+        }
+        assert!(serde_json::from_value::<Legacy>(old).is_ok());
+        assert!(serde_json::from_slice::<Legacy>(&wire).is_err());
+        assert_eq!(s.get("old").unwrap(), p);
+        assert_eq!(s.items_counting().unwrap(), (vec![p.clone()], 0));
+        // A build with ordinary checks requires both fields and rejects
+        // unknown ones, even if a reading is already present.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct BeforePages {
+            #[serde(rename = "watching")]
+            _watching: String,
+            #[serde(rename = "program")]
+            _program: String,
+        }
+        let old_check = |wire: &[u8]| {
+            let doc: serde_json::Value = serde_json::from_slice(wire).unwrap();
+            serde_json::from_value::<BeforePages>(doc["check"]["check"].clone())
+        };
+        assert!(old_check(&wire).is_ok());
+        let sample = p.check.as_mut().unwrap();
+        sample.check.address = Some("https://example.org/".into());
+        sample.reading.as_mut().unwrap().taint.untrusted = true;
+        s.put(&p).unwrap();
+        let wire = std::fs::read(s.path("old").unwrap()).unwrap();
+        assert!(old_check(&wire).is_err());
+        assert!(serde_json::from_slice::<Legacy>(&wire).is_err());
+        assert_eq!(s.get("old").unwrap(), p);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

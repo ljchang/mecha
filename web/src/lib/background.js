@@ -43,6 +43,7 @@ export function runBadge(row) {
   // A task that waits for an event asks nothing of the owner.
   if (row.conclusion === 'waiting' && !row.question) return { word: 'waiting', cls: 'agent' };
   const state = runState(row.state);
+  if (state === 'running' && row.checking) return { word: 'checking', cls: 'agent' };
   if (state !== 'done' && state !== 'failed') return RUN_STATES[state];
   if (row.question_dismissed === true) return { word: 'question dismissed', cls: 'ready' };
   const end = conclusionOf(row.conclusion);

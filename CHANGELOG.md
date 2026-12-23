@@ -25,7 +25,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the field. A check whose result changes by itself, such as one that
   counts seconds, is refused when it is set.
 
+- **mecha no longer calls finished work unfinished over a check it could
+  not run.** A plan step's check is a shell command, and about a third were
+  sentences, which failed and could file a "Revisit" task. The field is now
+  named `check_command`, sentences go in `expect`, and a check that cannot
+  run leaves its step unverified and not failed.
+- A check can return 2,000 characters, up from 512, and the model is told
+  to return what is there now, in lines a person can read. It had returned
+  hashes, and lists of what was new against a copy it made once.
+
 ### Added
+
+- **Schedules can run only when something changes.** In Autopilot,
+  try a read-only check and see how often it found no change. The
+  first check, a change or a failed check starts a run. The CLI accepts
+  `--watching` and `--program-file` on `mecha trigger add`. Both the CLI
+  and web check for stable readings before saving. Stop works while a
+  schedule is checking. Repeated check failures stay visible on the
+  schedule and in `mecha doctor` after the first alert.
 
 - **A task can wait for a reply to mail you send from its drafts.** The
   five-working-day clock starts when you release the draft. Chat auto-release
@@ -848,6 +865,20 @@ Records these wrote still load.
   cite by number, and a local model then cited claims it went on not to
   write, or wrote a sentence in their place: about half of all support
   was dropped. It is asked for the claims first.
+
+### Added
+
+- **Ask in chat to hear when something changes.** With code mode on,
+  mecha tries a check twice and shows the reading, schedule, program
+  and allowed reads. Accept in chat or Review, or edit first. An
+  unchanged proposal skips the model until the reading changes or the
+  check fails.
+
+- **Watch one public web page on a schedule.** Enter its https address
+  in **Web page** or use `mecha trigger add --address`. The check receives
+  its text as `page`. Auto can accept a watch the chat has tried.
+  It waits for you if the chat had read both private data and outside
+  content before the sample, or if that history is unknown.
 
 ## [0.1.25] - 2026-12-11
 

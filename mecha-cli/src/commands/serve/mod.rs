@@ -75,11 +75,13 @@ mod results;
 // pane's own read.
 pub(crate) use results::waiting as results_waiting;
 mod review;
+#[cfg(test)]
+pub(crate) use review::JSON_CHILD_EXE;
 #[cfg(feature = "memory-prototype")]
 mod web_memory;
 // The terminal review of a dashboard publish prints the same loader rows the
 // web outbox shows, from the same producer (review of #651).
-pub(crate) use review::dashboard_loaders;
+pub(crate) use review::{dashboard_loaders, json_child_exe, json_child_within};
 mod settings;
 mod skills;
 mod vault;
@@ -555,7 +557,7 @@ pub async fn execute(args: Args, dynamic_goals: bool) -> Result<()> {
 /// refusal promptly surfaced on the tasks board (`mecha tasks` reaches the
 /// graph over MCP, which builds a workspace too): the fix belongs at the
 /// spawn helpers, not at whichever route happened to fail first.
-pub(super) fn child_cwd() -> Option<std::path::PathBuf> {
+pub(crate) fn child_cwd() -> Option<std::path::PathBuf> {
     let dir = mecha_core::work::producer_dir("web").ok()?;
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir)
@@ -1421,6 +1423,11 @@ fn api() -> gate::Owned {
         // layer over the trigger store, core as Background is.
         .at("/api/jobs", Owner::Core, get(jobs::list))
         .at("/api/jobs/preview", Owner::Core, get(jobs::preview))
+        .at(
+            "/api/jobs/check",
+            Owner::Core,
+            axum::routing::post(jobs::try_check),
+        )
         .at(
             "/api/jobs/save",
             Owner::Core,
@@ -2791,6 +2798,7 @@ mod tests {
             ("/api/jobs", Owner::Core),
             ("/api/jobs/preview", Owner::Core),
             ("/api/jobs/save", Owner::Core),
+            ("/api/jobs/check", Owner::Core),
             ("/api/jobs/enabled", Owner::Core),
             ("/api/jobs/run", Owner::Core),
             ("/api/jobs/stop", Owner::Core),

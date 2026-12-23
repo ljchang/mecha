@@ -510,11 +510,28 @@ impl QueuesModal {
         }
     }
 
+    pub fn reviewing_watch(&self) -> bool {
+        self.review_source
+            .as_ref()
+            .is_some_and(|s| s.label == "proposed jobs")
+            && self
+                .review
+                .get(self.selected)
+                .is_some_and(|r| r.kind == "watch")
+    }
+
     fn key_strip(&self) -> String {
         if self.bind_to.is_some() {
             return "the exact display name of the entity · Enter binds · Esc cancels".into();
         }
         match self.level {
+            Level::Review if self.reviewing_watch() => {
+                if self.review_detail.is_some() {
+                    "Enter Show the check · a accept · r reject · Esc back".into()
+                } else {
+                    "j/k move · Enter review watch · r reject · Esc back".into()
+                }
+            }
             Level::Review => {
                 if self.review_detail.is_some() {
                     "a accept (applies it) · r reject · Esc back to the list".into()

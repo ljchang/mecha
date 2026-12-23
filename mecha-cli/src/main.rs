@@ -786,6 +786,9 @@ impl Command {
     /// review).
     fn runs_a_model(&self) -> bool {
         match self {
+            // A schedule observes its provider inside run_agent, after
+            // its check has decided that this slot needs a model.
+            Command::Trigger(commands::trigger::Args { cmd: Some(commands::trigger::Cmd::Add(_) | commands::trigger::Cmd::Check | commands::trigger::Cmd::Tick { .. } | commands::trigger::Cmd::Daemon { .. }) }) => false,
             Command::Tasks(commands::tasks::Args { cmd: Some(commands::tasks::Cmd::CheckWait { .. }) }) => false,
             // The census and the call report read only local records. Even
             // observing the router would ask a server before the reader starts.
@@ -1159,7 +1162,7 @@ async fn dispatch() -> Result<()> {
         Command::Workflow(args) => commands::workflow::run(&cli.global, args).await,
         Command::Questions(args) => commands::questions::run(&cli.global, args).await,
         Command::Followups(args) => commands::followups::run(args),
-        Command::ProposedJobs(args) => commands::proposed_jobs::run(args),
+        Command::ProposedJobs(args) => commands::proposed_jobs::run(args).await,
         Command::Browses(args) => commands::browses::run(&cli.global, args).await,
         Command::Polls(args) => commands::polls::run(&cli.global, args).await,
         Command::Kg(args) => commands::kg::run(&cli.global, args).await,
@@ -1195,6 +1198,15 @@ async fn dispatch() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn schedule_checks_never_observe_or_hold_the_router() {
+        use clap::Parser;
+        for verb in ["check", "tick", "daemon"] {
+            let cli = super::Cli::try_parse_from(["mecha", "trigger", verb]).unwrap();
+            assert!(!cli.command.runs_a_model() && !cli.command.is_one_run());
+        }
+    }
+
     #[test]
     fn wait_check_never_observes_or_holds_the_router() {
         use clap::Parser;

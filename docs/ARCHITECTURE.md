@@ -7704,8 +7704,11 @@ ask the owner. A matching answer withdraws
 the question. Arm both taint flags before seeding the conversation and
 pass only the address and pointers to the message. See W21 and TRIFECTA.
 
+**A task cannot name a page.** Only a schedule has an owner acceptance
+for an exact address. Keep that field off `Wait` and `wait_for`.
+
 **Run a custom check through code mode, with fewer reads.**
-`Agent::wait_checker` is available only on a task that has code mode.
+`Agent::wait_checker` is available only to an agent that offers code mode.
 `Checker` uses `CodeTool::drive`, the preflighted interpreter and
 `Agent::serve_host_calls` at both readings. `Admission::for_check` narrows
 ordinary admission to exactly `Read`. MCP tools must be read-only,
@@ -7749,7 +7752,7 @@ budget fail the reading. These tools assume local storage. A network
 mount can expose paths and timing to its operator.
 
 **Compare only successful string results.** The final expression must yield
-1 to 512 characters with some non-whitespace. Comparison trims both ends.
+1 to 2000 characters (`RESULT_CHARS`) with some non-whitespace. Comparison trims both ends.
 Printed text, a traceback and a failed host call cannot become a reading.
 `Wait::sample` latches the first difference even while seats are full.
 It merges the reading's taint, as `set_baseline` does. `Wait::opening`
@@ -10413,11 +10416,18 @@ without the owner. Drafts are not covered (F7); the drafts' own
 **A conversation proposes a scheduled job the same way, and only an
 acceptance writes the trigger** (design §Jobs from the web, step 4; ruling
 J2). `propose_job` writes `~/.mecha/job-proposals/`
-(`job_proposal::JobProposalStore`), never the trigger store. Its schema is
-four fields — name, description, prompt, schedule — so a proposal cannot name
-tools, a permission mode, a notify command or a workspace, and
+(`job_proposal::JobProposalStore`), never the trigger store. Its four fields
+are name, description, prompt and schedule. Only a conversation with
+`Agent::wait_checker` also gets `watching`, `program` and the optional
+`address`. A shared agent
+can outlive a change in one conversation's restrictions. Check code mode
+again when building the request and at program start. The sample's reads
+resolve in an empty folder standing in for the job's (`HostCalls::check`
+carries it), never the chat's: a file beside the chat once read well on
+the card and would have failed at every slot. Neither variant
+can name tools, a permission mode, a notify command or a workspace, and
 `job_proposal::admit` refuses a schedule that fires more than hourly. The one
-writer is `proposed_jobs::accept_as` (the Proposals pane's Accept and
+writer is `proposed_jobs::install` (the Proposals pane's Accept and
 `mecha proposed-jobs accept`): a read-only trigger, switched on, in its own
 work directory, carrying `proposal` and `accepted_by`. It re-checks the name
 under the trigger store's lock, so a job of that name made since the proposal
@@ -10428,7 +10438,8 @@ older than this one cannot load a trigger that carries them**, which matters
 to a second machine sharing the store and to a rollback. Auto follows the
 follow-ups' rule through `review_policy::auto_accepts_job` and
 `proposed_jobs::settle_auto_lines`, with the same baseline, the same scope
-and the same refusal of a woken turn. **A job's runs start a fresh
+and the same refusal of a woken turn. A web address also needs a reading
+and a known proposal stamp without both taint flags set. **A job's runs start a fresh
 conversation, so a proposal accepted with nobody reading it carries its
 taint onto the job**: where it had read outside content and the acceptance
 was not the owner's hand, `job_proposal::trigger_for` sets
@@ -10441,6 +10452,29 @@ a path that builds a trigger run's conversation without it. Auto stops at
 from the proposal records. `Feature::ProposedJobs` is a part of
 `followups` with no switch of its own. `forget` removes a session's
 proposals and keeps the job an accepted one became, naming it in the report.
+
+**Review the same watch the clock will run.** A checked proposal uses
+`Checker::stable_reading` like a task wait. The result is outside if either
+sample read outside content. Keep its taint separate from the authorship
+stamp taken before the batch for ordinary proposals and just before
+sampling for web addresses. `Tool::capabilities_for` forecasts a check's
+reads for simultaneous sends and keeps a plain proposal clean. The job and
+the program get the first sample's reachable read names, including branches
+the samples missed. Never infer reach by searching program text. Refuse an
+empty set for ordinary checks because `Trigger::tools` would then allow
+the usual full registry. A page-only proposal can have zero reads.
+Its child gets only the interpreter and its model gets no tools.
+
+The live web offer sends only pending ids from this chat and turn after
+auto settles. Both cards read `proposed-jobs show --json`. Owner edits go
+on stdin, can narrow the reads and cannot replace evidence. The CLI and
+TUI expand the source with `--show-check`. On disk `checked_schedule`
+replaces the required `schedule` key for a watch. The old reader ignores
+extra fields, so simply adding a check would let it accept a plain job.
+Instead it counts an unreadable record and refuses acceptance. Its
+whole-store checks also block new proposals and auto while that record
+is present, including after a decision. Keep
+`session_id`, `id` and `job` at the top level for forget.
 
 **A due follow-up wakes its conversation, in `mecha serve` only**
 (`ChatState::spawn_follow_up_waker`, design §Step 2). Serve holds the web
@@ -10829,6 +10863,138 @@ to decide as usual. Manual runs bypass the clock, and an attempt already
 claimed finishes and writes its row. Explicit task starts and accepted
 chat follow-ups keep running. Pause all holds automatic task wakes.
 
+**A check consumes a slot before model setup.** A checked schedule runs
+the hidden `trigger check` child after `Scheduled::claim`, before a router
+hold, transcript or model seat. Pause all gates the claim. The clock
+marks the slot `checking` before the child starts. Stop drops the child
+and kills its process group, then accounts for the slot as `stopped`
+without a retry. Transitioning to a model run preserves the marker's
+start time and any pending stop. The marker covers the ledger write,
+and the usual dead-pid sweep covers a crashed check. The child inherits
+the run lock in case the clock dies.
+
+Manual runs bypass the check and never change its baseline. Web previews
+and validation of an existing schedule take the same lock. Only explicit
+actions test the lock. Run again also waits for the detached child's
+own start acknowledgement. CLI add and web save share
+`validate_schedule_check`, comparing two readings a second apart outside
+the store lock. Try it takes one. Neither sets the baseline. A new name
+with no existing workspace uses a private temporary directory until
+validation passes. Web save checks the file version again before writing.
+
+**A page is a harness input.** Normalize `ScheduleCheck.address` at
+authoring. Require that exact spelling on disk and compare the whole check
+in both digests. The strict check table makes an older reader refuse
+either file. `Trigger::validate` enforces the 15-minute cron spacing on
+save and load. An addressed run takes only `Admission::for_check` reads,
+even when its check failed or the trigger tool list was empty. Both
+the check and job limit standing grants to the saved roots when bound.
+
+The child calls `builtin::page::fetch` inside the sample deadline before
+the interpreter starts. It uses the same pinned, no-redirect client as
+`http_fetch` with private addresses always blocked, automatic retries off
+and at most five same-host https redirects. Each hop is vetted anew.
+The page client sets two fixed headers on every hop. They carry no
+local version, platform or owner data. Leave `http_fetch` unchanged.
+
+```http
+User-Agent: Mozilla/5.0 (compatible; PageWatch/1.0)
+Accept: text/html, text/plain;q=0.9, */*;q=0.5
+```
+
+Require a successful text response and count at most 2 MiB while reading.
+Use the declared charset, then a byte order mark, then an HTML
+`<meta charset>` within the first 1,024 bytes, then UTF-8. Replace
+malformed sequences with U+FFFD. Check for NUL after decoding because
+UTF-16 can contain zero bytes even in ordinary text. Tokenize HTML
+without executing scripts or following links. Fail on empty text or
+more than 200,000 UTF-8 bytes after extraction. Truncation could hide a
+change. Bind this text to Monty's `page` input and mark the reading
+outside even if the program ignores it.
+Start the second sample on its own timer. Waiting for a private read to
+finish or succeed before sending another GET would expose that result.
+
+**Freeze authorship before sampling a page.** `Agent::dispatch` gates
+the whole batch first. It settles the calls preceding an addressed
+proposal, stamps `recorded_taint` from the live conversation and executes
+the proposal alone before starting later calls. This includes earlier
+host reads and actual outside results. Using the initial batch stamp
+would miss them. Using the capability forecast or the final conversation
+would count the page's own outside content. Other proposals keep the
+pre-batch stamp.
+
+`JobProposal::page_hold` requires the owner if both flags were set, the
+record was absent or unreadable, or the page was untried. A sampled
+address with neither or just one flag follows the existing auto rules.
+`settle_auto` hands the exact proposal it judged to the writer, which
+compares it under lock. The card and chat line use the same hold reason.
+An owner edit remains an explicit acceptance.
+
+**The preview has its own send gate.** `HostRequest::MayVisit` asks
+`Agent::check` about the exact GET with the live taint and sibling
+forecast and `Asking::Refuse`. A hook or an outbox route precludes a
+side-effect-free check. A cleared chat uses a fetch child and the
+conversation's usual read gate. Otherwise keep only the reach and no
+reading. `accept_watch` samples untried and changed addresses twice
+before publication, under the proposed ceiling, and checks the proposal
+again under lock. A failed sample leaves it pending. Never apply an old
+reading to an edited address.
+
+Once a chat proposal has a reading, `TriggerStore::seed_proposal` writes
+it and its taint under the proposal, trigger and run locks before
+publishing the new trigger. Match the name separately (it
+is the file stem) and compare the complete definition digest in the
+proposed zone, including the actual acceptance, creation time and job
+workspace. Carry over the sampled server bindings and standing grant
+ceiling, rebinding the workspace to the job's own directory. A changed
+definition starts without a baseline. A crash before publication can
+leave private state keyed to an unpublished definition. A retry after
+publication only finishes the proposal record, even after an owner rename.
+Never reseed a running job.
+
+The child uses global config, the trigger's
+workspace, permissions, tool list and profile. With a nonempty list the
+child adds only the interpreter itself. It has the same smaller admission,
+limits and gate as [task waits](#task-waits). The first reading discovers
+MCP ownership, including unprefixed servers. Later readings pin tools,
+servers, workspace and standing grants in `CheckReach`. The schedule can
+receive outside content, so the run withholds `browse`. The opening quotes
+the changed pair with `wait::changed_results`. Record the union of their
+taint before the user turn. An error could follow a read, so it arms both
+flags and supplies only a closed reason. Three consecutive errors ring
+once until a successful sample resets the count. The doctor flags that
+streak from the third error onward, even when every model run succeeded.
+The schedule surfaces show the count and start time. Only closed failure
+classes can cross the child boundary, including code mode off and a
+workspace that moved.
+
+**Keep the clock and the data separate.** The private
+`locks/<name>.check.json` holds a definition digest, baseline, reach,
+failure count and at most one pending sample. A different definition
+starts over, except that pausing is not an edit, and a failure streak ends
+only with a good reading or a change to what the sample runs with
+(`sampled_with`): a new prompt must not silence a broken check. Saving a
+schedule without its check deletes the file. A first reading without a
+seed runs the model. A retry reuses the pending
+sample, even when it failed. The slot row goes first, then an atomic
+baseline replacement only after a confirmed provider response.
+`response_possible` also covers a mailbox claim or an ambiguous error,
+so it cannot prove a start. A crash before the row can replay a first
+attempt, even after a response. A consumed retry ticket stays spent.
+A crash after the row but before replacement leaves the previous baseline
+for the next slot. A lost state file also errs toward a run. A failed
+state read or write allows the run and reports the problem. A crash
+between recording failure three and posting the bell can lose that alert.
+
+Only consecutive unchanged slots of one definition and zone coalesce.
+Under the ledger lock, replace their row at the tail by atomic rename,
+leaving all other lines byte-for-byte intact. The slot is the latest one.
+The first slot and count let the tally cover the span without excusing a
+gap. The clock, including an older reader mapping `unchanged` to
+`Unknown`, retains the slot. An older build refuses the unfamiliar
+`[check]` table. Keep the row out of run history, Results, the doctor's
+run window and the last answer. Show its count beside the last real run.
+
 **The token can quiet only a clean scheduled answer.** The trigger's first
 user turn carries the instruction, including on a manual run, keeping the
 cached prefix stable. `RunRecord::record_quiet_token` compares the whole
@@ -11006,8 +11172,8 @@ its own systemd timer.
 
 **The store follows the outbox's rules.** One TOML file per trigger (so
 `$EDITOR` and `git diff` work on it), temp-sibling-and-rename for every
-rewrite, an advisory flock for read-modify-write, and `runs.jsonl` as an
-append-only ledger beside the definitions (`trigger.rs`, `TriggerStore`).
+rewrite, an advisory flock for read-modify-write, and `runs.jsonl` as a
+ledger beside the definitions (only unchanged spans coalesce) (`trigger.rs`, `TriggerStore`).
 The per-trigger run lock (`TriggerStore::try_claim`) is a separate,
 non-blocking flock, so a hand edit never contends with a fire.
 
@@ -12535,7 +12701,9 @@ Decisions, each a bug if undone:
   question (`Question::taint`), a message between sessions
   (`MailboxMessage::taint`), a follow-up, a job proposal and the taint a
   trigger carries from one (`Trigger::prompt_taint`): a stored record
-  arms the axis it does not state. `Record::Taint` in a session file
+  arms the axis it does not state. For a proposed web address, an
+  incomplete stamp makes both axes unknown before this shim runs.
+  `Record::Taint` in a session file
   uses it too, for a checkpoint that is present: one stating a single
   axis reads the other as armed, on resume and in
   `TaintTimeline::covering`. No checkpoint at all is a different case
@@ -13701,9 +13869,29 @@ one. A board that names a project without identifying it — a graph server
 from before `project_id`, or an id that is not one token — is said once on
 stderr rather than read as no project: the silently-degrading-guard shape.
 
+**Offer `check_command` for a shell command and `expect` for prose.
+Count only checks that returned a verdict.** On 2026-12-23, 49 of 137
+declared checks in real sessions did not start with a command, and shell
+status 127 turned finished work into negative appraisals and “Revisit”
+tasks when the owner closed it.
+
+Keep `check` on stored items and rendered plans, and accept it on input.
+Raw tool calls preserve the provider's spelling. Older readers that
+fall back to raw input after a truncated echo miss `check_command`.
+Replay uses the recorded schema when available. If only the dynamic
+decision survives, `restore_tool_surface` tries the old `todo` specification
+and verifies the entire surface and tool choice again before sending it.
+
+Only the shell adapter sees the process status. It marks 126 and 127 as
+`ToolFailureKind::ShellNotRunnable` before rendering. The loop keeps the
+error in the call record and reports `Verification::Skipped` to planning.
+Neither counter moves. Commands, scripts and pipelines all use the status
+that reaches the shell boundary. A timeout still fails the check. Never
+infer a status from output or reinterpret historical counter pairs.
+
 **The plan is the prediction, and the record of it is the appraisal
 lane's.** `TodoItem` carries three optional fields — `expect` (one
-checkable sentence), `check` (a command whose exit code says whether the
+checkable sentence), `check` (the stored `check_command` whose exit code says whether the
 step landed), `expect_calls` (the model's own forecast) — strict from the
 model (`TodoTool::call` names the item and the field) and lenient from a
 record, on `serves:`'s two policies; they render as indented lines under
@@ -13736,7 +13924,7 @@ shell, consuming context while contributing no verification. Disabled, denied,
 unavailable, staged or skipped checks remain unverified. At most sixteen checks run per run. The result is a
 trace named `step::CHECK_TRACE`: `Work::of` keeps those out of `calls` (the harness's work is not the
 model's, and `expect_calls` forecasts the model's), counts `checks_declared`
-/ `checks_passed` (a refused check in neither), lets a passing check count
+/ `checks_passed` (refused and unrunnable checks in neither), lets a passing check count
 as `verify_like`, and **never lets a check set `last`** — the `continue` in
 `Work::of` is the enforcement; `Tracked::observe` is why it matters, since
 it refreshes its copy of `last` on the model's own call count, so a check
@@ -17058,8 +17246,18 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   session's declaration, a caller without an executor cannot withdraw
   or replace the check or newly complete the step. Refuse the call before
   advancing the tracker. Otherwise an open write could drop the check
-  and the next could complete the step. With an executor, a new completion
-  against an inherited check waits for a passing result for that command.
+  and the next could complete the step. **An inherited check must pass
+  or return 126 or 127 for that exact command.** In the latter case
+  record unverified completion and keep the frozen declaration. Reopening
+  and completing the step runs it again. A writer cannot replace a frozen
+  sentence with a command under the same step wording.
+
+  `BoardCompletion::settle` and `Write::request` check the verdict against
+  the live executor's evidence for this write. A refusal, cancellation or
+  exhausted check budget still blocks completion. Persist only the existing
+  `Skipped` verdict. Earlier builds check every transition at database open
+  and compare canonical feedback bytes at pickup. Removing the declaration
+  on completion or adding a feedback field would break rollback.
   Checks run after sibling tools. Keep the proposed tracker separate
   and refuse further revisions in that batch until the verdict. On
   failure, mark the original tool result as an error before the next

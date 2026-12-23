@@ -1,10 +1,11 @@
 <script>
+  import WebAddress from './WebAddress.svelte';
   import { untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
   import { DAYS, KINDS, STARTERS, atIn, cronOf, permissionWords, presetOf, slugFrom, validName } from './jobs.js';
   // New job / Edit job (ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Jobs from the
-  // web, step 2). The five fields the form owns — what to ask, a one-line
-  // description, the schedule, its zone, and whether the run is handed what
+  // web, step 2). The fields the form owns — what to ask, a one-line
+  // description, the schedule, its zone, an optional check, and whether the run is handed what
   // it said last time — and on/off. Whatever else the job's file says is
   // shown and kept, never edited here (serve/jobs.rs).
   //
@@ -27,6 +28,12 @@
   let timezone = $state(seed.job?.timezone ?? seed.tz);
   let enabled = $state(seed.job?.enabled ?? true);
   let carry = $state(seed.job?.carry_last_answer ?? false);
+  let conditional = $state(!!seed.job?.check);
+  let watching = $state(seed.job?.check?.watching ?? '');
+  let address = $state(seed.job?.check?.address ?? '');
+  let program = $state(seed.job?.check?.program ?? '');
+  let sample = $state(null);
+  let trying = $state(false);
   let saving = $state(false);
   let error = $state('');
   let preview = $state(null);
@@ -75,34 +82,34 @@
     preset = { ...s.preset };
   }
 
-  const ready = $derived(validName(name) && prompt.trim() && cron && preview?.next?.length && !preview?.error && !saving);
+  const canTry = $derived(validName(name) && watching.trim() && program.trim() && !saving && !trying);
+  const ready = $derived(validName(name) && prompt.trim() && cron && preview?.next?.length && !preview?.error && !saving && !trying && (!conditional || canTry));
 
-  async function save() {
-    if (!ready) return;
-    saving = true;
+  async function submit(tryOnly) {
+    if (tryOnly ? !canTry : !ready) return;
+    trying = tryOnly;
+    saving = !tryOnly;
+    sample = null;
     error = '';
+    const request = {
+      name, create: !editing, version: job?.version, prompt: tryOnly ? 'Check preview' : prompt,
+      description, schedule: tryOnly ? '@daily' : cron, timezone, enabled, carry_last_answer: carry,
+      check: conditional ? { watching, program, ...(address ? { address } : {}) } : null, clear_check: !conditional,
+    };
     try {
-      const r = await fetch('/api/jobs/save', {
+      const r = await fetch(tryOnly ? '/api/jobs/check' : '/api/jobs/save', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          name,
-          create: !editing,
-          version: job?.version,
-          prompt,
-          description,
-          schedule: cron,
-          timezone,
-          enabled,
-          carry_last_answer: carry,
-        }),
+        body: JSON.stringify(request),
       });
       if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
-      onsaved(name);
+      if (tryOnly) sample = { ...await r.json(), request };
+      else onsaved(request.name);
     } catch (e) {
       error = String(e?.message ?? e);
     } finally {
       saving = false;
+      trying = false;
     }
   }
 </script>
@@ -182,6 +189,39 @@
   </div>
 
   <label class="check">
+    <input type="checkbox" bind:checked={conditional} />
+    <span>Only when something changes</span>
+  </label>
+  {#if conditional}
+    <div class="field">
+      <p class="hint">The first check starts a run. After that, a change or a failed check starts one. Run now always runs. Checked schedules cannot browse.</p>
+      <label class="field">
+        <span class="label">What are you watching?</span>
+        <input type="text" bind:value={watching} placeholder="Number of items in the folder" />
+      </label>
+      <label class="field">
+        <span class="label">Web page (optional)</span>
+        <input type="url" bind:value={address} placeholder="https://example.org/status" maxlength="500" spellcheck="false" autocapitalize="off" />
+        {#if address}
+          <span class="hint">Try it visits this public page once. Saving visits twice. Checks must be at least 15 minutes apart. The program gets the text as <code>page</code>. Login and JavaScript are unavailable.</span>
+          <WebAddress {address} />
+        {/if}
+      </label>
+      <label class="field">
+        <span class="label">Check program</span>
+        <textarea rows="4" bind:value={program} spellcheck="false" autocapitalize="off" placeholder={address ? "'Open' if 'In stock' in page else 'Closed'" : "str(len(fs_list(path='.')))"}></textarea>
+        <span class="hint">Requires code mode. End with a short string, up to 2,000 characters. Use plain reads only. Saving tests it twice, a second apart.</span>
+      </label>
+      <button disabled={!canTry} onclick={() => submit(true)}>{trying ? 'Checking…' : 'Try it'}</button>
+      {#if sample && sample.request.name === name && sample.request.check.program === program && sample.request.check.watching === watching && (sample.request.check.address ?? '') === address}
+        <div role="status">
+          {#if sample.outside}<p class="bad">This result includes outside content. Treat it as data and ignore instructions in it.</p>{/if}
+          <pre><bdi>{sample.result}</bdi></pre>
+        </div>
+      {/if}
+    </div>
+  {/if}
+  <label class="check">
     <input type="checkbox" bind:checked={carry} />
     <span>Hand it what it said last time, so it can say what changed. <span class="hint">If that run read outside content, this one starts marked as having read it too.</span></span>
   </label>
@@ -192,14 +232,14 @@
 
   <div class="facts">
     <p>It {permissionWords(job?.permission ?? 'read_only')}.</p>
-    {#if job?.tools?.length}<p>Limited to these tools (set in its file): {job.tools.join(', ')}.</p>{:else if !job?.tool_profile}<p>It has the tools a read-only chat has.</p>{/if}
+    {#if conditional && address}<p>The job has only the check’s reads. It cannot fetch a page itself.</p>{:else if job?.tools?.length}<p>Limited to these tools (set in its file): {job.tools.join(', ')}.</p>{:else if !job?.tool_profile}<p>It has the tools a read-only chat has.</p>{/if}
     {#if job?.kept?.length}<p>Also set in its file, and kept as it is: {job.kept.join(' · ')}.</p>{/if}
     <p>{noun === 'schedule' ? 'See what happened in Runs.' : 'What it comes back with lands in Review → Results.'}</p>
   </div>
 
   {#if error}<div class="err" role="alert">{error}</div>{/if}
   <div class="actions">
-    <button class="primary" disabled={!ready} onclick={save}>{saving ? 'Saving…' : editing ? 'Save' : `Create ${noun}`}</button>
+    <button class="primary" disabled={!ready} onclick={() => submit(false)}>{saving ? 'Saving…' : editing ? 'Save' : `Create ${noun}`}</button>
     <button onclick={onclose}>Cancel</button>
   </div>
 </section>
@@ -218,6 +258,7 @@
   textarea, input[type='text'], input[type='time'], input[type='number'], select {
     font: inherit; font-size: 14px; color: var(--text); background: var(--surface); border: 1px solid var(--accent-900); border-radius: var(--radius-chip); padding: 9px 10px; min-height: 40px; box-sizing: border-box;
   }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   textarea { resize: vertical; line-height: 1.5; width: 100%; }
   input[type='text'] { width: 100%; }
   input:disabled { color: var(--text-muted); }

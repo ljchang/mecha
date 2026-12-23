@@ -1322,19 +1322,27 @@ when the proposing conversation had read content from outside.
 
 Scheduled jobs a conversation proposed with `propose_job`, waiting on your
 answer. A proposal is a name, a one-line description, a prompt and a
-schedule. Nothing is scheduled until you accept one: accepting creates the
+schedule, optionally with a check. Acceptance creates the
 job, read-only and switched on, in Autopilot → Schedules.
 
 ```bash
 mecha proposed-jobs list [--json] [--all]   # waiting on you (--all: decided too)
 mecha proposed-jobs show <id>               # one whole: the prompt, the schedule, its next runs
+mecha proposed-jobs show --show-check <id>  # expand the program
+mecha proposed-jobs show --json <id>        # includes the editable fields under edit
 mecha proposed-jobs accept <id>             # make it a job
+mecha proposed-jobs accept --edit-stdin <id>  # read a watch’s edited object from stdin
 mecha proposed-jobs reject <id> --reason "…"
 ```
 
 The tool is offered with `[features] followups` on, unless
 `[tools] disabled` names `propose_job`. `show` prints the whole prompt and
-warns when the proposing conversation had read content from outside. Accept
+warns when the proposing conversation had read content from outside.
+A web watch shows the entire address. Auto requires a sampled page.
+If the chat had read both private data and outside content before that
+sample, or mecha cannot tell what it had read, the watch waits for you.
+An untried or edited address is sampled twice on acceptance. Matching
+readings set the baseline. A failure leaves the proposal pending. Accept
 refuses when a job of that name already exists. Edit or delete the job
 afterwards in Autopilot → Schedules or with `mecha trigger`.
 
@@ -1643,6 +1651,9 @@ mecha trigger [list|add|show|edit|rm|enable|disable|pause|resume|next|run|tick|d
 | `add` | `--timeout <DUR>` | Wall-clock ceiling on one run. `20m` by default. |
 | `add` | `--catch-up <SPEC>` | `always` (default), `never`, or a duration like `2h`. |
 | `add` | `--notify <CMD>` | Command run with the answer on stdin. |
+| `add` | `--watching <TEXT>` | What the check watches. Requires `--program-file`. |
+| `add` | `--program-file <PATH>` | Read the check program from a file or `-` for stdin. Requires `--watching`. |
+| `add` | `--address <URL>` | One public https address for the check, up to 500 characters. The program receives its text as `page`. Requires `--program-file` and at least 15 minutes between checks. |
 | `add` | `--carry-last-answer` | Give each run the previous answer. With browsing on, name the tools to keep with `--tool` and leave out `browse`, or omit this flag. See [Browsing on a schedule](/docs/features/automation/triggers#browsing-on-a-schedule). |
 | `add` | `--disabled` | Create it switched off. |
 | `add` | `--force` | Overwrite an existing trigger of the same name. |

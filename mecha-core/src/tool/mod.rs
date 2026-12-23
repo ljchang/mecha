@@ -130,6 +130,9 @@ pub struct ToolOutput {
 #[serde(rename_all = "snake_case")]
 pub enum ToolFailureKind {
     Transport,
+    /// The shell itself returned 126 or 127. Only the local adapter can
+    /// attest this, before output truncation or rendering.
+    ShellNotRunnable,
 }
 
 impl ToolOutput {
@@ -383,6 +386,12 @@ pub trait Tool: Send + Sync {
     /// nobody has classified: assume it does nothing special.
     fn capabilities(&self) -> Capabilities {
         Capabilities::default()
+    }
+
+    /// Reach for one known input. A tool with an optional read can keep
+    /// calls without it clean. Unknown inputs always use the full declaration.
+    fn capabilities_for(&self, _input: &Value) -> Capabilities {
+        self.capabilities()
     }
 
     /// What this tool does to the world, as its author declares it in code
@@ -828,6 +837,12 @@ pub trait Tool: Send + Sync {
         None
     }
 
+    /// A shared agent may have registered a check-capable tool before
+    /// this conversation restricted code mode.
+    fn spec_without_checks(&self) -> ToolSpec {
+        self.spec()
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: self.name().to_string(),
@@ -1038,8 +1053,9 @@ pub struct ToolCtx {
     /// tainted): a subagent's context, or any run wired outside the loop,
     /// must never pass as a clean sender by omission.
     pub taint: Option<crate::agent::Taint>,
-    /// The conversation's taint as recorded *before* this turn's batch ran:
-    /// what the model had read when it wrote this turn's calls. Every record
+    /// The conversation's recorded taint before this turn's batch ran.
+    /// A web watch instead takes the live stamp after earlier siblings
+    /// have settled, before it samples the address. Every record
     /// of authorship reads this — the `Origin` of a proposed board, persona,
     /// character or style (`hud_propose`, `persona_propose`,
     /// `image_library_propose`) — because `taint` above
@@ -2638,6 +2654,15 @@ impl Registry {
     /// And the specs the run in `ctx` may see: a restriction one conversation
     /// set narrows that conversation's list and no other's.
     pub fn specs_for(&self, phase: crate::agent::Phase, ctx: &ToolCtx) -> Vec<ToolSpec> {
+        self.run_specs(phase, ctx, true)
+    }
+
+    pub(crate) fn run_specs(
+        &self,
+        phase: crate::agent::Phase,
+        ctx: &ToolCtx,
+        checks: bool,
+    ) -> Vec<ToolSpec> {
         let restriction = self.surface_restriction(ctx);
         self.tools
             .values()
@@ -2647,7 +2672,13 @@ impl Registry {
                     .as_ref()
                     .is_none_or(|allowed| allowed.contains(t.name()))
             })
-            .map(|t| t.spec())
+            .map(|t| {
+                if checks {
+                    t.spec()
+                } else {
+                    t.spec_without_checks()
+                }
+            })
             .collect()
     }
 

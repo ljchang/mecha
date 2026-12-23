@@ -1831,13 +1831,32 @@ pub async fn finish_prepared_tools(tools: PreparedTools, opts: &GlobalOpts) -> R
     build(tools, code, opts)
 }
 
+enum CheckSetup<'a> {
+    Task(&'a mecha_core::wait::Wait),
+    Schedule(&'a str, Option<&'a mecha_core::wait::CheckReach>),
+}
+
+pub(crate) async fn prepare_schedule_check(
+    opts: &GlobalOpts,
+    program: &str,
+    reach: Option<&mecha_core::wait::CheckReach>,
+) -> Result<Prepared> {
+    prepare_program(opts, CheckSetup::Schedule(program, reach)).await
+}
+
 /// Only connect the server pinned at staging. Stop before preparing a
 /// model provider or interpreter.
 pub(crate) async fn prepare_mail_check(
     opts: &GlobalOpts,
     wait: &mecha_core::wait::Wait,
 ) -> Result<PreparedTools> {
-    prepare_tools_for(opts, false, Carried::default(), Some(wait)).await
+    prepare_tools_for(
+        opts,
+        false,
+        Carried::default(),
+        Some(CheckSetup::Task(wait)),
+    )
+    .await
 }
 
 /// The unattended task's normal registry, jail, approval policy and
@@ -1847,13 +1866,17 @@ pub(crate) async fn prepare_check(
     opts: &GlobalOpts,
     wait: &mecha_core::wait::Wait,
 ) -> Result<Prepared> {
-    let mut tools = prepare_tools_for(opts, false, Carried::default(), Some(wait)).await?;
+    prepare_program(opts, CheckSetup::Task(wait)).await
+}
+
+async fn prepare_program(opts: &GlobalOpts, check: CheckSetup<'_>) -> Result<Prepared> {
+    let mut tools = prepare_tools_for(opts, false, Carried::default(), Some(check)).await?;
     // A subagent may itself require an omitted MCP server. No subagent
     // can be a repeatable read, so do not construct one.
     tools.config.subagents.clear();
     let code = code_interpreter(&tools, opts)
         .await?
-        .context("Code mode is off")?;
+        .context(mecha_core::wait::Failure::CodeOff)?;
     build(tools, Some(code), opts)
 }
 
@@ -1870,7 +1893,7 @@ async fn prepare_tools_for(
     opts: &GlobalOpts,
     interactive: bool,
     carried: Carried,
-    check: Option<&mecha_core::wait::Wait>,
+    check: Option<CheckSetup<'_>>,
 ) -> Result<PreparedTools> {
     let Carried {
         todo: carried_todo,
@@ -2191,9 +2214,15 @@ async fn prepare_tools_for(
         .clone()
         .or_else(|| cfg.tools.workspace.clone())
         .unwrap_or_else(|| cwd.clone());
-    let workspace = workspace
-        .canonicalize()
-        .with_context(|| format!("workspace {} does not exist", workspace.display()))?;
+    let workspace = if check.is_some() {
+        workspace
+            .canonicalize()
+            .context(mecha_core::wait::Failure::WorkspaceMoved)?
+    } else {
+        workspace
+            .canonicalize()
+            .with_context(|| format!("workspace {} does not exist", workspace.display()))?
+    };
     // A jail rooted where the secrets live is close to no jail. `$HOME`
     // contains `~/.mecha/` — the mail OAuth tokens, every transcript, the
     // learning store — so `mecha chat` started from a home directory could
@@ -2204,12 +2233,12 @@ async fn prepare_tools_for(
         // Check before any server can start in the directory.
         anyhow::ensure!(
             opts.workspace.as_ref() == Some(&workspace),
-            "Check workspace moved"
+            mecha_core::wait::Failure::WorkspaceMoved
         );
         anyhow::ensure!(
-            check.is_some_and(|w| w.kind == mecha_core::wait::Kind::Reply)
+            matches!(&check, Some(CheckSetup::Task(w)) if w.kind == mecha_core::wait::Kind::Reply)
                 || (!code_off(opts, &cfg) && cfg.tools.registers(mecha_core::tool::code::NAME)),
-            "Code mode is off"
+            mecha_core::wait::Failure::CodeOff
         );
     }
 
@@ -2710,10 +2739,35 @@ async fn prepare_tools_for(
         })
         .cloned()
         .collect();
-    if let Some(wait) = check {
-        let needed = wait
-            .needed_servers()
-            .map_err(|failure| anyhow::anyhow!(failure.reason()))?;
+    if let Some(check) = &check {
+        let needed = match check {
+            CheckSetup::Task(wait) => wait
+                .needed_servers()
+                .map_err(|failure| anyhow::anyhow!(failure.reason()))?,
+            CheckSetup::Schedule(program, Some(saved)) => saved.needed_servers(program),
+            CheckSetup::Schedule(program, None) => {
+                // First sample discovers ownership. Unprefixed tools cannot
+                // be attributed until tools/list. Later samples are pinned.
+                cfg.mcp
+                    .iter()
+                    .filter(|s| {
+                        let prefix = format!("{}__", s.name);
+                        let unprefixed = s.prefix_tools == Some(false);
+                        !s.disabled
+                            && !opts.no_mcp
+                            && wanted.iter().any(|w| w.name == s.name)
+                            && (unprefixed || program.contains(&prefix))
+                            && (opts.tools.is_empty()
+                                || opts.tools.iter().any(|n| {
+                                    !matches!(n.as_str(), "code" | "fs_read" | "fs_list")
+                                        && program.contains(n)
+                                        && (unprefixed || n.starts_with(&prefix))
+                                }))
+                    })
+                    .map(|s| s.name.as_str())
+                    .collect()
+            }
+        };
         wanted.retain(|s| !opts.no_mcp && !s.disabled && needed.contains(s.name.as_str()));
         // A missing or ambiguous owner cannot silently turn a provider
         // failure into a different value (even if Python catches NameError).
@@ -3635,14 +3689,16 @@ pub fn register_proposed_jobs(
         .and_then(|store| Ok((store, mecha_core::trigger::TriggerStore::default_root()?)));
     match opened {
         Ok((store, triggers)) => {
-            agent
-                .registry_mut()
-                .insert(Arc::new(mecha_core::tool::propose_job::ProposeJob::new(
-                    Arc::new(store),
-                    triggers,
-                    Arc::new(mecha_core::clock::SystemClock),
-                    cfg.agent.timezone(),
-                )));
+            let tool = mecha_core::tool::propose_job::ProposeJob::new(
+                Arc::new(store),
+                triggers,
+                Arc::new(mecha_core::clock::SystemClock),
+                cfg.agent.timezone(),
+            )
+            .with_checker(agent.wait_checker().map(|checker| {
+                checker.with_page_reader(Arc::new(crate::commands::trigger::ProposalPage))
+            }));
+            agent.registry_mut().insert(Arc::new(tool));
             None
         }
         Err(e) => Some(format!(
@@ -4404,9 +4460,14 @@ docs_read = "read"
             "baseline":"six", "check_tools":["mail_search","folder__docs_read"],
             "check_servers":{"mail_search":"letters","folder__docs_read":"folder","other__mail_search":"other"}
         })).unwrap();
-        let tasks = super::prepare_tools_for(&opts, false, super::Carried::default(), Some(&wait))
-            .await
-            .unwrap();
+        let tasks = super::prepare_tools_for(
+            &opts,
+            false,
+            super::Carried::default(),
+            Some(super::CheckSetup::Task(&wait)),
+        )
+        .await
+        .unwrap();
         assert_eq!(tasks._mcp.len(), 1);
         assert!(tasks.registry.get("mail_search").is_some());
         assert_eq!(
@@ -4416,9 +4477,14 @@ docs_read = "read"
         assert!(!home.dir.join("folder").exists() && !home.dir.join("other").exists());
         drop(tasks);
         wait.program = Some("folder__docs_read()".into());
-        let tasks = super::prepare_tools_for(&opts, false, super::Carried::default(), Some(&wait))
-            .await
-            .unwrap();
+        let tasks = super::prepare_tools_for(
+            &opts,
+            false,
+            super::Carried::default(),
+            Some(super::CheckSetup::Task(&wait)),
+        )
+        .await
+        .unwrap();
         assert_eq!(tasks._mcp.len(), 1);
         assert!(tasks.registry.get("folder__docs_read").is_some());
         assert!(home.dir.join("folder").exists());
@@ -4429,19 +4495,25 @@ docs_read = "read"
             config.replace("python3", "/nonexistent/fixture-interpreter"),
         )
         .unwrap();
-        assert!(
-            super::prepare_tools_for(&opts, false, super::Carried::default(), Some(&wait))
-                .await
-                .is_err()
-        );
+        assert!(super::prepare_tools_for(
+            &opts,
+            false,
+            super::Carried::default(),
+            Some(super::CheckSetup::Task(&wait))
+        )
+        .await
+        .is_err());
         wait.program = Some("'seven'".into());
-        assert!(
-            super::prepare_tools_for(&opts, false, super::Carried::default(), Some(&wait))
-                .await
-                .unwrap()
-                ._mcp
-                .is_empty()
-        );
+        assert!(super::prepare_tools_for(
+            &opts,
+            false,
+            super::Carried::default(),
+            Some(super::CheckSetup::Task(&wait))
+        )
+        .await
+        .unwrap()
+        ._mcp
+        .is_empty());
     }
 
     /// A routed name under a server that did not start is that server

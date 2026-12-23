@@ -414,6 +414,19 @@ pub trait Interpreter: Send + Sync {
         self.start(source, externals, cancel).await
     }
 
+    /// A page is a string input, never Python source or a host function.
+    async fn start_with_page(
+        &self,
+        source: &str,
+        externals: &[String],
+        files: FileTools,
+        page: Option<String>,
+        cancel: CancellationToken,
+    ) -> Result<(Box<dyn Program>, Step)> {
+        anyhow::ensure!(page.is_none(), "This interpreter cannot bind page.");
+        self.start_with(source, externals, files, cancel).await
+    }
+
     /// Reserved: restore a program [`Program::dump`] saved (the sink slice).
     async fn load(&self, _snapshot: &[u8]) -> Result<(Box<dyn Program>, Step)> {
         anyhow::bail!(

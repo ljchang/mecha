@@ -1,8 +1,9 @@
 <script>
+  import WebAddress from './WebAddress.svelte';
   import { untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
   import { scheduleAction } from './run-actions.js';
-  import { lastOutcome } from './autopilot.js';
+  import { lastOutcome, checkSummary } from './autopilot.js';
   import { openChatHref, when } from './background.js';
   import { atIn, nextWords, OUTSIDE_WORDS, permissionWords, proposedChip, proposedWords, scheduleWords } from './jobs.js';
   import { takeJobDraft } from './job-handoff.js';
@@ -158,12 +159,21 @@
     {#each jobs as j (j.name)}
       <article class:paused={!j.enabled} class:live={j.running}>
         <div class="head">
-          {#if j.running}<span class="chip agent">running</span>{:else if !j.enabled}<span class="chip">paused</span>{/if}
+          {#if j.running}<span class="chip agent">{j.running.checking ? 'checking' : 'running'}</span>{:else if !j.enabled}<span class="chip">paused</span>{/if}
           {#if j.permission !== 'read_only'}<span class="chip broke" title={permissionWords(j.permission)}>{j.permission === 'allow' ? 'can write' : j.permission}</span>{/if}
           {#if j.proposed}<span class="chip" title={proposedWords(j.proposed, j.outside)}>{proposedChip(j.proposed, j.outside)}</span>{:else if j.outside}<span class="chip" title={OUTSIDE_WORDS}>read outside content</span>{/if}
           <span class="when">{scheduleWords(j.schedule)} · {j.timezone}</span>
         </div>
         <h3>{j.name}</h3>
+        {#if j.check}
+          <details>
+            <summary>Watching <bdi>{j.check.watching}</bdi></summary>
+            {#if j.check.address}<WebAddress address={j.check.address} />{/if}
+            <pre>{j.check.program}</pre>
+          </details>
+          {#if j.check_status}<p class="hazard">{j.check_status}</p>{/if}
+          {#if j.unchanged}<p class="mono">{checkSummary(j, atIn)}</p>{/if}
+        {/if}
         {#if j.description}<p>{j.description}</p>{/if}
         <p class="mono">
           {#if j.running}
@@ -213,6 +223,8 @@
   .when { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); margin-left: auto; }
   h3 { font-size: 14px; margin: 0; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
   p { margin: 0; font-size: 12.5px; color: var(--text-muted); line-height: 1.5; overflow-wrap: anywhere; }
+  details { font-size: 13px; overflow-wrap: anywhere; }
+  pre { white-space: pre-wrap; }
   p.mono { font-family: var(--mono); font-size: 11px; }
   .hazard { color: var(--hazard); }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }

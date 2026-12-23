@@ -41,7 +41,8 @@
 //!
 //! Storage follows the outbox's rules — one file per trigger so `$EDITOR` and
 //! `git diff` work on it, temp-sibling-and-rename for every write, an advisory
-//! flock for read-modify-write, and an append-only JSONL ledger of every fire.
+//! flock for read-modify-write, and a JSONL ledger of every fire. Only
+//! contiguous unchanged checks coalesce.
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -55,6 +56,8 @@ use crate::config::PermissionMode;
 use crate::cron::Schedule;
 use crate::followup::Acceptance;
 
+mod check;
+pub use check::{CheckFailures, CheckPlan, ScheduleCheck, Unchanged};
 mod retry;
 pub use retry::{Attempt, FireProgress, Scheduled};
 
@@ -218,6 +221,9 @@ pub struct Trigger {
     /// environment it sees — questions the MCP and sandbox work already
     /// answered the expensive way.)
     pub prompt: String,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<ScheduleCheck>,
 
     /// One line for `mecha trigger list`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -482,6 +488,7 @@ impl Trigger {
             name: name.into(),
             schedule,
             prompt: prompt.into(),
+            check: None,
             description: None,
             timezone: None,
             enabled: true,
@@ -516,6 +523,9 @@ impl Trigger {
     /// Decide before building the registry, even on the first fire. Auto
     /// acceptance can leave no prompt taint at all (BROWSER-DESIGN §8).
     pub fn browse_refusal(&self) -> Option<&'static str> {
+        if self.check.is_some() {
+            return Some("this schedule can receive a check's outside data");
+        }
         if self.carry_last_answer {
             return Some("this schedule carries its last answer (`carry_last_answer`)");
         }
@@ -545,12 +555,20 @@ impl Trigger {
         Ok(())
     }
 
+    pub fn watches_page(&self) -> bool {
+        self.check.as_ref().is_some_and(|c| c.address.is_some())
+    }
+
     /// Everything that can be wrong with a trigger before it ever runs.
     ///
     /// Called on load, so a typo surfaces on `mecha trigger list` at a
     /// keyboard, not on the fire it was meant to control.
     pub fn validate(&self) -> Result<()> {
         Self::valid_name(&self.name)?;
+        if let Some(check) = &self.check {
+            check.validate()?;
+            check.validate_interval(&self.schedule)?;
+        }
         anyhow::ensure!(
             !self.prompt.trim().is_empty(),
             "trigger `{}` has an empty prompt",
@@ -708,6 +726,10 @@ pub enum RunStatus {
     SkippedOverlap,
     /// The slot was missed by more than its catch-up window.
     SkippedStale,
+    /// The check consumed the slot without a model run.
+    Unchanged,
+    /// Stopped during sampling, before any run or transcript.
+    Stopped,
     /// The run asked the owner a question and ended there
     /// (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Unattended runs ask, A1): it
     /// ran, and its answer is not the last word — the row's `question_id`
@@ -724,6 +746,8 @@ pub enum RunStatus {
 impl RunStatus {
     pub fn as_str(&self) -> &'static str {
         match self {
+            RunStatus::Unchanged => "unchanged",
+            RunStatus::Stopped => "stopped",
             RunStatus::Ok => "ok",
             RunStatus::Error => "error",
             RunStatus::SkippedOverlap => "skipped (overlap)",
@@ -752,6 +776,12 @@ pub struct RunRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<DateTime<Utc>>,
     pub status: RunStatus,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "retry::optional"
+    )]
+    pub unchanged: Option<Unchanged>,
     /// The transcript, which is where the full answer lives. The ledger keeps
     /// a one-line summary and points here rather than storing a second copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -870,6 +900,7 @@ impl RunRecord {
             started_at: Utc::now(),
             finished_at: None,
             status: RunStatus::Ok,
+            unchanged: None,
             session_id: None,
             turns: 0,
             cost_usd: None,
@@ -961,6 +992,25 @@ pub struct StoreLock {
 /// Holds one trigger's run lock — proof that no other run of it is in flight.
 pub struct RunLock {
     _file: std::fs::File,
+}
+
+/// Unlocked in words and not only closed (`hold::SwitchLock` has the same
+/// rule): a program being started at that moment holds a copy of the
+/// descriptor until it runs, and the schedule would read as still going. A
+/// clock that dies runs no drop, so a check child it handed the descriptor
+/// still holds the lock.
+impl Drop for RunLock {
+    fn drop(&mut self) {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: the descriptor is ours and open until the File drops.
+        unsafe { libc::flock(self._file.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
+impl std::os::fd::AsFd for RunLock {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        std::os::fd::AsFd::as_fd(&self._file)
+    }
 }
 
 impl TriggerStore {
@@ -1292,7 +1342,7 @@ impl TriggerStore {
 
     /// Check reach only on write. A file saved before the feature came on
     /// must still load and run with `browse` withheld.
-    pub fn save(&self, trigger: &Trigger, browser_on: bool) -> Result<()> {
+    pub fn validate_save(&self, trigger: &Trigger, browser_on: bool) -> Result<()> {
         trigger.validate()?;
         anyhow::ensure!(
             !(browser_on && trigger.carry_last_answer && trigger.includes_browse()),
@@ -1300,19 +1350,35 @@ impl TriggerStore {
              Set a nonempty `tools` list without `browse`, or turn off `carry_last_answer`.",
             trigger.name
         );
-        self.check_serves(trigger)?;
+        self.check_serves(trigger)
+    }
+
+    pub fn save(&self, trigger: &Trigger, browser_on: bool) -> Result<()> {
+        self.validate_save(trigger, browser_on)?;
         let path = self.path_of(&trigger.name);
         let tmp = path.with_extension("toml.tmp");
         std::fs::write(&tmp, toml::to_string_pretty(trigger)?)?;
         std::fs::rename(&tmp, &path)?;
+        if trigger.check.is_none() {
+            self.forget_check(&trigger.name)?;
+        }
         Ok(())
     }
 
+    /// A check's readings are private, and go when it does.
+    fn forget_check(&self, name: &str) -> Result<()> {
+        match std::fs::remove_file(self.check_path(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
     pub fn remove(&self, name: &str) -> Result<()> {
+        Trigger::valid_name(name)?;
         let path = self.path_of(name);
         anyhow::ensure!(path.exists(), "no trigger named `{name}`");
         std::fs::remove_file(&path)?;
-        Ok(())
+        self.forget_check(name)
     }
 
     /// Append one row. Held under the store lock so two ticks cannot interleave
@@ -1375,8 +1441,8 @@ impl TriggerStore {
 
     /// Visit ledger rows newest-first, stopping as soon as `visit` returns
     /// `false` — the tail read behind "what happened last", for callers that
-    /// need one recent row and must not deserialize an append-only file that
-    /// only ever grows. Read once as bytes, not `read_to_string`: one
+    /// need one recent row and must not deserialize the entire ledger.
+    /// Read once as bytes, not `read_to_string`: one
     /// invalid-UTF-8 byte in an old torn line would otherwise poison every
     /// future tail read of a file whose end is fine. An undecodable or
     /// unparseable line is skipped, the same audit-trail rule as [`runs`]:
@@ -1472,9 +1538,8 @@ impl TriggerStore {
         let since = now - window;
         let (triggers, problems) = self.list()?;
         // The runs in flight first, then the ledger: a run that finishes
-        // while the ledger is read was seen by its marker. A fire clears its
-        // marker and then appends its row, so the instant between those two
-        // is the only window in which a slot that ran can read as missed.
+        // while the ledger is read was seen by its marker. The clock keeps
+        // that marker through the ledger write, including a stopped check.
         let in_flight: BTreeMap<String, DateTime<Utc>> = triggers
             .iter()
             .filter_map(|t| {
@@ -1484,6 +1549,7 @@ impl TriggerStore {
             .collect();
         let mut ran: BTreeMap<String, std::collections::BTreeSet<DateTime<Utc>>> = BTreeMap::new();
         let mut failed = 0;
+        let mut checked = BTreeMap::<String, BTreeMap<DateTime<Utc>, DateTime<Utc>>>::new();
         let mut failed_slots = std::collections::BTreeSet::new();
         // Rows are appended when a run ends, so the file is in end order,
         // and the scan stops on the end time: a run that ended before the
@@ -1511,6 +1577,19 @@ impl TriggerStore {
             }
             // A run that ended on a question ran its slot as surely as one
             // that finished.
+            if let (Some(slot), RunStatus::Stopped) = (row.slot, row.status) {
+                checked
+                    .entry(row.trigger.clone())
+                    .or_default()
+                    .insert(slot, slot);
+            }
+            if let (Some(slot), RunStatus::Unchanged) = (row.slot, row.status) {
+                let first = row.unchanged.map_or(slot, |u| u.first_slot.min(slot));
+                checked
+                    .entry(row.trigger.clone())
+                    .or_default()
+                    .insert(first, slot);
+            }
             if let (Some(slot), true) = (row.slot, row.status.ran()) {
                 ran.entry(row.trigger).or_default().insert(slot);
             }
@@ -1539,6 +1618,10 @@ impl TriggerStore {
                     break;
                 }
                 let accounted = ran.get(&t.name).is_some_and(|s| s.contains(&slot))
+                    || checked
+                        .get(&t.name)
+                        .and_then(|spans| spans.range(..=slot).next_back())
+                        .is_some_and(|(_, end)| slot <= *end)
                     || in_flight.get(&t.name) == Some(&slot);
                 if !accounted {
                     missed += 1;
@@ -1648,6 +1731,15 @@ impl TriggerStore {
     /// the flock.
     pub fn mark_running(&self, name: &str, slot: Option<DateTime<Utc>>) -> Result<()> {
         self.markers().mark_running(name, slot)
+    }
+
+    pub fn mark_checking(&self, name: &str, slot: DateTime<Utc>) -> Result<()> {
+        self.markers().start(name, Some(slot), None, true)
+    }
+
+    /// This is the same attempt. Never wipe a pending stop here.
+    pub fn finish_check(&self, name: &str) -> Result<()> {
+        self.markers().finish_check(name)
     }
 
     /// Name the transcript the run in flight is writing, once it exists —

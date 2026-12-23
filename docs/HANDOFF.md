@@ -47,7 +47,7 @@ start after 03:15 UTC; not checked since). Open work:
 and so are the retry of a scheduled run (#1170) and the removal of
 run ratings (#1171). All of it is
 installed at `d07edb08a` on 2026-12-20, with the graph at schema 33
-(mecha-graph #49): the Autopilot page, the
+(mecha-graph #49; at schema 34, #50, when read on 2026-12-21): the Autopilot page, the
 To do board and card, a task's notes and "now" mark, the bell's
 knowledge of who started a run, and a conclusion read from call rows.
 HISTORY has the entry. `WORK-MANAGER-DESIGN.md` §13 is the one build
@@ -56,30 +56,35 @@ order for both designs from here. Open work:
   notes, the "now" mark and the working status was exercised on a
   scratch schema-33 graph only. The bell, the page and the board were
   seen in a browser on the live server, read-only.
-- **Installed at `bc88d79b1` on 2026-12-21 (19:00 UTC), built with
-  `memory-prototype`; the web bundle is a build of `6878ace5d`** (both
-  read on 2026-12-22; the graph was at schema 34, mecha-graph #50, at
-  the 12:52 UTC install of `c24ce2ddf` and was not read again):
-  a model's step words in their own part of the card (#1184), a plan
-  the owner approves (#1186), task runs recorded in memory (#1187,
-  #1188), memory handed to two shapes of task at their start
-  (#1189, #1190) and the small fixes of #1192 to #1194 with the
-  checkpoint change after them (#1196), all below; in the web bundle
-  only, the Autopilot page's new layout (#1200, below). Merged and
-  **not installed** (main is `34898f7a1`): the shared step list
-  (#1197, #1201, #1206, #1209, #1210, below), and in the web the
-  capture sheet's keys and Tag box (#1198, #1205) and the Jobs
-  sub-tab's move into Autopilot (#1199). Before that, at `33ae65735` on
-  2026-12-20: names for mail tasks (#1181) and
-  the offer on a task to reach someone (#1182), both below, on top of
-  Pause all and the quiet token (#1175), a failed manual run ringing
-  the bell, Dismiss on a parked question (#1176),
-  answering a question as the owner only and the pause time on the
-  owner's clock (#1177), and the first part of the work manager's
-  step 5 (#1178, below). No question is parked: the old ones were
-  abandoned earlier. The Autopilot, Results and question pages have not
-  been walked in a browser against the install, and the second machine
-  still runs an older scheduler, which ignores a pause set here.
+- **Installed at `428b1800e` on 2026-12-23 (10:48 UTC), built with
+  `memory-prototype`; the web bundle is a build of the same commit.**
+  Everything below is in it unless it says otherwise. The Autopilot,
+  Results and question pages have not been walked in a browser against
+  an install, and the second machine still runs an older scheduler,
+  which ignores a pause set here.
+- **A task can wait, and a schedule can run only on a change**
+  (#1213, #1214, #1216, #1218, #1223, #1224, #1226, #1230, #1231;
+  `TASK-WAITS-DESIGN.md`; HISTORY has the entry and what was seen live).
+  Open in it:
+  - **An accepted watch from chat has not been seen to stay quiet
+    live.** The local model wrote and proposed one in a real web chat;
+    accepting it is the owner's act. The unit tests cover accept, seed
+    and the first equal slot.
+  - **The wording a check is written from is measured on two requests
+    and one model** (#1233: 1 of 16 usable before, 16 of 16 after, on
+    made-up data). There is no eval case for it, and `wait_for` has the
+    larger limit and not the wording.
+  - **A fixed web address cannot be watched** (part 2b). It needs a
+    ruling on which addresses a check may fetch with no one asking.
+  - **A watch from chat cannot read a file in the chat's folder**: its
+    job has a folder of its own (`EmptyFolder`). The CLI's
+    `--workspace` is the way to watch a local file.
+  - **An unchanged slot rewrites the whole schedule log**
+    (`record_unchanged`). It was 58 KB on 2026-12-23.
+  - **Step checks are to be counted again.** Before #1226, 49 of 137
+    recorded step checks did not begin with a command.
+  - **Recall handed a waiting task an unrelated record**: a delivery
+    has no floor on relevance.
 - **A capture is read, and a look-up is offered** (#1178,
   `capture::read_shape`, `lane_of`, `offer`). `mecha tasks read` reads the
   name of an open, unread task into a closed shape, and the
@@ -141,7 +146,7 @@ order for both designs from here. Open work:
   refuses to stage it. A task to gather and draft is shared and
   carries an offer, and its run is told to propose a plan first and
   to send nothing. A run's `todo` steps are also stored in memory
-  since #1201 (the shared step list, below; not installed). Not
+  since #1201 (the shared step list, below). Not
   checked: any real run proposing a plan, and the plan on the card in
   a browser, because no such task is on the live board. Open in it:
   no task-log event for a plan proposed, approved or edited, or for a
@@ -180,7 +185,7 @@ order for both designs from here. Open work:
   `http_fetch`; it is told so in one fixed sentence, which also rides
   on an all-local delivery that does not in fact lose the fetch. Not
   checked: a real delivery.
-- **Small fixes, installed at `bc88d79b1`** (#1192, #1193, #1194, #1196). A parked
+- **Small fixes, installed** (#1192, #1193, #1194, #1196). A parked
   question and a staged draft read a taint axis their record does not
   state as armed (`StoredTaint`), so the warning before an answer or a
   send is not lost to a hand edit; a plan that could not be saved
@@ -191,9 +196,8 @@ order for both designs from here. Open work:
   A checkpoint in a session file follows the same rule (#1196;
   `ARCHITECTURE.md` has what stays as it was).
 - **A task's step list is kept in the memory store and shared by its
-  runs and chats; merged, not installed** (#1197, #1201, #1206, #1209,
-  #1210, all merged 2026-12-22; HISTORY has the entry). It is compiled
-  only with `memory-prototype` and needs `[features] memory` and a
+  runs and chats** (#1197, #1201, #1206, #1209, #1210, all merged
+  and installed 2026-12-22; HISTORY has the entry). It is compiled only with `memory-prototype` and needs `[features] memory` and a
   store at schema 10. A `tasks work` run stores its `todo` list under
   the board task (`TaskMemory::bind_task_steps`, `finish_task_steps`,
   `SessionMemory::bind_task_steps`, `steps_key`), and the workflow
@@ -213,11 +217,11 @@ order for both designs from here. Open work:
   behind the same warning and button as before, on the list's own
   taint (`planGate`). The transcript is written as before. Open in
   it:
-  - **Nothing of it has run against the live store.** Install main,
-    then exercise storing, pick-up and the card. The live store was
-    moved to schema 10 on 2026-12-21 (Environment as left), and no
-    real task run, plan proposal or web chat turn has written steps to
-    it yet.
+  - **It has not been checked against the live store.** It is
+    installed, and storing, pick-up and the card are still to be
+    exercised on a real task and read back.
+    Once a real chat turn has recorded cleanly, delete the copy at
+    `~/.mecha/memory-backup-before-planning-20261221`.
   - **The 500 ms bound on a stored read is untested on real
     transcripts.** The card's read (`stored_steps` in
     `serve/board.rs`) and a web chat's bind (`WebSteps::bounded_read`)
@@ -245,14 +249,14 @@ order for both designs from here. Open work:
   name). Open in it: "All runs", paging back through the whole
   run log. The page reads one bounded feed (`TASK_ROWS` in
   `serve/background.rs`), so it needs a server addition.
-- **The Jobs sub-tab is in Autopilot; merged, not installed** (#1199).
+- **The Jobs sub-tab is in Autopilot** (#1199, installed).
   Autopilot has Runs, Schedules (with the system timers,
   `SystemTimers.svelte`) and Follow-ups (`Workflows.svelte`), and the
   old hashes land there (`movedRoute` in `web/src/lib/work-tabs.js`).
   Where this file says the Jobs tab or Tasks → Jobs, read Autopilot →
   Schedules. Not seen in a browser.
 - **Unbuilt in §8 and §13:** the live turn and tool on a
-  run card; the no-model pre-check for schedules, which has no design; a
+  run card; a
   harness-sourced pick for a run's question; and everything after the
   work manager's step 6
   (offers for the other shapes, the owner's setting per shape, the
@@ -273,8 +277,7 @@ order for both designs from here. Open work:
   parked question can be dismissed, a run that read outside content
   never goes quiet). No decision in `AUTOPILOT-DESIGN.md` is open. W16
   to W23 of `WORK-MANAGER-DESIGN.md` §12 were all ruled on 2026-12-20
-  and are recorded in #1172, which is not merged; until it is, §12 on
-  main stops at W9.
+  and are recorded in §12 since #1172 merged on 2026-12-22.
 - **A task run recorded by a build before #1122 reads `unknown` in the
   feed**, for as long as it stays in the window the feed reads.
 - **A torn line in the notification log survives every cut**, and the
@@ -562,8 +565,8 @@ left". Two things are open:
   is enough for two 262,144 slots is not measured.
 
 **A reply's review names who it reaches, and the owner can change it:
-installed, not yet used on a real reply; the shared card and the draft
-on its thread are merged, not installed (2026-12-16).** An Outlook reply the owner approved went to the owner
+installed, the shared card and the draft on its thread included; not
+yet used on a real reply.** An Outlook reply the owner approved went to the owner
 (HISTORY, the 2026-12-13 to 12-16 entry). #1057 fixed that case and
 #1059 made a chat say what became of its drafts; neither showed the
 recipients before approval. `DRAFTS-HOME-DESIGN.md` is the design, with
@@ -593,7 +596,7 @@ build order, seven steps.
   test ran against a real mailbox and none was read for the install, so
   the first reply the owner sends from a card is the measure, on both
   providers.
-- **Step 3 is merged, not installed** (2026-12-16): one review card on
+- **Step 3 is merged (2026-12-16) and installed**: one review card on
   the outbox page and in chat (#1114, merged `47d7f55de`,
   `DraftCard.svelte` over `draft-card.js`), and a waiting reply or
   forward drawn on its thread in the Mail tab (#1115, merged
@@ -702,7 +705,7 @@ mecha-core, which every front end shares. Open work:
 deployed (#937, #938, #940, #944, #945, #950, #951, #952; main `660b698f9`,
 installed 2026-12-07 with the monty 1.7.0 worker #949 needs): a finished
 job's result in Review, the Jobs tab (moved into Autopilot → Schedules by
-#1199, merged 2026-12-22 and not installed), a task card's *run in background*, a
+#1199, installed 2026-12-22), a task card's *run in background*, a
 chat reply's *Schedule*, a background run that outlives a restart of
 `mecha-serve`, a second tap that continues the task's conversation, and a
 conversation's proposed job. HISTORY has the entry. Open work:
@@ -3181,7 +3184,7 @@ binary is absent |
 | Messaging | `[messages]` + `mecha msg send/list/show/dismiss/agents` — a file mailbox between this machine's sessions (`~/.mecha/messages/<recipient>/`, producer-name addressing, per-session liveness registry). Delivery folds in at the steering point with the sender's harness-stamped taint merged first, so a hop launders nothing; attended surfaces hold with a notice, unattended accept; global config only; full mailboxes refuse, identical pending sends dedup. `docs/MESSAGING-RESEARCH.md` is the design record; phase 2 (TUI modal/badge) is scoped there |
 | Workspaces | `~/.mecha/work/<producer>/` is a run's workspace and its output directory; `mecha work list/path/clean`, retention nightly. A workspace containing the mecha home is refused |
 | Mail | `mecha-mail` crate: Gmail + Google Calendar and Outlook + Graph calendar; **`mecha-mail` is the binary deployments wire** — one account-based surface (`campus`, `personal`) over every mailbox in `~/.mecha/mail/`, reads fanning out, item ops account-scoped; the per-provider `mecha-google`/`mecha-outlook` binaries remain; all sends and calendar writes outbox-routed. **`mail_triage`** (2026-08-18) adds archive/read/unread/spam/trash as a closed `TriageAction` enum, thread-level, in a third capability quadrant — `destructive` but no egress, so it never routes through the outbox and a read-only run cannot reach it. Tagging is deliberately absent: a tag is mecha's own, on the triage record, not a Gmail label or a Graph category |
-| Tasks | `mecha tasks` list/add/set and the `/tasks` modal onto the graph's GTD board, reached only over `kg_task_*` — no dependency on mecha-graph and no second reader of its schema. Status letters match `mecha-graph tui` screen 6; nothing confirms (the board reaches nobody and has no delete); a reload re-finds the cursor by id because a status change reorders the board. **2026-08-26**: `tasks work <id>` seeds an agent run from a board item (own session titled `task: …`, outbox-bound, `--unattended` for the trigger posture a detached caller gets) and `tasks stop <id>` asks it to stop through a sentinel it polls — keeping the partial turn, never a kill. The harness moves `waiting_on` to `mecha` for the life of the run and to `@owner` when it ends, so "is work happening" is answered by the board rather than by the run; `kg_task_update` is withheld from the model for the same reason `kg_accept` does not exist, and `setup::subagents_holding` refuses to start when a profile would hand it back. `tasks set --waiting-on` is the hand-driven half. **D16 (2026-08-26, second pass)**: the card's state is derived from three sources and none of them is the run's account of itself — the board says who holds the ball, the question store says whether it is blocked, and the transcript's `Record::Outcome` says how the last run stopped. Seven states, no two rendering alike: `working` (with the `[~]` item as its subtitle), `planning`, `answer needed`, `ready for review` (with its evidence — turns, calls, staged, refused), `the run failed`, `outcome unknown`, and quiet. `unknown` is the honest seventh rather than a hedge: a transcript with no outcome record is a run that never got as far as saying how it went, and calling it either `failed` or `ready` invents the one fact the card is about. `Interrupted` reads as ready, never failed — a person stopping a run is the system working. **Provenance** (2026-08-26, a second lane): a task carries `captured_from` — a *pointer*, kind from a closed set of `mail | frontdoor | session` with unknown keys refused, so it can never become a copy of an email body. `mail task` writes it at capture, `mecha tasks source <id>` follows it with one reader per kind, `POST /api/tasks/source` and the card's `read the …` control do the same from the web, and the TUI offers `o` from the detail pane only — off the key strip, because it is inert on any task somebody typed. **B1/B2 (2026-08-26 evening, both amended before building)**: `✓` is a tap on the collapsed row rather than a chip in the strip (Things: complete is "a tap on the circle only"), and the expanded card *groups* under `hand it over` / `move it` instead of hiding four chips behind a `…` — the survey it cites is about swipe actions on a *collapsed* row, and this card only exists once tapped, so it already is the sheet. Capture is **one box**: `capture::find_when` parses a `when` out of the sentence in Rust, shows it as a dismissable chip, and sends the name **verbatim** (Things, not Todoist). On the web, since #1198 and #1205 (merged 2026-12-22, not installed), `n` opens the sheet with the name box focused, Due is always shown, and the second box is Tag (stored as `context`) with the board's tags as chips (`tagChoices`). It detects and never resolves — the span goes to the graph's `parse_due`, so one date parser lives where `+3d` means something; weekdays are deliberately undetected because `parse_due` cannot take one and a chip that lies is worse than none. There is no time of day anywhere in the store, so "at 3" stays in the name |
+| Tasks | `mecha tasks` list/add/set and the `/tasks` modal onto the graph's GTD board, reached only over `kg_task_*` — no dependency on mecha-graph and no second reader of its schema. Status letters match `mecha-graph tui` screen 6; nothing confirms (the board reaches nobody and has no delete); a reload re-finds the cursor by id because a status change reorders the board. **2026-08-26**: `tasks work <id>` seeds an agent run from a board item (own session titled `task: …`, outbox-bound, `--unattended` for the trigger posture a detached caller gets) and `tasks stop <id>` asks it to stop through a sentinel it polls — keeping the partial turn, never a kill. The harness moves `waiting_on` to `mecha` for the life of the run and to `@owner` when it ends, so "is work happening" is answered by the board rather than by the run; `kg_task_update` is withheld from the model for the same reason `kg_accept` does not exist, and `setup::subagents_holding` refuses to start when a profile would hand it back. `tasks set --waiting-on` is the hand-driven half. **D16 (2026-08-26, second pass)**: the card's state is derived from three sources and none of them is the run's account of itself — the board says who holds the ball, the question store says whether it is blocked, and the transcript's `Record::Outcome` says how the last run stopped. Seven states, no two rendering alike: `working` (with the `[~]` item as its subtitle), `planning`, `answer needed`, `ready for review` (with its evidence — turns, calls, staged, refused), `the run failed`, `outcome unknown`, and quiet. `unknown` is the honest seventh rather than a hedge: a transcript with no outcome record is a run that never got as far as saying how it went, and calling it either `failed` or `ready` invents the one fact the card is about. `Interrupted` reads as ready, never failed — a person stopping a run is the system working. **Provenance** (2026-08-26, a second lane): a task carries `captured_from` — a *pointer*, kind from a closed set of `mail | frontdoor | session` with unknown keys refused, so it can never become a copy of an email body. `mail task` writes it at capture, `mecha tasks source <id>` follows it with one reader per kind, `POST /api/tasks/source` and the card's `read the …` control do the same from the web, and the TUI offers `o` from the detail pane only — off the key strip, because it is inert on any task somebody typed. **B1/B2 (2026-08-26 evening, both amended before building)**: `✓` is a tap on the collapsed row rather than a chip in the strip (Things: complete is "a tap on the circle only"), and the expanded card *groups* under `hand it over` / `move it` instead of hiding four chips behind a `…` — the survey it cites is about swipe actions on a *collapsed* row, and this card only exists once tapped, so it already is the sheet. Capture is **one box**: `capture::find_when` parses a `when` out of the sentence in Rust, shows it as a dismissable chip, and sends the name **verbatim** (Things, not Todoist). On the web, since #1198 and #1205 (merged and installed 2026-12-22), `n` opens the sheet with the name box focused, Due is always shown, and the second box is Tag (stored as `context`) with the board's tags as chips (`tagChoices`). It detects and never resolves — the span goes to the graph's `parse_due`, so one date parser lives where `+3d` means something; weekdays are deliberately undetected because `parse_due` cannot take one and a chip that lies is worse than none. There is no time of day anywhere in the store, so "at 3" stays in the name |
 | Questions | `mecha_core::questions` + `mecha questions list/show/answer/abandon` — the outbox's inbound twin. A delegated run that needs a decision **ends**: `ParkingAsker` stores the question and cancels the run's own token, so the partial work survives and no slot is held waiting. Answering *is* resuming — the answer becomes the next user turn of the session that asked, in the jail it asked from, with its plan restored. Taint is recorded at park time and unknown reads as untrusted, because a question is an inbound request for information composed by a model that may have been reading third-party text. Sixth row in `/queues`; doctor flags one unanswered past 24h. **2026-08-26 (second pass)**: the phone can answer one — `GET /api/questions` is a direct store read (mecha's own store, so `review.rs`'s pattern rather than `board.rs`'s CLI child), the card lands on its task in `/tasks` because D13's own argument is that the Waiting view *becomes* the queue of blocked delegations with no new noun, options are one tap and the free-text box is there because the tool's contract says they are never exhaustive, the taint marker travels (stderr's `⚠` is invisible in a browser), a question whose task is off the board still gets a card, and answering spawns `questions answer --unattended` detached because answering *is* a whole agent run |
 | Graph reads | `mecha kg search\|entity\|note` (2026-08-23) — the graph for the person at the keyboard, over the same `kg_search`/`kg_entity`/`kg_upsert` surface the model uses. `/find` is the modal (entities open their full record, facts/episodes open in place, `/` re-edits the query); `/note` (or `/notes`) captures an episode with entities linked on landing, identically to `mecha-graph note`. All fetches off the event loop through watches |
 | Documents | `mecha-docs`, the fourth binary on `mecha-mail` — Google Docs/Sheets/Slides under **`drive.file` and nothing else**, so only files mecha created or the user picked in Google's own chooser are reachable, and no instruction inside a run can widen that. Reads are `untrusted_input` and never `openWorldHint`; writes are outbox-routed, because writing into a document a third party can read is a publish. No permanent-delete and no sharing verb, with tests on the absences |
@@ -3198,7 +3201,19 @@ binary is absent |
 
 ## Environment as left
 
-**2026-12-22, what is installed:** `mecha --version` reads `mecha 0.1.25
+**2026-12-23, what is installed:** `mecha --version` reads `mecha 0.1.25
+(git 428b1800e)`, installed at 10:48Z with `--features memory-prototype`;
+`mecha-mail` and its siblings were installed with it, `deployed-local`
+names the same commit, and the web bundle is a build of it, read through
+the 8443 door. `mecha-slack`, `mecha-triggers`, `mecha-drain`,
+`mecha-voice-worker` and `mecha-serve` were restarted then. The binaries
+each install replaced are in `~/.mecha/deploy-backups/`. `mecha-vault` is
+root's and was not touched. This replaces the install lines below.
+Between the two, `e59d03973` was installed on 2026-12-22 at 14:01Z, which
+is when the shared step list and the Autopilot move reached the machine;
+later installs carried the waits one part at a time.
+
+**2026-12-22, what was installed that morning (superseded above):** `mecha --version` reads `mecha 0.1.25
 (git bc88d79b1)`, installed on 2026-12-21 at 19:00Z with `--features
 memory-prototype`, and `deployed-local` names `bc88d79b1`. The web bundle
 in `~/.mecha/web/dist` is a build of `6878ace5d`, so the Autopilot page of
