@@ -318,3 +318,8 @@ export function alertsClosedWith(notices, question) {
     .filter((n) => n.question === question && !n.read && !n.staged)
     .map((n) => n.id);
 }
+
+export function checkSummary(job, format) {
+  const { count, since, last } = job.unchanged;
+  return `Checked ${count} ${count === 1 ? 'time' : 'times'} since ${format(since, job.timezone)}, last at ${format(last, job.timezone)}, nothing changed.`;
+}

@@ -10787,6 +10787,49 @@ to decide as usual. Manual runs bypass the clock, and an attempt already
 claimed finishes and writes its row. Explicit task starts and accepted
 chat follow-ups keep running. Pause all holds automatic task wakes.
 
+**A check consumes a slot before model setup.** A checked schedule runs
+the hidden `trigger check` child after `Scheduled::claim`, before a run
+marker, router hold, transcript or model seat. Pause all gates the claim.
+Manual runs bypass the check and never change its baseline. The child
+inherits the run lock in case the clock dies. Web previews take the same
+lock, and a web save compares two samples a second apart outside the
+store lock, then checks the file version again. Neither sets the baseline.
+
+The owner supplies the program. The child uses global config, the trigger's
+workspace, permissions, tool list and profile. With a nonempty list the
+child adds only the interpreter itself. It has the same smaller admission,
+limits and gate as [task waits](#task-waits). The first reading discovers
+MCP ownership, including unprefixed servers. Later readings pin tools,
+servers, workspace and standing grants in `CheckReach`. The schedule can
+receive outside content, so the run withholds `browse`. The opening quotes
+the changed pair with `wait::changed_results`. Record the union of their
+taint before the user turn. An error could follow a read, so it arms both
+flags and supplies only a closed reason. Three consecutive errors ring
+once until a successful sample resets the count.
+
+**Keep the clock and the data separate.** The private
+`locks/<name>.check.json` holds a definition digest, baseline, reach,
+failure count and at most one pending sample. A different definition
+starts over. First readings run the model. A retry reuses the pending
+sample, even when it failed. The slot row goes first, then an atomic
+baseline replacement only after a confirmed provider response.
+`response_possible` also covers a mailbox claim or an ambiguous error,
+so it cannot prove a start. A crash before the row can replay a first
+attempt, even after a response. A consumed retry ticket stays spent.
+A crash after the row but before replacement leaves the previous baseline
+for the next slot. A lost state file also errs toward a run. A failed
+state read or write allows the run and reports the problem. A crash
+between recording failure three and posting the bell can lose that alert.
+
+Only consecutive unchanged slots of one definition and zone coalesce.
+Under the ledger lock, replace their row at the tail by atomic rename,
+leaving all other lines byte-for-byte intact. The slot is the latest one.
+The first slot and count let the tally cover the span without excusing a
+gap. The clock, including an older reader mapping `unchanged` to
+`Unknown`, retains the slot. An older build refuses the unfamiliar
+`[check]` table. Keep the row out of run history, Results, the doctor's
+run window and the last answer. Show its count beside the last real run.
+
 **The token can quiet only a clean scheduled answer.** The trigger's first
 user turn carries the instruction, including on a manual run, keeping the
 cached prefix stable. `RunRecord::record_quiet_token` compares the whole
@@ -10964,8 +11007,8 @@ its own systemd timer.
 
 **The store follows the outbox's rules.** One TOML file per trigger (so
 `$EDITOR` and `git diff` work on it), temp-sibling-and-rename for every
-rewrite, an advisory flock for read-modify-write, and `runs.jsonl` as an
-append-only ledger beside the definitions (`trigger.rs`, `TriggerStore`).
+rewrite, an advisory flock for read-modify-write, and `runs.jsonl` as a
+ledger beside the definitions (only unchanged spans coalesce) (`trigger.rs`, `TriggerStore`).
 The per-trigger run lock (`TriggerStore::try_claim`) is a separate,
 non-blocking flock, so a hand edit never contends with a fire.
 

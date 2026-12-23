@@ -19,6 +19,7 @@ const SAYS = {
   waiting: 'is waiting for something',
   stopped: 'was stopped',
   skipped: 'was skipped',
+  unchanged: 'found no change',
   unknown: 'ended, and how is not recorded',
 };
 export const conclusionOf = (word) => (Object.hasOwn(SAYS, word) ? word : 'unknown');
@@ -38,11 +39,13 @@ export const startedBy = (word) => (Object.hasOwn(STARTER, word) ? STARTER[word]
 // "morning failed" — the owner's name for the run, then what happened.
 export function sentence(item) {
   const name = typeof item?.name === 'string' && item.name.trim() ? item.name.trim() : 'a run';
+  if (typeof item?.id === 'string' && item.id.startsWith('schedule-check:')) return `${name} failed three checks in a row. The schedule will keep running.`;
   return `${name} ${SAYS[conclusionOf(item?.conclusion)]}`;
 }
 
 // Several runs can share a chat. The bell names the run itself.
 export function hrefOf(item) {
+  if (typeof item?.id === 'string' && item.id.startsWith('schedule-check:')) return '#autopilot/schedules';
   return item?.id ? `#autopilot/${encodeURIComponent(item.id)}` : '#autopilot';
 }
 

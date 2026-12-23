@@ -152,4 +152,8 @@ assert.equal(ago('2026-11-20T09:00:00Z', now), '3 h ago');
 assert.equal(ago('2026-11-17T12:00:00Z', now), '3 d ago');
 assert.equal(ago('not a time', now), '');
 
+const brokenCheck = { id: 'schedule-check:basket:1', name: 'basket', conclusion: 'failed', detail: 'never show this' };
+assert.equal(sentence(brokenCheck), 'basket failed three checks in a row. The schedule will keep running.');
+assert.equal(hrefOf(brokenCheck), '#autopilot/schedules');
+
 console.log('notifications: ok');

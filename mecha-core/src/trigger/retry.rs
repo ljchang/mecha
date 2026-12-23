@@ -109,6 +109,10 @@ pub struct Attempt {
 }
 
 impl Attempt {
+    pub fn claim(&self) -> &RunLock {
+        &self._claim
+    }
+
     pub fn manual(name: &str, claim: RunLock) -> Self {
         Self {
             record: RunRecord::started(name, None, true),

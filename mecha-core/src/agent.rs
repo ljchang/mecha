@@ -316,6 +316,9 @@ pub struct RunContext {
     /// message claimed. Sticky, and readable after an error that leaves
     /// the caller without a RunOutcome.
     pub response_possible: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Positive evidence distinct from retry suppression (a mailbox claim,
+    /// cancellation or ambiguous transport error also prevents retry).
+    pub response_received: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The host's original run deadline, never extended by completion checks.
     pub completion_deadline: Option<tokio::time::Instant>,
     /// Cancels this run. `None` means it cannot be interrupted.
@@ -1122,6 +1125,7 @@ impl RunContext {
             budget: Budget::default(),
             budget_notice: false,
             completion_observer: None,
+            response_received: None,
             response_possible: None,
             completion_deadline: None,
             cancel: None,
@@ -3427,27 +3431,50 @@ impl Agent {
 
     /// Serve the same host channel without a model turn or a transcript.
     pub async fn run_wait_check(&self, wait: &crate::wait::Wait) -> crate::wait::CheckOutcome {
+        self.run_check(
+            &wait.id,
+            wait.check_program()?,
+            wait.taint,
+            Some(&wait.reach),
+        )
+        .await
+        .map(|(r, _)| r)
+    }
+
+    /// No provider request. A first sample also binds its reachable tools
+    /// to their servers and its standing grants to this workspace.
+    pub async fn run_check(
+        &self,
+        id: &str,
+        program: &str,
+        mut taint: Taint,
+        ceiling: Option<&crate::wait::CheckReach>,
+    ) -> Result<(crate::wait::Reading, crate::wait::CheckReach), crate::wait::Failure> {
         use crate::wait::Failure;
         let checker = self.wait_checker().ok_or(Failure::Unavailable)?;
-        let program = wait.check_program()?;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let host = crate::tool::code::HostCalls::new(tx, &wait.id, 0);
+        let host = crate::tool::code::HostCalls::new(tx, id, 0);
         // A new grant cannot silently widen a program written earlier.
         let mut cx = (*self.cx).clone();
         let mut grants = cx.tools.grants.standing_only().all();
-        grants.retain(|g| wait.check_roots.contains(&g.path));
+        if let Some(saved) = ceiling {
+            grants.retain(|g| saved.check_roots.contains(&g.path));
+        }
         cx.tools = Arc::new(ToolCtx {
             grants: crate::grant::Grants::standing(grants).reading_only(),
             ..(*cx.tools).clone()
         });
-        let mut taint = wait.taint;
         let mut trace = Vec::new();
         let mut blocked = 0;
         let mut pictures = RunPictures::default();
-        tokio::select! {
-            result = checker.run(program, &host, &cx.tools, Some(wait)) => result,
+        let reading = tokio::select! {
+            result = checker.run(program, &host, &cx.tools, ceiling) => result,
             () = self.serve_host_calls(&cx, &mut rx, &mut trace, &mut taint, &mut blocked, &mut pictures, None) => Err(Failure::Unavailable),
-        }
+        }?;
+        let reach = ceiling
+            .cloned()
+            .unwrap_or_else(|| crate::wait::CheckReach::capture(&cx.tools, &checker, &reading));
+        Ok((reading, reach))
     }
 
     /// Hold `code` to `profile` from now on: judged now, and again after
@@ -6545,6 +6572,11 @@ impl Agent {
         events: &Option<UnboundedSender<AgentEvent>>,
     ) -> Result<Completion> {
         let result = self.request_completion(cx, request, events).await;
+        if result.is_ok() {
+            if let Some(received) = &cx.response_received {
+                received.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         if let Some(seen) = &cx.response_possible {
             // Only the send/status boundary and a local refusal prove
             // nothing came back. An unclassified error can be mid-stream.
@@ -24504,6 +24536,8 @@ justification = "echo is off on this box"
             agent.provider = Arc::new(Disconnect(agent.provider_shared()));
             let mut cx = RunContext::clone(agent.context()).with_cancel(CancellationToken::new());
             let mut convo = Conversation::user("check the bin");
+            let received = Arc::new(std::sync::atomic::AtomicBool::default());
+            cx.response_received = Some(received.clone());
             fire.progress.observe(&mut cx);
             let error = agent.run_in(&cx, &mut convo, None).await.unwrap_err();
             fire.progress.ended(&cx, &convo);
@@ -24512,6 +24546,7 @@ justification = "echo is off on this box"
                 provider.seen.lock().unwrap().len(),
                 if retry { 1 } else { 2 }
             );
+            assert_eq!(received.load(std::sync::atomic::Ordering::Relaxed), !retry);
             fire.record.status = RunStatus::Error;
             fire.finish(&store, now);
             assert_eq!(store.retry_at(&fire.record, now).is_some(), retry);

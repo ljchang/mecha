@@ -4,7 +4,7 @@
 switch stops the clock and retries. Manual runs still work.
 
 **Addendum 2026-12-20.** The quiet token is built (§4, step 6).
-The no-model pre-check has no design yet and is not built.
+Schedule checks implement the no-model pre-check (TASK-WAITS-DESIGN §6).
 
 **Addendum 2026-12-19.** The owner dropped the rating in D2 (§9).
 Reading a result writes a separate read mark. Old verdicts still keep
@@ -309,7 +309,9 @@ there.
    run, run a schedule again or open Drafts from a run card. **Pause all**
    leaves runs in flight alone. Resume uses each schedule's `catch_up`.
 6. **Quiet token built.** `RunRecord::is_quiet` decides from the record.
-   **The no-model pre-check is undesigned and unbuilt.**
+   **No-model pre-check built.** Schedules can compare a short reading
+   before firing. An unchanged slot costs no model call and appears on
+   Schedules. A run that read outside content still cannot go quiet.
 7. **Active hours on notifications are built**, before that design's
    step 5, because every ask rings (W5 there). Other senders join the
    layer (mail, calendar, the outbox) if the owner wants them.

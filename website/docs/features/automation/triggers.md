@@ -46,6 +46,51 @@ The action is a **prompt**, never a command. Scheduled commands are what cron
 is for, and giving one a home here would mean re-answering how it gets
 confined and which environment it sees.
 
+## Only when something changes
+
+In **Autopilot → Schedules**, open a schedule or create one and select
+**Only when something changes**. Say what to watch and enter a short
+[code mode](/docs/features/automation/tasks#waiting-for-a-change) program. **Try it** shows one
+reading. Saving checks twice a second apart and refuses a program whose
+answers differ. Neither action runs the model or sets the baseline.
+
+For example, to watch a file called `count.txt` in the current workspace,
+enable code mode and run the following command.
+
+```bash
+mecha trigger add basket --schedule '*/5 * * * *' --workspace "$PWD" \
+  --tool fs_read --prompt 'Report the new count.' \
+  --watching 'Basket count' --program-file - <<'PYTHON'
+fs_read(path='count.txt').strip()
+PYTHON
+```
+
+Use a filename in place of `-` to read the program from a file.
+`mecha trigger show basket` shows the saved program. The same settings
+can go at the end of the trigger file.
+
+```toml
+[check]
+watching = "Basket count"
+program = "fs_read(path='count.txt').strip()"
+```
+
+The first scheduled check starts a run. Later checks start one when
+the trimmed text changes. That run receives the old and new text as
+quoted data. The schedule card counts consecutive unchanged checks.
+If a check fails, the schedule runs anyway and tells the model why.
+Three failures in a row ring the bell once. **Run now** and **Run
+again** bypass the check, as do `mecha trigger run basket` and its
+alias `mecha trigger --manual basket`. Pause all holds automatic checks too.
+
+Use plain file reads or admitted read-only MCP tools. Keep the program
+within 8 KiB and end with a string of 1–512 characters. Each check gets
+eight reads, 1 MiB of tool results and 30 seconds. Return just the part
+that matters. Provider reads can contact your accounts. Outside content
+can influence when the schedule runs. Checked schedules cannot browse.
+A run that read outside content cannot suppress its answer with the
+quiet token.
+
 ## Pause all
 
 Run `mecha trigger pause` or choose **Pause all** in Autopilot.

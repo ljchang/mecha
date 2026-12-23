@@ -73,6 +73,7 @@ pub enum Conclusion {
     Stopped,
     /// The slot was accounted for and no run happened.
     Skipped,
+    Unchanged,
     /// The record does not say, or says it in a word this build cannot
     /// name. Never read as done.
     #[serde(other)]
@@ -91,6 +92,7 @@ impl Conclusion {
             Conclusion::Incomplete => "incomplete",
             Conclusion::Stopped => "stopped",
             Conclusion::Skipped => "skipped",
+            Conclusion::Unchanged => "unchanged",
             Conclusion::Unknown => "unknown",
         }
     }
@@ -459,6 +461,7 @@ impl RunRecord {
             RunStatus::SkippedOverlap | RunStatus::SkippedStale => {
                 ending.conclusion = Conclusion::Skipped
             }
+            RunStatus::Unchanged => ending.conclusion = Conclusion::Unchanged,
             RunStatus::Unknown => ending.conclusion = Conclusion::Unknown,
             // The ledger's own counts say whether anything was refused.
             // Where they say nothing was, the rows could only agree, and

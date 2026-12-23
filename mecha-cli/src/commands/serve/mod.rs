@@ -79,7 +79,7 @@ mod review;
 mod web_memory;
 // The terminal review of a dashboard publish prints the same loader rows the
 // web outbox shows, from the same producer (review of #651).
-pub(crate) use review::dashboard_loaders;
+pub(crate) use review::{dashboard_loaders, json_child_exe, json_child_within};
 mod settings;
 mod skills;
 mod verdicts;
@@ -1420,6 +1420,11 @@ fn api() -> gate::Owned {
         // layer over the trigger store, core as Background is.
         .at("/api/jobs", Owner::Core, get(jobs::list))
         .at("/api/jobs/preview", Owner::Core, get(jobs::preview))
+        .at(
+            "/api/jobs/check",
+            Owner::Core,
+            axum::routing::post(jobs::try_check),
+        )
         .at(
             "/api/jobs/save",
             Owner::Core,
@@ -2788,6 +2793,7 @@ mod tests {
             ("/api/jobs", Owner::Core),
             ("/api/jobs/preview", Owner::Core),
             ("/api/jobs/save", Owner::Core),
+            ("/api/jobs/check", Owner::Core),
             ("/api/jobs/enabled", Owner::Core),
             ("/api/jobs/run", Owner::Core),
             ("/api/jobs/stop", Owner::Core),

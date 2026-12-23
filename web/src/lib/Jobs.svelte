@@ -2,7 +2,7 @@
   import { untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
   import { scheduleAction } from './run-actions.js';
-  import { lastOutcome } from './autopilot.js';
+  import { lastOutcome, checkSummary } from './autopilot.js';
   import { openChatHref, when } from './background.js';
   import { atIn, nextWords, OUTSIDE_WORDS, permissionWords, proposedChip, proposedWords, scheduleWords } from './jobs.js';
   import { takeJobDraft } from './job-handoff.js';
@@ -164,6 +164,13 @@
           <span class="when">{scheduleWords(j.schedule)} · {j.timezone}</span>
         </div>
         <h3>{j.name}</h3>
+        {#if j.check}
+          <details>
+            <summary>Watching <bdi>{j.check.watching}</bdi></summary>
+            <pre>{j.check.program}</pre>
+          </details>
+          {#if j.unchanged}<p class="mono">{checkSummary(j, atIn)}</p>{/if}
+        {/if}
         {#if j.description}<p>{j.description}</p>{/if}
         <p class="mono">
           {#if j.running}
@@ -213,6 +220,8 @@
   .when { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); margin-left: auto; }
   h3 { font-size: 14px; margin: 0; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
   p { margin: 0; font-size: 12.5px; color: var(--text-muted); line-height: 1.5; overflow-wrap: anywhere; }
+  details { font-size: 13px; overflow-wrap: anywhere; }
+  pre { white-space: pre-wrap; }
   p.mono { font-family: var(--mono); font-size: 11px; }
   .hazard { color: var(--hazard); }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }

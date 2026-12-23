@@ -592,7 +592,7 @@ pub(super) fn trigger_rows(
         }
         if matches!(
             r.status,
-            RunStatus::SkippedOverlap | RunStatus::SkippedStale
+            RunStatus::Unchanged | RunStatus::SkippedOverlap | RunStatus::SkippedStale
         ) {
             return true;
         }
@@ -641,7 +641,10 @@ pub(super) fn trigger_row(
         RunStatus::Waiting => (RunState::Waiting, None),
         // The ledger is a wire format: a newer build's status loads as
         // `Unknown`, and nothing reads it as done.
-        RunStatus::Unknown | RunStatus::SkippedOverlap | RunStatus::SkippedStale => (
+        RunStatus::Unknown
+        | RunStatus::Unchanged
+        | RunStatus::SkippedOverlap
+        | RunStatus::SkippedStale => (
             RunState::Unknown,
             Some("a status this build cannot name".into()),
         ),

@@ -365,6 +365,7 @@ impl Tool for Subagent {
             budget_notice: false,
             completion_observer: None,
             response_possible: None,
+            response_received: None,
             completion_deadline: None,
             // Cancelling the parent cancels the child with it: the child is
             // one of the parent's tool calls, and a Ctrl-C that left a

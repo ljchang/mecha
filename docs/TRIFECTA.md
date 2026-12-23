@@ -55,6 +55,25 @@ data and merges the stored taint into the existing conversation before
 the first turn. The usual interlock, staging and automatic wake limit
 apply. See [Task waits](ARCHITECTURE.md#task-waits).
 
+### A check can choose when a schedule starts a model
+
+A schedule's owner-written check can branch on private data at every
+cron slot. The read limits and provider disclosures above apply. A
+five-minute schedule permits 288 samples a day plus previews. Even a
+one-bit comparison can disclose a change through run timing or a
+configured notification. Outside mail can force repeated starts or
+hold a value constant. A broken check starts the run with a fixed
+reason. Three failures ring once. There is no task wake cap.
+
+The first reading arms the first run. A change quotes both readings
+as outside data and arms the union of their taint before the opening
+turn is recorded. Check errors conservatively arm both flags. A checked
+schedule withholds the browser. Ordinary interlock and outbox rules
+still apply, and an outside read prevents quiet output. Treat the
+private baseline, pending sample and transcript as sensitive. Preview
+returns the result to the owner only. A conversation cannot propose a
+check.
+
 ### A reply can choose when a task resumes
 
 Once the owner releases the staged mail, the person asked can choose

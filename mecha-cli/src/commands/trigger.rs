@@ -25,7 +25,9 @@ use mecha_core::notification::{Notification, NotificationStore};
 use mecha_core::questions::{ParkingAsker, QuestionStore, Resume};
 use mecha_core::session::{Record, RunConfig, Session, SessionMeta};
 use mecha_core::trigger::{Attempt, CatchUp, Due, RunRecord, RunStatus, Trigger, TriggerStore};
-use std::io::Write;
+use mecha_core::trigger::{CheckPlan, RunLock, ScheduleCheck};
+use mecha_core::wait::{CheckReach, Failure, Reading, CHECK_CHILD_TIMEOUT};
+use std::io::{Read, Write};
 use tokio_util::sync::CancellationToken;
 
 use crate::{setup, GlobalOpts};
@@ -42,6 +44,9 @@ pub struct Args {
 #[allow(clippy::large_enum_variant)]
 #[derive(clap::Subcommand, Debug)]
 pub enum Cmd {
+    /// Internal worker. The program and the schedule arrive on stdin.
+    #[command(hide = true)]
+    Check,
     /// List triggers, when each next fires, and how the last run went (default).
     List,
 
@@ -84,10 +89,11 @@ pub enum Cmd {
         count: usize,
     },
 
-    /// Run one trigger now, whatever its schedule says.
+    /// Run one trigger now, bypassing its schedule and any check.
     ///
     /// Recorded with no slot, so it does not count as the scheduled fire — a
     /// test run at noon must not cancel tomorrow's 07:00.
+    #[command(long_flag = "manual")]
     Run { name: String },
 
     /// Fire whatever is due and exit. The primitive: drive it from cron, a
@@ -156,6 +162,14 @@ pub struct AddArgs {
     #[arg(long)]
     pub prompt: String,
 
+    /// One line describing what a change would mean.
+    #[arg(long, requires = "program_file")]
+    pub watching: Option<String>,
+
+    /// Run only on change. Read the check program from a file or - for stdin.
+    #[arg(long, requires = "watching", value_name = "PATH")]
+    pub program_file: Option<std::path::PathBuf>,
+
     /// One line, shown under the trigger in `mecha trigger list`.
     #[arg(long)]
     pub description: Option<String>,
@@ -200,6 +214,11 @@ pub struct AddArgs {
 pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
     match args.cmd.unwrap_or(Cmd::List) {
         Cmd::List => list(),
+        Cmd::Check => {
+            let result = check_child().await.unwrap_or(Err(Failure::Unavailable));
+            println!("{}", serde_json::to_string(&result)?);
+            Ok(())
+        }
         Cmd::Pause => {
             println!("{}", pause_line(&open()?.pause()?));
             Ok(())
@@ -326,6 +345,9 @@ fn list() -> Result<()> {
             last,
             state
         );
+        if let Some(check) = &t.check {
+            println!("{:22}watching {}", "", check.watching);
+        }
         if let Some(d) = &t.description {
             println!("{:22}{d}", "");
         }
@@ -368,6 +390,13 @@ fn show(name: &str, last: bool) -> Result<()> {
         );
     }
     println!("  catch up    {}", t.catch_up);
+    if let Some(check) = &t.check {
+        println!(
+            "  watching    {}\n  program\n{}",
+            check.watching,
+            indent(&check.program)
+        );
+    }
     println!("  permission  {:?}", t.permission_mode);
     // Printed even when empty, on the same rule as the resolved workspace
     // below: "what does this run actually carry" must not be answered by a
@@ -554,6 +583,12 @@ fn print_run(r: &RunRecord) {
         r.trigger,
         r.status.as_str()
     );
+    if let Some(span) = &r.unchanged {
+        line.push_str(&format!(
+            " · checked {} times since {}",
+            span.count, span.since
+        ));
+    }
     if r.manual {
         line.push_str(" manual");
     }
@@ -638,6 +673,22 @@ fn add(global: &GlobalOpts, a: AddArgs) -> Result<()> {
     let prompt = setup::read_maybe_file(&a.prompt)?;
     let mut t = Trigger::new(&a.name, schedule, prompt);
 
+    if let (Some(watching), Some(path)) = (a.watching, a.program_file) {
+        let source: Box<dyn Read> = if path == std::path::Path::new("-") {
+            Box::new(std::io::stdin())
+        } else {
+            Box::new(
+                std::fs::File::open(&path)
+                    .with_context(|| format!("opening {}", path.display()))?,
+            )
+        };
+        let mut program = String::new();
+        source
+            .take((mecha_core::wait::PROGRAM_BYTES + 1) as u64)
+            .read_to_string(&mut program)?;
+        mecha_core::wait::validate_check(&watching, &program)?;
+        t.check = Some(ScheduleCheck { watching, program });
+    }
     t.description = a.description;
     t.skills = a.skills.clone();
     // Resolve the zone *now* and write it down. Leaving it implicit would mean
@@ -848,8 +899,9 @@ async fn tick(
                     );
                     continue;
                 };
-                fire(global, &store, t, attempt, stop).await?;
-                fired += 1;
+                if fire(global, &store, t, attempt, stop).await? {
+                    fired += 1;
+                }
             }
             // Written down rather than silently dropped: "why did I not get my
             // briefing" should be answerable from the ledger.
@@ -995,7 +1047,9 @@ async fn run_one(global: &GlobalOpts, name: &str) -> Result<()> {
         anyhow::bail!("`{name}` is already running");
     };
     // No slot: a manual run is evidence, not a fire.
-    fire(global, &store, &t, Attempt::manual(name, claim), None).await
+    fire(global, &store, &t, Attempt::manual(name, claim), None)
+        .await
+        .map(|_| ())
 }
 
 // -------------------------------------------------------------------- firing
@@ -1044,14 +1098,121 @@ pub(crate) fn live_writer_checked(session: &str) -> anyhow::Result<Option<String
     }
 }
 
-/// Run one trigger to completion and record what happened.
+type Sample = Result<(Reading, CheckReach), Failure>;
+
+/// Take the same gate as a task wait. A nonempty list limits reads. The
+/// interpreter itself is infrastructure, never a callable host function.
+fn check_options(t: &Trigger) -> Result<GlobalOpts> {
+    let mut opts = run_options(&GlobalOpts::default(), t);
+    if !opts.tools.is_empty() && !opts.tools.iter().any(|n| n == "code") {
+        opts.tools.push("code".into());
+    }
+    opts.no_code_library = true;
+    opts.no_browse = true;
+    opts.workspace = Some(match &t.workspace {
+        Some(w) => w.clone(),
+        None => mecha_core::work::ensure(&t.name)?,
+    });
+    Ok(opts)
+}
+
+async fn check_child() -> Result<Sample> {
+    // Keep the parent's lock even if the clock dies. Do not let a server
+    // or worker inherit it.
+    if let Ok(fd) = std::env::var("MECHA_CHECK_LOCK") {
+        let fd: i32 = fd.parse()?;
+        // SAFETY: set the close-on-exec flag on this inherited descriptor.
+        anyhow::ensure!(
+            unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != -1,
+            "check lock"
+        );
+    }
+    let (name, mut t, reach): (String, Trigger, Option<CheckReach>) =
+        serde_json::from_reader(std::io::stdin().lock())?;
+    t.name = name;
+    t.validate()?;
+    let opts = check_options(&t)?;
+    if let Some(saved) = &reach {
+        anyhow::ensure!(
+            saved.workspace() == opts.workspace.as_deref(),
+            "Check workspace moved"
+        );
+    }
+    let check = t.check.as_ref().context("No schedule check")?;
+    let prepared = setup::prepare_schedule_check(&opts, &check.program, reach.as_ref()).await?;
+    Ok(prepared
+        .agent
+        .run_check(
+            &t.name,
+            &check.program,
+            t.prompt_taint.unwrap_or_default(),
+            reach.as_ref(),
+        )
+        .await)
+}
+
+pub(super) async fn sample_check(
+    t: &Trigger,
+    reach: Option<&CheckReach>,
+    claim: &RunLock,
+) -> Sample {
+    use std::os::fd::{AsFd, AsRawFd};
+    let input = serde_json::to_string(&(&t.name, t, reach)).map_err(|_| Failure::Unavailable)?;
+    let mut cmd = tokio::process::Command::new(super::serve::json_child_exe());
+    cmd.args(["trigger", "check"]);
+    let fd = claim.as_fd().as_raw_fd();
+    cmd.env("MECHA_CHECK_LOCK", fd.to_string());
+    // SAFETY: fcntl is async-signal-safe. Only the forked child loses
+    // CLOEXEC and the borrow of claim spans the spawn.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    match super::serve::json_child_within(cmd, CHECK_CHILD_TIMEOUT.as_secs(), Some(&input)).await {
+        Ok(value) => serde_json::from_value(value).unwrap_or(Err(Failure::Unavailable)),
+        Err(e) if e.is::<tokio::time::error::Elapsed>() => Err(Failure::Timeout),
+        Err(_) => Err(Failure::Unavailable),
+    }
+}
+
 async fn fire(
     global: &GlobalOpts,
     store: &TriggerStore,
     t: &Trigger,
     mut attempt: Attempt,
     stop: Option<&CancellationToken>,
-) -> Result<()> {
+) -> Result<bool> {
+    let tz = t.tz(config_tz());
+    let mut plan = CheckPlan::load(store, t, &attempt.record, tz);
+    if let Ok(Some(check)) = &mut plan {
+        if check.needs_sample() {
+            let result = sample_check(t, check.reach(), attempt.claim()).await;
+            match check.sample(store, t, result) {
+                Ok(Some(bell)) => bell.post_best_effort(),
+                Ok(None) => {}
+                Err(e) => plan = Err(e),
+            }
+        }
+    }
+    let (check, opening) = match plan {
+        Ok(Some(check)) if check.unchanged() => {
+            store.record_unchanged(t, &mut attempt.record, tz, Utc::now())?;
+            return Ok(false);
+        }
+        Ok(Some(check)) => {
+            let opening = check.opening(t);
+            (Some(check), opening)
+        }
+        Ok(None) => (None, Default::default()),
+        Err(_) => {
+            eprintln!("mecha: could not save or load check state for {}", t.name);
+            (None, CheckPlan::failure(Failure::Unavailable))
+        }
+    };
     let record = &mut attempt.record;
     eprintln!("mecha: firing `{}`", t.name);
     // Advisory state for anything that displays "is it running" — never the
@@ -1085,7 +1246,21 @@ async fn fire(
         None
     };
 
-    let ran = run_agent(global, store, t, &mut attempt, carried, stop).await;
+    let mut user = first_turn(&t.prompt, carried);
+    let (taint, block) = opening;
+    if let Some(block) = block {
+        user.content.push(mecha_core::Block::text(block));
+    }
+    let ran = run_agent(
+        global,
+        store,
+        t,
+        &mut attempt,
+        (user, taint),
+        check.as_ref(),
+        stop,
+    )
+    .await;
     let record = &mut attempt.record;
     if let Some(notice) = settle(t, record, ran, asked_question) {
         record.notify_error = notify(t, &workspace_of(t), &notice);
@@ -1097,7 +1272,12 @@ async fn fire(
     store.clear_running(&t.name);
     store.append_run(&attempt.record)?;
     post_notification(&attempt.record);
-    Ok(())
+    if let Some(check) = check {
+        if check.commit(store, t).is_err() {
+            eprintln!("mecha: could not advance the baseline for {}", t.name);
+        }
+    }
+    Ok(true)
 }
 
 /// Tell the owner about a run that concluded in a way that needs them
@@ -1447,7 +1627,7 @@ fn first_taint(t: &Trigger, first: &Message) -> mecha_core::agent::Taint {
 /// not start.
 fn open_run(session: &Session, convo: &mut Conversation, t: &Trigger, user: Message) -> Result<()> {
     convo.taint.merge(first_taint(t, &user));
-    if t.prompt_taint.is_some() {
+    if t.prompt_taint.is_some() || t.check.is_some() {
         session.append(&Record::Taint(convo.taint))?;
     }
     convo.push(user.clone());
@@ -1501,7 +1681,8 @@ async fn run_agent(
     store: &TriggerStore,
     t: &Trigger,
     attempt: &mut Attempt,
-    carried: Option<String>,
+    (user, check_taint): (Message, mecha_core::agent::Taint),
+    check: Option<&CheckPlan>,
     stop: Option<&CancellationToken>,
 ) -> Result<String> {
     // The global config only — a scheduled run must not inherit the tool
@@ -1674,7 +1855,8 @@ async fn run_agent(
     // model's. What the trigger serves further up — its optional charter
     // `serves` — stays on the trigger file and is read from there.
     super::run::seed_goal_anchor(&mut convo, trigger_goal, Some(&session))?;
-    open_run(&session, &mut convo, t, first_turn(&t.prompt, carried))?;
+    convo.taint.merge(check_taint);
+    open_run(&session, &mut convo, t, user)?;
     let recorded = convo.messages.clone();
 
     // The timeout cancels rather than aborts: the run stops at the next safe
@@ -1766,6 +1948,9 @@ async fn run_agent(
         })
     };
 
+    if let Some(check) = check {
+        check.observe(&mut cx);
+    }
     progress.observe(&mut cx);
     let outcome = match attempt.check_retry(store, Utc::now()) {
         Ok(()) => prepared.agent.run_in(&cx, &mut convo, None).await,
@@ -2039,6 +2224,150 @@ mod tests {
 
     use super::*;
     use clap::CommandFactory;
+
+    #[test]
+    fn cli_takes_programs_only_from_files_or_stdin() {
+        use clap::Parser;
+        for verb in ["run", "--manual"] {
+            let cli = crate::Cli::try_parse_from(["mecha", "trigger", verb, "basket"]).unwrap();
+            assert!(matches!(
+                cli.command,
+                crate::Command::Trigger(Args {
+                    cmd: Some(Cmd::Run { .. })
+                })
+            ));
+        }
+        let parse = |args: &[&str]| {
+            crate::Cli::try_parse_from(
+                [
+                    "mecha",
+                    "trigger",
+                    "add",
+                    "basket",
+                    "--schedule",
+                    "@hourly",
+                    "--prompt",
+                    "Count",
+                ]
+                .into_iter()
+                .chain(args.iter().copied()),
+            )
+        };
+        assert!(parse(&["--watching", "the count"]).is_err());
+        assert!(parse(&["--program-file", "count.py"]).is_err());
+        assert!(parse(&["--watching", "the count", "--program", "'six'"]).is_err());
+        for file in ["count.py", "-"] {
+            parse(&["--watching", "the count", "--program-file", file]).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn only_an_equal_reading_stops_before_model_setup() {
+        let home = crate::testenv::HomeGuard::new("schedule-fire");
+        // The first operation of run_agent fails, before any provider.
+        std::fs::write(home.dir.join("config.toml"), "[invalid").unwrap();
+        assert!(mecha_core::config::Config::load_global().is_err());
+        let store = TriggerStore::open_default().unwrap();
+        let mut t = morning();
+        t.timezone = Some("UTC".into());
+        t.check = Some(ScheduleCheck {
+            watching: "the count".into(),
+            program: "'six'".into(),
+        });
+        store.save(&t, false).unwrap();
+        let first: DateTime<Utc> = "2031-05-02T07:00:00Z".parse().unwrap();
+        let sample = |value: &str| {
+            Ok((
+                Reading {
+                    text: value.into(),
+                    tools: vec![],
+                    taint: Default::default(),
+                },
+                CheckReach::default(),
+            ))
+        };
+        let mut cx = RunContext::new(
+            Default::default(),
+            std::sync::Arc::new(mecha_core::tool::ModeApprover {
+                mode: PermissionMode::ReadOnly,
+            }),
+        );
+        for (i, reading) in [
+            sample("six"),
+            sample("six"),
+            sample("seven"),
+            Err(Failure::Timeout),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let now = first + chrono::Duration::days(i as i64);
+            let attempt = store
+                .scheduled(&t, store.last_scheduled().unwrap().get(&t.name), now, None)
+                .claim(&store, &t, now, None)
+                .unwrap()
+                .unwrap();
+            let mut plan = CheckPlan::load(&store, &t, &attempt.record, chrono_tz::UTC)
+                .unwrap()
+                .unwrap();
+            plan.sample(&store, &t, reading).unwrap();
+            if i == 0 {
+                // Seed the first successful run. The rest exercise a clock
+                // restarting between sampling and dispatching a slot.
+                plan.observe(&mut cx);
+                cx.response_received
+                    .as_ref()
+                    .unwrap()
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                store.append_run(&attempt.record).unwrap();
+                plan.commit(&store, &t).unwrap();
+                continue;
+            }
+            let ran = fire(&GlobalOpts::default(), &store, &t, attempt, None)
+                .await
+                .unwrap();
+            assert_eq!(ran, i != 1);
+            let rows = store.runs().unwrap();
+            assert_eq!(rows.len(), i + 1);
+            assert_eq!(
+                rows[i].status,
+                if ran {
+                    RunStatus::Error
+                } else {
+                    RunStatus::Unchanged
+                }
+            );
+            assert!(rows[i].session_id.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_schedule_check_gets_only_its_own_read_tools_and_workspace() {
+        let _home = crate::testenv::HomeGuard::new("schedule-read");
+        let workspace = mecha_core::testdir::TestDir::new("schedule-files");
+        let mut t = morning();
+        t.workspace = Some(workspace.canonicalize().unwrap());
+        t.no_mcp = true;
+        t.check = Some(ScheduleCheck {
+            watching: "the count".into(),
+            program: "'six'".into(),
+        });
+        for limited in [true, false] {
+            t.tools = if limited {
+                vec!["fs_list".into()]
+            } else {
+                vec![]
+            };
+            let opts = check_options(&t).unwrap();
+            assert!(
+                opts.no_code_library && opts.no_browse && opts.global_config_only && opts.read_only
+            );
+            let tools = setup::prepare_tools(&opts, false).await.unwrap();
+            assert_eq!(tools.workspace, *t.workspace.as_ref().unwrap());
+            assert!(tools.registry.get("fs_list").is_some());
+            assert_eq!(tools.registry.get("fs_read").is_none(), limited);
+        }
+    }
 
     #[test]
     fn scheduled_browse_requires_the_owners_prompt_and_no_carry() {
@@ -2326,12 +2655,13 @@ mod tests {
         let src = include_str!("trigger.rs");
         let body = &src[src.find("async fn run_agent(").unwrap()..];
         let opened = body
-            .find("open_run(&session, &mut convo, t, first_turn(")
+            .find("open_run(&session, &mut convo, t, user)")
             .expect("run_agent opens its run through open_run");
         let ran = body
             .find("prepared.agent.run_in(&cx, &mut convo, None)")
             .unwrap();
-        assert!(opened < ran);
+        let armed = body.find("convo.taint.merge(check_taint)").unwrap();
+        assert!(armed < opened && opened < ran);
     }
 
     const CLEAN: Option<mecha_core::agent::Taint> = Some(mecha_core::agent::Taint {
