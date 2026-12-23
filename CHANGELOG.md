@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Deleting a conversation no longer stops task waits and follow-ups.**
+  A wait that conversation had set was left without its session, and one
+  file mecha could not read held up every other. The wait now goes with
+  the conversation, a file that cannot be read is skipped with a warning,
+  and `mecha doctor` names it.
+
 - **mecha can set a wait for a time without guessing where the time goes.**
   Each kind of task wait now has its own named field, and a refusal names
   the field. A check whose result changes by itself, such as one that

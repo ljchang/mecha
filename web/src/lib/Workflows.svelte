@@ -66,6 +66,9 @@
 
 {#if error}<p class="err" role="alert">{error}</p>{/if}
 {#if !today && !error}<div class="empty">Reading your workflows…</div>{/if}
+{#if today?.unreadable?.length}
+  <p class="err" role="alert">{today.unreadable.length === 1 ? 'One task’s record' : `${today.unreadable.length} tasks’ records`} could not be read, so this list is not complete. mecha doctor names {today.unreadable.length === 1 ? 'it' : 'them'}.</p>
+{/if}
 {#if today}
   {#each groups as g (g.key)}
     <section aria-label={g.label}>
