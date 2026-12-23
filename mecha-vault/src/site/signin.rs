@@ -26,6 +26,12 @@ const MOST: usize = 40;
 /// to say, and each costs two questions.
 const FRAMES: usize = 30;
 
+/// Whether a page shows a password field, in an open shadow root as well.
+pub(super) const ASKS: &str = "(() => { const has = (r) => \
+    [...r.querySelectorAll('input[type=password]')].some(i => i.getClientRects().length) || \
+    [...r.querySelectorAll('*')].some(e => e.shadowRoot && has(e.shadowRoot)); \
+    return has(document); })()";
+
 /// Finds what can be filled and pressed, in the order it is on the page,
 /// through open shadow roots too.
 const FIND: &str = r#"(() => {
@@ -193,9 +199,7 @@ impl View {
         for frame in frames.iter().skip(1) {
             let asked = async {
                 let context = self.world(session, frame).await?;
-                let asks = "[...document.querySelectorAll('input[type=password]')]\
-                            .some(i => i.getClientRects().length > 0)";
-                let params = json!({"expression": asks, "contextId": context});
+                let params = json!({"expression": ASKS, "contextId": context});
                 self.ask(session, "Runtime.evaluate", params).await
             };
             let none = asked
@@ -211,6 +215,8 @@ impl View {
     /// What the page on top has to fill in. Refused on a page that has been
     /// given a value.
     pub async fn read_sign_in(&self) -> Result<Reading> {
+        // A reading that fails leaves none, and not the one before it.
+        self.signing().read = None;
         let session = self.driven().await?;
         let (frames, document) = self.frames(&session).await?;
         if document.is_empty() {

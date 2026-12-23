@@ -430,7 +430,7 @@ async fn signing_in() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
                     // Says what is typed into it, as a page may, and stays.
                     "/echo" => (
                         "",
-                        r#"<title>Acme</title><label>Email <input id=n name=user></label>
+                        r#"<title>Acme</title><p>me@example.org</p><label>Email <input id=n name=user></label>
 <div id=h></div><button onclick="fetch('/sent')">Sign in</button>
 <script>const s = h.attachShadow({mode: 'open'}); s.innerHTML = '<input type=password placeholder=Password>';
 for (const i of [n, s.firstChild]) i.oninput = (e) => fetch('/typed?' + e.isTrusted + i.value);</script>"#
@@ -606,6 +606,8 @@ async fn a_password_goes_only_where_it_is_for_and_is_never_read_back() {
         ("password", "Password")
     );
     assert_eq!(page.presses[0].text, "Sign in");
+    // Its password field is in a shadow root, and it still asks for one.
+    assert!(!view.look((400, 640)).await.unwrap().signed_in);
     let whole = |name, password| Form {
         name: Some(name),
         password: Some(password),
@@ -651,6 +653,24 @@ async fn a_password_goes_only_where_it_is_for_and_is_never_read_back() {
     read(&view, 1).await;
     assert!(!view.look((400, 640)).await.unwrap().signed_in);
     view.end().await.unwrap();
+
+    // A code goes in either kind of field: some sites hide it.
+    for at in [0, 1] {
+        let view = start("/echo").await;
+        read(&view, 2).await;
+        let form = Form {
+            code: Some(at),
+            press: Some(0),
+            ..Form::default()
+        };
+        let mut with = values(&base);
+        with.code = Some("287082");
+        view.fill(&form, &with).await.unwrap();
+        view.end().await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let codes = typed().iter().filter(|t| t.ends_with("true287082")).count();
+    assert_eq!(codes, 2);
 
     // A page says how many frames it has, and not how many are read.
     let view = start("/many").await;

@@ -305,11 +305,10 @@ impl View {
     /// and it is the one that knows.
     async fn names_the_account(&self, session: &str) -> Result<bool> {
         let account = serde_json::to_string(&self.place.account.to_lowercase())?;
+        let asks = super::signin::ASKS;
         let asks = format!(
             "(() => {{ const b = document.body; if (!b) return false; \
-             const field = [...document.querySelectorAll('input[type=password]')] \
-             .some(i => i.getClientRects().length); \
-             return !field && b.innerText.toLowerCase().includes({account}); }})()"
+             return !{asks} && b.innerText.toLowerCase().includes({account}); }})()"
         );
         let said = self
             .ask(session, "Runtime.evaluate", json!({"expression": asks}))
