@@ -30,6 +30,7 @@ pub mod accounts;
 pub mod attach;
 pub mod client;
 pub mod definition;
+pub mod enrolled;
 mod entry;
 pub mod fetch;
 pub mod month;

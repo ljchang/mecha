@@ -22,9 +22,9 @@ pre { margin: 0 0 .75rem; font: 14px/1.5 ui-monospace, monospace; white-space: p
 button { font: inherit; min-height: 44px; padding: .5rem 1rem; margin: 0 .5rem .5rem 0; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); cursor: pointer; }
 button.main, form button { background: var(--act); border-color: var(--act); color: var(--act-ink); }
 button:disabled { opacity: .5; cursor: default; }
-button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
 details { margin-top: 1rem; }
 summary { cursor: pointer; padding: .5rem 0; }
 label { display: block; margin: 0 0 .75rem; }
-input { display: block; width: 100%; font: inherit; min-height: 44px; padding: .5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
+input, textarea { display: block; width: 100%; font: inherit; min-height: 44px; padding: .5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
 #invited { font-size: 1.1rem; }

@@ -41,6 +41,21 @@
         <button>Add</button>
       </form>
     </details>
+    <h2>Sites</h2>
+    <div id="sites"></div>
+    <details id="siting">
+      <summary>Set up a site</summary>
+      <form id="site">
+        <label>Its short name, the same as its password's <input id="site-name" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="acme" required></label>
+        <label>The full address to start at <input id="site-start" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <label>Its other addresses, one a line. Its sign-in page may be on one <textarea id="site-hosts" rows="3" autocapitalize="off" spellcheck="false" placeholder="login.acme.example"></textarea></label>
+        <label>Addresses its pages load pictures and scripts from, one a line <textarea id="site-assets" rows="3" autocapitalize="off" spellcheck="false" placeholder="*.acme-static.example"></textarea></label>
+        <label>The account name it shows when you are signed in <input id="site-account" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <p>Its browser reaches these addresses and nothing else.</p>
+        <button>Look it over</button>
+      </form>
+    </details>
+    <div id="review"></div>
     <h2>Passkeys</h2>
     <div id="passkeys"></div>
     <button id="invite">Set up another device</button>

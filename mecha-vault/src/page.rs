@@ -23,6 +23,7 @@
 //!   entry made anew in between is not the one approved.
 
 use crate::definition::Definitions;
+use crate::enrolled::Site;
 use crate::entry::{Digest, Handle, Invalid, Kind, NewEntry};
 use crate::passkey::{enrolled, proven, Challenge, Enrolment, Page, Signed};
 use crate::proto::{Request as Asks, Response as Answer};
@@ -90,6 +91,15 @@ pub enum Act {
     },
     Remove {
         handle: Handle,
+        shown: Digest,
+    },
+    /// `shown` is the site under that name now, which this replaces.
+    Site {
+        site: Site,
+        shown: Option<Digest>,
+    },
+    DropSite {
+        name: String,
         shown: Digest,
     },
     /// A code for another device.
@@ -406,6 +416,14 @@ impl Door {
                 store.remove(&handle)?;
                 Ok(json!({ "done": "removed" }))
             }
+            Act::Site { site, shown } => {
+                store.enrol_site(site, shown.as_ref())?;
+                Ok(json!({ "done": "enrolled" }))
+            }
+            Act::DropSite { name, shown } => {
+                store.drop_site(&name, &shown)?;
+                Ok(json!({ "done": "dropped" }))
+            }
             Act::Invite => {
                 let code = self.invite().map_err(|why| Refused::new(500, why))?;
                 Ok(json!({ "code": code }))
@@ -489,7 +507,12 @@ fn listing(store: &Store, definitions: &Definitions) -> Result<Value, Refused> {
         .map(|k| json!({ "id": k.key.id, "name": k.name, "at": words::date(k.at) }))
         .collect();
     unreadable.sort();
-    Ok(json!({ "entries": entries, "unreadable": unreadable, "passkeys": keys }))
+    let sites: Vec<_> = store
+        .sites()?
+        .iter()
+        .map(|s| json!({ "site": s, "says": words::describe_site(s), "shown": s.digest() }))
+        .collect();
+    Ok(json!({ "entries": entries, "sites": sites, "unreadable": unreadable, "passkeys": keys }))
 }
 
 #[derive(Deserialize)]
@@ -515,6 +538,11 @@ struct Finish {
 
 fn read<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Refused> {
     serde_json::from_slice(body).map_err(|_| Refused::new(400, "that request cannot be read"))
+}
+
+/// The same, with what was wrong: it is the owner's own form, read back.
+fn read_said<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Refused> {
+    serde_json::from_slice(body).map_err(|e| Refused::new(400, e.to_string()))
 }
 
 const HTML: &str = include_str!("page/index.html");
@@ -613,7 +641,11 @@ impl Door {
             }
             "/api/enrol/finish" => self.enrol_finish(service, read(&body)?)?,
             "/api/begin" => {
-                let act: Act = read(&body)?;
+                let act: Act = read_said(&body)?;
+                // Said before the passkey is asked for.
+                if let Act::Site { site, .. } = &act {
+                    site.check().map_err(|e| Refused::new(400, e.to_string()))?;
+                }
                 // Opening is the one act that can be asked for unopened.
                 if act != Act::Open {
                     self.is_open(token.as_ref())?;
@@ -622,6 +654,12 @@ impl Door {
                 self.ask(Asking::Act(act), &digest)?
             }
             "/api/finish" => self.finish(service, read(&body)?)?,
+            "/api/site" => {
+                self.is_open(token.as_ref())?;
+                let site: Site = read_said(&body)?;
+                site.check().map_err(|e| Refused::new(400, e.to_string()))?;
+                json!({ "says": words::describe_site(&site) })
+            }
             "/api/add" => add(service, entry.as_ref(), body)?,
             "/api/listing" => {
                 self.is_open(token.as_ref())?;

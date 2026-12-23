@@ -106,8 +106,55 @@ async function add() {
   return said.added;
 }
 
+const lines = (id) => $(id).value.split("\n").map((l) => l.trim().toLowerCase()).filter(Boolean);
+
+// The site as the form says it. The host it starts at is always its own.
+function siteFrom() {
+  const start = new URL($("site-start").value.trim());
+  return {
+    name: $("site-name").value.trim(),
+    start: origin(start.href),
+    path: start.pathname,
+    hosts: [...new Set([start.hostname, ...lines("site-hosts")])],
+    assets: [...new Set(lines("site-assets"))],
+    account: $("site-account").value.trim(),
+  };
+}
+
+// Shown in the vault's own words, for the owner to read before signing.
+async function review(site, shown) {
+  const { says } = await ask("/api/site", site);
+  const card = element("div", "", "card");
+  card.append(element("pre", says));
+  if (shown) card.append(element("p", "This replaces the site as it is now."));
+  card.append(button("Enrol this site", async () => {
+    await sign({ act: "site", site, shown });
+    $("site").reset();
+    $("siting").open = false;
+    $("review").replaceChildren();
+    await show();
+    say(`Enrolled ${site.name}.`);
+  }, "main"));
+  $("review").replaceChildren(card);
+  card.scrollIntoView({ block: "nearest" });
+}
+
+function edit(site) {
+  $("site-name").value = site.name;
+  $("site-start").value = site.start + site.path;
+  $("site-hosts").value = site.hosts.join("\n");
+  $("site-assets").value = site.assets.join("\n");
+  $("site-account").value = site.account;
+  $("siting").open = true;
+  $("site-name").focus();
+}
+
 function close() {
   token = null;
+  $("site").reset();
+  $("siting").open = false;
+  $("review").replaceChildren();
+  $("sites").replaceChildren();
   // A password half typed is not left in a closed page.
   $("add").reset();
   $("adding").open = false;
@@ -133,8 +180,11 @@ function button(text, act, name) {
   return made;
 }
 
+let enrolled = [];
+
 async function show() {
-  const { entries, passkeys, unreadable } = await ask("/api/listing");
+  const { entries, sites, passkeys, unreadable } = await ask("/api/listing");
+  enrolled = sites;
   const cards = entries.map((entry) => {
     const card = element("div", "", "card");
     card.append(element("pre", entry.says));
@@ -158,6 +208,19 @@ async function show() {
   for (const why of unreadable) cards.push(element("p", why, "why"));
   if (!cards.length) cards.push(element("p", "The vault holds no entries."));
   $("entries").replaceChildren(...cards);
+  const shownSites = sites.map(({ site, says, shown }) => {
+    const card = element("div", "", "card");
+    card.append(element("pre", says));
+    card.append(button("Change", async () => edit(site)));
+    card.append(button("Remove", async () => {
+      await sign({ act: "drop_site", name: site.name, shown });
+      await show();
+      say(`Removed the site ${site.name}.`);
+    }));
+    return card;
+  });
+  if (!sites.length) shownSites.push(element("p", "No site is set up."));
+  $("sites").replaceChildren(...shownSites);
   $("passkeys").replaceChildren(...passkeys.map(({ id, name, at }) => {
     const card = element("div", "", "card");
     card.append(element("p", `${name}, set up ${at}`));
@@ -213,6 +276,15 @@ $("add").addEventListener("submit", (event) => {
     $("adding").open = false;
     await show();
     say(`Added ${added}. Approve it to let the vault use it.`);
+  });
+});
+
+$("site").addEventListener("submit", (event) => {
+  event.preventDefault();
+  run(async () => {
+    const site = siteFrom();
+    const now = enrolled.find((e) => e.site.name === site.name);
+    await review(site, now ? now.shown : null);
   });
 });
 

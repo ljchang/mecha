@@ -242,6 +242,140 @@ async fn a_password_is_added_on_the_page_and_never_comes_back() {
     assert_eq!(files, 2, "the entry and the passkeys");
 }
 
+/// A site is enrolled, changed and dropped by a signature over the whole of
+/// it, and over what it replaces.
+#[tokio::test]
+async fn a_site_is_enrolled_as_it_was_shown() {
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site(tmp.path()).await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let acme = json!(crate::enrolled::tests::acme());
+    let (status, said) = site.ask("/api/site", &token, &acme).await;
+    assert_eq!(status, 200, "{said}");
+    let says = said["says"].as_str().unwrap();
+    for shown in [
+        "login.acme.example",
+        "*.cdn.example",
+        "/billing",
+        "me@example.org",
+    ] {
+        assert!(says.contains(shown), "{shown}: {says}");
+    }
+    assert_eq!(site.ask("/api/site", "", &acme).await.0, 401);
+    let enrol = |site: &Value, shown: Value| json!({ "act": "site", "site": site, "shown": shown });
+    assert_eq!(
+        site.ask("/api/begin", "", &enrol(&acme, Value::Null))
+            .await
+            .0,
+        401
+    );
+    let stranger = device(b"stranger");
+    let (status, _) = site.act(&stranger, &token, enrol(&acme, Value::Null)).await;
+    assert_eq!(status, 403);
+    assert_eq!(site.listing(&token).await["sites"], json!([]));
+
+    let (status, said) = site.act(&phone, &token, enrol(&acme, Value::Null)).await;
+    assert_eq!(status, 200, "{said}");
+    let listed = site.listing(&token).await["sites"][0].clone();
+    assert_eq!(
+        (&listed["site"], listed["says"].as_str()),
+        (&acme, Some(says))
+    );
+
+    // Again as if there were none, with a host more: it is not replaced
+    // by an owner who was not shown it.
+    let mut wider = acme.clone();
+    wider["hosts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("elsewhere.example"));
+    let (status, _) = site.act(&phone, &token, enrol(&wider, Value::Null)).await;
+    assert_eq!(status, 409);
+    let (status, _) = site
+        .act(&phone, &token, enrol(&wider, listed["shown"].clone()))
+        .await;
+    assert_eq!(status, 200);
+    let drop = |shown: &Value| json!({ "act": "drop_site", "name": "acme", "shown": shown });
+    let (status, _) = site.act(&phone, &token, drop(&listed["shown"])).await;
+    assert_eq!(status, 409, "it is no longer the one that was shown");
+    let now = site.listing(&token).await["sites"][0]["shown"].clone();
+    assert_eq!(site.act(&phone, &token, drop(&now)).await.0, 200);
+    assert_eq!(site.listing(&token).await["sites"], json!([]));
+
+    // Refused before the passkey is asked for.
+    let mut off = acme;
+    off["start"] = json!("https://elsewhere.example");
+    let (status, said) = site
+        .ask("/api/begin", &token, &enrol(&off, Value::Null))
+        .await;
+    assert_eq!(status, 400);
+    assert!(said["error"]
+        .as_str()
+        .unwrap()
+        .contains("not one of its hosts"));
+}
+
+/// A site that does not fit is refused and the ones there stay readable;
+/// and one list's file is not the other's.
+#[test]
+fn a_list_of_sites_that_is_full_is_still_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(&tmp.path().join("v"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+    let label = "a".repeat(60);
+    let hosts = |n: usize| -> Vec<_> {
+        (0..n)
+            .map(|i| {
+                let host = format!("*.h{i}.{label}.{label}.{label}.example");
+                crate::entry::HostPattern::parse(&host).unwrap()
+            })
+            .collect()
+    };
+    let mut widest = crate::enrolled::tests::acme();
+    widest.hosts.extend(hosts(crate::enrolled::MAX_HOSTS - 2));
+    widest.assets = (0..crate::enrolled::MAX_HOSTS)
+        .map(|i| {
+            let host = format!("*.a{i}.{label}.{label}.{label}.example");
+            crate::entry::HostPattern::parse(&host).unwrap()
+        })
+        .collect();
+    widest.path = format!("/{}", "p".repeat(499));
+    widest.account = "\u{10348}".repeat(200);
+    let named = |site: &crate::enrolled::Site, i: usize| {
+        let mut site = site.clone();
+        site.name = format!("site-{i}");
+        site
+    };
+    let mut kept = 0;
+    while store.enrol_site(named(&widest, kept), None).is_ok() {
+        kept += 1;
+    }
+    assert!(kept >= 5, "{kept}");
+    assert_eq!(store.sites().unwrap().len(), kept);
+    let usual = Store::open(&tmp.path().join("u"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+    for i in 0..crate::store::MAX_SITES {
+        let site = named(&crate::enrolled::tests::acme(), i);
+        usual.enrol_site(site, None).unwrap();
+    }
+    let one_more = crate::enrolled::tests::acme();
+    assert!(usual.enrol_site(one_more, None).is_err());
+    assert_eq!(usual.sites().unwrap().len(), crate::store::MAX_SITES);
+
+    // Empty lists look alike but for their names, and are not each other's.
+    let other = Store::open(&tmp.path().join("w"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+    let site = crate::enrolled::tests::acme();
+    other.enrol_site(site.clone(), None).unwrap();
+    other.drop_site("acme", &site.digest()).unwrap();
+    std::fs::copy(
+        other.dir().join("sites.json"),
+        other.dir().join("passkeys.json"),
+    )
+    .unwrap();
+    assert!(other.sites().unwrap().is_empty());
+    assert!(other.passkeys().is_err());
+}
+
 /// Anyone may ask to open. However often they do, a prompt the owner is
 /// answering for something else is still good.
 #[tokio::test]
