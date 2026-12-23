@@ -70,7 +70,7 @@ impl MutationFailureKind {
                 Self::Environment
             }
             MailError::InvalidInput(_) | MailError::ApiError { .. } => Self::Action,
-            MailError::ParseError(_) => Self::Unknown,
+            MailError::ParseError(_) | MailError::NotSent(_) => Self::Unknown,
         }
     }
     fn combine(self, other: Self) -> Self {
@@ -492,22 +492,28 @@ async fn send_with_files(
     html: &str,
     files: &[OutFile],
 ) -> Result<Option<crate::types::SentMail>, MailError> {
-    let (draft, created) = match &what {
-        Outgoing::New(message) => {
-            let made = ops.create_draft(message).await?;
-            let id = made["id"]
-                .as_str()
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| MailError::ParseError("creating the draft returned no id".into()))?;
-            (id.to_string(), Some(made))
-        }
-        Outgoing::Reply {
-            message_id,
-            reply_all: true,
-            ..
-        } => (ops.create_reply_all(message_id).await?, None),
-        Outgoing::Reply { message_id, .. } => (ops.create_reply(message_id).await?, None),
-    };
+    let prepared = async {
+        Ok::<_, MailError>(match &what {
+            Outgoing::New(message) => {
+                let made = ops.create_draft(message).await?;
+                let id = made["id"]
+                    .as_str()
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(|| {
+                        MailError::ParseError("creating the draft returned no id".into())
+                    })?;
+                (id.to_string(), Some(made))
+            }
+            Outgoing::Reply {
+                message_id,
+                reply_all: true,
+                ..
+            } => (ops.create_reply_all(message_id).await?, None),
+            Outgoing::Reply { message_id, .. } => (ops.create_reply(message_id).await?, None),
+        })
+    }
+    .await;
+    let (draft, created) = prepared.map_err(MailError::before_sending)?;
     let outcome = async {
         let read = if let Outgoing::Reply { only, .. } = &what {
             // The reply draft already quotes the message it answers: the
@@ -551,7 +557,7 @@ async fn send_with_files(
     }
     // Never delete a possibly sent message, especially with an immutable id.
     // Only the delivery client may retry a definite refusal of this draft.
-    let sent = outcome?;
+    let sent = outcome.map_err(MailError::before_sending)?;
     ops.send_draft(&draft).await?;
     Ok(sent)
 }
@@ -763,11 +769,7 @@ impl DraftReply for OutlookProvider {
     }
 
     async fn send_draft(&self, draft: &str) -> Result<(), MailError> {
-        let request = crate::http::delivery()
-            .post(format!("{GRAPH}/me/messages/{}/send", urlencode(draft)))
-            .bearer_auth(&self.access_token)
-            .header(reqwest::header::CONTENT_LENGTH, "0");
-        let resp = crate::http::send_delivery(request).await?;
+        let resp = crate::http::send_delivery(self.send_draft_request(draft)).await?;
         self.ok_or_err(resp).await
     }
 
@@ -804,10 +806,18 @@ impl OutlookProvider {
     }
 
     fn request(&self, method: reqwest::Method, url: &str) -> reqwest::RequestBuilder {
-        let request = self
-            .client
-            .request(method, url)
-            .bearer_auth(&self.access_token);
+        self.with_id_mode(self.client.request(method, url))
+    }
+
+    /// [`Self::request`] over the client that never repeats a delivery. The
+    /// id mode is the provider's, not the client's: a draft made in one mode
+    /// is not found by a send in the other (review of #1218).
+    fn delivery_request(&self, url: &str) -> reqwest::RequestBuilder {
+        self.with_id_mode(crate::http::delivery().post(url))
+    }
+
+    fn with_id_mode(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        let request = request.bearer_auth(&self.access_token);
         if self.immutable_ids {
             request.header("Prefer", "IdType=\"ImmutableId\"")
         } else {
@@ -1256,10 +1266,13 @@ impl OutlookProvider {
         self.ok_or_err(resp).await
     }
 
+    fn send_draft_request(&self, draft: &str) -> reqwest::RequestBuilder {
+        self.delivery_request(&format!("{GRAPH}/me/messages/{}/send", urlencode(draft)))
+            .header(reqwest::header::CONTENT_LENGTH, "0")
+    }
+
     fn send_mail_request(&self, message: Value) -> reqwest::RequestBuilder {
-        crate::http::delivery()
-            .post(format!("{GRAPH}/me/sendMail"))
-            .bearer_auth(&self.access_token)
+        self.delivery_request(&format!("{GRAPH}/me/sendMail"))
             .json(&json!({"message":message,"saveToSentItems":true}))
     }
 
@@ -1288,13 +1301,11 @@ impl OutlookProvider {
         }
         let verb = if reply_all { "replyAll" } else { "reply" };
         let resp = crate::http::send_delivery(
-            crate::http::delivery()
-                .post(format!(
-                    "{GRAPH}/me/messages/{}/{verb}",
-                    urlencode(message_id)
-                ))
-                .bearer_auth(&self.access_token)
-                .json(&reply_body(body)),
+            self.delivery_request(&format!(
+                "{GRAPH}/me/messages/{}/{verb}",
+                urlencode(message_id)
+            ))
+            .json(&reply_body(body)),
         )
         .await?;
         self.ok_or_err(resp).await
@@ -3850,6 +3861,24 @@ mod tests {
                     preference
                 );
             }
+            // A delivery is addressed by the same draft id, so it carries the
+            // same mode over its own client.
+            let sends = [
+                (provider.send_draft_request("draft/1"), "draft%2F1/send"),
+                (
+                    provider.delivery_request(&format!("{GRAPH}/me/messages/m/reply")),
+                    "m/reply",
+                ),
+            ];
+            for (request, path) in sends {
+                let request = request.build().unwrap();
+                assert!(request.url().as_str().ends_with(path));
+                assert!(request.headers().contains_key("Authorization"));
+                assert_eq!(
+                    request.headers().get("Prefer").map(|v| v.to_str().unwrap()),
+                    preference
+                );
+            }
             for method in [
                 reqwest::Method::GET,
                 reqwest::Method::POST,
@@ -4584,6 +4613,16 @@ mod forward_tests {
             1
         );
         assert_eq!(lost.calls().last().unwrap(), "send draft-1");
+        // Failing before the delivery says nothing was sent, whatever the
+        // provider answered; an expired token still says so by its own name.
+        for (status, not_sent) in [(500, true), (403, true), (401, false)] {
+            let e = MailError::ApiError {
+                status,
+                message: "no draft".into(),
+            }
+            .before_sending();
+            assert_eq!(matches!(e, MailError::NotSent(_)), not_sent, "{status}");
+        }
         let before = Forwards::with_files(&[("unexpected", "extra.pdf", false)]);
         assert!(send_with_files(&before, message(), "", &[]).await.is_err());
         assert!(!before.calls().iter().any(|s| s.starts_with("send")));

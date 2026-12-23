@@ -1741,9 +1741,11 @@ impl Tool for McpTool {
             let output = self.client.output_of(&result);
             if !output.is_error
                 && (!text_only_result(&result)
-                    || result["_meta"].get("mecha-factory.ai/partial").is_some())
+                    || result["_meta"]
+                        .get("mecha-factory.ai/partial")
+                        .is_some_and(|v| v != false))
             {
-                anyhow::bail!("Incomplete mail response. Delivery is unknown.");
+                anyhow::bail!("Incomplete mail response.");
             }
             if !output.is_error {
                 if let (Some(slot), Some(receipt)) = (

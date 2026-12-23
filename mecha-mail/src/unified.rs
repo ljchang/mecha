@@ -1801,7 +1801,9 @@ fn refused_delivery(error: &MailError) -> bool {
 /// effect. Ambiguous failures claim nothing (review of #992).
 fn send_failed(e: MailError) -> Reply {
     match e {
-        MailError::InvalidInput(why) => Reply::refused(format!("nothing was sent: {why}")),
+        MailError::InvalidInput(why) | MailError::NotSent(why) => {
+            Reply::refused(format!("nothing was sent: {why}"))
+        }
         other if refused_delivery(&other) => Reply::refused(format!("nothing was sent: {other}")),
         other => Reply::from((format!("{other}"), true)),
     }

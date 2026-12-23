@@ -413,6 +413,11 @@ pub enum MailError {
     #[error("Invalid input: {0}")]
     InvalidInput(String),
 
+    /// A send that failed while its draft was being made, before the request
+    /// that delivers. Nothing left, so it can go again.
+    #[error("{0}")]
+    NotSent(String),
+
     #[error("Authentication error: {0}")]
     AuthError(String),
 
@@ -426,6 +431,17 @@ pub enum MailError {
 }
 
 impl MailError {
+    /// Name a failure in the steps before a delivery as one that sent
+    /// nothing. An expired token keeps its own word, since the caller
+    /// refreshes it and starts over.
+    pub(crate) fn before_sending(self) -> Self {
+        match self {
+            Self::InvalidInput(_) | Self::NotSent(_) | Self::AuthRevoked(_) => self,
+            e if e.is_auth_expiry() => e,
+            e => Self::NotSent(e.to_string()),
+        }
+    }
+
     pub(crate) fn gmail_api_error(status: u16, message: String) -> Self {
         // https://developers.google.com/workspace/gmail/api/guides/handle-errors#403_errors
         // Neither status alone nor a substring in human-readable prose proves
