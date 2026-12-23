@@ -410,7 +410,25 @@ async fn signing_in() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
                     "/home" if head.contains("signed=yes") => {
                         ("", "<p>Signed in as Me@example.org</p>".to_string())
                     }
+                    "/home" if host.starts_with("steps.") => {
+                        ("Location: /steps\r\n", String::new())
+                    }
                     "/home" => ("Location: /login\r\n", String::new()),
+                    // A name, then a password on the same page, then a code.
+                    "/steps" => (
+                        "",
+                        r#"<input id=i name=user><button id=b>Next</button>
+<script>b.onclick = () => {
+  if (i.type !== 'password') { if (i.value !== 'me@example.org') return; i.value = ''; i.type = 'password'; i.name = 'pass'; b.innerText = 'Sign in'; return; }
+  location = i.value === 'canary-typed' ? '/code' : '/steps';
+};</script>"#
+                            .to_string(),
+                    ),
+                    "/code" => (
+                        "",
+                        r#"<input id=i name=otp><button onclick="if (i.value === '287082') { document.cookie = 'signed=yes'; location = '/home'; }">Go</button>"#
+                            .to_string(),
+                    ),
                     "/file" => (
                         "Content-Disposition: attachment; filename=x.pdf\r\n",
                         "x".into(),
@@ -716,4 +734,62 @@ async fn a_password_goes_only_where_it_is_for_and_is_never_read_back() {
     }
     assert!(signed);
     view.end().await.unwrap();
+}
+
+/// Nobody there: a name, a password on the same page, a code on the next,
+/// and signed in. A password that is not taken is not tried twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_in_steps_ends_signed_in_or_with_the_owner() {
+    use super::signin::Form;
+    use super::view::{Place, View};
+    use crate::signing::{Attempt, Login, Next};
+    let (at, _) = signing_in().await;
+    let base = format!("http://steps.bank.example:{}", at.port());
+    let walls = Walls::new();
+    for password in ["wrong", "canary-typed"] {
+        let wall = walls.wall("steps").await.unwrap();
+        let policy = Policy::only(|host| host == "steps.bank.example")
+            .serving(move |_, _| std::future::ready(vec![at]), |_| true);
+        let browser = Browser::start_with(wall, policy).await.unwrap();
+        let place = Place::served(&format!("{base}/home"), "me@example.org");
+        let mut attempt = Attempt::of(View::of(browser, place).await.unwrap());
+        let mut next = attempt.begin().await;
+        let mut asked = Vec::new();
+        let end = loop {
+            let reading = match next {
+                Next::Choose(reading) => reading,
+                Next::SignedIn => break "signed in".to_string(),
+                Next::Owner(why) => break why,
+            };
+            let name = reading.fields[0].name.clone();
+            let mut form = Form {
+                press: Some(0),
+                ..Form::default()
+            };
+            match name.as_str() {
+                "user" => form.name = Some(0),
+                "pass" => form.password = Some(0),
+                _ => form.code = Some(0),
+            }
+            asked.push(name);
+            if let Err(why) = attempt.may_give(&form) {
+                break why;
+            }
+            let login = Login {
+                origins: vec![base.clone()],
+                name: "me@example.org".into(),
+                password: Some(crate::seal::Secret::new(password.as_bytes().to_vec()).unwrap()),
+                code: Some("287082".to_string().into()),
+            };
+            next = attempt.choose(&reading, &form, &login).await;
+        };
+        attempt.end().await.unwrap();
+        if password == "wrong" {
+            assert_eq!(asked, ["user", "pass", "user", "pass"], "{end}");
+            assert!(end.contains("may be wrong"), "{end}");
+        } else {
+            assert_eq!(asked, ["user", "pass", "otp"], "{end}");
+            assert_eq!(end, "signed in");
+        }
+    }
 }

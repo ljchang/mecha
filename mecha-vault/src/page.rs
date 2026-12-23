@@ -220,6 +220,11 @@ fn code_digest(code: &str) -> Digest {
     Digest::of(plain.as_bytes())
 }
 
+/// A name nobody can guess, for one thing that is asked about later.
+pub(crate) fn a_token() -> Result<String, String> {
+    random::<32>().map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
+}
+
 impl Door {
     /// The page at `origin`, listening on the same port of loopback. The
     /// port is always stated: 443 is where the web app is, and a page
@@ -249,6 +254,10 @@ impl Door {
     pub fn opening(mut self, opener: live::Opener) -> Door {
         self.opener = Some(opener);
         self
+    }
+
+    pub(crate) fn opener(&self) -> Option<live::Opener> {
+        self.opener.clone()
     }
 
     pub fn origin(&self) -> &str {

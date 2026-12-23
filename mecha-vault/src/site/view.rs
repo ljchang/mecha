@@ -317,6 +317,13 @@ impl View {
             && !self.a_frame_asks_for_a_password(session).await?)
     }
 
+    /// Whether the page on top is the start page and shows the account.
+    pub async fn signed_in(&self) -> Result<bool> {
+        let session = self.top()?;
+        let address = self.address(&session).await?;
+        Ok(self.place.starts(&address) && self.names_the_account(&session).await?)
+    }
+
     /// Goes to where the site starts. None is signed in, by the rule a look
     /// has; otherwise it is the address that was reached instead.
     pub async fn check(&self) -> Result<Option<String>> {
@@ -666,6 +673,9 @@ pub(crate) mod tests {
             let at = self.at.lock().unwrap().clone();
             let result = match method {
                 "Target.createTarget" => json!({"targetId": "T"}),
+                "Page.getFrameTree" => {
+                    json!({"frameTree": {"frame": {"id": "T", "loaderId": "L"}}})
+                }
                 "Page.getNavigationHistory" => json!({"currentIndex": 1, "entries": [
                     {"id": 1, "url": "about:blank"},
                     {"id": 2, "url": at.unwrap_or(start.to_string())},

@@ -2,8 +2,8 @@
 //! sign-in page has to fill, and the filling of it.
 //!
 //! - *What is read is read before anything is typed.* Once a page has been
-//!   given a value, nothing more is read of it: the next reading waits for
-//!   another document.
+//!   given a password or a code, nothing more is read of it: the next
+//!   reading waits for another document.
 //! - *A value goes into the element that was read*, in the document it was
 //!   read in, and only if that document's origin is one the entry is for.
 //!   The check and the typing are one step in the page, so nothing the page
@@ -318,7 +318,11 @@ impl View {
             ),
         };
         // Before the first key, so a failure half way leaves it unread too.
-        self.signing().filled.push(read.document);
+        // The account's name alone is no secret, and many sites ask for the
+        // password next on the very same page.
+        if form.password.or(form.code).is_some() {
+            self.signing().filled.push(read.document);
+        }
         for (what, context, at, value, secret) in typing {
             let args = json!([
                 {"value": at}, {"value": value}, {"value": values.origins}, {"value": secret},
@@ -359,5 +363,31 @@ impl View {
             Some(why) => bail!("{why}"),
             None => bail!("the page did not answer"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A place in the reading is found in the frame it was read in.
+    #[test]
+    fn a_choice_lands_in_the_frame_it_was_read_in() {
+        let world = |context: u64, fields, presses| World {
+            context: json!(context),
+            fields,
+            presses,
+        };
+        let worlds = [world(1, 2, 0), world(2, 0, 1), world(3, 1, 2)];
+        let field = |at| place_of(|w| w.fields, &worlds, at).map(|(c, at)| (c.clone(), at));
+        let press = |at| place_of(|w| w.presses, &worlds, at).map(|(c, at)| (c.clone(), at));
+        assert_eq!(field(0), Some((json!(1), 0)));
+        assert_eq!(field(1), Some((json!(1), 1)));
+        assert_eq!(field(2), Some((json!(3), 0)));
+        assert_eq!(field(3), None);
+        assert_eq!(press(0), Some((json!(2), 0)));
+        assert_eq!(press(2), Some((json!(3), 1)));
+        assert_eq!(press(3), None);
+        assert!(place_of(|w| w.fields, &[], 0).is_none());
     }
 }

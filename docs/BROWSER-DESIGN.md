@@ -241,7 +241,8 @@ is today.
 - **The fill happens only on a page whose origin is one of the entry's
   hosts**, which is what a password manager's autofill does and why a
   look-alike page gets nothing.
-- **A document that received a fill is never read by a model.** Not by
+- **A document that received a password or a code is never read by a model**
+  (the account's name alone is no secret and does not close it). Not by
   the driver and not by the pass. The service sees only whether its
   signed-in mark appeared; before any reading is handed out again it has
   navigated or reloaded, so the field is gone. A sign-in in several steps

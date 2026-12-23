@@ -1003,3 +1003,79 @@ async fn the_pages_address_is_given_only_once_it_listens() {
     let stranger = service.answer(OWNER + 1, proto::Request::Page, None);
     assert!(matches!(stranger, proto::Response::Refused { .. }));
 }
+
+/// Over the socket: only the owner, only a site that is set up, only with
+/// an approved entry, and the browser is closed whatever comes of it.
+#[tokio::test(start_paused = true)]
+async fn a_site_is_signed_in_to_only_with_what_the_owner_approved() {
+    use crate::signing::Step;
+    let tmp = tempfile::tempdir().unwrap();
+    let script = crate::site::view::tests::Script::default();
+    let opener = scripted(&script);
+    let site = site_with(tmp.path(), |d| d.opener = Some(opener)).await;
+    let sign_in = || site.service.sign_in("acme");
+    let owner = |answer: proto::Response| match answer {
+        proto::Response::SignIn {
+            step: Step::Owner { why },
+        } => why,
+        other => panic!("{other:?}"),
+    };
+    let opened = || !script.asked.lock().unwrap().is_empty();
+
+    assert!(
+        matches!(sign_in().await, proto::Response::Refused { .. }),
+        "no such site"
+    );
+    let acme = crate::enrolled::tests::acme();
+    site.service
+        .with_store(|s, _, _| s.enrol_site(acme, None))
+        .unwrap();
+    owner(sign_in().await);
+    site.add("me@example.org");
+    assert!(
+        owner(sign_in().await).contains("approve"),
+        "added, and not approved"
+    );
+    assert!(
+        !opened(),
+        "a site was opened for an entry that is not approved"
+    );
+
+    site.service.with_store(|store, _, now| {
+        let handle = Handle::new("acme", Kind::Password).unwrap();
+        store
+            .approve(&handle, &crate::service::listed_only(), now)
+            .unwrap();
+    });
+    // The page has nothing to fill in.
+    assert!(owner(sign_in().await).contains("nothing to sign in with"));
+    assert!(opened() && script.closed.swap(false, Ordering::SeqCst));
+    // Still signed in from before: no value leaves the store.
+    script.signed.store(true, Ordering::SeqCst);
+    let said = sign_in().await;
+    assert_eq!(
+        said,
+        proto::Response::SignIn {
+            step: Step::SignedIn
+        }
+    );
+    assert!(script.closed.load(Ordering::SeqCst));
+    let uses = site
+        .service
+        .with_store(|s, _, _| s.list().unwrap().entries[0].counters.uses);
+    assert_eq!(uses, 0);
+    // A choice for a sign-in that is over goes nowhere.
+    let late = site.service.sign_in_with("x", &Default::default()).await;
+    assert!(matches!(late, proto::Response::Refused { .. }));
+    for request in [
+        proto::Request::SignIn {
+            site: "acme".into(),
+        },
+        proto::Request::SignInWith {
+            turn: "x".into(),
+            form: Default::default(),
+        },
+    ] {
+        assert!(!site.service.may(OWNER + 1, &request));
+    }
+}

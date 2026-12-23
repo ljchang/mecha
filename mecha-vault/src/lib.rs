@@ -41,6 +41,7 @@ pub mod relay;
 mod seal;
 pub mod service;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod signing;
 pub mod site;
 mod store;
 pub mod totp;
