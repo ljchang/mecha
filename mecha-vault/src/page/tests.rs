@@ -719,8 +719,8 @@ fn the_pages_files_keep_to_the_policy() {
     }
 }
 
-#[test]
-fn only_root_invites_or_forgets_from_the_terminal() {
+#[tokio::test]
+async fn only_root_invites_or_forgets_from_the_terminal() {
     let tmp = tempfile::tempdir().unwrap();
     let store = Store::open(&tmp.path().join("v"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
     let without = Service::new(store, OWNER).unwrap();
@@ -738,7 +738,14 @@ fn only_root_invites_or_forgets_from_the_terminal() {
     // With no page there is nowhere to take a code.
     let answer = without.answer(0, proto::Request::Invite, None);
     assert_eq!(kind(&answer), Some(proto::RefusalKind::Invalid));
-    let with = without.door(Arc::new(Door::at(AT).unwrap()));
+    // Nor with one that could not have its port.
+    let mut door = Door::at(AT).unwrap();
+    door.port = 0;
+    let door = Arc::new(door);
+    let with = without.door(door.clone());
+    let answer = with.answer(0, proto::Request::Invite, None);
+    assert_eq!(kind(&answer), Some(proto::RefusalKind::Invalid));
+    let _listener = door.listen().await.unwrap();
     let answer = with.answer(0, proto::Request::Invite, None);
     assert!(matches!(answer, proto::Response::Invited { page, .. } if page == AT));
 }

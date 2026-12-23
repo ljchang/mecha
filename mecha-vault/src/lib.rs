@@ -43,6 +43,7 @@ pub mod service;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod site;
 mod store;
+pub mod totp;
 pub mod words;
 
 pub use entry::{

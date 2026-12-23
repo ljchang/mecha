@@ -239,12 +239,17 @@ impl Service {
                         RefusalKind::Invalid,
                         "the vault has no page; the installer's --page gives it one",
                     ),
-                    Some(door) => match door.invite() {
-                        Ok(code) => Response::Invited {
+                    Some(door) => match door.address().map(|page| (page, door.invite())) {
+                        None => Response::refused(
+                            RefusalKind::Invalid,
+                            "the vault's page could not have its port, so there is nowhere to \
+                             use a code; the vault's log says why",
+                        ),
+                        Some((page, Ok(code))) => Response::Invited {
                             code,
-                            page: door.origin().into(),
+                            page: page.into(),
                         },
-                        Err(why) => Response::refused(RefusalKind::Store, why),
+                        Some((_, Err(why))) => Response::refused(RefusalKind::Store, why),
                     },
                 }
             }
