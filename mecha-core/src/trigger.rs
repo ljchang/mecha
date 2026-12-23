@@ -989,6 +989,19 @@ pub struct RunLock {
     _file: std::fs::File,
 }
 
+/// Unlocked in words and not only closed (`hold::SwitchLock` has the same
+/// rule): a program being started at that moment holds a copy of the
+/// descriptor until it runs, and the schedule would read as still going. A
+/// clock that dies runs no drop, so a check child it handed the descriptor
+/// still holds the lock.
+impl Drop for RunLock {
+    fn drop(&mut self) {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: the descriptor is ours and open until the File drops.
+        unsafe { libc::flock(self._file.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
 impl std::os::fd::AsFd for RunLock {
     fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
         std::os::fd::AsFd::as_fd(&self._file)
@@ -1341,7 +1354,18 @@ impl TriggerStore {
         let tmp = path.with_extension("toml.tmp");
         std::fs::write(&tmp, toml::to_string_pretty(trigger)?)?;
         std::fs::rename(&tmp, &path)?;
+        if trigger.check.is_none() {
+            self.forget_check(&trigger.name)?;
+        }
         Ok(())
+    }
+
+    /// A check's readings are private, and go when it does.
+    fn forget_check(&self, name: &str) -> Result<()> {
+        match std::fs::remove_file(self.check_path(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
     }
 
     pub fn remove(&self, name: &str) -> Result<()> {
@@ -1349,11 +1373,7 @@ impl TriggerStore {
         let path = self.path_of(name);
         anyhow::ensure!(path.exists(), "no trigger named `{name}`");
         std::fs::remove_file(&path)?;
-        match std::fs::remove_file(self.check_path(name)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
-        }
-        Ok(())
+        self.forget_check(name)
     }
 
     /// Append one row. Held under the store lock so two ticks cannot interleave

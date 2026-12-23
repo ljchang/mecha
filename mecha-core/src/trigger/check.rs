@@ -45,6 +45,10 @@ struct Value {
 #[derive(Default, Serialize, Deserialize)]
 struct State {
     definition: String,
+    /// What the sample itself runs with. A failure streak lasts as long as
+    /// this does, through an edit to anything else.
+    #[serde(default)]
+    sampled: String,
     reach: Option<CheckReach>,
     baseline: Option<Value>,
     failures: u32,
@@ -104,13 +108,22 @@ impl TriggerStore {
             Err(e) => return Err(e.into()),
         };
         if state.definition == key {
-            Ok(state)
-        } else {
-            Ok(State {
-                definition: key,
-                ..Default::default()
-            })
+            return Ok(state);
         }
+        let sampled = sampled_with(t)?;
+        let mut fresh = State {
+            definition: key,
+            ..Default::default()
+        };
+        // A new prompt or time does not mend a broken check, so the streak
+        // and its reason stay. A successful reading never crosses an edit.
+        if state.sampled == sampled {
+            fresh.failures = state.failures;
+            fresh.failed_since = state.failed_since;
+            fresh.pending = state.pending.filter(|(_, r)| r.is_err());
+        }
+        fresh.sampled = sampled;
+        Ok(fresh)
     }
 
     /// Under the store and run locks, before publishing a new trigger.
@@ -143,6 +156,7 @@ impl TriggerStore {
             .context("The schedule's folder is missing")?;
         let state = State {
             definition: key,
+            sampled: sampled_with(t)?,
             reach: Some(sample.reach.for_schedule(&workspace)),
             baseline: Some(Value {
                 text: sample.reading.text.clone(),
@@ -231,8 +245,26 @@ impl TriggerStore {
     }
 }
 
+/// Everything but the switch: off and on again is the same schedule.
 fn definition(t: &Trigger, tz: Tz) -> Result<String> {
+    let t = Trigger {
+        enabled: true,
+        ..t.clone()
+    };
     let bytes = serde_json::to_vec(&(t, tz.name()))?;
+    Ok(crate::document::sha256_hex(&bytes))
+}
+
+/// The fields that decide whether a sample can succeed.
+fn sampled_with(t: &Trigger) -> Result<String> {
+    let bytes = serde_json::to_vec(&(
+        &t.check,
+        &t.workspace,
+        &t.permission_mode,
+        &t.tools,
+        &t.tool_profile,
+        t.no_mcp,
+    ))?;
     Ok(crate::document::sha256_hex(&bytes))
 }
 
@@ -463,6 +495,79 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_streak_outlives_the_switch_and_an_edit_but_not_a_new_program() {
+        let (_home, store, mut t) = fixture();
+        let fire = claim(&store, &t, 0);
+        let mut check = plan(&store, &t, &fire);
+        check.sample(&store, &t, Err(Failure::LocalRead)).unwrap();
+        drop(fire);
+        let streak = |t: &Trigger| {
+            store
+                .check_failures(t, chrono_tz::UTC)
+                .unwrap()
+                .map(|f| (f.count, f.failure, f.since.is_some()))
+        };
+        let failed = Some((1, Failure::LocalRead, true));
+        assert_eq!(streak(&t), failed);
+        for enabled in [false, true] {
+            t.enabled = enabled;
+            store.save(&t, false).unwrap();
+            assert_eq!(streak(&t), failed);
+        }
+        t.prompt = "Report it briefly".into();
+        store.save(&t, false).unwrap();
+        assert_eq!(streak(&t), failed);
+        // The next failure counts on from it, under the new definition.
+        let fire = claim(&store, &t, 60);
+        let mut check = plan(&store, &t, &fire);
+        assert!(check.needs_sample());
+        check.sample(&store, &t, Err(Failure::LocalRead)).unwrap();
+        drop(fire);
+        assert_eq!(streak(&t), Some((2, Failure::LocalRead, true)));
+
+        let mut other = t.clone();
+        other.check.as_mut().unwrap().program = "'new'".into();
+        assert_eq!(streak(&other), None);
+
+        // Without its check, the schedule keeps no reading.
+        assert!(store.check_path(&t.name).exists());
+        t.check = None;
+        store.save(&t, false).unwrap();
+        assert!(!store.check_path(&t.name).exists());
+    }
+
+    #[test]
+    fn a_reading_outlives_the_switch_but_not_an_edit() {
+        let (_home, store, mut t) = fixture();
+        let mut fire = claim(&store, &t, 0);
+        let mut check = plan(&store, &t, &fire);
+        check
+            .sample(&store, &t, sample("six", Taint::default()))
+            .unwrap();
+        check.received.store(true, Ordering::Relaxed);
+        fire.finish(&store, at(0));
+        store.append_run(&fire.record).unwrap();
+        check.commit(&store, &t).unwrap();
+        drop(fire);
+        for enabled in [false, true] {
+            t.enabled = enabled;
+            store.save(&t, false).unwrap();
+        }
+        let baseline = |t: &Trigger| {
+            let state = store.check_state(t, chrono_tz::UTC).unwrap();
+            state.baseline.map(|v| v.text)
+        };
+        assert_eq!(baseline(&t).as_deref(), Some("six"));
+        t.prompt = "Report it briefly".into();
+        assert_eq!(baseline(&t), None);
+        assert!(store
+            .check_state(&t, chrono_tz::UTC)
+            .unwrap()
+            .pending
+            .is_none());
+    }
+
+    #[test]
     fn first_run_then_change_survives_a_failed_start_and_uses_its_own_sample_on_retry() {
         let (_home, store, t) = fixture();
         let mut first = claim(&store, &t, 0);
@@ -563,6 +668,41 @@ mod tests {
             fire.finish(&store, at(60 * i));
             store.append_run(&fire.record).unwrap();
         }
+    }
+
+    /// A child holds a copy of every open descriptor between its fork and its
+    /// exec, and a copy keeps a lock the owner only closed.
+    #[test]
+    fn a_released_run_lock_is_free_while_other_threads_start_programs() {
+        let (_home, store, t) = fixture();
+        let done = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    while !done.load(Ordering::Relaxed) {
+                        // `pre_exec` forces a real fork and holds it open.
+                        use std::os::unix::process::CommandExt;
+                        let mut child = std::process::Command::new("true");
+                        // SAFETY: sleeping is all the forked child does.
+                        unsafe {
+                            child.pre_exec(|| {
+                                libc::usleep(2_000);
+                                Ok(())
+                            });
+                        }
+                        let _ = child.status();
+                    }
+                });
+            }
+            let busy = (0..200)
+                .filter(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    store.try_claim(&t.name).unwrap().is_none()
+                })
+                .count();
+            done.store(true, Ordering::Relaxed);
+            assert_eq!(busy, 0, "of 200 claims nobody else held");
+        });
     }
 
     #[test]

@@ -2511,6 +2511,16 @@ mod tests {
         );
         taint.merge(first_taint(&t, &first_turn(&t.prompt, Some(text))));
         assert!(taint.trifecta_armed());
+        // A seeded watch keeps a failure through an edit like any other.
+        let row = RunRecord::started("basket", Some(first + chrono::Duration::hours(2)), false);
+        let mut plan = CheckPlan::load(&store, &t, &row, chrono_tz::UTC)
+            .unwrap()
+            .unwrap();
+        plan.sample(&store, &t, Err(Failure::Timeout)).unwrap();
+        let mut reworded = t.clone();
+        reworded.prompt = "Report it briefly".into();
+        let failures = store.check_failures(&reworded, chrono_tz::UTC).unwrap();
+        assert_eq!(failures.unwrap().count, 1);
     }
 
     #[tokio::test]
