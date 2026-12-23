@@ -538,9 +538,9 @@ async fn watch(
                     .iter()
                     .find(|t| t.session == session)
                     .map(|t| t.target.clone());
-                // One from a tab that is not known is not guessed to be a
+                // One from a tab or a frame not known is not guessed to be a
                 // frame's: it is held to the same rule as a main page.
-                let framed = of.is_some_and(|target| target != frame);
+                let framed = of.is_some_and(|target| !frame.is_empty() && target != frame);
                 let may = framed || place.shows(&text(&event.params["request"]["url"]));
                 let id = event.params["requestId"].clone();
                 let cdp = cdp.clone();
@@ -613,6 +613,8 @@ pub(crate) mod tests {
         pub(crate) asked: Arc<Mutex<Vec<(String, Value)>>>,
         /// Where its tab is, when not at the start page.
         pub(crate) at: Arc<Mutex<Option<String>>>,
+        /// What it says unasked, after its next answer.
+        pub(crate) says: Arc<Mutex<Vec<Value>>>,
         /// How long it takes to close.
         pub(crate) closes_in: Duration,
         /// It has closed by itself.
@@ -672,6 +674,7 @@ pub(crate) mod tests {
                 _ => json!({}),
             };
             let mut said = vec![json!({"id": call["id"], "result": result})];
+            said.append(&mut self.says.lock().unwrap());
             if method == "Target.createTarget" {
                 said.push(json!({"method": "Target.attachedToTarget", "params": {
                     "sessionId": "S", "targetInfo": {"targetId": "T", "type": "page"},
@@ -731,6 +734,53 @@ pub(crate) mod tests {
         ] {
             *script.at.lock().unwrap() = Some(still_asking.into());
             assert!(!view.look((400, 600)).await.unwrap().signed_in);
+        }
+    }
+
+    /// The rule itself, where no real browser is: what each document a page
+    /// asks for is answered with.
+    #[tokio::test]
+    async fn a_main_page_is_let_load_only_from_the_sites_own_hosts() {
+        let script = Script::default();
+        let place = Place::of(&crate::enrolled::tests::acme());
+        let view = script.view(place).await.unwrap();
+        let (own, asset) = ("https://login.acme.example/", "https://img.cdn.example/");
+        let asked = [
+            ("own", json!("S"), json!("T"), own, true),
+            ("asset", json!("S"), json!("T"), asset, false),
+            (
+                "elsewhere",
+                json!("S"),
+                json!("T"),
+                "https://elsewhere.example/",
+                false,
+            ),
+            // The proxy has the say over what a frame fetches.
+            ("framed", json!("S"), json!("F"), asset, true),
+            ("no frame named", json!("S"), Value::Null, asset, false),
+            ("a tab not known", json!("X"), json!("F"), asset, false),
+        ];
+        for (id, session, frame, url, _) in &asked {
+            script.says.lock().unwrap().push(json!({
+                "method": "Fetch.requestPaused", "sessionId": session,
+                "params": {"requestId": id, "frameId": frame, "request": {"url": url}},
+            }));
+        }
+        view.look((400, 600)).await.unwrap();
+        let ids = |method: &str| -> Vec<Value> {
+            let of = script.was_asked(method);
+            of.into_iter().map(|p| p["requestId"].clone()).collect()
+        };
+        for _ in 0..200 {
+            if ids("Fetch.continueRequest").len() + ids("Fetch.failRequest").len() == asked.len() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        for (id, _, _, _, may) in &asked {
+            let let_go = ids("Fetch.continueRequest").contains(&json!(id));
+            let stopped = ids("Fetch.failRequest").contains(&json!(id));
+            assert_eq!((let_go, stopped), (*may, !*may), "{id}");
         }
     }
 
