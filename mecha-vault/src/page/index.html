@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>mecha vault</title>
+<link rel="stylesheet" href="/page.css">
+<script src="/page.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>mecha vault</h1>
+  <p id="status" role="status" aria-live="polite"></p>
+
+  <section id="closed">
+    <button id="open" class="main">Open with your passkey</button>
+    <details>
+      <summary>Set up this device</summary>
+      <p>Get a code from a device that is already set up, or run
+        <code>sudo mecha-vault passkey invite</code> on the vault's machine.</p>
+      <form id="enrol">
+        <label>Code <input id="code" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <label>Name for this device <input id="name" maxlength="60" autocomplete="off" required></label>
+        <button>Create a passkey</button>
+      </form>
+    </details>
+  </section>
+
+  <section id="opened" hidden>
+    <h2>Entries</h2>
+    <div id="entries"></div>
+    <details id="adding">
+      <summary>Add a password</summary>
+      <form id="add">
+        <label>A short name for the site <input id="vendor" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="acme" required></label>
+        <label>Its sign-in address <input id="address" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <label>Your account there <input id="account" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <label>Password <input id="password" type="password" autocomplete="off" required></label>
+        <p>The vault never shows a password again. It uses this one only after you approve it, and only at that address.</p>
+        <button>Add</button>
+      </form>
+    </details>
+    <h2>Sites</h2>
+    <div id="sites"></div>
+    <details id="siting">
+      <summary>Set up a site</summary>
+      <form id="site">
+        <label>Its short name, the same as its password's <input id="site-name" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="acme" required></label>
+        <label>The full address to start at <input id="site-start" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <label>Its other addresses, one a line. Its sign-in page may be on one <textarea id="site-hosts" rows="3" autocapitalize="off" spellcheck="false" placeholder="login.acme.example"></textarea></label>
+        <label>Addresses its pages load pictures and scripts from, one a line <textarea id="site-assets" rows="3" autocapitalize="off" spellcheck="false" placeholder="*.acme-static.example"></textarea></label>
+        <label>The account name it shows when you are signed in <input id="site-account" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <p>Its browser reaches these addresses and nothing else.</p>
+        <button>Look it over</button>
+      </form>
+    </details>
+    <div id="review"></div>
+    <h2>Passkeys</h2>
+    <div id="passkeys"></div>
+    <button id="invite">Set up another device</button>
+    <p id="invited" hidden></p>
+    <button id="close">Close the vault</button>
+  </section>
+</main>
+</body>
+</html>

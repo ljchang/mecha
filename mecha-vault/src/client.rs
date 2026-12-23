@@ -456,6 +456,28 @@ impl Client {
         self.stream.read_timeout().ok().flatten()
     }
 
+    /// A code to enrol a passkey with, and the page to take it to.
+    pub fn invite(&mut self) -> Result<(String, String), Refused> {
+        match self.ask(&Request::Invite, None)? {
+            Response::Invited { code, page } => Ok((code, page)),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn passkeys(&mut self) -> Result<Vec<crate::store::Enrolled>, Refused> {
+        match self.ask(&Request::Passkeys, None)? {
+            Response::Passkeys { keys } => Ok(keys),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn forget_passkey(&mut self, id: &str) -> Result<(), Refused> {
+        match self.ask(&Request::ForgetPasskey { id: id.into() }, None)? {
+            Response::Forgotten => Ok(()),
+            other => Err(unexpected(other)),
+        }
+    }
+
     pub fn browser(&mut self) -> Result<Option<crate::proto::BrowserStatus>, Refused> {
         match self.ask(&Request::Browser, None)? {
             Response::Browser { browser } => Ok(browser),

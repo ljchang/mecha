@@ -9,11 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **mecha no longer calls finished work unfinished over a check it could
-  not run.** A plan step's check is a shell command, and about a third were
-  sentences, which failed and could file a "Revisit" task. The field is now
-  named `check_command`, sentences go in `expect`, and a check that cannot
-  run leaves its step unverified and not failed.
+- **A forward from Outlook whose confirmation is lost stays in Sent.**
+  mecha deleted that message and then asked you to check Sent for it. Now
+  nothing is deleted once sending has begun, and a forward that fails
+  before it says nothing was sent.
 
 - **Deleting a conversation no longer stops task waits and follow-ups.**
   A wait that conversation had set was left without its session, and one
@@ -25,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Each kind of task wait now has its own named field, and a refusal names
   the field. A check whose result changes by itself, such as one that
   counts seconds, is refused when it is set.
+
+- **mecha no longer calls finished work unfinished over a check it could
+  not run.** A plan step's check is a shell command, and about a third were
+  sentences, which failed and could file a "Revisit" task. The field is now
+  named `check_command`, sentences go in `expect`, and a check that cannot
+  run leaves its step unverified and not failed.
 
 ### Added
 
@@ -67,6 +72,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   date from Google by itself, and `mecha-vault browser` says how it is
   doing. Nothing uses it yet. The open browser's image is rebuilt after
   this upgrade: `mecha features enable browser`.
+- **The vault has a page of its own, opened with a passkey.** From any of
+  your devices you can see what the vault holds, never a value, add a
+  password, set up a site it may sign in to, and approve or remove an
+  entry with a fingerprint or face. No site is opened yet. Set it up with the
+  installer's `--page` and `sudo mecha-vault passkey invite`.
 - **You can watch a browse, pause it and take the controls.** A `browse`
   row in the web chat and a run card in Autopilot show the page while the
   browser runs. Take the controls to click and type yourself, then hand

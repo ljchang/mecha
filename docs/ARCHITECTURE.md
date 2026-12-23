@@ -4810,6 +4810,39 @@ access list. The files it writes can be seen by any user with `--render`, and
 **Not on crates.io yet** (`publish = false`): a published version is
 forever, and this is a store with nothing in front of it.
 
+### The vault's own page (`mecha-vault/src/page.rs`, `passkey.rs`)
+
+`serve --page https://NAME:PORT` answers a small page on that port of
+loopback, behind `tailscale serve`. The installers' `--page` sets it, and
+the vault then runs from boot.
+
+- **The connection proves nothing; a passkey does, for each act.** A
+  challenge is over a number used once and the act itself, with the digest
+  of what was shown, so a signature is good once and an entry made anew in
+  between is not approved. `passkey::proven` holds the origin, the host,
+  that the owner was verified, and that no frame was in the way.
+- **The first passkey takes `sudo`**, `mecha-vault passkey invite`: a code
+  good once, for ten minutes. An enrolled one can invite the next. Without
+  that any process of the owner's could enrol a key of its own and approve.
+- **Unsigned, the page gives its own files and nothing of the vault's.** A
+  signature opens the listing for ten minutes; its token is a header, kept
+  in the page's memory, and changes nothing that is there. With it alone a
+  password can be added, which is used for nothing until it is approved; the
+  value is the whole body of its request, never inside JSON. No answer sets a
+  cookie, since a cookie is the host's whatever the port.
+- **The port is what separates it from the web app**, so an address without
+  one is refused (`Door::at`).
+- **The lists of passkeys and of sites carry the vault's mark** (`MarkedFile`),
+  with the file's own name in it. A list without it is a refusal and never
+  an empty list, and one list is not read as the other.
+- **A site is signed whole** (`enrolled::Site`): where it starts, the hosts a
+  page may be opened on, the hosts its pages may only fetch from, and the
+  account it must show. The signature also covers the site it replaces, so
+  one that changed after it was shown is not overwritten. Nothing opens a
+  site yet, so these lists are kept and not yet enforced.
+- **The page and the terminal show the same words** (`words.rs`), so an
+  approval means the same at both.
+
 ### A site's browser (`mecha-vault/src/site`)
 
 `docs/SITE-SESSIONS-DESIGN.md` is the design; this is what a change must
@@ -5829,6 +5862,12 @@ veto a send. A Gmail success still acknowledges delivery when the message
 or thread id is absent. The wait asks the owner if it cannot watch.
 Poll invitations and booking reminders call `send_mail_quiet`. They
 need no receipt and keep the single Outlook `sendMail` POST.
+
+**Nothing is deleted once a send has begun.** Every Outlook draft is sent by
+`deliver`, and by nothing else. Before the delivery a failure deletes the
+draft and is `NotSent`. After it the id names the copy in Sent Items, which
+is what the owner is told to check. A forward deleted that copy until
+2026-12-23.
 
 For either provider, disable redirects and implicit retries on dispatch.
 A 429 or failure to open a connection permits up to three attempts. Honor

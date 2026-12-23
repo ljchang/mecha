@@ -14,7 +14,7 @@ use crate::entry::{Digest, Entry, Handle, NewEntry};
 use crate::fetch::{NotFetched, Period};
 use crate::month::{SavedFile, VendorRow};
 use crate::service::NotSent;
-use crate::store::{Listed, Listing, Refusal};
+use crate::store::{Enrolled, Listed, Listing, Refusal};
 use serde::{Deserialize, Serialize};
 
 /// The largest request the service will read. The largest there is, an
@@ -66,6 +66,13 @@ pub enum Request {
     Definitions,
     /// The browser signed-in sites are opened in, and how it is doing.
     Browser,
+    /// A code that lets one device enrol its passkey on the vault's page.
+    Invite,
+    /// The enrolled passkeys.
+    Passkeys,
+    ForgetPasskey {
+        id: String,
+    },
     /// A vendor's invoices for one month, fetched by its definition. The
     /// vendor is named as its handle names it. Nothing else is the
     /// caller's to say: the host and the requests are the definition's.
@@ -114,6 +121,14 @@ pub enum Response {
     Definitions {
         definitions: Definitions,
     },
+    Invited {
+        code: String,
+        page: String,
+    },
+    Passkeys {
+        keys: Vec<Enrolled>,
+    },
+    Forgotten,
     /// `None` where the vault has no browser of its own to look after.
     Browser {
         browser: Option<BrowserStatus>,

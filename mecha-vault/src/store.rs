@@ -12,7 +12,9 @@
 //! (docs/VAULT-DESIGN.md §3). What the store does decide is whether an
 //! entry is the one that was approved.
 
+use crate::enrolled::Site;
 use crate::entry::{Digest, Entry, EntryId, Handle, Invalid, NewEntry};
+use crate::passkey::Passkey;
 use crate::seal::{self, Key, Sealed, Secret};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -92,6 +94,47 @@ impl ApprovalFile {
         }
         buf
     }
+}
+
+/// A passkey the owner enrolled, and what they called it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Enrolled {
+    pub key: Passkey,
+    pub name: String,
+    /// Seconds since the epoch.
+    pub at: u64,
+}
+
+/// A list the owner's passkey stands behind, as stored. Whoever can write
+/// one can approve, or choose where a signed-in browser goes, so the vault
+/// marks the file as it does an approval.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MarkedFile<T> {
+    version: u32,
+    /// `keys` is what the first build with a page called it.
+    #[serde(alias = "keys")]
+    list: Vec<T>,
+    mark: String,
+}
+
+/// What such a list is called: its file's name before `.json`, and in its
+/// mark, so one is never read as another. The words are on disk, so a list
+/// keeps its own.
+const PASSKEYS: &str = "passkeys";
+const SITES: &str = "sites";
+/// The most passkeys there are. An owner has a few devices.
+pub const MAX_PASSKEYS: usize = 20;
+/// The most sites. With lists as long as they may be fewer fit in the
+/// file, and one that would not fit is refused with the list as it was.
+pub const MAX_SITES: usize = 100;
+
+fn marked_record<T: Serialize>(name: &str, list: &[T]) -> Result<Vec<u8>, Refusal> {
+    let mut record = format!("mecha-vault {name} v1\0").into_bytes();
+    let text = serde_json::to_vec(list).map_err(|e| Refusal::Store(e.to_string()))?;
+    record.extend_from_slice(&text);
+    Ok(record)
 }
 
 /// Why the store would not do what was asked. Each is a different thing
@@ -297,6 +340,120 @@ impl Store {
             Err(e) => Err(store_err("write", &path, e)),
             Ok(()) => Ok(file.entry),
         }
+    }
+
+    /// A marked list. A file that is not one this vault wrote is a refusal
+    /// and never an empty list, which would read as nothing enrolled yet.
+    fn marked_list<T: Serialize + serde::de::DeserializeOwned>(
+        &self,
+        name: &str,
+    ) -> Result<Vec<T>, Refusal> {
+        let unreadable = |why: String| {
+            Refusal::Unreadable(Unreadable {
+                file: format!("{name}.json"),
+                why,
+            })
+        };
+        let text = match read_capped(&self.dir.join(format!("{name}.json"))) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(unreadable(e.to_string())),
+        };
+        let file: MarkedFile<T> =
+            serde_json::from_str(&text).map_err(|e| unreadable(e.to_string()))?;
+        if file.version != VERSION {
+            return Err(unreadable(format!("it is version {}", file.version)));
+        }
+        if !self
+            .key
+            .marked(&marked_record(name, &file.list)?, &file.mark)
+        {
+            return Err(unreadable("this vault did not write it".into()));
+        }
+        Ok(file.list)
+    }
+
+    fn keep_marked<T: Serialize>(&self, name: &str, list: Vec<T>) -> Result<(), Refusal> {
+        let path = self.dir.join(format!("{name}.json"));
+        let file = MarkedFile {
+            version: VERSION,
+            mark: self.key.mark(&marked_record(name, &list)?),
+            list,
+        };
+        self.write(&path, &file, Replace::Always)
+            .map_err(|e| store_err("write", &path, e))
+    }
+
+    /// The sites the owner enrolled.
+    pub fn sites(&self) -> Result<Vec<Site>, Refusal> {
+        self.marked_list(SITES)
+    }
+
+    /// Enrols a site, in place of the one the owner was shown under that
+    /// name if there was one. The caller has the owner's proof over both.
+    pub fn enrol_site(&self, site: Site, shown: Option<&Digest>) -> Result<(), Refusal> {
+        site.check()?;
+        let mut sites = self.sites()?;
+        let there = sites.iter().position(|s| s.name == site.name);
+        if there.map(|at| sites[at].digest()).as_ref() != shown {
+            return Err(Refusal::Store(format!(
+                "the site {} is not as it was shown; look at it again",
+                site.name
+            )));
+        }
+        match there {
+            Some(at) => sites[at] = site,
+            None if sites.len() >= MAX_SITES => {
+                return Err(Refusal::Store(format!(
+                    "the vault holds {MAX_SITES} sites and no more"
+                )))
+            }
+            None => sites.push(site),
+        }
+        sites.sort_by(|a, b| a.name.cmp(&b.name));
+        self.keep_marked(SITES, sites)
+    }
+
+    /// Takes a site off the list, if it is the one that was shown.
+    pub fn drop_site(&self, name: &str, shown: &Digest) -> Result<(), Refusal> {
+        let mut sites = self.sites()?;
+        let before = sites.len();
+        sites.retain(|s| !(s.name == name && s.digest() == *shown));
+        if sites.len() == before {
+            return Err(Refusal::Store(format!(
+                "the site {name} is not as it was shown; look at it again"
+            )));
+        }
+        self.keep_marked(SITES, sites)
+    }
+
+    /// The enrolled passkeys.
+    pub fn passkeys(&self) -> Result<Vec<Enrolled>, Refusal> {
+        self.marked_list(PASSKEYS)
+    }
+
+    /// Adds a passkey. The caller has proof the owner is the one asking.
+    pub fn enrol(&self, new: Enrolled) -> Result<(), Refusal> {
+        let mut keys = self.passkeys()?;
+        keys.retain(|k| k.key.id != new.key.id);
+        if keys.len() >= MAX_PASSKEYS {
+            return Err(Refusal::Store(format!(
+                "the vault holds {MAX_PASSKEYS} passkeys and no more; forget one first"
+            )));
+        }
+        keys.push(new);
+        self.keep_marked(PASSKEYS, keys)
+    }
+
+    /// Forgets a passkey, under the same proof.
+    pub fn forget(&self, id: &str) -> Result<(), Refusal> {
+        let mut keys = self.passkeys()?;
+        let before = keys.len();
+        keys.retain(|k| k.key.id != id);
+        if keys.len() == before {
+            return Err(Refusal::Store("no passkey with that id is enrolled".into()));
+        }
+        self.keep_marked(PASSKEYS, keys)
     }
 
     /// How many entry files the directory holds.

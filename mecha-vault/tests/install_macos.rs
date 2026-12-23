@@ -817,7 +817,7 @@ fn the_confined_vault_starts_its_browser() {
 /// Neither is dropped with nothing said.
 #[test]
 fn a_definition_is_placed_by_itself() {
-    for other in ["--relay", "--site"] {
+    for other in ["--relay", "--site", "--page"] {
         let out = Command::new("bash")
             .arg(INSTALL)
             .args(["--vendor", "/nonexistent", other, "/nonexistent"])
@@ -826,4 +826,120 @@ fn a_definition_is_placed_by_itself() {
         assert!(!out.status.success());
         assert!(said(&out).contains("give them apart"), "{}", said(&out));
     }
+}
+
+#[test]
+fn a_page_has_a_whole_name_and_a_port_of_its_own() {
+    let good = "https://host.example.ts.net:8445";
+    assert_eq!(function("not_a_page", &[good]), "");
+    for bad in [
+        "https://host.example.ts.net",
+        "https://host.example.ts.net:443",
+        "http://host.example.ts.net:8445",
+        "https://host:8445",
+        "https://host.example.ts.net:8445/",
+        "https://Host.example.ts.net:8445",
+        "https://host.example.ts.net:99999",
+        "https://a.example:8445 --vendors-uid 1",
+        "https://a.example:8445</string>",
+    ] {
+        assert_ne!(function("not_a_page", &[bad]), "", "{bad}");
+    }
+}
+
+/// The service, confined as its daemon is, answers its page on the one
+/// port its profile names; the same service whose profile lacks the port's
+/// lines does not listen there, and its socket answers all the same.
+#[test]
+fn the_confined_vault_answers_its_page_on_its_port_alone() {
+    let me = stdout("id", &["-u"]);
+    let asked = |with_lines: bool| -> bool {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(tmp.path()).unwrap().join("vault");
+        let store = home.join("entries");
+        let vendors = home.join("vendors");
+        for dir in [&home, &store, &vendors] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+                .unwrap();
+        }
+        let key = home.join("vault.key");
+        std::fs::write(&key, [7u8; 32]).unwrap();
+        std::fs::set_permissions(&key, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
+        stdout("/usr/bin/tmutil", &["addexclusion", key.to_str().unwrap()]);
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+            .to_string();
+        let page = format!("https://host.example.ts.net:{port}");
+        let socket = home.join("s");
+        let bin = std::fs::canonicalize(VAULT).unwrap();
+        let text = function(
+            "daemon_profile",
+            &[
+                bin.to_str().unwrap(),
+                home.to_str().unwrap(),
+                vendors.to_str().unwrap(),
+                socket.to_str().unwrap(),
+                "bind",
+                "",
+                if with_lines { &port } else { "" },
+            ],
+        );
+        let mut child = Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", &text, VAULT, "--socket", socket.to_str().unwrap()])
+            .args(["serve", "--dir", store.to_str().unwrap()])
+            .args(["--key-file", key.to_str().unwrap(), "--owner-uid", &me])
+            .args(["--vendors", vendors.to_str().unwrap(), "--vendors-uid", &me])
+            .args(["--page", &page])
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        // The socket is asked first: the page is tried before it answers.
+        let started = std::time::Instant::now();
+        let answers = loop {
+            let out = Command::new(VAULT)
+                .args(["--socket", socket.to_str().unwrap(), "list"])
+                .output()
+                .unwrap();
+            if out.status.success() || started.elapsed().as_secs() > 20 {
+                break out.status.success();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        let code = Command::new("curl")
+            .args(["-s", "-o", "/dev/null", "-w", "%{http_code}", "-H"])
+            .arg(format!("Host: host.example.ts.net:{port}"))
+            .arg(format!("http://127.0.0.1:{port}/"))
+            .output()
+            .unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(answers, "the vault's socket did not answer");
+        String::from_utf8_lossy(&code.stdout) == "200"
+    };
+    assert!(asked(true), "the page does not answer");
+    assert!(!asked(false), "the page answers with no line for it");
+}
+
+#[test]
+fn a_vault_with_a_page_runs_from_boot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let page = "https://host.example.ts.net:8445";
+    let out = Command::new("bash")
+        .arg(INSTALL)
+        .args(["--render", tmp.path().to_str().unwrap()])
+        .args(["--owner", &owner(), "--page", page])
+        .env_remove("SUDO_USER")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", said(&out));
+    let file = tmp.path().join("mecha.vault.plist");
+    assert_eq!(plist(&file, "RunAtLoad"), "true");
+    assert_eq!(plist(&file, "ProgramArguments.11"), "--page");
+    assert_eq!(plist(&file, "ProgramArguments.12"), page);
+    assert_eq!(function("page_of", &[file.to_str().unwrap()]).trim(), page);
 }

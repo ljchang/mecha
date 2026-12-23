@@ -57,6 +57,11 @@
 #
 #   sudo scripts/vault/install-macos.sh --site DIR
 #
+# To give the vault its own page, at an address of its own (a port no other
+# page has, since the port is what keeps other pages' scripts out of it):
+#
+#   sudo scripts/vault/install-macos.sh --page https://NAME.TAILNET.ts.net:8445
+#
 # This script asks for nothing secret and reads none. The key is made here
 # from the system's random bytes, straight into a file only the vault's
 # user can read.
@@ -322,7 +327,7 @@ filevault_refusal() {
 # program that holds its VM may be run, and the folder read. That program
 # inherits this profile, and starts its VM under it with nothing added.
 daemon_profile() {
-  local bin=$1 home=$2 vendors=$3 socket=$4 bind=${5:-} site=${6:-}
+  local bin=$1 home=$2 vendors=$3 socket=$4 bind=${5:-} site=${6:-} port=${7:-}
   cat <<SB
 (version 1)
 (deny default)
@@ -345,9 +350,29 @@ SB
     echo "(allow process-exec (literal \"$site/mecha-vault-vm\"))"
     echo "(allow file-read* (subpath \"$site\"))"
   fi
+  # The page, on this machine alone: `tailscale serve` is what is outside.
+  if [ -n "$port" ]; then
+    echo "(allow network-bind (local tcp \"localhost:$port\"))"
+    echo "(allow network-inbound (local tcp \"localhost:$port\"))"
+  fi
   if [ "$bind" = bind ]; then
     echo "(allow network-bind (local unix-socket (path-literal \"$socket\")))"
   fi
+}
+
+# Why an address is not one the vault's page can have; nothing if it can.
+# The vault reads it again and more closely (`passkey::Page`).
+not_a_page() {
+  [[ $1 =~ ^https://[a-z0-9.-]+\.[a-z0-9-]+:([0-9]{2,5})$ ]] \
+    || { echo "$1 is not https://name:port, in small letters: the page needs a port of its own"; return; }
+  local port=${BASH_REMATCH[1]}
+  [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] \
+    || echo "the page's port is 1024 to 65535, and $port is not"
+}
+
+# The page's address in a daemon's file, or nothing.
+page_of() {
+  sed -n 's#^ *<string>--page</string><string>\(.*\)</string>$#\1#p' "$1"
 }
 
 # Sourced, this file gives its functions and does nothing: that is how they
@@ -362,6 +387,7 @@ render=
 vendor=
 relay=
 site=
+page=
 allow_no_filevault=no
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -371,8 +397,9 @@ while [ $# -gt 0 ]; do
     --vendor) vendor=${2:?--vendor needs a file}; shift 2 ;;
     --relay)  relay=${2:?--relay needs a path}; shift 2 ;;
     --site)   site=${2:?--site needs a directory}; shift 2 ;;
+    --page)   page=${2:?--page needs an address}; shift 2 ;;
     --allow-no-filevault) allow_no_filevault=yes; shift ;;
-    -h|--help) sed -n '2,62p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,67p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -385,8 +412,8 @@ fi
 
 # ---- one vendor's definition, and nothing else -----------------------------
 
-if [ -n "$vendor" ] && [ -n "$relay$site" ]; then
-  die "--vendor places a definition and nothing else, so --relay or --site beside it would be dropped; give them apart"
+if [ -n "$vendor" ] && [ -n "$relay$site$page" ]; then
+  die "--vendor places a definition and nothing else, so --relay, --site or --page beside it would be dropped; give them apart"
 fi
 if [ -n "$vendor" ]; then
   [ "$(id -u)" = 0 ] || die "this needs root: sudo $0 --vendor $vendor"
@@ -409,18 +436,18 @@ fi
 
 # ---- the relay alone, beside a vault already installed ---------------------
 
-if [ -n "$relay" ] && [ -z "$binary" ] && [ -z "$site" ]; then
+if [ -n "$relay" ] && [ -z "$binary" ] && [ -z "$site$page" ]; then
   [ "$(id -u)" = 0 ] || die "this needs root: sudo $0 --relay $relay"
   [ -x "$BIN" ] || die "the vault is not installed; run with --binary first"
   place_relay "$relay"
   exit 0
 fi
 
-# ---- the browser alone, beside a vault already installed -------------------
+# ---- the browser or the page alone, beside a vault already installed -------
 
 # The daemon's file changes with it, so this is an install with the binary
 # that is there.
-if [ -n "$site" ] && [ -z "$binary" ] && [ -z "$render" ]; then
+if [ -n "$site$page" ] && [ -z "$binary" ] && [ -z "$render" ]; then
   [ -x "$BIN" ] || die "the vault is not installed; run with --binary first"
   binary=$BIN
 fi
@@ -429,6 +456,17 @@ with_site=
 if [ -n "$site" ] || { [ -z "$render" ] && [ -d "$SITE_DIR" ]; }; then
   with_site=$SITE_DIR
 fi
+
+# The page's address, once given, is kept the same way, read from the
+# daemon's own file. The vault refuses a signature made at any other.
+if [ -z "$page" ] && [ -z "$render" ] && [ -e "$PLIST" ]; then
+  page=$(page_of "$PLIST")
+fi
+if [ -n "$page" ]; then
+  why=$(not_a_page "$page")
+  [ -z "$why" ] || die "$why"
+fi
+page_port=${page##*:}
 
 [ -n "$owner" ] || die "whose vault? run with sudo from the owner's account, or give --owner NAME"
 owner_uid=$(id -u "$owner" 2>/dev/null) || die "there is no user $owner"
@@ -446,15 +484,20 @@ owner_uid=$(id -u "$owner" 2>/dev/null) || die "there is no user $owner"
 # before the vault runs, and the vault refuses to serve launchd's socket
 # unless the kernel says it is confined, so neither way does it run open.
 site_arguments() {
-  [ -n "$with_site" ] || return 0
-  echo "    <string>--site</string><string>$with_site</string>"
-  echo "    <string>--site-state</string><string>$HOME_DIR</string>"
+  if [ -n "$with_site" ]; then
+    echo "    <string>--site</string><string>$with_site</string>"
+    echo "    <string>--site-state</string><string>$HOME_DIR</string>"
+  fi
+  if [ -n "$page" ]; then
+    echo "    <string>--page</string><string>$page</string>"
+  fi
 }
 
-# With a browser to keep current the vault runs from boot, with nobody
-# logged in. Without one launchd starts it when it is first asked.
+# With a browser to keep current, or a page to answer, the vault runs from
+# boot, with nobody logged in. Without either launchd starts it when it is
+# first asked.
 site_at_boot() {
-  [ -n "$with_site" ] || return 0
+  [ -n "$with_site$page" ] || return 0
   echo "  <key>RunAtLoad</key><true/>"
 }
 
@@ -471,7 +514,7 @@ daemon_plist() {
   <array>
     <string>/usr/bin/sandbox-exec</string>
     <string>-p</string>
-    <string>$(daemon_profile "$BIN" "/private$HOME_DIR" "/private$VENDORS" "/private$SOCKET" "" "$with_site")</string>
+    <string>$(daemon_profile "$BIN" "/private$HOME_DIR" "/private$VENDORS" "/private$SOCKET" "" "$with_site" "$page_port")</string>
     <string>$BIN</string>
     <string>serve</string>
     <string>--owner-uid</string><string>$owner_uid</string>
@@ -533,6 +576,10 @@ done
 
 "$binary" --help 2>/dev/null | grep -qF -- "$SOCKET" \
   || die "$binary does not look for its socket at $SOCKET; it is not the vault this script installs"
+if [ -n "$page" ]; then
+  "$binary" serve --help 2>/dev/null | grep -qF -- "--page" \
+    || die "$binary has no page; build it from the same source as this script"
+fi
 if [ -n "$with_site" ]; then
   "$binary" serve --help 2>/dev/null | grep -qF -- "--site-state" \
     || die "$binary keeps no browser for signed-in sites, and this install has one; build a newer vault"
@@ -655,7 +702,7 @@ tmutil addexclusion "$KEY" \
 # that does not apply, would refuse every start. Rendered for the new
 # binary's own path, since the profile names what it may run by path.
 binary_at=$(cd "$(dirname "$binary")" && pwd -P)/$(basename "$binary")
-sandbox-exec -p "$(daemon_profile "$binary_at" "/private$HOME_DIR" "/private$VENDORS" "/private$SOCKET" "" "$with_site")" "$binary_at" --help >/dev/null \
+sandbox-exec -p "$(daemon_profile "$binary_at" "/private$HOME_DIR" "/private$VENDORS" "/private$SOCKET" "" "$with_site" "$page_port")" "$binary_at" --help >/dev/null \
   || die "$binary does not run under the vault's Seatbelt profile; the installed binary and the daemon are not changed"
 
 install -o root -g wheel -m 0755 "$binary" "$BIN.new"
@@ -673,7 +720,7 @@ install -d -o root -g wheel -m 0755 "$VENDORS"
 # The profile the daemon will run under parses and lets the installed
 # binary run, asked before launchd is given it: a profile that does not
 # apply would leave a daemon launchd starts and stops again forever.
-sandbox-exec -p "$(daemon_profile "$BIN" "/private$HOME_DIR" "/private$VENDORS" "/private$SOCKET" "" "$with_site")" "$BIN" --help >/dev/null \
+sandbox-exec -p "$(daemon_profile "$BIN" "/private$HOME_DIR" "/private$VENDORS" "/private$SOCKET" "" "$with_site" "$page_port")" "$BIN" --help >/dev/null \
   || die "the vault does not run under its Seatbelt profile; the binary is installed and the daemon is not changed"
 
 # A daemon whose file changed is loaded again, or launchd goes on with the
@@ -759,6 +806,21 @@ if [ -n "$with_site" ]; then
     *"it starts."*) echo "the vault's browser: $(printf '%s' "$says" | head -n 1)" ;;
     *) die "installed, and the vault's browser does not start: $says See: sudo tail $HOME_DIR/serve.log" ;;
   esac
+fi
+
+# The page, asked as a browser would: the name is the address's own.
+if [ -n "$page" ]; then
+  said=
+  for _ in $(seq 20); do
+    said=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: ${page#https://}" "http://127.0.0.1:$page_port/") || true
+    [ "$said" = 200 ] && break
+    sleep 0.5
+  done
+  [ "$said" = 200 ] || die "installed, and the vault's page does not answer on port $page_port; see: sudo tail $HOME_DIR/serve.log"
+  echo "the vault's page answers on this machine's port $page_port"
+  echo "to reach it at $page, as $owner:"
+  echo "    tailscale serve --bg --https=$page_port http://127.0.0.1:$page_port"
+  echo "then, to set up a first device: sudo mecha-vault passkey invite"
 fi
 
 # The socket is the owner's alone: another account is refused at connect,

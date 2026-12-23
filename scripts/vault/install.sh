@@ -58,6 +58,11 @@
 #
 #   sudo scripts/vault/install.sh --site target/release/mecha-vault-site
 #
+# To give the vault its own page, at an address of its own (a port no other
+# page has, since the port is what keeps other pages' scripts out of it):
+#
+#   sudo scripts/vault/install.sh --page https://NAME.TAILNET.ts.net:8445
+#
 # This script asks for nothing secret and reads none. The key is made here
 # from the system's random bytes and goes straight into systemd-creds.
 set -euo pipefail
@@ -286,6 +291,21 @@ place_site() {
 }
 
 
+# Why an address is not one the vault's page can have; nothing if it can.
+# The vault reads it again and more closely (`passkey::Page`).
+not_a_page() {
+  [[ $1 =~ ^https://[a-z0-9.-]+\.[a-z0-9-]+:([0-9]{2,5})$ ]] \
+    || { echo "$1 is not https://name:port, in small letters: the page needs a port of its own"; return; }
+  local port=${BASH_REMATCH[1]}
+  [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] \
+    || echo "the page's port is 1024 to 65535, and $port is not"
+}
+
+# The page's address in a service's unit, or nothing.
+page_of() {
+  sed -n 's#^ExecStart=.* --page \([^ ]*\)$#\1#p' "$1"
+}
+
 # Sourced, this file gives its functions and does nothing: that is how
 # the two above are tested. Run, it goes on.
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
@@ -298,6 +318,7 @@ render=
 vendor=
 relay=
 site=
+page=
 while [ $# -gt 0 ]; do
   case "$1" in
     --binary) binary=${2:?--binary needs a path}; shift 2 ;;
@@ -306,7 +327,8 @@ while [ $# -gt 0 ]; do
     --vendor) vendor=${2:?--vendor needs a file}; shift 2 ;;
     --relay)  relay=${2:?--relay needs a path}; shift 2 ;;
     --site)   site=${2:?--site needs a path}; shift 2 ;;
-    -h|--help) sed -n '2,62p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --page)   page=${2:?--page needs an address}; shift 2 ;;
+    -h|--help) sed -n '2,67p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -319,8 +341,8 @@ fi
 
 # ---- one vendor's definition, and nothing else -----------------------------
 
-if [ -n "$vendor" ] && [ -n "$relay$site" ]; then
-  die "--vendor places a definition and nothing else, so --relay or --site beside it would be dropped; give them apart"
+if [ -n "$vendor" ] && [ -n "$relay$site$page" ]; then
+  die "--vendor places a definition and nothing else, so --relay, --site or --page beside it would be dropped; give them apart"
 fi
 if [ -n "$vendor" ]; then
   [ "$(id -u)" = 0 ] || die "this needs root: sudo $0 --vendor $vendor"
@@ -348,6 +370,23 @@ if [ -n "$vendor" ]; then
   echo "an entry for this vendor is approved against this file: one approved before now needs approving again"
   exit 0
 fi
+
+# ---- the page, beside a vault already installed ----------------------------
+
+# The service's unit changes with it, so this is an install with the binary
+# that is there. The address, once given, is kept by a later install.
+if [ -n "$page" ] && [ -z "$binary" ] && [ -z "$render" ]; then
+  [ -x "$BIN" ] || die "the vault is not installed; run with --binary first"
+  binary=$BIN
+fi
+if [ -z "$page" ] && [ -z "$render" ] && [ -e "$UNITS/mecha-vault.service" ]; then
+  page=$(page_of "$UNITS/mecha-vault.service")
+fi
+if [ -n "$page" ]; then
+  why=$(not_a_page "$page")
+  [ -z "$why" ] || die "$why"
+fi
+page_port=${page##*:}
 
 # ---- the relay alone, beside a vault already installed ---------------------
 
@@ -406,8 +445,9 @@ UNIT
 
 # No RuntimeDirectory= here: /run/mecha-vault is the socket unit's, and a
 # runtime directory of the service's would be removed, socket and all,
-# each time the service stopped. No [Install] either: the socket is what
-# is enabled, and the service is started by it. AF_NETLINK is for the
+# each time the service stopped. [Install] only with a page, which has to
+# answer from boot: without one the socket is what is enabled, and the
+# service is started by it. AF_NETLINK is for the
 # resolver, which asks the kernel which address families the machine has.
 service_unit() {
   cat <<UNIT
@@ -420,7 +460,7 @@ After=mecha-vault.socket
 Type=simple
 User=$VAULT_USER
 Group=$VAULT_USER
-ExecStart=$BIN serve --owner-uid $owner_uid
+ExecStart=$BIN serve --owner-uid $owner_uid${page:+ --page $page}
 StateDirectory=mecha-vault
 StateDirectoryMode=0700
 LoadCredentialEncrypted=vault.key:$CRED
@@ -449,6 +489,9 @@ LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 UNIT
+  if [ -n "$page" ]; then
+    printf '\n[Install]\nWantedBy=multi-user.target\n'
+  fi
 }
 
 # sudo remembers a password for some minutes on a terminal, and inside
@@ -494,6 +537,11 @@ done
   || die "$binary does not look for its socket at $SOCKET; it is not the vault this script installs"
 "$binary" serve --help 2>/dev/null | grep -qF -- "$VENDORS" \
   || die "$binary does not read definitions from $VENDORS; it is not the vault this script installs"
+
+if [ -n "$page" ]; then
+  "$binary" serve --help 2>/dev/null | grep -qF -- "--page" \
+    || die "$binary has no page; build it from the same source as this script"
+fi
 
 # Where the binary goes must be root's alone, or replacing the binary is
 # how a process of the owner's reads every secret. The same holds for
@@ -583,6 +631,11 @@ systemctl enable --now mecha-vault.socket >/dev/null \
 systemctl try-restart mecha-vault.service \
   || die "the service did not restart; see: journalctl -u mecha-vault.service"
 
+if [ -n "$page" ]; then
+  systemctl enable --now mecha-vault.service >/dev/null 2>&1 \
+    || die "the service did not start; see: journalctl -u mecha-vault.service"
+fi
+
 # ---- ask the installed thing, not the files --------------------------------
 
 as_owner() {
@@ -596,6 +649,25 @@ if as_owner "$BIN" list >/dev/null 2>"$staging/list.err"; then
 else
   cat "$staging/list.err" >&2
   die "installed, and the vault does not answer $owner; see: systemctl status mecha-vault.socket, and journalctl -u mecha-vault.service"
+fi
+
+# The page, asked as a browser would: the name is the address's own.
+if [ -n "$page" ]; then
+  answered=
+  if command -v curl >/dev/null; then
+    for _ in $(seq 20); do
+      answered=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: ${page#https://}" "http://127.0.0.1:$page_port/") || true
+      [ "$answered" = 200 ] && break
+      sleep 0.5
+    done
+    [ "$answered" = 200 ] || die "installed, and the vault's page does not answer on port $page_port; see: journalctl -u mecha-vault.service"
+    echo "the vault's page answers on this machine's port $page_port"
+  else
+    echo "note: curl is not here, so the vault's page was not asked"
+  fi
+  echo "to reach it at $page:"
+  echo "    tailscale serve --bg --https=$page_port http://127.0.0.1:$page_port"
+  echo "then, to set up a first device: sudo mecha-vault passkey invite"
 fi
 
 # Does sudo ask every time? Measured where it can be: when this script was
