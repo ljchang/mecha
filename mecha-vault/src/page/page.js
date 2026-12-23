@@ -347,6 +347,7 @@ function siteCard({ site, says, shown }) {
   const card = element("div", "", "card");
   card.append(element("pre", entry ? `${says}\n${entry.says}` : says));
   if (!entry) card.append(element("p", "No password is stored for it, so only you can sign in.", "why"));
+  else if (entry.cannot) card.append(element("p", `Its password cannot be approved: ${entry.cannot}`, "why"));
   else if (!entry.approved) card.append(element("p", "Its password is not approved, so the vault does not use it.", "why"));
   if (entry && !entry.approved && !entry.cannot) card.append(approve(entry));
   card.append(button("Open", () => openLive(name, shown)));
@@ -443,6 +444,9 @@ $("site").addEventListener("submit", (event) => {
   run(async () => {
     $("review").replaceChildren();
     const url = address(field("address"));
+    // Before the look, which takes a while. A name typed under More may be
+    // one whose password is stored.
+    if (!$("password").value && !passwordOf(field("name-of"))) throw new Error("Type the password.");
     if (looked !== url.href) {
       let found = false;
       try {

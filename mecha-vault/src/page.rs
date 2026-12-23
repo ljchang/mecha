@@ -31,7 +31,7 @@ use crate::passkey::{enrolled, proven, Challenge, Enrolment, Page, Signed};
 use crate::proto::Response as Answer;
 use crate::seal::Secret;
 use crate::service::{approve, Service};
-use crate::store::{Enrolled, Refusal, Store};
+use crate::store::{Enrolled, Refusal, Store, MAX_SITES};
 use crate::words;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -576,7 +576,12 @@ fn set_up(
 ) -> Result<Value, Refused> {
     setup.check(definitions, secret.is_some())?;
     let name = setup.site.name.clone();
-    let there = store.sites()?.into_iter().find(|s| s.name == name);
+    let sites = store.sites()?;
+    if setup.was_site.is_none() && sites.len() >= MAX_SITES {
+        let why = format!("the vault holds {MAX_SITES} sites and no more");
+        return Err(Refused::new(409, why));
+    }
+    let there = sites.into_iter().find(|s| s.name == name);
     if there.map(|s| s.digest()) != setup.was_site {
         let why = format!("the site {name} is not as it was shown; look at it again");
         return Err(Refused::new(409, why));

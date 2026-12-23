@@ -326,6 +326,26 @@ async fn a_site_and_its_password_are_one_thing_to_sign() {
     assert!(nothing(&site.listing(&token).await));
 }
 
+/// With no room for the site, its password is not kept without it.
+#[tokio::test]
+async fn a_full_list_of_sites_keeps_no_password_either() {
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site(tmp.path()).await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    site.service.with_store(|s, _, _| {
+        for i in 0..crate::store::MAX_SITES {
+            let mut one = crate::enrolled::tests::acme();
+            one.name = format!("site-{i}");
+            s.enrol_site(one, None).unwrap();
+        }
+    });
+    let all = acme_with("me@example.org", (Value::Null, Value::Null));
+    assert_eq!(site.set_up(&phone, &token, &all, CANARY).await.0, 409);
+    assert_eq!(site.listing(&token).await["entries"], json!([]));
+}
+
 /// What is wrong with it is said before the passkey is asked for.
 #[tokio::test]
 async fn a_set_up_that_does_not_fit_together_is_refused_unsigned() {
