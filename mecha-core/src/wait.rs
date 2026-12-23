@@ -306,6 +306,8 @@ impl Wait {
             })
             .transpose()?;
         // A date is its own deadline.
+        // Named for the field that was given: a date is refused as `at`.
+        let limit = if deadline.is_some() { "deadline" } else { "at" };
         let deadline = match (&reply, deadline.or(at)) {
             // Older readers require a deadline. They read the kind as
             // unknown and must not ask while the draft is pending.
@@ -314,7 +316,7 @@ impl Wait {
         };
         ensure!(
             reply.is_some() || deadline > now && deadline <= now + Duration::days(MAX_DAYS),
-            "The deadline must be in the next {MAX_DAYS} days."
+            "`{limit}` must be in the next {MAX_DAYS} days."
         );
         ensure!(
             !then.trim().is_empty()
@@ -1793,6 +1795,16 @@ mod tests {
         bare.as_object_mut().unwrap().remove("deadline");
         let bare = parse(bare).unwrap();
         assert_eq!(bare.deadline, now + Duration::days(1), "its own deadline");
+        for (field, days) in [("at", 100), ("deadline", 100)] {
+            let mut far = v.clone();
+            far.as_object_mut().unwrap().remove("deadline");
+            far[field] = json!(now + Duration::days(days));
+            let why = format!("{:#}", parse(far).unwrap_err());
+            assert!(
+                why.starts_with(&format!("`{field}` must be in the next")),
+                "{why}"
+            );
+        }
         let mut date = parse(v).unwrap();
         assert_eq!(date.check(now, &Value::Null), ResultOfCheck::NotYet);
         // Dates a person reads are to the minute, on every kind.

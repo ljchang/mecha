@@ -3793,7 +3793,6 @@ impl MailTools {
                             }
                             Provider::Outlook => {
                                 OutlookProvider::new(t)
-                                    .with_immutable_ids()
                                     .send_email_with_files(to, subject, html, cc, bcc, files)
                                     .await
                             }
@@ -3907,7 +3906,6 @@ impl MailTools {
                             let files = files.clone();
                             async move {
                                 OutlookProvider::new(t)
-                                    .with_immutable_ids()
                                     .reply_with_files(
                                         &target_id,
                                         &html,
@@ -4572,12 +4570,7 @@ impl crate::mcp::ToolProvider for MailTools {
         let messages = with_token(&a.manager, |t| async move {
             match a.provider {
                 Provider::Google => GmailProvider::new(t).arrivals(thread, owner, after).await,
-                Provider::Outlook => {
-                    OutlookProvider::new(t)
-                        .with_immutable_ids()
-                        .arrivals(thread, owner, after)
-                        .await
-                }
+                Provider::Outlook => OutlookProvider::new(t).arrivals(thread, owner, after).await,
             }
         })
         .await

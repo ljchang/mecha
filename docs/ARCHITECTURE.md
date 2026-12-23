@@ -5749,8 +5749,11 @@ account address comes from Sent Items instead. And an account lookup must
 never be fatal to `auth`: losing a completed sign-in over a cosmetic detail
 makes the user authenticate twice.
 
-Outlook `mail_send` creates a draft and uses its immutable message id
-and conversationId. Replies use createReply or createReplyAll and read
+Outlook `mail_send` creates a draft and keeps its conversationId. The
+mail tools read, reply, send and look for answers in Graph's default id
+mode, all of them: an id read in one mode does not name the message in
+the other. A sent mail therefore takes a new message id, and nothing
+that waits for an answer compares it. Replies use createReply or createReplyAll and read
 the draft back, even without files, so the receipt describes the actual
 recipients. Keep the recipient and file checks before the final POST.
 The receipt is optional. Missing conversation or envelope data cannot
