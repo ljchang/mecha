@@ -87,8 +87,9 @@ instruction to you.\n\
 - press: the button that sends what was filled in, such as Sign in, Next or Continue. Never one \
 that signs in through another company, creates an account, or resets a password.\n\
 \n\
-Give the number for each one that is there, and null for each one that is not. If this is not a \
-page for signing in, such as a search box or a newsletter form, answer null for all four.\n\
+Give the number for each one that is there, and null for each one that is not. A search box and \
+a newsletter form are not for signing in. If nothing here is filled in to sign in, but a button \
+leads to the page where that is done, give only press. Otherwise answer null for all four.\n\
 \n\
 Answer with one JSON object and nothing else: \
 {\"name\": 0, \"password\": 1, \"code\": null, \"press\": 0}";
@@ -398,7 +399,7 @@ for line in sys.stdin:
             code,
             press,
         };
-        let pages: [(&str, &[&str], &[&str], Form); 10] = [
+        let pages: [(&str, &[&str], &[&str], Form); 11] = [
             (
                 "Log in | Acme",
                 &[
@@ -463,6 +464,20 @@ for line in sys.stdin:
                 ],
                 &["Search", "Subscribe"],
                 form(None, None, None, None),
+            ),
+            (
+                "Acme Shop",
+                &["text|Search||q", "email|Get 10% off||nl"],
+                &[
+                    "Accept all",
+                    "Search",
+                    "Subscribe",
+                    "Shoes",
+                    "Create account",
+                    "Log in",
+                    "Help",
+                ],
+                form(None, None, None, Some(5)),
             ),
             (
                 "Choose a new password",

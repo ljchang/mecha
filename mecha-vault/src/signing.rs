@@ -99,12 +99,20 @@ impl Attempt {
         match self.view.check().await {
             Ok(None) => Next::SignedIn,
             Ok(Some(_)) => match self.view.read_sign_in().await {
-                Ok(reading) if !reading.fields.is_empty() => Next::Choose(reading),
+                Ok(reading) if self.worth_asking(&reading) => Next::Choose(reading),
                 Ok(_) => Next::Owner("the site shows nothing to sign in with".into()),
                 Err(e) => Next::Owner(format!("the site's page could not be read: {e:#}")),
             },
             Err(e) => Next::Owner(format!("the site did not open: {e:#}")),
         }
+    }
+
+    /// A page with nothing to fill in may lead to the sign-in, until a
+    /// secret is typed. After that it may be the owner's account, where
+    /// nothing is pressed.
+    fn worth_asking(&self, reading: &Reading) -> bool {
+        let before = !self.password_given && !self.code_given;
+        !reading.fields.is_empty() || (before && !reading.presses.is_empty())
     }
 
     /// Whether what `form` asks for may be given at all, before any of it is
@@ -123,9 +131,12 @@ impl Attempt {
     }
 
     /// Fills in what was chosen and waits for what comes of it. An empty
-    /// choice says the page is not one to sign in on.
+    /// choice says the page is not one to sign in on, and only a press that
+    /// it leads to one.
     pub(crate) async fn choose(&mut self, before: &Reading, form: &Form, login: &Login) -> Next {
-        if form.name.or(form.password).or(form.code).is_none() {
+        let typed = form.name.or(form.password).or(form.code).is_some();
+        let leads_on = form.press.is_some() && !self.password_given && !self.code_given;
+        if !typed && !leads_on {
             return self
                 .settle("this page is not one the vault can sign in on")
                 .await;
@@ -157,7 +168,7 @@ impl Attempt {
                 return Next::SignedIn;
             }
             let now = self.view.read_sign_in().await.ok();
-            let now = now.filter(|r| !r.fields.is_empty() && r != before);
+            let now = now.filter(|r| self.worth_asking(r) && r != before);
             // Twice the same: a page still being put together is not asked
             // about half made.
             match now {
@@ -165,8 +176,12 @@ impl Attempt {
                 other => last = other,
             }
         }
-        self.settle("the password may be wrong, or it wants something only you can do")
-            .await
+        self.settle(if self.password_given || self.code_given {
+            "the password may be wrong, or it wants something only you can do"
+        } else {
+            "its sign-in did not go on from there"
+        })
+        .await
     }
 
     /// Asks the page the site starts at, which has the last word.
@@ -570,5 +585,59 @@ mod tests {
         assert!(!signings.rests(&old, &vec![old, new]), "a code was added");
         tokio::time::advance(REST).await;
         assert!(!signings.rests(&old, &with));
+    }
+
+    /// A link is followed to the sign-in, and once a secret is typed a page
+    /// with nothing to fill in is not pressed on: it may be the account.
+    #[tokio::test(start_paused = true)]
+    async fn nothing_is_pressed_where_the_owner_may_be_signed_in() {
+        let script = Script::default();
+        let page = |document: &str, fields: serde_json::Value| {
+            Some(json!({
+                "document": document, "title": document, "origin": "https://login.acme.example",
+                "fields": fields, "presses": ["Delete everything"],
+            }))
+        };
+        *script.page.lock().unwrap() = page("start", json!([]));
+        let mut attempt = attempt(&script).await;
+        let Next::Choose(start) = attempt.begin().await else {
+            panic!("a page with a link is asked about");
+        };
+        let press = Form {
+            press: Some(0),
+            ..Form::default()
+        };
+        let moves_on = |to| async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            *script.page.lock().unwrap() = to;
+        };
+        let pressed = || {
+            let all = script.was_asked("Runtime.callFunctionOn");
+            all.len()
+        };
+        let form = page("form", json!([{ "kind": "password" }]));
+        let login = login();
+        let (next, ()) = tokio::join!(attempt.choose(&start, &press, &login), moves_on(form));
+        let Next::Choose(asks) = next else {
+            panic!("the form it leads to is asked about");
+        };
+        assert_eq!(pressed(), 1);
+        let password = Form {
+            password: Some(0),
+            press: Some(0),
+            ..Form::default()
+        };
+        let account = page("account", json!([]));
+        let (next, ()) = tokio::join!(attempt.choose(&asks, &password, &login), moves_on(account));
+        assert!(
+            matches!(next, Next::Owner(_)),
+            "it asked what to press there"
+        );
+        let before = pressed();
+        assert!(matches!(
+            attempt.choose(&start, &press, &login).await,
+            Next::Owner(_)
+        ));
+        assert_eq!(pressed(), before);
     }
 }

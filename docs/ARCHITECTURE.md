@@ -4894,6 +4894,9 @@ not break. Only the live view opens a site; mecha has no tool for one yet.
   missing, is tried again once there is a code). Opening the live view ends
   a sign-in that is waiting. Every way out
   closes the browser.
+  A start page with nothing to fill in may be pressed on, to follow its link
+  to the sign-in, and only before a password or a code is typed: after that
+  the page may be the owner's account.
 - **mecha's half is `mecha-core/src/site_signin.rs`**, by two of the relay's
   methods that are no tools. A quarantined pass sees the labels as quoted
   data and answers four numbers, each a place in the list it was shown. A
