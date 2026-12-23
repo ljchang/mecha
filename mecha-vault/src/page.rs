@@ -14,14 +14,15 @@
 //!   cookie: a cookie is the host's whatever the port, so the web app
 //!   could read it.
 //! - *The token changes nothing that is there.* Approving, removing,
-//!   inviting and forgetting each take a signature of their own. With the
-//!   token alone an entry can be added, which gives whoever adds it
-//!   nothing: it is used for nothing until it is approved (§3).
+//!   inviting, forgetting and setting up a site each take a signature of
+//!   their own. The token alone asks for a look at a site, in a browser
+//!   that holds nothing.
 //! - *A value typed on the page is the whole body of its request*, never
 //!   inside JSON, as on the vault's socket. The page never gets one back.
 //!   What is typed into a site in the live view is sent the same way.
-//! - *What is signed is an [`Act`] and carries what was shown*, so an
-//!   entry made anew in between is not the one approved.
+//! - *What is signed is an [`Act`] or a [`Setup`] and carries what was
+//!   shown*, so an entry made anew in between is not the one approved. A
+//!   `Setup`'s password waits in memory and is written with the signature.
 
 use crate::definition::Definitions;
 use crate::enrolled::Site;
@@ -155,12 +156,18 @@ impl Setup {
         }
         match definitions.of(&self.entry.handle) {
             Ok(None) => Ok(()),
-            _ => bad("a vendor's definition has that name; choose another".into()),
+            Ok(Some(_)) => bad("a vendor's definition has that name; choose another".into()),
+            Err(unreadable) => bad(unreadable.to_string()),
         }
     }
 
     fn says(&self) -> String {
         let mut says = words::describe_site(&self.site);
+        // What is typed as the login, which is not always what the site
+        // then shows. Quoted, so that it draws no row of its own.
+        if let Some(login) = &self.entry.username {
+            says += &format!("  {:<12}{login:?}\n", "login");
+        }
         for origin in &self.entry.origins {
             says += &format!("  {:<12}{origin}, and nowhere else\n", "types it at");
         }

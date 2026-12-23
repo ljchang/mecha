@@ -247,6 +247,13 @@ async fn a_site_and_its_password_are_one_thing_to_sign() {
     ] {
         assert!(says.contains(shown), "{shown}: {says}");
     }
+    // The login is read before it is signed, also when the site shows
+    // another name.
+    let mut other = all.clone();
+    other["entry"]["username"] = json!("typed@example.org");
+    let (_, said) = site.ask_setup(&token, &other, CANARY).await;
+    let says = said["says"].as_str().unwrap();
+    assert!(says.contains("typed@example.org") && says.contains("me@example.org"));
     let nothing = |said: &Value| said["sites"] == json!([]) && said["entries"] == json!([]);
     let forged = site.signed(&device(b"stranger"), &asked);
     assert_eq!(site.ask("/api/finish", &token, &forged).await.0, 403);

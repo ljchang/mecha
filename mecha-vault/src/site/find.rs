@@ -95,8 +95,10 @@ pub(crate) fn propose(start: &str, signs_in_at: Option<String>, seen: &Seen) -> 
     }
 }
 
-/// Where the page asks who is signing in. Until a link to the sign-in was
-/// followed, or when there is none, a lone address field may be anything's.
+/// Where the page asks who is signing in. While there is a link to the
+/// sign-in still to follow, a lone address field may be anything's. With
+/// none left it is taken for the sign-in, which many ask in two steps; a
+/// newsletter's can be too, and the owner reads the address either way.
 fn asks_at(reading: &Reading, arrived: bool) -> Option<&str> {
     let says = |f: &super::signin::Field, word: &str| f.autocomplete.split(' ').any(|w| w == word);
     let mut fields = reading.fields.iter();
