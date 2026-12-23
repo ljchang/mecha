@@ -20,8 +20,11 @@ use serde_json::{json, Value};
 
 use super::view::{Hand, View};
 
-/// The most of each kind that is read off a page.
+/// The most of each kind that is read off a page, its frames with it.
 const MOST: usize = 40;
+/// The most frames that are looked into. How many there are is the page's
+/// to say, and each costs two questions.
+const FRAMES: usize = 30;
 
 /// Finds what can be filled and pressed, in the order it is on the page,
 /// through open shadow roots too.
@@ -62,9 +65,10 @@ const FILL: &str = r#"function (at, text, origins, secret) {
   return e.value === text ? '' : 'it did not take what was typed';
 }"#;
 
-const PRESS: &str = r#"function (at) {
+const PRESS: &str = r#"function (at, origins) {
   const e = globalThis.found && globalThis.found.presses[at];
   if (!e || !e.isConnected) return 'it is not there any more';
+  if (!origins.includes(location.origin)) return 'its page is not one the entry is for';
   e.click();
   return '';
 }"#;
@@ -183,6 +187,9 @@ impl View {
     /// asked is taken to: it is never a reason to say "signed in".
     pub(super) async fn a_frame_asks_for_a_password(&self, session: &str) -> Result<bool> {
         let (frames, _) = self.frames(session).await?;
+        if frames.len() > FRAMES {
+            return Ok(true);
+        }
         for frame in frames.iter().skip(1) {
             let asked = async {
                 let context = self.world(session, frame).await?;
@@ -218,7 +225,7 @@ impl View {
             presses: Vec::new(),
         };
         let mut worlds = Vec::new();
-        for (nth, frame) in frames.iter().enumerate() {
+        for (nth, frame) in frames.iter().take(FRAMES).enumerate() {
             let found = async {
                 let context = self.world(&session, frame).await?;
                 let find = FIND.replace("MOST", &MOST.to_string());
@@ -234,12 +241,19 @@ impl View {
                 Err(e) => return Err(e),
             };
             let text = |v: &Value| v.as_str().unwrap_or_default().chars().take(80).collect();
-            let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+            let list = |v: &Value, had: usize| {
+                let mut list = v.as_array().cloned().unwrap_or_default();
+                list.truncate(MOST - had);
+                list
+            };
             let origin: String = found["origin"].as_str().unwrap_or_default().to_string();
             if nth == 0 {
                 reading.title = text(&found["title"]);
             }
-            let (fields, presses) = (list(&found["fields"]), list(&found["presses"]));
+            let (fields, presses) = (
+                list(&found["fields"], reading.fields.len()),
+                list(&found["presses"], reading.presses.len()),
+            );
             worlds.push(World {
                 context,
                 fields: fields.len(),
@@ -309,8 +323,13 @@ impl View {
         }
         match press {
             Some((context, at)) => {
-                self.run(&read.session, PRESS, context, json!([{"value": at}]))
-                    .await
+                self.run(
+                    &read.session,
+                    PRESS,
+                    context,
+                    json!([{"value": at}, {"value": values.origins}]),
+                )
+                .await
             }
             None => {
                 let key = "Enter".to_string();

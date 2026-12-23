@@ -436,6 +436,14 @@ async fn signing_in() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
 for (const i of [n, s.firstChild]) i.oninput = (e) => fetch('/typed?' + e.isTrusted + i.value);</script>"#
                             .to_string(),
                     ),
+                    "/many" => ("", r#"<iframe src="/login"></iframe>"#.repeat(35)),
+                    // A frame of the same site and another origin.
+                    "/beside" => (
+                        "",
+                        format!(
+                            r#"<input name=user><iframe src="http://ads.bank.example:{port}/echo"></iframe>"#
+                        ),
+                    ),
                     "/framed" => (
                         "",
                         r#"<p>me@example.org</p><iframe src="/login"></iframe>"#.to_string(),
@@ -558,7 +566,7 @@ async fn a_password_goes_only_where_it_is_for_and_is_never_read_back() {
         let walls = &walls;
         async move {
             let wall = walls.wall("filling").await.unwrap();
-            let policy = Policy::only(|host| host == "bank.example")
+            let policy = Policy::only(|host| host.ends_with("bank.example"))
                 .serving(move |_, _| std::future::ready(vec![at]), |_| true);
             let browser = Browser::start_with(wall, policy).await.unwrap();
             View::of(browser, place).await.unwrap()
@@ -642,6 +650,32 @@ async fn a_password_goes_only_where_it_is_for_and_is_never_read_back() {
     let view = start("/framed").await;
     read(&view, 1).await;
     assert!(!view.look((400, 640)).await.unwrap().signed_in);
+    view.end().await.unwrap();
+
+    // A page says how many frames it has, and not how many are read.
+    let view = start("/many").await;
+    read(&view, 29).await;
+    assert!(!view.look((400, 640)).await.unwrap().signed_in);
+    view.end().await.unwrap();
+
+    // Nothing is pressed where nothing may be typed.
+    let view = start("/beside").await;
+    let page = read(&view, 3).await;
+    assert!(page.presses[0].origin.contains("ads."), "{page:?}");
+    let before = asked.lock().unwrap().len();
+    let form = Form {
+        name: Some(0),
+        press: Some(0),
+        ..Form::default()
+    };
+    let refused = view.fill(&form, &values(&base)).await.unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("not one the entry is for"),
+        "{refused:#}"
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let sent = asked.lock().unwrap()[before..].join(" ");
+    assert!(!sent.contains("/sent"), "{sent}");
     view.end().await.unwrap();
 
     // The whole of it: no hand, and signed in.
