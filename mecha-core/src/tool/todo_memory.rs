@@ -36,17 +36,45 @@ pub(super) struct Proposed {
     pub(super) sink: Option<Arc<crate::memory_session::task_steps::StepSink>>,
 }
 
+// Only the executor can supply the exact shell command behind a 126/127.
+// A skipped verdict by itself can also mean cancellation or an exhausted
+// budget. The extra evidence never enters canonical feedback or a snapshot.
+pub(crate) fn accepts_inherited_check(
+    step: &crate::planning::StepFeedback,
+    command: &str,
+    unrunnable: &HashMap<String, String>,
+) -> bool {
+    use crate::planning::Verification;
+    step.verification == Verification::Passed
+        || (step.verification == Verification::Skipped
+            && step.criterion.is_none()
+            && unrunnable.get(&step.step).is_some_and(|ran| ran == command))
+}
+
 impl BoardCompletion {
-    pub(crate) fn settle(&self, feedback: &Feedback, result: &mut Message) {
+    pub(crate) fn settle(
+        &self,
+        feedback: &Feedback,
+        result: &mut Message,
+        unrunnable: HashMap<String, String>,
+    ) {
         let Some(write) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() else {
             return;
         };
-        let passed = write.required.iter().all(|name| {
-            feedback.steps.iter().any(|step| {
+        let accepted = write.required.iter().all(|name| {
+            let mut matches = feedback.steps.iter().filter(|step| {
                 step.call_id.as_ref() == Some(&write.call)
                     && step.step == *name
-                    && step.verification == crate::planning::Verification::Passed
-            })
+                    && step.goal == write.next.plan.goal
+            });
+            let (Some(step), None) = (matches.next(), matches.next()) else {
+                return false;
+            };
+            write
+                .next
+                .inherited_checks
+                .get(name)
+                .is_some_and(|command| accepts_inherited_check(step, command, &unrunnable))
         });
         for block in &mut result.content {
             if let Block::ToolResult {
@@ -58,9 +86,12 @@ impl BoardCompletion {
                 if *tool_use_id != write.call {
                     continue;
                 }
-                if passed && !*is_error {
+                if accepted && !*is_error {
                     let mut lists = write.lists.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(tracked) = lists.get_mut(&write.key) {
+                        if let Some(sink) = write.sink {
+                            sink.settle_completion(&write.call, Some(unrunnable));
+                        }
                         *tracked = write.next;
                         return;
                     }
@@ -73,7 +104,7 @@ impl BoardCompletion {
             }
         }
         if let Some(sink) = write.sink {
-            sink.discard_completion(&write.call);
+            sink.settle_completion(&write.call, None);
         }
     }
 }
@@ -622,6 +653,25 @@ mod tests {
                 .unwrap(),
         }
     }
+    #[test]
+    fn legacy_check_list_restores_without_rewriting_the_snapshot() -> Result<()> {
+        let mut r = request();
+        let old = json!({
+            "serves":"task:fixture",
+            "items":[{"content":"Inspect fixture","status":"completed","check":"test -s answer.txt","expect":null,"expect_calls":null}],
+            "declarations":{"Inspect fixture":{"check":"test -s answer.txt","frozen":true}}
+        });
+        r.snapshot = serde_json::from_value(old.clone())?;
+        let tracked = restore(&r)?;
+        assert_eq!(
+            tracked.plan.items[0].check.as_deref(),
+            Some("test -s answer.txt")
+        );
+        assert!(tracked.checks["Inspect fixture"].frozen);
+        assert_eq!(json!(snapshot(&tracked)), old);
+        Ok(())
+    }
+
     #[test]
     fn durable_todo_restore_is_strict_and_rebuilds_absent_open_declarations() {
         let mut r = request();

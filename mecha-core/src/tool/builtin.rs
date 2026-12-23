@@ -985,7 +985,8 @@ impl Tool for Shell {
             reads: Vec::new(),
             content: body,
             is_error: code != 0,
-            failure_kind: None,
+            failure_kind: matches!(code, 126 | 127)
+                .then_some(super::ToolFailureKind::ShellNotRunnable),
             external: false,
             refusal: false,
             not_dispatched: false,

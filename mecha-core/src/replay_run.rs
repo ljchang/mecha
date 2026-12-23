@@ -820,6 +820,29 @@ fn stand_in_for<'a>(
         .flatten()
 }
 
+/// Recorded specs normally win. If only a dynamic binding survived, try
+/// the previous todo schema and send it only on an exact full-surface
+/// match. Tool order, other specs and tool choice remain bound.
+pub(crate) fn restore_tool_surface(
+    binding: &crate::goal_context::DecisionBinding,
+    tools: &mut [crate::message::ToolSpec],
+    choice: crate::message::ToolChoice,
+) -> Result<()> {
+    if let Err(mismatch) = binding.verify_tool_surface(tools, choice) {
+        let Some(todo) = tools.iter_mut().find(|s| {
+            s.name == "todo"
+                && s.input_schema
+                    .pointer("/properties/items/items/properties/check_command")
+                    .is_some()
+        }) else {
+            return Err(mismatch);
+        };
+        *todo = serde_json::from_str(include_str!("tool/todo_legacy.json"))?;
+        binding.verify_tool_surface(tools, choice)?;
+    }
+    Ok(())
+}
+
 /// The recorded tools no route can offer, in recorded order.
 ///
 /// Resolution order is `build_replay_registry`'s, through the same two
@@ -2778,6 +2801,88 @@ decision = "prompt"
                 StopReason::EndTurn,
             ))
         }
+    }
+
+    #[tokio::test]
+    async fn old_todo_check_replays_with_recorded_schema_or_digest() -> Result<()> {
+        use crate::goal_context::{
+            CharterSnapshot, DecisionBinding, GoalContextState, OwnerInput, OwnerSource,
+        };
+        use crate::message::ToolChoice;
+        let mut live = Registry::new();
+        live.insert(Arc::new(crate::tool::todo::TodoTool::new()));
+        let old: crate::message::ToolSpec =
+            serde_json::from_str(include_str!("tool/todo_legacy.json"))?;
+        let specs = [old];
+        assert_eq!(crate::surface::fingerprint(&specs), "755c2bd871ba3144");
+        let input =
+            json!({"items":[{"content":"Write","status":"pending","check":"test -s answer.txt"}]});
+        let output = "0/1 done\n[ ] Write\n    check: test -s answer.txt\n";
+        let messages = [
+            Message::user("Write"),
+            Message::assistant(vec![tool_use("item", "todo", input.clone())]),
+            Message::tool_results(vec![Block::ToolResult {
+                tool_use_id: "item".into(),
+                content: output.into(),
+                is_error: false,
+            }]),
+            Message::assistant(vec![Block::text("Planned")]),
+        ];
+        let trajectory = crate::replay::extract(&messages);
+        trajectory.ensure_replayable()?;
+        let reg = replay_registry(
+            &["todo".into()],
+            &live,
+            None,
+            &specs,
+            trajectory.calls,
+            OnDivergence::Stop,
+            CancellationToken::new(),
+        )?;
+        assert_eq!(
+            crate::surface::fingerprint(&reg.specs()),
+            "755c2bd871ba3144"
+        );
+        let out = reg
+            .get("todo")
+            .unwrap()
+            .call(input, &ToolCtx::default())
+            .await?;
+        assert_eq!(out.content, output);
+
+        // With only the dynamic decision left, the provider must still get
+        // the exact schema bound to that request.
+        let version = GoalContextState::default()
+            .transition(
+                CharterSnapshot::from_source(None, true)?,
+                Some(OwnerInput::new(OwnerSource::CliChat, "Write".into())?),
+            )?
+            .unwrap();
+        let conversation = vec![Message::user("Write")];
+        let binding = DecisionBinding::new(1, version.revision(), &conversation, None, true, 0)?
+            .with_conversation_messages(&conversation)?
+            .with_tool_surface(&specs, ToolChoice::Auto)?;
+        let mut trajectory = Trajectory::default();
+        trajectory.goal_decisions.push((binding, version));
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let approver = Arc::new(ModeApprover {
+            mode: PermissionMode::Allow,
+        });
+        let agent = Agent::new(
+            Box::new(CapturedDynamic(captured.clone())),
+            live,
+            approver.clone(),
+            ToolCtx::default(),
+            AgentConfig::default(),
+            None,
+        )?;
+        let cx = RunContext::new(ToolCtx::default(), approver);
+        drive(&agent, &cx, &trajectory).await?;
+        assert_eq!(
+            crate::surface::fingerprint(&captured.lock().unwrap()[0].tools),
+            "755c2bd871ba3144"
+        );
+        Ok(())
     }
 
     #[tokio::test]

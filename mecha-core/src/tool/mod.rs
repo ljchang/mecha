@@ -130,6 +130,9 @@ pub struct ToolOutput {
 #[serde(rename_all = "snake_case")]
 pub enum ToolFailureKind {
     Transport,
+    /// The shell itself returned 126 or 127. Only the local adapter can
+    /// attest this, before output truncation or rendering.
+    ShellNotRunnable,
 }
 
 impl ToolOutput {

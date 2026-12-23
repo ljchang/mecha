@@ -19,6 +19,7 @@
 //!   nothing: it is used for nothing until it is approved (§3).
 //! - *A value typed on the page is the whole body of its request*, never
 //!   inside JSON, as on the vault's socket. The page never gets one back.
+//!   What is typed into a site in the live view is sent the same way.
 //! - *What is signed is an [`Act`] and carries what was shown*, so an
 //!   entry made anew in between is not the one approved.
 
@@ -46,6 +47,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use zeroize::Zeroize;
+
+pub mod live;
 
 /// How long a code to enrol with is good for.
 const INVITED: Duration = Duration::from_secs(10 * 60);
@@ -99,6 +102,11 @@ pub enum Act {
         shown: Option<Digest>,
     },
     DropSite {
+        name: String,
+        shown: Digest,
+    },
+    /// Open the site in the live view, as it was shown.
+    View {
         name: String,
         shown: Digest,
     },
@@ -159,6 +167,8 @@ pub struct Door {
     port: u16,
     held: Mutex<Held>,
     now: fn() -> Instant,
+    live: live::Lives,
+    opener: Option<live::Opener>,
 }
 
 /// Why a request to the page was not done.
@@ -225,7 +235,15 @@ impl Door {
             port,
             held: Mutex::default(),
             now: Instant::now,
+            live: live::Lives::default(),
+            opener: None,
         })
+    }
+
+    /// How a site's browser is started here. Without it none is opened.
+    pub fn opening(mut self, opener: live::Opener) -> Door {
+        self.opener = Some(opener);
+        self
     }
 
     pub fn origin(&self) -> &str {
@@ -424,6 +442,19 @@ impl Door {
                 store.drop_site(&name, &shown)?;
                 Ok(json!({ "done": "dropped" }))
             }
+            Act::View { name, shown } => {
+                let site = store.sites()?.into_iter().find(|s| s.name == name);
+                let site = site.filter(|s| s.digest() == shown).ok_or_else(|| {
+                    Refused::new(409, format!("the site {name} is not as it was shown"))
+                })?;
+                let opener = self.opener.clone().ok_or_else(|| {
+                    Refused::new(
+                        409,
+                        "the vault has no browser here; run its installer with --site",
+                    )
+                })?;
+                self.live.open(site, opener)
+            }
             Act::Invite => {
                 let code = self.invite().map_err(|why| Refused::new(500, why))?;
                 Ok(json!({ "code": code }))
@@ -432,6 +463,7 @@ impl Door {
                 store.forget(&id)?;
                 // It may be the one that opened a listing somewhere.
                 self.held().open.clear();
+                self.live.end_all();
                 Ok(json!({ "done": "forgotten" }))
             }
         }
@@ -507,12 +539,19 @@ fn listing(store: &Store, definitions: &Definitions) -> Result<Value, Refused> {
         .map(|k| json!({ "id": k.key.id, "name": k.name, "at": words::date(k.at) }))
         .collect();
     unreadable.sort();
-    let sites: Vec<_> = store
-        .sites()?
+    // The entries are still shown: they are not what is wrong. It is said
+    // where the sites would be, and never as there being none.
+    let (sites, sites_unreadable) = match store.sites() {
+        Ok(sites) => (sites, None),
+        Err(why) => (Vec::new(), Some(why.to_string())),
+    };
+    let sites: Vec<_> = sites
         .iter()
         .map(|s| json!({ "site": s, "says": words::describe_site(s), "shown": s.digest() }))
         .collect();
-    Ok(json!({ "entries": entries, "sites": sites, "unreadable": unreadable, "passkeys": keys }))
+    Ok(
+        json!({ "entries": entries, "sites": sites, "sites_unreadable": sites_unreadable, "unreadable": unreadable, "passkeys": keys }),
+    )
 }
 
 #[derive(Deserialize)]
@@ -597,7 +636,7 @@ impl Door {
         }
         // Neither kind is one a plain form can send.
         let kind = match request.uri().path() {
-            "/api/add" => "application/octet-stream",
+            "/api/add" | "/api/view/type" => "application/octet-stream",
             _ => "application/json",
         };
         if request.method() == Method::POST
@@ -642,13 +681,13 @@ impl Door {
             "/api/enrol/finish" => self.enrol_finish(service, read(&body)?)?,
             "/api/begin" => {
                 let act: Act = read_said(&body)?;
-                // Said before the passkey is asked for.
-                if let Act::Site { site, .. } = &act {
-                    site.check().map_err(|e| Refused::new(400, e.to_string()))?;
-                }
                 // Opening is the one act that can be asked for unopened.
                 if act != Act::Open {
                     self.is_open(token.as_ref())?;
+                }
+                // Said before the passkey is asked for.
+                if let Act::Site { site, .. } = &act {
+                    site.check().map_err(|e| Refused::new(400, e.to_string()))?;
                 }
                 let digest = act.digest()?;
                 self.ask(Asking::Act(act), &digest)?
@@ -664,6 +703,26 @@ impl Door {
             "/api/listing" => {
                 self.is_open(token.as_ref())?;
                 service.with_store(|store, definitions, _| listing(store, definitions))?
+            }
+            "/api/view/look" => {
+                let view = self.live.is(token.as_ref())?;
+                self.live.look(&view, read(&body)?).await?
+            }
+            "/api/view/act" => {
+                let view = self.live.is(token.as_ref())?;
+                self.live.act(&view, read(&body)?).await?
+            }
+            "/api/view/type" => {
+                let view = self.live.is(token.as_ref())?;
+                self.live.type_text(&view, body).await?
+            }
+            "/api/view/check" => {
+                let view = self.live.is(token.as_ref())?;
+                self.live.check(&view).await?
+            }
+            "/api/view/close" => {
+                let view = self.live.is(token.as_ref())?;
+                self.live.stop(&view).await?
             }
             _ => return Err(Refused::new(404, "there is nothing here")),
         };

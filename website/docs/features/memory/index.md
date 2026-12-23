@@ -310,7 +310,7 @@ chat --dynamic-goals --episodic-memory /absolute/path/memory.json \
 
 Resume cannot replace the task draft or select a different TaskRef. The CLI shows
 the stored plan before accepting another turn. Plans are bounded to 32 items,
-512 UTF-8 bytes per content/expect/check field, 256 preserved declarations and
+512 UTF-8 bytes each for `content`, `expect` and `check_command`, 256 preserved declarations and
 32 KiB per snapshot. Exceeding a bound refuses; it never evicts old checks.
 
 This first profile supports local file/context tools and durable `todo` only.

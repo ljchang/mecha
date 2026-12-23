@@ -37,6 +37,7 @@ enum Scenario {
     ChecksOff,
     BypassGuard,
     Pickup,
+    PickupShell,
     PickupFailed,
     ClearDuringCheck,
     Reverse,
@@ -140,16 +141,25 @@ impl Board {
         let compact = matches!(scenario, Scenario::Compact | Scenario::MissingTail);
         let pickup = matches!(
             scenario,
-            Scenario::Pickup | Scenario::PickupFailed | Scenario::ClearDuringCheck
+            Scenario::Pickup
+                | Scenario::PickupShell
+                | Scenario::PickupFailed
+                | Scenario::ClearDuringCheck
         );
         let agent = scripted_board_agent(
             uses,
             vec![
                 registered,
-                Arc::new(Check {
-                    scenario,
-                    tracker: pickup.then(|| tool.clone()),
-                }),
+                if scenario == Scenario::PickupShell {
+                    Arc::new(crate::tool::builtin::Shell::new(Arc::new(
+                        crate::sandbox::Sandbox::new(Default::default()),
+                    )))
+                } else {
+                    Arc::new(Check {
+                        scenario,
+                        tracker: pickup.then(|| tool.clone()),
+                    })
+                },
             ],
             compact,
             !matches!(scenario, Scenario::ChecksOff | Scenario::BypassGuard),
@@ -1519,6 +1529,225 @@ async fn todo_steps_cleared_during_a_passing_check_stay_cleared() -> Result<()> 
         block, Block::ToolResult { tool_use_id, content, is_error: true }
         if tool_use_id == "lamp-0" && content == "The step list was cleared while the check ran. Completion was not recorded."
     )));
+    Ok(())
+}
+
+#[tokio::test]
+async fn inherited_check_command_must_pass_or_be_unrunnable_to_close() -> Result<()> {
+    use crate::memory::plan::PlanItemStatus;
+    for (command, expect, verdict) in [
+        (
+            "answer.txt exists with the colour",
+            None,
+            Verification::Skipped,
+        ),
+        ("exit 126", Some("two lamps"), Verification::Skipped),
+        (
+            "printf 'exit status 127\\n'; false",
+            None,
+            Verification::Failed,
+        ),
+        ("true", None, Verification::Passed),
+    ] {
+        let b = Board::new()?;
+        let pending = json!({"items":[{"content":"Count lamps","status":"pending","check":command,"expect":expect}]});
+        b.run(&b.session("author")?, vec![pending], true)
+            .await?
+            .result?;
+        let before = b.head()?;
+        let completed = json!({"items":[{"content":"Count lamps","status":"completed","check_command":command,"expect":expect}]});
+        let picker = b.session("picker")?;
+        b.run_scenario(&picker, vec![completed], true, Scenario::PickupShell)
+            .await?
+            .result?;
+        let head = b.head()?;
+        let convo = Session::read(&picker.path)?.convo;
+        assert_eq!(
+            convo
+                .messages
+                .iter()
+                .find_map(|m| m.planning.as_ref())
+                .unwrap()
+                .steps[0]
+                .verification,
+            verdict
+        );
+        if verdict == Verification::Failed {
+            assert_eq!(head, before);
+            assert!(TodoTool::from_transcript(&convo.messages).is_none());
+            continue;
+        }
+        let request = &head.value.request;
+        let feedback: Feedback = serde_json::from_str(request.feedback.text())?;
+        assert_eq!(feedback.steps[0].verification, verdict);
+        if verdict == Verification::Skipped {
+            let other = std::collections::HashMap::from([(
+                "Count lamps".to_owned(),
+                "another command".to_owned(),
+            )]);
+            assert!(!crate::tool::todo::memory::accepts_inherited_check(
+                &feedback.steps[0],
+                command,
+                &other
+            ));
+        }
+        assert!(head.audited);
+        let item = &request.snapshot.items[0];
+        assert_eq!(item.status, PlanItemStatus::Completed);
+        assert_eq!(item.check.as_deref(), Some(command));
+        assert_eq!(item.expect.as_deref(), expect);
+        let declaration = &request.snapshot.declarations["Count lamps"];
+        assert_eq!(declaration.check, command);
+        assert!(declaration.frozen);
+        let echoed = TodoTool::from_transcript(&convo.messages).unwrap();
+        assert_eq!(echoed[0].expect, item.expect);
+        assert_eq!(echoed[0].check, item.check);
+        assert_eq!(
+            TodoTool::frozen_checks_from_transcript(&convo.messages)["Count lamps"],
+            command
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn inherited_check_command_survives_rollback_and_runs_again_after_reopening() -> Result<()> {
+    use crate::memory::plan::PlanItemStatus;
+    let b = Board::new()?;
+    let sentence = "answer.txt exists with the colour.";
+    let list = |status: &str, command: &str| {
+        json!({"items":[{
+            "content":"Write", "status":status, "check_command":command
+        }]})
+    };
+    b.run(&b.session("author")?, vec![list("pending", sentence)], true)
+        .await?
+        .result?;
+    let mut expected = b.head()?.value.request.snapshot;
+    assert_eq!(expected.items[0].check.as_deref(), Some(sentence));
+    expected.items[0].status = PlanItemStatus::Completed;
+    expected.declarations.get_mut("Write").unwrap().frozen = true;
+    for id in ["picker", "retry"] {
+        let picker = b.session(id)?;
+        let run = b
+            .run_scenario(
+                &picker,
+                vec![list("completed", sentence)],
+                true,
+                Scenario::PickupShell,
+            )
+            .await?;
+        run.result?;
+        // A fresh connection runs the original plan::validate_schema and
+        // validate_transition over every revision, including the new one.
+        let head = b.head()?;
+        assert!(head.audited);
+        assert_eq!(b.rows(&picker, &run)?, vec![head.clone()]);
+        let request = &head.value.request;
+        assert_eq!(request.snapshot, expected);
+        // Pin the pre-change feedback shape as well. The previous reader
+        // compares canonical bytes after deserializing each contribution.
+        let feedback =
+            crate::planning::board_feedback(request.feedback.text(), &request.provider_call_id)?;
+        assert_eq!(
+            json!(feedback.steps),
+            json!([{
+                "completion_batch":1, "call_id":"lamp-0", "step":"Write",
+                "goal":null, "expected":null, "expected_calls":null, "actual_calls":null,
+                "verification":"skipped", "check_tampered":false
+            }])
+        );
+        let convo = Session::read(&picker.path)?.convo;
+        let executed: Vec<_> = convo
+            .messages
+            .iter()
+            .filter(|m| m.harness)
+            .flat_map(|m| m.tool_uses())
+            .filter(|(_, name, _)| *name == "shell")
+            .map(|(_, _, input)| input["command"].as_str().unwrap())
+            .collect();
+        assert_eq!(executed, [sentence]);
+        if id == "picker" {
+            // A later writer cannot replace the frozen sentence even while
+            // reopening the step. The next completion must execute it again.
+            b.run_scenario(
+                &b.session("reopen")?,
+                vec![list("pending", "true")],
+                true,
+                Scenario::PickupShell,
+            )
+            .await?
+            .result?;
+            let mut reopened = expected.clone();
+            reopened.items[0].status = PlanItemStatus::Pending;
+            assert_eq!(b.head()?.value.request.snapshot, reopened);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn inherited_check_command_skipped_for_budget_still_blocks() -> Result<()> {
+    let b = Board::new()?;
+    let list = |status: &str| {
+        let items: Vec<_> = (0..=crate::step::MAX_CHECKS_PER_RUN).map(|i|
+            json!({"content":format!("Write {i}"), "status":status, "check_command":"exit 127"})
+        ).collect();
+        json!({"items":items})
+    };
+    b.run(&b.session("author")?, vec![list("pending")], true)
+        .await?
+        .result?;
+    let before = b.head()?;
+    let picker = b.session("picker")?;
+    b.run_scenario(
+        &picker,
+        vec![list("completed")],
+        true,
+        Scenario::PickupShell,
+    )
+    .await?
+    .result?;
+    let convo = Session::read(&picker.path)?.convo;
+    let observed = convo
+        .messages
+        .iter()
+        .find_map(|m| m.planning.as_ref())
+        .unwrap();
+    assert_eq!(observed.steps.len(), crate::step::MAX_CHECKS_PER_RUN + 1);
+    assert!(observed
+        .steps
+        .iter()
+        .all(|s| s.verification == Verification::Skipped));
+    assert!(TodoTool::from_transcript(&convo.messages).is_none());
+    assert_eq!(b.head()?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn inherited_check_command_cannot_discharge_a_failed_sibling() -> Result<()> {
+    let b = Board::new()?;
+    let list = |status: &str| {
+        json!({"items":[
+            {"content":"Write", "check":"exit 127", "status":status},
+            {"content":"Verify", "check":"false", "status":status}
+        ]})
+    };
+    b.run(&b.session("author")?, vec![list("pending")], true)
+        .await?
+        .result?;
+    let before = b.head()?;
+    let picker = b.session("picker")?;
+    b.run_scenario(
+        &picker,
+        vec![list("completed")],
+        true,
+        Scenario::PickupShell,
+    )
+    .await?
+    .result?;
+    assert_eq!(b.head()?, before);
+    assert!(TodoTool::from_transcript(&Session::read(&picker.path)?.convo.messages).is_none());
     Ok(())
 }
 

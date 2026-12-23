@@ -28,3 +28,5 @@ summary { cursor: pointer; padding: .5rem 0; }
 label { display: block; margin: 0 0 .75rem; }
 input, textarea { display: block; width: 100%; font: inherit; min-height: 44px; padding: .5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
 #invited { font-size: 1.1rem; }
+
+canvas { display: block; width: 100%; height: auto; margin: 0.75rem 0; border: 1px solid GrayText; touch-action: manipulation; }
