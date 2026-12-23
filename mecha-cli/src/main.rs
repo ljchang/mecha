@@ -471,6 +471,8 @@ pub enum Command {
     /// Durable follow-through, commitments, completion checks and today’s priorities.
     Workflow(commands::workflow::Args),
 
+    /// Open decisions, answers and approvals, grouped by task.
+    Asks(commands::asks::Args),
     /// What a delegated run got stuck on, and answering it — which resumes
     /// the run that asked, with your answer as its next turn.
     Questions(commands::questions::Args),
@@ -743,6 +745,7 @@ impl Command {
             | Command::Features(_)
             | Command::Polls(_)
             | Command::Proposals(_)
+            | Command::Asks(_)
             | Command::Review(_)
             | Command::Skills(_)
             | Command::Imagelib(_)
@@ -865,6 +868,7 @@ impl Command {
             | Command::Proposals(_)
             | Command::Followups(_)
             | Command::ProposedJobs(_)
+            | Command::Asks(_)
             | Command::Review(_)
             | Command::Skills(_)
             | Command::Imagelib(_)
@@ -1160,6 +1164,7 @@ async fn dispatch() -> Result<()> {
         Command::Mail(args) => commands::mail::run(&cli.global, args).await,
         Command::Tasks(args) => commands::tasks::run(&cli.global, args).await,
         Command::Workflow(args) => commands::workflow::run(&cli.global, args).await,
+        Command::Asks(args) => commands::asks::run(args).await,
         Command::Questions(args) => commands::questions::run(&cli.global, args).await,
         Command::Followups(args) => commands::followups::run(args),
         Command::ProposedJobs(args) => commands::proposed_jobs::run(args).await,

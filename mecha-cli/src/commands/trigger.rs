@@ -201,6 +201,9 @@ pub struct AddArgs {
     /// With the browser on, use a nonempty --tool list that omits browse.
     #[arg(long)]
     pub carry_last_answer: bool,
+    /// Add what is waiting on me to the delivery, up to ten open asks.
+    #[arg(long)]
+    pub list_asks: bool,
     /// Create it switched off.
     #[arg(long)]
     pub disabled: bool,
@@ -486,6 +489,9 @@ fn show(name: &str, last: bool) -> Result<()> {
     if let Some(n) = &t.notify {
         println!("  notify      {n}");
     }
+    if t.list_asks {
+        println!("  asks        adds open asks to delivery");
+    }
     if t.carry_last_answer {
         println!("  carries     its last answer, and that run's taint, into the next run");
     }
@@ -547,6 +553,10 @@ fn print_answer(run: &RunRecord) -> Result<()> {
         println!("\nnothing to report");
         return Ok(());
     }
+    if run.quiet_token == Some(true) && run.ask_briefing.is_some() {
+        println!("\n{}", run.ask_briefing.as_deref().unwrap_or_default());
+        return Ok(());
+    }
     let id = run.session_id.as_deref().unwrap_or_default();
     let dir = Session::default_dir()?;
     let path = Session::find(&dir, id)?;
@@ -562,6 +572,9 @@ fn print_answer(run: &RunRecord) -> Result<()> {
         "\n── {} · session {id} ──\n{text}",
         run.started_at.to_rfc3339()
     );
+    if let Some(footer) = &run.ask_briefing {
+        println!("\n{footer}");
+    }
     Ok(())
 }
 
@@ -782,6 +795,7 @@ async fn add(global: &GlobalOpts, a: AddArgs) -> Result<()> {
     }
     t.notify = a.notify;
     t.carry_last_answer = a.carry_last_answer;
+    t.list_asks = a.list_asks;
     t.enabled = !a.disabled;
     t.provider = global.provider.clone();
     t.model = global.model.clone();
@@ -1513,7 +1527,8 @@ async fn fire(
     )
     .await;
     let record = &mut attempt.record;
-    if let Some(notice) = settle(t, record, ran, asked_question) {
+    let notice = settle(t, record, ran, asked_question);
+    if let Some(notice) = delivery(t, record, notice).await {
         record.notify_error = notify(t, &workspace_of(t), &notice);
     }
     if stop.is_some_and(CancellationToken::is_cancelled) {
@@ -1528,6 +1543,35 @@ async fn fire(
         }
     }
     Ok(true)
+}
+
+/// Run only after settlement, including when a quiet answer produced no
+/// notice. Setup failures without a delivery keep their normal retry path.
+async fn delivery(t: &Trigger, record: &mut RunRecord, notice: Option<String>) -> Option<String> {
+    if !t.list_asks || (notice.is_none() && !record.is_quiet()) {
+        return notice;
+    }
+    let list = match super::asks::read(Some(record)).await {
+        Ok(list) => list,
+        Err(_) => {
+            eprintln!("mecha: could not read open asks for delivery");
+            return notice;
+        }
+    };
+    for gap in &list.gaps {
+        eprintln!("mecha: could not read {gap} in full for delivery");
+    }
+    let Some(footer) = list.briefing(Utc::now()) else {
+        return notice;
+    };
+    if record.is_quiet() {
+        record.summary = first_line(&footer);
+    }
+    record.ask_briefing = Some(footer.clone());
+    Some(match notice {
+        Some(text) if !text.trim().is_empty() => format!("{text}\n\n{footer}"),
+        _ => footer,
+    })
 }
 
 /// Tell the owner about a run that concluded in a way that needs them
@@ -2553,6 +2597,15 @@ mod tests {
                 .chain(args.iter().copied()),
             )
         };
+        assert!(matches!(
+            parse(&["--list-asks"]).unwrap().command,
+            crate::Command::Trigger(Args {
+                cmd: Some(Cmd::Add(AddArgs {
+                    list_asks: true,
+                    ..
+                }))
+            })
+        ));
         assert!(parse(&["--watching", "the count"]).is_err());
         assert!(parse(&["--program-file", "count.py"]).is_err());
         assert!(parse(&["--watching", "the count", "--program", "'six'"]).is_err());
@@ -3012,6 +3065,61 @@ mod tests {
 
     fn morning() -> Trigger {
         Trigger::new("morning", "0 7 * * *".parse().unwrap(), "brief me")
+    }
+
+    #[tokio::test]
+    async fn asks_change_delivery_only_even_when_the_model_stays_quiet() {
+        use mecha_core::{conclusion::QUIET_TOKEN, notification::Notification, questions::Resume};
+        let home = crate::testenv::HomeGuard::new("asks-delivery");
+        let mut t = morning();
+        let mut row = RunRecord::started("morning", Some(Utc::now()), false);
+        row.tool_denied = Some(0);
+        let notice = settle(&t, &mut row, Ok(QUIET_TOKEN.into()), |_| unreachable!());
+        assert!(notice.is_none() && row.is_quiet());
+        let before = Notification::of_trigger_run(&row);
+        t.list_asks = true;
+        assert!(delivery(&t, &mut row, None).await.is_none());
+        assert!(row.is_quiet());
+        let store = QuestionStore::open(home.dir.join("questions")).unwrap();
+        let q = store
+            .park_as(
+                Resume::Chat,
+                "Private question?",
+                vec![],
+                "sky",
+                None,
+                None,
+                Default::default(),
+                None,
+                Some("fog".into()),
+            )
+            .unwrap();
+        assert!(delivery(&morning(), &mut row, None).await.is_none());
+        let text = delivery(&t, &mut row, None).await.unwrap();
+        assert_eq!(text, "1 open ask\ntell · fog · waiting 0m");
+        assert_eq!(row.ask_briefing.as_deref(), Some(text.as_str()));
+        assert!(!row.is_quiet());
+        assert_eq!(row.quiet_token, Some(true));
+        assert_eq!(Notification::of_trigger_run(&row), before);
+        let mut normal = RunRecord::started("morning", Some(Utc::now()), false);
+        let notice = settle(&t, &mut normal, Ok("Rain".into()), |_| unreachable!());
+        assert_eq!(
+            delivery(&t, &mut normal, notice).await.unwrap(),
+            format!("Rain\n\n{text}")
+        );
+        assert_eq!(normal.summary, "Rain");
+        assert_eq!(t.prompt, morning().prompt);
+        store.dismiss(&q.id).unwrap();
+        assert_eq!(
+            delivery(
+                &t,
+                &mut RunRecord::started("morning", None, false),
+                Some("Rain".into())
+            )
+            .await
+            .as_deref(),
+            Some("Rain")
+        );
     }
 
     fn armed_by(block: Option<String>) -> mecha_core::agent::Taint {

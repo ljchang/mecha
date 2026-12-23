@@ -195,19 +195,23 @@ retries. A banner shows when you paused them. **Run now**, **Run again**,
 tasks, follow-ups and runs already in progress still work. Choose
 **Resume** to apply each [schedule's catch-up rule](/docs/features/automation/triggers#pause-all).
 
-**Autopilot → Runs** puts open questions and alerts first. When nothing
-needs you and nothing is running, one line says so.
+**Autopilot → Runs** starts with a count of open asks and runs to check.
 
-- **Needs you** lists open questions and unread run alerts. Answer on
-  the card or choose **Dismiss**. For a plan, choose **Open task card**
-  to read it and answer. After **Dismiss**, you have five seconds to
-  choose **Undo**.
-  Dismissing clears the alert and keeps the question in history. You
-  can no longer answer it. The run stays stopped and its task stays
-  as it was. Questions never expire. A warning tells you if the run
-  had read outside content. A task resumes in the background. An answer
-  to a schedule or follow-up continues in its chat. **Drafts** opens a
-  waiting draft when the run identifies one, or the list to check.
+- **Needs you** groups asks by task. Overdue tasks come first, then the
+  nearest due dates, then tasks and schedules stopped for an answer.
+  The oldest ask comes first within each group. The same asks appear
+  on the open task card. Answer in either place and both update.
+- **Decide** lets you pick an option, including what to do when a wait
+  ends. **Tell** asks for your own words. **Approve** opens a plan,
+  a draft from unattended work or a proposed schedule, follow-up or
+  browse. Drafts from your own chat stay in **Drafts**. Read the warning
+  before acting on words that may come from outside the conversation.
+- Answer a question to resume a task in the background or continue a
+  schedule or follow-up in its chat. **Dismiss** gives you five seconds
+  to choose **Undo**. After that the question stays in history and the
+  run stays stopped. A separate draft may still need review.
+- **Runs to check** sits below the asks. Reading the bell leaves open
+  asks in place. If part of the list is unavailable, the page says so.
 - **Running** refreshes every 15 seconds while the page is visible.
   **Stop** asks a task or scheduled run to stop at its next safe point.
 - **Finished** puts problems first, newest first within each group.

@@ -1367,6 +1367,18 @@ chat that asked, marked as outside content, the next time that chat is open
 and idle. The tool is offered in the web chat wherever `browse` is, unless
 `[tools] disabled` names `propose_browse`.
 
+## `asks`
+
+`mecha asks` lists the same open items as **Autopilot → Needs you**.
+It prints the command to open each item. Review and answer it through
+its original command or card. Asks for one task stay together.
+
+`mecha asks --json` returns `items` in display order and `gaps` naming
+any incomplete reads. Each item identifies the source, record, action,
+task, schedule or chat, opening time, priority and outside-content
+warning. Kinds are `decide`, `tell` and `approve`. The reserved kind
+`do` has no source yet. An empty list with gaps may be incomplete.
+
 ## `questions`
 
 Read and answer a question parked by a delegated run. Answering resumes its
@@ -1654,6 +1666,7 @@ mecha trigger [list|add|show|edit|rm|enable|disable|pause|resume|next|run|tick|d
 | `add` | `--watching <TEXT>` | What the check watches. Requires `--program-file`. |
 | `add` | `--program-file <PATH>` | Read the check program from a file or `-` for stdin. Requires `--watching`. |
 | `add` | `--address <URL>` | One public https address for the check, up to 500 characters. The program receives the decoded body as `page` and extracted text as `page_text`. Requires `--program-file` and at least 15 minutes between checks. |
+| `add` | `--list-asks` | Add the count and up to ten [open asks](/docs/features/automation/triggers#add-open-asks-to-a-briefing) at delivery, even on a quiet day. Off by default. |
 | `add` | `--carry-last-answer` | Give each run the previous answer. With browsing on, name the tools to keep with `--tool` and leave out `browse`, or omit this flag. See [Browsing on a schedule](/docs/features/automation/triggers#browsing-on-a-schedule). |
 | `add` | `--disabled` | Create it switched off. |
 | `add` | `--force` | Overwrite an existing trigger of the same name. |
