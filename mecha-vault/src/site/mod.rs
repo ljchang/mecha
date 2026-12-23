@@ -701,6 +701,22 @@ mod tests {
         }
     }
 
+    /// Written by hand, since the relay's frames are its own: to the relay
+    /// these bytes are one whole frame that it does not go on after.
+    #[tokio::test]
+    async fn the_relay_ends_at_a_services_last_word() {
+        let (ours, mut theirs) = tokio::io::duplex(4096);
+        let (from, to) = tokio::io::split(ours);
+        let hello = [&[0u8; 8][..], b"\x0dMECHA-RELAY\0\x01"].concat();
+        theirs.write_all(&hello).await.unwrap();
+        theirs.write_all(ENDED_WELL).await.unwrap();
+        let (driver, _cdp) = relay::Driver::outside(from, to, |_| {}).await.unwrap();
+        // The other end stays open, so only the word can end it.
+        let ended = tokio::time::timeout(Duration::from_secs(5), driver.run()).await;
+        let e = ended.expect("the relay went on").unwrap_err();
+        assert!(e.to_string().contains("control frame"), "{e}");
+    }
+
     /// The site is named first, and the instructions follow.
     #[tokio::test]
     async fn a_service_is_told_whose_it_is_and_then_what_to_run() {

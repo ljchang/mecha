@@ -811,3 +811,17 @@ fn the_confined_vault_starts_its_browser() {
     let says = asked(false);
     assert!(says.contains("does not start."), "{says}");
 }
+
+/// Neither is dropped with nothing said.
+#[test]
+fn a_definition_is_placed_by_itself() {
+    for other in ["--relay", "--site"] {
+        let out = Command::new("bash")
+            .arg(INSTALL)
+            .args(["--vendor", "/nonexistent", other, "/nonexistent"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(said(&out).contains("give them apart"), "{}", said(&out));
+    }
+}

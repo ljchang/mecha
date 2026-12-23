@@ -384,6 +384,9 @@ fi
 
 # ---- one vendor's definition, and nothing else -----------------------------
 
+if [ -n "$vendor" ] && [ -n "$relay$site" ]; then
+  die "--vendor places a definition and nothing else, so --relay or --site beside it would be dropped; give them apart"
+fi
 if [ -n "$vendor" ]; then
   [ "$(id -u)" = 0 ] || die "this needs root: sudo $0 --vendor $vendor"
   [ -x "$BIN" ] || die "the vault is not installed; run with --binary first"

@@ -152,6 +152,11 @@ fn browser() -> Result<String> {
         if !Path::new(&named).is_file() {
             bail!("there is no browser at {named}");
         }
+        // Said here, where it can be: past Landlock it only fails to start.
+        let real = Path::new(&named).canonicalize()?;
+        if !READS.iter().any(|at| real.starts_with(at)) {
+            bail!("{named} is outside what a site's browser may read ({READS:?})");
+        }
         return Ok(named);
     }
     BROWSERS

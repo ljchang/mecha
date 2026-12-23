@@ -755,10 +755,14 @@ fn date(secs: u64) -> String {
 const STALE: u64 = 7 * 24 * 60 * 60;
 
 /// What the owner is told of the browser, and whether all is well with it.
-/// One still starting for the first time is neither, so it is not well.
+/// One not tried yet, or never yet asked after, is not known to be well.
 fn describe_browser(known: Option<&mecha_vault::proto::BrowserStatus>, now: u64) -> (String, bool) {
     let Some(known) = known else {
-        return ("The vault has no browser of its own here.\n".into(), true);
+        let says = match cfg!(target_os = "linux") {
+            true => "On Linux signed-in sites use the system's own Chrome, which its updates keep current.\n",
+            false => "The vault has no browser here: see install-macos.sh --site.\n",
+        };
+        return (says.into(), true);
     };
     let mut says = match (&known.in_use, known.starts) {
         (Some(version), Some(true)) => format!("Chrome {version}, and it starts.\n"),
@@ -767,7 +771,7 @@ fn describe_browser(known: Option<&mecha_vault::proto::BrowserStatus>, now: u64)
     };
     let stale = known
         .checked_at
-        .is_some_and(|at| now.saturating_sub(at) > STALE);
+        .is_none_or(|at| now.saturating_sub(at) > STALE);
     says += &match known.checked_at {
         None => "Google has not been asked for a newer one yet.\n".into(),
         Some(at) => match now.saturating_sub(at) / (24 * 60 * 60) {
@@ -1412,6 +1416,9 @@ mod tests {
         assert!(well(&good, 107).1);
         let (says, fine) = well(&good, 109);
         assert!(!fine && says.contains("9 days ago"), "{says}");
+        let mut bad = good.clone();
+        bad.checked_at = None;
+        assert!(!well(&bad, 100).1, "it starts, and was never once updated");
         let mut bad = good.clone();
         bad.trouble = Some("it was not updated: \u{1b}[2J".into());
         let (says, fine) = well(&bad, 100);
