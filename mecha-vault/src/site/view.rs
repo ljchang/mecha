@@ -1,0 +1,687 @@
+//! The owner's hands on a site's browser (docs/VAULT-DESIGN.md §6, rung 4):
+//! a picture going out, a pointer and keys coming back, for a sign-in only
+//! a person can do. Who may look is `page.rs`'s; what the browser may do
+//! meanwhile is here.
+//!
+//! - *The host list stays on.* The proxy refuses any other host, and a page
+//!   is opened only on the site's own: one of its asset hosts is fetched
+//!   from and never shown.
+//! - *Nothing is downloaded and nothing uploaded*, by the browser's own
+//!   switches, set on a tab before it loads anything.
+//! - *A picture is held in memory* and written nowhere, and so is what the
+//!   owner types.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{bail, Context, Result};
+use base64::Engine;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::sync::broadcast::error::RecvError;
+
+use super::cdp::{Cdp, Event};
+use super::Browser;
+use crate::enrolled::Site;
+
+/// How long the page has to answer one thing asked of it.
+const ANSWER: Duration = Duration::from_secs(10);
+/// How long the start page has to show the account, once asked for.
+const SHOWS: Duration = Duration::from_secs(10);
+/// The most tabs a site may open before the next is closed instead.
+const TABS: usize = 8;
+/// The most typed at once.
+const MAX_TEXT: usize = 2000;
+
+type Opens = Arc<dyn Fn(&reqwest::Url) -> bool + Send + Sync>;
+
+/// What a view needs to know of its site.
+#[derive(Clone)]
+pub struct Place {
+    start: String,
+    path: String,
+    account: String,
+    opens: Opens,
+}
+
+impl Place {
+    pub fn of(site: &Site) -> Place {
+        let own = site.clone();
+        Place {
+            start: format!("{}{}", site.start, site.path),
+            path: site.path.clone(),
+            account: site.account.clone(),
+            opens: Arc::new(move |url| {
+                url.scheme() == "https" && url.host_str().is_some_and(|host| own.may_open(host))
+            }),
+        }
+    }
+
+    /// A site a test serves on this machine, where there is no https.
+    #[cfg(all(
+        test,
+        any(
+            all(target_os = "macos", feature = "macos-vm-tests"),
+            all(target_os = "linux", feature = "linux-site-tests")
+        )
+    ))]
+    pub(crate) fn served(start: &str, account: &str) -> Place {
+        let own = reqwest::Url::parse(start).unwrap();
+        Place {
+            start: start.to_string(),
+            path: own.path().to_string(),
+            account: account.to_string(),
+            opens: Arc::new(move |url| url.origin() == own.origin()),
+        }
+    }
+
+    /// Whether a page at `address` may be shown, or acted on.
+    fn shows(&self, address: &str) -> bool {
+        address == "about:blank" || reqwest::Url::parse(address).is_ok_and(|url| (self.opens)(&url))
+    }
+}
+
+/// One thing the owner's hand does. `x` and `y` are fractions of the picture.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Hand {
+    Click { x: f64, y: f64 },
+    Scroll { x: f64, y: f64, dy: f64 },
+    Text { text: String },
+    Key { key: String },
+    Back,
+}
+
+/// What the page looks like now.
+pub struct Look {
+    pub address: String,
+    /// A JPEG. None when the page is not one of the site's own.
+    pub picture: Option<Vec<u8>>,
+    /// The page the site starts at shows the enrolled account.
+    pub signed_in: bool,
+}
+
+struct Tab {
+    target: String,
+    session: String,
+    size: Option<(u32, u32)>,
+    /// Its rules are in place. It is not shown or driven before.
+    ruled: bool,
+}
+
+type Tabs = Arc<Mutex<Vec<Tab>>>;
+
+fn held(tabs: &Tabs) -> std::sync::MutexGuard<'_, Vec<Tab>> {
+    tabs.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub struct View {
+    cdp: Arc<Cdp>,
+    place: Place,
+    tabs: Tabs,
+    guard: tokio::task::JoinHandle<()>,
+    /// Taken when the view ends. None in a test with no browser.
+    browser: Mutex<Option<Browser>>,
+}
+
+impl View {
+    pub async fn of(browser: Browser, place: Place) -> Result<View> {
+        let mut view = Self::over(browser.cdp.clone(), place).await?;
+        view.browser = Mutex::new(Some(browser));
+        Ok(view)
+    }
+
+    /// Watches every tab from before it loads anything, then opens the
+    /// site's start page in one.
+    pub(crate) async fn over(cdp: Arc<Cdp>, place: Place) -> Result<View> {
+        let tabs: Tabs = Arc::default();
+        let events = cdp.events();
+        let guard = tokio::spawn(watch(cdp.clone(), events, place.clone(), tabs.clone()));
+        let view = View {
+            cdp,
+            place,
+            tabs,
+            guard,
+            browser: Mutex::new(None),
+        };
+        view.cdp
+            .call(
+                None,
+                "Browser.setDownloadBehavior",
+                json!({"behavior": "deny"}),
+            )
+            .await?;
+        view.cdp
+            .call(
+                None,
+                "Target.setAutoAttach",
+                json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true}),
+            )
+            .await?;
+        let made = view
+            .cdp
+            .call(None, "Target.createTarget", json!({"url": "about:blank"}))
+            .await?;
+        let target = made["targetId"].as_str().context("no tab was made")?;
+        let session = tokio::time::timeout(ANSWER, async {
+            loop {
+                let found = held(&view.tabs)
+                    .iter()
+                    .find(|t| t.target == target && t.ruled)
+                    .map(|t| t.session.clone());
+                match found {
+                    Some(session) => return session,
+                    None => tokio::time::sleep(Duration::from_millis(20)).await,
+                }
+            }
+        })
+        .await
+        .context("the site's tab could not be watched")?;
+        view.go_to_start(&session).await?;
+        Ok(view)
+    }
+
+    async fn go_to_start(&self, session: &str) -> Result<()> {
+        self.ask(session, "Page.navigate", json!({"url": self.place.start}))
+            .await
+            .map(drop)
+    }
+
+    async fn ask(&self, session: &str, method: &str, params: Value) -> Result<Value> {
+        let asking = async {
+            loop {
+                match self.cdp.call(Some(session), method, params.clone()).await {
+                    // Chrome is putting one page in place of another. What
+                    // it refuses with this it did not do, so asking again
+                    // does nothing twice.
+                    Err(e) if e.to_string().contains("Not attached to an active page") => {
+                        tokio::time::sleep(Duration::from_millis(50)).await
+                    }
+                    answer => return answer,
+                }
+            }
+        };
+        tokio::time::timeout(ANSWER, asking)
+            .await
+            .context("the page did not answer in time")?
+    }
+
+    /// The tab on top: the newest, as a pop-up is.
+    fn top(&self) -> Result<String> {
+        held(&self.tabs)
+            .iter()
+            .rfind(|t| t.ruled)
+            .map(|t| t.session.clone())
+            .context("the site closed its page")
+    }
+
+    async fn history(&self, session: &str) -> Result<(Vec<Value>, usize)> {
+        let history = self
+            .ask(session, "Page.getNavigationHistory", json!({}))
+            .await?;
+        let entries = history["entries"].as_array().cloned().unwrap_or_default();
+        Ok((
+            entries,
+            history["currentIndex"].as_u64().unwrap_or(0) as usize,
+        ))
+    }
+
+    async fn address(&self, session: &str) -> Result<String> {
+        let (entries, at) = self.history(session).await?;
+        let url = entries.get(at).and_then(|e| e["url"].as_str());
+        Ok(url.unwrap_or_default().to_string())
+    }
+
+    /// The page as it is now, laid out for a screen of `size`.
+    pub async fn look(&self, size: (u32, u32)) -> Result<Look> {
+        let session = self.top()?;
+        let size = (size.0.clamp(320, 1280), size.1.clamp(400, 900));
+        let laid_out = held(&self.tabs)
+            .iter()
+            .any(|t| t.session == session && t.size == Some(size));
+        if !laid_out {
+            self.ask(
+                &session,
+                "Emulation.setDeviceMetricsOverride",
+                json!({"width": size.0, "height": size.1, "deviceScaleFactor": 1, "mobile": false}),
+            )
+            .await?;
+            if let Some(tab) = held(&self.tabs).iter_mut().find(|t| t.session == session) {
+                tab.size = Some(size);
+            }
+        }
+        let address = self.address(&session).await?;
+        if !self.place.shows(&address) {
+            return Ok(Look {
+                address,
+                picture: None,
+                signed_in: false,
+            });
+        }
+        let shot = self
+            .ask(
+                &session,
+                "Page.captureScreenshot",
+                json!({"format": "jpeg", "quality": 70}),
+            )
+            .await?;
+        let data = shot["data"].as_str().context("the picture is empty")?;
+        let picture = base64::engine::general_purpose::STANDARD.decode(data)?;
+        // Only on the start page itself: a sign-in in two steps names the
+        // account on the page that is still asking for the password or code.
+        let signed_in = reqwest::Url::parse(&address).is_ok_and(|a| a.path() == self.place.path)
+            && self.names_the_account(&session).await?;
+        Ok(Look {
+            address,
+            picture: Some(picture),
+            signed_in,
+        })
+    }
+
+    /// Whether the page shows the account and asks for no password. The
+    /// site can say what it likes here: it is asked whose account this is,
+    /// and it is the one that knows.
+    async fn names_the_account(&self, session: &str) -> Result<bool> {
+        let account = serde_json::to_string(&self.place.account.to_lowercase())?;
+        let asks = format!(
+            "(() => {{ const b = document.body; if (!b) return false; \
+             const field = [...document.querySelectorAll('input[type=password]')] \
+             .some(i => i.offsetParent); \
+             return !field && b.innerText.toLowerCase().includes({account}); }})()"
+        );
+        let said = self
+            .ask(session, "Runtime.evaluate", json!({"expression": asks}))
+            .await?;
+        Ok(said["result"]["value"] == json!(true))
+    }
+
+    /// Goes to where the site starts and says whether it shows the account.
+    pub async fn check(&self) -> Result<bool> {
+        let session = self.top()?;
+        self.go_to_start(&session).await?;
+        let until = tokio::time::Instant::now() + SHOWS;
+        while tokio::time::Instant::now() < until {
+            let address = self.address(&session).await?;
+            let there = address != "about:blank" && self.place.shows(&address);
+            if there && self.names_the_account(&session).await.unwrap_or(false) {
+                return Ok(true);
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        Ok(false)
+    }
+
+    pub async fn act(&self, hand: &Hand) -> Result<()> {
+        let session = self.top()?;
+        if !self.place.shows(&self.address(&session).await?) {
+            bail!("this page is not one of the site's own");
+        }
+        match hand {
+            Hand::Click { x, y } => {
+                let (x, y) = self.point(&session, *x, *y).await?;
+                for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+                    self.ask(
+                        &session,
+                        "Input.dispatchMouseEvent",
+                        json!({"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1}),
+                    )
+                    .await?;
+                }
+            }
+            Hand::Scroll { x, y, dy } => {
+                let (x, y) = self.point(&session, *x, *y).await?;
+                let dy = dy.clamp(-2000.0, 2000.0);
+                self.ask(
+                    &session,
+                    "Input.dispatchMouseEvent",
+                    json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy}),
+                )
+                .await?;
+            }
+            Hand::Text { text } => {
+                if text.chars().count() > MAX_TEXT {
+                    bail!("that is too much to type at once");
+                }
+                self.ask(&session, "Input.insertText", json!({"text": text}))
+                    .await?;
+            }
+            Hand::Key { key } => {
+                let code = match key.as_str() {
+                    "Enter" => 13,
+                    "Tab" => 9,
+                    "Backspace" => 8,
+                    "Escape" => 27,
+                    _ => bail!("not a key this view sends"),
+                };
+                let text = if key == "Enter" { "\r" } else { "" };
+                for (kind, text) in [("keyDown", text), ("keyUp", "")] {
+                    self.ask(
+                        &session,
+                        "Input.dispatchKeyEvent",
+                        json!({
+                            "type": kind, "key": key, "code": key,
+                            "windowsVirtualKeyCode": code, "text": text,
+                        }),
+                    )
+                    .await?;
+                }
+            }
+            Hand::Back => {
+                let (entries, at) = self.history(&session).await?;
+                // The first is the blank page the tab was made with.
+                if at < 2 {
+                    bail!("there is no page to go back to");
+                }
+                self.ask(
+                    &session,
+                    "Page.navigateToHistoryEntry",
+                    json!({"entryId": entries[at - 1]["id"]}),
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn point(&self, session: &str, x: f64, y: f64) -> Result<(f64, f64)> {
+        if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+            bail!("that is not on the page");
+        }
+        let metrics = self
+            .ask(session, "Page.getLayoutMetrics", json!({}))
+            .await?;
+        let size = |name: &str| {
+            metrics["cssVisualViewport"][name]
+                .as_f64()
+                .context("the page did not say its size")
+        };
+        Ok((x * size("clientWidth")?, y * size("clientHeight")?))
+    }
+
+    /// Closes the browser and waits for its profile, which is where being
+    /// signed in is kept.
+    pub async fn end(&self) -> Result<()> {
+        let browser = self
+            .browser
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let ended = match browser {
+            Some(browser) => browser.end().await,
+            None => Ok(()),
+        };
+        self.guard.abort();
+        ended
+    }
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        self.guard.abort();
+    }
+}
+
+/// Holds every tab to the rules. A tab waits for this before it runs, and
+/// a page's request waits for its answer, so what this misses stays shut.
+async fn watch(
+    cdp: Arc<Cdp>,
+    mut events: tokio::sync::broadcast::Receiver<Event>,
+    place: Place,
+    tabs: Tabs,
+) {
+    loop {
+        let event = match events.recv().await {
+            Ok(event) => event,
+            Err(RecvError::Lagged(_)) => continue,
+            Err(RecvError::Closed) => return,
+        };
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        match event.method.as_str() {
+            "Target.attachedToTarget" => {
+                let session = text(&event.params["sessionId"]);
+                let info = &event.params["targetInfo"];
+                let (target, page) = (text(&info["targetId"]), info["type"] == "page");
+                let (cdp, tabs) = (cdp.clone(), tabs.clone());
+                // Not awaited here: the answers come with the events.
+                tokio::spawn(async move {
+                    let ready = match page {
+                        true => hold(&cdp, &session, &target, &tabs).await,
+                        false => Ok(()),
+                    };
+                    let next = match ready {
+                        Ok(()) => {
+                            cdp.call(Some(&session), "Runtime.runIfWaitingForDebugger", json!({}))
+                                .await
+                        }
+                        Err(_) => {
+                            held(&tabs).retain(|t| t.session != session);
+                            cdp.call(None, "Target.closeTarget", json!({"targetId": target}))
+                                .await
+                        }
+                    };
+                    let _ = next;
+                });
+            }
+            "Target.detachedFromTarget" => {
+                let session = text(&event.params["sessionId"]);
+                held(&tabs).retain(|t| t.session != session);
+            }
+            "Fetch.requestPaused" => {
+                let Some(session) = event.session else {
+                    continue;
+                };
+                // A tab's main frame has the tab's own id.
+                let frame = text(&event.params["frameId"]);
+                let main = held(&tabs)
+                    .iter()
+                    .any(|t| t.session == session && t.target == frame);
+                let may = !main || place.shows(&text(&event.params["request"]["url"]));
+                let id = event.params["requestId"].clone();
+                let cdp = cdp.clone();
+                tokio::spawn(async move {
+                    let (method, params) = match may {
+                        true => ("Fetch.continueRequest", json!({"requestId": id})),
+                        false => (
+                            "Fetch.failRequest",
+                            // Given up and not failed: the page there was stays.
+                            json!({"requestId": id, "errorReason": "Aborted"}),
+                        ),
+                    };
+                    let _ = cdp.call(Some(&session), method, params).await;
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Puts a tab under the rules, before it runs.
+async fn hold(cdp: &Cdp, session: &str, target: &str, tabs: &Tabs) -> Result<()> {
+    {
+        let mut tabs = held(tabs);
+        if tabs.len() >= TABS {
+            bail!("the site has opened too many pages");
+        }
+        // Known first: the rule for its main frame needs its id.
+        tabs.push(Tab {
+            target: target.to_string(),
+            session: session.to_string(),
+            size: None,
+            ruled: false,
+        });
+    }
+    let on = Some(session);
+    cdp.call(
+        on,
+        "Fetch.enable",
+        json!({"patterns": [{"urlPattern": "*", "resourceType": "Document"}]}),
+    )
+    .await?;
+    cdp.call(on, "Page.enable", json!({})).await?;
+    // A chooser that is intercepted never opens, and nothing answers it.
+    cdp.call(
+        on,
+        "Page.setInterceptFileChooserDialog",
+        json!({"enabled": true}),
+    )
+    .await?;
+    if let Some(tab) = held(tabs).iter_mut().find(|t| t.session == session) {
+        tab.ruled = true;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    /// A browser that is a script: one tab, on the site's start page, which
+    /// shows the account once `signed` says so.
+    #[derive(Default, Clone)]
+    pub(crate) struct Script {
+        pub(crate) signed: Arc<AtomicBool>,
+        /// What was asked of it, with its parameters.
+        pub(crate) asked: Arc<Mutex<Vec<(String, Value)>>>,
+        /// Where its tab is, when not at the start page.
+        pub(crate) at: Arc<Mutex<Option<String>>>,
+    }
+
+    impl Script {
+        pub(crate) fn was_asked(&self, method: &str) -> Vec<Value> {
+            let asked = self.asked.lock().unwrap();
+            let of = asked.iter().filter(|(m, _)| m == method);
+            of.map(|(_, params)| params.clone()).collect()
+        }
+
+        pub(crate) async fn view(&self, place: Place) -> Result<View> {
+            let (ours, theirs) = tokio::io::duplex(1 << 20);
+            let (from, to) = tokio::io::split(ours);
+            let (script, start) = (self.clone(), place.start.clone());
+            tokio::spawn(async move {
+                let (from, mut to) = tokio::io::split(theirs);
+                let mut from = BufReader::new(from);
+                let mut line = Vec::new();
+                while from.read_until(0, &mut line).await.unwrap_or(0) > 0 {
+                    let call: Value = serde_json::from_slice(&line[..line.len() - 1]).unwrap();
+                    line.clear();
+                    for said in script.answer(&call, &start) {
+                        let mut bytes = said.to_string().into_bytes();
+                        bytes.push(0);
+                        if to.write_all(&bytes).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+            });
+            View::over(Arc::new(Cdp::over(from, to)), place).await
+        }
+
+        fn answer(&self, call: &Value, start: &str) -> Vec<Value> {
+            let method = call["method"].as_str().unwrap();
+            let asked = (method.to_string(), call["params"].clone());
+            self.asked.lock().unwrap().push(asked);
+            let at = self.at.lock().unwrap().clone();
+            let result = match method {
+                "Target.createTarget" => json!({"targetId": "T"}),
+                "Page.getNavigationHistory" => json!({"currentIndex": 1, "entries": [
+                    {"id": 1, "url": "about:blank"},
+                    {"id": 2, "url": at.unwrap_or(start.to_string())},
+                ]}),
+                "Page.getLayoutMetrics" => {
+                    json!({"cssVisualViewport": {"clientWidth": 400, "clientHeight": 600}})
+                }
+                "Page.captureScreenshot" => json!({"data": "cGljdHVyZQ=="}),
+                "Runtime.evaluate" => {
+                    json!({"result": {"value": self.signed.load(Ordering::SeqCst)}})
+                }
+                _ => json!({}),
+            };
+            let mut said = vec![json!({"id": call["id"], "result": result})];
+            if method == "Target.createTarget" {
+                said.push(json!({"method": "Target.attachedToTarget", "params": {
+                    "sessionId": "S", "targetInfo": {"targetId": "T", "type": "page"},
+                }}));
+            }
+            said
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_off_the_site_is_neither_shown_nor_driven() {
+        let script = Script::default();
+        let place = Place::of(&crate::enrolled::tests::acme());
+        let view = script.view(place).await.unwrap();
+        // The rules come before anything is loaded.
+        let order: Vec<String> = script
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|a| a.0.clone())
+            .collect();
+        let nth = |m: &str| {
+            order
+                .iter()
+                .position(|o| o == m)
+                .unwrap_or_else(|| panic!("{m}"))
+        };
+        for rule in [
+            "Browser.setDownloadBehavior",
+            "Fetch.enable",
+            "Page.setInterceptFileChooserDialog",
+        ] {
+            assert!(nth(rule) < nth("Page.navigate"), "{rule}: {order:?}");
+        }
+        assert!(view.look((400, 600)).await.unwrap().picture.is_some());
+        for off in [
+            "https://img.cdn.example/x",
+            "https://elsewhere.example/billing",
+            "http://app.acme.example/billing",
+            "chrome-error://chromewebdata/",
+            "file:///etc/passwd",
+        ] {
+            *script.at.lock().unwrap() = Some(off.into());
+            script.signed.store(true, Ordering::SeqCst);
+            let look = view.look((400, 600)).await.unwrap();
+            assert!(look.picture.is_none() && !look.signed_in, "{off}");
+            let text = "x".to_string();
+            assert!(view.act(&Hand::Text { text }).await.is_err(), "{off}");
+        }
+        assert!(script.was_asked("Input.insertText").is_empty());
+        // On the site and not where it starts, the account's name is not
+        // yet being signed in.
+        *script.at.lock().unwrap() = Some("https://login.acme.example/code".into());
+        assert!(!view.look((400, 600)).await.unwrap().signed_in);
+    }
+
+    #[tokio::test]
+    async fn a_hand_does_only_what_a_hand_can() {
+        let script = Script::default();
+        let place = Place::of(&crate::enrolled::tests::acme());
+        let view = script.view(place).await.unwrap();
+        view.act(&Hand::Click { x: 0.5, y: 0.5 }).await.unwrap();
+        let clicks = script.was_asked("Input.dispatchMouseEvent");
+        assert_eq!(
+            (&clicks[1]["x"], &clicks[1]["y"]),
+            (&json!(200.0), &json!(300.0))
+        );
+        let key = |k: &str| Hand::Key { key: k.into() };
+        for refused in [
+            Hand::Click { x: 1.5, y: 0.5 },
+            Hand::Click {
+                x: f64::NAN,
+                y: 0.5,
+            },
+            key("F12"),
+            Hand::Text {
+                text: "x".repeat(MAX_TEXT + 1),
+            },
+            Hand::Back,
+        ] {
+            assert!(view.act(&refused).await.is_err(), "{refused:?}");
+        }
+        assert_eq!(script.was_asked("Input.dispatchMouseEvent").len(), 3);
+    }
+}

@@ -4838,16 +4838,26 @@ the vault then runs from boot.
 - **A site is signed whole** (`enrolled::Site`): where it starts, the hosts a
   page may be opened on, the hosts its pages may only fetch from, and the
   account it must show. The signature also covers the site it replaces, so
-  one that changed after it was shown is not overwritten. Nothing opens a
-  site yet, so these lists are kept and not yet enforced.
+  one that changed after it was shown is not overwritten.
+- **The live view** (`page/live.rs`, `site/view.rs`) is one site at a time,
+  opened by a signature over the site as shown and driven with a token of
+  its own, which the listing's is not. It is asked for picture by picture.
+  A tab waits until its rules are set (`hold`): a main page opens only on
+  the site's `hosts`, and downloads and file choosers are off. The proxy
+  holds the host list as ever. A page that is not the site's own is neither
+  shown nor typed into.
+- **It closes the browser and does not kill it**, since the profile is
+  written then: at the account's name, at fifteen minutes, or after ninety
+  seconds with nobody looking. The name counts by itself only on the start
+  page's own path and with no password field, because a sign-in in two
+  steps names the account while it is still asking.
 - **The page and the terminal show the same words** (`words.rs`), so an
   approval means the same at both.
 
 ### A site's browser (`mecha-vault/src/site`)
 
 `docs/SITE-SESSIONS-DESIGN.md` is the design; this is what a change must
-not break. Nothing calls it yet: the service has no command, page or tool
-for a site, and nothing opens one yet.
+not break. Only the live view opens a site; mecha has no tool for one yet.
 
 - **The browser modules are compiled, not linked.** `site/mod.rs` names
   mecha-core's `relay`, `inside`, `proxy`, `cdp` and `flags` by `#[path]`,

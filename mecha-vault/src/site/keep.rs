@@ -98,7 +98,7 @@ fn told(known: &Known, change: impl FnOnce(&mut BrowserStatus)) {
 /// Show that the browser starts, then keep it current, for as long as the
 /// service runs. Every failure is kept in `known` and written to the log,
 /// and none ends the service: the vault's other work needs no browser.
-pub async fn keep(browsers: Browsers, known: Known) {
+pub async fn keep(browsers: Arc<Browsers>, known: Known) {
     let recorded = browsers.dir.join("checked");
     let checked = std::fs::read_to_string(&recorded)
         .ok()

@@ -47,6 +47,8 @@ use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use zeroize::Zeroize;
 
+pub mod live;
+
 /// How long a code to enrol with is good for.
 const INVITED: Duration = Duration::from_secs(10 * 60);
 /// How many wrong codes end an invitation. A code is 50 bits, so this is
@@ -99,6 +101,11 @@ pub enum Act {
         shown: Option<Digest>,
     },
     DropSite {
+        name: String,
+        shown: Digest,
+    },
+    /// Open the site in the live view, as it was shown.
+    View {
         name: String,
         shown: Digest,
     },
@@ -159,6 +166,8 @@ pub struct Door {
     port: u16,
     held: Mutex<Held>,
     now: fn() -> Instant,
+    live: live::Lives,
+    opener: Option<live::Opener>,
 }
 
 /// Why a request to the page was not done.
@@ -225,7 +234,15 @@ impl Door {
             port,
             held: Mutex::default(),
             now: Instant::now,
+            live: live::Lives::default(),
+            opener: None,
         })
+    }
+
+    /// How a site's browser is started here. Without it none is opened.
+    pub fn opening(mut self, opener: live::Opener) -> Door {
+        self.opener = Some(opener);
+        self
     }
 
     pub fn origin(&self) -> &str {
@@ -424,6 +441,19 @@ impl Door {
                 store.drop_site(&name, &shown)?;
                 Ok(json!({ "done": "dropped" }))
             }
+            Act::View { name, shown } => {
+                let site = store.sites()?.into_iter().find(|s| s.name == name);
+                let site = site.filter(|s| s.digest() == shown).ok_or_else(|| {
+                    Refused::new(409, format!("the site {name} is not as it was shown"))
+                })?;
+                let opener = self.opener.clone().ok_or_else(|| {
+                    Refused::new(
+                        409,
+                        "the vault has no browser here; run its installer with --site",
+                    )
+                })?;
+                self.live.open(site, opener)
+            }
             Act::Invite => {
                 let code = self.invite().map_err(|why| Refused::new(500, why))?;
                 Ok(json!({ "code": code }))
@@ -432,6 +462,7 @@ impl Door {
                 store.forget(&id)?;
                 // It may be the one that opened a listing somewhere.
                 self.held().open.clear();
+                self.live.end_all();
                 Ok(json!({ "done": "forgotten" }))
             }
         }
@@ -507,8 +538,12 @@ fn listing(store: &Store, definitions: &Definitions) -> Result<Value, Refused> {
         .map(|k| json!({ "id": k.key.id, "name": k.name, "at": words::date(k.at) }))
         .collect();
     unreadable.sort();
-    let sites: Vec<_> = store
-        .sites()?
+    // Said, and the entries still shown: they are not what is wrong.
+    let sites = store.sites().unwrap_or_else(|why| {
+        unreadable.push(why.to_string());
+        Vec::new()
+    });
+    let sites: Vec<_> = sites
         .iter()
         .map(|s| json!({ "site": s, "says": words::describe_site(s), "shown": s.digest() }))
         .collect();
@@ -642,13 +677,13 @@ impl Door {
             "/api/enrol/finish" => self.enrol_finish(service, read(&body)?)?,
             "/api/begin" => {
                 let act: Act = read_said(&body)?;
-                // Said before the passkey is asked for.
-                if let Act::Site { site, .. } = &act {
-                    site.check().map_err(|e| Refused::new(400, e.to_string()))?;
-                }
                 // Opening is the one act that can be asked for unopened.
                 if act != Act::Open {
                     self.is_open(token.as_ref())?;
+                }
+                // Said before the passkey is asked for.
+                if let Act::Site { site, .. } = &act {
+                    site.check().map_err(|e| Refused::new(400, e.to_string()))?;
                 }
                 let digest = act.digest()?;
                 self.ask(Asking::Act(act), &digest)?
@@ -664,6 +699,23 @@ impl Door {
             "/api/listing" => {
                 self.is_open(token.as_ref())?;
                 service.with_store(|store, definitions, _| listing(store, definitions))?
+            }
+            "/api/view/look" => {
+                let view = self.live.is(token.as_ref())?;
+                self.live.look(&view, read(&body)?).await?
+            }
+            // What is typed is in none of the words a refusal has.
+            "/api/view/act" => {
+                let view = self.live.is(token.as_ref())?;
+                self.live.act(&view, read(&body)?).await?
+            }
+            "/api/view/check" => {
+                let view = self.live.is(token.as_ref())?;
+                self.live.check(&view).await?
+            }
+            "/api/view/close" => {
+                let view = self.live.is(token.as_ref())?;
+                self.live.stop(&view).await?
             }
             _ => return Err(Refused::new(404, "there is nothing here")),
         };

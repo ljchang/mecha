@@ -750,3 +750,141 @@ fn a_list_of_passkeys_the_vault_did_not_write_is_refused() {
         "it is no entry"
     );
 }
+
+/// An opener that starts a script, with the site at its start page.
+fn scripted(script: &crate::site::view::tests::Script) -> live::Opener {
+    let script = script.clone();
+    Arc::new(move |_, place| {
+        let script = script.clone();
+        Box::pin(async move { script.view(place).await })
+    })
+}
+
+async fn looked(site: &Site, view: &str) -> (u16, Value) {
+    let size = json!({ "width": 390, "height": 640 });
+    for _ in 0..100 {
+        let (status, said) = site.ask("/api/view/look", view, &size).await;
+        if said["state"] != "starting" {
+            return (status, said);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("it never started");
+}
+
+/// Opened by a signature over the site as shown, and driven by the device
+/// that signed and no other.
+#[tokio::test]
+async fn a_live_view_takes_a_passkey_and_a_token_of_its_own() {
+    let tmp = tempfile::tempdir().unwrap();
+    let script = crate::site::view::tests::Script::default();
+    let site = site_with(tmp.path(), |d| d.opener = Some(scripted(&script))).await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let acme = crate::enrolled::tests::acme();
+    let enrol = json!({ "act": "site", "site": acme, "shown": null });
+    assert_eq!(site.act(&phone, &token, enrol).await.0, 200);
+    let open = |shown: Digest| json!({ "act": "view", "name": "acme", "shown": shown });
+
+    assert_eq!(
+        site.ask("/api/begin", "", &open(acme.digest())).await.0,
+        401
+    );
+    let stranger = device(b"stranger");
+    assert_eq!(
+        site.act(&stranger, &token, open(acme.digest())).await.0,
+        403
+    );
+    assert_eq!(
+        site.act(&phone, &token, open(Digest::of(b"other"))).await.0,
+        409
+    );
+    assert!(
+        script.asked.lock().unwrap().is_empty(),
+        "nothing was started"
+    );
+
+    let (status, said) = site.act(&phone, &token, open(acme.digest())).await;
+    assert_eq!(status, 200, "{said}");
+    let view = said["view"].as_str().unwrap().to_string();
+    let (status, said) = looked(&site, &view).await;
+    assert_eq!((status, &said["state"]), (200, &json!("open")), "{said}");
+    assert_eq!(said["picture"], "cGljdHVyZQ==");
+
+    // The listing's token is not this one, and this is not the listing's.
+    let typed = json!({ "do": "text", "text": CANARY });
+    for not in ["", "made-up", token.as_str()] {
+        for path in ["look", "act", "check", "close"] {
+            let (status, _) = site.ask(&format!("/api/view/{path}"), not, &typed).await;
+            assert_eq!(status, 401, "{path}");
+        }
+    }
+    assert_eq!(site.ask("/api/listing", &view, &json!({})).await.0, 401);
+    assert!(script.was_asked("Input.insertText").is_empty());
+    let (status, said) = site.ask("/api/view/act", &view, &typed).await;
+    assert_eq!(status, 200);
+    assert!(!said.to_string().contains(CANARY));
+    assert_eq!(script.was_asked("Input.insertText").len(), 1);
+
+    // Another opening takes its place.
+    let (_, said) = site.act(&phone, &token, open(acme.digest())).await;
+    let second = said["view"].as_str().unwrap().to_string();
+    assert_eq!(looked(&site, &view).await.0, 401);
+    assert_eq!(looked(&site, &second).await.1["state"], "open");
+
+    // It closes by itself once the account shows, and then does nothing.
+    script
+        .signed
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (_, said) = looked(&site, &second).await;
+    assert_eq!(
+        (&said["state"], &said["why"]),
+        (&json!("closed"), &json!("You are signed in."))
+    );
+    assert_eq!(site.ask("/api/view/act", &second, &typed).await.0, 409);
+    assert_eq!(script.was_asked("Input.insertText").len(), 1);
+}
+
+#[tokio::test]
+async fn a_vault_with_no_browser_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let site = site(tmp.path()).await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let acme = crate::enrolled::tests::acme();
+    let enrol = json!({ "act": "site", "site": acme, "shown": null });
+    assert_eq!(site.act(&phone, &token, enrol).await.0, 200);
+    let open = json!({ "act": "view", "name": "acme", "shown": acme.digest() });
+    let (status, said) = site.act(&phone, &token, open).await;
+    assert_eq!(status, 409);
+    assert!(said["error"].as_str().unwrap().contains("--site"));
+}
+
+/// With nobody looking, and with somebody looking all along.
+#[tokio::test(start_paused = true)]
+async fn a_live_view_ends_when_nobody_looks_and_when_its_time_is_up() {
+    for (looks, why) in [(false, "Nobody was looking."), (true, "Its time was up.")] {
+        let lives = live::Lives::default();
+        let script = crate::site::view::tests::Script::default();
+        let acme = crate::enrolled::tests::acme();
+        let said = lives.open(acme, scripted(&script)).unwrap();
+        let token = HeaderValue::from_str(said["view"].as_str().unwrap()).unwrap();
+        let token = lives.is(Some(&token)).unwrap();
+        let screen = || read(br#"{"width":390,"height":640}"#).unwrap();
+        let began = tokio::time::Instant::now();
+        let ended = loop {
+            tokio::time::sleep(Duration::from_secs(if looks { 5 } else { 100 })).await;
+            let said = lives.look(&token, screen()).await.unwrap();
+            if said["state"] == "closed" {
+                break said["why"].clone();
+            }
+            assert!(
+                looks && began.elapsed() < Duration::from_secs(16 * 60),
+                "still open"
+            );
+        };
+        assert_eq!(ended, why);
+    }
+}

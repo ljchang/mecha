@@ -381,3 +381,149 @@ async fn the_browser_keeps_its_sandbox_and_asks_for_nothing() {
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(browser.refusals(), []);
 }
+
+/// A site that has to be signed in to, on `bank.example`, and a content
+/// host beside it. Gives back what was asked of it, a line each.
+async fn signing_in() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let at = listener.local_addr().unwrap();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let log = log.clone();
+            tokio::spawn(async move {
+                let mut head = vec![0; 8192];
+                let n = stream.read(&mut head).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&head[..n]).into_owned();
+                let path = head.split(' ').nth(1).unwrap_or("/").to_string();
+                let host = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("Host: "))
+                    .unwrap_or("")
+                    .to_string();
+                log.lock().unwrap().push(format!("{host} {path}"));
+                let port = at.port();
+                let (more, body) = match path.as_str() {
+                    "/home" if head.contains("signed=yes") => {
+                        ("", "<p>Signed in as Me@example.org</p>".to_string())
+                    }
+                    "/home" => ("Location: /login\r\n", String::new()),
+                    "/file" => (
+                        "Content-Disposition: attachment; filename=x.pdf\r\n",
+                        "x".into(),
+                    ),
+                    "/login" => (
+                        "",
+                        format!(
+                            r#"<style>*{{margin:0}} a,input,button{{display:block;width:100%;height:60px}}</style>
+<form onsubmit="if (p.value==='canary-typed') {{ document.cookie='signed=yes; max-age=9999'; location='/home' }} return false">
+<input id=p type=password></form>
+<a href="http://cdn.example:{port}/page">content</a>
+<a href="/file">file</a>
+<button onclick="window.open('/popup')">pop</button>
+<p>We will write to me@example.org</p>"#
+                        ),
+                    ),
+                    other => ("", format!("<p>this is {other}</p>")),
+                };
+                let status = if more.starts_with("Location") {
+                    "302 Found"
+                } else {
+                    "200 OK"
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: text/html\r\n{more}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    (at, asked)
+}
+
+/// The live view against a real browser: the owner signs in by hand, and
+/// nothing else is let happen meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_signs_in_by_hand_and_the_rules_stay_on() {
+    use super::view::{Hand, Look, Place, View};
+    let (at, asked) = signing_in().await;
+    let policy = || {
+        Policy::only(|host| ["bank.example", "cdn.example"].contains(&host))
+            .serving(move |_, _| std::future::ready(vec![at]), |_| true)
+    };
+    let base = format!("http://bank.example:{}", at.port());
+    let place = Place::served(&format!("{base}/home"), "me@example.org");
+    let walls = Walls::new();
+    let start = |place: Place| {
+        let walls = &walls;
+        async move {
+            let wall = walls.wall("signing").await.unwrap();
+            let browser = Browser::start_with(wall, policy()).await.unwrap();
+            View::of(browser, place).await.unwrap()
+        }
+    };
+    const SIZE: (u32, u32) = (400, 640);
+    async fn at_page(view: &View, ends: &str) -> Look {
+        let mut last = String::new();
+        for _ in 0..60 {
+            if let Ok(look) = view.look(SIZE).await {
+                if look.address.ends_with(ends) {
+                    return look;
+                }
+                last = look.address;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("never at {ends}: {last}");
+    }
+    let click = |row: f64| Hand::Click {
+        x: 0.5,
+        y: (row * 60.0 + 30.0) / 640.0,
+    };
+    let count = |line: &str| {
+        let asked = asked.lock().unwrap();
+        asked.iter().filter(|a| a.starts_with(line)).count()
+    };
+
+    let view = start(place.clone()).await;
+    let look = at_page(&view, "/login").await;
+    assert!(look.picture.unwrap().starts_with(&[0xff, 0xd8]), "a JPEG");
+    assert!(!look.signed_in, "the sign-in page names the account too");
+
+    // A content host is not opened: the request is stopped here.
+    view.act(&click(1.0)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(count("cdn.example"), 0, "{asked:?}");
+    at_page(&view, "/login").await;
+    // A file is asked for and not kept; the page stays.
+    view.act(&click(2.0)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(
+        count("bank.example") > 1 && asked.lock().unwrap().iter().any(|a| a.ends_with(" /file"))
+    );
+    at_page(&view, "/login").await;
+    // A pop-up is on top, under the same rules.
+    view.act(&click(3.0)).await.unwrap();
+    at_page(&view, "/popup").await;
+    view.end().await.unwrap();
+
+    // Signing in, and the profile keeps it.
+    let view = start(place.clone()).await;
+    at_page(&view, "/login").await;
+    assert!(!view.check().await.unwrap(), "not signed in yet");
+    at_page(&view, "/login").await;
+    view.act(&click(0.0)).await.unwrap();
+    let text = "canary-typed".to_string();
+    view.act(&Hand::Text { text }).await.unwrap();
+    let key = "Enter".to_string();
+    view.act(&Hand::Key { key }).await.unwrap();
+    assert!(at_page(&view, "/home").await.signed_in);
+    view.end().await.unwrap();
+    let view = start(place).await;
+    assert!(at_page(&view, "/home").await.signed_in, "it was not kept");
+    view.end().await.unwrap();
+}
