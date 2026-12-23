@@ -993,27 +993,42 @@ impl WorkflowStore {
         ensure!(w.id == id, "workflow id does not match filename");
         Ok(w)
     }
+    /// Every workflow, or an error naming the first that cannot be read.
     pub fn list(&self) -> Result<Vec<Workflow>> {
+        let (rows, unread) = self.readable()?;
+        match unread.into_iter().next() {
+            Some(e) => Err(e),
+            None => Ok(rows),
+        }
+    }
+    /// The workflows that can be read, and why each other one cannot. For a
+    /// pass over all of them on a timer: one bad file must not hold up the
+    /// rest, and it must be said rather than skipped.
+    pub fn readable(&self) -> Result<(Vec<Workflow>, Vec<anyhow::Error>)> {
         let dir = match fs::read_dir(&self.root) {
             Ok(d) => d,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((vec![], vec![])),
             Err(e) => return Err(e.into()),
         };
-        let mut rows = vec![];
+        let (mut rows, mut unread) = (vec![], vec![]);
         for entry in dir {
             let path = entry?.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("json") {
-                rows.push(
-                    self.get(
-                        path.file_stem()
-                            .and_then(|s| s.to_str())
-                            .context("invalid workflow filename")?,
-                    )?,
-                );
+            if path.extension().and_then(|s| s.to_str()) != Some("json") {
+                continue;
+            }
+            let read = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .context("invalid workflow filename")
+                .and_then(|id| self.get(id));
+            match read {
+                Ok(w) => rows.push(w),
+                Err(e) => unread.push(e.context(format!("workflow file {}", path.display()))),
             }
         }
         rows.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok(rows)
+        unread.sort_by_key(|e| e.to_string());
+        Ok((rows, unread))
     }
     pub fn create(&self, w: Workflow) -> Result<Workflow> {
         let _lock = self.lock()?;

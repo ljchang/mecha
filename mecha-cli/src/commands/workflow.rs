@@ -181,7 +181,11 @@ pub fn tick(dry_run: bool) -> Result<serde_json::Value> {
     let mut cache = ObservationCache::default();
     let now = Utc::now();
     let mut notices = vec![];
-    for mut w in store.list()? {
+    let (rows, unread) = store.readable()?;
+    for e in unread {
+        eprintln!("mecha: skipped a workflow that cannot be read: {e:#}");
+    }
+    for mut w in rows {
         if w.closed_at.is_some() {
             continue;
         }
@@ -217,7 +221,11 @@ pub fn today() -> Result<serde_json::Value> {
     let mut closed = vec![];
     let mut linked_outbox = std::collections::HashSet::new();
     let mut linked_questions = std::collections::HashSet::new();
-    for mut w in store.list()? {
+    let (rows, unread) = store.readable()?;
+    for e in unread {
+        eprintln!("mecha: skipped a workflow that cannot be read: {e:#}");
+    }
+    for mut w in rows {
         if w.closed_at.is_some() {
             closed.push(serde_json::json!({"id":w.id, "title":w.title, "state":w.state, "closed_at":w.closed_at}));
             continue;

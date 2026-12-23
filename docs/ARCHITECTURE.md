@@ -7658,6 +7658,13 @@ Three checks in a row showing the target dropped or missing raise an
 early question. A truncated list cannot prove absence and an unreadable
 board supplies no evidence.
 
+**One unreadable workflow stops only itself.** A timed pass over every
+workflow reads through `WorkflowStore::readable`, which hands back what it
+could not read, and `check_workflows` makes each one a doctor finding.
+Forgetting a conversation removes the wait it set whole. On 2026-12-22 the
+forget nulled the wait's session, the file no longer parsed, and `list`
+failed for every wait and follow-up until it was repaired by hand.
+
 **Take the question lock before the workflow lock.** An answer and a
 check that finds the event can race. The workflow names one question
 before publication so a retry can finish that write. An event withdraws

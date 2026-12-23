@@ -550,6 +550,21 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
                 // the owner-disposition reader resolves the session back out
                 // of it — so nulling `session_id` alone would leave the
                 // deleted conversation credited with the owner's close.
+                // A wait this conversation set goes whole. What it watched,
+                // what it meant to do next, its program and what that read
+                // are the conversation's words, and a wait with no session
+                // cannot be read: nulled here, one deleted chat stopped every
+                // wait and follow-up on the machine (2026-12-22).
+                let ended = v
+                    .pointer("/wait/session")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s == id);
+                if ended {
+                    v.as_object_mut().map(|v| v.remove("wait"));
+                    if v["state"] == "waiting" {
+                        v["state"] = "awaiting_owner".into();
+                    }
+                }
                 let nulled = null_fields(v, &["session_id", "session"], id);
                 // Blanked, not dropped: the board resolves which run an owner's
                 // close disposed of *positionally* — the latest `started`
@@ -587,7 +602,7 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
                         })
                         | acc
                 });
-                nulled | dropped | unlinked
+                ended | nulled | dropped | unlinked
             })
         }),
     );
