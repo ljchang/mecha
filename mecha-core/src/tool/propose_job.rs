@@ -26,6 +26,26 @@ pub const NAME: &str = "propose_job";
 /// How many coming runs the confirmation reads back.
 const RUNS_SAID: usize = 3;
 
+/// Stands in for the work directory an accepted job is given.
+struct EmptyFolder(PathBuf);
+
+impl EmptyFolder {
+    fn new() -> Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = std::env::temp_dir().join(format!("mecha-check-{}", uuid::Uuid::new_v4()));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let mut folder = Self(dir);
+        folder.0 = folder.0.canonicalize()?;
+        Ok(folder)
+    }
+}
+
+impl Drop for EmptyFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 pub struct ProposeJob {
     store: Arc<JobProposalStore>,
     /// The trigger store's root, read only to refuse a name already taken.
@@ -78,17 +98,38 @@ impl ProposeJob {
         let program = field("program")?.to_owned();
         let check = crate::trigger::ScheduleCheck { watching, program };
         job_proposal::ProposedCheck::validate_source(&check)?;
-        let reading = checker.stable_reading(&check.program, ctx).await?;
+        // Tried where the job will run it. A file in this conversation's
+        // folder would read well here and fail at every slot.
+        let folder = EmptyFolder::new()?;
+        let ctx = ToolCtx {
+            workspace: folder.0.clone(),
+            ..ctx.clone()
+        };
+        let reading = checker
+            .stable_reading(&check.program, &ctx)
+            .await
+            .map_err(|e| {
+                let why = e.to_string();
+                if why.contains(crate::wait::Failure::LocalRead.reason()) {
+                    e.context(
+                        "The check is tried in the job's own folder, which starts empty: a file \
+                         in this conversation's folder is not in it, and `code` would still find \
+                         it here",
+                    )
+                } else {
+                    e
+                }
+            })?;
         Ok(job_proposal::ProposedCheck {
             check,
-            reach: crate::wait::CheckReach::capture(ctx, checker, &reading),
+            reach: crate::wait::CheckReach::capture(&ctx, checker, &reading),
             reading,
         })
     }
 
     fn description_for(checks: bool) -> &'static str {
         if checks {
-            return "Propose one read-only job for the user to accept. For a recurring time, give a plain schedule. For an ongoing watch, add both `watching` and `program` to run only on change. To continue a task once something happens use `wait_for` in that task. Each job starts fresh: give a stand-alone prompt. A watch and its job have only the check's available reads and their own work directory. At most hourly.";
+            return "Propose one read-only job for the user to accept. For a recurring time, give a plain schedule. For an ongoing watch, add both `watching` and `program` to run only on change. To continue a task once something happens use `wait_for` in that task. Each job starts fresh: give a stand-alone prompt. A watch and its job have only the check's available reads and their own work directory, which starts empty: no file from this conversation is in it. At most hourly.";
         }
         "Propose a scheduled job — work that runs on its own on a repeating schedule, such as \
          a morning summary or a weekly check — when the user asks for something to recur. It \
@@ -244,12 +285,13 @@ impl Tool for ProposeJob {
                     })
                     .collect();
                 let mut out = ToolOutput::ok(format!(
-                    "Proposed job `{}` ({}): \"{}\". On `{}` it would next run {} ({}). The user \
+                    "Proposed job `{}` ({}): \"{}\". On `{}` it would next {} {} ({}). The user \
                      accepts or rejects it; nothing is scheduled until they do.",
                     p.name,
                     job_proposal::short(&p.id),
                     p.description,
                     p.schedule,
+                    if p.check.is_some() { "check" } else { "run" },
                     runs.join(", "),
                     p.timezone
                 ));

@@ -10397,7 +10397,10 @@ J2). `propose_job` writes `~/.mecha/job-proposals/`
 are name, description, prompt and schedule. Only a conversation with
 `Agent::wait_checker` also gets `watching` and `program`. A shared agent
 can outlive a change in one conversation's restrictions. Check code mode
-again when building the request and at program start. Neither variant
+again when building the request and at program start. The sample's reads
+resolve in an empty folder standing in for the job's (`HostCalls::check`
+carries it), never the chat's: a file beside the chat once read well on
+the card and would have failed at every slot. Neither variant
 can name tools, a permission mode, a notify command or a workspace, and
 `job_proposal::admit` refuses a schedule that fires more than hourly. The one
 writer is `proposed_jobs::install` (the Proposals pane's Accept and

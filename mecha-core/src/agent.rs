@@ -7916,9 +7916,11 @@ impl Agent {
                     // A detached check has no conversation grants. Use
                     // only standing grants even at the first reading.
                     let mut narrowed;
-                    let cx = if check {
+                    let checking = check.is_some();
+                    let cx = if let Some(workspace) = check {
                         narrowed = cx.clone();
                         narrowed.tools = Arc::new(ToolCtx {
+                            workspace,
                             wait_check: true,
                             // A later reading has no transcript or spills.
                             spill_dir: None,
@@ -7956,7 +7958,7 @@ impl Agent {
                         Gated::Ran { output, .. } => {
                             // Checks treat every outside reading as untrusted,
                             // including private servers without openWorldHint.
-                            taint.untrusted |= check && output.external;
+                            taint.untrusted |= checking && output.external;
                             HostAnswer::Ran {
                                 id: host_id,
                                 output: *output,

@@ -23,8 +23,9 @@ It shows what to watch, how often to check, what mecha will do and the
 current reading, for example **14 items**. Open **Show the check** to
 read the program. Check the list of allowed reads too. Both the program
 and the job can use those reads. A mail tool can cover several accounts.
-The job has its own folder, so a relative file in the chat may be
-missing there.
+The job has its own folder, which starts empty, and mecha tries the check
+in one like it. So a watch on a file in the chat's folder is refused
+there and then. To watch a local file, set the check up from the CLI.
 
 Tap **Accept** or **Edit**. The same offer waits in **Review → Proposals →
 Jobs**. If the chat read outside content, check the wording and program

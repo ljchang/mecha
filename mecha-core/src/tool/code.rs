@@ -563,7 +563,9 @@ impl Admission {
 /// `Agent::dispatch` and on no other. Only the loop can make one.
 #[derive(Clone)]
 pub struct HostCalls {
-    check: bool,
+    /// `Some` for a check: the folder its reads resolve in, which for a
+    /// proposed schedule is not the conversation's.
+    check: Option<std::path::PathBuf>,
     tx: mpsc::UnboundedSender<HostRequest>,
     call_id: String,
     result_cap: usize,
@@ -589,7 +591,7 @@ pub(crate) enum HostRequest {
     },
     /// One host call, through the gate.
     Call {
-        check: bool,
+        check: Option<std::path::PathBuf>,
         call_id: String,
         name: String,
         input: Value,
@@ -690,7 +692,7 @@ impl HostCalls {
         result_cap: usize,
     ) -> Self {
         HostCalls {
-            check: false,
+            check: None,
             tx,
             call_id: call_id.to_string(),
             result_cap,
@@ -730,7 +732,7 @@ impl HostCalls {
         if self
             .tx
             .send(HostRequest::Call {
-                check: self.check,
+                check: self.check.clone(),
                 call_id: self.call_id.clone(),
                 name: name.to_string(),
                 input,
@@ -1094,7 +1096,7 @@ impl Checker {
         }
         let cancel = ctx.cancel.clone().unwrap_or_default();
         let host = HostCalls {
-            check: true,
+            check: Some(ctx.workspace.clone()),
             ..host.clone()
         };
         let (finished, state) = tokio::time::timeout(
@@ -1747,7 +1749,8 @@ impl Run {
                 // admitted, §12): one that did would lose them here, silently.
                 debug_assert!(out.reads.is_empty(), "a host call carried reads");
                 self.external |= out.external;
-                let failed = out.is_error || (host.check && (out.refusal || out.not_dispatched));
+                let failed =
+                    out.is_error || (host.check.is_some() && (out.refusal || out.not_dispatched));
                 let bytes: Arc<str> = Arc::from(out.content);
                 // Recorded before any limit below can refuse the handle: the
                 // call ran and its result armed the run, so it is part of

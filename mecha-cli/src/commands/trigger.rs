@@ -2485,7 +2485,10 @@ mod tests {
             taint: Default::default(),
         };
         let reach = plan.reach().unwrap().clone();
-        assert_eq!(reach.workspace(), t.workspace.as_deref());
+        assert_eq!(
+            reach.workspace(),
+            Some(&*t.workspace.as_ref().unwrap().canonicalize().unwrap())
+        );
         plan.sample(&store, &t, Ok((sample("six"), reach.clone())))
             .unwrap();
         // If the slot tries to set up a model it cannot even load config.

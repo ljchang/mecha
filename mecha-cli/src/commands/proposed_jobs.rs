@@ -129,7 +129,12 @@ fn show(p: &JobProposal, show_check: bool) -> String {
             .map(|t| local(p, *t))
             .collect();
         out.push_str(&format!(
-            "next runs     {}\n",
+            "{}     {}\n",
+            if p.check.is_some() {
+                "checks   "
+            } else {
+                "next runs"
+            },
             if runs.is_empty() {
                 "none could be read".to_string()
             } else {
@@ -835,7 +840,7 @@ mod tests {
         assert_eq!(state["baseline"]["taint"]["untrusted"], true);
         assert_eq!(
             state["reach"]["check_workspace"],
-            serde_json::json!(t.workspace)
+            serde_json::json!(t.workspace.as_ref().unwrap().canonicalize().unwrap())
         );
         assert_eq!(state["reach"]["check_servers"]["mail_search"], "letters");
         assert!(pending_watches("watch-chat", &Default::default()).is_empty());

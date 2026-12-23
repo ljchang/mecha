@@ -5018,6 +5018,56 @@ fn tally_wait() -> crate::wait::Wait {
     .unwrap()
 }
 
+/// An accepted job runs in a folder of its own, so a file beside the chat is
+/// refused at the proposal and not at the job's every slot.
+#[tokio::test]
+async fn a_proposed_check_is_tried_in_an_empty_folder_and_not_the_chats() {
+    use crate::tool::builtin::FsRead;
+    use crate::tool::propose_job::ProposeJob;
+    let mut agent = agent_over(registry_of(vec![Arc::new(FsRead)]), vec![]);
+    agent.ctx_mut().recorded_session = Some("chat-1".into());
+    let root = agent.context().tools.workspace.clone();
+    std::fs::write(root.join("tally.txt"), "six").unwrap();
+    let read: fn(&Value) -> ExternalCall = |_| ExternalCall {
+        kwargs: vec![("path".into(), json!("tally.txt"))],
+        ..calls("fs_read")
+    };
+    agent.enable_code(Arc::new(Script::new(vec![read])));
+    // The same program does read it from the chat's own folder.
+    let (here, _) = agent
+        .run_check("tally", "tally()", Taint::default(), None)
+        .await
+        .unwrap();
+    assert_eq!(here.text, "six");
+    let store =
+        Arc::new(crate::job_proposal::JobProposalStore::open(root.join("proposals")).unwrap());
+    let tool = ProposeJob::new(
+        store.clone(),
+        root.join("triggers"),
+        Arc::new(crate::clock::SystemClock),
+        None,
+    )
+    .with_checker(agent.wait_checker());
+    agent.registry_mut().insert(Arc::new(tool));
+    let mut convo = crate::agent::Conversation::user("watch");
+    let out = agent
+        .dispatch_one(
+            agent.context(),
+            &mut convo,
+            "propose_job",
+            json!({"name":"tally","description":"Tally","schedule":"@hourly",
+                "prompt":"Report it.","watching":"The tally","program":"tally()"}),
+            &None,
+        )
+        .await;
+    assert!(
+        out.is_error && out.content.contains("own folder, which starts empty"),
+        "{}",
+        out.content
+    );
+    assert!(store.items().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_schedule_check_cannot_gain_a_read_after_its_baseline() {
     use crate::tool::builtin::{FsList, FsRead};
