@@ -900,6 +900,30 @@ fn a_workflows_started_event_is_blanked_so_no_other_run_is_credited() {
     assert_eq!(events[2]["detail"], "");
 }
 
+#[test]
+fn an_edit_that_would_make_a_record_unreadable_is_refused_and_the_rest_go_on() {
+    let home = scratch("typed-edit");
+    let dir = home.0.join("rows");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = chrono::Utc::now();
+    for id in ["a", "b"] {
+        let w = crate::workflow::Workflow::new(id.into(), "Pack".into(), home.0.clone(), now);
+        write(
+            &dir.join(format!("{id}.json")),
+            &serde_json::to_string(&w).unwrap(),
+        );
+    }
+    let before = std::fs::read(dir.join("a.json")).unwrap();
+    let e = edit_items_as::<crate::workflow::Workflow>(&dir, |v| {
+        let key = if v["id"] == "a" { "title" } else { "notice" };
+        v[key] = Value::Null;
+        true
+    })
+    .unwrap_err();
+    assert!(e.to_string().contains("a.json") && !e.to_string().contains("b.json"));
+    assert_eq!(std::fs::read(dir.join("a.json")).unwrap(), before);
+}
+
 /// The live fault of 2026-12-22: the wait's session was nulled, so its file
 /// could not be read, and every wait and follow-up stopped with it.
 #[test]
