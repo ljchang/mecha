@@ -16,7 +16,8 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ### Waits: a task that stops until something happens, and a schedule that runs only on a change (2026-12-22 to 12-23)
 
-Nine changes, all installed by 10:48 UTC on 2026-12-23 (`428b1800e`).
+Twelve changes: nine installed by 10:48 UTC on 2026-12-23
+(`428b1800e`), and #1233, #1236 and #1238 by 17:34 (`f55288728`).
 The owner's frame: one watcher for any task, typed for the common
 cases, custom programs for the rest. `TASK-WAITS-DESIGN.md` has the
 design, and `ARCHITECTURE.md` §Task waits and §Triggers the rules.
@@ -87,7 +88,9 @@ first try; one had moved, and one answered with a robot check.
 its program on that and proposed it; the check was handed text with the
 links gone, and would have found nothing. A check now gets both, decoded
 by the code `http_fetch` uses. No test had found it, since each half was
-right alone.
+right alone. Seen live after it: a watch on the newest story of a public
+site, every 15 minutes, reported two changes in a row, and one on its top
+story stayed quiet through four equal checks.
 
 ### One step list for a task's runs and chats (2026-12-22)
 
