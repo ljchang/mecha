@@ -989,6 +989,19 @@ pub struct RunLock {
     _file: std::fs::File,
 }
 
+/// Unlocked in words and not only closed (`hold::SwitchLock` has the same
+/// rule): a program being started at that moment holds a copy of the
+/// descriptor until it runs, and the schedule would read as still going. A
+/// clock that dies runs no drop, so a check child it handed the descriptor
+/// still holds the lock.
+impl Drop for RunLock {
+    fn drop(&mut self) {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: the descriptor is ours and open until the File drops.
+        unsafe { libc::flock(self._file.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
 impl std::os::fd::AsFd for RunLock {
     fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
         std::os::fd::AsFd::as_fd(&self._file)

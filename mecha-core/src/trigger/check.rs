@@ -625,6 +625,41 @@ mod tests {
         }
     }
 
+    /// A child holds a copy of every open descriptor between its fork and its
+    /// exec, and a copy keeps a lock the owner only closed.
+    #[test]
+    fn a_released_run_lock_is_free_while_other_threads_start_programs() {
+        let (_home, store, t) = fixture();
+        let done = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    while !done.load(Ordering::Relaxed) {
+                        // `pre_exec` forces a real fork and holds it open.
+                        use std::os::unix::process::CommandExt;
+                        let mut child = std::process::Command::new("true");
+                        // SAFETY: sleeping is all the forked child does.
+                        unsafe {
+                            child.pre_exec(|| {
+                                libc::usleep(2_000);
+                                Ok(())
+                            });
+                        }
+                        let _ = child.status();
+                    }
+                });
+            }
+            let busy = (0..200)
+                .filter(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    store.try_claim(&t.name).unwrap().is_none()
+                })
+                .count();
+            done.store(true, Ordering::Relaxed);
+            assert_eq!(busy, 0, "of 200 claims nobody else held");
+        });
+    }
+
     #[test]
     fn unchanged_compacts_only_adjacent_slots_and_old_readers_keep_the_last_slot() {
         #[derive(Deserialize, PartialEq, Debug)]
