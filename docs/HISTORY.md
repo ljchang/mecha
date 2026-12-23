@@ -16673,7 +16673,8 @@ taken just after its guard dropped. `flock` belongs to the open file, and
 between `fork` and `exec` a child has a copy of every descriptor, so a
 lock released by closing it stays held until that child runs. With four
 threads starting programs, 14 of 200 claims nobody held were refused.
-`RunLock` now unlocks in words, as `hold::SwitchLock` already did. The
+`trigger::RunLock` now unlocks in words (#1230), as `hold::SwitchLock`
+already did; `browse_proposal::RunLock` still only closes. The
 first test for it started programs in a loop, and by doing so lent every
 other test's locks out and failed one of them. **Copy the descriptor
 (`try_clone`) to show it; a test that makes the whole process misbehave
@@ -16681,8 +16682,8 @@ is a fault in the suite.**
 
 ### A check proved in one folder and run in another
 
-The chat's proposed watch was tried in the chat's folder, shown on the
-card, and would have run in the job's own empty one: right on the card
+The chat's proposed watch (#1231) was tried in the chat's folder, shown
+on the card, and would have run in the job's own empty one: right on the card
 and failing at every slot. The docs said the folders differed, three
 reviews and the author read past it, and the fourth review asked what the
 program would do there. **What is tried must run where it will run; a
