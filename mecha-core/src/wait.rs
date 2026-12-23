@@ -36,13 +36,25 @@ pub enum Failure {
     Timeout,
     LocalRead,
     Provider,
+    CodeOff,
+    WorkspaceMoved,
     #[serde(other)]
     Unavailable,
 }
 
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.reason())
+    }
+}
+
+impl std::error::Error for Failure {}
+
 impl Failure {
     pub fn reason(self) -> &'static str {
         match self {
+            Self::CodeOff => "Code mode is off.",
+            Self::WorkspaceMoved => "Check workspace moved or is unavailable.",
             Self::Empty => "The check returned no text. End with a nonempty string expression.",
             Self::NotText => "The check must end with a string expression.",
             Self::TooLong => "The check returned more than 512 characters.",

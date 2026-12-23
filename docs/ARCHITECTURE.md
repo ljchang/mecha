@@ -10788,12 +10788,23 @@ claimed finishes and writes its row. Explicit task starts and accepted
 chat follow-ups keep running. Pause all holds automatic task wakes.
 
 **A check consumes a slot before model setup.** A checked schedule runs
-the hidden `trigger check` child after `Scheduled::claim`, before a run
-marker, router hold, transcript or model seat. Pause all gates the claim.
-Manual runs bypass the check and never change its baseline. The child
-inherits the run lock in case the clock dies. Web previews take the same
-lock, and a web save compares two samples a second apart outside the
-store lock, then checks the file version again. Neither sets the baseline.
+the hidden `trigger check` child after `Scheduled::claim`, before a router
+hold, transcript or model seat. Pause all gates the claim. The clock
+marks the slot `checking` before the child starts. Stop drops the child
+and kills its process group, then accounts for the slot as `stopped`
+without a retry. Transitioning to a model run preserves the marker's
+start time and any pending stop. The marker covers the ledger write,
+and the usual dead-pid sweep covers a crashed check. The child inherits
+the run lock in case the clock dies.
+
+Manual runs bypass the check and never change its baseline. Web previews
+and validation of an existing schedule take the same lock. Only explicit
+actions test the lock. Run again also waits for the detached child's
+own start acknowledgement. CLI add and web save share
+`validate_schedule_check`, comparing two readings a second apart outside
+the store lock. Try it takes one. Neither sets the baseline. A new name
+with no existing workspace uses a private temporary directory until
+validation passes. Web save checks the file version again before writing.
 
 The owner supplies the program. The child uses global config, the trigger's
 workspace, permissions, tool list and profile. With a nonempty list the
@@ -10805,7 +10816,11 @@ receive outside content, so the run withholds `browse`. The opening quotes
 the changed pair with `wait::changed_results`. Record the union of their
 taint before the user turn. An error could follow a read, so it arms both
 flags and supplies only a closed reason. Three consecutive errors ring
-once until a successful sample resets the count.
+once until a successful sample resets the count. The doctor flags that
+streak from the third error onward, even when every model run succeeded.
+The schedule surfaces show the count and start time. Only closed failure
+classes can cross the child boundary, including code mode off and a
+workspace that moved.
 
 **Keep the clock and the data separate.** The private
 `locks/<name>.check.json` holds a definition digest, baseline, reach,

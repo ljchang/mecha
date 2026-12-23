@@ -215,7 +215,9 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
     match args.cmd.unwrap_or(Cmd::List) {
         Cmd::List => list(),
         Cmd::Check => {
-            let result = check_child().await.unwrap_or(Err(Failure::Unavailable));
+            let result = check_child()
+                .await
+                .unwrap_or_else(|e| Err(setup_failure(&e)));
             println!("{}", serde_json::to_string(&result)?);
             Ok(())
         }
@@ -228,7 +230,7 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
             println!("Schedules resumed");
             Ok(())
         }
-        Cmd::Add(a) => add(global, a),
+        Cmd::Add(a) => add(global, a).await,
         Cmd::Show { name, last } => show(&name, last),
         Cmd::Edit { name } => edit(&name),
         Cmd::Rm { name } => {
@@ -290,6 +292,13 @@ fn open() -> Result<TriggerStore> {
 
 // ---------------------------------------------------------------- inspection
 
+pub(crate) fn check_status(store: &TriggerStore, t: &Trigger, tz: Tz) -> Option<String> {
+    match store.check_failures(t, tz) {
+        Ok(f) => f.map(|f| f.description(tz)),
+        Err(_) => Some("Check state could not be read.".into()),
+    }
+}
+
 fn list() -> Result<()> {
     let store = open()?;
     if let Some(pause) = store.paused() {
@@ -347,6 +356,12 @@ fn list() -> Result<()> {
         );
         if let Some(check) = &t.check {
             println!("{:22}watching {}", "", check.watching);
+            if store.live_marker(&t.name)?.is_some_and(|m| m.checking) {
+                println!("{:22}checking", "");
+            }
+            if let Some(line) = check_status(&store, t, t.tz(tz)) {
+                println!("{:22}{line}", "");
+            }
         }
         if let Some(d) = &t.description {
             println!("{:22}{d}", "");
@@ -396,6 +411,12 @@ fn show(name: &str, last: bool) -> Result<()> {
             check.watching,
             indent(&check.program)
         );
+        if store.live_marker(&t.name)?.is_some_and(|m| m.checking) {
+            println!("  checking");
+        }
+        if let Some(line) = check_status(&store, &t, tz) {
+            println!("  {line}");
+        }
     }
     println!("  permission  {:?}", t.permission_mode);
     // Printed even when empty, on the same rule as the resolved workspace
@@ -651,15 +672,19 @@ fn print_run(r: &RunRecord) {
 
 /// Every writer uses the same global feature switch as a fire, even
 /// when invoked from a project or a long-running server.
-pub(super) fn save_trigger(store: &TriggerStore, t: &Trigger) -> Result<()> {
+fn browser_on() -> Result<bool> {
     let cfg = mecha_core::config::Config::load_global()?;
-    store.save(
-        t,
-        mecha_core::feature::switched_on(&cfg, mecha_core::feature::Feature::Browser),
-    )
+    Ok(mecha_core::feature::switched_on(
+        &cfg,
+        mecha_core::feature::Feature::Browser,
+    ))
 }
 
-fn add(global: &GlobalOpts, a: AddArgs) -> Result<()> {
+pub(super) fn save_trigger(store: &TriggerStore, t: &Trigger) -> Result<()> {
+    store.save(t, browser_on()?)
+}
+
+async fn add(global: &GlobalOpts, a: AddArgs) -> Result<()> {
     Trigger::valid_name(&a.name)?;
     let store = open()?;
     anyhow::ensure!(
@@ -721,7 +746,7 @@ fn add(global: &GlobalOpts, a: AddArgs) -> Result<()> {
             w.canonicalize()
                 .with_context(|| format!("workspace {} does not exist", w.display()))?,
         ),
-        None => Some(mecha_core::work::ensure(&a.name)?),
+        None => None,
     };
     t.tools = global.tools.clone();
     t.tool_profile = global.tool_profile;
@@ -742,8 +767,24 @@ fn add(global: &GlobalOpts, a: AddArgs) -> Result<()> {
     // A cost ceiling that cannot fire is worse than none: it reads as a
     // guarantee. Refuse at authoring time, where there is someone to tell.
     check_cost_cap(&t)?;
-
-    save_trigger(&store, &t)?;
+    t.validate()?;
+    let claim = if t.check.is_some() && store.exists(&t.name) {
+        Some(store.try_claim(&t.name)?.context(CHECK_BUSY)?)
+    } else {
+        None
+    };
+    if t.check.is_some() {
+        validate_schedule_check(&t, claim.as_ref(), false).await?;
+    }
+    {
+        let _lock = store.lock()?;
+        anyhow::ensure!(
+            a.force || !store.exists(&t.name),
+            "trigger `{}` already exists",
+            t.name
+        );
+        save_new_trigger(&store, &mut t)?;
+    }
     println!("wrote {}", store.path_of(&t.name).display());
     println!(
         "permission {} · timeout {} · catch up {}",
@@ -1131,52 +1172,143 @@ async fn check_child() -> Result<Sample> {
         serde_json::from_reader(std::io::stdin().lock())?;
     t.name = name;
     t.validate()?;
-    let opts = check_options(&t)?;
-    if let Some(saved) = &reach {
+    run_sample(&t, reach.as_ref()).await
+}
+
+fn setup_failure(e: &anyhow::Error) -> Failure {
+    e.downcast_ref::<Failure>()
+        .copied()
+        .unwrap_or(Failure::Unavailable)
+}
+
+async fn run_sample(t: &Trigger, reach: Option<&CheckReach>) -> Result<Sample> {
+    let opts = check_options(t)?;
+    if let Some(saved) = reach {
         anyhow::ensure!(
             saved.workspace() == opts.workspace.as_deref(),
-            "Check workspace moved"
+            Failure::WorkspaceMoved
         );
     }
     let check = t.check.as_ref().context("No schedule check")?;
-    let prepared = setup::prepare_schedule_check(&opts, &check.program, reach.as_ref()).await?;
+    let prepared = setup::prepare_schedule_check(&opts, &check.program, reach).await?;
     Ok(prepared
         .agent
         .run_check(
             &t.name,
             &check.program,
             t.prompt_taint.unwrap_or_default(),
-            reach.as_ref(),
+            reach,
         )
         .await)
 }
 
-pub(super) async fn sample_check(
+pub(super) const CHECK_BUSY: &str = "This schedule is busy. Try again when it finishes.";
+
+/// Until the first save a new producer has no workspace. Use an empty,
+/// private directory for both reads. Reuse an existing producer directory
+/// (a schedule may have been deleted while its files were kept).
+struct PreviewDir(std::path::PathBuf);
+
+impl Drop for PreviewDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(super) async fn validate_schedule_check(
     t: &Trigger,
-    reach: Option<&CheckReach>,
-    claim: &RunLock,
-) -> Sample {
+    claim: Option<&RunLock>,
+    preview: bool,
+) -> Result<Reading> {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut candidate = t.clone();
+    let _scratch;
+    if candidate.workspace.is_none() {
+        let dir = mecha_core::work::producer_dir(&t.name)?;
+        candidate.workspace = Some(if dir.try_exists()? {
+            dir
+        } else {
+            let scratch =
+                std::env::temp_dir().join(format!("mecha-check-{}", uuid::Uuid::new_v4()));
+            std::fs::DirBuilder::new().mode(0o700).create(&scratch)?;
+            _scratch = PreviewDir(scratch);
+            _scratch.0.canonicalize()?
+        });
+    }
+    let (first, reach) = sample_check(&candidate, None, claim).await?;
+    if !preview {
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        let (again, _) = sample_check(&candidate, Some(&reach), claim).await?;
+        anyhow::ensure!(first.text == again.text, mecha_core::wait::UNSTABLE_CHECK);
+    }
+    Ok(first)
+}
+
+/// Delay creation of the durable workspace until all checks have passed.
+pub(super) fn save_new_trigger(store: &TriggerStore, t: &mut Trigger) -> Result<()> {
+    let browser = browser_on()?;
+    if t.workspace.is_none() {
+        store.validate_save(t, browser)?;
+        t.workspace = Some(mecha_core::work::ensure(&t.name)?);
+    }
+    store.save(t, browser)
+}
+
+async fn sample_check(t: &Trigger, reach: Option<&CheckReach>, claim: Option<&RunLock>) -> Sample {
     use std::os::fd::{AsFd, AsRawFd};
     let input = serde_json::to_string(&(&t.name, t, reach)).map_err(|_| Failure::Unavailable)?;
     let mut cmd = tokio::process::Command::new(super::serve::json_child_exe());
     cmd.args(["trigger", "check"]);
-    let fd = claim.as_fd().as_raw_fd();
-    cmd.env("MECHA_CHECK_LOCK", fd.to_string());
-    // SAFETY: fcntl is async-signal-safe. Only the forked child loses
-    // CLOEXEC and the borrow of claim spans the spawn.
-    unsafe {
-        cmd.pre_exec(move || {
-            if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
+    if let Some(dir) = super::serve::child_cwd() {
+        cmd.current_dir(dir);
+    }
+    if let Some(claim) = claim {
+        let fd = claim.as_fd().as_raw_fd();
+        cmd.env("MECHA_CHECK_LOCK", fd.to_string());
+        // SAFETY: fcntl is async-signal-safe. Only the forked child loses
+        // CLOEXEC and the borrow of claim spans the spawn.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
     }
     match super::serve::json_child_within(cmd, CHECK_CHILD_TIMEOUT.as_secs(), Some(&input)).await {
         Ok(value) => serde_json::from_value(value).unwrap_or(Err(Failure::Unavailable)),
         Err(e) if e.is::<tokio::time::error::Elapsed>() => Err(Failure::Timeout),
         Err(_) => Err(Failure::Unavailable),
     }
+}
+
+/// Covers every return, including a cancelled future or a failed ledger
+/// write. The attempt holds its claim until after this guard drops.
+struct LiveFire<'a>(&'a TriggerStore, &'a str);
+
+impl Drop for LiveFire<'_> {
+    fn drop(&mut self) {
+        self.0.clear_running(self.1);
+    }
+}
+
+async fn wait_for_check_stop(store: &TriggerStore, name: &str, stop: Option<&CancellationToken>) {
+    loop {
+        if store.cancel_requested(name) || stop.is_some_and(CancellationToken::is_cancelled) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+fn stop_check(store: &TriggerStore, record: &mut RunRecord) -> Result<bool> {
+    record.status = RunStatus::Stopped;
+    record.stop_cause = Some(mecha_core::agent::StopCause::Stopped);
+    record.finished_at = Some(Utc::now());
+    record.summary = "Stopped while checking.".into();
+    store.append_run(record)?;
+    Ok(false)
 }
 
 async fn fire(
@@ -1186,16 +1318,43 @@ async fn fire(
     mut attempt: Attempt,
     stop: Option<&CancellationToken>,
 ) -> Result<bool> {
+    let checking = attempt
+        .record
+        .slot
+        .filter(|_| !attempt.record.manual && t.check.is_some());
+    if let Some(slot) = checking {
+        store.mark_checking(&t.name, slot)?;
+    } else {
+        let _ = store.mark_running(&t.name, attempt.record.slot);
+    }
+    let _live = LiveFire(store, &t.name);
     let tz = t.tz(config_tz());
     let mut plan = CheckPlan::load(store, t, &attempt.record, tz);
     if let Ok(Some(check)) = &mut plan {
         if check.needs_sample() {
-            let result = sample_check(t, check.reach(), attempt.claim()).await;
+            // Dropping json_child_within kills the child's process group.
+            let result = tokio::select! {
+                biased;
+                _ = wait_for_check_stop(store, &t.name, stop) => {
+                    return stop_check(store, &mut attempt.record);
+                }
+                result = sample_check(t, check.reach(), Some(attempt.claim())) => result,
+            };
+            if store.cancel_requested(&t.name) || stop.is_some_and(CancellationToken::is_cancelled)
+            {
+                return stop_check(store, &mut attempt.record);
+            }
             match check.sample(store, t, result) {
                 Ok(Some(bell)) => bell.post_best_effort(),
                 Ok(None) => {}
                 Err(e) => plan = Err(e),
             }
+        }
+    }
+    if checking.is_some() {
+        store.finish_check(&t.name)?;
+        if store.cancel_requested(&t.name) || stop.is_some_and(CancellationToken::is_cancelled) {
+            return stop_check(store, &mut attempt.record);
         }
     }
     let (check, opening) = match plan {
@@ -1215,11 +1374,6 @@ async fn fire(
     };
     let record = &mut attempt.record;
     eprintln!("mecha: firing `{}`", t.name);
-    // Advisory state for anything that displays "is it running" — never the
-    // lock, which is what actually enforces one-at-a-time. Cleared on every
-    // path out, including the failure one.
-    let _ = store.mark_running(&t.name, record.slot);
-
     // What the last run told the owner, when the file asks for it. Resolved
     // here, before the run, from the ledger and that run's transcript.
     let carried = if t.carry_last_answer {
@@ -1269,7 +1423,6 @@ async fn fire(
         attempt.progress.disqualify();
     }
     attempt.finish(store, Utc::now());
-    store.clear_running(&t.name);
     store.append_run(&attempt.record)?;
     post_notification(&attempt.record);
     if let Some(check) = check {
@@ -2327,6 +2480,8 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(ran, i != 1);
+            assert!(store.live_marker(&t.name).unwrap().is_none());
+            assert!(!store.root().join("locks/morning.running").exists());
             let rows = store.runs().unwrap();
             assert_eq!(rows.len(), i + 1);
             assert_eq!(
@@ -2342,6 +2497,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn setup_refusals_are_typed_and_never_forward_arbitrary_details() {
+        let home = crate::testenv::HomeGuard::new("check-off");
+        std::fs::write(home.dir.join("config.toml"), "[features]\ncode=false\n").unwrap();
+        let mut t = morning();
+        t.no_mcp = true;
+        t.check = Some(ScheduleCheck {
+            watching: "the count".into(),
+            program: "'six'".into(),
+        });
+        let error = run_sample(&t, None).await.unwrap_err();
+        assert_eq!(setup_failure(&error), Failure::CodeOff);
+        t.workspace = Some(home.dir.join("not-there"));
+        let error = run_sample(&t, None).await.unwrap_err();
+        assert_eq!(setup_failure(&error), Failure::WorkspaceMoved);
+        assert_eq!(
+            setup_failure(&anyhow::anyhow!("outside text")),
+            Failure::Unavailable
+        );
+    }
+
+    #[tokio::test]
     async fn a_schedule_check_gets_only_its_own_read_tools_and_workspace() {
         let _home = crate::testenv::HomeGuard::new("schedule-read");
         let workspace = mecha_core::testdir::TestDir::new("schedule-files");
@@ -2352,20 +2528,27 @@ mod tests {
             watching: "the count".into(),
             program: "'six'".into(),
         });
-        for limited in [true, false] {
-            t.tools = if limited {
-                vec!["fs_list".into()]
-            } else {
-                vec![]
-            };
-            let opts = check_options(&t).unwrap();
-            assert!(
-                opts.no_code_library && opts.no_browse && opts.global_config_only && opts.read_only
-            );
-            let tools = setup::prepare_tools(&opts, false).await.unwrap();
-            assert_eq!(tools.workspace, *t.workspace.as_ref().unwrap());
-            assert!(tools.registry.get("fs_list").is_some());
-            assert_eq!(tools.registry.get("fs_read").is_none(), limited);
+        for mode in [
+            PermissionMode::ReadOnly,
+            PermissionMode::Ask,
+            PermissionMode::Allow,
+        ] {
+            t.permission_mode = mode;
+            for limited in [true, false] {
+                t.tools = if limited {
+                    vec!["fs_list".into()]
+                } else {
+                    vec![]
+                };
+                let opts = check_options(&t).unwrap();
+                assert!(opts.no_code_library && opts.no_browse && opts.global_config_only);
+                assert_eq!(opts.read_only, mode == PermissionMode::ReadOnly);
+                assert_eq!(opts.yes, mode == PermissionMode::Allow);
+                let tools = setup::prepare_tools(&opts, false).await.unwrap();
+                assert_eq!(tools.workspace, *t.workspace.as_ref().unwrap());
+                assert!(tools.registry.get("fs_list").is_some());
+                assert_eq!(tools.registry.get("fs_read").is_none(), limited);
+            }
         }
     }
 

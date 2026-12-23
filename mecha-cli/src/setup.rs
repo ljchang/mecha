@@ -1876,7 +1876,7 @@ async fn prepare_program(opts: &GlobalOpts, check: CheckSetup<'_>) -> Result<Pre
     tools.config.subagents.clear();
     let code = code_interpreter(&tools, opts)
         .await?
-        .context("Code mode is off")?;
+        .context(mecha_core::wait::Failure::CodeOff)?;
     build(tools, Some(code), opts)
 }
 
@@ -2214,9 +2214,15 @@ async fn prepare_tools_for(
         .clone()
         .or_else(|| cfg.tools.workspace.clone())
         .unwrap_or_else(|| cwd.clone());
-    let workspace = workspace
-        .canonicalize()
-        .with_context(|| format!("workspace {} does not exist", workspace.display()))?;
+    let workspace = if check.is_some() {
+        workspace
+            .canonicalize()
+            .context(mecha_core::wait::Failure::WorkspaceMoved)?
+    } else {
+        workspace
+            .canonicalize()
+            .with_context(|| format!("workspace {} does not exist", workspace.display()))?
+    };
     // A jail rooted where the secrets live is close to no jail. `$HOME`
     // contains `~/.mecha/` — the mail OAuth tokens, every transcript, the
     // learning store — so `mecha chat` started from a home directory could
@@ -2227,12 +2233,12 @@ async fn prepare_tools_for(
         // Check before any server can start in the directory.
         anyhow::ensure!(
             opts.workspace.as_ref() == Some(&workspace),
-            "Check workspace moved"
+            mecha_core::wait::Failure::WorkspaceMoved
         );
         anyhow::ensure!(
             matches!(&check, Some(CheckSetup::Task(w)) if w.kind == mecha_core::wait::Kind::Reply)
                 || (!code_off(opts, &cfg) && cfg.tools.registers(mecha_core::tool::code::NAME)),
-            "Code mode is off"
+            mecha_core::wait::Failure::CodeOff
         );
     }
 

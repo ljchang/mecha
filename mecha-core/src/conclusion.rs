@@ -462,6 +462,7 @@ impl RunRecord {
                 ending.conclusion = Conclusion::Skipped
             }
             RunStatus::Unchanged => ending.conclusion = Conclusion::Unchanged,
+            RunStatus::Stopped => ending.conclusion = Conclusion::Stopped,
             RunStatus::Unknown => ending.conclusion = Conclusion::Unknown,
             // The ledger's own counts say whether anything was refused.
             // Where they say nothing was, the rows could only agree, and

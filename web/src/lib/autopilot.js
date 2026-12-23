@@ -83,6 +83,7 @@ export function resultLine(r) {
   if (r.questions.length) return r.questions.length === 1 ? 'One question is open.' : `${r.questions.length} questions are open.`;
   if (r.question_dismissed === true) return 'You dismissed the question.';
   if (r.state === 'running') {
+    if (r.checking) return 'Checking for a change';
     const turn = r.turn ?? r.turns;
     return [Number.isInteger(turn) ? `Turn ${turn}` : '', r.current_tool ?? r.tool].filter(Boolean).join(' · ') || 'In progress';
   }

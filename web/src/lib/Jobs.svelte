@@ -158,7 +158,7 @@
     {#each jobs as j (j.name)}
       <article class:paused={!j.enabled} class:live={j.running}>
         <div class="head">
-          {#if j.running}<span class="chip agent">running</span>{:else if !j.enabled}<span class="chip">paused</span>{/if}
+          {#if j.running}<span class="chip agent">{j.running.checking ? 'checking' : 'running'}</span>{:else if !j.enabled}<span class="chip">paused</span>{/if}
           {#if j.permission !== 'read_only'}<span class="chip broke" title={permissionWords(j.permission)}>{j.permission === 'allow' ? 'can write' : j.permission}</span>{/if}
           {#if j.proposed}<span class="chip" title={proposedWords(j.proposed, j.outside)}>{proposedChip(j.proposed, j.outside)}</span>{:else if j.outside}<span class="chip" title={OUTSIDE_WORDS}>read outside content</span>{/if}
           <span class="when">{scheduleWords(j.schedule)} · {j.timezone}</span>
@@ -169,6 +169,7 @@
             <summary>Watching <bdi>{j.check.watching}</bdi></summary>
             <pre>{j.check.program}</pre>
           </details>
+          {#if j.check_status}<p class="hazard">{j.check_status}</p>{/if}
           {#if j.unchanged}<p class="mono">{checkSummary(j, atIn)}</p>{/if}
         {/if}
         {#if j.description}<p>{j.description}</p>{/if}

@@ -147,6 +147,8 @@ pub(super) struct RunRow {
     pub retry_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub checking: bool,
     /// The session id *Open chat* resumes (`#chat/<id>`) — never a chat key,
     /// which that route would look up as a session and 404 (review of #904).
     pub session: Option<String>,
@@ -234,6 +236,7 @@ impl RunRow {
             finished_at: None,
             retry_at: None,
             quiet: false,
+            checking: false,
             session: None,
             question: None,
             question_dismissed: false,
@@ -577,6 +580,7 @@ pub(super) fn trigger_rows(
             continue;
         };
         let mut row = RunRow::new(Kind::Trigger, name.clone(), RunState::Running);
+        row.checking = marker.checking;
         if marker.slot.is_none() {
             row.started_by = StartedBy::Owner;
         }
@@ -639,6 +643,7 @@ pub(super) fn trigger_row(
             ),
         ),
         RunStatus::Waiting => (RunState::Waiting, None),
+        RunStatus::Stopped => (RunState::Done, Some("Stopped while checking".into())),
         // The ledger is a wire format: a newer build's status loads as
         // `Unknown`, and nothing reads it as done.
         RunStatus::Unknown

@@ -57,7 +57,7 @@ use crate::cron::Schedule;
 use crate::followup::Acceptance;
 
 mod check;
-pub use check::{CheckPlan, ScheduleCheck, Unchanged};
+pub use check::{CheckFailures, CheckPlan, ScheduleCheck, Unchanged};
 mod retry;
 pub use retry::{Attempt, FireProgress, Scheduled};
 
@@ -723,6 +723,8 @@ pub enum RunStatus {
     SkippedStale,
     /// The check consumed the slot without a model run.
     Unchanged,
+    /// Stopped during sampling, before any run or transcript.
+    Stopped,
     /// The run asked the owner a question and ended there
     /// (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Unattended runs ask, A1): it
     /// ran, and its answer is not the last word — the row's `question_id`
@@ -740,6 +742,7 @@ impl RunStatus {
     pub fn as_str(&self) -> &'static str {
         match self {
             RunStatus::Unchanged => "unchanged",
+            RunStatus::Stopped => "stopped",
             RunStatus::Ok => "ok",
             RunStatus::Error => "error",
             RunStatus::SkippedOverlap => "skipped (overlap)",
@@ -1321,7 +1324,7 @@ impl TriggerStore {
 
     /// Check reach only on write. A file saved before the feature came on
     /// must still load and run with `browse` withheld.
-    pub fn save(&self, trigger: &Trigger, browser_on: bool) -> Result<()> {
+    pub fn validate_save(&self, trigger: &Trigger, browser_on: bool) -> Result<()> {
         trigger.validate()?;
         anyhow::ensure!(
             !(browser_on && trigger.carry_last_answer && trigger.includes_browse()),
@@ -1329,7 +1332,11 @@ impl TriggerStore {
              Set a nonempty `tools` list without `browse`, or turn off `carry_last_answer`.",
             trigger.name
         );
-        self.check_serves(trigger)?;
+        self.check_serves(trigger)
+    }
+
+    pub fn save(&self, trigger: &Trigger, browser_on: bool) -> Result<()> {
+        self.validate_save(trigger, browser_on)?;
         let path = self.path_of(&trigger.name);
         let tmp = path.with_extension("toml.tmp");
         std::fs::write(&tmp, toml::to_string_pretty(trigger)?)?;
@@ -1506,9 +1513,8 @@ impl TriggerStore {
         let since = now - window;
         let (triggers, problems) = self.list()?;
         // The runs in flight first, then the ledger: a run that finishes
-        // while the ledger is read was seen by its marker. A fire clears its
-        // marker and then appends its row, so the instant between those two
-        // is the only window in which a slot that ran can read as missed.
+        // while the ledger is read was seen by its marker. The clock keeps
+        // that marker through the ledger write, including a stopped check.
         let in_flight: BTreeMap<String, DateTime<Utc>> = triggers
             .iter()
             .filter_map(|t| {
@@ -1546,6 +1552,12 @@ impl TriggerStore {
             }
             // A run that ended on a question ran its slot as surely as one
             // that finished.
+            if let (Some(slot), RunStatus::Stopped) = (row.slot, row.status) {
+                checked
+                    .entry(row.trigger.clone())
+                    .or_default()
+                    .insert(slot, slot);
+            }
             if let (Some(slot), RunStatus::Unchanged) = (row.slot, row.status) {
                 let first = row.unchanged.map_or(slot, |u| u.first_slot.min(slot));
                 checked
@@ -1694,6 +1706,15 @@ impl TriggerStore {
     /// the flock.
     pub fn mark_running(&self, name: &str, slot: Option<DateTime<Utc>>) -> Result<()> {
         self.markers().mark_running(name, slot)
+    }
+
+    pub fn mark_checking(&self, name: &str, slot: DateTime<Utc>) -> Result<()> {
+        self.markers().start(name, Some(slot), None, true)
+    }
+
+    /// This is the same attempt. Never wipe a pending stop here.
+    pub fn finish_check(&self, name: &str) -> Result<()> {
+        self.markers().finish_check(name)
     }
 
     /// Name the transcript the run in flight is writing, once it exists —

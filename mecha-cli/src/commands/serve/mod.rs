@@ -554,7 +554,7 @@ pub async fn execute(args: Args, dynamic_goals: bool) -> Result<()> {
 /// refusal promptly surfaced on the tasks board (`mecha tasks` reaches the
 /// graph over MCP, which builds a workspace too): the fix belongs at the
 /// spawn helpers, not at whichever route happened to fail first.
-pub(super) fn child_cwd() -> Option<std::path::PathBuf> {
+pub(crate) fn child_cwd() -> Option<std::path::PathBuf> {
     let dir = mecha_core::work::producer_dir("web").ok()?;
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir)

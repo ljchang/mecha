@@ -51,8 +51,10 @@ confined and which environment it sees.
 In **Autopilot → Schedules**, open a schedule or create one and select
 **Only when something changes**. Say what to watch and enter a short
 [code mode](/docs/features/automation/tasks#waiting-for-a-change) program. **Try it** shows one
-reading. Saving checks twice a second apart and refuses a program whose
-answers differ. Neither action runs the model or sets the baseline.
+reading. Both **Save** and `mecha trigger add` check twice a second apart
+and refuse a program whose answers differ. These tests never run the
+model or set the baseline. For a new schedule without an existing
+workspace, both readings use the same empty temporary directory.
 
 For example, to watch a file called `count.txt` in the current workspace,
 enable code mode and run the following command.
@@ -79,7 +81,13 @@ The first scheduled check starts a run. Later checks start one when
 the trimmed text changes. That run receives the old and new text as
 quoted data. The schedule card counts consecutive unchanged checks.
 If a check fails, the schedule runs anyway and tells the model why.
-Three failures in a row ring the bell once. **Run now** and **Run
+Three failures in a row ring the bell once. Until a check succeeds,
+`mecha doctor` names the schedule and failure class. The schedule card,
+`trigger list` and `trigger show` show how many checks have failed in a
+row and when that started.
+
+While a slot says **checking**, **Stop** ends the check and records the
+slot as stopped. No model starts. **Run now** and **Run
 again** bypass the check, as do `mecha trigger run basket` and its
 alias `mecha trigger --manual basket`. Pause all holds automatic checks too.
 

@@ -573,6 +573,13 @@ test('starter chips use closed labels and the demo includes grouped history beyo
   assert.ok(lamps.rows[0].taint.untrusted);
 });
 
+test('a checking slot stays in Running with its own wording', () => {
+  const row = { ...schedule(1), state: 'running', checking: true, finished_at: null };
+  const { running } = runsOf(feed([row]), [], bell(), false);
+  assert.equal(runBadge(running[0]).word, 'checking');
+  assert.equal(resultLine(running[0]), 'Checking for a change');
+});
+
 test('a check span describes silence separately from the last run', () => {
   const job = { timezone: 'UTC', unchanged: { count: 14, since: '10:00', last: '11:05' }, last: { status: 'failed' } };
   assert.equal(checkSummary(job, (at, tz) => at + ' ' + tz), 'Checked 14 times since 10:00 UTC, last at 11:05 UTC, nothing changed.');

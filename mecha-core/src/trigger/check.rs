@@ -48,7 +48,40 @@ struct State {
     reach: Option<CheckReach>,
     baseline: Option<Value>,
     failures: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed_since: Option<DateTime<Utc>>,
     pending: Option<(DateTime<Utc>, Result<Value, Failure>)>,
+}
+
+/// Public health excludes readings, the program, grants and tool names.
+#[derive(Debug, Clone, Serialize)]
+pub struct CheckFailures {
+    pub count: u32,
+    /// A streak begun on an older build has no recorded start.
+    pub since: Option<DateTime<Utc>>,
+    pub failure: Failure,
+}
+
+impl CheckFailures {
+    pub const ALERT_AT: u32 = 3;
+
+    pub fn description(&self, tz: Tz) -> String {
+        let times = if self.count == 1 { "time" } else { "times" };
+        let since = self
+            .since
+            .map(|at| {
+                format!(
+                    " since {}",
+                    at.with_timezone(&tz).format("%Y-%m-%d %H:%M %Z")
+                )
+            })
+            .unwrap_or_default();
+        format!(
+            "Check has failed {} {times} in a row{since}. {}",
+            self.count,
+            self.failure.reason()
+        )
+    }
 }
 
 pub struct CheckPlan {
@@ -60,6 +93,43 @@ pub struct CheckPlan {
 impl TriggerStore {
     pub(super) fn check_path(&self, name: &str) -> PathBuf {
         self.locks_dir().join(format!("{name}.check.json"))
+    }
+
+    fn check_state(&self, t: &Trigger, tz: Tz) -> Result<State> {
+        Trigger::valid_name(&t.name)?;
+        let key = definition(t, tz)?;
+        let state: State = match fs::read(self.check_path(&t.name)) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
+            Err(e) => return Err(e.into()),
+        };
+        if state.definition == key {
+            Ok(state)
+        } else {
+            Ok(State {
+                definition: key,
+                ..Default::default()
+            })
+        }
+    }
+
+    pub fn check_failures(&self, t: &Trigger, tz: Tz) -> Result<Option<CheckFailures>> {
+        if t.check.is_none() {
+            return Ok(None);
+        }
+        let state = self.check_state(t, tz)?;
+        if state.failures == 0 {
+            return Ok(None);
+        }
+        let failure = match state.pending {
+            Some((_, Err(why))) => why,
+            _ => Failure::Unavailable,
+        };
+        Ok(Some(CheckFailures {
+            count: state.failures,
+            since: state.failed_since,
+            failure,
+        }))
     }
 
     /// Replace just this schedule's last contiguous span and move it to
@@ -134,19 +204,7 @@ impl CheckPlan {
         let Some(slot) = row.slot.filter(|_| !row.manual && t.check.is_some()) else {
             return Ok(None);
         };
-        Trigger::valid_name(&t.name)?;
-        let key = definition(t, tz)?;
-        let mut state: State = match fs::read(store.check_path(&t.name)) {
-            Ok(bytes) => serde_json::from_slice(&bytes)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
-            Err(e) => return Err(e.into()),
-        };
-        if key != state.definition {
-            state = State {
-                definition: key,
-                ..Default::default()
-            };
-        }
+        let mut state = store.check_state(t, tz)?;
         state.pending = state.pending.filter(|(at, _)| *at == slot);
         for value in state
             .baseline
@@ -206,9 +264,13 @@ impl CheckPlan {
         });
         if value.is_ok() {
             self.state.failures = 0;
+            self.state.failed_since = None;
         } else {
+            if self.state.failures == 0 {
+                self.state.failed_since = Some(Utc::now());
+            }
             self.state.failures = self.state.failures.saturating_add(1);
-            if self.state.failures == 3 {
+            if self.state.failures == CheckFailures::ALERT_AT {
                 bell = Some(Notification {
                     id: format!("schedule-check:{}:{}", t.name, self.slot.timestamp()),
                     at: Utc::now(),
@@ -508,6 +570,26 @@ mod tests {
         assert_eq!(row.trigger, t.name);
         assert_eq!(row.started_at, at(120));
         assert!(matches!(t.due(row.slot, at(121), None), Due::Not { .. }));
+    }
+
+    #[test]
+    fn a_check_transitions_without_erasing_stop_and_a_dead_clock_is_swept() {
+        let (_home, store, t) = fixture();
+        let _claim = store.try_claim(&t.name).unwrap().unwrap();
+        store.mark_checking(&t.name, at(0)).unwrap();
+        let started = store.live_marker(&t.name).unwrap().unwrap();
+        assert!(started.checking && store.request_cancel(&t.name).unwrap());
+        store.finish_check(&t.name).unwrap();
+        let running = store.live_marker(&t.name).unwrap().unwrap();
+        assert!(!running.checking && store.cancel_requested(&t.name));
+        assert_eq!(running.started_at, started.started_at);
+        let path = store.locks_dir().join("basket.running");
+        let mut dead = started;
+        dead.pid = u32::MAX;
+        fs::write(&path, serde_json::to_vec(&dead).unwrap()).unwrap();
+        assert!(store.live_marker(&t.name).unwrap().is_none());
+        assert!(store.running(&t.name).is_none());
+        assert!(!path.exists() && !store.cancel_requested(&t.name));
     }
 
     #[test]

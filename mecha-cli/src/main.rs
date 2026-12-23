@@ -788,7 +788,7 @@ impl Command {
         match self {
             // A schedule observes its provider inside run_agent, after
             // its check has decided that this slot needs a model.
-            Command::Trigger(commands::trigger::Args { cmd: Some(commands::trigger::Cmd::Check | commands::trigger::Cmd::Tick { .. } | commands::trigger::Cmd::Daemon { .. }) }) => false,
+            Command::Trigger(commands::trigger::Args { cmd: Some(commands::trigger::Cmd::Add(_) | commands::trigger::Cmd::Check | commands::trigger::Cmd::Tick { .. } | commands::trigger::Cmd::Daemon { .. }) }) => false,
             Command::Tasks(commands::tasks::Args { cmd: Some(commands::tasks::Cmd::CheckWait { .. }) }) => false,
             // The census and the call report read only local records. Even
             // observing the router would ask a server before the reader starts.

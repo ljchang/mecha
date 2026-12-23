@@ -251,5 +251,7 @@ owner's act or three consecutive failed checks bring the owner in.
    The check child reads only arrival metadata through the harness RPC.
    See [Task waits](ARCHITECTURE.md#task-waits) for matching and failures.
 4. **Schedule checks built.** The CLI and Autopilot accept owner-written
-   checks. Web saves compare two samples. Try it takes one. Proposed
+   checks. CLI add and web saves compare two samples. Try it takes one.
+   Stop during a check closes the slot before a model starts. The doctor
+   reports a continuing failure streak after its one bell. Proposed
    jobs still carry no check.
