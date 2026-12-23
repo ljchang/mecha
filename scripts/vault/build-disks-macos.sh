@@ -51,6 +51,7 @@ cp "$root/mecha-core/src/browser/relay.rs" "$root/mecha-core/src/browser/inside.
 
 version=$(sed -n 's#.*/chrome-for-testing-public/\([0-9.]*\)/linux-arm64/.*#\1#p' "$root/mecha-vault/disk/Containerfile")
 [ -n "$version" ] || die "cannot read the browser's version"
+[ "$(printf '%s\n' "$version" | wc -l)" -eq 1 ] || die "the Containerfile names more than one browser"
 printf '%s\n' "$version" > "$out/browser.version"
 cp "$kernel" "$out/kernel"
 cp "$target/release/mecha-vault-vm" "$out/mecha-vault-vm"

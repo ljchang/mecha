@@ -153,7 +153,8 @@ not_the_site_files() {
   done
   [ "$(shasum -a 256 "$dir/kernel" | cut -d' ' -f1)" = "$pin" ] \
     || { echo "the kernel in $dir is not the one mecha pins"; return; }
-  grep -Eqx '[0-9]+(\.[0-9]+){3}' "$dir/browser.version" \
+  [ "$(grep -c '' "$dir/browser.version")" = 1 ] \
+    && grep -Eqx '[0-9]+(\.[0-9]+){3}' "$dir/browser.version" \
     || { echo "$dir/browser.version is not a version"; return; }
   codesign -d --entitlements - --xml "$dir/mecha-vault-vm" 2>/dev/null \
     | grep -qF com.apple.security.virtualization \

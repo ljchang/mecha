@@ -710,8 +710,10 @@ fn only_the_builds_own_files_are_a_sites_browser() {
     // The sha256 of "x", to get past the kernel.
     let x = "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881";
     assert!(why(x).contains("not signed to start a VM"), "{}", why(x));
-    std::fs::write(tmp.path().join("browser.version"), "new").unwrap();
-    assert!(why(x).contains("is not a version"));
+    for bad in ["new", "159.0.8154.112\n159.0.8154.113"] {
+        std::fs::write(tmp.path().join("browser.version"), bad).unwrap();
+        assert!(why(x).contains("is not a version"), "{bad}");
+    }
     let system = tmp.path().join("system.erofs");
     std::fs::remove_file(&system).unwrap();
     std::os::unix::fs::symlink("/etc/hosts", &system).unwrap();

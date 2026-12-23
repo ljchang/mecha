@@ -31,6 +31,16 @@ pub type Known = Arc<Mutex<BrowserStatus>>;
 /// keeps its own in `state`. `whose` is the user the placed files must
 /// belong to: root, except in a test.
 pub fn browsers(from: &Path, state: &Path, whose: u32) -> Result<Browsers> {
+    // A file in a folder others can write is theirs to replace.
+    let folder = from
+        .symlink_metadata()
+        .with_context(|| format!("{} is not there", from.display()))?;
+    if !folder.is_dir() || folder.uid() != whose || folder.mode() & 0o022 != 0 {
+        bail!(
+            "{} is not a folder that only its installer can write",
+            from.display()
+        );
+    }
     let placed = |name: &str| -> Result<std::path::PathBuf> {
         let at = from.join(name);
         let meta = at
@@ -130,7 +140,7 @@ pub async fn keep(browsers: Browsers, known: Known) {
                             k.trouble = Some(format!("it was not updated: {e:#}"));
                         }
                     });
-                    at + AGAIN
+                    now() + AGAIN
                 }
             };
         }
@@ -227,6 +237,16 @@ mod tests {
             std::os::unix::fs::symlink(from.join("elsewhere"), &at).unwrap();
             assert!(browsers(&from, &state, me()).is_err(), "{name} a link");
         }
+    }
+
+    #[test]
+    fn placed_files_in_a_folder_others_can_write_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, state) = placed(dir.path());
+        assert!(browsers(&from, &state, me()).is_ok());
+        std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let e = browsers(&from, &state, me()).err().unwrap();
+        assert!(e.to_string().contains("not a folder"), "{e:#}");
     }
 
     #[test]
