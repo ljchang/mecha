@@ -1471,7 +1471,11 @@ echo '{"Ok":[{"text":"'"$n"'","tools":[],"taint":{"private":false,"untrusted":fa
             "{line}"
         );
         assert_eq!(get("/api/jobs").await["jobs"][0]["check_status"], line);
+        // Another prompt does not mend the check. Another program may.
         t.prompt = "Recount".into();
+        store.save(&t, false).unwrap();
+        assert_eq!(get("/api/jobs").await["jobs"][0]["check_status"], line);
+        t.check.as_mut().unwrap().program = "'seven'".into();
         store.save(&t, false).unwrap();
         assert!(get("/api/jobs").await["jobs"][0]["check_status"].is_null());
     }
