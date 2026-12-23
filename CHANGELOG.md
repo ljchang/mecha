@@ -719,6 +719,8 @@ Records these wrote still load.
 
 - If a check passes after the step list was cleared, the `todo` result
   now says the list was cleared and the completion wasn’t saved.
+- A model switch could be told that another was still running when it had
+  just ended, if mecha was starting a program at that moment.
 - The server now clears a task chat’s step warnings when it releases
   the chat, so reopening it can show the same warning again.
 - Parked questions now treat missing privacy or outside-content flags as set, preserving warnings when the source is unknown.
