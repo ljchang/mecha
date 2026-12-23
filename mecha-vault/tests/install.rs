@@ -586,3 +586,17 @@ fn placing_the_site_browser_alone_needs_root_and_its_functions_come_first() {
         assert!(said(&out).contains("this needs root"), "{}", said(&out));
     }
 }
+
+/// Neither is dropped with nothing said.
+#[test]
+fn a_definition_is_placed_by_itself() {
+    for other in ["--relay", "--site"] {
+        let out = Command::new("bash")
+            .arg(INSTALL)
+            .args(["--vendor", "/nonexistent", other, "/nonexistent"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(said(&out).contains("give them apart"), "{}", said(&out));
+    }
+}

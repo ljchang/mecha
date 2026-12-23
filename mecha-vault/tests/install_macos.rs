@@ -641,3 +641,189 @@ fn profile_without_bind(home: &Path, vendors: &Path, socket: &Path, how: &str) -
         _ => text,
     }
 }
+
+/// Given a browser, the daemon is told where its files and its own folder
+/// are, may run the one program that holds a VM, and runs from boot. The
+/// daemon without one has none of that (the test above holds its whole
+/// command line).
+#[test]
+fn a_vault_with_a_browser_runs_from_boot_and_may_start_its_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let render = |extra: &[&str]| {
+        let out = Command::new("bash")
+            .arg(INSTALL)
+            .args(["--render", tmp.path().to_str().unwrap()])
+            .args(["--owner", &owner()])
+            .args(extra)
+            .env_remove("SUDO_USER")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", said(&out));
+        std::fs::read_to_string(tmp.path().join("mecha.vault.plist")).unwrap()
+    };
+    let without = render(&[]);
+    for absent in ["RunAtLoad", "--site", "mecha-vault-vm"] {
+        assert!(!without.contains(absent), "{absent}");
+    }
+    render(&["--site", "/nonexistent"]);
+    let file = tmp.path().join("mecha.vault.plist");
+    assert_eq!(plist(&file, "RunAtLoad"), "true");
+    let argv: Vec<String> = (11..15)
+        .map(|i| plist(&file, &format!("ProgramArguments.{i}")))
+        .collect();
+    let placed = "/usr/local/libexec/mecha-vault-site";
+    assert_eq!(
+        argv,
+        ["--site", placed, "--site-state", "/var/db/mecha-vault"]
+    );
+    let profile = plist(&file, "ProgramArguments.2");
+    assert!(profile.contains(&format!(
+        "(allow process-exec (literal \"{placed}/mecha-vault-vm\"))"
+    )));
+    assert!(profile.contains(&format!("(allow file-read* (subpath \"{placed}\"))")));
+    let help = stdout(VAULT, &["serve", "--help"]);
+    assert!(help.contains("--site-state"));
+}
+
+/// What is not the build's is refused by name, and the kernel is held to
+/// the pin mecha's own source carries.
+#[test]
+fn only_the_builds_own_files_are_a_sites_browser() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let pin = function("kernel_pin", &[]);
+    assert_eq!(pin.len(), 64, "{pin}");
+    let why = |pin: &str| function("not_the_site_files", &[dir, pin]);
+    assert!(why(&pin).contains("there is no mecha-vault-vm"));
+    let files = [
+        ("mecha-vault-vm", "x"),
+        ("kernel", "x"),
+        ("system.erofs", "x"),
+        ("browser.erofs", "x"),
+        ("blank.ext4", "x"),
+        ("browser.version", "159.0.8154.112\n"),
+    ];
+    for (name, holds) in files {
+        std::fs::write(tmp.path().join(name), holds).unwrap();
+    }
+    assert!(why(&pin).contains("not the one mecha pins"));
+    // The sha256 of "x", to get past the kernel.
+    let x = "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881";
+    assert!(why(x).contains("not signed to start a VM"), "{}", why(x));
+    for bad in ["new", "159.0.8154.112\n159.0.8154.113"] {
+        std::fs::write(tmp.path().join("browser.version"), bad).unwrap();
+        assert!(why(x).contains("is not a version"), "{bad}");
+    }
+    let system = tmp.path().join("system.erofs");
+    std::fs::remove_file(&system).unwrap();
+    std::os::unix::fs::symlink("/etc/hosts", &system).unwrap();
+    assert!(why(x).contains("there is no system.erofs"), "a link");
+}
+
+/// The service, confined exactly as its daemon is, starts a real browser
+/// and says so; and killed, it leaves no VM. The same service whose profile
+/// lacks the site's lines says the browser does not start, so it is those
+/// lines that let it. Needs `$MECHA_VAULT_DISKS`, as `site/wall_tests.rs`.
+#[cfg(feature = "macos-vm-tests")]
+#[test]
+fn the_confined_vault_starts_its_browser() {
+    let built = std::env::var("MECHA_VAULT_DISKS").expect("MECHA_VAULT_DISKS");
+    let built = std::fs::canonicalize(built).unwrap();
+    let built = built.to_str().unwrap();
+    let me = stdout("id", &["-u"]);
+    let asked = |with_lines: bool| -> String {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let home = base.join("vault");
+        let vendors = base.join("vendors");
+        let store = home.join("entries");
+        for dir in [&home, &store, &vendors] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+                .unwrap();
+        }
+        let key = home.join("vault.key");
+        std::fs::write(&key, [7u8; 32]).unwrap();
+        std::fs::set_permissions(&key, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
+        stdout("/usr/bin/tmutil", &["addexclusion", key.to_str().unwrap()]);
+        // Asked a moment ago, so that this fetches nothing from Google.
+        let browsers = home.join("browsers");
+        std::fs::create_dir(&browsers).unwrap();
+        std::fs::set_permissions(
+            &browsers,
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        std::fs::write(browsers.join("checked"), now.to_string()).unwrap();
+        let socket = home.join("s");
+        let bin = std::fs::canonicalize(VAULT).unwrap();
+        let text = function(
+            "daemon_profile",
+            &[
+                bin.to_str().unwrap(),
+                home.to_str().unwrap(),
+                vendors.to_str().unwrap(),
+                socket.to_str().unwrap(),
+                "bind",
+                if with_lines { built } else { "" },
+            ],
+        );
+        let mut child = Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", &text, VAULT, "--socket", socket.to_str().unwrap()])
+            .args(["serve", "--dir", store.to_str().unwrap()])
+            .args(["--key-file", key.to_str().unwrap(), "--owner-uid", &me])
+            .args(["--vendors", vendors.to_str().unwrap(), "--vendors-uid", &me])
+            .args(["--site", built, "--site-state", home.to_str().unwrap()])
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let started = std::time::Instant::now();
+        let says = loop {
+            let out = Command::new(VAULT)
+                .args(["--socket", socket.to_str().unwrap(), "browser"])
+                .output()
+                .unwrap();
+            let says = said(&out);
+            if says.contains("it starts.") || says.contains("does not start.") {
+                break says;
+            }
+            if started.elapsed().as_secs() > 60 {
+                break format!("no answer in a minute: {says}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        };
+        child.kill().unwrap();
+        child.wait().unwrap();
+        // Its own VMs are told apart by the folder their disks are in.
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let left = Command::new("/usr/bin/pgrep")
+            .args(["-f", &format!("mecha-vault-vm.*{}", home.display())])
+            .output()
+            .unwrap();
+        assert!(left.stdout.is_empty(), "a VM outlived the vault");
+        says
+    };
+    let says = asked(true);
+    assert!(says.contains("it starts."), "{says}");
+    let says = asked(false);
+    assert!(says.contains("does not start."), "{says}");
+}
+
+/// Neither is dropped with nothing said.
+#[test]
+fn a_definition_is_placed_by_itself() {
+    for other in ["--relay", "--site"] {
+        let out = Command::new("bash")
+            .arg(INSTALL)
+            .args(["--vendor", "/nonexistent", other, "/nonexistent"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(said(&out).contains("give them apart"), "{}", said(&out));
+    }
+}

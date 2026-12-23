@@ -27,6 +27,12 @@
 #                                             under a Seatbelt profile, on a
 #                                             socket launchd makes for the
 #                                             owner alone (0600)
+#   /usr/local/libexec/mecha-vault-site/      with --site: what a signed-in
+#                                             site's browser starts from
+#                                             (docs/SITE-SESSIONS-DESIGN.md);
+#                                             root's. The vault then starts
+#                                             at boot, and keeps that browser
+#                                             up to date by itself
 #   /etc/sudoers.d/mecha-vault                sudo asks for the password every
 #                                             time for this one command
 #
@@ -46,6 +52,11 @@
 #
 #   sudo scripts/vault/install-macos.sh --relay target/release/mecha-vault-relay
 #
+# To give the vault its own browser, with the vault or once it is installed,
+# from the folder scripts/vault/build-disks-macos.sh made (without sudo):
+#
+#   sudo scripts/vault/install-macos.sh --site DIR
+#
 # This script asks for nothing secret and reads none. The key is made here
 # from the system's random bytes, straight into a file only the vault's
 # user can read.
@@ -54,6 +65,8 @@ set -euo pipefail
 VAULT_USER=_mechavault
 BIN=/usr/local/bin/mecha-vault
 RELAY_BIN=/usr/local/bin/mecha-vault-relay
+SITE_DIR=/usr/local/libexec/mecha-vault-site
+SITE_FILES='mecha-vault-vm kernel system.erofs browser.erofs blank.ext4 browser.version'
 # The one path every client looks at, compiled into the binary too and
 # compared below. /var/run is emptied at boot; launchd makes it again.
 SOCKET=/var/run/mecha-vault.sock
@@ -128,6 +141,73 @@ not_the_relay() {
   printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' \
     | "$relay" 2>/dev/null | grep -qF -- '"invoice_fetch"' \
     || echo "$relay does not offer invoice_fetch when it is started"
+}
+
+# Why what is in a folder ($1) is not what a site's browser starts from, or
+# nothing. $2 is the kernel's sha256, as mecha pins it.
+not_the_site_files() {
+  local dir=$1 pin=$2 name
+  for name in $SITE_FILES; do
+    { [ -f "$dir/$name" ] && [ ! -L "$dir/$name" ] && [ -s "$dir/$name" ]; } \
+      || { echo "there is no $name in $dir; build it with scripts/vault/build-disks-macos.sh, without sudo"; return; }
+  done
+  [ "$(shasum -a 256 "$dir/kernel" | cut -d' ' -f1)" = "$pin" ] \
+    || { echo "the kernel in $dir is not the one mecha pins"; return; }
+  [ "$(grep -c '' "$dir/browser.version")" = 1 ] \
+    && grep -Eqx '[0-9]+(\.[0-9]+){3}' "$dir/browser.version" \
+    || { echo "$dir/browser.version is not a version"; return; }
+  codesign -d --entitlements - --xml "$dir/mecha-vault-vm" 2>/dev/null \
+    | grep -qF com.apple.security.virtualization \
+    || echo "$dir/mecha-vault-vm is not signed to start a VM"
+}
+
+# The kernel's sha256, from the source beside this script.
+kernel_pin() {
+  local source
+  source=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/mecha-core/src/browser/vm.rs
+  sed -n 's/^pub const KERNEL_SHA256: &str = *"\(.*\)";/\1/p;/^pub const KERNEL_SHA256: &str =$/{n;s/^ *"\(.*\)";/\1/p;}' "$source"
+}
+
+# Copied where only root can write, looked at there, and only then put in
+# place whole: what was looked at is what is placed. A session that is
+# running keeps the files it opened.
+place_site() {
+  local from=$1 parent new why name pin
+  pin=$(kernel_pin)
+  [ -n "$pin" ] || die "cannot read the kernel's pin"
+  parent=$(dirname "$SITE_DIR")
+  if [ ! -e "$parent" ]; then
+    why=$(not_roots_alone_to_the_top "$(dirname "$parent")")
+    [ -z "$why" ] || die "$why; the browser's files would not be root's alone"
+    install -d -o root -g wheel -m 0755 "$parent"
+  fi
+  why=$(not_roots_alone_to_the_top "$parent")
+  [ -z "$why" ] || die "$why; the browser's files would not be root's alone"
+  new=$SITE_DIR.new
+  rm -rf "$new"
+  install -d -o root -g wheel -m 0700 "$new"
+  for name in $SITE_FILES; do
+    # A clone, where the filesystem has them: the empty disk is 2 GB and
+    # holds nothing. A link is copied as a link, and refused below: one
+    # followed as root could be any file here, made readable to everyone.
+    cp -cRP "$from/$name" "$new/$name" 2>/dev/null || cp -RP "$from/$name" "$new/$name" \
+      || die "could not copy $from/$name; build it with scripts/vault/build-disks-macos.sh, without sudo"
+    chown -h root:wheel "$new/$name"
+    chmod -h -N "$new/$name"
+    chmod -h 0644 "$new/$name"
+  done
+  chmod -h 0755 "$new/mecha-vault-vm"
+  why=$(not_the_site_files "$new" "$pin")
+  if [ -n "$why" ]; then
+    rm -rf "$new"
+    die "$why; nothing was changed"
+  fi
+  chmod 0755 "$new"
+  rm -rf "$SITE_DIR.old"
+  [ ! -e "$SITE_DIR" ] || mv "$SITE_DIR" "$SITE_DIR.old"
+  mv "$new" "$SITE_DIR"
+  rm -rf "$SITE_DIR.old"
+  echo "installed $SITE_DIR (Chrome $(cat "$SITE_DIR/browser.version"))"
 }
 
 place_relay() {
@@ -238,8 +318,11 @@ filevault_refusal() {
 # binary, $2 the vault's home, $3 the definitions and $4 the socket, all
 # canonical; a test names its own. $5 `bind` lets a test's service bind
 # the socket for itself; the daemon's is launchd's, and it binds nothing.
+# $6 is the folder a site's browser starts from, where there is one: the
+# program that holds its VM may be run, and the folder read. That program
+# inherits this profile, and starts its VM under it with nothing added.
 daemon_profile() {
-  local bin=$1 home=$2 vendors=$3 socket=$4 bind=${5:-}
+  local bin=$1 home=$2 vendors=$3 socket=$4 bind=${5:-} site=${6:-}
   cat <<SB
 (version 1)
 (deny default)
@@ -258,6 +341,10 @@ daemon_profile() {
 (allow network-inbound (local unix-socket (path-literal "$socket")))
 (allow file-write-create (literal "$(dirname "$socket")"))
 SB
+  if [ -n "$site" ]; then
+    echo "(allow process-exec (literal \"$site/mecha-vault-vm\"))"
+    echo "(allow file-read* (subpath \"$site\"))"
+  fi
   if [ "$bind" = bind ]; then
     echo "(allow network-bind (local unix-socket (path-literal \"$socket\")))"
   fi
@@ -274,6 +361,7 @@ owner=${SUDO_USER:-}
 render=
 vendor=
 relay=
+site=
 allow_no_filevault=no
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -282,8 +370,9 @@ while [ $# -gt 0 ]; do
     --render) render=${2:?--render needs a directory}; shift 2 ;;
     --vendor) vendor=${2:?--vendor needs a file}; shift 2 ;;
     --relay)  relay=${2:?--relay needs a path}; shift 2 ;;
+    --site)   site=${2:?--site needs a directory}; shift 2 ;;
     --allow-no-filevault) allow_no_filevault=yes; shift ;;
-    -h|--help) sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,62p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -296,6 +385,9 @@ fi
 
 # ---- one vendor's definition, and nothing else -----------------------------
 
+if [ -n "$vendor" ] && [ -n "$relay$site" ]; then
+  die "--vendor places a definition and nothing else, so --relay or --site beside it would be dropped; give them apart"
+fi
 if [ -n "$vendor" ]; then
   [ "$(id -u)" = 0 ] || die "this needs root: sudo $0 --vendor $vendor"
   [ -x "$BIN" ] || die "the vault is not installed; run with --binary first"
@@ -317,11 +409,25 @@ fi
 
 # ---- the relay alone, beside a vault already installed ---------------------
 
-if [ -n "$relay" ] && [ -z "$binary" ]; then
+if [ -n "$relay" ] && [ -z "$binary" ] && [ -z "$site" ]; then
   [ "$(id -u)" = 0 ] || die "this needs root: sudo $0 --relay $relay"
   [ -x "$BIN" ] || die "the vault is not installed; run with --binary first"
   place_relay "$relay"
   exit 0
+fi
+
+# ---- the browser alone, beside a vault already installed -------------------
+
+# The daemon's file changes with it, so this is an install with the binary
+# that is there.
+if [ -n "$site" ] && [ -z "$binary" ] && [ -z "$render" ]; then
+  [ -x "$BIN" ] || die "the vault is not installed; run with --binary first"
+  binary=$BIN
+fi
+# Once placed, a later install of the binary alone keeps it.
+with_site=
+if [ -n "$site" ] || { [ -z "$render" ] && [ -d "$SITE_DIR" ]; }; then
+  with_site=$SITE_DIR
 fi
 
 [ -n "$owner" ] || die "whose vault? run with sudo from the owner's account, or give --owner NAME"
@@ -339,6 +445,19 @@ owner_uid=$(id -u "$owner" 2>/dev/null) || die "there is no user $owner"
 # hands it the socket. A profile that does not apply stops `sandbox-exec`
 # before the vault runs, and the vault refuses to serve launchd's socket
 # unless the kernel says it is confined, so neither way does it run open.
+site_arguments() {
+  [ -n "$with_site" ] || return 0
+  echo "    <string>--site</string><string>$with_site</string>"
+  echo "    <string>--site-state</string><string>$HOME_DIR</string>"
+}
+
+# With a browser to keep current the vault runs from boot, with nobody
+# logged in. Without one launchd starts it when it is first asked.
+site_at_boot() {
+  [ -n "$with_site" ] || return 0
+  echo "  <key>RunAtLoad</key><true/>"
+}
+
 daemon_plist() {
   local vault_gid=$1
   cat <<PLIST
@@ -352,16 +471,18 @@ daemon_plist() {
   <array>
     <string>/usr/bin/sandbox-exec</string>
     <string>-p</string>
-    <string>$(daemon_profile "$BIN" "/private$HOME_DIR" "/private$VENDORS" "/private$SOCKET")</string>
+    <string>$(daemon_profile "$BIN" "/private$HOME_DIR" "/private$VENDORS" "/private$SOCKET" "" "$with_site")</string>
     <string>$BIN</string>
     <string>serve</string>
     <string>--owner-uid</string><string>$owner_uid</string>
     <string>--dir</string><string>$STORE</string>
     <string>--key-file</string><string>$KEY</string>
+$(site_arguments)
   </array>
   <key>UserName</key><string>$VAULT_USER</string>
   <key>GroupName</key><string>$VAULT_USER</string>
   <key>Umask</key><integer>63</integer>
+$(site_at_boot)
   <key>StandardErrorPath</key><string>$HOME_DIR/serve.log</string>
   <key>Sockets</key>
   <dict>
@@ -412,6 +533,10 @@ done
 
 "$binary" --help 2>/dev/null | grep -qF -- "$SOCKET" \
   || die "$binary does not look for its socket at $SOCKET; it is not the vault this script installs"
+if [ -n "$with_site" ]; then
+  "$binary" serve --help 2>/dev/null | grep -qF -- "--site-state" \
+    || die "$binary keeps no browser for signed-in sites, and this install has one; build a newer vault"
+fi
 "$binary" serve --help 2>/dev/null | grep -qF -- "$VENDORS" \
   || die "$binary does not read definitions from $VENDORS; it is not the vault this script installs"
 
@@ -530,7 +655,7 @@ tmutil addexclusion "$KEY" \
 # that does not apply, would refuse every start. Rendered for the new
 # binary's own path, since the profile names what it may run by path.
 binary_at=$(cd "$(dirname "$binary")" && pwd -P)/$(basename "$binary")
-sandbox-exec -p "$(daemon_profile "$binary_at" "/private$HOME_DIR" "/private$VENDORS" "/private$SOCKET")" "$binary_at" --help >/dev/null \
+sandbox-exec -p "$(daemon_profile "$binary_at" "/private$HOME_DIR" "/private$VENDORS" "/private$SOCKET" "" "$with_site")" "$binary_at" --help >/dev/null \
   || die "$binary does not run under the vault's Seatbelt profile; the installed binary and the daemon are not changed"
 
 install -o root -g wheel -m 0755 "$binary" "$BIN.new"
@@ -539,13 +664,16 @@ echo "installed $BIN"
 if [ -n "$relay" ]; then
   place_relay "$relay"
 fi
+if [ -n "$site" ]; then
+  place_site "$site"
+fi
 
 install -d -o root -g wheel -m 0755 "$VENDORS"
 
 # The profile the daemon will run under parses and lets the installed
 # binary run, asked before launchd is given it: a profile that does not
 # apply would leave a daemon launchd starts and stops again forever.
-sandbox-exec -p "$(daemon_profile "$BIN" "/private$HOME_DIR" "/private$VENDORS" "/private$SOCKET")" "$BIN" --help >/dev/null \
+sandbox-exec -p "$(daemon_profile "$BIN" "/private$HOME_DIR" "/private$VENDORS" "/private$SOCKET" "" "$with_site")" "$BIN" --help >/dev/null \
   || die "the vault does not run under its Seatbelt profile; the binary is installed and the daemon is not changed"
 
 # A daemon whose file changed is loaded again, or launchd goes on with the
@@ -616,6 +744,21 @@ else
   echo "the vault's own words, from $HOME_DIR/serve.log:" >&2
   tail -n 5 "$HOME_DIR/serve.log" >&2 2>/dev/null || true
   die "installed, and the vault does not answer $owner; see: launchctl print system/$LABEL, and sudo tail $HOME_DIR/serve.log"
+fi
+
+# The vault tries its browser at every start. Asked for up to a minute: the
+# try takes about ten seconds, and longer on a busy Mac.
+if [ -n "$with_site" ]; then
+  says=
+  for _ in $(seq 60); do
+    says=$(as_owner "$BIN" browser 2>/dev/null) || true
+    case "$says" in *"it starts."*|*"does not start."*) break ;; esac
+    sleep 1
+  done
+  case "$says" in
+    *"it starts."*) echo "the vault's browser: $(printf '%s' "$says" | head -n 1)" ;;
+    *) die "installed, and the vault's browser does not start: $says See: sudo tail $HOME_DIR/serve.log" ;;
+  esac
 fi
 
 # The socket is the owner's alone: another account is refused at connect,

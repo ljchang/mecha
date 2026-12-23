@@ -22,11 +22,9 @@ use tokio::io::AsyncReadExt;
 
 use super::mac::Disks;
 use super::proxy::Policy;
-use super::{Browser, Lock, SiteId};
+use super::{Browser, Lock, SiteId, UNPACKED};
 use crate::attach::{self, Limits, Net};
 
-/// `disk/init.rs`'s, said when the unpacked disk has been written out.
-const UNPACKED: &[u8] = b"MECHA-SITE-UNPACKED\n";
 const LISTING_LIMITS: Limits = Limits {
     max_bytes: 1 << 20,
     hop: Duration::from_secs(60),
@@ -184,6 +182,19 @@ impl Browsers {
         placed?;
         self.prune(stable, now);
         Ok(Updated::To(stable))
+    }
+
+    /// Start the browser in use once, as a new build is started before it
+    /// is used, and say which it is.
+    pub async fn prove(&self) -> Result<Version> {
+        let _only = self.only()?;
+        let (version, disks) = self.current()?;
+        let work = self.dir.join("work");
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir(&work).context("making the check's folder")?;
+        let proven = self.check(&disks.browser, version, &work).await;
+        let _ = std::fs::remove_dir_all(&work);
+        proven.map(|()| version)
     }
 
     async fn make(&self, from: &Source, version: Version, work: &Path) -> Result<PathBuf> {
@@ -450,14 +461,5 @@ mod tests {
         browsers.prune(c, b);
         assert!(!browsers.disk(a).exists());
         assert!(browsers.disk(b).exists() && browsers.disk(c).exists());
-    }
-
-    #[test]
-    fn the_vms_first_program_says_what_an_unpacking_waits_for() {
-        let said = format!(
-            "const UNPACKED: &[u8] = b{:?};",
-            std::str::from_utf8(UNPACKED).unwrap()
-        );
-        assert!(include_str!("../../disk/init.rs").contains(&said), "{said}");
     }
 }

@@ -64,6 +64,8 @@ pub enum Request {
     /// The vendors' definitions the service reads, and the files beside
     /// them that are not one.
     Definitions,
+    /// The browser signed-in sites are opened in, and how it is doing.
+    Browser,
     /// A vendor's invoices for one month, fetched by its definition. The
     /// vendor is named as its handle names it. Nothing else is the
     /// caller's to say: the host and the requests are the definition's.
@@ -112,6 +114,10 @@ pub enum Response {
     Definitions {
         definitions: Definitions,
     },
+    /// `None` where the vault has no browser of its own to look after.
+    Browser {
+        browser: Option<BrowserStatus>,
+    },
     /// Followed on the wire by each invoice's file, in this order, each
     /// `len` bytes. A file is never inside the JSON.
     Fetched {
@@ -131,6 +137,20 @@ pub enum Response {
         kind: RefusalKind,
         message: String,
     },
+}
+
+/// How the vault's own browser is doing. What is not known yet is `None`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserStatus {
+    /// The build in use.
+    pub in_use: Option<String>,
+    /// Whether it started when the service last tried it.
+    pub starts: Option<bool>,
+    /// When Google was last asked and an answer was acted on, in seconds
+    /// since 1970.
+    pub checked_at: Option<u64>,
+    /// What went wrong last, until it goes right.
+    pub trouble: Option<String>,
 }
 
 /// One fetched invoice, without its file. Everything in it is the

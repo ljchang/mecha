@@ -430,7 +430,11 @@ pub(crate) async fn save(
     to: &mut impl std::io::Write,
 ) -> Result<u64, Refused> {
     let url = Url::parse(url).map_err(|_| Refused::BadHop)?;
-    if url.scheme() != net.scheme || (!net.any_port && url.port().is_some()) {
+    if url.scheme() != net.scheme
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || (!net.any_port && url.port().is_some())
+    {
         return Err(Refused::BadHop);
     }
     let host = url.host_str().ok_or(Refused::BadHop)?.to_string();
@@ -446,6 +450,16 @@ pub(crate) async fn save(
     if status != 200 {
         return Err(failed(format!("it answered {status}")));
     }
+    let too_large = Refused::TooLarge {
+        limit: limits.max_bytes,
+    };
+    // Said up front, it is refused before a byte is read.
+    if response
+        .content_length()
+        .is_some_and(|len| len > limits.max_bytes as u64)
+    {
+        return Err(too_large);
+    }
     let mut written = 0u64;
     while let Some(chunk) = response
         .chunk()
@@ -454,9 +468,7 @@ pub(crate) async fn save(
     {
         written += chunk.len() as u64;
         if written > limits.max_bytes as u64 {
-            return Err(Refused::TooLarge {
-                limit: limits.max_bytes,
-            });
+            return Err(too_large);
         }
         to.write_all(&chunk).map_err(|e| failed(e.to_string()))?;
     }

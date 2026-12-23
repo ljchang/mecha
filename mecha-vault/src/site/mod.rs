@@ -23,6 +23,8 @@ mod proxy;
 #[allow(dead_code)]
 mod relay;
 
+#[cfg(target_os = "macos")]
+pub mod keep;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "macos")]
@@ -58,6 +60,8 @@ use relay::Driver;
 /// Bytes written to a VM's console before the guest has opened it are lost
 /// (docs/SITE-SESSIONS-DESIGN.md §3.1), so the inside speaks first.
 pub const READY: &[u8] = b"MECHA-SITE-READY\n";
+/// `disk/init.rs`'s, said when an unpacked browser has been written out.
+pub const UNPACKED: &[u8] = b"MECHA-SITE-UNPACKED\n";
 /// The most read while waiting for [`READY`].
 const MAX_BEFORE_READY: usize = 4096;
 /// How long a wall has to come up, a VM's boot included.
@@ -550,15 +554,16 @@ fn requiring_every_backend_on_linux_requires_the_sites_wall_tests() {
 }
 
 /// The program in the VM is another build, which nothing here compiles, so
-/// the word both sides wait on is held together by this.
+/// the words both sides wait on are held together by this. It is here and
+/// not beside the Mac's updater so that it runs on every system.
 #[cfg(test)]
 #[test]
-fn the_vms_first_program_says_the_ready_this_side_waits_for() {
-    let said = format!(
-        "const READY: &[u8] = b{:?};",
-        std::str::from_utf8(READY).unwrap()
-    );
-    assert!(include_str!("../../disk/init.rs").contains(&said), "{said}");
+fn the_vms_first_program_says_the_words_this_side_waits_for() {
+    for (name, word) in [("READY", READY), ("UNPACKED", UNPACKED)] {
+        let word = std::str::from_utf8(word).unwrap();
+        let said = format!("const {name}: &[u8] = b{word:?};");
+        assert!(include_str!("../../disk/init.rs").contains(&said), "{said}");
+    }
 }
 
 /// A site's name on this machine: what its profile is filed under. Closed
@@ -694,6 +699,22 @@ mod tests {
             assert_eq!(ended.await.expect("it never ended"), well, "{says:?}");
             assert_eq!(read.await.unwrap(), says, "what was read is changed");
         }
+    }
+
+    /// Written by hand, since the relay's frames are its own: to the relay
+    /// these bytes are one whole frame that it does not go on after.
+    #[tokio::test]
+    async fn the_relay_ends_at_a_services_last_word() {
+        let (ours, mut theirs) = tokio::io::duplex(4096);
+        let (from, to) = tokio::io::split(ours);
+        let hello = [&[0u8; 8][..], b"\x0dMECHA-RELAY\0\x01"].concat();
+        theirs.write_all(&hello).await.unwrap();
+        theirs.write_all(ENDED_WELL).await.unwrap();
+        let (driver, _cdp) = relay::Driver::outside(from, to, |_| {}).await.unwrap();
+        // The other end stays open, so only the word can end it.
+        let ended = tokio::time::timeout(Duration::from_secs(5), driver.run()).await;
+        let e = ended.expect("the relay went on").unwrap_err();
+        assert!(e.to_string().contains("control frame"), "{e}");
     }
 
     /// The site is named first, and the instructions follow.

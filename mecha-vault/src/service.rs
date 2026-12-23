@@ -20,6 +20,7 @@ use crate::attach::{self, Answer, Limits, Net};
 use crate::definition::Definitions;
 use crate::entry::{Digest, Entry, EntryId, Handle, Method, NewEntry};
 use crate::fetch::{FetchLimits, NotFetched, BUDGET};
+use crate::proto::BrowserStatus;
 use crate::proto::{Fetched, RefusalKind, Request, Response, MAX_FRAME};
 use crate::seal::{Secret, MAX_SECRET};
 use crate::store::{Refusal, Store};
@@ -46,6 +47,8 @@ pub struct Service {
     /// Where the vendors' definitions are, and whose the directory and
     /// its files must be. `None` is a vault with no vendors.
     vendors: Option<(PathBuf, u32)>,
+    /// The browser signed-in sites use, where the vault keeps one.
+    browser: Option<Arc<Mutex<BrowserStatus>>>,
     /// How a vendor is reached: the system's resolver and the list of
     /// internal addresses, except in a test.
     net: Net,
@@ -88,6 +91,7 @@ impl Service {
             now: unix_now,
             idle: IDLE,
             vendors: None,
+            browser: None,
             net: Net::system(),
             fetch_limits: FetchLimits::default(),
         })
@@ -134,6 +138,12 @@ impl Service {
         self
     }
 
+    /// What is known of the vault's own browser, by whoever keeps it.
+    pub fn browser(mut self, known: Arc<Mutex<BrowserStatus>>) -> Service {
+        self.browser = Some(known);
+        self
+    }
+
     pub(crate) fn definitions(&self) -> Definitions {
         match &self.vendors {
             Some((dir, whose)) => Definitions::load(dir, *whose),
@@ -161,6 +171,7 @@ impl Service {
             | Request::Get { .. }
             | Request::Check { .. }
             | Request::Definitions
+            | Request::Browser
             | Request::Fetch { .. }
             | Request::Need { .. }
             | Request::Month { .. }
@@ -185,6 +196,12 @@ impl Service {
         let request = match request {
             Request::Need { period, vendors } => return self.months.need(period, vendors),
             Request::Saved { period, files } => return self.months.saved(period, &files),
+            Request::Browser => {
+                let known = self.browser.as_ref();
+                return Response::Browser {
+                    browser: known.map(|k| k.lock().unwrap_or_else(|e| e.into_inner()).clone()),
+                };
+            }
             request => request,
         };
         // One request at a time: the store's writes are each whole, and
@@ -250,7 +267,7 @@ impl Service {
                 RefusalKind::Protocol,
                 "a fetch is answered on its connection",
             ),
-            (Request::Need { .. } | Request::Saved { .. }, _) => {
+            (Request::Need { .. } | Request::Saved { .. } | Request::Browser, _) => {
                 unreachable!("answered above, before the store is taken")
             }
         }
