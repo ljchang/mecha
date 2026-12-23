@@ -234,12 +234,12 @@ impl Tool for GoalMemory {
         schema["properties"]["memory"] = json!({
             "type":"object", "additionalProperties":false, "required":["query"],
             "properties": {
-                "query":{"type":"string","maxLength":4096},
+                "query":{"type":"string"},
                 "bindings":{"type":"array","maxItems":2,"items":{
                     "type":"object","additionalProperties":false,"required":["source","field","quote","query"],
                     "properties":{
                         "source":{"type":"object","additionalProperties":false,"required":["object","revision"],"properties":{"object":{"type":"string"},"revision":{"type":"string"}}},
-                        "field":{"type":"string"},"quote":{"type":"string","maxLength":256},"query":{"type":"string","maxLength":4096}
+                        "field":{"type":"string"},"quote":{"type":"string","description":"At most 256 characters."},"query":{"type":"string"}
                     }
                 }}
             }
@@ -247,7 +247,7 @@ impl Tool for GoalMemory {
         if let Some(control) = &self.native_recall {
             schema["required"] = json!(["memory"]);
             schema["additionalProperties"] = json!(false);
-            schema["properties"]["memory"] = json!({"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","enum":[control.query()],"maxLength":4096}}});
+            schema["properties"]["memory"] = json!({"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","enum":[control.query()]}}});
         }
         schema
     }

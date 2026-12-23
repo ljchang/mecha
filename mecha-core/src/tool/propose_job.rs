@@ -190,15 +190,15 @@ impl ProposeJob {
             "required": ["name", "description", "prompt", "schedule"]
         });
         if checks {
-            schema["properties"]["watching"] = json!({"type":"string", "minLength":1, "maxLength":300,
-                "description":"For an ongoing watch, one line saying what the program watches."});
-            schema["properties"]["address"] = json!({"type":"string", "maxLength":500,
-                "description":"The one https page to watch, exactly. `page` is the decoded body with HTML and links, as you saw it if you opened this address. `page_text` is the extracted text, identical to `page` for non-HTML. No login or JavaScript."});
+            schema["properties"]["watching"] = json!({"type":"string", "minLength":1,
+                "description":"For an ongoing watch, one line saying what the program watches, at most 300 characters."});
+            schema["properties"]["address"] = json!({"type":"string",
+                "description":"The one https page to watch, exactly, at most 500 characters. `page` is the decoded body with HTML and links, as you saw it if you opened this address. `page_text` is the extracted text, identical to `page` for non-HTML. No login or JavaScript."});
             // Measured on Qwen4 (2026-12-23), each check run against made-up
             // data: with "holding only what matters" it hashed the state or
             // kept its own copy to diff, and 1 of 16 was usable; with these
             // words 16 of 16, half of them on a request they were not tuned on.
-            schema["properties"]["program"] = json!({"type":"string", "minLength":1,"maxLength":crate::wait::PROGRAM_BYTES,
+            schema["properties"]["program"] = json!({"type":"string", "minLength":1,
                 "description":"Code mode Python, up to 8192 bytes. Use up to eight plain file or MCP reads, no models or library. End with a string expression of 1–2000 characters, the same each time nothing has changed: no clock, no whole page. The user reads this text before accepting, and a run is given the text before and after a change, so return what is there now, one short sorted line per item, not a hash or a count, and not only what is new: the comparison is made for you. Do not catch a failed read: it has to fail, or it looks like a change. Import what you use (`json`, `re`), and make the last line the expression itself, not an if. Tried twice now."});
         }
         schema

@@ -66,13 +66,13 @@ impl Tool for WaitFor {
                 "kind":{"type":"string","enum":["date","task"]},
                 "at":{"type":"string","format":"date-time","description":"For kind date: the time to wake, with its zone, like 2027-01-05T09:00:00-05:00. Only the time, no words."},
                 "task":{"type":"string","minLength":1,"description":"For kind task: the id of the other task, like task-1a2b3c4d."},
-                "then":{"type":"string","minLength":1,"maxLength":300,"description":"One line on what you will do when woken."},
+                "then":{"type":"string","minLength":1,"description":"One line on what you will do when woken, at most 300 characters."},
                 "deadline":{"type":"string","format":"date-time","description":"When to ask the owner if nothing has happened, with its zone. Not needed for a date."}}});
         if self.checker.is_some() {
             schema["properties"]["kind"]["enum"] = json!(["date", "task", "check"]);
-            schema["properties"]["watching"] = json!({"type":"string","minLength":1,"maxLength":300,
-                "description":"For kind check: one line saying what the program watches."});
-            schema["properties"]["program"] = json!({"type":"string","minLength":1,"maxLength":crate::wait::PROGRAM_BYTES,
+            schema["properties"]["watching"] = json!({"type":"string","minLength":1,
+                "description":"For kind check: one line saying what the program watches, at most 300 characters."});
+            schema["properties"]["program"] = json!({"type":"string","minLength":1,
                 "description":"For kind check: the program. Its last line is the string that is compared."});
         }
         if self.mail.is_some() {

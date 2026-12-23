@@ -3787,3 +3787,36 @@ mod jail_tests {
 
 #[cfg(all(test, feature = "memory-prototype"))]
 mod goal_memory_tests;
+
+#[cfg(test)]
+mod length_limits {
+    /// The local server compiles `maxLength` into its grammar, so a model is
+    /// cut off mid-word at the limit and the call still parses: a plan's
+    /// question reached the owner as "the published 202". A tool says its
+    /// limit in the description and refuses what is over it. `code_shape`
+    /// bounds a program's own passes, whose caller names the length.
+    #[test]
+    fn no_tool_asks_the_server_to_cut_text_short() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![src.join("memory_session/recall.rs")];
+        let mut dirs = vec![src.join("tool")];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    && !path.ends_with("code_shape.rs")
+                    && !path.ends_with("tool/mod.rs")
+                {
+                    files.push(path);
+                }
+            }
+        }
+        assert!(files.len() > 20, "the tools moved");
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(!text.contains("maxLength"), "{}", path.display());
+        }
+    }
+}

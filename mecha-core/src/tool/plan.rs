@@ -37,6 +37,10 @@ pub enum By {
     Unknown,
 }
 
+/// Room for one whole sentence. A real question about which paper was meant
+/// ran past 200.
+const LINE_CHARS: usize = 400;
+
 impl ProposedPlan {
     fn parse(input: Value) -> Result<Self, &'static str> {
         const SHAPE: &str = "Pass only `steps` (objects with `text` and `by` set to `mecha` or `owner`) and `questions` (an array of strings, empty if none).";
@@ -68,9 +72,9 @@ impl ProposedPlan {
             .iter()
             .map(|s| &s.text)
             .chain(&plan.questions)
-            .any(|s| s.trim().is_empty() || s.chars().count() > 200)
+            .any(|s| s.trim().is_empty() || s.chars().count() > LINE_CHARS)
         {
-            return Err("Give each step and question 1 to 200 characters of nonblank text.");
+            return Err("Give each step and question 1 to 400 characters of nonblank text.");
         }
         Ok(plan)
     }
@@ -163,7 +167,7 @@ impl Tool for ProposePlan {
     }
 
     fn input_schema(&self) -> Value {
-        let text = json!({"type":"string", "minLength":1, "maxLength":200});
+        let text = json!({"type":"string", "minLength":1, "description":"One line, at most 400 characters."});
         json!({
             "type":"object", "additionalProperties":false, "required":["steps","questions"],
             "properties":{
@@ -264,19 +268,19 @@ mod tests {
             json!({"steps":[{"text":"Count lamps","by":"you"}],"questions":[]}),
             json!({"steps":[{"text":"Count lamps","by":{"owner":null}}],"questions":[]}),
             json!({"steps":[{"text":"","by":"owner"}],"questions":[]}),
-            json!({"steps":[{"text":"x".repeat(201),"by":"owner"}],"questions":[]}),
+            json!({"steps":[{"text":"x".repeat(LINE_CHARS + 1),"by":"owner"}],"questions":[]}),
             json!({"steps":vec![step.clone();13],"questions":[]}),
             json!({"steps":[step],"questions":[1]}),
             json!({"steps":[step],"questions":[" "]}),
-            json!({"steps":[step],"questions":["x".repeat(201)]}),
+            json!({"steps":[step],"questions":["x".repeat(LINE_CHARS + 1)]}),
             json!({"steps":[step],"questions":vec!["Which lamps?";6]}),
         ] {
             let result = tool.call(bad.clone(), &ctx).await.unwrap();
             assert!(result.is_error && !result.external, "{bad}");
         }
-        let boundary = json!({"text":"燈".repeat(200),"by":"owner"});
+        let boundary = json!({"text":"燈".repeat(LINE_CHARS),"by":"owner"});
         let plan = ProposedPlan::parse(
-            json!({"steps":vec![boundary;12],"questions":vec!["燈".repeat(200);5]}),
+            json!({"steps":vec![boundary;12],"questions":vec!["燈".repeat(LINE_CHARS);5]}),
         )
         .unwrap();
         assert_eq!(
