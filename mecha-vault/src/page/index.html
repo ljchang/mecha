@@ -3,14 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="dark">
 <title>mecha vault</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/page.css">
 <script src="/page.js" defer></script>
 </head>
 <body>
 <main>
-  <h1>mecha vault</h1>
+  <header>
+    <svg viewBox="0 0 63 54" width="22" height="19" aria-hidden="true"><path d="M0 0h24l7.5 8.5L39 0h24v16H0z"/><path d="M0 20h14v15H0zM49 20h14v15H49zM0 39h14v15H0zM49 39h14v15H49z"/><path d="M14 39v15h13.24zM49 39v15H35.76z"/><path d="M21 24h21v7H21z"/></svg>
+    <h1>mecha vault</h1>
+  </header>
   <p id="status" role="status" aria-live="polite"></p>
 
   <section id="closed">
@@ -68,9 +72,9 @@
     <div id="review"></div>
     <h2>Passkeys</h2>
     <div id="passkeys"></div>
-    <button id="invite">Set up another device</button>
+    <button id="invite" type="button">Set up another device</button>
     <p id="invited" hidden></p>
-    <button id="close">Close the vault</button>
+    <button id="close" type="button">Close the vault</button>
   </section>
 </main>
 </body>

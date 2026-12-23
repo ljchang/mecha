@@ -1,32 +1,47 @@
+/* The web app's look (`web/src/app.css`; `brand/brand.md` is the source of
+ * the colours), copied and not linked: the vault serves every byte of its
+ * page itself. */
+@font-face { font-family: Inter; font-weight: 400; src: url("/inter-400.woff2") format("woff2"); }
+@font-face { font-family: Inter; font-weight: 600; src: url("/inter-600.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 400; src: url("/mono-400.woff2") format("woff2"); }
 :root {
-  --ink: #1c2024; --quiet: #5c666f; --ground: #f6f7f8; --card: #fff;
-  --line: #d9dee2; --act: #135c8f; --act-ink: #fff; --bad: #a3261d;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ink: #e8ebed; --quiet: #a0abb4; --ground: #14181b; --card: #1d2327;
-    --line: #333c43; --act: #7cbcec; --act-ink: #0d1c27; --bad: #ff9d92;
-  }
+  --accent-300: #d2cefd; --accent-400: #b5abfc; --accent-700: #5d5294; --accent-900: #2b2741;
+  --void: #12141f; --bg: #161826; --surface: #232532;
+  --text: #e9e9ed; --text-muted: #9a9aa8; --hazard: #e8a24a;
+  --radius: 8px;
+  --sans: Inter, system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
-main { max-width: 44rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
-h1 { font-size: 1.4rem; margin: 0; }
-h2 { font-size: 1.1rem; margin: 2rem 0 .5rem; }
-#status { min-height: 1.5rem; margin: .5rem 0 1rem; color: var(--quiet); }
-#status.bad { color: var(--bad); }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; margin: 0 0 .75rem; }
-pre { margin: 0 0 .75rem; font: 14px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-.why { color: var(--bad); margin: 0 0 .75rem; }
-button { font: inherit; min-height: 44px; padding: .5rem 1rem; margin: 0 .5rem .5rem 0; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); cursor: pointer; }
-button.main, form button { background: var(--act); border-color: var(--act); color: var(--act-ink); }
-button:disabled { opacity: .5; cursor: default; }
-button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
-details { margin-top: 1rem; }
-summary { cursor: pointer; padding: .5rem 0; }
-label { display: block; margin: 0 0 .75rem; }
-input, textarea { display: block; width: 100%; font: inherit; min-height: 44px; padding: .5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
-#invited { font-size: 1.1rem; }
-
-canvas { display: block; width: 100%; height: auto; margin: 0.75rem 0; border: 1px solid GrayText; touch-action: manipulation; }
+/* An address is read a character at a time. */
+pre, code { font-variant-ligatures: none; }
+body { margin: 0; background: var(--void); color: var(--text); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+main { max-width: 44rem; margin: 0 auto; padding: 22px 20px 64px; }
+header { display: flex; align-items: center; gap: 10px; }
+header svg { fill: var(--accent-400); }
+h1, h2 { margin: 0; font: 400 11px/24px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--text-muted); }
+h2 { margin: 28px 0 8px; }
+p { color: var(--text-muted); font-size: 13px; }
+code { font-family: var(--mono); font-size: 12px; color: var(--text); overflow-wrap: anywhere; }
+#status { min-height: 1.5rem; margin: 8px 0 14px; color: var(--accent-300); }
+#status.bad, .why { color: var(--hazard); }
+.why { margin: 0 0 12px; }
+.card { background: var(--bg); border: 1px solid var(--accent-900); border-radius: var(--radius); padding: 14px 16px; margin: 0 0 10px; }
+.card p:first-child { margin-top: 0; }
+pre { margin: 0 0 12px; font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+button { font: inherit; font-size: 14px; min-height: 44px; padding: 0 16px; margin: 0 6px 8px 0; border: 1px solid var(--accent-900); border-radius: var(--radius); background: var(--surface); color: var(--text); cursor: pointer; }
+button:hover { border-color: var(--accent-700); }
+button.main, form button { background: var(--accent-400); border-color: var(--accent-400); color: var(--void); font-weight: 600; }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent-300); outline-offset: 2px; }
+details { margin-top: 10px; background: var(--bg); border: 1px solid var(--accent-900); border-radius: var(--radius); padding: 0 16px; }
+details[open] { padding-bottom: 10px; }
+summary { cursor: pointer; padding: 11px 0; font-size: 14px; color: var(--accent-400); }
+label { display: block; margin: 0 0 14px; font-size: 13px; color: var(--text-muted); }
+/* 16px, or a phone zooms into the field and stays there. */
+input, textarea { display: block; width: 100%; min-height: 44px; margin-top: 6px; padding: 9px 12px; font: 16px/1.5 var(--sans); font-variant-ligatures: none; border: 1px solid var(--accent-900); border-radius: var(--radius); background: var(--void); color: var(--text); }
+::placeholder { color: var(--text-muted); opacity: .7; }
+#invited { font-size: 15px; color: var(--text); }
+#passkeys p { color: var(--text); font-size: 14px; }
+canvas { display: block; width: 100%; height: auto; margin: 12px 0; border: 1px solid var(--accent-700); border-radius: 4px; touch-action: manipulation; }

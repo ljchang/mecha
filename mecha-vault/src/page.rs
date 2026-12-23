@@ -43,6 +43,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::convert::Infallible;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
@@ -169,6 +170,9 @@ pub struct Door {
     now: fn() -> Instant,
     live: live::Lives,
     opener: Option<live::Opener>,
+    /// Whether it has its port, so that no one is sent to a page that is
+    /// not there.
+    listening: std::sync::atomic::AtomicBool,
 }
 
 /// Why a request to the page was not done.
@@ -237,6 +241,7 @@ impl Door {
             now: Instant::now,
             live: live::Lives::default(),
             opener: None,
+            listening: false.into(),
         })
     }
 
@@ -250,8 +255,16 @@ impl Door {
         self.page.origin()
     }
 
+    /// Its address, once it can be opened.
+    pub fn address(&self) -> Option<&str> {
+        let up = self.listening.load(Ordering::Relaxed);
+        up.then(|| self.origin())
+    }
+
     pub async fn listen(&self) -> std::io::Result<TcpListener> {
-        TcpListener::bind(("127.0.0.1", self.port)).await
+        let listener = TcpListener::bind(("127.0.0.1", self.port)).await?;
+        self.listening.store(true, Ordering::Relaxed);
+        Ok(listener)
     }
 
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
@@ -587,6 +600,23 @@ fn read_said<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Refused> 
 const HTML: &str = include_str!("page/index.html");
 const SCRIPT: &str = include_str!("page/page.js");
 const STYLE: &str = include_str!("page/page.css");
+const ICON: &str = include_str!("page/favicon.svg");
+/// The web app's typefaces (OFL, beside them), so nothing is fetched from
+/// anywhere else to look like it.
+const FONTS: [(&str, &[u8]); 3] = [
+    (
+        "/inter-400.woff2",
+        include_bytes!("page/fonts/inter-400.woff2"),
+    ),
+    (
+        "/inter-600.woff2",
+        include_bytes!("page/fonts/inter-600.woff2"),
+    ),
+    (
+        "/mono-400.woff2",
+        include_bytes!("page/fonts/mono-400.woff2"),
+    ),
+];
 
 type Out = Response<Full<Bytes>>;
 
@@ -602,6 +632,7 @@ fn out(status: u16, kind: &'static str, body: impl Into<Bytes>) -> Out {
         (
             "content-security-policy",
             "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
+             font-src 'self'; img-src 'self'; \
              base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         ),
         ("x-frame-options", "DENY"),
@@ -662,7 +693,11 @@ impl Door {
                 "/" => Ok(out(200, "text/html; charset=utf-8", HTML)),
                 "/page.js" => Ok(out(200, "text/javascript; charset=utf-8", SCRIPT)),
                 "/page.css" => Ok(out(200, "text/css; charset=utf-8", STYLE)),
-                _ => Err(Refused::new(404, "there is nothing here")),
+                "/favicon.svg" => Ok(out(200, "image/svg+xml", ICON)),
+                path => match FONTS.iter().find(|(name, _)| *name == path) {
+                    Some((_, font)) => Ok(out(200, "font/woff2", *font)),
+                    None => Err(Refused::new(404, "there is nothing here")),
+                },
             };
         }
         if method != Method::POST {

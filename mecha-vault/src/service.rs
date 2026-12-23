@@ -191,6 +191,7 @@ impl Service {
             | Request::Check { .. }
             | Request::Definitions
             | Request::Browser
+            | Request::Page
             | Request::Passkeys
             | Request::Fetch { .. }
             | Request::Need { .. }
@@ -223,6 +224,12 @@ impl Service {
                 let known = self.browser.as_ref();
                 return Response::Browser {
                     browser: known.map(|k| k.lock().unwrap_or_else(|e| e.into_inner()).clone()),
+                };
+            }
+            Request::Page => {
+                let door = self.door.as_ref();
+                return Response::Page {
+                    address: door.and_then(|d| d.address()).map(str::to_string),
                 };
             }
             Request::Invite => {
@@ -314,7 +321,11 @@ impl Service {
                 "a fetch is answered on its connection",
             ),
             (
-                Request::Need { .. } | Request::Saved { .. } | Request::Browser | Request::Invite,
+                Request::Need { .. }
+                | Request::Saved { .. }
+                | Request::Browser
+                | Request::Page
+                | Request::Invite,
                 _,
             ) => {
                 unreachable!("answered above, before the store is taken")

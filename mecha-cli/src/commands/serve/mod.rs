@@ -82,6 +82,7 @@ mod web_memory;
 pub(crate) use review::dashboard_loaders;
 mod settings;
 mod skills;
+mod vault;
 mod verdicts;
 
 #[derive(clap::Args, Debug)]
@@ -1465,6 +1466,8 @@ fn api() -> gate::Owned {
             Owner::Core,
             get(settings::charter).post(settings::charter_save),
         )
+        // Settings → Vault: where the vault's own page is, never what is in it.
+        .at("/api/settings/vault", Owner::Core, get(vault::show))
         // Settings → Skills: the owner's store and the drafts beside it.
         // Routes only — no tool reaches an install, an edit or a discard
         // (`skills.rs`), so each of these is the owner's act or nobody's.

@@ -617,6 +617,9 @@ async fn no_answer_sets_a_cookie_or_can_be_framed_or_kept() {
         (get("/"), 200),
         (get("/page.js"), 200),
         (get("/page.css"), 200),
+        (get("/favicon.svg"), 200),
+        (get("/inter-400.woff2"), 200),
+        (get("/fonts/inter-400.woff2"), 404),
         (get("/elsewhere"), 404),
         (get("/api/listing").header(TOKEN, &token), 404),
         (site.http.get(&site.url), 421),
@@ -704,6 +707,12 @@ fn the_pages_files_keep_to_the_policy() {
     ] {
         assert!(!SCRIPT.contains(kept), "{kept}");
     }
+    // Every file it names is one it serves, and none is anyone else's.
+    for named in STYLE.split("url(\"").skip(1) {
+        let named = named.split('"').next().unwrap();
+        assert!(FONTS.iter().any(|(name, _)| *name == named), "{named}");
+    }
+    assert!(!STYLE.contains("//") && !STYLE.contains("@import"));
     for inline in ["style=", "onclick", "<style", "http://", "https://"] {
         assert!(!HTML.contains(inline), "{inline}");
     }
@@ -953,4 +962,26 @@ async fn a_browser_closes_whole_though_nobody_waits_for_it() {
     assert!(!closed());
     tokio::time::sleep(Duration::from_secs(10)).await;
     assert!(closed(), "it was let go of half way");
+}
+
+/// Whoever asks is sent to a page that is there, or told there is none.
+#[tokio::test]
+async fn the_pages_address_is_given_only_once_it_listens() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = || Store::open(&tmp.path().join("v"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+    let address =
+        |service: &Service, who: u32| match service.answer(who, proto::Request::Page, None) {
+            proto::Response::Page { address } => address,
+            other => panic!("{other:?}"),
+        };
+    assert_eq!(address(&Service::new(store(), OWNER).unwrap(), OWNER), None);
+    let mut door = Door::at(AT).unwrap();
+    door.port = 0;
+    let door = Arc::new(door);
+    let service = Service::new(store(), OWNER).unwrap().door(door.clone());
+    assert_eq!(address(&service, OWNER), None);
+    let _listener = door.listen().await.unwrap();
+    assert_eq!(address(&service, OWNER).as_deref(), Some(AT));
+    let stranger = service.answer(OWNER + 1, proto::Request::Page, None);
+    assert!(matches!(stranger, proto::Response::Refused { .. }));
 }

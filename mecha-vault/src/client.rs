@@ -478,6 +478,14 @@ impl Client {
         }
     }
 
+    /// Where the vault's own page is, if it has one that can be opened.
+    pub fn page(&mut self) -> Result<Option<String>, Refused> {
+        match self.ask(&Request::Page, None)? {
+            Response::Page { address } => Ok(address),
+            other => Err(unexpected(other)),
+        }
+    }
+
     pub fn browser(&mut self) -> Result<Option<crate::proto::BrowserStatus>, Refused> {
         match self.ask(&Request::Browser, None)? {
             Response::Browser { browser } => Ok(browser),
