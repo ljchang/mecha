@@ -876,13 +876,13 @@ Records these wrote still load.
 
 - **Watch one public web page on a schedule.** Enter its https address
   in **Web page** or use `mecha trigger add --address`. The check receives
-  the page before it runs. Auto can accept a watch the chat has tried.
+  the page as a chat would open it (`page`) and its text (`page_text`). Auto can accept a watch the chat has tried.
   It waits for you if the chat had read both private data and outside
   content before the sample, or if that history is unknown.
 
-- **Web checks can read links and HTML.** `page` now holds the decoded
-  body as opened in chat. Use `page_text` for the previous extracted text.
-  Both come from one visit, with a 2 MiB limit on the response body.
+- **`http_fetch` and `web_open` read a page in the character set it
+  declares.** A page in windows-1252, for example, used to show a
+  replacement mark for every accented letter.
 
 ## [0.1.25] - 2026-12-11
 
