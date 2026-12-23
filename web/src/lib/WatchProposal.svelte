@@ -59,12 +59,12 @@
       <div><strong>Watching</strong><h3>{fields.watching}</h3></div>
       <div><strong>How often</strong>{scheduleWords(fields.schedule)} · {fields.timezone}</div>
       <div><strong>When it changes</strong><p>{fields.prompt}</p></div>
-      <div><strong>Reading at proposal{card.outside ? ' · outside content' : ''}</strong><pre class:outside={card.outside}>{card.reading}</pre></div>
+      <div><strong>What it saw when mecha tried it{card.outside ? ' · outside content' : ''}</strong><pre>{card.reading}</pre></div>
       <details><summary>Show the check</summary><pre>{fields.program}</pre></details>
-      <div>{card.reads}<p class="code">{fields.tools.join(', ')}</p></div>
+      <div><strong>What it may read</strong>{card.reads}<p class="code">{fields.tools.join(', ')}</p></div>
       <small>{fields.name} · {fields.description}</small>
     {/if}
-    <small>{changed ? 'The edited schedule starts a run at its first check.' : 'Equal readings skip the run.'} If the check fails, the job runs anyway. The job is read-only.</small>
+    <small>{changed ? 'You changed it, so it runs once at its first check.' : 'Nothing runs until this changes.'} If a check fails, it runs anyway and says so. It can only read.</small>
     {#if error}<p class="warning" role="alert">{error}</p>{/if}
     {#if !card.pending}
       <p>Already decided.</p>
@@ -97,7 +97,6 @@
   p, pre, h3 { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate; }
   pre, .code { font: 12px/1.55 var(--mono); }
   pre { margin-top: 5px; padding: 10px; background: var(--accent-900); }
-  .outside { border-left: 3px solid var(--hazard); }
   summary { cursor: pointer; color: var(--accent-400); }
   .warning { color: var(--hazard); }
   fieldset { margin: 0; padding: 0; border: 0; }

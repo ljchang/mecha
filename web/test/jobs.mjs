@@ -39,6 +39,9 @@ t('every kind has a label', KINDS.every(([k, l]) => k && l));
 t('words: daily', scheduleWords('0 7 * * *') === 'every day at 07:00');
 t('words: weekly', scheduleWords('0 15 * * 5') === 'Fridays at 15:00');
 t('words: hourly', scheduleWords('5 * * * *') === 'every hour at :05');
+t('words: a step that divides the hour', scheduleWords('*/15 * * * *') === 'every 15 minutes' && scheduleWords('* * * * *') === 'every minute');
+t('words: a step that divides the day', scheduleWords('0 */6 * * *') === 'every 6 hours at :00');
+t('words: an uneven step is shown as written', ['*/7 * * * *', '0 */5 * * *', '*/60 * * * *', '*/15 9 * * *', '*/15 * * * 1'].every((c) => scheduleWords(c) === `cron ${c}`));
 t('words: what it cannot say is shown as written', scheduleWords('0 7 1 * *') === 'cron 0 7 1 * *');
 
 t('a slug from a description', slugFrom('Draft replies — overnight!') === 'draft-replies-overnight');

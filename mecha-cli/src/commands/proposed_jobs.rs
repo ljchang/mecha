@@ -153,7 +153,7 @@ fn show(p: &JobProposal, show_check: bool) -> String {
     }
     if let Some(sample) = &p.check {
         out.push_str(&format!(
-            "\nWhen it changes\n{}\n\nReading at proposal{}\n{}\n",
+            "\nWhen it changes\n{}\n\nWhat it saw when mecha tried it{}\n{}\n",
             p.prompt,
             if sample.reading.taint.untrusted {
                 " (outside content)"
