@@ -16,7 +16,8 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ### Waits: a task that stops until something happens, and a schedule that runs only on a change (2026-12-22 to 12-23)
 
-Nine changes, all installed by 10:48 UTC on 2026-12-23 (`428b1800e`).
+Twelve changes: nine installed by 10:48 UTC on 2026-12-23
+(`428b1800e`), and #1233, #1236 and #1238 by 17:34 (`f55288728`).
 The owner's frame: one watcher for any task, typed for the common
 cases, custom programs for the rest. `TASK-WAITS-DESIGN.md` has the
 design, and `ARCHITECTURE.md` §Task waits and §Triggers the rules.
@@ -66,6 +67,30 @@ warning through a pause, and cleared it when the file came back; and the
 local model, asked in a web chat to say when something is added to a
 week of the calendar, proposing a working hourly watch at the first
 attempt. That watch was not accepted by the session that asked for it.
+
+**What the model is told decided what it wrote** (#1233). Its first
+check returned a hash, hid its own failed read and pasted the list into
+the prompt. Told to return what is there now, in lines, and that the
+comparison is made for it, it wrote a usable check 16 times of 16 on
+made-up data, against 1 of 16; a reading may now be 2,000 characters.
+
+**A schedule watches one web page** (#1236; `builtin::page`,
+`MayVisit`, `JobProposal::page_hold`). The owner ruled on 2026-12-23
+that a check may visit only the exact address on the card they accept,
+and that auto may accept one unless the chat had read both private data
+and outside content. The harness makes the one visit before each sample,
+whatever the program does, since a visit the program could skip would
+tell the site something. 10 of 12 ordinary public pages read at the
+first try; one had moved, and one answered with a robot check.
+
+**The program was proved on one form of the page and run on another**
+(#1238). In the first real chat the model read the page as HTML, tested
+its program on that and proposed it; the check was handed text with the
+links gone, and would have found nothing. A check now gets both, decoded
+by the code `http_fetch` uses. No test had found it, since each half was
+right alone. Seen live after it: a watch on the newest story of a public
+site, every 15 minutes, reported two changes in a row, and one on its top
+story stayed quiet through four equal checks.
 
 ### One step list for a task's runs and chats (2026-12-22)
 

@@ -32,6 +32,12 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+#[cfg(feature = "monty")]
+pub mod monty;
+#[cfg(feature = "monty")]
+mod watchdog;
 
 /// Both inputs come from one response. A partial child reply cannot start a check.
 #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -46,12 +52,6 @@ impl Page {
         matches!(name, "page" | "page_text")
     }
 }
-use tokio_util::sync::CancellationToken;
-
-#[cfg(feature = "monty")]
-pub mod monty;
-#[cfg(feature = "monty")]
-mod watchdog;
 
 /// The integration tests' process helpers (`/proc`, libproc), loaded once
 /// for this module's unit tests, so they ask the kernel the same way.
