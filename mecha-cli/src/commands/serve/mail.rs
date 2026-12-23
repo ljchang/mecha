@@ -40,6 +40,8 @@ pub struct Row {
     /// exactly what the modal shows. Never fed to a run from here.
     summary: String,
     state: String,
+    reply_owed: Option<mecha_core::mail_triage::reply::Reply>,
+    reply_line: Option<&'static str>,
     /// A detached run can stage another reply on an already drafted
     /// thread. Its session changes even when the state stays the same.
     draft_session: Option<String>,
@@ -73,14 +75,23 @@ fn row(r: &Record) -> Row {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| r.subject.clone()),
         state: r.state.clone(),
+        reply_owed: r.reply().ok().flatten(),
+        reply_line: (v.is_some() && r.state != mecha_core::mail_triage::reply::OWED)
+            .then(|| mecha_core::mail_triage::reply::suggestion(r)),
         draft_session: r
             .rest
             .get(mecha_core::mail_triage::DRAFT_SESSION)
             .and_then(serde_json::Value::as_str)
             .map(str::to_string),
-        needs_me: r.state == CLASSIFIED && v.is_some_and(|v| v.bucket == Bucket::Respond)
-            || r.state == FAILED,
-        bucket: v.map(|v| v.bucket.as_str().to_string()),
+        needs_me: r.dropped_reply()
+            || r.state == CLASSIFIED && v.is_some_and(|v| v.bucket == Bucket::Respond)
+            || r.state == FAILED
+            || (r.state == mecha_core::mail_triage::reply::OWED && r.needs_me()),
+        bucket: if r.dropped_reply() {
+            Some("respond".into())
+        } else {
+            v.map(|v| v.bucket.as_str().to_string())
+        },
         deadline: v.and_then(|v| v.deadline.clone()),
         proposed: v.map(|v| v.proposed.as_str().to_string()),
         subject: r.subject.clone(),
@@ -92,12 +103,20 @@ fn row(r: &Record) -> Row {
 /// GET /api/mail — every record, sorted the way a person works: respond
 /// first, then by urgency. The page filters display; the sort is policy and
 /// lives here so every reader agrees with the TUI's.
-pub async fn list(State(_state): St) -> Response {
+pub async fn list(State(state): St) -> Response {
     let Some(store) = TriageStore::open_existing_default() else {
         return Json(Vec::<Row>::new()).into_response();
     };
     match store.list() {
-        Ok(records) => {
+        Ok(mut records) => {
+            if records.iter().any(Record::needs_reply_check) {
+                if let Err(e) = self_text(&state, &["mail", "sync-replies"]).await {
+                    tracing::warn!("Could not refresh replies: {e:#}");
+                }
+                if let Ok(fresh) = store.list() {
+                    records = fresh;
+                }
+            }
             let mut rows: Vec<Row> = records.iter().map(row).collect();
             rows.sort_by_key(|r| {
                 (
@@ -633,6 +652,9 @@ pub struct ActBody {
     pub account: String,
     /// needs-info's `--missing`, reply/forward/schedule's `--note`.
     pub text: Option<String>,
+    pub who: Option<String>,
+    pub due: Option<String>,
+    pub task: Option<String>,
     /// forward's comma-separated `--to`.
     pub to: Option<String>,
 }
@@ -652,6 +674,42 @@ pub async fn act(State(state): St, Json(body): Json<ActBody>) -> Response {
     match body.verb.as_str() {
         "archive" | "trash" | "spam" | "dismiss" => {
             verb_now(&state, &[&body.verb, thread, "--account", account]).await
+        }
+        "reply-after" => {
+            let mut args = vec![
+                "mail",
+                "reply-after",
+                "--first-stdin",
+                "--account",
+                account,
+                "--who",
+                body.who.as_deref().unwrap_or("me"),
+            ];
+            if let Some(date) = body.due.as_deref() {
+                args.extend(["--due", date]);
+            }
+            args.extend(["--", thread]);
+            match super::review::self_json_input_within(
+                &state,
+                &args,
+                120,
+                Some(body.text.as_deref().unwrap_or("")),
+            )
+            .await
+            {
+                Ok(v) => Json(v).into_response(),
+                Err(e) => (StatusCode::CONFLICT, format!("{e:#}")).into_response(),
+            }
+        }
+        "work-done" | "replied-elsewhere" | "drop-reply" => {
+            let Some(id) = body.task.as_deref().filter(|id| !id.is_empty()) else {
+                return (StatusCode::BAD_REQUEST, "A linked task is required").into_response();
+            };
+            verb_now(
+                &state,
+                &[&body.verb, "--account", account, "--task", id, "--", thread],
+            )
+            .await
         }
         "task" => verb_now(&state, &["task", thread, "--account", account]).await,
         "needs-info" => {
@@ -1408,9 +1466,20 @@ mod tests {
     fn the_verb_set_is_closed_and_spam_is_the_only_outward_one() {
         // The match arms in `act`, written down once more so a widening is a
         // conscious edit to a test that explains the stakes.
-        let quick = ["archive", "trash", "spam", "dismiss", "task", "needs-info"];
+        let quick = [
+            "archive",
+            "trash",
+            "spam",
+            "dismiss",
+            "task",
+            "needs-info",
+            "reply-after",
+            "replied-elsewhere",
+            "work-done",
+            "drop-reply",
+        ];
         let detached = ["reply", "forward", "schedule"];
-        assert_eq!(quick.len() + detached.len(), 9);
+        assert_eq!(quick.len() + detached.len(), 13);
         // `spam` is the one verb whose effect leaves the mailbox — the page
         // must confirm it, and this test is where that contract is written.
         assert!(quick.contains(&"spam"));

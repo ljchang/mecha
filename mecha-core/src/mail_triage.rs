@@ -39,6 +39,7 @@
 //! here, so the retention question stays the provider's and there is no second
 //! place for mail to leak from.
 
+pub mod reply;
 pub mod rule_records;
 
 pub mod confirm;
@@ -1260,7 +1261,7 @@ impl Record {
     /// says can call `mail_get_thread` and take the taint honestly.
     pub fn for_privileged_run(&self) -> Value {
         let v = self.verdict.as_ref();
-        json!({
+        let mut row = json!({
             "thread_id": self.thread_id,
             "account": self.account,
             "from": self.from,
@@ -1275,7 +1276,12 @@ impl Record {
             // sender's words and stay behind with the prose.
             "deadline": v.and_then(|v| v.deadline.clone()),
             "request_type": v.and_then(|v| v.request_type.clone()),
-        })
+        });
+        if let Ok(Some(link)) = self.reply() {
+            row["reply_task"] = json!(link.task);
+            row["reply_returned"] = json!(link.returned);
+        }
+        row
     }
 
     /// `<account>-<thread_id>.json`, with the id tamed so it is a filename.
@@ -1292,11 +1298,22 @@ impl Record {
     }
 
     pub fn needs_me(&self) -> bool {
-        self.state == CLASSIFIED
-            && self
-                .verdict
-                .as_ref()
-                .is_some_and(|v| v.bucket != Bucket::Ignore)
+        match self.state.as_str() {
+            CLASSIFIED => {
+                self.dropped_reply()
+                    || self
+                        .verdict
+                        .as_ref()
+                        .is_some_and(|v| v.bucket != Bucket::Ignore)
+            }
+            ACTED | DISMISSED | PARKED | DRAFTED => false,
+            reply::OWED => self
+                .reply()
+                .ok()
+                .flatten()
+                .is_none_or(|r| r.returned.is_some() || !r.linked || r.task.is_none()),
+            _ => true,
+        }
     }
 }
 
@@ -1352,6 +1369,7 @@ impl TriageStore {
             }
             if let Ok(text) = std::fs::read_to_string(&path) {
                 if let Ok(mut rec) = serde_json::from_str::<Record>(&text) {
+                    reply::decode(&mut rec);
                     rule_records::overlay_with_warning(&self.root, &mut rec, |warning| {
                         if !warned {
                             warn(warning);
@@ -1369,6 +1387,10 @@ impl TriageStore {
     }
 
     pub fn get(&self, account: &str, thread_id: &str) -> Option<Record> {
+        self.get_checked(account, thread_id).ok().flatten()
+    }
+
+    fn get_checked(&self, account: &str, thread_id: &str) -> Result<Option<Record>> {
         let probe = Record {
             thread_id: thread_id.to_string(),
             account: account.to_string(),
@@ -1391,10 +1413,15 @@ impl TriageStore {
             acted_at: None,
             rest: Default::default(),
         };
-        let text = std::fs::read_to_string(self.root.join(probe.file_name())).ok()?;
-        let mut record = serde_json::from_str(&text).ok()?;
+        let text = match std::fs::read_to_string(self.root.join(probe.file_name())) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let mut record = serde_json::from_str(&text)?;
+        reply::decode(&mut record);
         rule_records::overlay(&self.root, &mut record);
-        Some(record)
+        Ok(Some(record))
     }
 
     /// Has this thread already been classified? The question a sweep asks
@@ -1437,9 +1464,34 @@ impl TriageStore {
     }
 
     pub fn put(&self, rec: &Record) -> Result<()> {
+        let _lock = self.lock()?;
+        // A sweep, delayed draft or day-two write can have started before
+        // Reply after. None of them owns the reply or can resurrect it.
+        if let Some(mut current) = self.get_checked(&rec.account, &rec.thread_id)? {
+            if current.state == reply::OWED {
+                if rec.state == DRAFTED {
+                    if let Some(session) = rec.rest.get(DRAFT_SESSION) {
+                        current.rest.insert(DRAFT_SESSION.into(), session.clone());
+                        return self.write(&current);
+                    }
+                }
+                anyhow::ensure!(rec.state != PARKED, "This thread already has a reply owed.");
+                return Ok(());
+            }
+            if rec.state == reply::OWED
+                || current.rest.get(reply::CLOSED) != rec.rest.get(reply::CLOSED)
+            {
+                return Ok(());
+            }
+        }
+        self.write(rec)
+    }
+
+    fn write(&self, rec: &Record) -> Result<()> {
         let path = self.root.join(rec.file_name());
         let tmp = path.with_extension("json.tmp");
         let mut stored = rec.clone();
+        reply::encode(&mut stored)?;
         rule_records::clear_overlay(&mut stored);
         std::fs::write(&tmp, serde_json::to_string_pretty(&stored)?)?;
         std::fs::rename(&tmp, &path)?;
@@ -1462,6 +1514,7 @@ impl TriageStore {
         c: &Correcting,
         at: &str,
     ) -> Result<Option<Vec<Correction>>> {
+        let _lock = self.lock()?;
         let Some(mut rec) = self.get(account, thread_id) else {
             return Ok(None);
         };
@@ -1483,7 +1536,7 @@ impl TriageStore {
             return Ok(Some(made));
         }
         rec.corrections.extend(made.iter().cloned());
-        self.put(&rec)?;
+        self.write(&rec)?;
         Ok(Some(made))
     }
 
@@ -1499,6 +1552,7 @@ impl TriageStore {
         rule: &str,
         at: &str,
     ) -> Result<bool> {
+        let _lock = self.lock()?;
         let Some(mut rec) = self.get(account, thread_id) else {
             return Ok(false);
         };
@@ -1515,19 +1569,12 @@ impl TriageStore {
             now: "none".into(),
             at: at.into(),
         });
-        self.put(&rec)?;
+        self.write(&rec)?;
         Ok(true)
     }
 
     pub fn mark(&self, account: &str, thread_id: &str, action: &str, state: &str) -> Result<bool> {
-        let Some(mut rec) = self.get(account, thread_id) else {
-            return Ok(false);
-        };
-        rec.state = state.to_string();
-        rec.acted = Some(action.to_string());
-        rec.acted_at = Some(chrono::Utc::now().to_rfc3339());
-        self.put(&rec)?;
-        Ok(true)
+        self.lock()?.mark(account, thread_id, action, state)
     }
 }
 

@@ -128,6 +128,8 @@ pub enum Surface {
     /// A model ran `mecha tasks set` from a chat, behind the approver.
     Chat,
     GraphTui,
+    /// Internal only. No --surface value names this observed delivery.
+    Outbox,
     #[serde(other)]
     Unknown,
 }
@@ -156,6 +158,7 @@ impl Surface {
             Surface::Slack => "slack",
             Surface::Chat => "chat",
             Surface::GraphTui => "graph-tui",
+            Surface::Outbox => "outbox",
             Surface::Unknown => "unknown",
         }
     }
@@ -170,6 +173,8 @@ pub enum Actor {
     /// A model in a conversation the owner is present in ran it, behind the
     /// approver — the owner's approval, not the owner's keystroke.
     OwnerApproved,
+    /// A confirmed reply closed its linked task. Never a caller-supplied flag.
+    Harness,
     #[serde(other)]
     Unknown,
 }
@@ -180,6 +185,7 @@ impl Actor {
     pub fn as_str(self) -> &'static str {
         match self {
             Actor::Owner => "owner",
+            Actor::Harness => "harness",
             Actor::OwnerApproved => "owner-approved",
             Actor::Unknown => "unknown",
         }
@@ -194,7 +200,9 @@ impl Actor {
         // not a silent fold to `OwnerApproved` (review of #348).
         match (self, other) {
             (Actor::Owner, Actor::Owner) => Actor::Owner,
-            (Actor::Unknown, _) | (_, Actor::Unknown) => Actor::Unknown,
+            (Actor::Unknown | Actor::Harness, _) | (_, Actor::Unknown | Actor::Harness) => {
+                Actor::Unknown
+            }
             (Actor::OwnerApproved, Actor::Owner | Actor::OwnerApproved)
             | (Actor::Owner, Actor::OwnerApproved) => Actor::OwnerApproved,
         }
@@ -620,6 +628,9 @@ fn cause(
              posture is unknown"
         )),
         (ShellReading::NotRegistered, PostureReading::NotInRun) => {
+            if flagged == Some(Surface::Outbox) {
+                return Ok((Actor::Harness, Surface::Outbox));
+            }
             Ok((Actor::Owner, flagged.unwrap_or(Surface::Cli)))
         }
         (ShellReading::NotRegistered, _) => Err(format!(
@@ -1311,6 +1322,11 @@ mod tests {
             pid: 4242,
             posture: p,
         };
+        assert_eq!(Surface::from_flag("outbox"), None);
+        assert_eq!(
+            decide(&P::NotInRun, &S::NotRegistered, None, Some(Surface::Outbox)),
+            Ok((Actor::Harness, Surface::Outbox))
+        );
         // Rule 4: no registered shell, no variable — the owner's terminal or
         // a surface's own child, on the flagged surface.
         assert_eq!(

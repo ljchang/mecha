@@ -17,7 +17,9 @@
 //! has no runtime dependency on `mecha-mail`; tests use its dev-dependency to
 //! check that the independently implemented triage status rules agree.
 
+pub(super) mod reply;
 use anyhow::{bail, Context, Result};
+use mecha_core::mail_triage::reply::{Finish, OWED};
 use serde_json::{json, Value};
 
 use mecha_core::capture;
@@ -269,6 +271,16 @@ pub enum Cmd {
         #[arg(long)]
         account: Option<String>,
     },
+    /// Keep a reply on the board until sent. Starts no run.
+    ReplyAfter(reply::After),
+    /// Bring an owed thread back to Needs you. The task stays open.
+    WorkDone(reply::Target),
+    /// Close the task and thread after answering outside mecha.
+    RepliedElsewhere(reply::Target),
+    /// Drop the linked task and put the thread back in Needs you.
+    DropReply(reply::Target),
+    #[command(hide = true)]
+    SyncReplies,
     /// Track a thread as a task on the knowledge graph's board.
     ///
     /// **The deadline the classifier found is carried across**, which is the
@@ -443,7 +455,15 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             aged_hours,
             surface,
             json,
-        } => list(all, aged, aged_hours, surface, json),
+        } => {
+            reply::observe(global).await;
+            list(all, aged, aged_hours, surface, json)
+        }
+        Cmd::SyncReplies => reply::refresh(global).await,
+        Cmd::ReplyAfter(args) => reply::after(global, args).await,
+        Cmd::WorkDone(t) => reply::act(global, t, None).await,
+        Cmd::RepliedElsewhere(t) => reply::act(global, t, Some(Finish::Elsewhere)).await,
+        Cmd::DropReply(t) => reply::act(global, t, Some(Finish::Dropped)).await,
         Cmd::Show { thread_id, account } => show(global, &thread_id, account.as_deref()).await,
         Cmd::Recent { account, max, json } => recent(global, account.as_deref(), max, json).await,
         Cmd::Calendars { account, json } => calendars(global, account.as_deref(), json).await,
@@ -789,6 +809,20 @@ fn list(all: bool, aged: bool, aged_hours: i64, surface: bool, as_json: bool) ->
                 },
                 r.error.as_deref().unwrap_or("no reason recorded")
             ),
+            (_, OWED) => {
+                let link = r.reply()?.context("Missing reply task")?;
+                let state = match link.returned {
+                    Some(mecha_core::mail_triage::reply::Return::Late) => "Late",
+                    Some(_) => "Ready to reply",
+                    None => "Reply owed",
+                };
+                println!(
+                    "  {state} · {} · {} · task {}",
+                    r.account,
+                    r.thread_id,
+                    link.task.as_deref().unwrap_or("linking")
+                );
+            }
             (Some(v), _) => {
                 let mark = if v.bucket == mecha_core::mail_triage::Bucket::Respond {
                     "●"
@@ -1282,6 +1316,18 @@ async fn classify(
         eprintln!("{note}");
     }
 
+    if !dry_run {
+        let lock = store.lock()?;
+        for row in &rows {
+            if let (Some(a), Some(t), Some(date)) = (
+                row["account"].as_str(),
+                row["thread_id"].as_str(),
+                row["date"].as_str(),
+            ) {
+                lock.arrival(a, t, date)?;
+            }
+        }
+    }
     let todo: Vec<&Value> = rows
         .iter()
         .filter(|r| {
@@ -1291,7 +1337,11 @@ async fn classify(
             // `needs_classifying`, not `!is_known`: a record left in `failed`
             // by an outage still needs classifying, and skipping it would
             // bury the thread permanently.
-            force || store.needs_classifying(a, t)
+            if force {
+                store.get(a, t).is_none_or(|r| r.state != OWED)
+            } else {
+                store.needs_classifying(a, t)
+            }
         })
         .collect();
     // Failed threads due a retry that the read no longer returns: the window
@@ -2817,6 +2867,7 @@ fn events_text(c: &mecha_core::mail_events::Counts) -> String {
         ("recognised requests", &c.by_request_type),
         ("proposed", &c.by_proposed),
         ("topics", &c.by_tag),
+        ("reply tasks", &c.reply_events),
     ] {
         if !counts.is_empty() {
             let _ = writeln!(out, "{title}");
@@ -3202,6 +3253,35 @@ fn mail_task_label(rec: &Record) -> String {
     super::tasks::clip(label, 200)
 }
 
+pub(super) fn mail_capture(rec: &Record, name: Option<&str>, context: &str) -> Value {
+    let day = capture::mail_day(&rec.date);
+    let owner_name = name.filter(|s| !s.trim().is_empty());
+    let verdict = rec.verdict.as_ref();
+    let name = owner_name.map(str::to_owned).unwrap_or_else(|| {
+        capture::mail_task_name(
+            &rec.from,
+            day,
+            verdict.and_then(|v| v.request_type.as_deref()),
+        )
+    });
+    // The label is only for people. The name opens a privileged run.
+    let mut args = json!({
+        "name": name,
+        "context": context,
+        "captured_from": {
+            "kind": "mail",
+            "account": rec.account,
+            "id": rec.thread_id,
+            "label": mail_task_label(rec),
+        },
+    });
+    // The timestamp also reaches the seed. Keep it only if it parsed.
+    if day.is_some() {
+        args["captured_from"]["at"] = json!(rec.date);
+    }
+    args
+}
+
 /// Put a thread on the task board, carrying its deadline.
 #[allow(clippy::too_many_arguments)]
 async fn task(
@@ -3216,20 +3296,15 @@ async fn task(
     let store = TriageStore::open(TriageStore::default_root()?)?;
     let thread_id = &resolve_thread(&store, thread_id)?;
     let account = resolve_account(&store, thread_id, account)?;
+    let lock = store.lock()?;
     let rec = store
         .get(&account, thread_id)
         .with_context(|| format!("no such thread in the triage store: {thread_id}"))?;
 
-    let day = capture::mail_day(&rec.date);
     let owner_name = name.filter(|s| !s.trim().is_empty());
     let verdict = rec.verdict.as_ref();
-    let name = owner_name.map(str::to_owned).unwrap_or_else(|| {
-        capture::mail_task_name(
-            &rec.from,
-            day,
-            verdict.and_then(|v| v.request_type.as_deref()),
-        )
-    });
+    let mut args = mail_capture(&rec, owner_name, context);
+    let name = args["name"].as_str().unwrap_or_default().to_owned();
     // **This is the phase's whole point.** A deadline the classifier already
     // found, carried without anyone re-reading the thread to find it again.
     let due = due
@@ -3237,26 +3312,27 @@ async fn task(
         .or_else(|| rec.verdict.as_ref().and_then(|v| v.deadline.clone()));
 
     let prepared = setup::prepare_tools(global, false).await?;
+    if let Some(link) = rec.reply()? {
+        println!(
+            "Reply task {}",
+            link.task.as_deref().unwrap_or("being linked")
+        );
+        return Ok(());
+    }
+    // An explicit name can describe another task on the same mail.
+    // While a reply is owed, the linked task above always wins.
+    if owner_name.is_none() {
+        let board = super::tasks::call_with(&prepared, "kg_task_list", json!({})).await?;
+        if let Some(id) = reply::open_on(&board, &rec)? {
+            println!("Already on the board: {id}");
+            return lock.captured(rec);
+        }
+    }
     let create = find_tool(&prepared.registry, "kg_task_create").with_context(|| {
         super::features::graph_tool_absent(mecha_core::feature::Feature::Tasks, "kg_task_create")
     })?;
     let ctx = tool_ctx(&prepared);
 
-    // The label is only for people. The name opens a privileged run.
-    let mut args = json!({
-        "name": name,
-        "context": context,
-        "captured_from": {
-            "kind": "mail",
-            "account": account,
-            "id": thread_id,
-            "label": mail_task_label(&rec),
-        },
-    });
-    // The timestamp also reaches the seed. Keep it only if it parsed.
-    if day.is_some() {
-        args["captured_from"]["at"] = json!(rec.date);
-    }
     if let Some(d) = &due {
         args["due"] = json!(d);
     }
@@ -3305,7 +3381,7 @@ async fn task(
         }
     }
 
-    store.mark(&account, thread_id, "task", mecha_core::mail_triage::ACTED)?;
+    lock.captured(rec.clone())?;
     println!("\n{}", name);
     match &due {
         Some(d) => println!(
@@ -3440,6 +3516,13 @@ async fn triage(
     };
 
     let prepared = setup::prepare_tools(global, false).await?;
+    let lock = store.lock()?;
+    anyhow::ensure!(
+        !store
+            .get(&account, thread_id)
+            .is_some_and(|r| r.state == OWED),
+        "A reply is still owed. Drop the task or mark the reply sent first."
+    );
     let tool = find_tool(&prepared.registry, "mail_triage")
         .context("no mail server in this configuration — is `[[mcp]]` for mecha-mail enabled?")?;
     let out = tool
@@ -3450,7 +3533,7 @@ async fn triage(
         .await?;
     println!(
         "{}",
-        finish_triage(&store, &account, thread_id, action, &out)?
+        finish_triage(&lock, &account, thread_id, action, &out)?
     );
     Ok(())
 }
@@ -3471,7 +3554,7 @@ fn triage_status_of(moved: Option<usize>, failed: usize, left_in_place: usize) -
 /// A spam no-op does not establish junk training; partial failures likewise
 /// leave the record untouched and in the needs-attention queue.
 fn finish_triage(
-    store: &TriageStore,
+    store: &mecha_core::mail_triage::reply::Locked<'_>,
     account: &str,
     thread_id: &str,
     action: &str,
@@ -3738,7 +3821,7 @@ mod triage_result_tests {
 
         fn finish(&self, action: TriageAction, result: TriageResult) -> Result<String> {
             finish_triage(
-                &self.store,
+                &self.store.lock()?,
                 "fixture",
                 &self.thread_id,
                 action.name(),
@@ -3875,9 +3958,14 @@ mod triage_result_tests {
             let mut report: Value = serde_json::from_str(&out.content).unwrap();
             report["source"] = json!(source);
             out.content = report.to_string();
-            assert!(
-                finish_triage(&fixture.store, "fixture", "thread-1", action.name(), &out).is_err()
-            );
+            assert!(finish_triage(
+                &fixture.store.lock().unwrap(),
+                "fixture",
+                "thread-1",
+                action.name(),
+                &out
+            )
+            .is_err());
             fixture.unchanged_and_still_needs_attention();
         }
     }
@@ -3974,7 +4062,14 @@ mod triage_result_tests {
         outputs.push(ToolOutput::err(valid.to_string()));
         for out in outputs {
             let fixture = Fixture::new();
-            assert!(finish_triage(&fixture.store, "fixture", "thread-1", "archive", &out).is_err());
+            assert!(finish_triage(
+                &fixture.store.lock().unwrap(),
+                "fixture",
+                "thread-1",
+                "archive",
+                &out
+            )
+            .is_err());
             fixture.unchanged_and_still_needs_attention();
         }
     }

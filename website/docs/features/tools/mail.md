@@ -663,8 +663,31 @@ label argument would put `spam` inside a verb that reads as harmless.
 | `trash` | to the provider's Trash — recoverable there, nobody notified; ⌫ on the desk | the mailbox: **the whole conversation**, your own sent replies and drafts in it included, unlike `archive` and `spam`, which touch only the inbox |
 | `spam` | trains the provider's filter | the mailbox |
 | `task` | tracks it on the knowledge graph's board | the graph |
+| `reply-after` | keeps a reply open while you or mecha do the work | the board and Mail |
 | `needs-info --missing <what>` | parks it until somebody answers | the store |
 | `dismiss` | drops it from the queue without acting | the store |
+
+### When work comes first
+
+Open a classified thread and choose **Reply after…**. Keep the suggested
+line or write what you need to do first. Choose **Me**, **mecha** or
+**Both**, add a date if you want one and save. **Reply owed** shows who
+has the work, how long it has waited and any new message seen in a mail
+sweep. **Open task** takes you to the same board card even if you had
+already made a task for the thread.
+
+Choose **Start** on the card when you want mecha to work. Saving starts
+nothing. Choose **Work done** yourself, or let the task stage a reply.
+The thread returns to **Needs you** as **Ready to reply**. A missed date
+brings it back once as **Late**. Review the draft right on the thread.
+The task stays open until you send.
+
+**Send** on the reply closes the task. If you used another mail app,
+choose **I replied elsewhere** to close both. **Drop task** closes the
+task and puts the thread back in **Needs you**. Neither action sends
+or discards a draft.
+
+### Reviewing drafts
 
 In the web app's **Mail** tab, **Reply** and **Forward** move you to the
 next thread. You have a few seconds to choose **Undo**. When the draft is

@@ -6335,6 +6335,52 @@ reader cannot locate the target, the card goes after the thread.
 The card's own recipient read and the outbox's release checks decide
 where the mail goes. Nothing in Mail sends through another path.
 
+**Reply after is an owner decision on one account and thread.**
+`mail_triage::reply` owns the link. The old Rust `Record::needs_me` accepted
+only classified mail with a non-ignore verdict. A new word alone would
+hide a debt on downgrade. The stored envelope therefore says classified
+and respond, with the original bucket alongside `reply_owed`. The triage
+reader restores both the bucket and the distinct state. The old day-two
+reader sees `surfaced_at`. New readers keep the state through its one
+return to Needs you, until a send, outside reply or drop. The next
+classification sweep can advance the latest arrival without replacing
+the decision. A stale classifier or drafting write cannot revoke it.
+
+The graph gets the usual `mail_capture` name and pointer. The line is
+separate, entered by the owner or selected from fixed sentences by request
+type. Start on the card remains an owner-started task run. Even if an old
+task has a prose name, the opening uses a newly computed mail name. Only
+a pending `mail_reply` with the task's staging stamp and matching mailbox
+and thread can return the work as drafted. A session may serve several
+tasks. An owner's Done returns the work while leaving the row open.
+Late means the first observation after the owner's date in the agent zone.
+A later draft is still reviewable after a late return.
+
+**Recovery follows the records, never a second send.** Mail and board
+listings check the links, as does outbox release after unlocking the outbox.
+The triage file lock covers graph lookup through linkage and each status
+decision. Outbox evidence is read from atomic item files without taking
+the outbox lock inside that section.
+
+- Before create, the record holds the intent. With no id after a crash,
+  lookup by account and thread finds the committed task or creates one
+  after a complete negative listing. A truncated miss refuses. With an id
+  but no verified lane the next read finishes linking it.
+- A staged or sent item survives a missed refresh. The sent state and
+  release time must belong to this obligation. A receipt supplies the
+  actual pointer when present. An omitted account requires a unique
+  triage match. An unknown delivery stays with outbox reconciliation.
+- Before a close, the thread records how it will end. The usual hook
+  and write-ahead closure record precede the graph update. On recovery
+  the target status finishes the thread. An interrupted write with the
+  row still open withdraws the stale transition before retrying.
+  Confirmed send uses the internal Outbox surface, unavailable through
+  `--surface`, and `Actor::Harness`. It cannot earn an owner appraisal
+  or owner-verified success. An outside reply is the owner's statement.
+- Transitions queue their log lines in the same atomic record replacement.
+  A missed append is retried. A crash between append and clearing the
+  pending line is recognized by the identical event, including its time.
+
 **Every triage action hides its row and moves to the next thread.**
 Undo cancels the action during the hold. A reply or forward can take
 minutes to draft. When the owner returns to the thread under *Drafted*,
@@ -7002,8 +7048,10 @@ so it cannot supply this history.
 - **The words are a wire format**: kept as strings, and a line with an
   event a later build wrote is kept and counted as unknown.
 
-Not built: detecting a reply the owner sent elsewhere, and the tasks a
-thread spawned.
+The task lines are `reply_owed`, `reply_returned` (draft, done or late),
+`reply_sent` (sent or elsewhere) and `reply_dropped`. They carry the task
+id and, when observed, the outbox id. Only `replied` counts observed
+outbox releases. An outside answer is known only from the owner's tap.
 
 ## Documents
 
@@ -13627,7 +13675,9 @@ owner already performs — nothing asks for a rating — and each is read from
 the store that owns it, never copied into a new one:
 
 - **Task closures and reopens**, from 1b's record (`SessionRecords::closures`,
-  the store's standing transitions). A `done` closure is `+0.5`, `Owner`,
+  the store's standing transitions). Only owner and owner-approved moves
+  count here. The harness closing a reply on send earns no credit.
+  A `done` closure is `+0.5`, `Owner`,
   cite `Cite::TaskClosure` — the same error and cite `note_task_closure` adds
   at the closure moment, so the two readings agree and never double; `dropped`
   is its zero-signed twin. A reopen of a `done` closure (`undoes`) is `-1.0`,

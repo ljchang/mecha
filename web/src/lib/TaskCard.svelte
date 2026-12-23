@@ -133,6 +133,15 @@
   <div class="card row">
     <button class="cardhead" aria-expanded={open} onclick={toggle}>
       <span class="name">{heading.title}</span>
+      {#if t.reply_owed}
+        <span class="evline">Reply owed · <bdi>{t.reply_owed.line}</bdi></span>
+        <span class="evline thread">Thread · <bdi>{t.captured_from.account} · {t.captured_from.id}</bdi></span>
+        {#if t.reply_owed.returned}
+          <span class="evline">{t.reply_owed.returned === 'late' ? (t.reply_owed.ready ? 'Late · Ready to reply' : 'Late') : 'Ready to reply'} · the reply is still to send</span>
+        {/if}
+      {:else if t.reply_closed}
+        <span class="evline">{t.reply_closed === 'sent' ? 'Closed by mecha · reply sent' : t.reply_closed === 'elsewhere' ? 'You replied elsewhere' : 'Dropped · back in Needs you'}</span>
+      {/if}
       {#if heading.secondary}<span class="evline">{heading.secondary}</span>{/if}
       <span class="meta">
         {#if t.now}<span class="chip now">Now</span>{/if}
@@ -246,6 +255,7 @@
               onclick={() => runInBackground(t)}>{starting === t.id ? 'Starting…' : 'Start'}</button>
           </div>
         {/if}
+        {#if !t.reply_owed}
         <div class="actions">
           <select aria-label="Kind of task" value={reading.shape} disabled={locked || saving}
             onchange={(event) => {
@@ -263,6 +273,7 @@
               onclick={() => save(t.id, { lane: reading.move.lane })}>{reading.move.label}</button>
           {/if}
         </div>
+        {/if}
       </section>
       <section>
         <div class="actions">
@@ -431,7 +442,7 @@
             {#if status !== t.status && !(board && (status === 'working' || (status === 'next' && columnOf(t) !== 'next')))}
               <button class="statusbtn" disabled={locked}
                 onclick={() => (board || status === 'working') ? move(t, status) : setStatus(t.id, status)}>
-                {closed(t) && status === 'next' ? 'reopen' : verb}
+                {closed(t) && status === 'next' ? 'reopen' : t.reply_owed && status === 'done' ? 'Work done' : verb}
               </button>
             {/if}
           {/each}
@@ -462,6 +473,7 @@
 </div>
 
 <style>
+  .thread { overflow-wrap: anywhere; }
   .row { text-align: left; padding: 14px; display: flex; flex-direction: column; gap: 8px; color: var(--text); overflow-wrap: anywhere; }
   .board .row { padding: 12px; }
   .moves, .actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }

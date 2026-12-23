@@ -131,7 +131,13 @@ export class MailQueue {
     return rows.every((r) => verbWorksOn(verb, r, this.storeKeys));
   }
   /** Plain-inbox rows not hidden. */
-  inboxRows = $derived((this.inbox ?? []).filter((r) => !this.hidden.has(keyOf(r))));
+  inboxRows = $derived.by(() => {
+    const known = new Map((this.rows ?? []).map((r) => [keyOf(r), r]));
+    return (this.inbox ?? []).filter((r) => !this.hidden.has(keyOf(r))).map((r) => {
+      const rec = known.get(keyOf(r));
+      return { ...r, reply_line: rec?.reply_line, reply_owed: rec?.reply_owed };
+    });
+  });
 
   /** The rows of one lane, unsorted ('inbox' is the plain inbox). */
   laneRows(lane) {
@@ -152,12 +158,17 @@ export class MailQueue {
         // runs while that lane is open, and an entry nobody prunes hides its
         // row in every lane for good (a thread parked from the inbox moves
         // to Parked, and `mail recent` keeps listing it).
-        if (d.inbox) {
+        if (d.inbox && !byKey.get(k)?.reply_owed) {
           if (now - d.at > DONE_GRACE_MS) this.done.delete(k);
           continue;
         }
         const r = byKey.get(k);
-        if (!r || r.state !== d.state || now - d.at > DONE_GRACE_MS) this.done.delete(k);
+        if (!r || r.reply_owed || r.state !== d.state || now - d.at > DONE_GRACE_MS) this.done.delete(k);
+      }
+      for (const r of fresh) {
+        const k = keyOf(r);
+        const old = this.reads.get(k);
+        if (r.reply_owed && old?.status === 'ok' && old.arrival !== r.reply_owed.latest) this.reads.delete(k);
       }
       this.rows = fresh;
       this.error = null;
@@ -226,6 +237,7 @@ export class MailQueue {
     const text = await res.text();
     if (!res.ok) throw new Error(text.trim() || `HTTP ${res.status}`);
     this.failed.delete(keyOf(row));
+    if (row.reply_owed) return;
     this.done.set(keyOf(row), { state: row.state, at: Date.now(), inbox: !!row.fromInbox });
   }
 
@@ -240,6 +252,10 @@ export class MailQueue {
     // the row had gone. Refuse now and say why, instead.
     if (items.some((it) => !verbWorksOn(it.verb, it.row, this.storeKeys))) {
       this.say(UNSEEN);
+      return false;
+    }
+    if (items.some(({ row, verb }) => row.reply_owed && !DRAFTING.has(verb))) {
+      this.say('A reply is still owed. Open the linked task or drop it first.');
       return false;
     }
     const drafts = items.filter((it) => DRAFTING.has(it.verb)).length;
@@ -290,7 +306,7 @@ export class MailQueue {
       fetch(`/api/mail/read?${q}`)
         .then(async (res) => {
           const text = await res.text();
-          this.reads.set(keyOf(row), res.ok ? { status: 'ok', text, at: Date.now() } : { status: 'error', text: text.trim() });
+          this.reads.set(keyOf(row), res.ok ? { status: 'ok', text, at: Date.now(), arrival: row.reply_owed?.latest } : { status: 'error', text: text.trim() });
           // Insertion order is age: drop the oldest finished reads past the
           // cap — never the thread on screen, which would sit on "reading…".
           const keep = this.keepKey();

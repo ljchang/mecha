@@ -66,6 +66,10 @@ export const SHAPES = [
 // Mirror capture::lane_of for moves and as a second check on server offers.
 export function defaultLane(t) {
   const mail = t.captured_from?.kind === 'mail';
+  if (mail && t.reply_owed?.task && t.reply_owed.task === t.id) {
+    const waiting = !t.reply_owed.returned || (t.reply_owed.returned === 'late' && !t.reply_owed.ready);
+    return waiting && ['mecha', 'shared'].includes(t.lane) ? t.lane : 'yours';
+  }
   if (t.shape === 'look-up' && !mail) return 'mecha';
   if (['reach-someone', 'assemble-and-draft'].includes(t.shape) && (!mail || isHarnessMailName(t.name))) return 'shared';
   return 'yours';

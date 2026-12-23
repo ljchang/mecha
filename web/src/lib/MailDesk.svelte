@@ -6,7 +6,8 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { apiFetch as fetch } from './api.js';
   import { parseThread } from './mail-thread.js';
-  import { LANES, laneOf, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups, batchKeyVerb, askIsEmpty, askRefusal, askKey, isTyping } from './mail-desk.js';
+  import ReplyAfter from './ReplyAfter.svelte';
+  import { replyLabel, LANES, laneOf, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups, batchKeyVerb, askIsEmpty, askRefusal, askKey, isTyping } from './mail-desk.js';
   import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN, DRAFT_NOTE } from './mail-queue.svelte.js';
   import MailFiles from './MailFiles.svelte';
   import ThreadDrafts from './ThreadDrafts.svelte';
@@ -719,9 +720,10 @@
                     <span class="age">{ageOf(r.date)}</span>
                   </span>
                   <span class="subject">{r.subject || r.summary}</span>
+                  {#if r.reply_owed}<span class="owed">{replyLabel(r.reply_owed)}</span>{/if}
                   <span class="line3">
                     <span class="summary">{r.subject && r.summary !== r.subject ? r.summary : ''}</span>
-                    {#if r.proposed && r.proposed !== 'none'}
+                    {#if !r.reply_owed && r.proposed && r.proposed !== 'none'}
                       <span class="prop p-{r.proposed}">{i === at && !bulk ? '⏎ ' : ''}{(CHIP[r.proposed] ?? VERB_LABEL[r.proposed] ?? r.proposed).toLowerCase()}</span>
                     {/if}
                   </span>
@@ -791,6 +793,9 @@
               {#each cur.tags ?? [] as tag}<span class="chip">#{tag}</span>{/each}
               {#if rulesOn}<button class="ghost small makerule" onclick={() => makeRule(cur)}>Make a rule…</button>{/if}
             </div>
+            {#key keyOf(cur)}
+              {#if cur.reply_owed || cur.reply_line}<ReplyAfter row={cur} reload={q.load} />{/if}
+            {/key}
             {#if failed.has(keyOf(cur))}
               <div class="warn">The last action on this thread failed: {failed.get(keyOf(cur))}</div>
             {/if}
@@ -808,7 +813,7 @@
               <div class="empty">reading the thread…</div>
             {:else}
               {#key keyOf(cur)}
-                <ThreadDrafts thread={cur} messages={parsed?.messages ?? []} read={curRead} live={q.draftThreads} session={q.draftSession(cur)}>
+                <ThreadDrafts thread={cur} messages={parsed?.messages ?? []} read={curRead} live={q.draftThreads} session={q.draftSession(cur)} onSent={q.load}>
                   {#snippet children(m, mi)}
                     {#if m}
                       <article>
@@ -849,16 +854,20 @@
             </div>
           {:else}
             <div class="actions">
-              <button onclick={accept} disabled={!acceptVerb(cur) && targets.length < 2}><kbd>⏎</kbd>{acceptVerb(cur) ? VERB_LABEL[acceptVerb(cur)] : 'Accept'}</button>
-              <button onclick={() => run('archive')}><kbd>a</kbd>Archive</button>
-              <button onclick={() => run('trash')}><kbd>⌫</kbd>Trash</button>
+              {#if cur.reply_owed}
               <button onclick={() => ask('reply', 'Steer the reply (optional) — Enter to draft', 'decline politely; ask for the deadline')}><kbd>r</kbd>Reply</button>
-              <button onclick={() => run('task')}><kbd>t</kbd>Task</button>
-              <button onclick={() => run('schedule')} title="Adds the thread's date and time to your calendar as a private hold, made directly; name people with ⇧S and it drafts an invitation for review instead"><kbd>s</kbd>Add to calendar</button>
-              <button onclick={() => ask('forward', 'Forward to, and a covering line', 'FYI — the one I mentioned', { wantTo: true })}><kbd>f</kbd>Forward</button>
-              <button onclick={() => ask('needs-info', 'What are you waiting for?', 'their dates, before I can book', { required: true })}><kbd>p</kbd>Park</button>
-              <button onclick={() => run('dismiss')}><kbd>d</kbd>Dismiss</button>
-              <button onclick={askSpam}><kbd>!</kbd>Spam</button>
+              {:else}
+                <button onclick={accept} disabled={!acceptVerb(cur) && targets.length < 2}><kbd>⏎</kbd>{acceptVerb(cur) ? VERB_LABEL[acceptVerb(cur)] : 'Accept'}</button>
+                <button onclick={() => run('archive')}><kbd>a</kbd>Archive</button>
+                <button onclick={() => run('trash')}><kbd>⌫</kbd>Trash</button>
+                <button onclick={() => ask('reply', 'Steer the reply (optional) — Enter to draft', 'decline politely; ask for the deadline')}><kbd>r</kbd>Reply</button>
+                <button onclick={() => run('task')}><kbd>t</kbd>Task</button>
+                <button onclick={() => run('schedule')} title="Adds the thread's date and time to your calendar as a private hold, made directly; name people with ⇧S and it drafts an invitation for review instead"><kbd>s</kbd>Add to calendar</button>
+                <button onclick={() => ask('forward', 'Forward to, and a covering line', 'FYI — the one I mentioned', { wantTo: true })}><kbd>f</kbd>Forward</button>
+                <button onclick={() => ask('needs-info', 'What are you waiting for?', 'their dates, before I can book', { required: true })}><kbd>p</kbd>Park</button>
+                <button onclick={() => run('dismiss')}><kbd>d</kbd>Dismiss</button>
+                <button onclick={askSpam}><kbd>!</kbd>Spam</button>
+              {/if}
             </div>
           {/if}
         {:else}
@@ -938,7 +947,7 @@
       <div class="helpgrid">
         <div><div class="kicker">Move</div>
           <p><kbd>↑↓</kbd> <kbd>j</kbd> <kbd>k</kbd> previous / next</p>
-          <p><kbd>1</kbd>–<kbd>5</kbd> lanes</p>
+          <p><kbd>1</kbd>–<kbd>6</kbd> lanes</p>
           <p><kbd>/</kbd> filter · <kbd>g</kbd> <kbd>s</kbd> sweep · <kbd>g</kbd> <kbd>i</kbd> plain inbox</p></div>
         <div><div class="kicker">Decide</div>
           <p><kbd>⏎</kbd> accept the suggestion</p>
@@ -998,6 +1007,7 @@
 </div>
 
 <style>
+  .owed { display: block; font-size: 13px; color: var(--accent-300); white-space: normal; overflow-wrap: anywhere; }
   .desk {
     flex: 1;
     min-height: 0;

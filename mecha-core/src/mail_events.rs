@@ -35,12 +35,20 @@ use serde::{Deserialize, Serialize};
 pub const CLASSIFIED: &str = "classified";
 /// A reply to the thread was sent by releasing an outbox draft.
 pub const REPLIED: &str = "replied";
+pub const REPLY_OWED: &str = "reply_owed";
+pub const REPLY_RETURNED: &str = "reply_returned";
+pub const REPLY_SENT: &str = "reply_sent";
+pub const REPLY_DROPPED: &str = "reply_dropped";
 pub const REQUEST_SENT: &str = "request_sent";
 pub const ANSWER_ARRIVED: &str = "answer_arrived";
 
 /// One line of the log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
     /// The line format's version.
@@ -106,6 +114,8 @@ impl Line {
     ) -> Line {
         Line {
             v: 1,
+            task: None,
+            reason: None,
             message_id: None,
             event: CLASSIFIED.to_string(),
             at: at.to_string(),
@@ -134,6 +144,8 @@ impl Line {
     ) -> Line {
         Line {
             v: 1,
+            task: None,
+            reason: None,
             message_id: None,
             event: REPLIED.to_string(),
             at: at.to_string(),
@@ -192,6 +204,7 @@ pub struct Counts {
     pub replied: BTreeMap<String, usize>,
     /// Lines whose event this build does not know.
     pub unknown_events: usize,
+    pub reply_events: BTreeMap<String, usize>,
     pub request_sent: usize,
     pub answer_arrived: usize,
     pub unreadable: usize,
@@ -244,6 +257,9 @@ impl Kept {
                     };
                     *c.replied.entry(word).or_default() += 1;
                 }
+                REPLY_OWED | REPLY_RETURNED | REPLY_SENT | REPLY_DROPPED => {
+                    *c.reply_events.entry(line.event.clone()).or_default() += 1;
+                }
                 REQUEST_SENT => c.request_sent += 1,
                 ANSWER_ARRIVED => c.answer_arrived += 1,
                 _ => c.unknown_events += 1,
@@ -287,7 +303,7 @@ impl Store {
     /// Append lines, in one write. The directory and file are the owner's
     /// alone, like the triage store beside them.
     pub fn append(&self, lines: &[Line]) -> Result<()> {
-        use std::io::Write;
+        use std::io::{Read, Seek, SeekFrom, Write};
         if lines.is_empty() {
             return Ok(());
         }
@@ -297,7 +313,7 @@ impl Store {
             .context("the mail events file has no directory")?;
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         let mut options = std::fs::OpenOptions::new();
-        options.create(true).append(true);
+        options.create(true).read(true).append(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -318,9 +334,18 @@ impl Store {
             text.push_str(&serde_json::to_string(line)?);
             text.push('\n');
         }
-        options
-            .open(&self.file)
-            .and_then(|mut f| f.write_all(text.as_bytes()))
+        let mut file = options.open(&self.file)?;
+        // A killed append can leave a partial last line. Keep it for
+        // diagnosis and make the retry independently readable.
+        if file.metadata()?.len() != 0 {
+            let mut last = [0];
+            file.seek(SeekFrom::End(-1))?;
+            file.read_exact(&mut last)?;
+            if last[0] != b'\n' {
+                text.insert(0, '\n');
+            }
+        }
+        file.write_all(text.as_bytes())
             .with_context(|| format!("writing {}", self.file.display()))
     }
 

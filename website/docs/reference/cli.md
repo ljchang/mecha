@@ -1085,6 +1085,10 @@ error, never a guess.
 | `schedule` | `--note <TEXT>` | put what the thread announces on your own calendar. Nobody is invited unless the note names them — "invite Priya too" |
 | `calendars` | `--account <NAME>` / `--json` | every account's calendars, with write access noted |
 | `task` | `--name` / `--due` / `--context` / `--project` | By default the name uses the sender's address, arrival date and request type when available. `--name` supplies your own words. The deadline defaults to the one found in the mail and the context to `@email`. The parent project must already exist on the graph. |
+| `reply-after <THREAD>` | `--first <LINE>` / `--who <me\|mecha\|both>` / `--due YYYY-MM-DD` | Create or reuse an open mail task. Defaults to Me and a fixed line for the request type. The date is optional. Start work separately on the board. |
+| `work-done <THREAD>` | `--account <NAME>` | Return the thread to Needs you and keep the task open until you send. Also works via `tasks set <ID> --status done`. |
+| `replied-elsewhere <THREAD>` | `--account <NAME>` | Record an outside reply and close the task and thread. |
+| `drop-reply <THREAD>` | `--account <NAME>` | Drop the task and put the thread back in Needs you. |
 | `needs-info` | `--missing <TEXT>` | what you are waiting for, in your own words |
 | `correct` | `--bucket` / `--urgency` / `--proposed` / `--request-type` / `--deadline` | field-level; `none` clears a field |
 | `reflect` | `--dry-run` | turn corrections into `triage`-domain reflections |
@@ -1116,6 +1120,7 @@ mecha mail show 3f2a1b7c
 mecha mail reply 3f2a1b7c --note "decline politely"
 mecha mail correct 3f2a1b7c --bucket respond --urgency today
 mecha mail task 3f2a1b7c --due +3d
+mecha mail reply-after 3f2a1b7c --who both --first "Check the room" --due 2027-01-08
 mecha mail reflect --dry-run
 mecha-mail corpus --since 2026-07-01 --account campus && mecha mail score --account campus
 mecha mail events                                 # counts: threads classified, replies sent through mecha

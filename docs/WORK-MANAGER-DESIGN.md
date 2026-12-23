@@ -1113,6 +1113,11 @@ that design, it says so, and it is built once.
    (W9). This is the Needs you section
    of the Autopilot design's step 5, and Pause all.
 8. **Reply owed.**
+   **2026-12-23.** Built §9 through the final send. Reply after links
+   one open task to a thread. Start is the owner's tap. Work done or a
+   staged reply brings it back, as does a missed date, once. Sending,
+   recording an outside reply or dropping the task ends the obligation.
+   The holding reply and nudge remain later work.
 9. **Projects**: create, rank, label by structure, the project's view,
    the checklist layout. With them, the `list-item` shape, and the log
    lines for a label applied and corrected.

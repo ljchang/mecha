@@ -67,17 +67,20 @@
       error = String(e?.message ?? e);
     }
     await loadQuestions();
-    if (planId && !left && initial === PLAN_VIEW && data && questions && !error) {
-      const q = questions.find((q) => q.id === planId && q.kind === 'plan');
-      const task = q && data.items.find((t) => t.id === q.task);
+    if (planId && !left && initial === PLAN_VIEW && data && (planId.task || (questions && !error))) {
+      const q = questions?.find((q) => q.id === planId && q.kind === 'plan');
+      const task = data.items.find((t) => t.id === (planId.task ?? q?.task));
       if (task) {
         // A task can have moved since the run parked.
         const list = filters.find(([, matches]) => matches(task))?.[0] ?? 'waiting';
         if (filter !== list) change({ list, whose: 'both' }, true);
-        preferredQuestion = planId;
+        preferredQuestion = q?.id ?? null;
         selected = task.id;
         cursor = { id: task.id, index: 0 };
         loadPlan(task);
+        if (planId.task) {
+          requestAnimationFrame(() => document.querySelector('.cardhead[aria-expanded="true"]')?.scrollIntoView({ block: 'start' }));
+        }
       }
     }
   }
@@ -363,6 +366,10 @@
       return;
     }
     delete problems[t.id];
+    if (t.reply_owed && status === 'done') {
+      setStatus(t.id, status);
+      return;
+    }
     if (heldTask) commitHeldTask();
     heldTask = { id: t.id, name: taskTitle(t).title, status, timer: setTimeout(commitHeldTask, HOLD_MS) };
     if (selected === t.id) selected = null;
@@ -707,7 +714,7 @@
         c?.project,
       ].filter(Boolean);
       closureNote = parts.length ? `${task}: ${parts.join(' · ')}` : null;
-      if (selected === task) selected = null;
+      if (selected === task && !(status === 'done' && data?.items?.find(t => t.id === task)?.reply_owed)) selected = null;
       await load();
     } catch (e) {
       problems[task] = String(e?.message ?? e);

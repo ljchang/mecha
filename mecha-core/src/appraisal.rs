@@ -1375,6 +1375,12 @@ pub fn of_session(
     // the same board row's session, the one whose work the lost closure
     // accepted; there is no stored `+0.5` to withdraw.
     for c in records.closures {
+        if !matches!(
+            c.actor,
+            crate::closure::Actor::Owner | crate::closure::Actor::OwnerApproved
+        ) {
+            continue;
+        }
         if !c.sessions.iter().any(|s| s == session_id) {
             continue;
         }
@@ -4428,6 +4434,8 @@ mod owner_verdict_tests {
 
     #[test]
     fn a_done_closure_signs_half_and_its_reopen_signs_minus_one_and_withdraws_it() {
+        let mut observed = close("task-reply", "done", S);
+        observed.actor = Actor::Harness;
         let kept = close("task-kept", "done", S);
         let undone = close("task-undone", "done", S);
         let undoing = reopen(&undone);
@@ -4436,6 +4444,7 @@ mod owner_verdict_tests {
         let undrop = reopen(&dropped_reopened);
         let elsewhere = close("task-other", "done", "20260925T090000-bram");
         let closures = vec![
+            observed,
             kept,
             undone,
             undoing.clone(),
