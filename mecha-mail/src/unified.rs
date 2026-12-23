@@ -1744,7 +1744,9 @@ fn attachment_file_name(a: &Attachment) -> String {
 /// (review of #973, pass 2).
 fn forward_failed(e: MailError) -> Reply {
     match e {
-        MailError::InvalidInput(why) => Reply::refused(format!("nothing was forwarded: {why}")),
+        MailError::InvalidInput(why) | MailError::NotSent(why) => {
+            Reply::refused(format!("nothing was forwarded: {why}"))
+        }
         other if refused_delivery(&other) => {
             Reply::refused(format!("nothing was forwarded: {other}"))
         }

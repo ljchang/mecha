@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A forward from Outlook whose confirmation is lost stays in Sent.**
+  mecha deleted that message and then asked you to check Sent for it. Now
+  nothing is deleted once sending has begun, and a forward that fails
+  before it says nothing was sent.
+
 - **mecha can set a wait for a time without guessing where the time goes.**
   Each kind of task wait now has its own named field, and a refusal names
   the field. A check whose result changes by itself, such as one that
