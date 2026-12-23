@@ -33,6 +33,7 @@ pub mod definition;
 mod entry;
 pub mod fetch;
 pub mod month;
+pub mod passkey;
 pub mod proto;
 pub mod relay;
 mod seal;
