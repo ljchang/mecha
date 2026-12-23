@@ -37,6 +37,9 @@ use crate::site::signin::{Form, Reading, Values};
 use crate::site::view::{Place, View};
 use crate::totp::Seed;
 
+/// How long one step may work, under what the client waits (`SIGNING`) with
+/// room for closing the site.
+const WORK: Duration = Duration::from_secs(80);
 /// How many pages one sign-in may go through.
 const STEPS: usize = 5;
 /// How long a page has to become the next one.
@@ -99,12 +102,20 @@ impl Attempt {
         match self.view.check().await {
             Ok(None) => Next::SignedIn,
             Ok(Some(_)) => match self.view.read_sign_in().await {
-                Ok(reading) if !reading.fields.is_empty() => Next::Choose(reading),
+                Ok(reading) if self.worth_asking(&reading) => Next::Choose(reading),
                 Ok(_) => Next::Owner("the site shows nothing to sign in with".into()),
                 Err(e) => Next::Owner(format!("the site's page could not be read: {e:#}")),
             },
             Err(e) => Next::Owner(format!("the site did not open: {e:#}")),
         }
+    }
+
+    /// A page with nothing to fill in may lead to the sign-in, until a
+    /// secret is typed. After that it may be the owner's account, where
+    /// nothing is pressed.
+    fn worth_asking(&self, reading: &Reading) -> bool {
+        let before = !self.password_given && !self.code_given;
+        !reading.fields.is_empty() || (before && !reading.presses.is_empty())
     }
 
     /// Whether what `form` asks for may be given at all, before any of it is
@@ -123,9 +134,12 @@ impl Attempt {
     }
 
     /// Fills in what was chosen and waits for what comes of it. An empty
-    /// choice says the page is not one to sign in on.
+    /// choice says the page is not one to sign in on, and only a press that
+    /// it leads to one.
     pub(crate) async fn choose(&mut self, before: &Reading, form: &Form, login: &Login) -> Next {
-        if form.name.or(form.password).or(form.code).is_none() {
+        let typed = form.name.or(form.password).or(form.code).is_some();
+        let leads_on = form.press.is_some() && !self.password_given && !self.code_given;
+        if !typed && !leads_on {
             return self
                 .settle("this page is not one the vault can sign in on")
                 .await;
@@ -157,7 +171,7 @@ impl Attempt {
                 return Next::SignedIn;
             }
             let now = self.view.read_sign_in().await.ok();
-            let now = now.filter(|r| !r.fields.is_empty() && r != before);
+            let now = now.filter(|r| self.worth_asking(r) && r != before);
             // Twice the same: a page still being put together is not asked
             // about half made.
             match now {
@@ -165,8 +179,12 @@ impl Attempt {
                 other => last = other,
             }
         }
-        self.settle("the password may be wrong, or it wants something only you can do")
-            .await
+        self.settle(if self.password_given || self.code_given {
+            "the password may be wrong, or it wants something only you can do"
+        } else {
+            "its sign-in did not go on from there"
+        })
+        .await
     }
 
     /// Asks the page the site starts at, which has the last word.
@@ -185,7 +203,8 @@ impl Attempt {
 
 /// What is stored for a site and approved. A value rests only while this is
 /// what it was tried with: a code's key added since is reason to try again.
-type Stored = Vec<Digest>;
+/// None is not known, which is no reason to.
+type Stored = Option<Vec<Digest>>;
 
 /// What an attempt took out of the store, and what there was.
 #[derive(Default)]
@@ -223,9 +242,10 @@ impl Signings {
     fn rests(&self, entry: &Digest, stored: &Stored) -> bool {
         let mut failed = self.failed.lock().unwrap_or_else(|e| e.into_inner());
         failed.retain(|(_, _, at)| at.elapsed() < REST);
+        let unchanged = |with: &Stored| with == stored || with.is_none() || stored.is_none();
         failed
             .iter()
-            .any(|(e, with, _)| e == entry && with == stored)
+            .any(|(e, with, _)| e == entry && unchanged(with))
     }
 
     /// An attempt is over and its site did not say it was signed in. Only
@@ -242,6 +262,13 @@ impl Signings {
             );
         }
     }
+}
+
+/// What a site is given to answer in, so whoever asked is still there when
+/// it has not.
+async fn in_time(began: Instant, next: impl std::future::Future<Output = Next>) -> Next {
+    let next = tokio::time::timeout_at(began + WORK, next).await;
+    next.unwrap_or_else(|_| Next::Owner("the site took too long to answer".into()))
 }
 
 fn busy() -> Response {
@@ -286,8 +313,14 @@ impl Service {
                 .into_iter()
                 .filter_map(|kind| {
                     let handle = Handle::new(&site.name, kind).ok()?;
-                    let approved = crate::service::approved_for(definitions, &handle).ok()?;
-                    Some(store.usable(&handle, &approved).ok()?.binding())
+                    let usable = crate::service::approved_for(definitions, &handle)
+                        .and_then(|approved| store.usable(&handle, &approved));
+                    match usable {
+                        Ok(entry) => Some(Some(entry.binding())),
+                        Err(crate::store::Refusal::Unreadable(_)) => Some(None),
+                        // There is none, or it is not approved.
+                        Err(_) => None,
+                    }
                 })
                 .collect()
         })
@@ -362,6 +395,7 @@ impl Service {
                 step: Step::Owner { why },
             };
         }
+        let began = Instant::now();
         let place = Place::of(&site);
         let attempt = match opener(site.clone(), place).await {
             Ok(view) => Attempt::of(view),
@@ -372,7 +406,7 @@ impl Service {
                 };
             }
         };
-        let next = attempt.begin().await;
+        let next = in_time(began, attempt.begin()).await;
         let tried = Tried {
             stored: self.stored(&site),
             ..Default::default()
@@ -402,7 +436,10 @@ impl Service {
             held.tried.taken.extend(&login.entries);
         }
         let next = match login {
-            Ok(login) => held.attempt.choose(&held.reading, form, &login).await,
+            Ok(login) => {
+                let next = held.attempt.choose(&held.reading, form, &login);
+                in_time(Instant::now(), next).await
+            }
             Err(why) => Next::Owner(why),
         };
         self.keep(&mut slot, held.tried, held.site, held.attempt, next)
@@ -559,7 +596,7 @@ mod tests {
     async fn a_password_that_failed_rests_and_another_does_not() {
         let signings = Signings::default();
         let (old, new) = (Digest::of(b"old"), Digest::of(b"new"));
-        let with = vec![old];
+        let with = Some(vec![old]);
         let at = Instant::now();
         signings
             .failed
@@ -567,8 +604,75 @@ mod tests {
             .unwrap()
             .push((old, with.clone(), at));
         assert!(signings.rests(&old, &with) && !signings.rests(&new, &with));
-        assert!(!signings.rests(&old, &vec![old, new]), "a code was added");
+        assert!(
+            !signings.rests(&old, &Some(vec![old, new])),
+            "a code was added"
+        );
+        assert!(signings.rests(&old, &None), "what is stored is not known");
         tokio::time::advance(REST).await;
         assert!(!signings.rests(&old, &with));
+    }
+
+    /// A link is followed to the sign-in, and once a secret is typed a page
+    /// with nothing to fill in is not pressed on: it may be the account.
+    #[tokio::test(start_paused = true)]
+    async fn nothing_is_pressed_where_the_owner_may_be_signed_in() {
+        let script = Script::default();
+        let page = |document: &str, fields: serde_json::Value| {
+            Some(json!({
+                "document": document, "title": document, "origin": "https://login.acme.example",
+                "fields": fields, "presses": ["Delete everything"],
+            }))
+        };
+        *script.page.lock().unwrap() = page("start", json!([]));
+        let mut attempt = attempt(&script).await;
+        let Next::Choose(start) = attempt.begin().await else {
+            panic!("a page with a link is asked about");
+        };
+        let press = Form {
+            press: Some(0),
+            ..Form::default()
+        };
+        let moves_on = |to| async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            *script.page.lock().unwrap() = to;
+        };
+        let pressed = || {
+            let all = script.was_asked("Runtime.callFunctionOn");
+            all.len()
+        };
+        let form = page("form", json!([{ "kind": "password" }]));
+        let login = login();
+        let (next, ()) = tokio::join!(attempt.choose(&start, &press, &login), moves_on(form));
+        let Next::Choose(asks) = next else {
+            panic!("the form it leads to is asked about");
+        };
+        assert_eq!(pressed(), 1);
+        let password = Form {
+            password: Some(0),
+            press: Some(0),
+            ..Form::default()
+        };
+        let account = page("account", json!([]));
+        let (next, ()) = tokio::join!(attempt.choose(&asks, &password, &login), moves_on(account));
+        assert!(
+            matches!(next, Next::Owner(_)),
+            "it asked what to press there"
+        );
+        let before = pressed();
+        assert!(matches!(
+            attempt.choose(&start, &press, &login).await,
+            Next::Owner(_)
+        ));
+        assert_eq!(pressed(), before);
+    }
+
+    /// A site that hangs is an answer, before the client stops waiting.
+    #[tokio::test(start_paused = true)]
+    async fn a_step_ends_while_the_asker_still_waits() {
+        let began = Instant::now();
+        let next = in_time(began, std::future::pending()).await;
+        assert!(matches!(next, Next::Owner(why) if why.contains("too long")));
+        assert!(began.elapsed() + Duration::from_secs(30) < crate::client::SIGNING);
     }
 }

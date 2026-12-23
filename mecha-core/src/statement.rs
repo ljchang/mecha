@@ -544,28 +544,50 @@ fn relay_entry(config: &crate::config::Config) -> Option<&crate::config::McpServ
         .find(|m| !m.disabled && m.from_operator && FirstParty::of(m) == Some(FirstParty::Vault))
 }
 
-/// One of the vault's harness-only methods: the relay is started for
-/// the one question and closed after it. What a relay answers to a
-/// failure is the vault's closed words (`mecha-vault`'s `failed`), which
-/// are kept; anything else is said as not reaching it.
+/// The vault's relay, started for one errand and closed after it. What a
+/// relay answers to a failure is the vault's closed words (`mecha-vault`'s
+/// `failed`), which are kept; anything else is said as not reaching it.
+pub(crate) struct Vault(std::sync::Arc<crate::mcp::McpClient>);
+
+impl Vault {
+    pub(crate) async fn open(config: &crate::config::Config) -> Result<Vault, String> {
+        let entry = relay_entry(config).ok_or_else(|| {
+            "no [[mcp]] entry runs the vault's relay; `mecha features enable invoices` writes it"
+                .to_string()
+        })?;
+        let sandbox = crate::sandbox::Sandbox::new(config.sandbox.clone());
+        // The relay reads and writes no file, so where it is started is
+        // nowhere in particular.
+        crate::mcp::McpClient::connect(entry, &sandbox, &std::env::temp_dir())
+            .await
+            .map(Vault)
+            .map_err(|e| format!("the vault's relay did not start: {e}"))
+    }
+
+    pub(crate) async fn ask(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let answer = self.0.harness_request(method, params).await;
+        answer.map_err(|e| format!("the vault did not answer: {e}"))
+    }
+
+    pub(crate) async fn close(self) {
+        let _ = self.0.close().await;
+    }
+}
+
+/// One question, by one of the vault's harness-only methods.
 async fn ask_vault(
     config: &crate::config::Config,
     method: &str,
     params: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    let entry = relay_entry(config).ok_or_else(|| {
-        "no [[mcp]] entry runs the vault's relay; `mecha features enable invoices` writes it"
-            .to_string()
-    })?;
-    let sandbox = crate::sandbox::Sandbox::new(config.sandbox.clone());
-    // The relay reads and writes no file, so where it is started is
-    // nowhere in particular.
-    let client = crate::mcp::McpClient::connect(entry, &sandbox, &std::env::temp_dir())
-        .await
-        .map_err(|e| format!("the vault's relay did not start: {e}"))?;
-    let answer = client.harness_request(method, params).await;
-    let _ = client.close().await;
-    answer.map_err(|e| format!("the vault did not answer: {e}"))
+    let vault = Vault::open(config).await?;
+    let answer = vault.ask(method, params).await;
+    vault.close().await;
+    answer
 }
 
 /// The approved vendors and the text a statement shows for each.

@@ -411,7 +411,7 @@ async fn signing_in() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
                         ("", "<p>Signed in as Me@example.org</p>".to_string())
                     }
                     "/home" if host.starts_with("steps.") => {
-                        ("Location: /steps\r\n", String::new())
+                        ("", r#"<p>Welcome</p><button>Accept</button><a href="/steps">Sign in</a>"#.into())
                     }
                     "/home" => ("Location: /login\r\n", String::new()),
                     // A name, then a password on the same page, then a code.
@@ -761,7 +761,25 @@ async fn a_sign_in_in_steps_ends_signed_in_or_with_the_owner() {
                 Next::SignedIn => break "signed in".to_string(),
                 Next::Owner(why) => break why,
             };
-            let name = reading.fields[0].name.clone();
+            // The start page has nothing to fill in, and a link.
+            let Some(first) = reading.fields.first() else {
+                assert_eq!(reading.presses[1].text, "Sign in");
+                let form = Form {
+                    press: Some(1),
+                    ..Form::default()
+                };
+                asked.push("link".into());
+                let login = Login {
+                    entries: vec![],
+                    origins: vec!["https://elsewhere.example".into()],
+                    name: String::new(),
+                    password: None,
+                    code: None,
+                };
+                next = attempt.choose(&reading, &form, &login).await;
+                continue;
+            };
+            let name = first.name.clone();
             let mut form = Form {
                 press: Some(0),
                 ..Form::default()
@@ -786,10 +804,10 @@ async fn a_sign_in_in_steps_ends_signed_in_or_with_the_owner() {
         };
         attempt.end().await.unwrap();
         if password == "wrong" {
-            assert_eq!(asked, ["user", "pass", "user", "pass"], "{end}");
+            assert_eq!(asked, ["link", "user", "pass", "user", "pass"], "{end}");
             assert!(end.contains("may be wrong"), "{end}");
         } else {
-            assert_eq!(asked, ["user", "pass", "otp"], "{end}");
+            assert_eq!(asked, ["link", "user", "pass", "otp"], "{end}");
             assert_eq!(end, "signed in");
         }
     }

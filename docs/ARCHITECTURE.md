@@ -4630,9 +4630,9 @@ file as a part mecha's saving code takes (a `resource` with a `blob`
 and mecha's file-name key), under `<vendor>-<month>-<id>.pdf`, every
 part of it checked; a vendor that failed is a line, and only a refusal
 of the whole call (no need list, a vault that cannot be reached) is an
-error result, with the vault's closed word in it. **Three methods are
+error result, with the vault's closed word in it. **Five methods are
 mecha's own code's and are not tools** (`mecha/vault/need`, `saved`,
-`vendors`): a model reaches a server only through the tools it lists,
+`vendors`, `sign-in`, `sign-in/with`): a model reaches a server only through the tools it lists,
 and these are not listed. Each file part carries, beside its name, the
 object to hand back to `saved` once the file is written. `vendors`
 answers the vendors whose definition is the one their entry is approved
@@ -4706,9 +4706,10 @@ whose marks do not read (`check_statements`), since no mail can be
 marked for it until the file is fixed; it reads files only, and never
 asks the vault whether its list is the same. Both routes are the owner's door
 (`Owner::Of(Feature::Invoices)`); the relay is the one in the global
-config. **mecha's own code speaks to the relay here, and only two
-methods** (`McpClient::harness_request`, `effect::harness_methods`:
-`mecha/vault/vendors` and `mecha/vault/need`): the method must be on
+config. **mecha's own code speaks to the relay here, and only by the
+methods on its table** (`McpClient::harness_request`,
+`effect::harness_methods`; this page sends `mecha/vault/vendors` and
+`mecha/vault/need`): the method must be on
 mecha's table for a server it recognised as its own, so no other
 server is ever sent one, and no tool reaches either.
 
@@ -4892,7 +4893,17 @@ not break. Only the live view opens a site; mecha has no tool for one yet.
   for the site changes (a password that was right, where the code was
   missing, is tried again once there is a code). Opening the live view ends
   a sign-in that is waiting. Every way out
-  closes the browser. mecha does not ask yet.
+  closes the browser.
+  A start page with nothing to fill in may be pressed on, to follow its link
+  to the sign-in, and only before a password or a code is typed: after that
+  the page may be the owner's account.
+- **mecha's half is `mecha-core/src/site_signin.rs`**, by two of the relay's
+  methods that are no tools. A quarantined pass sees the labels as quoted
+  data and answers four numbers, each a place in the list it was shown. A
+  number not on the page, one field given two jobs, or a password aimed at a
+  field that shows its text is no answer, and then an empty choice is sent,
+  so the vault closes the site at once. `mecha sites sign-in <site>` is the
+  owner's way to run it. No run starts one yet.
 - **A code from a seed** is `totp.rs`: a setup key or an `otpauth://totp/`
   address, checked against RFC 6238's own table.
 - **The browser modules are compiled, not linked.** `site/mod.rs` names

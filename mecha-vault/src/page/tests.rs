@@ -1234,3 +1234,78 @@ async fn a_site_is_signed_in_to_only_with_what_the_owner_approved() {
         assert!(!site.service.may(OWNER + 1, &request));
     }
 }
+
+/// As mecha asks: the relay's two methods, over the vault's own socket.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_goes_through_the_relay_and_the_socket() {
+    let tmp = tempfile::tempdir().unwrap();
+    let script = crate::site::view::tests::Script::default();
+    *script.page.lock().unwrap() = Some(json!({
+        "origin": "https://acme.example", "fields": [{ "kind": "password", "label": "Password" }],
+        "presses": ["Sign in"],
+    }));
+    use std::os::unix::fs::MetadataExt;
+    // Root may ask anything, and the owner must be someone else.
+    let me = std::fs::metadata(tmp.path()).unwrap().uid();
+    let store = Store::open(
+        &tmp.path().join("vault"),
+        Key::from_bytes(&[1; 32]).unwrap(),
+    )
+    .unwrap();
+    let mut door = Door::at(AT).unwrap();
+    door.opener = Some(scripted(&script));
+    let owner = if me == 0 { OWNER } else { me };
+    let service = Service::new(store, owner).unwrap().door(Arc::new(door));
+    service.with_store(|store, _, now| {
+        store
+            .enrol_site(crate::enrolled::tests::acme(), None)
+            .unwrap();
+        let secret = Secret::new(CANARY.as_bytes().to_vec()).unwrap();
+        let entry = password("me@example.org");
+        store.add(entry.clone(), secret, now).unwrap();
+        store
+            .approve(&entry.handle, &crate::service::listed_only(), now)
+            .unwrap();
+    });
+    let socket = tmp.path().join("vault.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    tokio::spawn(crate::service::serve(
+        listener,
+        Arc::new(service),
+        std::future::pending(),
+    ));
+    let ask = |method: &str, params: Value| {
+        let line = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        let (line, socket) = (line.to_string(), socket.clone());
+        async move {
+            let answered = tokio::task::spawn_blocking(move || {
+                let mut out = Vec::new();
+                crate::relay::serve(std::io::Cursor::new(line), &mut out, &socket).unwrap();
+                out
+            });
+            let out = answered.await.unwrap();
+            assert!(!String::from_utf8_lossy(&out).contains(CANARY));
+            serde_json::from_slice::<Value>(&out).unwrap()
+        }
+    };
+    use crate::relay::{SIGN_IN, SIGN_IN_WITH};
+    let said = ask(SIGN_IN, json!({ "site": "acme" })).await;
+    let step = &said["result"];
+    assert_eq!(step["at"], "choose", "{said}");
+    assert_eq!(step["reading"]["fields"][0]["label"], "Password");
+    let turn = step["turn"].clone();
+    for not in [
+        json!({}),
+        json!({ "site": "acme", "origin": "https://x.example" }),
+    ] {
+        assert_eq!(ask(SIGN_IN, not).await["error"]["code"], -32602);
+    }
+    let bad = json!({ "turn": turn, "form": { "password": 0, "text": "x" } });
+    assert_eq!(ask(SIGN_IN_WITH, bad).await["error"]["code"], -32602);
+    script.signed.store(true, Ordering::SeqCst);
+    let form = json!({ "turn": turn, "form": { "password": 0, "press": 0 } });
+    let said = ask(SIGN_IN_WITH, form.clone()).await;
+    assert_eq!(said["result"], json!({ "at": "signed_in" }), "{said}");
+    assert!(script.closed.load(Ordering::SeqCst));
+    assert!(ask(SIGN_IN_WITH, form).await["error"]["message"].is_string());
+}
