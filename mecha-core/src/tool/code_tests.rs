@@ -4870,6 +4870,38 @@ fn tally_wait() -> crate::wait::Wait {
 }
 
 #[tokio::test]
+async fn a_schedule_check_cannot_gain_a_read_after_its_baseline() {
+    use crate::tool::builtin::{FsList, FsRead};
+    let mut agent = agent_over(registry_of(vec![Arc::new(FsRead)]), vec![]);
+    let read: fn(&Value) -> ExternalCall = |_| ExternalCall {
+        kwargs: vec![("path".into(), json!("tally.txt"))],
+        ..calls("fs_read")
+    };
+    std::fs::write(agent.context().tools.workspace.join("tally.txt"), " six ").unwrap();
+    let script = Script::new(vec![read]);
+    agent.enable_code(Arc::new(script.clone()));
+    let (first, ceiling) = agent
+        .run_check("basket", "tally()", Taint::default(), None)
+        .await
+        .unwrap();
+    assert_eq!(first.text, "six");
+    assert!(first.taint.private);
+    agent.registry_mut().insert(Arc::new(FsList));
+    agent
+        .run_check("basket", "tally()", Taint::default(), Some(&ceiling))
+        .await
+        .unwrap();
+    let calls = script.started_with.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    for names in calls.iter() {
+        assert!(names.contains(&"fs_read".to_string()));
+        for banned in ["fs_list", "helpers", "llm_query", "llm_map"] {
+            assert!(!names.iter().any(|name| name == banned));
+        }
+    }
+}
+
+#[tokio::test]
 async fn wait_check_bounds_local_reads_and_cannot_gain_a_tool() {
     use crate::tool::builtin::{FsList, FsRead};
     let mut agent = agent_over(

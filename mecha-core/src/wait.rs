@@ -36,13 +36,25 @@ pub enum Failure {
     Timeout,
     LocalRead,
     Provider,
+    CodeOff,
+    WorkspaceMoved,
     #[serde(other)]
     Unavailable,
 }
 
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.reason())
+    }
+}
+
+impl std::error::Error for Failure {}
+
 impl Failure {
     pub fn reason(self) -> &'static str {
         match self {
+            Self::CodeOff => "Code mode is off.",
+            Self::WorkspaceMoved => "Check workspace moved or is unavailable.",
             Self::Empty => "The check returned no text. End with a nonempty string expression.",
             Self::NotText => "The check must end with a string expression.",
             Self::TooLong => "The check returned more than 512 characters.",
@@ -171,14 +183,8 @@ pub struct Wait {
     changed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     failure: Option<Failure>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    check_tools: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) check_servers: BTreeMap<String, String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    check_workspace: Option<std::path::PathBuf>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) check_roots: Vec<std::path::PathBuf>,
+    #[serde(flatten)]
+    pub(crate) reach: CheckReach,
     #[serde(skip_serializing_if = "Option::is_none")]
     polling: Option<Poll>,
     question: Option<String>,
@@ -326,15 +332,13 @@ impl Wait {
         );
         let mut wait = Self {
             reply,
-            check_workspace: None,
-            check_roots: vec![],
+            reach: CheckReach::default(),
             polling: None,
             program,
             baseline: None,
             changed: None,
             failure: None,
-            check_tools: vec![],
-            check_servers: BTreeMap::new(),
+
             id: uuid::Uuid::new_v4().to_string(),
             kind,
             what,
@@ -377,17 +381,7 @@ impl Wait {
                 "`task` must be the id of another board task, like task-1a2b3c4d."
             ),
             Kind::Check => {
-                ensure!(
-                    !wait.what.trim().is_empty()
-                        && wait.what.chars().count() <= 300
-                        && !wait.what.chars().any(char::is_control)
-                        && !wait.what.contains(['\u{2028}', '\u{2029}']),
-                    "`watching` must say what this checks in one line of 1 to 300 characters."
-                );
-                ensure!(
-                    wait.valid_program().is_some(),
-                    "`program` must hold 1 to {PROGRAM_BYTES} bytes."
-                );
+                validate_check(&wait.what, wait.program.as_deref().unwrap_or_default())?;
             }
             Kind::Unknown => anyhow::bail!("Use a listed wait kind."),
         }
@@ -417,23 +411,13 @@ impl Wait {
             return Ok(BTreeSet::from([r.server.as_str()]));
         }
         let program = self.check_program()?;
-        Ok(self
-            .check_tools
-            .iter()
-            .filter(|n| program.contains(n.as_str()))
-            .filter_map(|n| self.check_servers.get(n).map(String::as_str))
-            .collect())
-    }
-
-    pub(crate) fn permits_check_tool(&self, name: &str, server: Option<&str>) -> bool {
-        self.check_tools.iter().any(|n| n == name)
-            && self.check_servers.get(name).map(String::as_str) == server
+        Ok(self.reach.needed_servers(program))
     }
 
     pub(crate) fn set_baseline(&mut self, reading: Reading) {
         self.taint.merge(reading.taint);
         self.baseline = Some(reading.text);
-        self.check_tools = reading.tools;
+        self.reach.check_tools = reading.tools;
         self.checked = Some(Check {
             at: self.since,
             result: ResultOfCheck::NotYet,
@@ -661,23 +645,7 @@ impl Wait {
         let change = if self.kind == Kind::Reply && self.observed {
             self.reply_opening()
         } else if self.kind == Kind::Check && self.observed {
-            let quote =
-                |s: &Option<String>| serde_json::json!(s).to_string().replace('<', "\\u003c");
-            let data = format!(
-                "Previous result: {}\nNew result: {}",
-                quote(&self.baseline),
-                quote(&self.changed)
-            );
-            let outside = crate::jobs::render(
-                "wait_for",
-                &self.id,
-                crate::tool::ToolOutput::ok(data).from_outside(),
-                &crate::jobs::Terms {
-                    cap: usize::MAX,
-                    ..Default::default()
-                },
-            );
-            format!(" The check's result changed.\n{}\n", outside.content)
+            changed_results(&self.id, self.baseline.as_deref(), self.changed.as_deref())
         } else {
             String::new()
         };
@@ -872,7 +840,7 @@ impl Workflow {
             self.reply_drafts.push(next.what.clone());
         }
         if matches!(next.kind, Kind::Check | Kind::Reply) {
-            next.check_workspace = Some(self.workspace.clone());
+            next.reach.check_workspace = Some(self.workspace.clone());
         }
         if let Some(previous) = &self.wait {
             next.wakes = previous.wakes;
@@ -959,6 +927,7 @@ impl WorkflowStore {
             return Ok(None);
         };
         let workspace = wait
+            .reach
             .check_workspace
             .clone()
             .context("Missing check workspace")?;
@@ -1429,6 +1398,97 @@ fn owner_released(w: &Workflow, wait: &Wait) -> bool {
         })
     })
 }
+
+/// Shared by task waits and schedules. Keep both the validation and the
+/// outside-data boundary identical at the two points of use.
+pub fn validate_check(watching: &str, program: &str) -> Result<()> {
+    ensure!(
+        !watching.trim().is_empty()
+            && watching.chars().count() <= 300
+            && !watching.chars().any(char::is_control)
+            && !watching.contains(['\u{2028}', '\u{2029}']),
+        "`watching` must say what this checks in one line of 1 to 300 characters."
+    );
+    ensure!(
+        !program.trim().is_empty() && program.len() <= PROGRAM_BYTES,
+        "`program` must hold 1 to {PROGRAM_BYTES} bytes."
+    );
+    Ok(())
+}
+
+pub(crate) fn changed_results(id: &str, old: Option<&str>, new: Option<&str>) -> String {
+    let quote = |s: Option<&str>| serde_json::json!(s).to_string().replace('<', "\\u003c");
+    let data = format!(
+        "Previous result: {}\nNew result: {}",
+        quote(old),
+        quote(new)
+    );
+    let outside = crate::jobs::render(
+        "wait_for",
+        id,
+        crate::tool::ToolOutput::ok(data).from_outside(),
+        &crate::jobs::Terms {
+            cap: usize::MAX,
+            ..Default::default()
+        },
+    );
+    format!(" The check's result changed.\n{}\n", outside.content)
+}
+
+/// A later check can lose reads, never acquire new ones.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CheckReach {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    check_tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) check_servers: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    check_workspace: Option<std::path::PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) check_roots: Vec<std::path::PathBuf>,
+}
+
+impl CheckReach {
+    pub fn workspace(&self) -> Option<&std::path::Path> {
+        self.check_workspace.as_deref()
+    }
+    pub fn needed_servers(&self, program: &str) -> BTreeSet<&str> {
+        self.check_tools
+            .iter()
+            .filter(|n| program.contains(n.as_str()))
+            .filter_map(|n| self.check_servers.get(n).map(String::as_str))
+            .collect()
+    }
+
+    pub(crate) fn permits_check_tool(&self, name: &str, server: Option<&str>) -> bool {
+        self.check_tools.iter().any(|n| n == name)
+            && self.check_servers.get(name).map(String::as_str) == server
+    }
+
+    pub(crate) fn capture(
+        ctx: &crate::tool::ToolCtx,
+        checker: &crate::tool::code::Checker,
+        reading: &Reading,
+    ) -> Self {
+        Self {
+            check_workspace: Some(ctx.workspace.clone()),
+            check_roots: ctx
+                .grants
+                .standing_only()
+                .all()
+                .into_iter()
+                .map(|g| g.path)
+                .collect(),
+            check_servers: checker.servers_for(&reading.tools),
+            check_tools: reading.tools.clone(),
+        }
+    }
+}
+
+pub const UNSTABLE_CHECK: &str =
+    "The program gave two different results a second apart, so it would wake you at \
+                 once. Return only the status that matters, with no time or counter in it. To \
+                 wait for a time use kind date.";
 
 #[cfg(test)]
 mod tests {

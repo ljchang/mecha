@@ -32,6 +32,9 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunMarker {
     pub pid: u32,
+    /// Scheduled pre-check, still before model setup.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checking: bool,
     pub started_at: DateTime<Utc>,
     /// The scheduled slot this run is accounting for, when it has one.
     /// Absent for anything a person started by hand.
@@ -110,6 +113,16 @@ impl RunMarkers {
         slot: Option<DateTime<Utc>>,
         session: Option<&str>,
     ) -> Result<()> {
+        self.start(name, slot, session, false)
+    }
+
+    pub(crate) fn start(
+        &self,
+        name: &str,
+        slot: Option<DateTime<Utc>>,
+        session: Option<&str>,
+        checking: bool,
+    ) -> Result<()> {
         crate::create_private_dir(&self.dir)?;
         // **A run starts uncancelled, whatever was left lying around.**
         // `clear` removes both files, but a cancel written in the window
@@ -127,6 +140,7 @@ impl RunMarkers {
         let _ = std::fs::remove_file(self.steer_path(name));
         let marker = RunMarker {
             pid: std::process::id(),
+            checking,
             started_at: Utc::now(),
             slot,
             session: session.map(str::to_string),
@@ -148,6 +162,14 @@ impl RunMarkers {
     /// there: naming a session on another run's marker would tell every
     /// reader that run owns a transcript it has never seen.
     pub fn name_session(&self, name: &str, session: &str) -> Result<()> {
+        self.update(name, |m| m.session = Some(session.to_string()))
+    }
+
+    pub(crate) fn finish_check(&self, name: &str) -> Result<()> {
+        self.update(name, |m| m.checking = false)
+    }
+
+    fn update(&self, name: &str, change: impl FnOnce(&mut RunMarker)) -> Result<()> {
         let path = self.marker_path(name);
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("reading the run marker {}", path.display()))?;
@@ -159,7 +181,7 @@ impl RunMarkers {
                 marker.pid
             );
         }
-        marker.session = Some(session.to_string());
+        change(&mut marker);
         self.write_marker(name, &marker)
     }
 

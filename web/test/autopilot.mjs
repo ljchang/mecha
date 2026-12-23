@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runBadge } from '../src/lib/background.js';
 import {
-  RECENT, alertsClosedWith, bellTargetTracker, emptyLine, finishedTitle, finishedView, hasMoreUnread, lastOutcome,
+  RECENT, checkSummary, alertsClosedWith, bellTargetTracker, emptyLine, finishedTitle, finishedView, hasMoreUnread, lastOutcome,
   pruneOpenRows, resultLine, runKey, runListUnread, runsOf, runTitle, scheduleNames, starterLabel,
 } from '../src/lib/autopilot.js';
 import { pauseSchedules, markResultRead, draftRoute, questionActions, questionState, runActions, scheduleAction, stopTask } from '../src/lib/run-actions.js';
@@ -571,4 +571,17 @@ test('starter chips use closed labels and the demo includes grouped history beyo
   assert.equal(lamps.rows.length, 3);
   assert.equal(lamps.rows[0].started_by, 'owner');
   assert.ok(lamps.rows[0].taint.untrusted);
+});
+
+test('a checking slot stays in Running with its own wording', () => {
+  const row = { ...schedule(1), state: 'running', checking: true, finished_at: null };
+  const { running } = runsOf(feed([row]), [], bell(), false);
+  assert.equal(runBadge(running[0]).word, 'checking');
+  assert.equal(resultLine(running[0]), 'Checking for a change');
+});
+
+test('a check span describes silence separately from the last run', () => {
+  const job = { timezone: 'UTC', unchanged: { count: 14, since: '10:00', last: '11:05' }, last: { status: 'failed' } };
+  assert.equal(checkSummary(job, (at, tz) => at + ' ' + tz), 'Checked 14 times since 10:00 UTC, last at 11:05 UTC, nothing changed.');
+  assert.equal(lastOutcome(job, null), 'failed');
 });

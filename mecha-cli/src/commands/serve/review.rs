@@ -979,6 +979,16 @@ impl std::error::Error for JsonChildFailure {}
 #[cfg(test)]
 tokio::task_local! { pub(super) static JSON_CHILD_EXE: std::path::PathBuf; }
 
+pub(crate) fn json_child_exe() -> std::path::PathBuf {
+    #[cfg(test)]
+    let executable = JSON_CHILD_EXE
+        .try_with(Clone::clone)
+        .unwrap_or_else(|_| crate::exe::self_exe());
+    #[cfg(not(test))]
+    let executable = crate::exe::self_exe();
+    executable
+}
+
 /// The same CLI boundary, with private text on stdin rather than a disk draft.
 pub(super) async fn self_json_input_within(
     state: &super::WebState,
@@ -987,13 +997,7 @@ pub(super) async fn self_json_input_within(
     input: Option<&str>,
 ) -> anyhow::Result<serde_json::Value> {
     let _ = state;
-    #[cfg(test)]
-    let executable = JSON_CHILD_EXE
-        .try_with(Clone::clone)
-        .unwrap_or_else(|_| crate::exe::self_exe());
-    #[cfg(not(test))]
-    let executable = crate::exe::self_exe();
-    let mut cmd = tokio::process::Command::new(executable);
+    let mut cmd = tokio::process::Command::new(json_child_exe());
     if let Some(dir) = super::child_cwd() {
         cmd.current_dir(dir);
     }
@@ -1001,7 +1005,7 @@ pub(super) async fn self_json_input_within(
     json_child_within(cmd, secs, input).await
 }
 
-pub(super) async fn json_child_within(
+pub(crate) async fn json_child_within(
     mut cmd: tokio::process::Command,
     secs: u64,
     input: Option<&str>,

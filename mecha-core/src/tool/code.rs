@@ -889,7 +889,7 @@ impl CodeTool {
         program: &str,
         host: &HostCalls,
         cancel: tokio_util::sync::CancellationToken,
-        ceiling: Option<&crate::wait::Wait>,
+        ceiling: Option<&crate::wait::CheckReach>,
     ) -> Result<(Finished, Run), Box<ToolOutput>> {
         let source = program;
         let mut reach = match host.reach(&self.admission).await {
@@ -1060,9 +1060,12 @@ impl Checker {
         source: &str,
         host: &HostCalls,
         ctx: &ToolCtx,
-        ceiling: Option<&crate::wait::Wait>,
+        ceiling: Option<&crate::wait::CheckReach>,
     ) -> crate::wait::CheckOutcome {
         use crate::wait::{Failure, Reading};
+        if source.trim().is_empty() || source.len() > crate::wait::PROGRAM_BYTES {
+            return Err(Failure::Program);
+        }
         let cancel = ctx.cancel.clone().unwrap_or_default();
         let host = HostCalls {
             check: true,

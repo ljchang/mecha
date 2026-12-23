@@ -33,6 +33,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Schedules can run only when something changes.** In Autopilot,
+  try a read-only check and see how often it found no change. The
+  first check, a change or a failed check starts a run. The CLI accepts
+  `--watching` and `--program-file` on `mecha trigger add`. Both the CLI
+  and web check for stable readings before saving. Stop works while a
+  schedule is checking. Repeated check failures stay visible on the
+  schedule and in `mecha doctor` after the first alert.
+
 - **A task can wait for a reply to mail you send from its drafts.** The
   five-working-day clock starts when you release the draft. Chat auto-release
   leaves task mail for your review. A reply from
