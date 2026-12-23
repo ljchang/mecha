@@ -646,7 +646,7 @@ async fn run_checks(
                 Err(e) if e.is::<tokio::time::error::Elapsed>() => Some(Err(Failure::Timeout)),
                 Err(_) => Some(Err(Failure::Unavailable)),
             };
-            store.finish_check(task, &token, chrono::Utc::now(), outcome)
+            store.finish_poll(task, &token, chrono::Utc::now(), outcome)
         });
     }
     for result in futures::future::join_all(checks).await {
@@ -1934,6 +1934,62 @@ mod tests {
             assert!(body.contains("spawn_task_run("), "{door}");
             assert!(!body.contains("spawn_detached_note("), "{door}");
         }
+    }
+
+    #[tokio::test]
+    async fn reply_wait_polls_respect_pause_and_need_no_seat_or_code_mode() {
+        use mecha_core::{
+            trigger::TriggerStore,
+            workflow::{Workflow, WorkflowStore},
+        };
+        use serde_json::json;
+        let home = crate::testenv::HomeGuard::new("task-reply");
+        let state = super::super::tests::test_state();
+        let store = WorkflowStore::default_store().unwrap();
+        let now = chrono::Utc::now();
+        let since = now - chrono::Duration::minutes(6);
+        let mut w = Workflow::new("task-mail".into(), "Check".into(), home.dir.clone(), since);
+        w.task_id = Some(w.id.clone());
+        w.session_id = Some("chat".into());
+        w.state = "waiting".into();
+        w.wait=Some(serde_json::from_value(json!({
+            "id":"wait-mail","kind":"reply","what":"draft","then":"Check the order.",
+            "since":since,"deadline":now+chrono::Duration::days(5),"session":"chat","state":"waiting",
+            "reply":{"from":"crew@example.org","days":5,"root":home.dir,"server":"mail","release":"sent",
+            "thread":{"account":"box","thread_id":"thread","message_id":"sent"}}
+        })).unwrap());
+        store.create(w).unwrap();
+        let board = json!({"items":[{"id":"task-mail","session":"chat","status":"waiting"}]});
+        let (_dir, fake, argv) = stand_in(Some(&board.to_string()));
+        let reply = json!({"Ok":{"account":"box","thread_id":"thread","messages":[{"sender":"CREW@example.org","id":"answer","received":now,"automatic":false}]}});
+        let script = std::fs::read_to_string(&fake)
+            .unwrap()
+            .replace("exit 1", &format!("echo '{reply}'"));
+        std::fs::write(&fake, script).unwrap();
+        let triggers = TriggerStore::open_default().unwrap();
+        let seats = crate::commands::tasks::permits().unwrap();
+        let _held: Vec<_> = (0..seats.capacity())
+            .map(|_| seats.take("box").unwrap().unwrap())
+            .collect();
+        triggers.pause().unwrap();
+        super::super::review::JSON_CHILD_EXE
+            .scope(fake, async {
+                super::wake_waits(&state).await.unwrap();
+                assert!(!argv.exists());
+                triggers.resume().unwrap();
+                super::wake_waits(&state).await.unwrap();
+                let called = std::fs::read_to_string(&argv).unwrap();
+                assert!(
+                    called.starts_with("tasks\ncheck-wait\ntask-mail") && !called.contains("crew")
+                );
+                let wait = store.get("task-mail").unwrap().wait.unwrap();
+                assert_eq!(
+                    wait.checked.unwrap().result,
+                    mecha_core::wait::ResultOfCheck::Fired
+                );
+                assert_eq!(wait.state, mecha_core::wait::State::Waiting);
+            })
+            .await;
     }
 
     #[tokio::test]

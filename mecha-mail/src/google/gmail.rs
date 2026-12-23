@@ -23,6 +23,34 @@ pub struct GmailProvider {
     scripted_reads: Option<std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<Value>>>>,
 }
 
+// The HTTP success is the acknowledgement. Ids are optional evidence
+// for a later wait, including on a multipart send.
+fn sent_mail(json: &Value) -> Option<crate::types::SentMail> {
+    let id = |key: &str| {
+        json[key]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+    };
+    Some(crate::types::SentMail {
+        message_id: id("id")?,
+        thread_id: id("threadId")?,
+        recipients: Vec::new(),
+    })
+}
+
+async fn delivery_result(
+    request: reqwest::RequestBuilder,
+) -> Result<Option<crate::types::SentMail>, MailError> {
+    let resp = crate::http::send_delivery(request).await?;
+    if !resp.status().is_success() {
+        let status = resp.status().as_u16();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(MailError::gmail_api_error(status, body));
+    }
+    Ok(resp.json::<Value>().await.ok().as_ref().and_then(sent_mail))
+}
+
 impl GmailProvider {
     pub fn new(access_token: String) -> Self {
         Self {
@@ -366,6 +394,22 @@ impl GmailProvider {
         Ok((parse_gmail_message(HeaderRead::Full, &raw), in_inbox))
     }
 
+    pub(crate) async fn arrivals(
+        &self,
+        thread: &str,
+        owner: &str,
+        after: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Vec<crate::arrival::Arrival>, MailError> {
+        let url = format!("https://gmail.googleapis.com/gmail/v1/users/me/threads/{}?format=metadata&fields=messages(id,threadId,internalDate,labelIds,payload/headers)&metadataHeaders=From&metadataHeaders=Auto-Submitted&metadataHeaders=X-Auto-Response-Suppress&metadataHeaders=Precedence&metadataHeaders=X-Autoreply&metadataHeaders=X-Autorespond",urlencode(thread));
+        let data = self.get_json(&url).await?;
+        let messages = data["messages"]
+            .as_array()
+            .ok_or_else(|| MailError::ParseError("missing thread messages".into()))?;
+        crate::arrival::arrivals(messages, thread, owner, after, |m| {
+            parse_gmail_message(HeaderRead::Partial, m)
+        })
+    }
+
     /// Fetch a whole conversation in one round trip, rather than
     /// reassembling it from per-message reads.
     pub async fn get_thread(&self, thread_id: &str) -> Result<Vec<Email>, MailError> {
@@ -389,7 +433,7 @@ impl GmailProvider {
         Ok(emails)
     }
 
-    /// Send via `messages.send`, returning the sent message's id. `body` is
+    /// Send via `messages.send`, returning message and thread ids. `body` is
     /// HTML — callers convert markdown before this point.
     #[allow(clippy::too_many_arguments)]
     pub async fn send_email(
@@ -401,7 +445,7 @@ impl GmailProvider {
         cc: Option<&str>,
         bcc: Option<&str>,
         in_reply_to: Option<&str>,
-    ) -> Result<String, MailError> {
+    ) -> Result<Option<crate::types::SentMail>, MailError> {
         let raw_message = build_gmail_raw_message(to, subject, body, cc, bcc, in_reply_to)?;
         let encoded = URL_SAFE.encode(raw_message.as_bytes());
 
@@ -410,29 +454,23 @@ impl GmailProvider {
             payload["threadId"] = serde_json::json!(tid);
         }
 
-        let resp = send_with_retry(
-            self.client
-                .post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send")
-                .header("Authorization", self.auth_header())
-                .json(&payload),
-        )
-        .await?;
-
-        if !resp.status().is_success() {
-            let status = resp.status().as_u16();
-            let body = resp.text().await.unwrap_or_default();
-            return Err(MailError::gmail_api_error(status, body));
-        }
-        let json: Value = resp.json().await?;
-        Ok(json["id"].as_str().unwrap_or_default().to_string())
+        let request = crate::http::delivery()
+            .post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send")
+            .header("Authorization", self.auth_header())
+            .json(&payload);
+        delivery_result(request).await
     }
 
     /// Send a message built whole elsewhere ([`crate::forward::gmail_forward_message`]),
-    /// returning its id. Through the upload endpoint rather than `raw` in a
-    /// JSON body, because a forward carries its files and the upload path
+    /// returning its message and thread ids. A forward carries its files,
+    /// so use the upload endpoint because the upload path
     /// is the one Gmail sizes for a full message (35 MB). `thread_id` files
     /// the sent copy in the owner's thread, as Gmail's own forward does.
-    pub async fn send_raw(&self, raw: &[u8], thread_id: Option<&str>) -> Result<String, MailError> {
+    pub async fn send_raw(
+        &self,
+        raw: &[u8],
+        thread_id: Option<&str>,
+    ) -> Result<Option<crate::types::SentMail>, MailError> {
         const PART: &str = "mecha_upload_3b9d";
         let metadata = match thread_id {
             Some(tid) => serde_json::json!({ "threadId": tid }),
@@ -445,24 +483,15 @@ impl GmailProvider {
         .into_bytes();
         body.extend_from_slice(raw);
         body.extend_from_slice(format!("\r\n--{PART}--\r\n").as_bytes());
-        let resp = send_with_retry(
-            self.client
-                .post("https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart")
-                .header("Authorization", self.auth_header())
-                .header(
-                    reqwest::header::CONTENT_TYPE,
-                    format!("multipart/related; boundary={PART}"),
-                )
-                .body(body),
-        )
-        .await?;
-        if !resp.status().is_success() {
-            let status = resp.status().as_u16();
-            let body = resp.text().await.unwrap_or_default();
-            return Err(MailError::gmail_api_error(status, body));
-        }
-        let json: Value = resp.json().await?;
-        Ok(json["id"].as_str().unwrap_or_default().to_string())
+        let request = crate::http::delivery()
+            .post("https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart")
+            .header("Authorization", self.auth_header())
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                format!("multipart/related; boundary={PART}"),
+            )
+            .body(body);
+        delivery_result(request).await
     }
 
     // ── triage ────────────────────────────────────────────────────────────
@@ -1354,6 +1383,63 @@ pub(crate) fn urlencode(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn review_delivery_gmail_success_without_pointers_still_succeeds() {
+        for body in [
+            json!({"id":"sent"}),
+            json!({"threadId":"thread"}),
+            json!({}),
+        ] {
+            assert!(sent_mail(&body).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn reply_receipt_and_arrivals_use_provider_ids_and_metadata_only() {
+        let sent = sent_mail(&json!({"threadId":"thread","id":"sent"})).unwrap();
+        assert_eq!(
+            (sent.message_id.as_str(), sent.thread_id.as_str()),
+            ("sent", "thread")
+        );
+        let mut gmail = GmailProvider::new("fixture".into());
+        let message = |id: &str, from: &str, flag: &str, value: &str| {
+            json!({
+            "id":id,"threadId":"thread","internalDate":"2000","labelIds":["INBOX"],
+            "payload":{"headers":[{"name":"From","value":from},{"name":flag,"value":value},
+                {"name":"Subject","value":"private subject"}],"body":{"data":"secret"}}})
+        };
+        gmail.scripted_reads = Some(std::sync::Arc::new(std::sync::Mutex::new(
+            [json!({"messages":[
+                message("own","OWNER@example.org","Auto-Submitted","no"),
+                message("one","crew@example.org","Auto-Submitted","auto-replied"),
+                message("two","crew@example.org","X-Auto-Response-Suppress","All"),
+                message("three","crew@example.org","Precedence","bulk"),
+                message("four","Outside <crew@example.org>","auto-submitted","no")
+            ]})]
+            .into(),
+        )));
+        let rows = json!(gmail
+            .arrivals(
+                "thread",
+                "owner@example.org",
+                "1970-01-01T00:00:01Z".parse().unwrap()
+            )
+            .await
+            .unwrap());
+        assert_eq!(rows.as_array().unwrap().len(), 4);
+        for i in 0..3 {
+            assert_eq!(rows[i]["automatic"], true)
+        }
+        assert_eq!(
+            rows[3],
+            json!({"id":"four","sender":"crew@example.org","automatic":false,"received":"1970-01-01T00:00:02Z"})
+        );
+        let url = &gmail.read_urls.lock().unwrap()[0];
+        assert!(
+            url.contains("format=metadata") && !url.contains("subject") && !url.contains("body")
+        );
+    }
+
     #[tokio::test]
     async fn retrospective_listing_uses_all_mail_and_the_shared_page_ceiling() {
         let since = "2026-10-01T00:00:00Z".parse().unwrap();

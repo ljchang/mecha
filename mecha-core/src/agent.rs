@@ -8690,9 +8690,8 @@ impl Agent {
                         None => Ok(()),
                     });
             let staging = pinned.map_err(|why| anyhow::anyhow!(why)).and_then(|()| {
-                route.store.stage(
-                    name,
-                    route.kind_of(name),
+                route.stage(
+                    tool.as_ref(),
                     // Pinned, not passed through. A draft is executed
                     // verbatim whenever the user gets round to releasing it,
                     // so an argument the *server* would resolve at that
@@ -23411,6 +23410,7 @@ justification = "echo is off on this box"
             } => {
                 assert!(!is_error);
                 assert!(content.contains("Drafted, not sent"), "{content}");
+                assert!(content.contains(&route.store.items().unwrap()[0].id));
             }
             other => panic!("expected a staged result, got {other:?}"),
         }

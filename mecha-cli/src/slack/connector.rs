@@ -1587,9 +1587,6 @@ impl State {
         }
 
         for item in fresh {
-            // The taint snapshot rides on the item, and a draft written while
-            // the trifecta was armed is the one a person must look at hardest.
-            let armed = item.taint.private && item.taint.untrusted;
             // `review auto`, owner-set: untainted drafts this thread's run
             // staged release without a card. The whole decision — the tainted
             // exclusion (a mode set before the hostile page was fetched
@@ -1598,7 +1595,7 @@ impl State {
             // shared with the TUI so neither surface can forget half of it.
             // The ledger row attributes the release to the mode and the
             // owner who set it, so "who released this" stays answerable.
-            if releases_without_card(setting.as_ref(), armed, finished_clean) {
+            if releases_without_card(setting.as_ref(), &item, finished_clean) {
                 let setter = setting
                     .as_ref()
                     .map(|s| s.set_by.clone())
@@ -2646,10 +2643,10 @@ fn confirm_press(value: &str, item: Option<&mecha_core::outbox::OutboxItem>) -> 
 /// rule.
 fn releases_without_card(
     setting: Option<&review::Setting>,
-    tainted: bool,
+    item: &mecha_core::outbox::OutboxItem,
     finished_clean: bool,
 ) -> bool {
-    setting.is_some_and(|s| crate::review_policy::auto_releases(s.mode, tainted, finished_clean))
+    setting.is_some_and(|s| crate::review_policy::auto_releases(s.mode, item, finished_clean))
 }
 
 /// A filename safe to join onto a directory.
@@ -2795,6 +2792,8 @@ mod tests {
 
     fn draft(id: &str, tainted: bool, summary: &str) -> mecha_core::outbox::OutboxItem {
         mecha_core::outbox::OutboxItem {
+            task_mail: None,
+            mail_receipt: None,
             answering: None,
             predictions: Vec::new(),
             outcomes: Vec::new(),
@@ -2884,20 +2883,22 @@ mod tests {
             mode: ReviewMode::Auto,
             set_by: "U_OWNER".into(),
         };
+        let clean = draft("clean", false, "draft");
+        let tainted = draft("tainted", true, "draft");
         assert!(
-            !releases_without_card(Some(&auto), false, false),
+            !releases_without_card(Some(&auto), &clean, false),
             "an interrupted run's untainted draft cards, never auto-releases"
         );
         assert!(
-            releases_without_card(Some(&auto), false, true),
+            releases_without_card(Some(&auto), &clean, true),
             "a clean finish still releases the untainted draft"
         );
         assert!(
-            !releases_without_card(Some(&auto), true, true),
+            !releases_without_card(Some(&auto), &tainted, true),
             "tainted never releases, clean finish or not"
         );
         assert!(
-            !releases_without_card(None, false, true),
+            !releases_without_card(None, &clean, true),
             "no setting means now: card everything"
         );
         for mode in [ReviewMode::Now, ReviewMode::Later] {
@@ -2905,7 +2906,7 @@ mod tests {
                 mode,
                 set_by: "U_OWNER".into(),
             };
-            assert!(!releases_without_card(Some(&s), false, true));
+            assert!(!releases_without_card(Some(&s), &clean, true));
         }
     }
 

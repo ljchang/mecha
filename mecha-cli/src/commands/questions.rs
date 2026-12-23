@@ -479,16 +479,27 @@ async fn answer_and_resume(
         &q.session_id,
         q.task_id.clone(),
     ));
+    let mail = prepared.agent.context().outbox.as_ref().and_then(|route| {
+        mecha_core::wait::MailRoute::for_run(
+            route,
+            prepared.agent.registry(),
+            prepared.config.agent.timezone(),
+        )
+    });
     let checker = prepared.agent.wait_checker();
     super::tasks::register_questions(
         &mut prepared.agent.registry_mut(),
         checker,
+        mail,
         asker.clone(),
         &session,
         q.task_id.is_some(),
     )?;
     if let Some(route) = &prepared.agent.context().outbox {
         route.set_session_id(&q.session_id);
+        if let Some(task) = &q.task_id {
+            let _ = route.task.set(task.clone());
+        }
     }
     prepared.agent.ctx_mut().browse_session = Some(q.session_id.clone());
 

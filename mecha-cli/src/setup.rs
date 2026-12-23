@@ -1831,6 +1831,15 @@ pub async fn finish_prepared_tools(tools: PreparedTools, opts: &GlobalOpts) -> R
     build(tools, code, opts)
 }
 
+/// Only connect the server pinned at staging. Stop before preparing a
+/// model provider or interpreter.
+pub(crate) async fn prepare_mail_check(
+    opts: &GlobalOpts,
+    wait: &mecha_core::wait::Wait,
+) -> Result<PreparedTools> {
+    prepare_tools_for(opts, false, Carried::default(), Some(wait)).await
+}
+
 /// The unattended task's normal registry, jail, approval policy and
 /// preflighted interpreter. No provider preflight (even a router probe
 /// would be a request) and no session or model turn.
@@ -2198,7 +2207,8 @@ async fn prepare_tools_for(
             "Check workspace moved"
         );
         anyhow::ensure!(
-            !code_off(opts, &cfg) && cfg.tools.registers(mecha_core::tool::code::NAME),
+            check.is_some_and(|w| w.kind == mecha_core::wait::Kind::Reply)
+                || (!code_off(opts, &cfg) && cfg.tools.registers(mecha_core::tool::code::NAME)),
             "Code mode is off"
         );
     }

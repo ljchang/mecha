@@ -1616,19 +1616,15 @@ fn settle_staged_drafts(
             // whatever armed the taint) *and* the early-stop exclusion — is
             // `review_policy::auto_releases`'s, shared with the Slack
             // connector so neither surface can forget half of it.
-            let (clean, tainted): (Vec<_>, Vec<_>) = staged.into_iter().partition(|i| {
-                crate::review_policy::auto_releases(
-                    ReviewMode::Auto,
-                    i.taint.trifecta_armed(),
-                    finished_clean,
-                )
+            let (clean, held): (Vec<_>, Vec<_>) = staged.into_iter().partition(|i| {
+                crate::review_policy::auto_releases(ReviewMode::Auto, i, finished_clean)
             });
             if !finished_clean {
                 app.transcript.push(Entry::Notice(
                     "the run stopped early — its drafts wait for review".into(),
                 ));
-                // The policy held everything back; `tainted` is the lot.
-                open_scoped_review(app, tainted.iter().map(|i| i.id.clone()).collect());
+                // The policy held everything back; `held` is the lot.
+                open_scoped_review(app, held.iter().map(|i| i.id.clone()).collect());
                 return;
             }
             if !clean.is_empty() {
@@ -1656,13 +1652,13 @@ fn settle_staged_drafts(
                     }));
                 }
             }
-            if !tainted.is_empty() {
+            if !held.is_empty() {
                 app.transcript.push(Entry::Notice(format!(
-                    "⚠ {} draft(s) were written under the trifecta and are never \
+                    "⚠ {} draft(s) are task mail or tainted and cannot be \
                      auto-released — review them",
-                    tainted.len()
+                    held.len()
                 )));
-                open_scoped_review(app, tainted.iter().map(|i| i.id.clone()).collect());
+                open_scoped_review(app, held.iter().map(|i| i.id.clone()).collect());
             }
         }
     }

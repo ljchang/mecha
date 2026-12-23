@@ -1730,6 +1730,33 @@ impl Tool for McpTool {
                 return Ok(out);
             }
         }
+        if self.carries_files && ctx.outbox_release.is_some() {
+            let result = self
+                .client
+                .request(
+                    "tools/call",
+                    json!({"name":self.remote_name,"arguments":input}),
+                )
+                .await?;
+            let output = self.client.output_of(&result);
+            if !output.is_error
+                && (!text_only_result(&result)
+                    || result["_meta"]
+                        .get("mecha-factory.ai/partial")
+                        .is_some_and(|v| v != false))
+            {
+                anyhow::bail!("Incomplete mail response.");
+            }
+            if !output.is_error {
+                if let (Some(slot), Some(receipt)) = (
+                    &ctx.mail_receipt,
+                    crate::outbox::MailReceipt::read(&result["structuredContent"]),
+                ) {
+                    let _ = slot.set(receipt);
+                }
+            }
+            return Ok(output);
+        }
         if self.background {
             return Ok(self.deferred_call(input, ctx));
         }
@@ -2056,7 +2083,7 @@ fn seatbelt_profile_allows_network(profile: &str) -> bool {
         })
 }
 
-/// The `_meta` key a server sets when it refused a call before any request.
+/// The `_meta` key a server sets when it knows the requested action did not take place.
 /// `docs/PROVENANCE-DESIGN.md` §3 is the convention; mecha-mail spells the
 /// same key, and a test on each side pins the literal.
 pub const DISPATCHED_KEY: &str = "mecha-factory.ai/dispatched";
@@ -2797,6 +2824,77 @@ for line in sys.stdin:
     sys.stdout.flush()
 "#;
 
+    #[tokio::test]
+    async fn reply_wait_has_no_model_method_and_keeps_only_first_party_structured_receipts() {
+        use crate::outbox::{OutboxRoute, OutboxStore};
+        use crate::tool::{wait_for::WaitFor, Registry};
+        let root = attachment_root("reply-wait");
+        let ctx = || ToolCtx {
+            mail_receipt: Some(Default::default()),
+            outbox_release: Some(root.join("files")),
+            ..in_chat(&root)
+        };
+        let script = REPLY_SERVER.replace("    else:\n        result = {}", r#"
+        result["isError"] = False
+        result["structuredContent"] = {"account":"box","thread_id":"actual","message_id":"sent","recipients":["crew@example.org"]}
+    elif method == "mecha/mail/arrivals":
+        result = {"account":"box","thread_id":"actual","messages":[]}
+    else:
+        result = {}"#);
+        let route = OutboxRoute::new(
+            OutboxStore::open(root.join("store")).unwrap(),
+            ["mail_reply".into()],
+            [],
+        );
+        let mut registry = Registry::new();
+        assert!(crate::wait::MailRoute::for_run(&route, &registry, None).is_none());
+        for operator in [false, true] {
+            let tool = scripted_tool(&root, "mecha-mail", &script, operator, &[]).await;
+            let ctx = ctx();
+            tool.call(json!({"thread_id":"wrong"}), &ctx).await.unwrap();
+            assert_eq!(
+                ctx.mail_receipt.unwrap().get().map(|r| r.thread_id.clone()),
+                operator.then(|| "actual".to_owned())
+            );
+            registry.insert(tool);
+            let mail = crate::wait::MailRoute::for_run(&route, &registry, None);
+            assert_eq!(mail.is_some(), operator);
+            let wait = WaitFor::default().with_mail(mail);
+            assert_eq!(
+                wait.input_schema()["properties"]["kind"]["enum"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("reply")),
+                operator
+            );
+            assert_eq!(wait.description().contains("staging result"), operator);
+            assert!(registry.get(crate::wait::ARRIVALS).is_none());
+            let cfg = McpServerConfig {
+                name: "mail".into(),
+                command: root.join("bin/mecha-mail").display().to_string(),
+                from_operator: operator,
+                ..Default::default()
+            };
+            let client = McpClient::connect(&cfg, &unconfined(), &root)
+                .await
+                .unwrap();
+            let result = client
+                .harness_request(
+                    crate::wait::ARRIVALS,
+                    json!({"account":"box","thread_id":"actual","after":"2026-03-01T00:00:00Z"}),
+                )
+                .await;
+            if operator {
+                assert_eq!(result.unwrap()["messages"], json!([]));
+            } else {
+                assert!(result.is_err());
+            }
+        }
+        let old = scripted_tool(&root, "mecha-mail", REPLY_SERVER, true, &[]).await;
+        let ctx = ctx();
+        old.call(json!({"thread_id":"id"}), &ctx).await.unwrap();
+        assert!(ctx.mail_receipt.unwrap().get().is_none());
+    }
     #[tokio::test]
     async fn readdressed_calls_require_release_and_support_for_the_second_key() {
         let root = attachment_root("owner-list");

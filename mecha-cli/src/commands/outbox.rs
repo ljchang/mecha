@@ -1378,6 +1378,13 @@ impl Surface {
             store.record_error(&item.id, &msg)?;
             bail!("{msg}");
         };
+        if item.task_mail.as_ref().is_some_and(|m| {
+            tool.mcp_server() != Some(m.server.as_str()) || tool.carried_files_arg().is_none()
+        }) {
+            let reason = "The task's staged mail server is unavailable. Nothing was sent.";
+            store.record_error(&item.id, reason)?;
+            bail!("{reason}");
+        }
         let mut args = match release_args(item, by, held, tool.release_only_arg()) {
             Ok(args) => args,
             Err(why) => {
@@ -1406,6 +1413,7 @@ impl Surface {
         // files were pinned into (`mecha_core::carried`).
         let ctx = mecha_core::tool::ToolCtx {
             outbox_release: Some(mecha_core::carried::store_dir(store.root())),
+            mail_receipt: Some(Default::default()),
             ..self.ctx.clone()
         };
         let output = match tool.call(args, &ctx).await {
@@ -1413,7 +1421,7 @@ impl Surface {
             Err(e) => {
                 let msg = format!("{e:#}");
                 store.record_error(&item.id, &msg)?;
-                bail!("{msg}");
+                bail!("Delivery is unknown. {msg}");
             }
         };
         if output.is_error {
@@ -1429,15 +1437,25 @@ impl Surface {
                 );
             }
             store.record_error(&item.id, &output.content)?;
-            bail!("the tool reported failure: {}", output.content);
+            bail!(
+                "Delivery is unknown. The tool reported failure: {}",
+                output.content
+            );
         }
         // Kept for whatever staged the draft to read back (a poll sweep wants
         // the event id), and bounded: the store is parsed whole on every
         // lookup, so a page-sized answer must not ride every sent item.
         // Even a schedule-only edit echoes the owner's notes in the task row.
         let kept = (!task_call).then(|| output.content.chars().take(16_384).collect());
-        store.resolve_with_output(&item.id, "sent", None, kept, by)?;
-        log_reply(store, item, self.tools.config.outbox.dir.as_deref());
+        let released = store.resolve_with_receipt(
+            &item.id,
+            "sent",
+            None,
+            kept,
+            by,
+            ctx.mail_receipt.and_then(|s| s.get().cloned()),
+        )?;
+        log_reply(store, &released, self.tools.config.outbox.dir.as_deref());
         Ok(output.content.trim().to_string())
     }
 }
@@ -1455,6 +1473,9 @@ fn log_reply(store: &OutboxStore, item: &OutboxItem, configured: Option<&Path>) 
     let Some((account, thread)) = reply_target(&item.tool, &item.args) else {
         return;
     };
+    let (account, thread) = item.mail_receipt.as_ref().map_or((account, thread), |r| {
+        (Some(r.account.as_str()), r.thread_id.as_str())
+    });
     let written = reply_log(store, configured).and_then(|(log, home)| {
         // `mail_reply` lets a draft leave the account out, and a line with
         // no account cannot be joined to the thread's `classified` line
@@ -1551,6 +1572,9 @@ fn release_args(
     held: Option<&Value>,
     kept: &[&str],
 ) -> Result<Value, String> {
+    if item.task_mail.is_some() && by != Actor::Owner {
+        return Err("requires the owner to release this task's mail. Nothing was sent.".into());
+    }
     let takes_list = kept.contains(&"recipients");
     let reply = takes_list || item.tool.rsplit("__").next() == Some("mail_reply");
     if let Some(list) = item.args.get("recipients").filter(|_| reply) {
@@ -2143,6 +2167,8 @@ mod tests {
 
     fn item(id: &str, status: &str, kind: OutboxKind, tool: &str) -> OutboxItem {
         OutboxItem {
+            task_mail: None,
+            mail_receipt: None,
             answering: None,
             predictions: Vec::new(),
             outcomes: Vec::new(),
@@ -2989,6 +3015,17 @@ mod tests {
                 assert!(after.ensure_delivery_ready().is_err());
             }
         }
+    }
+
+    #[test]
+    fn only_the_owner_can_release_a_tasks_mail() {
+        let mut draft = item("draft", "pending", OutboxKind::Message, "mail_send");
+        draft.task_mail = Some(mecha_core::outbox::TaskMail {
+            task: "task-mail".into(),
+            server: "mail".into(),
+        });
+        assert!(release_args(&draft, Actor::Unknown, None, &[]).is_err());
+        assert!(release_args(&draft, Actor::Owner, None, &[]).is_ok());
     }
 
     #[tokio::test]

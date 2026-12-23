@@ -5810,8 +5810,29 @@ account address comes from Sent Items instead. And an account lookup must
 never be fatal to `auth`: losing a completed sign-in over a cosmetic detail
 makes the user authenticate twice.
 
-Four provider quirks are handled here so no caller has to: Graph replies go
-through `POST /messages/{id}/reply` so they thread; the calendar reads
+Outlook `mail_send` creates a draft and keeps its conversationId. The
+mail tools read, reply, send and look for answers in Graph's default id
+mode, all of them: an id read in one mode does not name the message in
+the other. A sent mail therefore takes a new message id, and nothing
+that waits for an answer compares it. Replies use createReply or createReplyAll and read
+the draft back, even without files, so the receipt describes the actual
+recipients. Keep the recipient and file checks before the final POST.
+The receipt is optional. Missing conversation or envelope data cannot
+veto a send. A Gmail success still acknowledges delivery when the message
+or thread id is absent. The wait asks the owner if it cannot watch.
+Poll invitations and booking reminders call `send_mail_quiet`. They
+need no receipt and keep the single Outlook `sendMail` POST.
+
+For either provider, disable redirects and implicit retries on dispatch.
+A 429 or failure to open a connection permits up to three attempts. Honor
+`Retry-After` in seconds or as an HTTP date. For a delay over 30 seconds,
+return the refusal so a long sleep cannot swallow it in the MCP timeout.
+A timeout, reset or 5xx can mean delivered even after a throttle. Never
+replay it. An exhausted refusal uses `Reply::refused`. Only a server
+vouched for with `trust_result_claims` can settle the outbox attempt
+as undelivered. Retrying draft creation can leave an unsent draft.
+
+The calendar reads
 `calendarView` so recurring events do not vanish from a window; search uses
 `$search` instead of a `$filter` that 400s beside `$orderby`; and `to` splits
 on commas like cc and bcc.
@@ -6853,9 +6874,8 @@ ceiling and the Board origin gate.
 
 `mail_events.rs` (`WORK-MANAGER-DESIGN.md` §10, the mail half of its
 first step). `~/.mecha/mail-events/events.jsonl` is an append-only log of
-two moments in a thread's life, kept because neither can be rebuilt: a
-triage record is one file written whole, and a re-classification starts
-it fresh.
+events in a thread's life. Reclassification replaces the triage record,
+so it cannot supply this history.
 
 - **`classified`**: written by the classify sweep after a record with a
   verdict is stored (`mail::log_classified`), with the message's arrival
@@ -6872,6 +6892,14 @@ it fresh.
   exactly one mailbox holds it. The home's own outbox is the configured
   one (`[outbox] dir`), so a relocated outbox still writes the home's
   log.
+- **`request_sent` and `answer_arrived`** record a reply wait taking up a
+  confirmed receipt and observing its first matching answer. The former
+  uses the release time, the latter the check time. Both carry the
+  account, thread, message and outbox ids. A missing account makes
+  either line unreadable and is counted separately by `doctor` and
+  `mail events`. Older readers count these as unknown events.
+  Append after the workflow change commits. A log write is best effort
+  and cannot authorize or repeat a wake.
 - **A line holds ids, closed words, times and one boolean.** No
   subject, address, body or model prose; the file is read for counts and
   times.
@@ -7566,6 +7594,35 @@ model would stop for an event the harness cannot know about.
 staged a draft or had a send refused: those keep the outcome a finished
 run would have, and ring. A question
 has its own stop cause and asks the owner to act.
+
+**A reply wait follows a particular release.** Bind the exact outbox id,
+task, session and first-party mail server while setting the wait. For
+`mail_send` check the original To, Cc and Bcc. For both send and reply
+check the envelope in the release receipt. Remember the draft id on the
+workflow across intervening waits, or the same answer could wake it again.
+
+Before release the draft already rings. Neither poll nor ask at a deadline.
+The far-future timestamp keeps the old required field readable. Hide it
+and replace it at confirmed release with five working days by default,
+counted from the release wall time in the task's configured zone. A failed
+or uncertain delivery has no clock. Rejection returns the task to the
+owner. Missing receipt data or a removed recipient asks the owner at once.
+
+**Only the harness can read arrival metadata.** `mecha/mail/arrivals` is a
+first-party RPC outside the model's tool list. The check child opens the
+pinned server, without code mode, a model or a seat. It shares the custom
+check budget, five-minute interval and Pause all gate. Exclude drafts and
+the owner's own messages. Require matching account and thread, later
+provider receipt time, whole case-insensitive address equality and no
+automatic indication. Graph may omit headers. Use the Exchange message
+class when present and allow a match if neither source flags automation.
+An incomplete message contributes only a deduplication id to the owner's
+question. An empty thread or a missing or wrong conversation id still
+fails the read. Coalesce the other ids into one question across scans.
+Keep waiting remembers acknowledged ids. Three consecutive read failures
+ask the owner. A matching answer withdraws
+the question. Arm both taint flags before seeding the conversation and
+pass only the address and pointers to the message. See W21 and TRIFECTA.
 
 **Run a custom check through code mode, with fewer reads.**
 `Agent::wait_checker` is available only on a task that has code mode.
@@ -9457,6 +9514,15 @@ refactor from making it two values.
 
 ## The outbox
 
+**Task mail binds the release to the owner.** The task route stamps
+`task_mail` with the running task and first-party server at staging.
+The session alone is insufficient when a conversation serves several
+tasks. Refuse a different server or a non-owner release of these drafts.
+Only the release call can populate the per-call receipt slot. Store
+`mail_receipt` from structured MCP data alongside the sent resolution.
+Never infer delivery pointers from a success sentence. An old server can
+acknowledge a send without giving enough information to watch it.
+
 **Who wrote a draft and who released it are separate questions.**
 `OutboxItem::author` reads the stored word as `Author`. A run stages as
 `model` (also the default for a missing or empty field), the harness
@@ -9804,6 +9870,9 @@ between submit and completion. It names `model` and `owner` together on
 purpose. Mail the owner composed during a run is theirs to release here,
 and `/review auto` still releases it with the run. A poll's pick card
 staged by a timer stays out, as does any unknown author.
+A task can stage mail into this same store during a chat. The shared
+TUI and Slack auto-release policy checks the task stamp on the draft.
+A chat's standing approval never releases a task's mail.
 Tainted drafts never auto-release (the approval predates whatever armed
 the taint). An errored or early-stopped run releases nothing.
 Editor shell-outs from the TUI go through `self_cli_interactive`,

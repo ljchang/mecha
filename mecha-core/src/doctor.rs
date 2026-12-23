@@ -190,8 +190,9 @@ pub fn check_mail_events(home: &Path) -> Vec<Finding> {
                 kept.unreadable
             ),
             detail: format!(
-                "{}: each is a thread's arrival or a reply that no count or time will include.",
-                store.path().display()
+                "{}: counts exclude these events. {} request or answer line(s) missing an account.",
+                store.path().display(),
+                kept.missing_account
             ),
             remedy: None,
         }],
@@ -4872,6 +4873,8 @@ mod tests {
 
     fn pending_item(home: &Path, id: &str, created_at: &str, error: Option<&str>) {
         let item = OutboxItem {
+            task_mail: None,
+            mail_receipt: None,
             answering: None,
             predictions: Vec::new(),
             outcomes: Vec::new(),

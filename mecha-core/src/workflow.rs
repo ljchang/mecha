@@ -138,6 +138,9 @@ pub struct StepsLink {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Workflow {
+    /// Never re-arm a request, even after an intervening wait.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) reply_drafts: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<crate::wait::Wait>,
     pub id: String,
@@ -372,6 +375,7 @@ impl Workflow {
             outbox_root: None,
             task_id: None,
             wait: None,
+            reply_drafts: vec![],
             memory_steps: None,
             session_id: None,
             created_at: now,
@@ -883,7 +887,7 @@ fn delivery_item(
 /// A reader never creates a store. Corruption is an error, never an empty queue.
 #[derive(Clone)]
 pub struct WorkflowStore {
-    root: PathBuf,
+    pub(crate) root: PathBuf,
 }
 /// Cleans up early returns and unwinding while the host process stays alive.
 pub struct WorkflowRun {

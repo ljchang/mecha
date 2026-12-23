@@ -225,7 +225,12 @@ async fn dispatch(
                     str_arg("reply_to_message_id").as_deref(),
                 )
                 .await
-                .map(|id| format!("sent (message id {id}) to {to}"))
+                .map(|sent| {
+                    format!(
+                        "sent{} to {to}",
+                        crate::types::SentMail::id_note(sent.as_ref())
+                    )
+                })
         }
         "calendar_list" => CalendarProvider::new(token)
             .list_calendars()

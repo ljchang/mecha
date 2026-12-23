@@ -413,6 +413,11 @@ pub enum MailError {
     #[error("Invalid input: {0}")]
     InvalidInput(String),
 
+    /// A send that failed while its draft was being made, before the request
+    /// that delivers. Nothing left, so it can go again.
+    #[error("{0}")]
+    NotSent(String),
+
     #[error("Authentication error: {0}")]
     AuthError(String),
 
@@ -426,6 +431,17 @@ pub enum MailError {
 }
 
 impl MailError {
+    /// Name a failure in the steps before a delivery as one that sent
+    /// nothing. An expired token keeps its own word, since the caller
+    /// refreshes it and starts over.
+    pub(crate) fn before_sending(self) -> Self {
+        match self {
+            Self::InvalidInput(_) | Self::NotSent(_) | Self::AuthRevoked(_) => self,
+            e if e.is_auth_expiry() => e,
+            e => Self::NotSent(e.to_string()),
+        }
+    }
+
     pub(crate) fn gmail_api_error(status: u16, message: String) -> Self {
         // https://developers.google.com/workspace/gmail/api/guides/handle-errors#403_errors
         // Neither status alone nor a substring in human-readable prose proves
@@ -655,5 +671,20 @@ mod tests {
         assert!(loaded.precedence.is_none());
         assert!(loaded.list_id.is_none());
         assert!(loaded.reply_to.is_none());
+    }
+}
+
+/// Provider ids for the submitted message. A recipient list is made
+/// from the envelope that went out, including copies.
+#[derive(Debug, serde::Serialize)]
+pub struct SentMail {
+    pub message_id: String,
+    pub thread_id: String,
+    pub recipients: Vec<String>,
+}
+
+impl SentMail {
+    pub(crate) fn id_note(receipt: Option<&Self>) -> String {
+        receipt.map_or_else(String::new, |r| format!(" (message id {})", r.message_id))
     }
 }

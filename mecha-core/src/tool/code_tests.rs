@@ -3923,6 +3923,8 @@ async fn drafted(
 fn the_reply(session: &crate::session::Session) -> crate::outbox::OutboxItem {
     let args = json!({"thread_id": THREAD, "body": "Attached."});
     crate::outbox::OutboxItem {
+        task_mail: None,
+        mail_receipt: None,
         answering: None,
         predictions: Vec::new(),
         outcomes: Vec::new(),

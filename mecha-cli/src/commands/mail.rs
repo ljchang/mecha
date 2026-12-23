@@ -2830,6 +2830,11 @@ fn events_text(c: &mecha_core::mail_events::Counts) -> String {
     for (who, n) in &c.replied {
         let _ = writeln!(out, "  {who:<12} {n}");
     }
+    let _ = writeln!(
+        out,
+        "requests sent  {}\nanswers arrived  {}",
+        c.request_sent, c.answer_arrived
+    );
     if c.unknown_events > 0 {
         let _ = writeln!(
             out,
@@ -2839,6 +2844,13 @@ fn events_text(c: &mecha_core::mail_events::Counts) -> String {
     }
     if c.unreadable > 0 {
         let _ = writeln!(out, "{} line(s) could not be read", c.unreadable);
+        if c.missing_account > 0 {
+            let _ = writeln!(
+                out,
+                "  {} request or answer line(s) missing an account",
+                c.missing_account
+            );
+        }
     }
     out.push_str(
         "a reply sent from another mail client, or by a reply tool not routed to the outbox, \
@@ -4878,6 +4890,7 @@ mod draft_prompt_tests {
             &mecha_core::mail_events::Kept {
                 lines,
                 unreadable: 2,
+                missing_account: 1,
             }
             .counts(),
         );
@@ -4893,6 +4906,7 @@ mod draft_prompt_tests {
             "{text}"
         );
         assert!(text.contains("2 line(s) could not be read"), "{text}");
+        assert!(text.contains("1 request or answer line(s) missing an account"));
         assert!(text.ends_with("is not in this log\n"), "{text}");
     }
 

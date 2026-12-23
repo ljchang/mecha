@@ -218,13 +218,14 @@ changes, you’ll need to reveal the new version separately.
 ## Waiting for an event
 
 A delegated task can call `wait_for` to pause until a date arrives, another
-task finishes or a custom check changes. It releases its model seat.
+task finishes, a reply arrives or a custom check changes. It releases its model seat.
 Run `mecha tasks list` to see the event, the deadline and the last check.
 `mecha serve` checks dates and task completions each minute and continues
 the same conversation. Pause all holds these starts.
 
-A wait for a date ends at that date. The others need a deadline, up to
-90 days away. If it passes,
+A wait for a date ends at that date, and a wait for a reply counts working
+days from when you send the mail. The others need a deadline, up to 90
+days away. If it passes,
 answer the question with **Keep waiting** to repeat the interval,
 **Go on without it** to continue on the next available pass, or **Stop**
 to end the wait. If the event happens first, the question goes away.
@@ -235,6 +236,29 @@ the task yourself ends it.
 After five automatic continuations without your input or ten refused
 starts, mecha asks you to pick **Go on** or **Stop**. The choices appear
 in `mecha questions list` and in the question on the board.
+
+### Waiting for a reply
+
+For example, ask a task to draft a request for an estimate and continue
+when the contractor answers. With mail routed to the outbox, the task
+can wait for one address on that draft, including a Cc or Bcc recipient.
+Open **Review draft** on the card to check the message and send it.
+Until you do, there is no countdown. Rejecting the draft returns the
+task to you. Failed or uncertain delivery leaves the clock stopped.
+
+After you send, the card shows the address, the send time and when
+mecha will ask you. **View sent draft** shows what you sent. The default is five working days, Monday through
+Friday in your agent's time zone. You can ask for 1 to 90 working days.
+If your edit removed the recipient, or the mail server didn't return
+the details needed to follow the thread, mecha asks you right away.
+
+While running, `mecha serve` checks the thread every five minutes.
+A reply from that address continues the task once. Your own follow-up
+is ignored. An automatic response or a message from someone else adds
+to one question. Choose **Keep waiting**, **Go on** or **Stop**.
+If the expected reply comes first, the question goes away. Three
+failed checks in a row also bring the question to you. A failed check
+leaves it unknown whether a reply arrived.
 
 ### Waiting for a change
 

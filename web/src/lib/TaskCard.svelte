@@ -1,8 +1,9 @@
 <script>
+  import { apiFetch } from './api.js';
   import { AGENT } from './background.js';
   import { conclusionOf } from './notifications.js';
   import { chatHref } from './question-resume.js';
-  import { closed, columnOf, commentAction, planGate, planReveal, proposalGate, planSummary, running, stateOf, COLUMNS, taskTitle, readingOf, waitOf, SHAPES } from './task-view.js';
+  import { closed, columnOf, commentAction, planGate, planReveal, proposalGate, planSummary, running, stateOf, COLUMNS, taskTitle, readingOf, waitOf, sentDraftText, SHAPES } from './task-view.js';
   import RunQuestion from './RunQuestion.svelte';
 
   let { t, open, toggle, board = false, drag, move, up, down, setStatus,
@@ -12,11 +13,31 @@
   const live = $derived(running(t));
   const heading = $derived(taskTitle(t));
   const reading = $derived(readingOf(t));
+  let shownDraft = $state.raw(null);
+
+  // Resolved drafts have left the review queue. Read the outbox on an
+  // explicit click only, with the record link still usable in a new tab.
+  function showSent(event) {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const { id, what } = t.wait;
+    if (shownDraft?.id === id) {
+      shownDraft = null;
+      return;
+    }
+    const text = apiFetch(wait.draft)
+      .then(res => res.ok ? res.json() : null)
+      .then(detail => sentDraftText(what, detail))
+      .catch(() => null);
+    shownDraft = { id, text };
+  }
+
   let revealedThen = $state(null);
   let revealedCheck = $state(null);
   const wait = $derived(live || closed(t) ? null : waitOf(t, open ? revealedThen : null));
   $effect(() => {
     if (!open || !wait) {
+      shownDraft = null;
       revealedThen = null;
       revealedCheck = null;
     }
@@ -134,7 +155,7 @@
       </span>
       {#if !open}
         {#if state === 'waiting'}
-          <span class="evline">{wait.line} · {wait.when}</span>
+          <span class="evline"><bdi>{wait.line}</bdi>{#if wait.when} · {wait.when}{/if}</span>
         {:else if state === 'unknown'}
           <span class="evline broke">This run never recorded how it ended. Open the chat to see how far it got.</span>
         {:else if evidence(t)}
@@ -163,8 +184,26 @@
       {#if wait}
         <section>
           <h3>Waiting</h3>
-          <div>{wait.line}</div>
-          <div class="evline">{wait.when}</div>
+          <div><bdi>{wait.line}</bdi></div>
+          {#if wait.when}<div class="evline">{wait.when}</div>{/if}
+          {#if wait.draft && wait.pending}
+            <a href={wait.draft}>Review draft</a>
+          {:else if wait.draft}
+            {@const visible = shownDraft && shownDraft.id === t.wait.id}
+            <a href={wait.draft} onclick={showSent} aria-expanded={!!visible}>{visible ? 'Hide sent draft' : 'View sent draft'}</a>
+            {#if visible}
+              {#await shownDraft.text}
+                <span role="status">Reading draft…</span>
+              {:then text}
+                {#if text == null}
+                  <div class="warnline">Could not read the sent draft.</div>
+                {:else}
+                  <div class="warnline">The draft may quote outside content.</div>
+                  <pre class="srcbody">{text}</pre>
+                {/if}
+              {/await}
+            {/if}
+          {/if}
           {#if wait.trouble}<div class="warnline">{wait.trouble}</div>{/if}
           {#if wait.then || wait.check}
             {#if wait.hidden}

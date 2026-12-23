@@ -2,6 +2,10 @@
 //! Only serve checks waits. The workflow lock serializes claims and the
 //! question lock comes first, as it does when answering a task question.
 
+mod reply;
+pub use reply::pointer as valid_mail_pointer;
+pub use reply::{Arrival, Arrivals, MailRoute, Reply, ARRIVALS};
+
 use crate::agent::Taint;
 use crate::notification::{Notification, Source, StartedBy};
 use crate::questions::{Question, QuestionKind, QuestionStore, Resume};
@@ -65,6 +69,14 @@ pub struct Reading {
 
 pub type CheckOutcome = Result<Reading, Failure>;
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Sample {
+    Arrivals(Arrivals),
+    Check(Reading),
+}
+pub type PollOutcome = Result<Sample, Failure>;
+
 pub(crate) fn result_text(text: &str) -> Result<&str, Failure> {
     if text.chars().nth(512).is_some() {
         return Err(Failure::TooLong);
@@ -92,6 +104,7 @@ pub const WAKE_STEM: &str = "From the harness, continuing a task after a wait.";
 pub enum Kind {
     Date,
     Task,
+    Reply,
     Check,
     #[serde(other)]
     Unknown,
@@ -134,6 +147,8 @@ pub struct Check {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Wait {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply: Option<Reply>,
     pub id: String,
     pub kind: Kind,
     pub what: String,
@@ -201,6 +216,9 @@ struct Request {
     task: Option<String>,
     watching: Option<String>,
     program: Option<String>,
+    draft: Option<String>,
+    from: Option<String>,
+    working_days: Option<u64>,
 }
 
 impl Request {
@@ -212,11 +230,14 @@ impl Request {
             ("task", self.task.is_some()),
             ("watching", self.watching.is_some()),
             ("program", self.program.is_some()),
+            ("draft", self.draft.is_some()),
+            ("from", self.from.is_some()),
         ];
         let wanted: &[&str] = match self.kind {
             Kind::Date => &["at"],
             Kind::Task => &["task"],
             Kind::Check => &["watching", "program"],
+            Kind::Reply => &["draft", "from"],
             Kind::Unknown => anyhow::bail!("Use a listed kind."),
         };
         for (name, there) in given {
@@ -224,9 +245,21 @@ impl Request {
             ensure!(there || !wants, "This kind of wait needs `{name}`.");
             ensure!(wants || !there, "This kind of wait takes no `{name}`.");
         }
+        // A reply counts from the day the owner sends the mail, so it takes
+        // a number of days and no moment.
+        let reply = self.kind == Kind::Reply;
+        ensure!(
+            reply || self.working_days.is_none(),
+            "Only a reply takes `working_days`."
+        );
+        ensure!(
+            !reply || self.deadline.is_none(),
+            "A reply takes `working_days` and no `deadline`."
+        );
         let subject = match self.kind {
             Kind::Date => self.at.take(),
             Kind::Task => self.task.take(),
+            Kind::Reply => self.draft.take(),
             _ => self.watching.take(),
         };
         subject.context("Missing subject")
@@ -248,8 +281,19 @@ impl Wait {
             program,
             then,
             deadline,
+            from,
+            working_days,
             ..
         } = request;
+        let reply = (kind == Kind::Reply)
+            .then(|| {
+                ensure!(
+                    crate::outbox::is_item_id(&what),
+                    "`draft` must be the id the staging result gave."
+                );
+                Reply::new(from, working_days)
+            })
+            .transpose()?;
         let at = (kind == Kind::Date)
             .then(|| {
                 what.parse::<DateTime<Utc>>().with_context(|| {
@@ -262,12 +306,17 @@ impl Wait {
             })
             .transpose()?;
         // A date is its own deadline.
-        let deadline = deadline
-            .or(at)
-            .context("This kind of wait needs `deadline`.")?;
+        // Named for the field that was given: a date is refused as `at`.
+        let limit = if deadline.is_some() { "deadline" } else { "at" };
+        let deadline = match (&reply, deadline.or(at)) {
+            // Older readers require a deadline. They read the kind as
+            // unknown and must not ask while the draft is pending.
+            (Some(_), _) => "9999-12-31T00:00:00Z".parse()?,
+            (None, given) => given.context("This kind of wait needs `deadline`.")?,
+        };
         ensure!(
-            deadline > now && deadline <= now + Duration::days(MAX_DAYS),
-            "The deadline must be in the next {MAX_DAYS} days."
+            reply.is_some() || deadline > now && deadline <= now + Duration::days(MAX_DAYS),
+            "`{limit}` must be in the next {MAX_DAYS} days."
         );
         ensure!(
             !then.trim().is_empty()
@@ -276,6 +325,7 @@ impl Wait {
             "`then` must be one line of 1 to 300 characters."
         );
         let mut wait = Self {
+            reply,
             check_workspace: None,
             check_roots: vec![],
             polling: None,
@@ -307,6 +357,7 @@ impl Wait {
             problem_checks: 0,
         };
         match kind {
+            Kind::Reply => {}
             Kind::Date => {
                 let at = at.context("Missing time")?;
                 ensure!(
@@ -357,6 +408,14 @@ impl Wait {
     /// A launch optimization only. The live registry and gate still decide
     /// each call, even if a name appeared in a string or a comment.
     pub fn needed_servers(&self) -> Result<BTreeSet<&str>, Failure> {
+        if self.kind == Kind::Reply {
+            let r = self
+                .reply
+                .as_ref()
+                .filter(|r| r.watching())
+                .ok_or(Failure::Unavailable)?;
+            return Ok(BTreeSet::from([r.server.as_str()]));
+        }
         let program = self.check_program()?;
         Ok(self
             .check_tools
@@ -409,14 +468,19 @@ impl Wait {
     }
 
     pub fn due_at(&self) -> Option<DateTime<Utc>> {
-        (self.kind == Kind::Check && self.open() && !self.observed && !self.go_ahead).then(|| {
-            self.polling
-                .as_ref()
-                .map(|p| p.at)
-                .or_else(|| self.checked.as_ref().map(|c| c.at))
-                .unwrap_or(self.since)
-                + CHECK_INTERVAL
-        })
+        ((self.kind == Kind::Check
+            || self.kind == Kind::Reply && self.reply.as_ref().is_some_and(Reply::watching))
+            && self.open()
+            && !self.observed
+            && !self.go_ahead)
+            .then(|| {
+                self.polling
+                    .as_ref()
+                    .map(|p| p.at)
+                    .or_else(|| self.checked.as_ref().map(|c| c.at))
+                    .unwrap_or(self.since)
+                    + CHECK_INTERVAL
+            })
     }
 
     pub fn needs_check(&self) -> bool {
@@ -446,6 +510,10 @@ impl Wait {
 
     fn event(&self) -> String {
         match self.kind {
+            Kind::Reply => self.reply.as_ref().map_or_else(
+                || "an unknown mail reply".into(),
+                |r| format!("a reply from {}", r.from),
+            ),
             Kind::Date => self.what.clone(),
             Kind::Check => "a change in a check mecha wrote".into(),
             Kind::Task => format!("task {} to finish", self.what),
@@ -473,6 +541,34 @@ impl Wait {
             State::Unknown => "Unknown",
         };
         let kind = match self.kind {
+            Kind::Reply => {
+                let Some(r) = &self.reply else {
+                    return "Cannot check this reply.".into();
+                };
+                let link = format!("mecha outbox show {}", self.what);
+                if r.rejected() {
+                    return format!("Draft rejected. The task is back with you ({link}).");
+                }
+                if r.awaiting_send() && self.open() {
+                    let problem = r.problem().unwrap_or("");
+                    return format!(
+                        "Waiting for you to send the mail to {} ({link}). {problem}",
+                        r.from
+                    )
+                    .trim_end()
+                    .into();
+                }
+                if let Some(problem) = r.problem() {
+                    return format!("{} ({}). {problem}", self.event(), link);
+                }
+                let label = if self.open() { "Waiting" } else { state };
+                return format!(
+                    "{label} for {} since {}, asks you {}, {check} ({link})",
+                    self.event(),
+                    stamp(self.since),
+                    stamp(self.deadline)
+                );
+            }
             Kind::Date => "date",
             Kind::Check => {
                 return format!(
@@ -506,7 +602,7 @@ impl Wait {
                 Err(_) => CannotCheck,
             },
             Kind::Task => self.check_task(board),
-            Kind::Check | Kind::Unknown => CannotCheck,
+            Kind::Check | Kind::Reply | Kind::Unknown => CannotCheck,
         }
     }
 
@@ -538,11 +634,22 @@ impl Wait {
     /// Build the harness turn and arm the conversation before any model call.
     pub fn opening(&self, taint: &mut Taint) -> String {
         taint.merge(self.taint);
+        if self.kind == Kind::Reply {
+            taint.merge(crate::agent::unknown_taint())
+        }
         let event = if self.go_ahead && !self.observed {
-            if self
-                .checked
-                .as_ref()
-                .is_some_and(|c| c.result == ResultOfCheck::CannotCheck)
+            if self.kind == Kind::Reply
+                && self
+                    .checked
+                    .as_ref()
+                    .is_some_and(|c| c.result == ResultOfCheck::NotYet)
+            {
+                "No reply from that address at the last check. The owner chose to go on without it."
+            } else if self.kind == Kind::Reply
+                || self
+                    .checked
+                    .as_ref()
+                    .is_some_and(|c| c.result == ResultOfCheck::CannotCheck)
             {
                 "The event could not be checked. The owner chose to go on without confirmation."
             } else {
@@ -551,7 +658,9 @@ impl Wait {
         } else {
             "The event happened."
         };
-        let change = if self.kind == Kind::Check && self.observed {
+        let change = if self.kind == Kind::Reply && self.observed {
+            self.reply_opening()
+        } else if self.kind == Kind::Check && self.observed {
             let quote =
                 |s: &Option<String>| serde_json::json!(s).to_string().replace('<', "\\u003c");
             let data = format!(
@@ -586,6 +695,9 @@ impl Wait {
             }
         } else if self.wakes >= MAX_WAKES && self.observed {
             "The event happened. The task has resumed five times without your input."
+        } else if let Some(r) = &self.reply {
+            failed = r.reason(self, now);
+            &failed
         } else if self.kind == Kind::Check
             && self.failure.is_some()
             // One failed sample is not why the owner is asked at a deadline.
@@ -624,13 +736,25 @@ impl Wait {
             id: id.into(),
             kind: QuestionKind::Wait,
             status: crate::questions::OPEN.into(),
-            question: format!(
-                "This task has waited for {} since {}. {reason} What should happen next?",
-                self.event(),
-                stamp(self.since)
-            ),
-            options: if self.observed || self.go_ahead {
+            question: if self.reply.is_some() {
+                format!(
+                    "{} What should happen next?",
+                    format!("{} {reason}", self.line()).trim_end()
+                )
+            } else {
+                format!(
+                    "This task has waited for {} since {}. {reason} What should happen next?",
+                    self.event(),
+                    stamp(self.since)
+                )
+            },
+            options: if self.observed
+                || self.go_ahead
+                || self.reply.as_ref().is_some_and(|r| !r.watching())
+            {
                 [CONTINUE, STOP].map(String::from).into()
+            } else if self.reply.is_some() {
+                [KEEP, CONTINUE, STOP].map(String::from).into()
             } else {
                 [KEEP, GO, STOP].map(String::from).into()
             },
@@ -736,7 +860,18 @@ impl Workflow {
             next.kind != Kind::Check || next.check_program().is_ok(),
             "No valid baseline for the check."
         );
-        if next.kind == Kind::Check {
+        if next.kind == Kind::Reply {
+            ensure!(
+                next.reply.as_ref().is_some_and(|r| !r.server.is_empty()),
+                "No routed mail server."
+            );
+            ensure!(
+                !self.reply_drafts.contains(&next.what),
+                "This draft already had a reply wait."
+            );
+            self.reply_drafts.push(next.what.clone());
+        }
+        if matches!(next.kind, Kind::Check | Kind::Reply) {
             next.check_workspace = Some(self.workspace.clone());
         }
         if let Some(previous) = &self.wait {
@@ -837,20 +972,51 @@ impl WorkflowStore {
         now: DateTime<Utc>,
         outcome: Option<CheckOutcome>,
     ) -> Result<()> {
-        self.update(task, |w| {
+        self.finish_poll(task, token, now, outcome.map(|o| o.map(Sample::Check)))
+    }
+
+    pub fn finish_poll(
+        &self,
+        task: &str,
+        token: &str,
+        now: DateTime<Utc>,
+        outcome: Option<PollOutcome>,
+    ) -> Result<()> {
+        let mut answered = false;
+        let updated = self.update(task, |w| {
             let available = w.can_poll();
             if let Some(wait) = &mut w.wait {
                 if wait.polling.as_ref().is_some_and(|p| p.token == token) {
                     wait.polling = None;
                     if available && wait.due_at().is_some() {
                         if let Some(outcome) = outcome {
-                            wait.sample(outcome, now);
+                            if wait.kind == Kind::Reply {
+                                wait.sample_reply(
+                                    outcome.and_then(|sample| match sample {
+                                        Sample::Arrivals(rows) => Ok(rows),
+                                        _ => Err(Failure::Provider),
+                                    }),
+                                    now,
+                                );
+                                answered = wait.observed;
+                            } else {
+                                wait.sample(
+                                    outcome.and_then(|sample| match sample {
+                                        Sample::Check(reading) => Ok(reading),
+                                        _ => Err(Failure::Unavailable),
+                                    }),
+                                    now,
+                                )
+                            }
                         }
                     }
                 }
             }
             Ok(())
         })?;
+        if answered {
+            self.log_mail(&updated, true, now)
+        }
         Ok(())
     }
 
@@ -876,6 +1042,7 @@ impl WorkflowStore {
         if old.state == State::Waiting
             && old.due_at().is_some_and(|at| at > now)
             && old.question.is_none()
+            && !old.reply.as_ref().is_some_and(Reply::ask)
             && old.problem_checks < PROBLEM_CHECKS
             && old.refusals < MAX_REFUSALS
             && now < old.deadline
@@ -886,6 +1053,7 @@ impl WorkflowStore {
         }
         let released = old.wakes > 0 && owner_released(listed, old);
         let _lock = questions.lock()?;
+        let mut mailed = false;
         let mut claim = None;
         let mut publish = false;
         let updated = self.update(task, |w| {
@@ -949,7 +1117,19 @@ impl WorkflowStore {
             }
 
             // A held or not-yet-due program supplied no new evidence.
-            if wait.kind != Kind::Check {
+            if wait.kind == Kind::Reply {
+                let pending = wait.reply.as_ref().is_some_and(Reply::awaiting_send);
+                wait.refresh_release(task);
+                let r = wait.reply.as_ref().context("Missing reply watch")?;
+                if r.rejected() {
+                    w.cancel_wait();
+                    return Ok(());
+                }
+                if r.awaiting_send() {
+                    return Ok(());
+                }
+                mailed = pending;
+            } else if wait.kind != Kind::Check {
                 let result = wait.check(now, board);
                 wait.checked = Some(Check { at: now, result });
                 if wait.kind == Kind::Unknown {
@@ -963,7 +1143,8 @@ impl WorkflowStore {
             if capped
                 || wait.refusals >= MAX_REFUSALS
                 || (!ready
-                    && (now >= wait.deadline
+                    && (wait.reply.as_ref().is_some_and(Reply::ask)
+                        || now >= wait.deadline
                         || wait.problem_checks >= PROBLEM_CHECKS
                         || wait.question.is_some()))
             {
@@ -989,6 +1170,9 @@ impl WorkflowStore {
             });
             Ok(())
         })?;
+        if mailed {
+            self.log_mail(&updated, false, now)
+        }
         if publish {
             Self::publish_wait(updated, questions, now, notify)?;
         }
@@ -1172,11 +1356,21 @@ fn apply_answer(w: &mut Workflow, q: &Question, now: DateTime<Utc>) -> Result<()
     wait.state = State::Waiting;
     match choice(q, q.answer.as_deref().context("Missing wait answer")?)? {
         KEEP => {
-            wait.deadline = now + (wait.deadline - wait.since);
-            wait.since = now;
-            wait.failure = None;
-            wait.checked = None;
-            wait.observed = false;
+            if let Some(r) = &mut wait.reply {
+                // Scan from the original send. Previously acknowledged
+                // message ids cannot ring again after Keep waiting.
+                wait.deadline = r.extend(now)?;
+            } else {
+                wait.deadline = now + (wait.deadline - wait.since);
+                wait.since = now;
+            }
+            // A matching reply may have arrived while the owner was
+            // answering a question about other messages. Keep it latched.
+            if wait.reply.is_none() || !wait.observed {
+                wait.failure = None;
+                wait.checked = None;
+                wait.observed = false;
+            }
         }
         GO | CONTINUE => wait.go_ahead = true,
         _ => w.cancel_wait(),
@@ -1601,6 +1795,16 @@ mod tests {
         bare.as_object_mut().unwrap().remove("deadline");
         let bare = parse(bare).unwrap();
         assert_eq!(bare.deadline, now + Duration::days(1), "its own deadline");
+        for (field, days) in [("at", 100), ("deadline", 100)] {
+            let mut far = v.clone();
+            far.as_object_mut().unwrap().remove("deadline");
+            far[field] = json!(now + Duration::days(days));
+            let why = format!("{:#}", parse(far).unwrap_err());
+            assert!(
+                why.starts_with(&format!("`{field}` must be in the next")),
+                "{why}"
+            );
+        }
         let mut date = parse(v).unwrap();
         assert_eq!(date.check(now, &Value::Null), ResultOfCheck::NotYet);
         // Dates a person reads are to the minute, on every kind.

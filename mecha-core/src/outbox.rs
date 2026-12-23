@@ -195,9 +195,46 @@ pub struct Answering {
     pub subject: String,
 }
 
+/// Bound at staging by a task run. The same session can be handed to
+/// different tasks, and its saved goal need not be the current task.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskMail {
+    pub task: String,
+    pub server: String,
+}
+
+/// Only the first-party mail adapter can supply this at release.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MailReceipt {
+    pub account: String,
+    pub thread_id: String,
+    pub message_id: String,
+    pub recipients: Vec<String>,
+}
+
+impl MailReceipt {
+    pub(crate) fn read(data: &Value) -> Option<Self> {
+        let receipt: Self = serde_json::from_value(data.clone()).ok()?;
+        (crate::wait::valid_mail_pointer(&receipt.account)
+            && crate::wait::valid_mail_pointer(&receipt.thread_id)
+            && crate::wait::valid_mail_pointer(&receipt.message_id)
+            && !receipt.recipients.is_empty()
+            && receipt.recipients.len() <= 1000
+            && receipt
+                .recipients
+                .iter()
+                .all(|r| r.len() <= 320 && !r.chars().any(char::is_control)))
+        .then_some(receipt)
+    }
+}
+
 /// One staged outbound action.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutboxItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_mail: Option<TaskMail>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail_receipt: Option<MailReceipt>,
     /// Unknown records retain their original JSON and remain visible to review.
     /// An uninterpretable latest prediction blocks release until reassessed.
     #[serde(default)]
@@ -856,6 +893,7 @@ impl WritingTally {
 /// the session is created at run start, the route at setup. Best-effort —
 /// `None` on front-ends that record no session (batch, eval).
 pub struct OutboxRoute {
+    pub task: std::sync::OnceLock<String>,
     pub store: OutboxStore,
     routed: std::collections::BTreeSet<String>,
     publishes: std::collections::BTreeSet<String>,
@@ -869,11 +907,40 @@ impl OutboxRoute {
         publishes: impl IntoIterator<Item = String>,
     ) -> Self {
         OutboxRoute {
+            task: Default::default(),
             store,
             routed: routed.into_iter().collect(),
             publishes: publishes.into_iter().collect(),
             session_id: std::sync::Mutex::new(None),
         }
+    }
+
+    pub(crate) fn stage(
+        &self,
+        tool: &dyn crate::tool::Tool,
+        args: Value,
+        taint: Taint,
+        from: Provenance,
+    ) -> Result<OutboxItem> {
+        let mail = self
+            .task
+            .get()
+            .zip(tool.mcp_server())
+            .filter(|_| tool.carried_files_arg().is_some())
+            .map(|(task, server)| TaskMail {
+                task: task.clone(),
+                server: server.to_owned(),
+            });
+        self.store.stage_as(
+            Author::Model,
+            tool.name(),
+            self.kind_of(tool.name()),
+            args,
+            taint,
+            from,
+            None,
+            mail,
+        )
     }
 
     pub fn routes(&self, tool: &str) -> bool {
@@ -1002,11 +1069,11 @@ impl OutboxStore {
         taint: Taint,
         from: Provenance,
     ) -> Result<OutboxItem> {
-        self.stage_as(Author::Model, tool, kind, args, taint, from, None)
+        self.stage_as(Author::Model, tool, kind, args, taint, from, None, None)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn stage_as(
+    pub(crate) fn stage_as(
         &self,
         author: Author,
         tool: &str,
@@ -1015,6 +1082,7 @@ impl OutboxStore {
         taint: Taint,
         from: Provenance,
         answering: Option<Answering>,
+        task_mail: Option<TaskMail>,
     ) -> Result<OutboxItem> {
         // Even an explicit route cannot turn an inbound plan question into
         // an outbound draft. Refuse it here, never fall back to execution.
@@ -1037,6 +1105,8 @@ impl OutboxStore {
             )
         });
         let item = OutboxItem {
+            task_mail,
+            mail_receipt: None,
             predictions: if kind == OutboxKind::Message
                 && author == Author::Model
                 && DraftView::of(&args).body.is_some()
@@ -1147,6 +1217,7 @@ impl OutboxStore {
             Taint::default(),
             Provenance::default(),
             None,
+            None,
         )
     }
 
@@ -1162,6 +1233,7 @@ impl OutboxStore {
             args,
             Taint::default(),
             Provenance::default(),
+            None,
             None,
         )
     }
@@ -1192,6 +1264,7 @@ impl OutboxStore {
             },
             Provenance::default(),
             Some(answering),
+            None,
         )
     }
 
@@ -1220,6 +1293,7 @@ impl OutboxStore {
                 workspace: Some(workspace.to_path_buf()),
                 ..Provenance::default()
             },
+            None,
             None,
         )
     }
@@ -1414,6 +1488,18 @@ impl OutboxStore {
         output: Option<String>,
         by: Actor,
     ) -> Result<OutboxItem> {
+        self.resolve_with_receipt(id, status, reason, output, by, None)
+    }
+
+    pub fn resolve_with_receipt(
+        &self,
+        id: &str,
+        status: &str,
+        reason: Option<String>,
+        output: Option<String>,
+        by: Actor,
+        receipt: Option<MailReceipt>,
+    ) -> Result<OutboxItem> {
         let mut item = self.item(id)?;
         anyhow::ensure!(
             item.status == "pending",
@@ -1440,6 +1526,9 @@ impl OutboxStore {
         item.reason = reason;
         item.resolved_by = Some(by);
         item.output = output;
+        if status == "sent" {
+            item.mail_receipt = receipt;
+        }
         item.error = None;
         self.write_item(&item)?;
         // A settled draft needs its kept files no longer: sent, they left;

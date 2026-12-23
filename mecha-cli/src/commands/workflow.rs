@@ -323,7 +323,20 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             Ok(())
         })?)?,
         Cmd::List => serde_json::to_value(store.list()?)?,
-        Cmd::Show { id } => serde_json::to_value(store.get(&id)?)?,
+        Cmd::Show { id } => {
+            let mut w = store.get(&id)?;
+            if let Some(wait) = &mut w.wait {
+                wait.refresh_release(&id);
+            }
+            let mut value = serde_json::to_value(&w)?;
+            if let Some(wait) = w.wait {
+                value["wait"]["line"] = serde_json::json!(wait.line());
+                if wait.reply.is_some_and(|r| r.awaiting_send()) {
+                    value["wait"]["deadline"] = serde_json::Value::Null;
+                }
+            }
+            value
+        },
         Cmd::Add {
             title,
             task,

@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
-import { tasks as demoTasks, taskPlan as demoPlan } from '../src/demo/fixtures.js';
-import { TAG_CHOICES, isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, captureDue, capturesTask, sheetAction, tagChoices, commentAction, filterTasks, orderTasks, planGate, planReveal, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView, waitOf } from '../src/lib/task-view.js';
+import { tasks as demoTasks, taskPlan as demoPlan, outboxDetail } from '../src/demo/fixtures.js';
+import { TAG_CHOICES, isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, captureDue, capturesTask, sheetAction, tagChoices, commentAction, filterTasks, orderTasks, planGate, planReveal, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView, waitOf, sentDraftText } from '../src/lib/task-view.js';
 import { openTaskPlan, takeTaskPlan, watchTaskPlans } from '../src/lib/question-resume.js';
 import { questionActions, questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
@@ -132,6 +132,30 @@ const { default: Card } = await import('../src/lib/TaskCard.svelte');
 const draw = (t, extra = {}) => render(Card, {
   props: { t, open: true, questions: [], actions: { state: questionState() }, comment: '', starting: null, ...extra },
 }).body;
+
+test('a reply shows its address literally, with no clock until release', () => {
+  const sent = demoTasks.items.find(t => t.wait?.kind === 'reply');
+  assert.match(waitOf(sent).line, /Waiting for a reply from dispatch@example.org/);
+  assert.match(waitOf(sent).when, /since .*asks you/);
+  const row = { ...sent, wait: { ...sent.wait, from: 'x&y@example.org', waiting_on_release: true } };
+  assert.equal(waitOf(row).when, null);
+  for (const open of [true, false]) {
+    const html = draw(row, { open });
+    assert.match(html, /Waiting for you to send the mail to x&amp;y@example.org/);
+    assert.doesNotMatch(html, /asks you|Compare the slot/);
+  }
+  assert.match(draw(row), /#drafts\/ob-4402/);
+  assert.match(draw(sent), /View sent draft/);
+  assert.match(draw(sent), /\/api\/outbox\/ob-4402/);
+  const record = outboxDetail[sent.wait.what];
+  assert.equal(sentDraftText(sent.wait.what, record), 'Could you confirm the delivery slot for the lamps?');
+  assert.equal(sentDraftText('other', record), null);
+  assert.equal(sentDraftText(sent.wait.what, { ...record, status: 'pending' }), null);
+  assert.doesNotMatch(draw(sent), /confirm the delivery slot for the lamps/);
+  assert.equal(waitOf({ ...sent, wait: { ...sent.wait, what: '../other' } }).draft, null);
+  row.wait.release_problem = 'Delivery is unknown.';
+  assert.match(draw(row), /Delivery is unknown/);
+});
 
 test('a check hides its program and guards both lines under the same warning', () => {
   const check = { ...wait, kind: 'check', what: 'the lantern tally', program: 'fs_read(path="tally.txt")' };

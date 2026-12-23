@@ -10,6 +10,8 @@ pub const NAME: &str = "wait_for";
 
 #[derive(Default)]
 pub struct WaitFor {
+    mail: Option<crate::wait::MailRoute>,
+    description: String,
     checker: Option<super::code::Checker>,
     task: Option<(Arc<ParkingAsker>, WorkflowStore)>,
 }
@@ -18,8 +20,23 @@ impl WaitFor {
     pub fn new(asker: Arc<ParkingAsker>, store: WorkflowStore) -> Self {
         Self {
             checker: None,
+            mail: None,
+            description: String::new(),
             task: Some((asker, store)),
         }
+    }
+    pub fn with_mail(mut self, mail: Option<crate::wait::MailRoute>) -> Self {
+        if mail.is_some() {
+            self.description = format!(
+                "{} For a person's answer to a mail use kind reply: `draft` is the id the staging \
+                 result of mail_send or mail_reply gave in this task and session, and `from` is one \
+                 address it goes to. The clock starts when the owner sends that draft, and the owner \
+                 is asked after `working_days`, five unless you say, so give no `deadline`.",
+                self.description()
+            );
+        }
+        self.mail = mail;
+        self
     }
     pub fn with_checker(mut self, checker: Option<super::code::Checker>) -> Self {
         self.checker = checker;
@@ -34,6 +51,9 @@ impl Tool for WaitFor {
     }
 
     fn description(&self) -> &str {
+        if !self.description.is_empty() {
+            return &self.description;
+        }
         if self.checker.is_some() {
             return "End this task run and be woken in this same conversation when something happens. Call alone, and use this rather than sleeping. For a time use kind date with `at`. For another board task being done use kind task with `task` (a check cannot read the board, kg_task_list). For anything else use kind check: `watching` says in one line what you watch, and `program` is a Python program as in code mode, up to 8192 bytes. A check can read available mail, calendars, documents, sheets, other read-only MCP tools without egress, and local files (fs_read from the beginning, fs_list, standing grants only), with up to 8 reads and 1 MiB in total, no models and no library. End it with a nonempty string expression of at most 512 characters, not print, holding only the status that matters. It runs now and every five minutes, and you are woken when the result differs from the first one, so it must not hold the time, a count of seconds or a whole page. `then` is one line on what you do next. `deadline` is when to ask the owner instead, within 90 days, and a date needs none. Only one open wait per task.";
         }
@@ -54,6 +74,18 @@ impl Tool for WaitFor {
                 "description":"For kind check: one line saying what the program watches."});
             schema["properties"]["program"] = json!({"type":"string","minLength":1,"maxLength":crate::wait::PROGRAM_BYTES,
                 "description":"For kind check: the program. Its last line is the string that is compared."});
+        }
+        if self.mail.is_some() {
+            schema["properties"]["kind"]["enum"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("reply"));
+            schema["properties"]["draft"] = json!({"type":"string","minLength":1,
+                "description":"For kind reply: the outbox id from staging the mail."});
+            schema["properties"]["from"] = json!({"type":"string","format":"email",
+                "description":"For kind reply: whose answer you wait for, one bare address the mail goes to."});
+            schema["properties"]["working_days"] = json!({"type":"integer","minimum":1,"maximum":90,
+                "description":"For kind reply: working days after the mail is sent before the owner is asked."});
         }
         schema
     }
@@ -80,7 +112,7 @@ impl Tool for WaitFor {
         };
         Ok(
             match asker
-                .wait_for(store, input, ctx, self.checker.as_ref())
+                .wait_for(store, input, ctx, self.checker.as_ref(), self.mail.as_ref())
                 .await
             {
                 Ok(()) => ToolOutput::ok("Wait saved. This task run ends here."),

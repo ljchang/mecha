@@ -1,7 +1,7 @@
 # Waits: a task that stops until something happens
 
 **Status as of 2026-12-22.** The owner agreed to this design in
-conversation. Part 1 and the custom checks in part 2 are built. Section 7 records the decisions and defaults.
+conversation. Part 1, custom checks (2a) and reply waits (3) are built. Section 7 records the decisions and defaults.
 
 The owner said "tasks might require emailing and waiting for a response"
 and described a custom check as "just a trigger doing something
@@ -11,17 +11,17 @@ things that we didn't think of."
 
 ## 1. The problem
 
-A task that needs another person, a date or another piece of work cannot
-wait for it. A task run ends, and nothing starts the next one unless the
-owner notices the event and starts it. What exists beside that:
+Before task waits, a task run ended and the owner had to notice the
+event and start the next run. Three existing mechanisms covered parts
+of the problem.
 
 - An accepted follow-up wakes a conversation at a time
   (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Step 2). Only the web chat and the
   TUI register `propose_follow_up`; a task run has no such tool.
 - `mecha workflow depend` records that one workflow waits on another. It
   blocks a start and never causes one.
-- `mail_events.rs` logs a thread when it is classified. Nothing joins an
-  arrival to the task that asked.
+- `mail_events.rs` recorded classification and outgoing replies.
+  Part 3 adds the request and its first matching answer.
 
 No model has to run while a task waits. The harness checks, on a timer,
 and starts one run when the check fires.
@@ -35,7 +35,7 @@ A wait belongs to the task's workflow (`workflow.rs`) and holds:
 | id | the harness's, never the model's |
 | for | what fires it: one of the kinds in §3 |
 | then | one line: what the run means to do next, in its own words |
-| deadline | always present; at it, the owner is asked (§5) |
+| deadline | set at release for a reply, at creation otherwise. At it the owner is asked (§5) |
 | created | when, by which session, and that session's taint |
 | checked | the last check's time and its closed result: `not yet`, `fired`, `cannot check` |
 | state | `waiting`, `fired`, `expired`, `cancelled` |
@@ -66,7 +66,9 @@ build that does not know the word reads `unknown`, which is shown as
 
 `reply` follows W21 (ruled 2026-12-20; recorded in #1172): only a message
 from the person asked wakes the work, once for each request, compared by
-whole address; anything else on the thread is one ask of the owner.
+whole address, case-insensitively. Ignore the owner's own messages.
+An automatic reply or a message from someone else joins one open
+question. The task stops watching when the first matching answer arrives.
 
 **A custom check** (part 2) is a program the run writes, for what nobody
 planned for. It runs in code mode's interpreter (`tool/code.rs`) with
@@ -220,10 +222,9 @@ Settled with the owner on 2026-12-22: one mechanism for any task; typed
 kinds for the common cases and custom programs for the rest; built ahead
 of the work manager's step 7 and of the rest of #1172.
 
-Defaults taken, each one constant: a reply's deadline is five working
-days, any other wait's is the date the run gives and at most ninety days
-out; five wakes without an owner's act; three failed checks in a row
-before the owner is asked.
+A reply defaults to five working days after release. Other waits use
+the date the run gives, at most ninety days out. Five wakes without an
+owner's act or three consecutive failed checks bring the owner in.
 
 ## 8. Build order
 
@@ -240,7 +241,10 @@ before the owner is asked.
    `tasks check-wait` without a model or seat. The card shows the program
    on request. See [Task waits](ARCHITECTURE.md#task-waits) for the limits
    and exclusions. **The fixed web address remains open.**
-3. `reply`: the thread a sent message landed on, the arrival, the match.
-   A new Outlook message is sent today by a call that returns no thread
-   (`graph_mail.rs`), so it has to be made as a draft and then sent.
+3. **Reply waits built.** `draft` is this task's staged mail id and
+   `from` one recipient. An optional `working_days` chooses 1–90
+   working days. The clock starts at owner release. Gmail returns the
+   thread directly and Outlook creates a draft before sending it.
+   The check child reads only arrival metadata through the harness RPC.
+   See [Task waits](ARCHITECTURE.md#task-waits) for matching and failures.
 4. Checks on schedules.
