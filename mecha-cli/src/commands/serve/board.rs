@@ -680,7 +680,10 @@ pub(super) async fn wake_waits(state: &super::WebState) -> anyhow::Result<()> {
         return Ok(());
     }
     let store = WorkflowStore::default_store()?;
-    let mut due = store.list()?;
+    let (mut due, unread) = store.readable()?;
+    for e in unread {
+        tracing::warn!("a workflow was skipped by the wait pass: {e:#}");
+    }
     due.retain(|w| w.wait.as_ref().is_some_and(|a| a.needs_check()));
     if due.is_empty() {
         return Ok(());
@@ -2124,6 +2127,9 @@ mod tests {
             })).unwrap());
             store.create(w).unwrap();
         }
+        // One file nobody can read holds up no other task's wait.
+        std::fs::write(home.dir.join("workflows/task-broken.json"), "{").unwrap();
+        assert!(store.list().is_err());
         let mut board = json!({"items":rows});
         crate::commands::tasks::attach_waits(&mut board, &store);
         let wait = &board["items"][0]["wait"];
@@ -2151,8 +2157,8 @@ mod tests {
             let called = std::fs::read_to_string(&argv).unwrap();
             assert!(called.starts_with("tasks\nwork\ntask-1\n--unattended\n--resume\nsession-1\n--pick-up\n--wake-wait\n"),"{called}");
             assert!(!called.contains("Count crates"));
-            assert!(store.list().unwrap().iter().all(Workflow::waiting));
-            for row in store.list().unwrap() {
+            assert!(store.readable().unwrap().0.iter().all(Workflow::waiting));
+            for row in store.readable().unwrap().0 {
                 assert_eq!(json!(row.wait)["refusals"], 1);
             }
             let script = std::fs::read_to_string(&fake).unwrap().replace("exit 1", "exit 0");
@@ -2160,9 +2166,9 @@ mod tests {
             super::wake_waits(&state).await.unwrap();
             assert!(store.get("task-1").unwrap().waiting());
             assert_eq!(json!(store.get("task-1").unwrap().wait)["refusals"], 1);
-            assert_eq!(store.list().unwrap().iter().filter(|w| w.waiting()).count(), 1);
+            assert_eq!(store.readable().unwrap().0.iter().filter(|w| w.waiting()).count(), 1);
             super::wake_waits(&state).await.unwrap();
-            assert!(!store.list().unwrap().iter().any(Workflow::waiting));
+            assert!(!store.readable().unwrap().0.iter().any(Workflow::waiting));
         }).await;
     }
 

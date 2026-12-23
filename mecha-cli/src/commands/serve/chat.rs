@@ -1135,11 +1135,15 @@ impl ChatState {
             }
         };
         let now = chrono::Utc::now();
-        let due: Vec<_> = match store.list() {
-            Ok(all) => all
-                .into_iter()
-                .filter(|w| mecha_core::followup::due_to_wake(w, now))
-                .collect(),
+        let due: Vec<_> = match store.readable() {
+            Ok((all, unread)) => {
+                for e in unread {
+                    tracing::warn!("a workflow was skipped by the follow-up pass: {e:#}");
+                }
+                all.into_iter()
+                    .filter(|w| mecha_core::followup::due_to_wake(w, now))
+                    .collect()
+            }
             Err(e) => {
                 tracing::warn!("follow-ups cannot wake: the workflow store: {e:#}");
                 return;
