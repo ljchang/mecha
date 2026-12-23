@@ -85,17 +85,11 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     async fn saying(script: &str) -> Value {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static NTH: AtomicU32 = AtomicU32::new(0);
-        let nth = NTH.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("mecha-vault-{}-{nth}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = mecha_core::testdir::TestDir::new("vault-page");
         let at = dir.join("mecha-vault");
         std::fs::write(&at, format!("#!/bin/sh\n{script}\n")).unwrap();
         std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let said = asked(&at).await;
-        std::fs::remove_dir_all(&dir).unwrap();
-        said
+        asked(&at).await
     }
 
     #[tokio::test]
