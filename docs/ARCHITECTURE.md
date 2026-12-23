@@ -4889,7 +4889,9 @@ not break. Only the live view opens a site; mecha has no tool for one yet.
   nothing else: the entry, its origins and the account are the approval's
   and the enrolment's. A password is typed once in an attempt and so is a
   code, since a second try is how an account gets locked, and one that
-  failed rests an hour however often mecha asks. Opening the live view ends
+  failed rests an hour however often mecha asks, or until what is stored
+  for the site changes (a password that was right, where the code was
+  missing, is tried again once there is a code). Opening the live view ends
   a sign-in that is waiting. Every way out
   closes the browser.
 - **mecha's half is `mecha-core/src/site_signin.rs`**, by two of the relay's
