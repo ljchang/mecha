@@ -16998,18 +16998,18 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   session's declaration, a caller without an executor cannot withdraw
   or replace the check or newly complete the step. Refuse the call before
   advancing the tracker. Otherwise an open write could drop the check
-  and the next could complete the step. With an executor, a new completion
-  against an inherited check waits for a passing result for that command.
-  The one exception is a shell status of 126 or 127 for that exact
-  command. Record unverified completion, remove its declaration and use
-  the former command as `expect` if empty. `BoardCompletion::settle`,
-  the writer and `validate_transition` must agree on the exception.
-  An ordinary skip, including a spent check budget, cannot release it.
-  **Downgrade boundary.** A build that requires every completing write
-  to keep its declaration will reject a memory database containing such
-  a removal. `plan::validate_schema` checks every revision at open, even
-  after later writers have changed the list. The item JSON still uses
-  `check` and existing declarations need no migration.
+  and the next could complete the step. **An inherited check must pass
+  or return 126 or 127 for that exact command.** In the latter case
+  record unverified completion and keep the frozen declaration. Reopening
+  and completing the step runs it again. A writer cannot replace a frozen
+  sentence with a command under the same step wording.
+
+  `BoardCompletion::settle` and `Write::request` check the verdict against
+  the live executor's evidence for this write. A refusal, cancellation or
+  exhausted check budget still blocks completion. Persist only the existing
+  `Skipped` verdict. Earlier builds check every transition at database open
+  and compare canonical feedback bytes at pickup. Removing the declaration
+  on completion or adding a feedback field would break rollback.
   Checks run after sibling tools. Keep the proposed tracker separate
   and refuse further revisions in that batch until the verdict. On
   failure, mark the original tool result as an error before the next

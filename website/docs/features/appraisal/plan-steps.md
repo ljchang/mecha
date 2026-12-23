@@ -113,7 +113,8 @@ If the shell returns 126 or 127, mecha says the check could not run.
 It counts as neither a pass nor a failure and cannot trigger a follow-up.
 For scripts and pipelines, the final exit status decides. A timeout still
 counts as a failure. On a [shared task list](../automation/tasks.md),
-mecha removes an inherited check that returns 126 or 127.
+an inherited check that returns 126 or 127 allows unverified completion.
+The check stays frozen and runs again if the step is reopened and completed.
 
 ## Planning feedback and goal context
 

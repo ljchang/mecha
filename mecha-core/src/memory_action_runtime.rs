@@ -342,7 +342,6 @@ fn feedback(sealed: &SealedAction, observation: &Observation) -> Value {
         expected_calls: None,
         actual_calls: None,
         verification,
-        unrunnable_check: None,
         check_tampered: false,
     };
     json!({"kind":"synthetic_action_feedback_v1","choice":sealed.choice,

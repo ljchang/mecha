@@ -708,7 +708,6 @@ impl Tracked {
                                 .count() as u32,
                         ),
                         call_id: None,
-                        unrunnable_check: None,
                         check_tampered: tampered_steps.contains(&item.content),
                         step: item.content.clone(),
                         goal: next.goal.clone(),
@@ -878,7 +877,6 @@ impl Tracked {
                     expected_calls: item.expect_calls,
                     actual_calls: None,
                     verification: crate::planning::Verification::NotDeclared,
-                    unrunnable_check: None,
                     check_tampered: true,
                 });
             }
@@ -1274,7 +1272,7 @@ impl TodoTool {
             }
         }
         let mut frozen = HashMap::new();
-        let take = |plan: Plan, frozen: &mut HashMap<String, String>| {
+        let mut take = |plan: Plan| {
             for item in plan.items {
                 if item.status == Status::Completed {
                     if let Some(c) = item.check {
@@ -1283,59 +1281,33 @@ impl TodoTool {
                 }
             }
         };
-        for (index, message) in messages.iter().enumerate() {
-            for b in &message.content {
-                match b {
-                    Block::ToolResult {
-                        tool_use_id,
-                        content,
-                        is_error: false,
-                    } => {
-                        if !todo_ids.contains(tool_use_id.as_str()) {
-                            continue;
-                        }
-                        // A cut echo is skipped, not merged: a `check:` line that
-                        // fell past the cut must not read as "no check", and a
-                        // partial list must not override a whole earlier one.
-                        if let Some(plan) = Self::parse_whole_echo(content) {
-                            take(plan, &mut frozen);
-                        }
-                        for (name, command) in Self::retired_checks(&messages[index..], tool_use_id)
-                        {
-                            if frozen.get(name).is_some_and(|prior| prior == command) {
-                                frozen.remove(name);
-                            }
-                        }
+        for b in messages.iter().flat_map(|m| m.content.iter()) {
+            match b {
+                Block::ToolResult {
+                    tool_use_id,
+                    content,
+                    is_error: false,
+                } => {
+                    if !todo_ids.contains(tool_use_id.as_str()) {
+                        continue;
                     }
-                    Block::Text { text } if text.trim_start().starts_with(CARRIED_HEADER) => {
-                        // The block is written whole by `rebuild` and is a
-                        // `Text`, which neither truncator touches.
-                        take(Self::parse_carried(text), &mut frozen);
-                    }
-                    _ => {}
+                    // A cut echo is skipped, not merged: a `check:` line that
+                    // fell past the cut must not read as "no check", and a
+                    // partial list must not override a whole earlier one.
+                    let Some(plan) = Self::parse_whole_echo(content) else {
+                        continue;
+                    };
+                    take(plan);
                 }
+                Block::Text { text } if text.trim_start().starts_with(CARRIED_HEADER) => {
+                    // The block is written whole by `rebuild` and is a
+                    // `Text`, which neither truncator touches.
+                    take(Self::parse_carried(text));
+                }
+                _ => {}
             }
         }
         frozen
-    }
-
-    // The check result can follow a shortened echo. Only use the harness
-    // feedback for this successful write, up to the next model turn.
-    fn retired_checks<'a>(
-        batch: &'a [Message],
-        id: &'a str,
-    ) -> impl Iterator<Item = (&'a str, &'a str)> {
-        batch
-            .iter()
-            .take_while(|m| m.harness || m.role != crate::message::Role::Assistant)
-            .filter_map(|m| m.planning.as_ref())
-            .flat_map(|f| &f.steps)
-            .filter(move |s| s.call_id.as_deref() == Some(id))
-            .filter_map(|s| {
-                let command = s.unrunnable_check.as_deref()?;
-                s.could_not_run(command)
-                    .then_some((s.step.as_str(), command))
-            })
     }
 
     /// The most recent plan a transcript records, from either of the two
@@ -1389,7 +1361,7 @@ impl TodoTool {
             }
         }
 
-        for (index, msg) in messages.iter().enumerate().rev() {
+        for msg in messages.iter().rev() {
             for block in msg.content.iter().rev() {
                 match block {
                     Block::ToolUse { id, name, input }
@@ -1411,7 +1383,7 @@ impl TodoTool {
                             }
                         }
                         if let Some(items) = input.get("items") {
-                            if let Ok(mut items) =
+                            if let Ok(items) =
                                 serde_json::from_value::<Vec<TodoItem>>(items.clone())
                             {
                                 // Lenient on the way in: this is a record, and
@@ -1421,18 +1393,6 @@ impl TodoTool {
                                     .get("serves")
                                     .and_then(Value::as_str)
                                     .and_then(GoalRef::parse_lenient);
-                                if echoes.contains_key(id.as_str()) {
-                                    for (name, command) in
-                                        Self::retired_checks(&messages[index + 1..], id)
-                                    {
-                                        if let Some(item) = items.iter_mut().find(|i| {
-                                            i.content == name && i.status == Status::Completed
-                                        }) {
-                                            item.check = None;
-                                            item.expect.get_or_insert_with(|| command.to_owned());
-                                        }
-                                    }
-                                }
                                 return Some(Plan { goal, items });
                             }
                         }

@@ -186,9 +186,10 @@ If a check came from another conversation and mecha can’t run checks
 here, the `todo` tool tells the model to leave that step open. It also
 refuses to remove or replace the check. A failed or refused inherited
 check keeps the step open. If the shell returns 126 or 127, mecha records
-the completion as unverified and removes that check. It keeps the text
-in `expect` if the step has no expectation yet. The model must
-wait for the result before revising the list again. A run can still
+the completion as unverified and keeps the check frozen. If a later writer
+reopens and completes the step, mecha runs the same check again. A writer
+cannot replace a frozen sentence with a command under the same step wording.
+The model must wait for the result before revising the list again. A run can still
 record its own steps with an unverified or failed check.
 
 Picking up the list makes the conversation private. If a writer read

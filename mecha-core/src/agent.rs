@@ -5535,6 +5535,10 @@ impl Agent {
                             std::mem::take(&mut *queue.lock().unwrap_or_else(|e| e.into_inner()))
                         })
                         .unwrap_or_default();
+                    // At most one inherited completion awaits settlement in this
+                    // batch. Only the live writer needs the reason for a skip.
+                    #[cfg(feature = "memory-prototype")]
+                    let mut unrunnable_checks = std::collections::HashMap::new();
                     for check in checks {
                         if cx.cancelled() || checks_used >= crate::step::MAX_CHECKS_PER_RUN {
                             if let Some(feedback) = &cx.tools.plan_feedback {
@@ -5645,10 +5649,12 @@ impl Agent {
                                 step.verification = verification;
                                 #[cfg(feature = "memory-prototype")]
                                 if unrunnable && check.inherited {
-                                    step.unrunnable_check = trace
-                                        .get(start)
-                                        .and_then(|t| t.input["command"].as_str())
-                                        .map(str::to_owned);
+                                    if let Some(command) =
+                                        trace.get(start).and_then(|t| t.input["command"].as_str())
+                                    {
+                                        unrunnable_checks
+                                            .insert(step.step.clone(), command.to_owned());
+                                    }
                                 }
                                 if step.verification == crate::planning::Verification::Passed {
                                     cx.tools
@@ -5691,9 +5697,11 @@ impl Agent {
                             &mut *feedback.lock().unwrap_or_else(|e| e.into_inner()),
                         );
                         #[cfg(feature = "memory-prototype")]
-                        cx.tools
-                            .board_completion
-                            .settle(&observed, &mut messages[batch_result]);
+                        cx.tools.board_completion.settle(
+                            &observed,
+                            &mut messages[batch_result],
+                            unrunnable_checks,
+                        );
                         if !observed.steps.is_empty() || !observed.decisions.is_empty() {
                             if let Some(last) = messages.last_mut() {
                                 last.planning = Some(observed);

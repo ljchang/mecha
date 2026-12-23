@@ -131,6 +131,9 @@ fn inherited_checks(
 
 struct Write {
     can_check: bool,
+    // Populated only when the live proposal was accepted. It travels with
+    // this occurrence to the writer, never through the native transcript.
+    unrunnable: HashMap<String, String>,
     goal: Option<GoalDecisionStamp>,
     call: String,
     input: String,
@@ -220,14 +223,16 @@ pub(crate) struct StepSink {
 
 impl StepSink {
     // No later todo can advance this list while a completion is pending.
-    pub(crate) fn discard_completion(&self, call: &str) {
+    // None discards a rejected proposal. An accepted one may have no
+    // unrunnable checks at all (every inherited check passed).
+    pub(crate) fn settle_completion(&self, call: &str, accepted: Option<HashMap<String, String>>) {
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        if pending
-            .writes
-            .last()
-            .is_some_and(|write| write.call == call)
-        {
-            pending.writes.pop();
+        if let Some(write) = pending.writes.last_mut().filter(|w| w.call == call) {
+            if let Some(unrunnable) = accepted {
+                write.unrunnable = unrunnable;
+            } else {
+                pending.writes.pop();
+            }
         }
     }
 
@@ -285,6 +290,7 @@ impl StepSink {
         let start = batch.steps.len();
         pending.writes.push(Write {
             can_check: ctx.step_checks.is_some(),
+            unrunnable: HashMap::new(),
             goal: ctx.goal_decision.lock().ok().and_then(|g| g.clone()),
             call: call.clone(),
             input,
@@ -958,7 +964,7 @@ impl Batch {
             )?;
             if let Some(head) = &self.head {
                 let mut combined = request.snapshot.clone();
-                let count = carry(&mut combined, &head.value.request.snapshot, &request);
+                let count = carry(&mut combined, &head.value.request.snapshot);
                 match combined.validate().map_err(validation_failure) {
                     Ok(()) => {
                         request.snapshot = combined;
@@ -1019,7 +1025,7 @@ impl Batch {
 
 impl Write {
     fn request(
-        mut self,
+        self,
         turn: &str,
         ordinal: u32,
         call: &audit::Call,
@@ -1041,11 +1047,11 @@ impl Write {
             .map_err(validation_failure)?;
         let settled = crate::planning::board_feedback(feedback.text(), &self.call)
             .map_err(|_| StepFailure::Feedback)?;
-        // Carrying a declaration forward cannot turn a skipped check (or
-        // a successful check of a different command) into a completion.
+        // Recheck the native verdict against the original declaration
+        // and the exact command the executor saw for this occurrence.
         if let Some(prior) = prior {
             let old = &prior.value.request.snapshot;
-            for item in &mut self.snapshot.items {
+            for item in &self.snapshot.items {
                 let Some(command) = inherited.get(&item.content) else {
                     continue;
                 };
@@ -1060,17 +1066,18 @@ impl Write {
                 {
                     continue;
                 }
-                if !self.can_check || item.check.as_ref() != Some(command) {
-                    return Err(StepFailure::Feedback);
-                }
                 let mut steps = settled.steps.iter().filter(|s| s.step == item.content);
                 let (Some(step), None) = (steps.next(), steps.next()) else {
                     return Err(StepFailure::Feedback);
                 };
-                if step.could_not_run(command) {
-                    item.expect = item.expect.take().or(item.check.take());
-                    self.snapshot.declarations.remove(&item.content);
-                } else if step.verification != crate::planning::Verification::Passed {
+                if !self.can_check
+                    || item.check.as_ref() != Some(command)
+                    || !crate::tool::todo::memory::accepts_inherited_check(
+                        step,
+                        command,
+                        &self.unrunnable,
+                    )
+                {
                     return Err(StepFailure::Feedback);
                 }
             }
@@ -1099,14 +1106,11 @@ impl Write {
 // validate_transition requires absent declarations verbatim. An open
 // check may change or be withdrawn while open, but completion freezes
 // its last value. Only this stored copy changes, never the native echo.
-fn carry(snapshot: &mut PlanSnapshot, prior: &PlanSnapshot, request: &PlanCommitRequest) -> usize {
+fn carry(snapshot: &mut PlanSnapshot, prior: &PlanSnapshot) -> usize {
     let mut conflicts = 0;
     for (key, declaration) in &prior.declarations {
         let mut carried = declaration.clone();
         if let Some(item) = snapshot.items.iter_mut().find(|i| &i.content == key) {
-            if item.check.is_none() && request.retires(item, declaration) {
-                continue;
-            }
             if !declaration.frozen && item.status != PlanItemStatus::Completed {
                 continue;
             }

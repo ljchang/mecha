@@ -36,13 +36,31 @@ pub(super) struct Proposed {
     pub(super) sink: Option<Arc<crate::memory_session::task_steps::StepSink>>,
 }
 
+// Only the executor can supply the exact shell command behind a 126/127.
+// A skipped verdict by itself can also mean cancellation or an exhausted
+// budget. The extra evidence never enters canonical feedback or a snapshot.
+pub(crate) fn accepts_inherited_check(
+    step: &crate::planning::StepFeedback,
+    command: &str,
+    unrunnable: &HashMap<String, String>,
+) -> bool {
+    use crate::planning::Verification;
+    step.verification == Verification::Passed
+        || (step.verification == Verification::Skipped
+            && step.criterion.is_none()
+            && unrunnable.get(&step.step).is_some_and(|ran| ran == command))
+}
+
 impl BoardCompletion {
-    pub(crate) fn settle(&self, feedback: &Feedback, result: &mut Message) {
-        use crate::planning::Verification;
-        let Some(mut write) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+    pub(crate) fn settle(
+        &self,
+        feedback: &Feedback,
+        result: &mut Message,
+        unrunnable: HashMap<String, String>,
+    ) {
+        let Some(write) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() else {
             return;
         };
-        let mut retire = HashSet::new();
         let accepted = write.required.iter().all(|name| {
             let mut matches = feedback.steps.iter().filter(|step| {
                 step.call_id.as_ref() == Some(&write.call)
@@ -52,13 +70,11 @@ impl BoardCompletion {
             let (Some(step), None) = (matches.next(), matches.next()) else {
                 return false;
             };
-            if let Some(command) = write.next.inherited_checks.get(name) {
-                if step.could_not_run(command) {
-                    retire.insert(name.as_str());
-                    return true;
-                }
-            }
-            step.verification == Verification::Passed
+            write
+                .next
+                .inherited_checks
+                .get(name)
+                .is_some_and(|command| accepts_inherited_check(step, command, &unrunnable))
         });
         for block in &mut result.content {
             if let Block::ToolResult {
@@ -73,19 +89,8 @@ impl BoardCompletion {
                 if accepted && !*is_error {
                     let mut lists = write.lists.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(tracked) = lists.get_mut(&write.key) {
-                        if !retire.is_empty() {
-                            let old = TodoTool::render(&write.next.plan);
-                            for item in &mut write.next.plan.items {
-                                if retire.contains(item.content.as_str()) {
-                                    item.expect = item.expect.take().or(item.check.take());
-                                    write.next.checks.remove(&item.content);
-                                    write.next.inherited_checks.remove(&item.content);
-                                }
-                            }
-                            // Preserve the progress note and findings following the list.
-                            if let Some(tail) = content.strip_prefix(&old) {
-                                *content = TodoTool::render(&write.next.plan) + tail;
-                            }
+                        if let Some(sink) = write.sink {
+                            sink.settle_completion(&write.call, Some(unrunnable));
                         }
                         *tracked = write.next;
                         return;
@@ -99,7 +104,7 @@ impl BoardCompletion {
             }
         }
         if let Some(sink) = write.sink {
-            sink.discard_completion(&write.call);
+            sink.settle_completion(&write.call, None);
         }
     }
 }
@@ -725,7 +730,6 @@ mod tests {
             expected_calls: None,
             actual_calls: None,
             verification: crate::planning::Verification::Passed,
-            unrunnable_check: None,
             check_tampered: false,
         });
         assert!(crate::planning::durable_feedback(

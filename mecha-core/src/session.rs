@@ -4630,7 +4630,6 @@ mod tests {
                 expected_calls: Some(1),
                 actual_calls: Some(1),
                 verification: Verification::Passed,
-                unrunnable_check: None,
                 check_tampered: false,
             }],
             decisions: Vec::new(),
