@@ -169,7 +169,9 @@ pub const AUTO_JOBS_AFTER_OUTSIDE: usize = 3;
 
 /// Whether one proposed job is accepted without the owner's click (ruling
 /// J2). [`auto_accepts`]' rule — auto on, the run finished cleanly, the
-/// proposal still undecided — and one term of its own:
+/// proposal still undecided — plus two more conditions.
+/// A web address must have been tried, with known authorship that
+/// did not include both private data and outside content.
 ///
 /// - `accepted_after_outside` — how many jobs have already been accepted
 ///   without the owner's read (by auto, or by an acceptance the caller's
@@ -178,9 +180,8 @@ pub const AUTO_JOBS_AFTER_OUTSIDE: usize = 3;
 ///   [`AUTO_JOBS_AFTER_OUTSIDE`], another such proposal waits. A proposal
 ///   that read no outside content is never held by the count.
 ///
-/// **The proposal's taint does not hold it** (owner's ruling, 2026-12-07,
-/// replacing the 2026-12-06 reading that a tainted proposal waits). The
-/// taint is carried instead: `job_proposal::trigger_for` writes it on the
+/// Outside content alone does not hold a proposal. Its taint is carried
+/// into the job. `job_proposal::trigger_for` writes it on the
 /// job, and every run of that job starts with it, so the prompt nobody read
 /// is treated as the outside content it may be for as long as the job
 /// exists. A job is the heavier grant — its prompt is asked on every run it
@@ -196,6 +197,7 @@ pub fn auto_accepts_job(
     accepted_after_outside: usize,
 ) -> bool {
     auto && proposal.is_proposed()
+        && proposal.page_hold().is_none()
         && finished_clean
         && (!proposal.armed() || accepted_after_outside < AUTO_JOBS_AFTER_OUTSIDE)
 }

@@ -1053,8 +1053,9 @@ pub struct ToolCtx {
     /// tainted): a subagent's context, or any run wired outside the loop,
     /// must never pass as a clean sender by omission.
     pub taint: Option<crate::agent::Taint>,
-    /// The conversation's taint as recorded *before* this turn's batch ran:
-    /// what the model had read when it wrote this turn's calls. Every record
+    /// The conversation's recorded taint before this turn's batch ran.
+    /// A web watch instead takes the live stamp after earlier siblings
+    /// have settled, before it samples the address. Every record
     /// of authorship reads this — the `Origin` of a proposed board, persona,
     /// character or style (`hud_propose`, `persona_propose`,
     /// `image_library_propose`) — because `taint` above

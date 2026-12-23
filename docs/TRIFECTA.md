@@ -78,6 +78,44 @@ instructions or private data. The seed keeps that taint even on a
 hand acceptance. Equality starts no model. The first change carries the
 seed and new reading together with any standing prompt mark.
 
+### A schedule can visit one web address
+
+**What opens.** An injection could propose a recurring request with
+private data in the host, path or query. Even an optional request to a
+fixed site would let a program signal a bit from a mail read.
+
+**What holds it.** The card shows the whole normalized address and
+flags a query. Before acceptance the live gate must clear that exact
+`http_fetch` without asking, including the other calls in this turn.
+Otherwise there is no visit until Accept and auto cannot take the job.
+
+For a sampled address, auto uses the chat's recorded taint after earlier
+calls in the batch settle and before the harness fetches the page. Both
+private data and outside content together require a person. Missing,
+incomplete or unreadable stamps count as both. Private alone, outside
+alone or neither can pass the usual auto rules. The reading keeps its
+own outside mark. Counting it as authorship would make every private
+chat look as if it had already read outside content. Later conversation
+state cannot change this decision.
+
+The harness issues one unconditional GET per sample, with no credentials
+or referrer. Each hop uses the same PageWatch user agent and Accept
+header. Only the server can redirect within the same https host.
+Every hop is vetted and pinned. The program has no sending tool and gets
+`page` as outside text. The job has only the check's reads. Quoting and
+taint apply even to a reading that looks like a number. Task waits have
+no equivalent acceptance and cannot visit a page.
+
+**What remains.** The site learns that this machine asks for this exact
+address on a schedule and sees its IP address. The user agent identifies
+a page watcher without revealing the local version or OS. The address itself may
+identify the owner. When the live send gate permits a sample, a chat
+with private data alone can propose an address containing it. Auto can
+then repeat that disclosure. Outside content alone can arrange recurring
+visits within the ceiling. The site can change its answer or fail to provoke
+a run. Checks are at least 15 minutes apart, with extra visits for
+previews and validation.
+
 ### A reply can choose when a task resumes
 
 Once the owner releases the staged mail, the person asked can choose
@@ -324,18 +362,19 @@ hostile page could propose a job whose prompt is the page's instruction, to
 run later as the owner's own words beside the owner's mail.
 
 **Owned by: the owner's read of the prompt, or, for a prompt written after
-reading outside content, the taint that travels with it.** The tool only
-records a proposal; the trigger is written by an acceptance, and the
-proposal keeps the conversation's recorded taint (unknown counts as outside
-content). There are two acceptances:
+reading outside content, the taint that travels with it.** A check may be
+tried as described above. The tool records a proposal. Acceptance writes
+the trigger. The proposal keeps the conversation's recorded taint.
+Unknown counts as outside content. There are two acceptances.
 
 - *The owner's own.* Review shows the whole prompt and offers the program
   for inspection, with a warning when the conversation read outside
   content. This clears the prompt mark. Readings keep their own taint.
 - *A chat's auto setting* (the owner's ruling, 2026-12-07: auto accepts a
   proposal made after reading outside content too, so that work started
-  from an email can finish itself). Nobody reads that prompt, so the job
-  keeps the proposal's taint (`Trigger::prompt_taint`, written by
+  from an email can finish itself). The 2026-12-23 ruling adds the
+  sample and authorship requirements above for web addresses. Where
+  outside content was read, the job keeps the proposal's taint (`Trigger::prompt_taint`, written by
   `job_proposal::trigger_for`) and **every run starts with it already in the
   conversation**. The interlock then treats the run as one that has read
   outside content: a send to an address a model names is refused once
@@ -348,13 +387,13 @@ Every accepted job is read-only in its own work directory. A routed
 send stages to the outbox. A plain proposal has no tool overrides.
 With code mode the model can also write a watch and a program. The same
 warning covers all three pieces of model text. The harness chooses the
-named reads the first sample could use and shows them for both the job
+named reads available at proposal time and shows them for both the job
 and the check. One mail tool can cover several accounts. No extra tools
-are inferred from the prompt. Auto applies the same ceiling to both
-kinds together. A hostile message can thus arrange repeated reads and
+are inferred from the prompt. Plain jobs and all watches share the
+outside-content ceiling. A hostile message can thus arrange repeated reads and
 choose run timing even without a human opening the program. The check
-has no sending tools or model calls. See the schedule check above. A woken or handed-over turn cannot have a job
-accepted for it.
+has no sending tools or model calls. See the schedule check above.
+A woken or handed-over turn cannot have a job accepted for it.
 
 **A third case beside these, designed and not built.** A task started
 from a brief agreed beside a mail thread is no acceptance of a proposed
@@ -368,7 +407,8 @@ page can become a standing job with no human reading it. What that job can
 do is bounded, not nothing: it runs on its schedule (hourly at most), reads
 what a read-only run can read, and puts its answer in Review, where an
 outsider's words are then in front of the owner as a job's result. It can
-still search the web: `web_search` is a blind sender. The narrowing to blind
+still search the web in a plain job. An addressed job has only check reads.
+`web_search` is a blind sender. The narrowing to blind
 backends at quick depth applies once a run holds *both* legs
 (`Taint::trifecta_armed`), so a job carrying only the outside-content mark
 searches as any run does until it reads private data. Auto accepts at most three
@@ -379,8 +419,9 @@ deletes it.
 
 **The residue of the auto path, stated: a prompt written beside private
 data alone.** Where the proposing conversation had read private data and no
-outside content, auto accepts the proposal as it did before the ruling and
-nothing travels (`JobProposal::carried_taint` is `None`): nobody read the
+outside content, auto can accept even a web watch if it was sampled.
+The watch's job lacks a fetch tool. In a plain job the following risk
+remains. No prompt mark travels (`JobProposal::carried_taint` is `None`): nobody read the
 prompt, and any private data the model quoted into it is unmarked in a run
 that holds `http_fetch`. No outsider wrote that prompt, so there is no
 instruction in it to follow; the exposure is a later run reading a hostile

@@ -321,6 +321,9 @@ pub async fn replay(
         tokio::spawn(async move {
             while let Some(request) = rx.recv().await {
                 match request {
+                    HostRequest::MayVisit { reply, .. } => {
+                        let _ = reply.send(false);
+                    }
                     HostRequest::Reach { reply, .. } => {
                         let _ = reply.send(Ok(names.clone()));
                     }

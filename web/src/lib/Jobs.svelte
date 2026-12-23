@@ -1,4 +1,5 @@
 <script>
+  import WebAddress from './WebAddress.svelte';
   import { untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
   import { scheduleAction } from './run-actions.js';
@@ -167,6 +168,7 @@
         {#if j.check}
           <details>
             <summary>Watching <bdi>{j.check.watching}</bdi></summary>
+            {#if j.check.address}<WebAddress address={j.check.address} />{/if}
             <pre>{j.check.program}</pre>
           </details>
           {#if j.check_status}<p class="hazard">{j.check_status}</p>{/if}

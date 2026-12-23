@@ -24,6 +24,9 @@ getrandom = { version = "0.3", optional = true }
 zeroize = { version = "1", optional = true }
 matrixmultiply.workspace = true
 reqwest.workspace = true
+encoding_rs = "0.8"
+html5ever = "0.40"
+mime = "0.3"
 rusqlite.workspace = true
 serde.workspace = true
 serde-saphyr.workspace = true
@@ -57,6 +60,7 @@ monty-types = { version = "=1.7.0", optional = true }
 flate2 = "1"
 
 [dev-dependencies]
+http = "1"
 tokio = { workspace = true, features = ["test-util"] }
 
 [features]

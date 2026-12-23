@@ -1,7 +1,7 @@
 # Waits: a task that stops until something happens
 
 **Status as of 2026-12-23.** The owner agreed to this design in
-conversation. Part 1, custom checks (2a), reply waits (3) and schedule checks (4), including chat proposals, are built. Section 7 records the decisions and defaults.
+conversation. Part 1, custom checks (2a), one web page on a schedule (2b), reply waits (3) and schedule checks (4), including chat proposals, are built. Section 7 records the decisions and defaults.
 
 The owner said "tasks might require emailing and waiting for a response"
 and described a custom check as "just a trigger doing something
@@ -108,16 +108,17 @@ the first result as the baseline and the wait fires when a later result
   mode's own rule (`ToolOutput::external`). The run it wakes is armed with
   that before its first turn.
 
-**A web page** has no place in code mode's reach, because a program that
-picks an address can put private data in it. A custom check may name one
-address, fixed when the wait is set. The harness fetches exactly that,
-through the fetch guard every fetch takes (`mecha-netguard`), and hands
-the program the text. The request never varies, so repeating it says
-nothing new. Naming the address is the send, so setting such a wait is
-judged as `http_fetch` is: a session holding both private data and outside
-content is refused, and the owner's approval of that one address is the
-way through. `EGRESS-DESIGN.md` gains the argument in the change that
-builds it.
+**A web page (2b, built for schedules only).** The owner ruled on
+2026-12-23 that a check can visit only the exact address on the card
+accepted by the owner or the chat's standing auto rule. The check
+cannot change that address or add anything to it.
+A task's `wait_for` has no such card and takes no address.
+
+The harness visits one fixed https address before each sample and binds
+the text to `page`. Only the site can redirect the request, within its
+own host over https. The program cannot fetch. Web checks are at least
+15 minutes apart. The model run gets the check's reads and the quoted
+change. See [Triggers](ARCHITECTURE.md#triggers) for the limits.
 
 **What no check can see**, such as a phone call, has only the deadline.
 **A judgement no program can make** has a model look at a set interval
@@ -211,8 +212,21 @@ card and Autopilot say which.
 
 **Schedules** (part 4, built) take the same custom checks. In chat,
 `propose_job` takes `watching` and `program` together. Accepting the
-unchanged proposal seeds the reading already shown. For a hand-written
-or edited definition the first reading starts a run. A change
+unchanged proposal seeds the reading already shown. The proposing chat
+can try an `address` only when its live gate allows that exact
+`http_fetch` without asking. Otherwise the card has no reading and
+waits for its owner.
+
+Auto can accept a sampled address under the usual same-session,
+finished-run and outside-content ceiling rules. Record the live chat
+taint after earlier calls in this batch and before the first sample.
+Private data alone or outside content alone permits auto. Both together
+or an unknown record require the owner's acceptance. The card and chat
+line say why. The page's own outside mark belongs to the reading and
+cannot decide its proposal. Accept tries an unvisited or changed
+address twice, seeds the matching result and refuses an unstable or
+failed check. For a definition saved without a seed, including a
+hand-written schedule, the first reading starts a run. A change
 starts one with both readings quoted. Only a confirmed model response
 advances the baseline. A retry takes the original sample. An equal
 reading accounts for its slot as `unchanged` without a model. Contiguous
@@ -245,7 +259,7 @@ owner's act or three consecutive failed checks bring the owner in.
    for local files and plain MCP reads. `board::run_checks` launches
    `tasks check-wait` without a model or seat. The card shows the program
    on request. See [Task waits](ARCHITECTURE.md#task-waits) for the limits
-   and exclusions. **The fixed web address remains open.**
+   and exclusions. **Part 2b is built for schedules only.**
 3. **Reply waits built.** `draft` is this task's staged mail id and
    `from` one recipient. An optional `working_days` chooses 1–90
    working days. The clock starts at owner release. Gmail returns the
@@ -256,4 +270,5 @@ owner's act or three consecutive failed checks bring the owner in.
    checks. CLI add and web saves compare two samples. Try it takes one.
    Stop during a check closes the slot before a model starts. The doctor
    reports a continuing failure streak after its one bell. Checked
-   proposals share the task sampler and the job's existing auto rule.
+   proposals share the task sampler and the job's auto rule. A web
+   address also needs a sample and the authorship check in section 6.

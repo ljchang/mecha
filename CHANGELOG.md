@@ -873,6 +873,12 @@ Records these wrote still load.
   unchanged proposal skips the model until the reading changes or the
   check fails.
 
+- **Watch one public web page on a schedule.** Enter its https address
+  in **Web page** or use `mecha trigger add --address`. The check receives
+  its text as `page`. Auto can accept a watch the chat has tried.
+  It waits for you if the chat had read both private data and outside
+  content before the sample, or if that history is unknown.
+
 ## [0.1.25] - 2026-12-11
 
 ### Changed

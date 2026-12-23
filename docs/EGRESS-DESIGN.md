@@ -58,6 +58,7 @@ Exfiltration needs two things. The bit tracks one.
 | Tool | Payload authored by | Destination chosen by | Attacker read-back |
 |---|---|---|---|
 | `http_fetch` | model | **model** (`url` in the input schema) | direct — `evil.com/?d=secret` lands in their access log |
+| schedule check | fixed GET from the harness | owner or eligible auto acceptance fixes the whole address, with a separate live gate for previews | the page's host sees the request, IP and timing |
 | `mail_send` | model | **model** (`to`) | direct |
 | Slack post | model | **model** (channel) | direct |
 | unconfined `shell` | model | **model** (`curl` anywhere) | direct |
@@ -300,6 +301,17 @@ Tempting, and wrong. The allowlist constrains the host; the path and query
 within that host stay model-chosen, so any allowed domain with a request-log
 the attacker can read — or any user-content surface — restores the channel.
 "Narrower" is not "blind", and only blind earns the relaxation.
+
+**Schedule checks (2026-12-23).** A proposed web address is a
+model-chosen destination. Before review the live gate must clear the
+same `Chosen` GET without asking or the proposal waits untried. Auto
+requires a sampled address and a known chat stamp from before sampling.
+It waits if the chat had read both private data and outside content,
+including in earlier calls of this batch. After acceptance the harness
+sends the fixed request before each sample. Neither an
+argument nor a branch of the program can affect the request. Program
+admission stays at `None`. The site sees the address, IP and timing
+([trifecta map](TRIFECTA.md#a-schedule-can-visit-one-web-address)).
 
 ### D10 — the rumination gate still recognises the setting
 

@@ -6073,6 +6073,7 @@ mod tests {
         let store = TriggerStore::open(dir.join("triggers")).unwrap();
         let mut t = Trigger::new("basket", "@hourly".parse().unwrap(), "Count");
         t.check = Some(ScheduleCheck {
+            address: None,
             watching: "the count".into(),
             program: "'outside script'".into(),
         });

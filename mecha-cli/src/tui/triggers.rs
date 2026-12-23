@@ -377,6 +377,11 @@ pub fn load(limit_runs: usize) -> anyhow::Result<TriggersModal> {
         )];
         if let Some(check) = &t.check {
             settings.push(format!("watching {}", check.watching));
+            settings.extend(
+                crate::commands::trigger::address_lines(check)
+                    .lines()
+                    .map(str::to_owned),
+            );
             if let Some(line) = crate::commands::trigger::check_status(&store, &t, tz) {
                 settings.push(line);
             }
@@ -538,7 +543,9 @@ mod tests {
         let _home = crate::testenv::HomeGuard::new("clock-modal");
         let store = TriggerStore::open_default().unwrap();
         let mut t = Trigger::new("basket", "@hourly".parse().unwrap(), "Count");
+        let address = format!("https://example.org/{}?region=west", "a".repeat(400));
         t.check = Some(ScheduleCheck {
+            address: Some(address.clone()),
             watching: "the count".into(),
             program: "'six'".into(),
         });
@@ -556,7 +563,13 @@ mod tests {
         let modal = load(5).unwrap();
         let row = modal.selected_row().unwrap();
         assert_eq!(row.badge(), "checking");
-        assert!(row.settings.iter().any(|s| s == "watching the count"));
+        let watching = row
+            .settings
+            .iter()
+            .position(|s| s == "watching the count")
+            .unwrap();
+        assert!(row.settings[watching + 1].ends_with(&address));
+        assert!(row.settings[watching + 2].contains("extra text after the ?"));
         assert!(row.runs[0].contains("checked 2 times since"));
     }
 

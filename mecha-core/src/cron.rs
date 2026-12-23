@@ -155,6 +155,33 @@ impl Schedule {
         &self.source
     }
 
+    /// Check the entire daily pattern, including the seam between
+    /// consecutive days. A bounded lookahead can miss a tight pair.
+    pub(crate) fn quarter_hour_apart(&self) -> bool {
+        let mut slots = (0..1440).filter(|&m| self.matches_minute(m));
+        let Some(first) = slots.next() else {
+            return false;
+        };
+        let mut last = first;
+        for minute in slots {
+            if minute - last < 15 {
+                return false;
+            }
+            last = minute;
+        }
+        // The same minute set repeats in every selected hour. A gap
+        // across midnight matters only if two adjacent dates can match.
+        if 1440 + first - last >= 15 {
+            return true;
+        }
+        let start = NaiveDate::from_ymd_opt(2000, 1, 1).unwrap();
+        // One Gregorian cycle covers all month/day/weekday combinations.
+        !(0..146097).any(|day| {
+            let date = start + Duration::days(day);
+            self.matches_day(date) && self.matches_day(date.succ_opt().unwrap())
+        })
+    }
+
     /// Does this local wall-clock date match the day fields?
     fn matches_day(&self, date: NaiveDate) -> bool {
         if self.months & (1 << date.month()) == 0 {

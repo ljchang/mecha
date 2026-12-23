@@ -589,6 +589,12 @@ pub(crate) enum HostRequest {
         admission: Admission,
         reply: oneshot::Sender<std::result::Result<Vec<String>, String>>,
     },
+    /// Only the harness can ask. No interpreter function sends this request.
+    MayVisit {
+        address: String,
+        forecast: crate::agent::Taint,
+        reply: oneshot::Sender<bool>,
+    },
     /// One host call, through the gate.
     Call {
         check: Option<std::path::PathBuf>,
@@ -865,7 +871,7 @@ impl CodeTool {
         host: &HostCalls,
         cancel: tokio_util::sync::CancellationToken,
     ) -> ToolOutput {
-        let (finished, mut state) = match self.drive(program, host, cancel, None).await {
+        let (finished, mut state) = match self.drive(program, host, cancel, None, None).await {
             Ok(done) => done,
             Err(out) => return *out,
         };
@@ -892,6 +898,7 @@ impl CodeTool {
         host: &HostCalls,
         cancel: tokio_util::sync::CancellationToken,
         ceiling: Option<&crate::wait::CheckReach>,
+        page: Option<String>,
     ) -> Result<(Finished, Run), Box<ToolOutput>> {
         let source = program;
         let mut reach = match host.reach(&self.admission).await {
@@ -916,6 +923,9 @@ impl CodeTool {
                         .map(String::as_str),
                 )
             });
+        }
+        if page.is_some() {
+            reach.retain(|n| n != "page");
         }
         let check = self.admission.is_check();
         let mut externals: Vec<String> = HOST_FUNCTIONS
@@ -950,7 +960,7 @@ impl CodeTool {
         };
         let (mut program, mut step) = match self
             .interpreter
-            .start_with(&whole, &externals, files, cancel.clone())
+            .start_with_page(&whole, &externals, files, page, cancel.clone())
             .await
         {
             Ok(started) => started,
@@ -1027,7 +1037,18 @@ impl CodeTool {
 
 /// Code mode without a library or passes. Only an agent which actually
 /// offers code mode can hand this to wait_for.
-pub struct Checker(CodeTool);
+pub struct Checker(CodeTool, Option<Arc<dyn PageReader>>);
+
+/// A chat samples through its live host channel. The CLI runs the GET in
+/// a separate check child under the same deadline as the program.
+#[async_trait]
+pub trait PageReader: Send + Sync {
+    async fn fetch(
+        &self,
+        address: &str,
+        security: &crate::config::SecurityConfig,
+    ) -> Result<String, crate::wait::Failure>;
+}
 
 impl Checker {
     pub(crate) fn new(
@@ -1044,7 +1065,47 @@ impl Checker {
             subcalls: 0,
             ..HostLimits::default()
         };
-        Self(code)
+        Self(code, None)
+    }
+
+    pub fn with_page_reader(mut self, reader: Arc<dyn PageReader>) -> Self {
+        self.1 = Some(reader);
+        self
+    }
+
+    /// Take the gate before the first DNS lookup. Keep the reachable
+    /// names for review even when no reading can be taken.
+    pub(crate) async fn proposal_reach(
+        &self,
+        ctx: &ToolCtx,
+        address: &str,
+    ) -> anyhow::Result<Option<crate::wait::CheckReach>> {
+        use anyhow::Context as _;
+        let host = ctx.host_calls.as_ref().context("No code mode dispatch.")?;
+        let mut tools = host
+            .reach(&self.0.admission)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        tools.retain(|name| name != "page");
+        let (reply, answer) = oneshot::channel();
+        host.tx
+            .send(HostRequest::MayVisit {
+                address: address.into(),
+                forecast: ctx.taint.unwrap_or_else(crate::agent::unknown_taint),
+                reply,
+            })
+            .map_err(|_| anyhow::anyhow!("The conversation ended."))?;
+        if answer.await.unwrap_or(false)
+            && reqwest::Url::parse(address).ok().is_some_and(|url| {
+                url.host_str()
+                    .is_some_and(|host| super::builtin::check_domain(host, &ctx.security).is_ok())
+            })
+        {
+            return Ok(None);
+        }
+        Ok(Some(crate::wait::CheckReach::capture_tools(
+            ctx, self, tools,
+        )))
     }
 
     pub(crate) fn capabilities(&self) -> Capabilities {
@@ -1072,13 +1133,40 @@ impl Checker {
                 failure.reason()
             )
         };
-        let mut reading = self.run(source, host, ctx, None).await.map_err(refused)?;
+        let mut reading = self
+            .run(source, host, ctx, None, None)
+            .await
+            .map_err(refused)?;
         // A program that reads a clock or a counter differs from itself,
         // and would wake the task at its first check whatever it watches.
         tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
-        let again = self.run(source, host, ctx, None).await.map_err(refused)?;
+        let again = self
+            .run(source, host, ctx, None, None)
+            .await
+            .map_err(refused)?;
         anyhow::ensure!(again.text == reading.text, crate::wait::UNSTABLE_CHECK);
         // The second run may have read what the first did not.
+        reading.taint.merge(again.taint);
+        Ok(reading)
+    }
+
+    pub(crate) async fn stable_page(
+        &self,
+        source: &str,
+        address: &str,
+        ctx: &ToolCtx,
+    ) -> anyhow::Result<crate::wait::Reading> {
+        use anyhow::Context as _;
+        let host = ctx.host_calls.as_ref().context("No code mode dispatch.")?;
+        // The first program cannot suppress or delay the second GET.
+        let sample = || self.run(source, host, ctx, None, Some(address));
+        let (first, second) = tokio::join!(sample(), async {
+            tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+            sample().await
+        });
+        let mut reading = first?;
+        let again = second?;
+        anyhow::ensure!(again.text == reading.text, crate::wait::UNSTABLE_CHECK);
         reading.taint.merge(again.taint);
         Ok(reading)
     }
@@ -1089,6 +1177,7 @@ impl Checker {
         host: &HostCalls,
         ctx: &ToolCtx,
         ceiling: Option<&crate::wait::CheckReach>,
+        address: Option<&str>,
     ) -> crate::wait::CheckOutcome {
         use crate::wait::{Failure, Reading};
         if source.trim().is_empty() || source.len() > crate::wait::PROGRAM_BYTES {
@@ -1099,18 +1188,26 @@ impl Checker {
             check: Some(ctx.workspace.clone()),
             ..host.clone()
         };
-        let (finished, state) = tokio::time::timeout(
-            crate::wait::CHECK_TIMEOUT,
-            self.0.drive(source, &host, cancel, ceiling),
-        )
+        let (finished, state) = tokio::time::timeout(crate::wait::CHECK_TIMEOUT, async {
+            let page = match address {
+                Some(address) => Some(match &self.1 {
+                    Some(reader) => reader.fetch(address, &ctx.security).await?,
+                    None => super::builtin::page::fetch(address, &ctx.security).await?,
+                }),
+                None => None,
+            };
+            self.0
+                .drive(source, &host, cancel, ceiling, page)
+                .await
+                .map_err(|out| {
+                    [Failure::Provider, Failure::LocalRead, Failure::Program]
+                        .into_iter()
+                        .find(|f| f.reason() == out.content)
+                        .unwrap_or(Failure::Unavailable)
+                })
+        })
         .await
-        .map_err(|_| Failure::Timeout)?
-        .map_err(|out| {
-            [Failure::Provider, Failure::LocalRead, Failure::Program]
-                .into_iter()
-                .find(|f| f.reason() == out.content)
-                .unwrap_or(Failure::Unavailable)
-        })?;
+        .map_err(|_| Failure::Timeout)??;
         let text = match finished.end {
             End::Complete {
                 value: Some(Value::String(s)),
@@ -1136,7 +1233,7 @@ impl Checker {
             text: crate::wait::result_text(&text)?.to_owned(),
             taint: crate::agent::Taint {
                 private,
-                untrusted: state.external,
+                untrusted: address.is_some() || state.external,
             },
             tools: state.reach.iter().cloned().collect(),
         })

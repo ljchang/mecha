@@ -38,6 +38,13 @@ pub enum Failure {
     Provider,
     CodeOff,
     WorkspaceMoved,
+    PageBlocked,
+    PageFetch,
+    PageMoved,
+    PageLarge,
+    PageType,
+    PageEmpty,
+    PageStatus,
     #[serde(other)]
     Unavailable,
 }
@@ -53,6 +60,13 @@ impl std::error::Error for Failure {}
 impl Failure {
     pub fn reason(self) -> &'static str {
         match self {
+            Self::PageBlocked => "The web address could not be resolved or is blocked.",
+            Self::PageFetch => "The web page could not be read completely.",
+            Self::PageMoved => "The page has moved. Open the address in a browser and use the address it ends at.",
+            Self::PageLarge => "The page is larger than 2 MiB or its text exceeds 200,000 bytes.",
+            Self::PageType => "The website returned a non-text response.",
+            Self::PageEmpty => "The page has no readable text. It may need JavaScript.",
+            Self::PageStatus => "The website returned an unsuccessful status.",
             Self::CodeOff => "Code mode is off.",
             Self::WorkspaceMoved => "Check workspace moved or is unavailable.",
             Self::Empty => "The check returned no text. End with a nonempty string expression.",
@@ -1453,11 +1467,20 @@ pub struct CheckReach {
 }
 
 impl CheckReach {
-    pub(crate) fn for_schedule(&self, workspace: &std::path::Path) -> Self {
+    pub fn for_schedule(&self, workspace: &std::path::Path) -> Self {
         Self {
             check_workspace: Some(workspace.to_owned()),
             ..self.clone()
         }
+    }
+
+    pub fn narrow_to(&mut self, tools: &[String]) {
+        self.check_tools.retain(|n| tools.contains(n));
+        self.check_servers.retain(|n, _| tools.contains(n));
+    }
+
+    pub fn tools(&self) -> &[String] {
+        &self.check_tools
     }
 
     pub fn workspace(&self) -> Option<&std::path::Path> {
@@ -1481,6 +1504,14 @@ impl CheckReach {
         checker: &crate::tool::code::Checker,
         reading: &Reading,
     ) -> Self {
+        Self::capture_tools(ctx, checker, reading.tools.clone())
+    }
+
+    pub(crate) fn capture_tools(
+        ctx: &crate::tool::ToolCtx,
+        checker: &crate::tool::code::Checker,
+        tools: Vec<String>,
+    ) -> Self {
         Self {
             check_workspace: Some(ctx.workspace.clone()),
             check_roots: ctx
@@ -1490,8 +1521,8 @@ impl CheckReach {
                 .into_iter()
                 .map(|g| g.path)
                 .collect(),
-            check_servers: checker.servers_for(&reading.tools),
-            check_tools: reading.tools.clone(),
+            check_servers: checker.servers_for(&tools),
+            check_tools: tools,
         }
     }
 }
