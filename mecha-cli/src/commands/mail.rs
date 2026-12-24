@@ -1830,7 +1830,14 @@ async fn classify(
                     println!("      rule: {}", hit.name);
                 }
             }
-            Ok(Put::Skipped) => continue,
+            Ok(Put::Skipped) => {
+                // A verdict was paid for and not kept, so it is said.
+                eprintln!(
+                    "  = {}: its reply is owed or just ended, so this verdict was not kept",
+                    rec.thread_id
+                );
+                continue;
+            }
             Err(err) => {
                 write_error.get_or_insert(err);
             }
@@ -5048,6 +5055,32 @@ mod draft_prompt_tests {
         let lines = log.load().unwrap().lines;
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[1].bucket.as_deref(), Some("notify"));
+        // Asked again after the reply went out, too.
+        let mut r = store.get("desk", "oak").unwrap();
+        store.lock().unwrap().save(&mut r, &link).unwrap();
+        store
+            .lock()
+            .unwrap()
+            .finish(&mut r, &link, Finish::Sent, None)
+            .unwrap();
+        for (force, put) in [(false, Put::Skipped), (true, Put::Written)] {
+            assert_eq!(
+                super::save_classified(&store, &sweep, force, None, &mut unlogged).unwrap(),
+                put
+            );
+        }
+        let got = store.get("desk", "oak").unwrap();
+        assert_eq!(
+            got.rest[mecha_core::mail_triage::reply::CLOSED]["how"],
+            "sent"
+        );
+        assert!(!got.dropped_reply());
+        // The new verdict landed, and an answered thread stays answered.
+        assert_eq!(
+            got.verdict.as_ref().unwrap().bucket,
+            mecha_core::mail_triage::Bucket::Notify
+        );
+        assert!(!got.needs_me() && got.acted.is_some() && got.acted_at.is_some());
     }
 
     /// A classified thread is one line on the mail events log, with its

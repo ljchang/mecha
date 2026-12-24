@@ -434,8 +434,13 @@ pub fn load(limit_runs: usize) -> anyhow::Result<TriggersModal> {
             .rev()
             .find(|r| r.session_id.is_some())
             .and_then(|r| {
-                if r.said_nothing() {
-                    Some("nothing to report".into())
+                if r.quiet_token == Some(true) {
+                    // The bare token is the harness's word and never a
+                    // screen's, whoever started the run.
+                    Some(match &r.ask_briefing {
+                        Some(asks) => format!("nothing to report\n{asks}"),
+                        None => "nothing to report".into(),
+                    })
                 } else {
                     read_answer(r.session_id.as_deref().unwrap_or_default())
                 }

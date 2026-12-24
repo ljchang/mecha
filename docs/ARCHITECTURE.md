@@ -10652,7 +10652,8 @@ blanks another and none renders its failure as empty; `RunStatus::Unknown`
 and an unnamed state are `unknown`, never done, and a waiting row whose
 question the store shows closed is done.
 
-The server shares `board::read_board` with `/api/tasks` and checks
+The server reads the board through `board::polled_board`, which
+`/api/background` and `/api/asks` share for five seconds, and checks
 the same feature gate. One bounded child lists tasks, including
 closed ones, and at most 200 named transcripts and workflows are joined
 directly. A prefix search per missing transcript would scan the session

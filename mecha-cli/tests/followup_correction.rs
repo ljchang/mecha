@@ -55,7 +55,7 @@ fn session(home: &Path) -> String {
         .unwrap();
     let mut result = Message::tool_results(vec![Block::ToolResult {
         tool_use_id: "look-1".into(),
-        content: "summer berth: 08:00".into(),
+        content: "summer berth: eight bells".into(),
         is_error: false,
     }]);
     result.tool_provenance.insert("look-1".into(), true);
@@ -67,7 +67,7 @@ fn session(home: &Path) -> String {
             input: json!({"what": "berth"}),
         }]),
         result,
-        Message::assistant(vec![Block::text("The berth opens at 08:00.")]),
+        Message::assistant(vec![Block::text("The berth opens at eight bells.")]),
         Message::user(SAID),
         Message::assistant(vec![Block::text("The winter berth opens at 09:30.")]),
     ];
@@ -203,7 +203,7 @@ async fn a_follow_up_the_reflector_judges_a_correction_is_a_verdict_on_the_attem
     assert_eq!(v.before, vec!["schedule_lookup"]);
     let wire = std::fs::read_to_string(store.path()).unwrap();
     assert!(
-        !wire.contains("08:00") && !wire.contains("Ask which berth"),
+        !wire.contains("eight bells") && !wire.contains("Ask which berth"),
         "{wire}"
     );
     let readout = kept.readout(5);
