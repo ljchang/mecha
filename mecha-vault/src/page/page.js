@@ -360,6 +360,7 @@ async function openLive(name, shown) {
   const entry = passwordOf(name);
   $("live-fill").hidden = !(entry && entry.approved);
   showUnlisted([]);
+  $("live-note").textContent = "";
   $("live").showModal();
   $("keys").value = HOLDS;
   $("keys").focus();

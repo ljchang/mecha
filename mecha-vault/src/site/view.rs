@@ -534,7 +534,7 @@ impl View {
                 .await?;
             }
             Hand::Key { key } => {
-                let code = match key.as_str() {
+                let number = match key.as_str() {
                     "Enter" => 13,
                     "Tab" => 9,
                     "Backspace" => 8,
@@ -551,17 +551,17 @@ impl View {
                     _ => bail!("not a key this view sends"),
                 };
                 let text = if key == "Enter" { "\r" } else { "" };
-                let (key, commands) = match key.as_str() {
-                    "SelectAll" => ("KeyA", vec!["selectAll"]),
-                    key => (key, vec![]),
+                let (key, code, commands) = match key.as_str() {
+                    "SelectAll" => ("a", "KeyA", vec!["selectAll"]),
+                    key => (key, key, vec![]),
                 };
                 for (kind, text) in [("keyDown", text), ("keyUp", "")] {
                     self.ask(
                         &session,
                         "Input.dispatchKeyEvent",
                         json!({
-                            "type": kind, "key": key, "code": key,
-                            "windowsVirtualKeyCode": code, "text": text, "commands": commands,
+                            "type": kind, "key": key, "code": code,
+                            "windowsVirtualKeyCode": number, "text": text, "commands": commands,
                         }),
                     )
                     .await?;
