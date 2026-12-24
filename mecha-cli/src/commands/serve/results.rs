@@ -69,6 +69,7 @@ pub(super) struct Card {
     /// The trigger run's own answer; `None` when it has none or it was not
     /// read.
     pub answer: Option<String>,
+    pub ask_briefing: Option<String>,
     /// The answer was cut at [`ANSWER_MAX`].
     pub answer_cut: bool,
     /// The drafts the run staged (trigger runs only).
@@ -170,6 +171,7 @@ fn card_of(r: &RunRow, id: String, job: String) -> Card {
         detail: r.detail.clone(),
         earlier: Vec::new(),
         answer: None,
+        ask_briefing: r.ask_briefing.clone(),
         answer_cut: false,
         drafts: Vec::new(),
         drafts_error: None,
@@ -367,7 +369,9 @@ fn fill(cards: &mut [Card], outbox_root: &Path) {
     for c in cards.iter_mut().filter(|c| own(c)) {
         if let Some(dir) = &sessions {
             if let Some((text, cut)) = run_answer(dir, &c.session) {
-                c.answer = Some(text);
+                if c.ask_briefing.is_none() || text.trim() != mecha_core::conclusion::QUIET_TOKEN {
+                    c.answer = Some(text);
+                }
                 c.answer_cut = cut;
             }
         }

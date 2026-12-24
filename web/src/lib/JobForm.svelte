@@ -27,6 +27,7 @@
   let preset = $state(presetOf(seed.job?.schedule ?? '0 7 * * *'));
   let timezone = $state(seed.job?.timezone ?? seed.tz);
   let enabled = $state(seed.job?.enabled ?? true);
+  let listAsks = $state(seed.job?.list_asks ?? false);
   let carry = $state(seed.job?.carry_last_answer ?? false);
   let conditional = $state(!!seed.job?.check);
   let watching = $state(seed.job?.check?.watching ?? '');
@@ -93,7 +94,7 @@
     error = '';
     const request = {
       name, create: !editing, version: job?.version, prompt: tryOnly ? 'Check preview' : prompt,
-      description, schedule: tryOnly ? '@daily' : cron, timezone, enabled, carry_last_answer: carry,
+      description, schedule: tryOnly ? '@daily' : cron, timezone, enabled, carry_last_answer: carry, list_asks: listAsks,
       check: conditional ? { watching, program, ...(address ? { address } : {}) } : null, clear_check: !conditional,
     };
     try {
@@ -221,6 +222,10 @@
       {/if}
     </div>
   {/if}
+  <label class="check">
+    <input type="checkbox" bind:checked={listAsks} />
+    <span>Add what is waiting on me <span class="hint">Ends the delivery with up to ten things that need you, even on a quiet day. Names, kinds and waiting times only.</span></span>
+  </label>
   <label class="check">
     <input type="checkbox" bind:checked={carry} />
     <span>Hand it what it said last time, so it can say what changed. <span class="hint">If that run read outside content, this one starts marked as having read it too.</span></span>
