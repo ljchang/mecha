@@ -669,15 +669,17 @@ label argument would put `spam` inside a verb that reads as harmless.
 
 ### When work comes first
 
-Open a classified thread and choose **Reply after…**. Keep the suggested
+Choose **Reply after…** on a classified, parked or drafted thread.
+Ignored, dismissed and already acted-on threads do not offer it. Keep the suggested
 line or write what you need to do first. Choose **Me**, **mecha** or
 **Both**, add a date if you want one and save. **Reply owed** shows who
 has the work, how long it has waited and any new message seen in a mail
-sweep. **Open task** takes you to the same board card even if you had
+sweep. Opening the thread clears **New message**. **Open task** takes you to the same board card even if you had
 already made a task for the thread.
 
 Choose **Start** on the card when you want mecha to work. Saving starts
-nothing. Choose **Work done** yourself, or let the task stage a reply.
+nothing. Choose **Work done**, draft a reply in Mail or let the task
+stage a reply.
 The thread returns to **Needs you** as **Ready to reply**. A missed date
 brings it back once as **Late**. Review the draft right on the thread.
 The task stays open until you send.
@@ -686,6 +688,9 @@ The task stays open until you send.
 choose **I replied elsewhere** to close both. **Drop task** closes the
 task and puts the thread back in **Needs you**. Neither action sends
 or discards a draft.
+
+If Mail cannot read the link, choose **Drop reply** to release it. If
+Mail cannot identify the task, it leaves the board unchanged.
 
 ### Reviewing drafts
 

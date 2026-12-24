@@ -1075,7 +1075,7 @@ error, never a guess.
 | `show` | `<THREAD>` | read one thread — the prose, for a human |
 | `classify` | `--account <NAME>` | one mailbox. Omit to sweep every configured account |
 | `classify` | `--limit <N>` | recent threads to consider per account. Default `25` |
-| `classify` | `--force` | re-classify threads already in the store |
+| `classify` | `--force` | reclassify stored threads. Active replies owed stay intact. A thread with a dropped reply gets the new verdict and keeps the drop marker. |
 | `classify` | `--dry-run` | say what would be classified, and spend nothing |
 | `recent` | `--max <N>` | the plain inbox, untriaged: the most recent messages across every account (or one), newest first, through the same `mail_recent` tool the model uses. Default `15` |
 | `recent` | `--json` | pass the tool's rows through |
@@ -1085,10 +1085,10 @@ error, never a guess.
 | `schedule` | `--note <TEXT>` | put what the thread announces on your own calendar. Nobody is invited unless the note names them — "invite Priya too" |
 | `calendars` | `--account <NAME>` / `--json` | every account's calendars, with write access noted |
 | `task` | `--name` / `--due` / `--context` / `--project` | By default the name uses the sender's address, arrival date and request type when available. `--name` supplies your own words. The deadline defaults to the one found in the mail and the context to `@email`. The parent project must already exist on the graph. |
-| `reply-after <THREAD>` | `--first <LINE>` / `--who <me\|mecha\|both>` / `--due YYYY-MM-DD` | Create or reuse an open mail task. Defaults to Me and a fixed line for the request type. The date is optional. Start work separately on the board. |
+| `reply-after <THREAD>` | `--first <LINE>` / `--who <me\|mecha\|both>` / `--due YYYY-MM-DD` | Create or reuse an open mail task for classified, parked or drafted mail outside Ignore. Defaults to Me and a fixed line for the request type. The date is optional. Start work separately on the board. |
 | `work-done <THREAD>` | `--account <NAME>` | Return the thread to Needs you and keep the task open until you send. Also works via `tasks set <ID> --status done`. |
 | `replied-elsewhere <THREAD>` | `--account <NAME>` | Record an outside reply and close the task and thread. |
-| `drop-reply <THREAD>` | `--account <NAME>` | Drop the task and put the thread back in Needs you. |
+| `drop-reply <THREAD>` | `--account <NAME>` | Drop the task and put the thread back in Needs you. If a damaged link has no readable task ID, release only the thread. |
 | `needs-info` | `--missing <TEXT>` | what you are waiting for, in your own words |
 | `correct` | `--bucket` / `--urgency` / `--proposed` / `--request-type` / `--deadline` | field-level; `none` clears a field |
 | `reflect` | `--dry-run` | turn corrections into `triage`-domain reflections |

@@ -15,7 +15,7 @@ use std::{fs, path::Path, process::Command};
 struct Desk(TestDir);
 
 impl Desk {
-    fn new() -> Self {
+    fn empty() -> Self {
         let root = TestDir::new("reply-desk");
         for d in ["home", "board", "work"] {
             fs::create_dir(root.join(d)).unwrap();
@@ -45,13 +45,16 @@ MECHA_FIXTURE_DIR = {:?}
             ),
         )
         .unwrap();
-        let desk = Self(root);
-        desk.store().put(&serde_json::from_value(json!({
+        Self(root)
+    }
+    fn new() -> Self {
+        let desk = Self::empty();
+        assert_eq!(desk.store().put(&serde_json::from_value(json!({
             "thread_id":"maple","account":"desk","state":"classified",
             "from":"sender@example.org","date":"2026-10-01T00:00:00Z","subject":"outside subject",
             "verdict":{"bucket":"respond","urgency":"week","proposed":"reply",
             "request_type":"meeting","one_line":"outside summary"}
-        })).unwrap()).unwrap();
+        })).unwrap()).unwrap(),mecha_core::mail_triage::Put::Written);
         desk
     }
     fn store(&self) -> TriageStore {
@@ -139,6 +142,9 @@ fn simultaneous_marks_interrupted_link_done_and_confirmed_send() {
             json!({"account":"desk","thread_id":"maple","body":"outside body"}),
         )
         .unwrap();
+    // A hook listing Mail sees the same delivered item. It must not
+    // recursively initiate another close.
+    d.hook("list --json");
     out.begin_delivery(&item.id).unwrap();
     out.resolve(&item.id, "sent", None, Actor::Owner).unwrap();
     for _ in 0..2 {
@@ -206,10 +212,11 @@ fn late_drop_mark_again_and_replied_elsewhere() {
 }
 
 #[test]
-fn reuses_an_ordinary_capture_and_returns_only_on_a_task_draft() {
+fn reuses_a_live_capture_and_rejects_another_tasks_draft() {
     use mecha_core::outbox::TaskMail;
     let d = Desk::new();
     d.run(&["mail", "task", "maple"]);
+    d.raw(|r| r["state"] = json!("parked"));
     d.run(&["mail", "reply-after", "maple", "--who", "mecha"]);
     assert_eq!(d.board().as_array().unwrap().len(), 1);
     let out = OutboxStore::open(d.0.join("home/outbox")).unwrap();
@@ -219,6 +226,15 @@ fn reuses_an_ordinary_capture_and_returns_only_on_a_task_draft() {
             json!({"account":"desk","thread_id":"maple","body":"ready"}),
         )
         .unwrap();
+    item.task_mail = Some(TaskMail {
+        task: "task-elm".into(),
+        server: "mail".into(),
+    });
+    fs::write(
+        out.root().join(format!("{}.json", item.id)),
+        serde_json::to_vec(&item).unwrap(),
+    )
+    .unwrap();
     d.run(&["mail", "list", "--json"]);
     assert!(d.link().returned.is_none());
     // Restore the wire record the first-party mail adapter leaves on
@@ -239,4 +255,221 @@ fn reuses_an_ordinary_capture_and_returns_only_on_a_task_draft() {
     let r = d.store().get("desk", "maple").unwrap();
     assert!(r.needs_me());
     assert_eq!(r.rest[mecha_core::mail_triage::DRAFT_SESSION], item.id);
+}
+
+impl Desk {
+    fn raw(&self, change: impl FnOnce(&mut Value)) {
+        let path = self.0.join("home/mail-triage/desk-maple.json");
+        let mut record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        change(&mut record);
+        fs::write(path, record.to_string()).unwrap();
+    }
+
+    fn hook(&self, args: &str) {
+        let config = self.0.join("home/config.toml");
+        // Hooks start in the home. A graph-backed command needs a workspace
+        // outside it, just as it does at the terminal.
+        let command = format!(
+            "cd '{}' && '{}' mail {args}",
+            self.0.join("work").display(),
+            env!("CARGO_BIN_EXE_mecha")
+        );
+        let prior = fs::read_to_string(&config).unwrap();
+        fs::write(
+            config,
+            format!("{prior}\n[[hook]]\nevent = \"pre_task_close\"\ncommand = {command:?}\ntimeout_secs = 3\n"),
+        ).unwrap();
+    }
+}
+
+#[test]
+fn an_unreadable_link_keeps_the_board_and_only_blocks_closing_its_task() {
+    let d = Desk::new();
+    d.run(&["mail", "reply-after", "maple"]);
+    d.raw(|r| r[OWED]["since"] = json!("bad time"));
+    let out = d.command(&["tasks", "list", "--json"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let board: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(board["items"][0]["id"], "task-fx0001");
+    assert!(board["items"][0].get(OWED).is_none());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr)
+            .matches("unreadable reply link")
+            .count(),
+        1
+    );
+    d.run(&["tasks", "set", "task-fx0001", "--status", "next"]);
+    let close = d
+        .command(&["tasks", "set", "task-fx0001", "--status", "done"])
+        .output()
+        .unwrap();
+    assert!(!close.status.success());
+    assert!(String::from_utf8_lossy(&close.stderr).contains("drop-reply"));
+    assert_eq!(d.board()[0]["status"], "next");
+    d.run(&["mail", "drop-reply", "maple"]);
+    assert_eq!(d.board()[0]["status"], "dropped");
+    assert!(d.store().get("desk", "maple").unwrap().needs_me());
+}
+
+#[test]
+fn future_link_words_stay_visible_and_never_choose_a_close() {
+    let d = Desk::new();
+    d.run(&["mail", "reply-after", "maple"]);
+    d.raw(|r| r[OWED]["returned"] = json!("future"));
+    assert!(d
+        .run(&["mail", "list"])
+        .contains("returned, reason unknown"));
+    d.raw(|r| {
+        r[OWED]["returned"] = Value::Null;
+        r[OWED]["closing"] = json!("future");
+    });
+    assert!(d
+        .run(&["mail", "list"])
+        .contains("closing, outcome unknown"));
+    d.run(&["tasks", "list", "--json"]);
+    assert_eq!(d.board()[0]["status"], "inbox");
+    assert!(!d
+        .command(&["tasks", "set", "task-fx0001", "--status", "done"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    d.run(&["mail", "drop-reply", "maple"]);
+    assert_eq!(d.board()[0]["status"], "dropped");
+}
+
+#[test]
+fn board_without_mail_never_creates_a_triage_store() {
+    let d = Desk::empty();
+    d.run(&["tasks", "add", "Check the gate"]);
+    for args in [
+        &["tasks", "shape", "task-fx0001", "decide"][..],
+        &["tasks", "lane", "task-fx0001", "yours"],
+        &["tasks", "set", "task-fx0001", "--status", "next"],
+    ] {
+        d.run(args);
+        assert!(!d.0.join("home/mail-triage").exists(), "{args:?}");
+    }
+}
+
+#[test]
+fn a_close_hook_can_read_mail_without_reentering_the_close() {
+    let d = Desk::new();
+    d.run(&["mail", "reply-after", "maple"]);
+    d.hook("list --json");
+    d.run(&["mail", "replied-elsewhere", "maple"]);
+    assert_eq!(d.board()[0]["status"], "done");
+}
+
+#[test]
+fn a_close_hook_changing_the_debt_forces_a_recheck() {
+    let d = Desk::new();
+    d.run(&["mail", "reply-after", "maple"]);
+    d.hook("work-done maple");
+    let out = d
+        .command(&["tasks", "set", "task-fx0001", "--status", "dropped"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let reason = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        reason.contains("Reply changed during pre_task_close"),
+        "{reason}"
+    );
+    assert_eq!(d.link().returned, Some(Return::Done));
+    assert_eq!(d.board()[0]["status"], "inbox");
+    assert!(ClosureStore::open(d.0.join("home/closures"))
+        .unwrap()
+        .transitions()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn an_interrupted_close_returns_a_single_json_document() {
+    let d = Desk::new();
+    d.run(&["mail", "reply-after", "maple"]);
+    d.raw(|r| r[OWED]["closing"] = json!("elsewhere"));
+    let path = d.0.join("board/board.json");
+    let mut board: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    board["tasks"][0]["status"] = json!("done");
+    fs::write(path, board.to_string()).unwrap();
+    let answer: Value =
+        serde_json::from_str(&d.run(&["tasks", "set", "task-fx0001", "--status", "done"])).unwrap();
+    assert_eq!(answer["task"]["status"], "done");
+    assert_eq!(d.store().get("desk", "maple").unwrap().state, "acted");
+}
+
+#[test]
+fn reply_after_only_accepts_live_nonignored_mail() {
+    for (state, bucket, allowed) in [
+        ("acted", "respond", false),
+        ("dismissed", "respond", false),
+        ("classified", "ignore", false),
+        ("drafted", "respond", true),
+        ("parked", "notify", true),
+    ] {
+        let d = Desk::new();
+        d.raw(|r| {
+            r["state"] = json!(state);
+            r["verdict"]["bucket"] = json!(bucket);
+        });
+        let out = d
+            .command(&["mail", "reply-after", "maple"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), allowed, "{state} {bucket} {out:?}");
+        assert_eq!(d.board().as_array().unwrap().len(), usize::from(allowed));
+    }
+}
+
+#[test]
+fn a_desk_draft_without_a_task_stamp_returns_the_thread() {
+    let d = Desk::new();
+    d.run(&["mail", "reply-after", "maple"]);
+    let out = OutboxStore::open(d.0.join("home/outbox")).unwrap();
+    out.stage_by_owner(
+        "mail_reply",
+        json!({"account":"desk","thread_id":"maple","body":"ready"}),
+    )
+    .unwrap();
+    d.run(&["mail", "list", "--json"]);
+    assert_eq!(d.link().returned, Some(Return::Draft));
+    assert_eq!(d.board()[0]["status"], "inbox");
+}
+
+#[test]
+fn dropping_a_broken_link_without_an_id_cannot_guess_a_graph_target() {
+    let d = Desk::new();
+    d.run(&["mail", "reply-after", "maple"]);
+    d.raw(|r| r[OWED] = json!("damaged"));
+    d.run(&["mail", "drop-reply", "maple", "--task", "*"]);
+    assert!(d.store().get("desk", "maple").unwrap().dropped_reply());
+    assert_eq!(d.board()[0]["status"], "inbox");
+}
+
+#[test]
+fn a_desk_read_clears_the_badge_for_this_task_and_arrival() {
+    let d = Desk::new();
+    d.run(&["mail", "reply-after", "maple"]);
+    d.store()
+        .lock()
+        .unwrap()
+        .arrival("desk", "maple", "2026-10-02T02:00:00Z")
+        .unwrap();
+    assert!(d.link().new_message);
+    d.run(&[
+        "mail",
+        "reply-seen",
+        "--latest",
+        "2026-10-02T02:00:00+00:00",
+        "--account",
+        "desk",
+        "--task",
+        "task-fx0001",
+        "--",
+        "maple",
+    ]);
+    assert!(!d.link().new_message);
+    assert!(d.link().returned.is_none());
 }

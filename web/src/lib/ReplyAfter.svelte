@@ -38,7 +38,9 @@
 <div class="after" data-own-keys>
   {#if reply}
     <div><strong>{replyLabel(reply)}</strong>{#if reply.due} · due {reply.due}{/if}</div>
-    {#if reply.task && reply.linked}
+    {#if reply.unreadable || reply.closing === 'unknown'}
+      <button disabled={busy} onclick={() => act('drop-reply')}>Drop reply</button>
+    {:else if reply.task && reply.linked}
       <button onclick={() => openTaskCard(reply.task)}>Open task</button>
       {#if !reply.ready && (!reply.returned || reply.returned === 'late')}
         <button disabled={busy} onclick={() => act('work-done')}>Work done</button>

@@ -136,7 +136,11 @@
       {#if t.reply_owed}
         <span class="evline">Reply owed · <bdi>{t.reply_owed.line}</bdi></span>
         <span class="evline thread">Thread · <bdi>{t.captured_from.account} · {t.captured_from.id}</bdi></span>
-        {#if t.reply_owed.returned}
+        {#if t.reply_owed.closing === 'unknown'}
+          <span class="evline">closing, outcome unknown</span>
+        {:else if t.reply_owed.returned === 'unknown'}
+          <span class="evline">returned, reason unknown</span>
+        {:else if t.reply_owed.returned}
           <span class="evline">{t.reply_owed.returned === 'late' ? (t.reply_owed.ready ? 'Late · Ready to reply' : 'Late') : 'Ready to reply'} · the reply is still to send</span>
         {/if}
       {:else if t.reply_closed}

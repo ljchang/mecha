@@ -10,9 +10,9 @@ use std::fs::{File, OpenOptions};
 
 pub const OWED: &str = "reply_owed";
 pub const CLOSED: &str = "reply_closed";
-const PENDING: &str = "reply_events_pending";
+pub(super) const PENDING: &str = "reply_events_pending";
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reply {
     pub task: Option<String>,
     pub line: String,
@@ -34,6 +34,8 @@ pub enum Return {
     Draft,
     Done,
     Late,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,14 +44,18 @@ pub enum Finish {
     Sent,
     Elsewhere,
     Dropped,
+    #[serde(other)]
+    Unknown,
 }
 
 impl Finish {
-    pub fn status(self) -> &'static str {
-        if self == Self::Dropped {
-            "dropped"
-        } else {
-            "done"
+    pub fn status(self) -> Result<&'static str> {
+        match self {
+            Self::Sent | Self::Elsewhere => Ok("done"),
+            Self::Dropped => Ok("dropped"),
+            Self::Unknown => {
+                anyhow::bail!("Reply closing, outcome unknown. Use mail drop-reply to drop it.")
+            }
         }
     }
 }
@@ -69,6 +75,23 @@ pub fn suggestion(r: &Record) -> &'static str {
 }
 
 impl Record {
+    pub fn can_reply_after(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            CLASSIFIED | super::PARKED | super::DRAFTED
+        ) && self
+            .verdict
+            .as_ref()
+            .is_some_and(|v| v.bucket != Bucket::Ignore)
+    }
+
+    /// A damaged link can still identify its task. Never infer an id from prose.
+    pub fn reply_task_id(&self) -> Option<&str> {
+        self.rest.get(OWED)?["task"]
+            .as_str()
+            .filter(|id| crate::wait::valid_mail_pointer(id))
+    }
+
     pub fn reply(&self) -> Result<Option<Reply>> {
         if self.state != OWED {
             return Ok(None);
@@ -128,8 +151,8 @@ impl Reply {
         now: DateTime<Utc>,
     ) -> Result<Self> {
         ensure!(
-            r.verdict.is_some(),
-            "Classify the thread before choosing Reply after."
+            r.can_reply_after(),
+            "Reply after requires a classified, parked or drafted thread that is not ignored."
         );
         ensure!(
             crate::wait::valid_mail_pointer(&r.thread_id)
@@ -205,7 +228,7 @@ impl Reply {
                 && item
                     .task_mail
                     .as_ref()
-                    .is_some_and(|stamp| Some(&stamp.task) == self.task.as_ref())
+                    .is_none_or(|stamp| Some(&stamp.task) == self.task.as_ref())
                 && item
                     .created_at
                     .parse::<DateTime<Utc>>()
@@ -235,6 +258,16 @@ impl TriageStore {
     }
 
     pub fn for_task(&self, row: &Value) -> Result<Option<(Record, Reply)>> {
+        self.task_link(row, true)
+    }
+
+    /// A broken chip must not block ordinary edits. Keep failures to read
+    /// the underlying record and unfinished graph writes distinct.
+    pub fn for_edit(&self, row: &Value) -> Result<Option<(Record, Reply)>> {
+        self.task_link(row, false)
+    }
+
+    fn task_link(&self, row: &Value, strict: bool) -> Result<Option<(Record, Reply)>> {
         let ptr = &row["captured_from"];
         let (Some(a), Some(t)) = (ptr["account"].as_str(), ptr["id"].as_str()) else {
             return Ok(None);
@@ -246,8 +279,20 @@ impl TriageStore {
             return Ok(None);
         };
         ensure!(rec.carries(row), "The mail pointer no longer matches.");
-        let Some(link) = rec.reply()? else {
+        if rec.reply_task_id().is_some_and(|id| row["id"] != id) {
             return Ok(None);
+        }
+        let link = match rec.reply() {
+            Ok(Some(link)) => link,
+            Ok(None) => return Ok(None),
+            Err(_) if !strict => return Ok(None),
+            Err(e) => {
+                return Err(e.context(format!(
+                "Unreadable reply link. Use mecha mail drop-reply {} --account {} to release it.",
+                super::handle(&rec.thread_id),
+                rec.account
+            )))
+            }
         };
         ensure!(
             link.linked && link.task.is_some(),
@@ -282,11 +327,57 @@ impl Locked<'_> {
     }
 
     pub fn save(&self, r: &mut Record, link: &Reply) -> Result<()> {
+        ensure!(
+            r.state == OWED || r.can_reply_after(),
+            "Thread cannot take Reply after."
+        );
         r.state = OWED.into();
         r.rest.remove(CLOSED);
         r.rest.insert(OWED.into(), json!(link));
         r.rest.entry(SURFACED_AT).or_insert(json!(link.since));
         self.store.write(r)
+    }
+
+    /// Only the owner can request this repair. Preserve a usable task id so
+    /// dropping it still goes through the board's actor check and close hook.
+    /// Without an id, release just the thread and leave the graph alone.
+    pub fn repair_for_drop(&self, r: &mut Record) -> Result<Option<Reply>> {
+        ensure!(
+            r.state == OWED && r.reply().is_err(),
+            "Reply link changed. Refresh Mail."
+        );
+        let link = Reply {
+            task: r.reply_task_id().map(str::to_owned),
+            lane: Lane::Yours,
+            line: "Unreadable reply link".into(),
+            due: None,
+            since: Utc::now(),
+            latest: None,
+            new_message: false,
+            returned: None,
+            ready: false,
+            linked: true,
+            closing: Some(Finish::Unknown),
+        };
+        if link.task.is_none() {
+            self.finish(r, &link, Finish::Dropped, None)?;
+            return Ok(None);
+        }
+        self.save(r, &link)?;
+        Ok(Some(link))
+    }
+
+    /// The reader acknowledges exactly what it displayed. A newer arrival
+    /// or a replacement task wins over the older tab.
+    pub fn seen(&self, r: &mut Record, task: &str, latest: DateTime<Utc>) -> Result<()> {
+        let Some(mut link) = r.reply()? else {
+            return Ok(());
+        };
+        if link.task.as_deref() == Some(task) && link.latest == Some(latest) && link.new_message {
+            link.new_message = false;
+            self.save(r, &link)?;
+        }
+        Ok(())
     }
 
     pub fn arrival(&self, account: &str, thread: &str, date: &str) -> Result<()> {
@@ -299,7 +390,7 @@ impl Locked<'_> {
         if r.account != account || r.thread_id != thread {
             return Ok(());
         }
-        let Some(mut link) = r.reply()? else {
+        let Ok(Some(mut link)) = r.reply() else {
             return Ok(());
         };
         let Ok(at) = date.parse::<DateTime<Utc>>() else {
@@ -362,6 +453,7 @@ impl Locked<'_> {
         how: Finish,
         item: Option<&OutboxItem>,
     ) -> Result<()> {
+        how.status()?;
         let now = Utc::now();
         let dropped = how == Finish::Dropped;
         r.state = if dropped { CLASSIFIED } else { ACTED }.into();
@@ -452,7 +544,7 @@ mod tests {
             "thread_id":"spruce", "account":"desk", "state":"classified",
             "date":"2026-10-14T09:30:00Z", "subject":"outside-subject",
             "from":"sender@example.org",
-            "verdict":{"bucket":"ignore","urgency":"week","proposed":"archive",
+            "verdict":{"bucket":"respond","urgency":"week","proposed":"archive",
                 "one_line":"outside-model","request_type":"meeting"}
         }))
         .unwrap()
@@ -473,7 +565,10 @@ mod tests {
     fn old_list_sees_the_envelope_new_reader_keeps_the_original_verdict() {
         let dir = TestDir::new("reply-wire");
         let store = TriageStore::open(dir.as_path()).unwrap();
-        let (r, _) = linked(&store);
+        let (mut r, _) = linked(&store);
+        // A later correction can change an existing obligation's verdict.
+        r.verdict.as_mut().unwrap().bucket = Bucket::Ignore;
+        store.write(&r).unwrap();
         let mut old: Record =
             serde_json::from_slice(&std::fs::read(dir.join(r.file_name())).unwrap()).unwrap();
         // Literally the previous needs_me predicate. It did not handle unknown states.
@@ -491,6 +586,17 @@ mod tests {
         assert_eq!(current.state, OWED);
         assert!(!current.needs_me());
         assert_eq!(current.verdict.unwrap().bucket, Bucket::Ignore);
+    }
+
+    #[test]
+    fn a_stale_offer_cannot_save_over_a_dismissed_thread() {
+        let dir = TestDir::new("reply-dismissed");
+        let store = TriageStore::open(dir.as_path()).unwrap();
+        let mut r = record();
+        let link = Reply::new(&r, None, Lane::Yours, None, Utc::now()).unwrap();
+        r.state = "dismissed".into();
+        assert!(store.lock().unwrap().save(&mut r, &link).is_err());
+        assert!(store.list().unwrap().is_empty());
     }
 
     #[test]
@@ -518,7 +624,7 @@ mod tests {
             .unwrap()
             .arrival("desk", "spruce", "2026-10-14T09:31:00Z")
             .unwrap();
-        store.put(&record()).unwrap();
+        assert_eq!(store.put(&record()).unwrap(), super::super::Put::Skipped);
         assert!(store
             .mark("desk", "spruce", "dismiss", "dismissed")
             .is_err());
@@ -536,6 +642,7 @@ mod tests {
             .for_privileged_run()
             .to_string()
             .contains("Check the room"));
+        r.verdict.as_mut().unwrap().bucket = Bucket::Ignore;
         lock.finish(&mut r, &link, Finish::Dropped, None).unwrap();
         assert!(r.needs_me());
         assert!(r.reply().unwrap().is_none());
@@ -570,7 +677,41 @@ mod tests {
     }
 
     #[test]
-    fn only_the_exact_task_draft_returns_and_only_a_confirmed_reply_closes() {
+    fn only_the_displayed_arrival_is_acknowledged() {
+        let dir = TestDir::new("reply-seen");
+        let store = TriageStore::open(dir.as_path()).unwrap();
+        linked(&store);
+        let lock = store.lock().unwrap();
+        lock.arrival("desk", "spruce", "2026-10-14T09:31:00Z")
+            .unwrap();
+        let mut r = store.get("desk", "spruce").unwrap();
+        let latest = r.reply().unwrap().unwrap().latest.unwrap();
+        lock.seen(&mut r, "elm", latest).unwrap();
+        lock.seen(&mut r, "birch", latest - chrono::Duration::seconds(1))
+            .unwrap();
+        assert!(
+            store
+                .get("desk", "spruce")
+                .unwrap()
+                .reply()
+                .unwrap()
+                .unwrap()
+                .new_message
+        );
+        lock.seen(&mut r, "birch", latest).unwrap();
+        assert!(
+            !store
+                .get("desk", "spruce")
+                .unwrap()
+                .reply()
+                .unwrap()
+                .unwrap()
+                .new_message
+        );
+    }
+
+    #[test]
+    fn a_desk_or_matching_task_draft_returns_and_only_a_confirmed_reply_closes() {
         let dir = TestDir::new("reply-evidence");
         let store = TriageStore::open(dir.as_path()).unwrap();
         let (r, link) = linked(&store);
@@ -583,7 +724,7 @@ mod tests {
             .unwrap();
         let staged = |d: &OutboxItem| link.staged(&r, std::slice::from_ref(d), true).is_some();
         let sent = |d: &OutboxItem| link.sent(&r, std::slice::from_ref(d), false).is_some();
-        assert!(!staged(&item) && !sent(&item));
+        assert!(staged(&item) && !sent(&item));
         item.task_mail = Some(TaskMail {
             task: "pine".into(),
             server: "mail".into(),

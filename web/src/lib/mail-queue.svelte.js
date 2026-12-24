@@ -296,6 +296,24 @@ export class MailQueue {
     this.#pumpReads();
   }
 
+  // Only a reader on screen can acknowledge a message. The read-ahead
+  // cache may already hold the next two threads.
+  async seen(row, read) {
+    const reply = row.reply_owed;
+    if (!reply?.new_message || !reply.task || !reply.latest ||
+        read?.status !== 'ok' || read.arrival !== reply.latest) return;
+    const { task, latest } = reply;
+    try {
+      const res = await fetch('/api/mail/act', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ verb: 'reply-seen', task, latest, account: row.account, thread: row.thread_id }),
+      });
+      const current = this.rows?.find((r) => keyOf(r) === keyOf(row))?.reply_owed;
+      if (res.ok && current?.task === task && current.latest === latest) current.new_message = false;
+    } catch { /* Leave the badge for the next open. */ }
+  }
+
   #pumpReads() {
     // Two at a time: each is a CLI child reaching the provider, and the one
     // in front of the reader must not wait behind a long read-ahead queue.

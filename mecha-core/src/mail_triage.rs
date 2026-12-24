@@ -1307,14 +1307,24 @@ impl Record {
                         .is_some_and(|v| v.bucket != Bucket::Ignore)
             }
             ACTED | DISMISSED | PARKED | DRAFTED => false,
-            reply::OWED => self
-                .reply()
-                .ok()
-                .flatten()
-                .is_none_or(|r| r.returned.is_some() || !r.linked || r.task.is_none()),
+            reply::OWED => self.reply().ok().flatten().is_none_or(|r| {
+                r.returned.is_some()
+                    || r.closing == Some(reply::Finish::Unknown)
+                    || !r.linked
+                    || r.task.is_none()
+            }),
             _ => true,
         }
     }
+}
+
+/// A concurrent owner decision may supersede a sweep or a delayed draft.
+/// Only a written verdict can contribute a classification event.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Put {
+    Written,
+    Skipped,
 }
 
 /// `~/.mecha/mail-triage/`.
@@ -1463,28 +1473,64 @@ impl TriageStore {
         }
     }
 
-    pub fn put(&self, rec: &Record) -> Result<()> {
+    pub fn put(&self, rec: &Record) -> Result<Put> {
+        self.put_inner(rec, false)
+    }
+
+    pub fn put_classified(&self, rec: &Record, force: bool) -> Result<Put> {
+        anyhow::ensure!(
+            rec.state == CLASSIFIED && rec.verdict.is_some(),
+            "Expected a classification"
+        );
+        self.put_inner(rec, force)
+    }
+
+    fn put_inner(&self, rec: &Record, force: bool) -> Result<Put> {
         let _lock = self.lock()?;
-        // A sweep, delayed draft or day-two write can have started before
-        // Reply after. None of them owns the reply or can resurrect it.
         if let Some(mut current) = self.get_checked(&rec.account, &rec.thread_id)? {
             if current.state == reply::OWED {
                 if rec.state == DRAFTED {
                     if let Some(session) = rec.rest.get(DRAFT_SESSION) {
                         current.rest.insert(DRAFT_SESSION.into(), session.clone());
-                        return self.write(&current);
+                        self.write(&current)?;
+                        return Ok(Put::Written);
                     }
                 }
-                anyhow::ensure!(rec.state != PARKED, "This thread already has a reply owed.");
-                return Ok(());
+                return Ok(Put::Skipped);
             }
-            if rec.state == reply::OWED
-                || current.rest.get(reply::CLOSED) != rec.rest.get(reply::CLOSED)
-            {
-                return Ok(());
+            if rec.state == reply::OWED || rec.rest.contains_key(reply::OWED) {
+                return Ok(Put::Skipped);
+            }
+            if force && current.dropped_reply() {
+                let mut next = rec.clone();
+                for key in [reply::CLOSED, SURFACED_AT, reply::PENDING] {
+                    if let Some(v) = current.rest.remove(key) {
+                        next.rest.insert(key.into(), v);
+                    }
+                }
+                self.write(&next)?;
+                return Ok(Put::Written);
+            }
+            if current.rest.get(reply::CLOSED) != rec.rest.get(reply::CLOSED) {
+                return Ok(Put::Skipped);
             }
         }
-        self.write(rec)
+        self.write(rec)?;
+        Ok(Put::Written)
+    }
+
+    /// Claim a day-two row against the current verdict, never a stale copy.
+    pub fn surface(&self, row: &Record, now: &str, hours: i64) -> Result<Put> {
+        let _lock = self.lock()?;
+        let Some(mut current) = self.get_checked(&row.account, &row.thread_id)? else {
+            return Ok(Put::Skipped);
+        };
+        if current.classified_at != row.classified_at || !current.day_two_candidate(now, hours) {
+            return Ok(Put::Skipped);
+        }
+        current.rest.insert(SURFACED_AT.into(), json!(now));
+        self.write(&current)?;
+        Ok(Put::Written)
     }
 
     fn write(&self, rec: &Record) -> Result<()> {
@@ -1637,7 +1683,10 @@ mod tests {
     fn rule_overlay_warning_is_once_per_list_pass() {
         let store = temp_store("overlay-pass");
         for thread in ["first", "second"] {
-            store.put(&rec("campus", thread, Bucket::Notify)).unwrap();
+            assert_eq!(
+                store.put(&rec("campus", thread, Bucket::Notify)).unwrap(),
+                crate::mail_triage::Put::Written
+            );
             rule_records::update(store.root(), "campus", thread, |_| {}).unwrap();
         }
         for file in std::fs::read_dir(store.root().join("rule-records"))
@@ -1708,8 +1757,8 @@ mod tests {
         let a = rec("personal", "abc", Bucket::Respond);
         // Same thread id in a different mailbox is a different thread.
         let b = rec("campus", "abc", Bucket::Notify);
-        store.put(&a).unwrap();
-        store.put(&b).unwrap();
+        assert_eq!(store.put(&a).unwrap(), crate::mail_triage::Put::Written);
+        assert_eq!(store.put(&b).unwrap(), crate::mail_triage::Put::Written);
 
         assert!(store.is_known("personal", "abc"));
         assert!(store.is_known("campus", "abc"));
@@ -1724,7 +1773,7 @@ mod tests {
     fn rule_overlays_are_never_persisted_by_mark_or_correct() {
         let store = temp_store("overlay-write-projection");
         let base = rec("campus", "notice", Bucket::Notify);
-        store.put(&base).unwrap();
+        assert_eq!(store.put(&base).unwrap(), crate::mail_triage::Put::Written);
         rule_records::update(store.root(), "campus", "notice", |flags| {
             flags.tags.insert("notice".into());
             flags.digest_rules.insert("digest".into());
@@ -1818,8 +1867,14 @@ mod tests {
         let store = temp_store("unreadable-overlay");
         let broken = rec("campus", "broken", Bucket::Notify);
         let healthy = rec("campus", "healthy", Bucket::Respond);
-        store.put(&broken).unwrap();
-        store.put(&healthy).unwrap();
+        assert_eq!(
+            store.put(&broken).unwrap(),
+            crate::mail_triage::Put::Written
+        );
+        assert_eq!(
+            store.put(&healthy).unwrap(),
+            crate::mail_triage::Put::Written
+        );
         rule_records::update(store.root(), "campus", "broken", |r| {
             r.tags.insert("notice".into());
         })
@@ -1857,7 +1912,7 @@ mod tests {
         let store = temp_store("awkward");
         let mut r = rec("personal", "AAMkAD/9+x=..cid", Bucket::Notify);
         r.date = "2026-08-01T00:00:00Z".into();
-        store.put(&r).unwrap();
+        assert_eq!(store.put(&r).unwrap(), crate::mail_triage::Put::Written);
         assert!(!r.file_name().contains('/'), "{}", r.file_name());
         assert!(store.is_known("personal", "AAMkAD/9+x=..cid"));
     }
@@ -1876,7 +1931,10 @@ mod tests {
     #[test]
     fn marking_records_what_a_human_did_and_refuses_unknown_threads() {
         let store = temp_store("mark");
-        store.put(&rec("personal", "t1", Bucket::Respond)).unwrap();
+        assert_eq!(
+            store.put(&rec("personal", "t1", Bucket::Respond)).unwrap(),
+            crate::mail_triage::Put::Written
+        );
 
         assert!(store.mark("personal", "t1", "archive", ACTED).unwrap());
         let got = store.get("personal", "t1").unwrap();
@@ -2083,7 +2141,7 @@ mod tests {
                 reason: DeadlineRefusal::NoQuote,
             });
         }
-        store.put(&r).unwrap();
+        assert_eq!(store.put(&r).unwrap(), crate::mail_triage::Put::Written);
         let made = store
             .correct(
                 "campus",
@@ -2303,7 +2361,7 @@ mod tests {
         let mut r = rec("campus", "t1", Bucket::Respond);
         r.escalated = true;
         r.escalated_from = Some("notify".into());
-        store.put(&r).unwrap();
+        assert_eq!(store.put(&r).unwrap(), crate::mail_triage::Put::Written);
 
         let got = store.get("campus", "t1").unwrap();
         assert!(got.escalated, "the denominator must survive a round trip");
@@ -2314,7 +2372,10 @@ mod tests {
         // sweep exposed, where only changes were recorded.
         let mut confirmed = rec("campus", "t2", Bucket::Respond);
         confirmed.escalated = true;
-        store.put(&confirmed).unwrap();
+        assert_eq!(
+            store.put(&confirmed).unwrap(),
+            crate::mail_triage::Put::Written
+        );
         let got = store.get("campus", "t2").unwrap();
         assert!(got.escalated && got.escalated_from.is_none());
         // And it stays behind the boundary: what a snippet pass guessed is
@@ -2327,7 +2388,7 @@ mod tests {
         // and stay off every record that is not one.
         let mut whole = rec("campus", "t3", Bucket::Respond);
         whole.read_whole = true;
-        store.put(&whole).unwrap();
+        assert_eq!(store.put(&whole).unwrap(), crate::mail_triage::Put::Written);
         let got = store.get("campus", "t3").unwrap();
         assert!(
             got.read_whole && !got.escalated,
@@ -2768,7 +2829,7 @@ mod tests {
         for (id, state) in [("f", FAILED), ("c", CLASSIFIED), ("d", DISMISSED)] {
             let mut r = rec("a", id, Bucket::Ignore);
             r.state = state.into();
-            store.put(&r).unwrap();
+            assert_eq!(store.put(&r).unwrap(), crate::mail_triage::Put::Written);
         }
         assert!(
             store.needs_classifying("a", "f"),
@@ -2786,7 +2847,10 @@ mod tests {
         backed.state = FAILED.into();
         backed.attempts = 3;
         backed.classified_at = "2026-09-23T12:00:00Z".into();
-        store.put(&backed).unwrap();
+        assert_eq!(
+            store.put(&backed).unwrap(),
+            crate::mail_triage::Put::Written
+        );
         let at = |s: &str| {
             chrono::DateTime::parse_from_rfc3339(s)
                 .unwrap()
@@ -2870,7 +2934,10 @@ mod tests {
     #[test]
     fn correcting_a_record_keeps_the_history_and_fixes_the_verdict() {
         let store = temp_store("correct");
-        store.put(&rec("campus", "t1", Bucket::Ignore)).unwrap();
+        assert_eq!(
+            store.put(&rec("campus", "t1", Bucket::Ignore)).unwrap(),
+            crate::mail_triage::Put::Written
+        );
 
         let made = store
             .correct(
@@ -3417,7 +3484,7 @@ mod tests {
     fn unknown_fields_survive_a_rewrite() {
         let store = temp_store("unknown");
         let r = rec("personal", "t1", Bucket::Respond);
-        store.put(&r).unwrap();
+        assert_eq!(store.put(&r).unwrap(), crate::mail_triage::Put::Written);
         let path = store.root().join(r.file_name());
 
         let mut raw: serde_json::Value =

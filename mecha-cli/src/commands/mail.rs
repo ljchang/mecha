@@ -24,9 +24,9 @@ use serde_json::{json, Value};
 
 use mecha_core::capture;
 use mecha_core::mail_triage::{
-    changed_fields, handle, needs_body, prefilter, Bucket, Correcting, Graded, Proposed, Record,
-    Scorecard, ThreadInput, TriageStore, Urgency, Verdict, BODY_CHARS_MAX, CLASSIFIED, DISMISSED,
-    FAILED, REQUEST_TYPES,
+    changed_fields, handle, needs_body, prefilter, Bucket, Correcting, Graded, Proposed, Put,
+    Record, Scorecard, ThreadInput, TriageStore, Urgency, Verdict, BODY_CHARS_MAX, CLASSIFIED,
+    DISMISSED, FAILED, REQUEST_TYPES,
 };
 
 use crate::setup::{find_tool, tool_ctx};
@@ -281,6 +281,13 @@ pub enum Cmd {
     DropReply(reply::Target),
     #[command(hide = true)]
     SyncReplies,
+    #[command(hide = true)]
+    ReplySeen {
+        #[command(flatten)]
+        target: reply::Target,
+        #[arg(long)]
+        latest: chrono::DateTime<chrono::Utc>,
+    },
     /// Track a thread as a task on the knowledge graph's board.
     ///
     /// **The deadline the classifier found is carried across**, which is the
@@ -459,6 +466,7 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             reply::observe(global).await;
             list(all, aged, aged_hours, surface, json)
         }
+        Cmd::ReplySeen { target, latest } => reply::seen(target, latest),
         Cmd::SyncReplies => reply::refresh(global).await,
         Cmd::ReplyAfter(args) => reply::after(global, args).await,
         Cmd::WorkDone(t) => reply::act(global, t, None).await,
@@ -700,7 +708,7 @@ fn list(all: bool, aged: bool, aged_hours: i64, surface: bool, as_json: bool) ->
         return Ok(());
     };
     let now = chrono::Utc::now().to_rfc3339();
-    let rows: Vec<Record> = store
+    let mut rows: Vec<Record> = store
         .list()?
         .into_iter()
         .filter(|r| {
@@ -715,12 +723,13 @@ fn list(all: bool, aged: bool, aged_hours: i64, surface: bool, as_json: bool) ->
     // Marking is the caller's explicit request, and it happens before the
     // display so a broken pipe cannot surface a thread twice.
     if aged && surface {
-        for r in &rows {
-            let mut r = r.clone();
-            r.rest
-                .insert(mecha_core::mail_triage::SURFACED_AT.to_string(), json!(now));
-            store.put(&r)?;
+        let mut surfaced = Vec::new();
+        for r in rows {
+            if store.surface(&r, &now, aged_hours)? == Put::Written {
+                surfaced.push(r);
+            }
         }
+        rows = surfaced;
     }
 
     if as_json {
@@ -810,11 +819,24 @@ fn list(all: bool, aged: bool, aged_hours: i64, surface: bool, as_json: bool) ->
                 r.error.as_deref().unwrap_or("no reason recorded")
             ),
             (_, OWED) => {
-                let link = r.reply()?.context("Missing reply task")?;
-                let state = match link.returned {
-                    Some(mecha_core::mail_triage::reply::Return::Late) => "Late",
-                    Some(_) => "Ready to reply",
-                    None => "Reply owed",
+                let Ok(Some(link)) = r.reply() else {
+                    println!(
+                        "  Unreadable reply link · {} · {} · use mail drop-reply",
+                        r.account, r.thread_id
+                    );
+                    continue;
+                };
+                let state = if link.closing == Some(Finish::Unknown) {
+                    "closing, outcome unknown"
+                } else {
+                    match link.returned {
+                        Some(mecha_core::mail_triage::reply::Return::Unknown) => {
+                            "returned, reason unknown"
+                        }
+                        Some(mecha_core::mail_triage::reply::Return::Late) => "Late",
+                        Some(_) => "Ready to reply",
+                        None => "Reply owed",
+                    }
                 };
                 println!(
                     "  {state} · {} · {} · task {}",
@@ -1550,9 +1572,9 @@ async fn classify(
                     // Written now as the thread's own (moved, deleted); taken
                     // back after the loop if every re-read failed.
                     Err(e) => {
-                        failed += 1;
-                        eprintln!("  ! {} — {e:#}", t.thread_id);
-                        fail_now(&store, t, e, &mut reread_failures, &mut write_error);
+                        if fail_now(&store, t, e, &mut reread_failures, &mut write_error) {
+                            failed += 1;
+                        }
                         continue;
                     }
                 }
@@ -1616,25 +1638,28 @@ async fn classify(
                     ),
                 }
             }
-            if let Err(e) = store.put(&rec) {
-                eprintln!("  ! {} — {e}", thread.thread_id);
-                failed += 1;
-                // Fails the run at the end, like every other write here.
-                write_error.get_or_insert(e);
-            } else {
-                prefiltered += 1;
-                log_classified(&store, &rec, Some(rule.as_str()), &mut unlogged);
-                if global.verbose {
-                    println!(
-                        "  · {} — {} ({})",
-                        thread.subject,
-                        rule.as_str(),
-                        if rec.rules.is_some() {
-                            "no model for triage; read for description rules"
-                        } else {
-                            "no model"
-                        }
-                    );
+            match save_classified(&store, &rec, force, Some(rule.as_str()), &mut unlogged) {
+                Ok(Put::Skipped) => continue,
+                Err(e) => {
+                    eprintln!("  ! {} — {e}", thread.thread_id);
+                    failed += 1;
+                    // Fails the run at the end, like every other write here.
+                    write_error.get_or_insert(e);
+                }
+                Ok(Put::Written) => {
+                    prefiltered += 1;
+                    if global.verbose {
+                        println!(
+                            "  · {} — {} ({})",
+                            thread.subject,
+                            rule.as_str(),
+                            if rec.rules.is_some() {
+                                "no model for triage; read for description rules"
+                            } else {
+                                "no model"
+                            }
+                        );
+                    }
                 }
             }
             continue;
@@ -1735,7 +1760,6 @@ async fn classify(
                                 reading = second_reading;
                                 rule_input =
                                     mecha_core::mail_triage::rule_frame::RuleInput::FullBody;
-                                escalated += 1;
                                 did_escalate = true;
                                 changed = changed_fields(v, &second);
                                 if second.bucket != v.bucket {
@@ -1764,11 +1788,6 @@ async fn classify(
 
         let rec = match verdict {
             Ok(v) => {
-                ok += 1;
-                if full_body {
-                    requeued_ok += 1;
-                }
-                print_line(&thread, &v, from_bucket.as_deref());
                 let mut r = record(&thread, Some(v), None);
                 r.escalated = did_escalate;
                 // Read whole with no snippet pass: outside the escalation
@@ -1777,9 +1796,6 @@ async fn classify(
                 r.escalated_changed = changed;
                 r.escalated_from = from_bucket;
                 if let (Some(ask), Some(reading), Some(d)) = (&ask, reading, &described) {
-                    if let Some(hit) = &reading.active {
-                        println!("      rule: {}", hit.name);
-                    }
                     let confirmation =
                         confirm_reading(provider.as_ref(), &model, &thread, d, ask, &reading).await;
                     let mut rules = mecha_core::mail_triage::rule_frame::RuleRecord::new(
@@ -1794,16 +1810,30 @@ async fn classify(
             // handing the prose on, and it never stops the sweep: one
             // unreadable message must not cost the other twenty-four.
             Err(e) => {
-                failed += 1;
-                eprintln!("  ! {} — {e:#}", thread.thread_id);
-                fail_now(&store, thread, e, &mut failures, &mut write_error);
+                if fail_now(&store, thread, e, &mut failures, &mut write_error) {
+                    failed += 1;
+                }
                 continue;
             }
         };
-        if let Err(err) = store.put(&rec) {
-            write_error.get_or_insert(err);
-        } else {
-            log_classified(&store, &rec, None, &mut unlogged);
+        match save_classified(&store, &rec, force, None, &mut unlogged) {
+            Ok(Put::Written) => {
+                ok += 1;
+                escalated += u32::from(rec.escalated);
+                if full_body {
+                    requeued_ok += 1;
+                }
+                if let Some(v) = &rec.verdict {
+                    print_line(&thread, v, rec.escalated_from.as_deref());
+                }
+                if let Some(hit) = rec.rules.as_ref().and_then(|rules| rules.active.as_ref()) {
+                    println!("      rule: {}", hit.name);
+                }
+            }
+            Ok(Put::Skipped) => continue,
+            Err(err) => {
+                write_error.get_or_insert(err);
+            }
         }
     }
     if unlogged > 0 {
@@ -1931,8 +1961,12 @@ async fn classify(
     }
     for (thread, prev, e) in &reread_failures {
         if surface_down.contains(&thread.account) {
-            if let Err(err) = store.put(&failed_record(thread, prev.as_ref(), e, true)) {
-                write_error.get_or_insert(err);
+            match store.put(&failed_record(thread, prev.as_ref(), e, true)) {
+                Ok(Put::Written) => {}
+                Ok(Put::Skipped) => continue,
+                Err(err) => {
+                    write_error.get_or_insert(err);
+                }
             }
         }
     }
@@ -1942,8 +1976,12 @@ async fn classify(
             thread.body.chars().count().min(BODY_CHARS_MAX),
             failing_from,
         ) {
-            if let Err(err) = store.put(&failed_record(thread, prev.as_ref(), e, true)) {
-                write_error.get_or_insert(err);
+            match store.put(&failed_record(thread, prev.as_ref(), e, true)) {
+                Ok(Put::Written) => {}
+                Ok(Put::Skipped) => continue,
+                Err(err) => {
+                    write_error.get_or_insert(err);
+                }
             }
         }
     }
@@ -2158,12 +2196,19 @@ fn fail_now(
     e: anyhow::Error,
     failures: &mut Vec<(ThreadInput, Option<Record>, anyhow::Error)>,
     write_error: &mut Option<anyhow::Error>,
-) {
+) -> bool {
     let prev = store.get(&thread.account, &thread.thread_id);
-    if let Err(err) = store.put(&failed_record(&thread, prev.as_ref(), &e, false)) {
-        write_error.get_or_insert(err);
+    match store.put(&failed_record(&thread, prev.as_ref(), &e, false)) {
+        Ok(Put::Skipped) => return false,
+        Err(err) => {
+            write_error.get_or_insert(err);
+            return false;
+        }
+        Ok(Put::Written) => {}
     }
+    eprintln!("  ! {} — {e:#}", thread.thread_id);
     failures.push((thread, prev, e));
+    true
 }
 
 /// A stored thread as classifier input. No snippet is kept on the record, so
@@ -2204,6 +2249,20 @@ fn row_to_input(row: &Value) -> ThreadInput {
         // measurable once this store has rows in it.
         body: s("snippet"),
     }
+}
+
+fn save_classified(
+    store: &TriageStore,
+    rec: &Record,
+    force: bool,
+    rule: Option<&str>,
+    unlogged: &mut u32,
+) -> Result<Put> {
+    let result = store.put_classified(rec, force)?;
+    if result == Put::Written {
+        log_classified(store, rec, rule, unlogged);
+    }
+    Ok(result)
 }
 
 /// A thread just classified, on the mail events log
@@ -3296,6 +3355,7 @@ async fn task(
     let store = TriageStore::open(TriageStore::default_root()?)?;
     let thread_id = &resolve_thread(&store, thread_id)?;
     let account = resolve_account(&store, thread_id, account)?;
+    let prepared = setup::prepare_tools(global, false).await?;
     let lock = store.lock()?;
     let rec = store
         .get(&account, thread_id)
@@ -3311,7 +3371,6 @@ async fn task(
         .map(str::to_string)
         .or_else(|| rec.verdict.as_ref().and_then(|v| v.deadline.clone()));
 
-    let prepared = setup::prepare_tools(global, false).await?;
     if let Some(link) = rec.reply()? {
         println!(
             "Reply task {}",
@@ -3451,7 +3510,10 @@ fn needs_info(thread_id: &str, account: Option<&str>, missing: &str) -> Result<(
         mecha_core::mail_triage::PARKED_FOR.to_string(),
         json!(missing),
     );
-    store.put(&rec)?;
+    anyhow::ensure!(
+        store.put(&rec)? == Put::Written,
+        "Thread changed. Refresh Mail before parking it."
+    );
 
     println!("parked {thread_id}");
     println!("  waiting for: {missing}");
@@ -3782,7 +3844,10 @@ mod triage_result_tests {
             }))
             .unwrap();
             assert!(record.needs_me());
-            store.put(&record).unwrap();
+            assert_eq!(
+                store.put(&record).unwrap(),
+                mecha_core::mail_triage::Put::Written
+            );
             let file = root.join(record.file_name());
             let before = std::fs::read(&file).unwrap();
             Self {
@@ -4348,7 +4413,9 @@ async fn draft(
         mecha_core::mail_triage::DRAFT_SESSION.to_string(),
         json!(session.meta.id),
     );
-    store.put(&rec)?;
+    if store.put(&rec)? == Put::Skipped {
+        eprintln!("The thread changed while drafting. Review the draft in the outbox.");
+    }
 
     // A hold beside a staged invitation is already on the calendar; say so,
     // or an owner who discards the draft is left with a hold nobody reported.
@@ -4906,6 +4973,76 @@ mod draft_prompt_tests {
             "thread_id": "t1", "account": "campus", "state": "classified"
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_discarded_sweep_has_no_log_failure_or_day_two_claim_and_force_keeps_the_drop() {
+        use mecha_core::mail_triage::{
+            reply::{Finish, Reply},
+            Put, TriageStore,
+        };
+        let root = mecha_core::testdir::TestDir::new("reply-race");
+        let store = TriageStore::open(root.as_path()).unwrap();
+        let mut r: Record = serde_json::from_value(serde_json::json!({
+            "account":"desk","thread_id":"oak","state":"classified","date":"2026-01-01T00:00:00Z",
+            "verdict":{"bucket":"respond","urgency":"week","proposed":"reply"}
+        }))
+        .unwrap();
+        let mut sweep = r.clone();
+        let mut link = Reply::new(
+            &r,
+            None,
+            mecha_core::capture::Lane::Yours,
+            None,
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        link.task = Some("birch".into());
+        store.lock().unwrap().save(&mut r, &link).unwrap();
+        let mut unlogged = 0;
+        assert_eq!(
+            super::save_classified(&store, &sweep, true, None, &mut unlogged).unwrap(),
+            Put::Skipped
+        );
+        let mut failures = vec![];
+        let mut error = None;
+        assert!(!super::fail_now(
+            &store,
+            super::stored_to_input(&sweep),
+            anyhow::anyhow!("offline"),
+            &mut failures,
+            &mut error
+        ));
+        assert!(failures.is_empty() && error.is_none());
+        assert_eq!(
+            store.surface(&sweep, "2026-04-01T12:00:00Z", 24).unwrap(),
+            Put::Skipped
+        );
+        let log = mecha_core::mail_events::Store::in_home(&root);
+        assert!(log.load().unwrap().lines.is_empty());
+        store
+            .lock()
+            .unwrap()
+            .finish(&mut r, &link, Finish::Dropped, None)
+            .unwrap();
+        sweep.verdict.as_mut().unwrap().bucket = mecha_core::mail_triage::Bucket::Notify;
+        assert_eq!(
+            super::save_classified(&store, &sweep, false, None, &mut unlogged).unwrap(),
+            Put::Skipped
+        );
+        assert_eq!(
+            super::save_classified(&store, &sweep, true, None, &mut unlogged).unwrap(),
+            Put::Written
+        );
+        let got = store.get("desk", "oak").unwrap();
+        assert!(got.dropped_reply() && got.needs_me());
+        assert_eq!(
+            got.verdict.unwrap().bucket,
+            mecha_core::mail_triage::Bucket::Notify
+        );
+        let lines = log.load().unwrap().lines;
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1].bucket.as_deref(), Some("notify"));
     }
 
     /// A classified thread is one line on the mail events log, with its

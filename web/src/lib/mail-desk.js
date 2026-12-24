@@ -35,7 +35,7 @@ export const LANES = [
 export function laneOf(row) {
   switch (row.state) {
     case 'reply_owed':
-      return row.reply_owed?.task && row.reply_owed.linked && !row.reply_owed.returned ? 'reply_owed' : 'respond';
+      return row.reply_owed?.task && row.reply_owed.linked && row.reply_owed.closing !== 'unknown' && !row.reply_owed.returned ? 'reply_owed' : 'respond';
     case 'failed':
       return 'respond';
     case 'parked':
@@ -57,8 +57,10 @@ export function laneOf(row) {
 }
 
 export function replyLabel(reply) {
+  if (reply.unreadable) return 'Unreadable reply link';
+  if (reply.closing === 'unknown') return 'closing, outcome unknown';
   const who = { yours: 'Me', shared: 'Both', mecha: 'mecha' }[reply.lane] ?? 'Me';
-  const state = reply.returned === 'late' ? (reply.ready ? 'Late · Ready to reply' : 'Late') : reply.returned ? 'Ready to reply' : 'Reply owed';
+  const state = reply.returned === 'unknown' ? 'returned, reason unknown' : reply.returned === 'late' ? (reply.ready ? 'Late · Ready to reply' : 'Late') : reply.returned ? 'Ready to reply' : 'Reply owed';
   return [state, reply.new_message && 'New message', who, ageOf(reply.since), reply.line].filter(Boolean).join(' · ');
 }
 

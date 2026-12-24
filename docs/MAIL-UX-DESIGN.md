@@ -210,9 +210,10 @@ rather than mishandling; nothing else here operates after the user has stopped l
 the queue.
 
 **2026-12-23.** Day two covers untouched mail. A thread marked
-`reply_owed` has its own return to Needs you when its linked task
-stages a reply or the owner finishes the work. A missed date returns
-it once as late. A new arrival leaves the task in place. See
+`reply_owed` returns to Needs you when the desk or its linked task
+stages a reply on that thread, or when the owner finishes the work.
+A missed date returns it once as late. A new arrival leaves the task
+in place. The badge clears when the reader displays that arrival. See
 `WORK-MANAGER-DESIGN.md` §9.
 
 The mechanism needs no new state. The triage store already holds the verdict,

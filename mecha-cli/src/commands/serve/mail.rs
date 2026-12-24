@@ -40,7 +40,7 @@ pub struct Row {
     /// exactly what the modal shows. Never fed to a run from here.
     summary: String,
     state: String,
-    reply_owed: Option<mecha_core::mail_triage::reply::Reply>,
+    reply_owed: Option<serde_json::Value>,
     reply_line: Option<&'static str>,
     /// A detached run can stage another reply on an already drafted
     /// thread. Its session changes even when the state stays the same.
@@ -75,8 +75,14 @@ fn row(r: &Record) -> Row {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| r.subject.clone()),
         state: r.state.clone(),
-        reply_owed: r.reply().ok().flatten(),
-        reply_line: (v.is_some() && r.state != mecha_core::mail_triage::reply::OWED)
+        reply_owed: match r.reply() {
+            Ok(link) => link.map(|link| serde_json::json!(link)),
+            Err(_) => {
+                Some(serde_json::json!({"unreadable":true,"task":r.reply_task_id().unwrap_or("*")}))
+            }
+        },
+        reply_line: r
+            .can_reply_after()
             .then(|| mecha_core::mail_triage::reply::suggestion(r)),
         draft_session: r
             .rest
@@ -655,6 +661,7 @@ pub struct ActBody {
     pub who: Option<String>,
     pub due: Option<String>,
     pub task: Option<String>,
+    pub latest: Option<chrono::DateTime<chrono::Utc>>,
     /// forward's comma-separated `--to`.
     pub to: Option<String>,
 }
@@ -700,6 +707,26 @@ pub async fn act(State(state): St, Json(body): Json<ActBody>) -> Response {
                 Ok(v) => Json(v).into_response(),
                 Err(e) => (StatusCode::CONFLICT, format!("{e:#}")).into_response(),
             }
+        }
+        "reply-seen" => {
+            let (Some(id), Some(latest)) = (body.task.as_deref(), body.latest) else {
+                return (StatusCode::BAD_REQUEST, "Missing task or arrival").into_response();
+            };
+            verb_now(
+                &state,
+                &[
+                    "reply-seen",
+                    "--latest",
+                    &latest.to_rfc3339(),
+                    "--account",
+                    account,
+                    "--task",
+                    id,
+                    "--",
+                    thread,
+                ],
+            )
+            .await
         }
         "work-done" | "replied-elsewhere" | "drop-reply" => {
             let Some(id) = body.task.as_deref().filter(|id| !id.is_empty()) else {
@@ -1459,6 +1486,41 @@ mod tests {
         assert!(body.contains("mecha-graph contacts"), "{body}");
     }
 
+    #[test]
+    fn reply_after_offer_tracks_the_write_guard() {
+        let mut r: super::Record = serde_json::from_value(serde_json::json!({
+            "thread_id":"ash","account":"desk","state":"classified",
+            "verdict":{"bucket":"respond","urgency":"week","proposed":"reply"}
+        }))
+        .unwrap();
+        for state in ["classified", "parked", "drafted", "acted", "dismissed"] {
+            r.state = state.into();
+            assert_eq!(
+                super::row(&r).reply_line.is_some(),
+                matches!(state, "classified" | "parked" | "drafted"),
+                "{state}"
+            );
+        }
+        r.state = "classified".into();
+        r.verdict.as_mut().unwrap().bucket = super::Bucket::Ignore;
+        assert!(super::row(&r).reply_line.is_none());
+    }
+
+    #[test]
+    fn unreadable_reply_keeps_a_drop_target() {
+        let r = serde_json::from_value(serde_json::json!({
+            "thread_id": "ash", "account": "desk",
+            "state": "reply_owed", "reply_owed": {"task": "birch"}
+        }))
+        .unwrap();
+        let row = super::row(&r);
+        assert_eq!(
+            row.reply_owed.unwrap(),
+            serde_json::json!({"unreadable":true,"task":"birch"})
+        );
+        assert!(row.reply_line.is_none());
+    }
+
     /// The verb set is closed: the strings `act` will pass to the CLI, and
     /// nothing else. A new verb is added here *and* in the match, and a body
     /// naming anything outside it must be refused before an argv exists.
@@ -1477,9 +1539,10 @@ mod tests {
             "replied-elsewhere",
             "work-done",
             "drop-reply",
+            "reply-seen",
         ];
         let detached = ["reply", "forward", "schedule"];
-        assert_eq!(quick.len() + detached.len(), 13);
+        assert_eq!(quick.len() + detached.len(), 14);
         // `spam` is the one verb whose effect leaves the mailbox — the page
         // must confirm it, and this test is where that contract is written.
         assert!(quick.contains(&"spam"));

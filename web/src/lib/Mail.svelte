@@ -89,6 +89,9 @@
   const at = $derived(Math.max(0, Math.min(cursor, visible.length - 1)));
   const cur = $derived(screen === 'thread' ? (visible[at] ?? null) : null);
   const curRead = $derived(cur ? q.reads.get(keyOf(cur)) : null);
+  $effect(() => {
+    if (cur) void q.seen(cur, curRead);
+  });
   const parsed = $derived(curRead?.status === 'ok' ? parseThread(curRead.text) : null);
   const leftCount = $derived(Object.values(q.laneCounts).reduce((a, b) => a + b, 0));
 

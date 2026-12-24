@@ -2937,7 +2937,10 @@ mod tests {
                 "thread_id": thread, "account": account, "state": "classified"
             }))
             .unwrap();
-            store.put(&rec).unwrap();
+            assert_eq!(
+                store.put(&rec).unwrap(),
+                mecha_core::mail_triage::Put::Written
+            );
         };
         put("campus", "t1");
         put("campus", "t2");

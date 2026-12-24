@@ -62,6 +62,16 @@ pub async fn after(global: &GlobalOpts, args: After) -> Result<()> {
         args.first
     };
     let store = TriageStore::open(TriageStore::default_root()?)?;
+    let initial = resolve(&store, &args.target)?;
+    ensure!(
+        initial.state == OWED || initial.can_reply_after(),
+        "Reply after is unavailable for this thread."
+    );
+    let prepared = if initial.reply()?.is_some_and(|link| link.linked) {
+        None
+    } else {
+        Some(setup::prepare_tools(global, false).await?)
+    };
     let lock = store.lock()?;
     let mut r = resolve(&store, &args.target)?;
     let lane = match args.who.as_str() {
@@ -77,8 +87,8 @@ pub async fn after(global: &GlobalOpts, args: After) -> Result<()> {
         ensure!(link.task.as_ref() == Some(&expected), "Task link changed.");
     }
     if !link.linked {
-        let prepared = setup::prepare_tools(global, false).await?;
-        link_task(&prepared, &lock, &mut r, &mut link).await?;
+        let prepared = prepared.as_ref().context("Thread changed. Refresh Mail.")?;
+        link_task(prepared, &lock, &mut r, &mut link).await?;
     }
     println!("{}", json!({"task":link.task, "state":OWED}));
     Ok(())
@@ -193,8 +203,27 @@ pub(super) fn open_on<'a>(board: &'a Value, r: &Record) -> Result<Option<&'a str
 pub async fn act(global: &GlobalOpts, target: Target, how: Option<Finish>) -> Result<()> {
     owner()?;
     let store = TriageStore::open(TriageStore::default_root()?)?;
-    let r = resolve(&store, &target)?;
-    let Some(link) = r.reply()? else {
+    let lock = store.lock()?;
+    let mut r = resolve(&store, &target)?;
+    let link = match r.reply() {
+        Err(_) if how == Some(Finish::Dropped) => {
+            ensure!(
+                target
+                    .task
+                    .as_deref()
+                    .is_none_or(|id| id == r.reply_task_id().unwrap_or("*")),
+                "The linked task changed. Refresh Mail."
+            );
+            let Some(link) = lock.repair_for_drop(&mut r)? else {
+                eprintln!("Released the reply. No readable task id. The board was left unchanged.");
+                return Ok(());
+            };
+            Some(link)
+        }
+        other => other?,
+    };
+    drop(lock);
+    let Some(link) = link else {
         ensure!(
             r.rest.contains_key(CLOSED),
             "There is no reply owed on this thread."
@@ -212,9 +241,24 @@ pub async fn act(global: &GlobalOpts, target: Target, how: Option<Finish>) -> Re
     tasks::reply_action(global, id, how).await
 }
 
+pub fn seen(target: Target, latest: chrono::DateTime<Utc>) -> Result<()> {
+    owner()?;
+    let store = TriageStore::open_existing_default().context("Mail is unavailable")?;
+    let lock = store.lock()?;
+    let mut row = resolve(&store, &target)?;
+    lock.seen(
+        &mut row,
+        target.task.as_deref().context("Missing task id")?,
+        latest,
+    )
+}
+
 /// A sweep only reads local records in the common case. A graph call
 /// is necessary for an unfinished link or a close, never to start work.
 pub async fn refresh(global: &GlobalOpts) -> Result<()> {
+    if std::env::var_os("MECHA_PRE_TASK_CLOSE").is_some() {
+        return Ok(());
+    }
     let Some(store) = TriageStore::open_existing_default() else {
         return Ok(());
     };
@@ -232,17 +276,31 @@ pub async fn refresh(global: &GlobalOpts) -> Result<()> {
         );
     for row in rows.iter().filter(|r| r.needs_reply_check()) {
         let one = async {
+            let prepared = if matches!(
+                row.reply(),
+                Ok(Some(link)) if !link.linked && link.closing != Some(Finish::Unknown)
+            ) {
+                Some(setup::prepare_tools(global, false).await?)
+            } else {
+                None
+            };
             let lock = store.lock()?;
             let mut r = store
                 .get(&row.account, &row.thread_id)
                 .context("Missing thread")?;
             lock.flush(&mut r)?;
-            let Some(mut link) = r.reply()? else {
+            // The listing reports unreadable links once and retains their rows.
+            let Ok(Some(mut link)) = r.reply() else {
                 return Ok(());
             };
+            if link.closing == Some(Finish::Unknown) {
+                return Ok(());
+            }
             if !link.linked {
-                let prepared = setup::prepare_tools(global, false).await?;
-                link_task(&prepared, &lock, &mut r, &mut link).await?;
+                let Some(prepared) = prepared.as_ref() else {
+                    return Ok(());
+                };
+                link_task(prepared, &lock, &mut r, &mut link).await?;
             }
             let unique = rows.iter().filter(|s| s.thread_id == row.thread_id).count() == 1;
             let sent = link.sent(&r, &items, unique);
@@ -277,6 +335,7 @@ pub async fn observe(global: &GlobalOpts) {
 
 pub fn attach(board: &mut Value) -> Result<()> {
     let store = TriageStore::open_existing_default();
+    let mut warned = false;
     for row in board["items"].as_array_mut().into_iter().flatten() {
         if let Some(o) = row.as_object_mut() {
             o.remove(OWED);
@@ -293,10 +352,14 @@ pub fn attach(board: &mut Value) -> Result<()> {
         let Some(r) = store.get(a, t).filter(|r| r.carries(row)) else {
             continue;
         };
-        if let Some(link) = r
-            .reply()?
-            .filter(|l| l.linked && row["id"] == json!(l.task))
-        {
+        let Ok(link) = r.reply() else {
+            if !warned {
+                eprintln!("Mail has an unreadable reply link. Open Mail and choose Drop reply to release it.");
+                warned = true;
+            }
+            continue;
+        };
+        if let Some(link) = link.filter(|l| l.linked && row["id"] == json!(l.task)) {
             row[OWED] = json!(link);
             row["lane"] = json!(link.lane);
         }

@@ -149,6 +149,9 @@
     return c;
   });
   const curRead = $derived(cur ? reads.get(keyOf(cur)) : null);
+  $effect(() => {
+    if (mode === 'list' && !bulk && cur) void q.seen(cur, curRead);
+  });
   const parsed = $derived(curRead?.status === 'ok' ? parseThread(curRead.text) : null);
 
   // ---- read-ahead ----

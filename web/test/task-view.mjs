@@ -138,6 +138,13 @@ test('thread actions follow the link and never offer an automatic send', () => {
   const drawReply = (row) => render(ReplyAfter, { props: { row } }).body;
   assert.match(drawReply({ reply_line: 'Check the room' }), /Reply after…/);
   const reply = { task: 'birch', linked: true, line: 'Check <room>', lane: 'shared', since: '2026-10-01T00:00:00Z' };
+  for (const bad of [{ unreadable: true, task: 'birch' }, { ...reply, closing: 'unknown' }]) {
+    const html = drawReply({ reply_owed: bad });
+    assert.match(html, /Drop reply/);
+    assert.doesNotMatch(html, /Work done|I replied elsewhere/);
+  }
+  assert.match(drawReply({ reply_owed: { ...reply, returned: 'unknown' } }), /returned, reason unknown/);
+  assert.match(drawReply({ reply_owed: { ...reply, closing: 'unknown' } }), /closing, outcome unknown/);
   const waiting = drawReply({ reply_owed: reply });
   for (const text of ['Open task', 'Work done', 'I replied elsewhere', 'Drop task', 'Both', 'Check &lt;room']) {
     assert.ok(waiting.includes(text), text);
@@ -157,6 +164,11 @@ test('an owed reply stays on both cards and offers Start through its chosen lane
     assert.match(html, /spruce/);
   }
   assert.match(draw(row), />Start</);
+  for (const bad of [{ returned: 'unknown' }, { closing: 'unknown' }]) {
+    const html = draw({ ...row, reply_owed: { ...row.reply_owed, ...bad } });
+    assert.match(html, /unknown/);
+    assert.doesNotMatch(html, /Ready to reply|>Start</);
+  }
   const late = { ...row.reply_owed, returned: 'late' };
   assert.match(draw({ ...row, reply_owed: late }), />Start</);
   assert.doesNotMatch(draw({ ...row, reply_owed: { ...late, ready: true } }), />Start</);

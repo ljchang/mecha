@@ -772,7 +772,10 @@ fn mail_rule_p3_wrong_match_cli_records_correction_and_teaches_only_from_descrip
     }))
     .unwrap();
     record.verdict = None;
-    triage.put(&record).unwrap();
+    assert_eq!(
+        triage.put(&record).unwrap(),
+        mecha_core::mail_triage::Put::Written
+    );
     let described = store.get(&rule.name).unwrap();
     let mut drow = LedgerRow::described(
         &described,

@@ -938,11 +938,16 @@ async fn correct(
     );
     let words = mecha_core::closure::acting_log_words(surface_flag(surface.as_deref())?);
     let prepared = setup::prepare_tools(global, false).await?;
-    let triage = TriageStore::open(TriageStore::default_root()?)?;
-    let _lock = triage.lock()?;
+    let triage = TriageStore::open_existing_default();
+    let _lock = triage.as_ref().map(TriageStore::lock).transpose()?;
     let row = find_task_with(&prepared, task).await?;
     anyhow::ensure!(
-        triage.for_task(&row)?.is_none(),
+        triage
+            .as_ref()
+            .map(|store| store.for_edit(&row))
+            .transpose()?
+            .flatten()
+            .is_none(),
         "This task follows the lane chosen in Mail."
     );
     let mail = mail_name(&row);
@@ -1168,7 +1173,7 @@ pub(super) async fn reply_action(
     task: &str,
     how: Option<Finish>,
 ) -> Result<()> {
-    let status = how.map_or("done", Finish::status);
+    let status = how.map(Finish::status).transpose()?.unwrap_or("done");
     set(
         global,
         task,
@@ -1250,9 +1255,11 @@ async fn set(
     // four of them for one `tasks set` — synchronously in front of the TUI
     // event loop (`self_cli`) and Slack's Done tap — for a keystroke that
     // used to cost one.
-    let triage = TriageStore::open(TriageStore::default_root()?)?;
-    let lock = status.as_ref().map(|_| triage.lock()).transpose()?;
-    let prepared = setup::prepare_tools(global, false).await?;
+    let mut prepared = setup::prepare_tools(global, false).await?;
+    let mut triage = status
+        .as_ref()
+        .and_then(|_| TriageStore::open_existing_default());
+    let mut lock = triage.as_ref().map(TriageStore::lock).transpose()?;
 
     // Read before the mutation whenever the status moves. Telling
     // a closure from a status that was already closed, a reopen from an
@@ -1273,6 +1280,13 @@ async fn set(
         })?),
         None => None,
     };
+    let gated = !global.no_hooks
+        && prepared
+            .config
+            .hooks
+            .iter()
+            .any(|h| h.event == "pre_task_close");
+    let snapshot = if gated { before.clone() } else { None };
     let prior = before.as_ref().and_then(|row| row["status"].as_str());
     if status.is_some() || owner_edit(&args) {
         let words = mecha_core::closure::acting_log_words(flagged);
@@ -1321,11 +1335,14 @@ async fn set(
             only_if_open(task, b["status"].as_str())?;
         }
     }
-    let mut reply = before
-        .as_ref()
-        .map(|b| triage.for_task(b))
-        .transpose()?
-        .flatten();
+    let closing = status
+        .as_deref()
+        .is_some_and(mecha_core::closure::is_closed_status);
+    let mut reply = match (&triage, &before) {
+        (Some(store), Some(row)) if closing => store.for_task(row)?,
+        (Some(store), Some(row)) => store.for_edit(row)?,
+        _ => None,
+    };
     // A stale board tap must not turn a sent task into a drop or vice versa.
     if before
         .as_ref()
@@ -1341,7 +1358,7 @@ async fn set(
             if let (Some(a), Some(id)) = (ptr["account"].as_str(), ptr["id"].as_str()) {
                 if ptr["kind"] == "mail"
                     && !a.contains('/')
-                    && triage.get(a, id).is_some_and(|r| {
+                    && triage.as_ref().and_then(|s| s.get(a, id)).is_some_and(|r| {
                         r.rest
                             .get(mecha_core::mail_triage::reply::CLOSED)
                             .is_some_and(|c| c["task"] == task)
@@ -1355,11 +1372,10 @@ async fn set(
     }
     let mut outcome = None;
     let mut sent_item = None;
-    if let (Some((r, link)), Some(lock), Some(b)) = (&mut reply, &lock, &before) {
-        if status
-            .as_deref()
-            .is_some_and(mecha_core::closure::is_closed_status)
-        {
+    if let (Some((r, link)), Some(lock), Some(b), Some(triage)) =
+        (&mut reply, &lock, &before, &triage)
+    {
+        if closing {
             anyhow::ensure!(
                 super::actor::acting_actor() == mecha_core::closure::Actor::Owner,
                 "Only the owner can change an owed reply."
@@ -1376,25 +1392,35 @@ async fn set(
             let requested = reply_action
                 .flatten()
                 .or_else(|| (status.as_deref() == Some("dropped")).then_some(Finish::Dropped));
-            outcome = link
-                .closing
-                .or_else(|| sent_item.as_ref().map(|_| Finish::Sent))
-                .or(requested);
+            outcome = if link.closing == Some(Finish::Unknown) {
+                anyhow::ensure!(
+                    reply_action == Some(Some(Finish::Dropped)),
+                    "Reply closing, outcome unknown. Use mecha mail drop-reply {} --account {}.",
+                    mecha_core::mail_triage::handle(&r.thread_id),
+                    r.account
+                );
+                Some(Finish::Dropped)
+            } else {
+                link.closing
+                    .or_else(|| sent_item.as_ref().map(|_| Finish::Sent))
+                    .or(requested)
+            };
             if outcome == Some(Finish::Sent) {
                 anyhow::ensure!(sent_item.is_some(), "No confirmed reply on this thread.");
                 stamp(&mut args, mecha_core::closure::LogWords::harness("outbox"));
             }
             if let Some(how) = outcome {
-                if b["status"] == how.status() {
+                if b["status"] == how.status()? {
                     lock.finish(r, link, how, sent_item.as_ref())?;
+                    if reply_action.is_none() {
+                        println!("{}", json!({"task":b}));
+                    }
                     return Ok(());
                 }
                 anyhow::ensure!(open_task(b), "Reply task is already closed.");
-                if link.closing.is_some() {
-                    withdraw_interrupted(task, link.since, how.status())?;
+                if link.closing.is_some() && link.closing != Some(Finish::Unknown) {
+                    withdraw_interrupted(task, link.since, how.status()?)?;
                 }
-                link.closing = Some(how);
-                lock.save(r, link)?;
             } else {
                 anyhow::ensure!(open_task(b), "Reply task is already closed.");
                 lock.return_once(r, link, Return::Done, None)?;
@@ -1414,7 +1440,7 @@ async fn set(
             }
         } else {
             anyhow::ensure!(
-                link.closing.is_none(),
+                matches!(link.closing, None | Some(Finish::Unknown)),
                 "Refresh Mail to finish closing this task."
             );
         }
@@ -1423,8 +1449,8 @@ async fn set(
         return Ok(());
     }
     let status = if let Some(how) = outcome {
-        args["status"] = json!(how.status());
-        Some(how.status().to_owned())
+        args["status"] = json!(how.status()?);
+        Some(how.status()?.to_owned())
     } else if args.get("status").is_none() {
         None
     } else {
@@ -1454,16 +1480,62 @@ async fn set(
             } else {
                 flagged
             };
-            match begin_move(global, &prepared, task, b, to, kind, surface, reason).await {
-                Ok(m) => Some(m),
-                Err(e) => {
-                    if let (Some((r, link)), Some(lock)) = (&mut reply, &lock) {
-                        link.closing = None;
-                        lock.save(r, link)?;
-                    }
-                    return Err(e);
+            // A policy hook can itself read Mail. It must never inherit a
+            // locked-out store or see a tentative close it could replay.
+            if gated {
+                drop(lock.take());
+            }
+            let movement =
+                authorize_move(global, &prepared, task, b, to, kind, surface, reason).await?;
+            if gated {
+                // Some MCP servers snapshot at startup. Reconnect outside
+                // the lock and verify the exact row and link we authorized.
+                prepared = setup::prepare_tools(global, false).await?;
+                drop(lock);
+                triage = TriageStore::open_existing_default();
+                lock = triage.as_ref().map(TriageStore::lock).transpose()?;
+                let current = find_task_with(&prepared, task).await?;
+                anyhow::ensure!(
+                    Some(&current) == snapshot.as_ref(),
+                    "Task changed during pre_task_close. Refresh the board."
+                );
+                let checked = match &triage {
+                    Some(store) if closing => store.for_task(&current)?,
+                    Some(store) => store.for_edit(&current)?,
+                    None => None,
+                };
+                anyhow::ensure!(
+                    checked.as_ref().map(|(_, link)| link) == reply.as_ref().map(|(_, link)| link),
+                    "Reply changed during pre_task_close. Refresh Mail."
+                );
+                reply = checked;
+                if let (Some((r, link)), Some(store)) = (&reply, &triage) {
+                    let unique = store
+                        .list()?
+                        .iter()
+                        .filter(|s| s.thread_id == r.thread_id)
+                        .count()
+                        == 1;
+                    let items = super::outbox::open_store()?.items()?;
+                    anyhow::ensure!(
+                        link.sent(r, &items, unique).map(|i| &i.id)
+                            == sent_item.as_ref().map(|i| &i.id),
+                        "Delivery changed during pre_task_close. Refresh Mail."
+                    );
                 }
             }
+            if let (Some((r, link)), Some(lock), Some(how)) = (&mut reply, &lock, outcome) {
+                link.closing = Some(how);
+                lock.save(r, link)?;
+            }
+            if let Err(e) = movement.record_move() {
+                if let (Some((r, link)), Some(lock)) = (&mut reply, &lock) {
+                    link.closing = None;
+                    lock.save(r, link)?;
+                }
+                return Err(e);
+            }
+            Some(movement)
         }
         _ => None,
     };
@@ -1604,6 +1676,18 @@ struct BegunMove {
 }
 
 impl BegunMove {
+    fn record_move(&self) -> Result<()> {
+        self.store
+            .append(&mecha_core::closure::Entry::Transition(self.record.clone()))
+            .with_context(|| {
+                format!(
+                    "could not record {}'s {} — nothing was changed",
+                    self.record.task,
+                    verb_of(self.record.kind)
+                )
+            })
+    }
+
     /// The board write's outcome is unknown: leave the transition standing and
     /// say so, on the store and on stderr, with how to settle it.
     fn uncertain(&self, e: &anyhow::Error) {
@@ -1825,11 +1909,10 @@ fn live_run_pids_in(dirs: &[std::path::PathBuf]) -> Result<std::collections::Has
     Ok(pids)
 }
 
-/// Decide who is making a move, run the `pre_task_close` hooks, and write
-/// the record — in that order, so a refusal at any step leaves the board and
-/// the store as they were.
+/// Check the actor and the pre-close policy. The caller rechecks the
+/// task and records this move under the lock before the board write.
 #[allow(clippy::too_many_arguments)]
-async fn begin_move(
+async fn authorize_move(
     global: &GlobalOpts,
     prepared: &setup::PreparedTools,
     task: &str,
@@ -1839,7 +1922,7 @@ async fn begin_move(
     flagged: Option<mecha_core::closure::Surface>,
     reason: Option<String>,
 ) -> Result<BegunMove> {
-    use mecha_core::closure::{self, ClosureStore, Entry, Transition};
+    use mecha_core::closure::{self, ClosureStore, Transition};
     let (actor, surface) = closure::decide(
         &closure::posture_from_env(),
         &closure::ShellReading::from_registry(),
@@ -1889,14 +1972,6 @@ async fn begin_move(
             );
         }
     }
-    store
-        .append(&Entry::Transition(record.clone()))
-        .with_context(|| {
-            format!(
-                "could not record {task}'s {} — nothing was changed",
-                verb_of(kind)
-            )
-        })?;
     Ok(BegunMove {
         store,
         record,
@@ -3216,8 +3291,8 @@ pub(crate) async fn move_task(
     // (found on review of #293). A row that cannot be read is not moved.
     // Serialize this read and write with the local owner and reply moves.
     // A graph writer outside mecha is beyond this lock.
-    let triage = TriageStore::open(TriageStore::default_root()?)?;
-    let _lock = triage.lock()?;
+    let triage = TriageStore::open_existing_default();
+    let _lock = triage.as_ref().map(TriageStore::lock).transpose()?;
     let row = find_task_in(registry, ctx, task).await?;
     let current = row["status"].as_str().unwrap_or_default();
     let step = harness_step(current, status)?;
@@ -7549,6 +7624,57 @@ mod tests {
                 .into_error();
             assert!(!format!("{error:#}").contains("private marker"));
         }
+    }
+
+    #[test]
+    fn harness_moves_do_not_open_mail_on_a_board_only_install() {
+        use mecha_core::tool::{Registry, Tool, ToolCtx, ToolOutput};
+        use std::sync::Arc;
+        struct Board(&'static str);
+        #[async_trait::async_trait]
+        impl Tool for Board {
+            fn name(&self) -> &str {
+                self.0
+            }
+            fn description(&self) -> &str {
+                "Board"
+            }
+            fn input_schema(&self) -> serde_json::Value {
+                json!({})
+            }
+            async fn call(
+                &self,
+                args: serde_json::Value,
+                _: &ToolCtx,
+            ) -> anyhow::Result<ToolOutput> {
+                if self.0 == "kg_task_update" {
+                    assert_eq!(args["status"], "waiting");
+                    return Ok(ToolOutput::ok("{}"));
+                }
+                Ok(ToolOutput::ok(
+                    json!({"items":[{"id":"birch","status":"next"}]}).to_string(),
+                ))
+            }
+        }
+        let home = crate::testenv::HomeGuard::new("board-move");
+        let mut registry = Registry::new();
+        registry.insert(Arc::new(Board("kg_task_list")));
+        let update: Arc<dyn Tool> = Arc::new(Board("kg_task_update"));
+        let step = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(move_task(
+                &registry,
+                &update,
+                &ToolCtx::default(),
+                "birch",
+                "waiting",
+                "parts",
+                None,
+            ))
+            .unwrap();
+        assert_eq!(step, HarnessStep::Move);
+        assert!(!home.dir.join("mail-triage").exists());
     }
 
     #[test]

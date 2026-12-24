@@ -186,6 +186,29 @@ await check('a reply or forward hides the open row and advances, and Undo brings
   }
 });
 
+await check('only the displayed successful read acknowledges the matching arrival', async () => {
+  const q = new MailQueue({ say: () => {} });
+  const record = { ...thread, reply_owed: { task: 'birch', latest: 'today', new_message: true } };
+  q.rows = [record];
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    if (url.startsWith('/api/mail/read?')) return new Response('thread');
+    calls.push(JSON.parse(opts.body));
+    return new Response('');
+  };
+  try {
+    q.readAround(record, []);
+    await new Promise(setImmediate);
+    await q.seen(record, { status: 'error', arrival: 'today' });
+    await q.seen(record, { status: 'ok', arrival: 'yesterday' });
+    assert.equal(calls.length, 0);
+    await q.seen(record, q.reads.get(keyOf(record)));
+    assert.deepEqual(calls, [{ verb: 'reply-seen', task: 'birch', latest: 'today', account: record.account, thread: record.thread_id }]);
+    assert.equal(q.rows[0].reply_owed.new_message, false);
+  } finally { globalThis.fetch = original; }
+});
+
 await check('new mail invalidates the cached read without ending Reply owed', async () => {
   const q = new MailQueue({ say: () => {} });
   const record = { ...thread, state: 'reply_owed', reply_owed: { task: 'birch', linked: true, latest: 'today' } };

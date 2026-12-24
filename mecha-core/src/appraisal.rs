@@ -1375,10 +1375,7 @@ pub fn of_session(
     // the same board row's session, the one whose work the lost closure
     // accepted; there is no stored `+0.5` to withdraw.
     for c in records.closures {
-        if !matches!(
-            c.actor,
-            crate::closure::Actor::Owner | crate::closure::Actor::OwnerApproved
-        ) {
+        if c.actor == crate::closure::Actor::Harness {
             continue;
         }
         if !c.sessions.iter().any(|s| s == session_id) {
@@ -4430,6 +4427,20 @@ mod owner_verdict_tests {
             .iter()
             .map(|e| (e.cite.owner_act(), e.sign, e.agency))
             .collect()
+    }
+
+    #[test]
+    fn unknown_closure_keeps_the_legacy_signal_and_harness_does_not() {
+        let mut legacy = close("task-maple", "done", S);
+        legacy.actor = Actor::Unknown;
+        let mut automatic = close("task-oak", "done", S);
+        automatic.actor = Actor::Harness;
+        let a = appraise(SessionRecords {
+            closures: &[legacy, automatic],
+            ..Default::default()
+        });
+        assert_eq!(signed(&a), vec![(Some("task_closed"), 0.5, Agency::Owner)]);
+        assert_eq!(a.errors[0].goal, Some(GoalRef::Task("task-maple".into())));
     }
 
     #[test]
