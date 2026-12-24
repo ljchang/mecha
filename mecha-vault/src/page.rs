@@ -860,6 +860,10 @@ impl Door {
                 let view = self.live.is(token.as_ref())?;
                 self.live.type_text(&view, body).await?
             }
+            "/api/view/fill" => {
+                let view = self.live.is(token.as_ref())?;
+                self.live.fill(&view, service).await?
+            }
             "/api/view/check" => {
                 let view = self.live.is(token.as_ref())?;
                 self.live.check(&view).await?

@@ -100,7 +100,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows you what it found, and one confirmation saves it all. You can open a site there and sign in to it by hand;
   the vault stays signed in. mecha cannot use a site yet. It looks like
   the web app, whose Settings has a link to it. Set it up with the
-  installer's `--page` and `sudo mecha-vault passkey invite`.
+  installer's `--page` and `sudo mecha-vault passkey invite`. A password manager's
+  extension that leaves its own passkey question open no longer blocks the
+  next one, and is asked not to fill in the vault's boxes.
+  When a site needs you, it opens over the whole window: you type and click
+  in it as on any page, and one button fills in the stored login.
 - **The vault can sign in to a site by itself.** Store the site's password on
   the vault's page, and its code's setup key if it asks for one, then run
   `mecha sites sign-in <site>`. A model says which field is which from their
