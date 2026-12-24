@@ -151,6 +151,6 @@ for (const [kind, words] of Object.entries({report:'your report is saved',decisi
   }
 }
 const desk = readFileSync(new URL('../src/lib/MailDesk.svelte',import.meta.url),'utf8');
-assert.match(desk, /class="actions thread-actions"[^]*?aria-keyshortcuts="w"[^]*?Reply after…/);
+assert.match(desk, /class="actions"[^]*?aria-keyshortcuts="w"[^]*?Reply after…/);
 assert.match(desk, /case 'w':\s*if \(bulk \|\| !cur\?\.reply_line \|\| cur.reply_owed\) return;\s*replyAfter\?\.open/);
 console.log('ok - work brief sources, warnings, edits and approval');
