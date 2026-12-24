@@ -105,6 +105,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   next one, and is asked not to fill in the vault's boxes.
   When a site needs you, it opens over the whole window: you type and click
   in it as on any page, and one button fills in the stored login.
+  It also names any address the site asked for that its list does not allow.
 - **The vault can sign in to a site by itself.** Store the site's password on
   the vault's page, and its code's setup key if it asks for one, then run
   `mecha sites sign-in <site>`. A model says which field is which from their

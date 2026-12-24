@@ -236,6 +236,8 @@ pub struct View {
     /// Taken when the view ends. None in a test with no browser.
     browser: Mutex<Option<Browser>>,
     signing: Mutex<super::signin::State>,
+    /// Hosts the site asked for that are not on its list.
+    unlisted: Mutex<BTreeSet<String>>,
     /// How long a test's browser takes to close, and that it has.
     #[cfg(test)]
     closing: Option<(Duration, Arc<std::sync::atomic::AtomicBool>)>,
@@ -261,6 +263,7 @@ impl View {
             guard,
             browser: Mutex::new(None),
             signing: Mutex::default(),
+            unlisted: Mutex::default(),
             #[cfg(test)]
             closing: None,
         };
@@ -375,6 +378,20 @@ impl View {
         let (entries, at) = self.history(session).await?;
         let url = entries.get(at).and_then(|e| e["url"].as_str());
         Ok(url.unwrap_or_default().to_string())
+    }
+
+    /// What the site has asked for in this view that its list does not name.
+    /// Only a host's name is kept, since a page chooses what it asks for.
+    pub fn unlisted(&self) -> Vec<String> {
+        let mut all = self.unlisted.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(browser) = &*self.browser.lock().unwrap_or_else(|e| e.into_inner()) {
+            for host in browser.unlisted() {
+                if all.len() < MOST_SEEN && HostPattern::parse(&host).is_ok() {
+                    all.insert(host);
+                }
+            }
+        }
+        all.iter().cloned().collect()
     }
 
     /// The page as it is now, laid out for a screen of `size`. The picture

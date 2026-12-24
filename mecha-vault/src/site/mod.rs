@@ -473,6 +473,14 @@ impl Browser {
             .collect()
     }
 
+    /// The hosts refused since the last call for not being on the site's list.
+    fn unlisted(&self) -> impl Iterator<Item = String> {
+        let refused = self.proxy.refusals().into_iter();
+        refused
+            .filter(|r| r.reason == proxy::Reason::NotAllowed)
+            .map(|r| r.host)
+    }
+
     /// Close the browser and wait for its profile to be written out. An
     /// error is a session that was killed instead, whose last moments may
     /// not be on the disk.

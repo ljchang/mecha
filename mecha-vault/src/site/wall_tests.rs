@@ -864,7 +864,7 @@ async fn a_real_site_is_looked_at() {
 
 /// A box from another site, inside the page: it is as large as the page
 /// makes it, a click given to the view lands where it was aimed, and its
-/// worker is not left waiting.
+/// worker is not left waiting. What it asks for off the list is told.
 #[tokio::test]
 async fn a_click_reaches_a_box_another_site_put_in_the_page() {
     use super::view::{Hand, Place, View};
@@ -888,7 +888,7 @@ async fn a_click_reaches_a_box_another_site_put_in_the_page() {
                     "/box" => r#"<style>*{margin:0} input{width:60px;height:60px}</style><input type=checkbox id=c>
 <script>const w = new Worker(URL.createObjectURL(new Blob(['postMessage(1)']))); w.onmessage = () => fetch('/worker');
 for (const k of ['mousemove','mousedown','mouseup','click','keydown']) document.addEventListener(k, (e) => fetch('/' + k + '-' + e.isTrusted));
-c.onchange = () => fetch('/ticked-' + c.checked);
+c.onchange = () => { fetch('/ticked-' + c.checked); fetch('https://more.example/').catch(() => 0); };
 addEventListener('mousedown', (e) => fetch('/down-' + e.clientX + ',' + e.clientY + '-in-' + innerWidth + 'x' + innerHeight));</script>"#.to_string(),
                     _ => String::new(),
                 };
@@ -910,6 +910,8 @@ addEventListener('mousedown', (e) => fetch('/down-' + e.clientX + ',' + e.client
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    let more = "more.example".to_string();
+    assert!(!view.unlisted().contains(&more), "before the click");
     // A click is a fraction of the picture last taken.
     view.look((700, 800)).await.unwrap();
     view.act(&Hand::Click {
@@ -919,6 +921,9 @@ addEventListener('mousedown', (e) => fetch('/down-' + e.clientX + ',' + e.client
     .await
     .unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
+    for _ in 0..2 {
+        assert!(view.unlisted().contains(&more), "{:?}", view.unlisted());
+    }
     view.end().await.unwrap();
     let asked = asked.lock().unwrap();
     for said in ["/ticked-true", "/down-30,30-in-300x100"] {
