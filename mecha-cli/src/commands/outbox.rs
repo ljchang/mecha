@@ -150,6 +150,9 @@ pub enum Cmd {
         /// stands at the send.
         #[arg(long, value_name = "JSON")]
         expect_recipients: Option<String>,
+        /// One explicit approval per address beyond the brief.
+        #[arg(long)]
+        accept_address: Vec<String>,
     },
     /// Record the observed outcome of an uncertain delivery. Does not resend.
     Reconcile {
@@ -253,6 +256,7 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
             selection,
             yes,
             expect_recipients,
+            accept_address,
         } => {
             let held = expect_recipients.as_deref().map(held_list).transpose()?;
             send(
@@ -262,6 +266,7 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
                 yes,
                 acting_actor(),
                 held.as_ref(),
+                &accept_address,
             )
             .await
         }
@@ -1366,7 +1371,28 @@ impl Surface {
         by: Actor,
         held: Option<&Value>,
     ) -> Result<String> {
+        self.release_checked(store, item, by, held, &[], None).await
+    }
+
+    async fn release_checked(
+        &self,
+        store: &OutboxStore,
+        item: &OutboxItem,
+        by: Actor,
+        held: Option<&Value>,
+        accepted: &[String],
+        request: Option<(&mecha_core::work_brief::Request, &str)>,
+    ) -> Result<String> {
         let item = &claim_for_release(store, item)?;
+        anyhow::ensure!(
+            item.work_review().is_none() || by == Actor::Owner,
+            "Only the owner can release mail from a brief."
+        );
+        if let Some((row, account)) = request {
+            row.check_draft(account, item)?;
+        } else if let Some(review) = item.work_review() {
+            review.check(item, held, accepted)?;
+        }
         let Some(tool) = self.tools.registry.get(&item.tool) else {
             // Recorded like every other release failure: this one dies before
             // any tool runs, and a failure that only reaches stderr is
@@ -1471,6 +1497,84 @@ impl Surface {
     }
 }
 
+/// Only the invocation bearing the reviewed version can enter this path.
+/// Persist the wait before dispatch. A crash must never invite a second send.
+pub(super) async fn release_request(
+    global: &GlobalOpts,
+    prepared: &setup::Prepared,
+    item: &mecha_core::work_brief::Item,
+    row: &mecha_core::work_brief::Request,
+    items: &mecha_core::work_brief::Store,
+    flows: &mecha_core::workflow::WorkflowStore,
+) -> Result<()> {
+    use mecha_core::{
+        wait::{MailRoute, Wait},
+        work_brief::{Act, Thread},
+    };
+    let cx = prepared.agent.context();
+    let route = cx.outbox.as_ref().context("Missing outbox.")?;
+    let task = item.task_id.as_deref().context("Missing task.")?;
+    let session = route.session_id().context("Missing request session.")?;
+    let tool =
+        setup::find_tool(prepared.agent.registry(), "mail_send").context("Mail unavailable.")?;
+    let mail = MailRoute::for_run(
+        route,
+        prepared.agent.registry(),
+        prepared.config.agent.timezone(),
+    )
+    .context("No reply wait route.")?;
+    let surface = Surface::build(global, Some(&prepared.workspace)).await?;
+    let draft = row.stage(item, tool.as_ref(), route, cx).await?;
+    let wait = Wait::planned_request(task, &session, &mail, &draft.id, &row.to.address)?;
+    items
+        .apply(&item.thread, Act::Stage(draft.id.clone()), None)
+        .await?;
+    flows.update(task, |w| w.set_wait(wait))?;
+    let store = &route.store;
+    let _lock = store.lock()?;
+    anyhow::ensure!(
+        items
+            .get(&item.thread)?
+            .is_some_and(|i| i.status == mecha_core::work_brief::Status::Started
+                && i.item_id == item.item_id),
+        "The task stopped."
+    );
+    surface
+        .release_checked(
+            store,
+            &draft,
+            Actor::Owner,
+            None,
+            &[],
+            Some((row, &item.thread.account)),
+        )
+        .await?;
+    let receipt = store
+        .item(&draft.id)?
+        .mail_receipt
+        .context("The request was sent without a receipt. Check sent mail.")?;
+    anyhow::ensure!(
+        receipt.account == item.thread.account
+            && receipt.recipients.len() == 1
+            && row.to.matches(&receipt.recipients[0]),
+        "The request receipt differs. Check sent mail."
+    );
+    items
+        .apply(
+            &item.thread,
+            Act::Outreach {
+                request_id: row.id.clone(),
+                thread: Thread {
+                    account: receipt.account,
+                    thread_id: receipt.thread_id,
+                },
+            },
+            None,
+        )
+        .await?;
+    Ok(())
+}
+
 /// A released reply, on the mail events log (`mecha_core::mail_events`):
 /// the thread, who wrote the draft, and whether it changed before it went.
 /// Every other tool's release writes nothing. The mail is already sent
@@ -1481,6 +1585,33 @@ impl Surface {
 /// chosen (`open_store`).
 fn log_reply(store: &OutboxStore, item: &OutboxItem, configured: Option<&Path>) {
     use mecha_core::mail_events::{reply_target, Line};
+    if item
+        .work_review()
+        .is_some_and(|r| r.request.is_none() && r.outside.is_empty())
+        && item.tool.rsplit("__").next() == Some("mail_send")
+    {
+        let written = (|| -> Result<()> {
+            let r = item
+                .mail_receipt
+                .as_ref()
+                .context("Missing delivery receipt.")?;
+            let mut line = Line::replied(
+                Some(&r.account),
+                &r.thread_id,
+                item.author().as_str(),
+                item.edited(),
+                &item.id,
+                &chrono::Utc::now().to_rfc3339(),
+            );
+            line.event = mecha_core::mail_events::MESSAGE_SENT.into();
+            line.message_id = Some(r.message_id.clone());
+            reply_log(store, configured)?.0.append(&[line])
+        })();
+        if let Err(e) = written {
+            eprintln!("Sent. Could not log this message: {e:#}");
+        }
+        return;
+    }
     let Some((account, thread)) = reply_target(&item.tool, &item.args) else {
         return;
     };
@@ -1766,6 +1897,7 @@ async fn send(
     yes: bool,
     by: Actor,
     held: Option<&Value>,
+    accepted: &[String],
 ) -> Result<()> {
     // Held across the whole batch, execution included: two concurrent `send`s
     // of the same item must not both pass the pending check and double-send.
@@ -1779,7 +1911,7 @@ async fn send(
         }
     }
     // One list is one draft's: the review that read it was of one reply.
-    if held.is_some() && items.len() != 1 {
+    if (held.is_some() || !accepted.is_empty()) && items.len() != 1 {
         bail!(
             "--expect-recipients holds one draft to its recipients, and {} were selected",
             items.len()
@@ -1829,7 +1961,11 @@ async fn send(
     let (mut sent, mut failed) = (0usize, 0usize);
     for item in &items {
         let release = match surfaces.for_item(global, item).await {
-            Ok(surface) => surface.release(store, item, by, held).await,
+            Ok(surface) => {
+                surface
+                    .release_checked(store, item, by, held, accepted, None)
+                    .await
+            }
             // A surface that cannot be built is a failure of this item's
             // release, so it is recorded like one — and only this item's:
             // the next draft may name a workspace that builds fine.
@@ -1859,6 +1995,13 @@ async fn send(
         }
     }
     drop(lock);
+    for d in items.iter().filter(|d| d.work_review().is_some()) {
+        if let Some(stamp) = &d.task_mail {
+            if let Err(e) = super::tasks::finish_brief(global, &stamp.task, &d.id).await {
+                eprintln!("Could not verify completion of the mail task: {e:#}");
+            }
+        }
+    }
     if sent > 0
         && items
             .iter()
@@ -1961,6 +2104,16 @@ async fn review(
                     match release {
                         Ok(output) => {
                             sent += 1;
+                            if let Some(m) = current.task_mail.as_ref().filter(|m| m.work.is_some())
+                            {
+                                if let Err(e) =
+                                    super::tasks::finish_brief(global, &m.task, &current.id).await
+                                {
+                                    eprintln!(
+                                        "Could not verify completion of the mail task: {e:#}"
+                                    );
+                                }
+                            }
                             if mecha_core::mail_events::reply_target(&current.tool, &current.args)
                                 .is_some()
                             {
@@ -2650,6 +2803,95 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn only_start_releases_a_matching_harness_request_and_rechecks_the_locked_bytes(
+    ) -> Result<()> {
+        use mecha_core::{
+            outbox::TaskMail,
+            work_brief::{execution::Review, Request},
+        };
+        struct SendMail(Arc<Mutex<Vec<Value>>>);
+        #[async_trait::async_trait]
+        impl mecha_core::tool::Tool for SendMail {
+            fn name(&self) -> &str {
+                "mail__mail_send"
+            }
+            fn description(&self) -> &str {
+                "Fixture"
+            }
+            fn input_schema(&self) -> Value {
+                json!({"type":"object"})
+            }
+            fn mcp_server(&self) -> Option<&str> {
+                Some("mail")
+            }
+            fn carried_files_arg(&self) -> Option<&'static str> {
+                Some("attachments")
+            }
+            async fn call(
+                &self,
+                args: Value,
+                ctx: &mecha_core::tool::ToolCtx,
+            ) -> Result<mecha_core::tool::ToolOutput> {
+                assert!(ctx.outbox_release.is_some());
+                self.0.lock().unwrap().push(args);
+                Ok(mecha_core::tool::ToolOutput::ok("sent"))
+            }
+        }
+        let home = crate::testenv::HomeGuard::new("brief-release");
+        let store = OutboxStore::open(home.dir.join("outbox"))?;
+        let row: Request = serde_json::from_value(
+            json!({"id":"room","to":{"address":"room@example.test"},"subject":"Place","body":"Which room?","attachments":[]}),
+        )?;
+        let args = json!({"account":"mint","to":"room@example.test","subject":"Place","body_markdown":"Which room?"});
+        let mut draft = store.stage_by_harness("mail__mail_send", args.clone())?;
+        draft.task_mail = Some(TaskMail {
+            task: "task-oak".into(),
+            server: "mail".into(),
+            work: Some(Review {
+                item: "oak".into(),
+                request: Some("room".into()),
+                done_when: None,
+                allowed: vec!["room@example.test".into()],
+                outside: vec![],
+                blanks: vec![],
+                located: vec![],
+            }),
+        });
+        let path = store.root().join(format!("{}.json", draft.id));
+        let got = Arc::new(Mutex::new(vec![]));
+        let mut surface = empty_surface();
+        surface
+            .tools
+            .registry
+            .insert(Arc::new(SendMail(got.clone())));
+        let _lock = store.lock()?;
+        std::fs::write(&path, serde_json::to_vec(&draft)?)?;
+        assert!(surface
+            .release(&store, &draft, Actor::Owner, None)
+            .await
+            .is_err());
+        let mut different = draft.clone();
+        different.args["subject"] = json!("Elsewhere");
+        std::fs::write(&path, serde_json::to_vec(&different)?)?;
+        let start = Some((&row, "mint"));
+        assert!(surface
+            .release_checked(&store, &draft, Actor::Owner, None, &[], start)
+            .await
+            .is_err());
+        assert!(got.lock().unwrap().is_empty());
+        std::fs::write(&path, serde_json::to_vec(&draft)?)?;
+        surface
+            .release_checked(&store, &draft, Actor::Owner, None, &[], start)
+            .await?;
+        assert_eq!(*got.lock().unwrap(), vec![args]);
+        assert!(surface
+            .release_checked(&store, &draft, Actor::Owner, None, &[], start)
+            .await
+            .is_err());
+        Ok(())
+    }
+
     struct Reply {
         declares: bool,
         got: Arc<Mutex<Vec<serde_json::Value>>>,
@@ -3048,6 +3290,7 @@ mod tests {
     fn only_the_owner_can_release_a_tasks_mail() {
         let mut draft = item("draft", "pending", OutboxKind::Message, "mail_send");
         draft.task_mail = Some(mecha_core::outbox::TaskMail {
+            work: None,
             task: "task-mail".into(),
             server: "mail".into(),
         });

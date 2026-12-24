@@ -447,7 +447,36 @@ async fn answer_and_resume(
         }
     }
 
-    let (meta, prior) = (asked.meta, asked.convo);
+    let (meta, mut prior) = (asked.meta, asked.convo);
+    let work_store = mecha_core::work_brief::Store::in_home(&mecha_core::work::mecha_home()?);
+    let work_item = if let Some(id) = q.task_id.as_deref() {
+        match work_store.for_run(id, true, Some(&meta.id)) {
+            Ok(item) => item,
+            Err(error) => {
+                let row = super::tasks::find_task_in(
+                    prepared.agent.registry(),
+                    &prepared.agent.context().tools,
+                    id,
+                )
+                .await?;
+                if row["captured_from"]["kind"] == "mail" {
+                    return Err(error);
+                }
+                work_store.for_run(id, false, Some(&meta.id))?
+            }
+        }
+    } else {
+        None
+    };
+    if let Some(item) = &work_item {
+        anyhow::ensure!(
+            !item.ended()
+                && item.status == mecha_core::work_brief::Status::Started
+                && item.runs.iter().any(|r| r.session_id == meta.id),
+            "This question does not belong to the running brief."
+        );
+        super::tasks::check_brief(&mut prepared.agent, item)?;
+    }
 
     // D15 — the plan comes back with the conversation, so the resumed run
     // reads its own list rather than rebuilding one from the summary.
@@ -523,18 +552,6 @@ async fn answer_and_resume(
             );
         }
         mecha_core::archive::reopened(&session.path, &session.meta.id);
-        // After the withhold and the insert, never before: `RunConfig::of` reads
-        // the registry at call time, so an earlier append records a surface that
-        // never existed — one still holding `kg_task_update`, still missing
-        // `ask_user`. `mecha replay` rebuilds the run from this.
-        session.append(&Record::Config(mecha_core::session::RunConfig::of(
-            &prepared.agent,
-            &prepared.config,
-            &prepared.provider_name,
-            &prepared.levers_off,
-            Some(&prepared.rules),
-        )))?;
-
         // Claim the workflow before consuming the question. A refused launch
         // leaves the owner's answer retryable.
         if let Some(id) = q.task_id.as_deref() {
@@ -553,9 +570,31 @@ async fn answer_and_resume(
             })?;
             // A run visible as running must be stoppable. Name its transcript
             // too, so a concurrent resume sees that this process holds it.
+            if let Some(item) = &work_item {
+                mecha_core::work_brief::execution::Execution::install(
+                    &mut prepared.agent,
+                    work_store.clone(),
+                    item,
+                    &session,
+                    &mut prior,
+                    guard.run_id(),
+                )?;
+            }
             run_markers.mark_running_for(id, None, Some(&q.session_id))?;
             workflow = Some((store, id.to_string(), guard));
         }
+        // After the withhold and the insert, never before: `RunConfig::of` reads
+        // the registry at call time, so an earlier append records a surface that
+        // never existed — one still holding `kg_task_update`, still missing
+        // `ask_user`. `mecha replay` rebuilds the run from this.
+        session.append(&Record::Config(mecha_core::session::RunConfig::of(
+            &prepared.agent,
+            &prepared.config,
+            &prepared.provider_name,
+            &prepared.levers_off,
+            Some(&prepared.rules),
+        )))?;
+
         Ok(())
     })?;
 
@@ -604,6 +643,9 @@ async fn answer_and_resume(
     // mechanism compaction relies on, used here for the same reason: the file
     // must not be able to disagree with the conversation.
     let recorded = convo.messages.clone();
+    if let Some(item) = &work_item {
+        mecha_core::agent::append_user_text(&mut convo.messages, item.opening()?);
+    }
     // Only a recording task needs separate native blocks. In particular
     // the feature-off transcript keeps its original single block.
     #[cfg(feature = "memory-prototype")]
@@ -735,6 +777,8 @@ async fn answer_and_resume(
             &outcome,
             asker.parked().into_iter().next(),
         );
+        super::tasks::record_brief_stop(&work_store, work_item.as_ref(), guard.run_id(), &outcome)
+            .await;
         if let Err(e) = store.finish_task(
             id,
             guard.run_id(),

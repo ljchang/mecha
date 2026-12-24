@@ -615,6 +615,7 @@ mod tests {
         assert!(auto_releases(ReviewMode::Auto, &model, true));
         let mut task = model.clone();
         task.task_mail = Some(mecha_core::outbox::TaskMail {
+            work: None,
             task: "task".into(),
             server: "mail".into(),
         });

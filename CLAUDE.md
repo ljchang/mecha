@@ -182,7 +182,7 @@ mail_events.rs a thread's arrival and its reply through mecha, as appended lines
 mail_write.rs a new email from the owner's instruction: a quarantined pass into the
              compose form; it stages nothing
 work_brief.rs work agreed beside a mail thread: the offer, the brief as proposed and
-             approved, blanks and what may fill each; nothing starts from it yet
+             approved, verified fills and the guards on the task runs Start begins
 asks.rs      what only the owner can settle, read on demand from the stores that can
              settle it; ordered by what it blocks, and never a store of its own
 tool/        Tool trait, Registry, Approver, builtin.rs

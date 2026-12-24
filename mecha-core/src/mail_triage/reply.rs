@@ -207,6 +207,11 @@ impl Reply {
     ) -> Option<&'a OutboxItem> {
         items.iter().find(|item| {
             item.delivery_confirmed()
+                && (item.work_review().is_none()
+                    || item
+                        .mail_receipt
+                        .as_ref()
+                        .is_some_and(|receipt| !receipt.message_id.is_empty()))
                 && item.resolved_by() == crate::closure::Actor::Owner
                 && item
                     .resolved_at
@@ -726,6 +731,7 @@ mod tests {
         let sent = |d: &OutboxItem| link.sent(&r, std::slice::from_ref(d), false).is_some();
         assert!(staged(&item) && !sent(&item));
         item.task_mail = Some(TaskMail {
+            work: None,
             task: "pine".into(),
             server: "mail".into(),
         });

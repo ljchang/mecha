@@ -199,6 +199,8 @@ pub struct Answering {
 /// different tasks, and its saved goal need not be the current task.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskMail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<crate::work_brief::execution::Review>,
     pub task: String,
     pub server: String,
 }
@@ -389,6 +391,10 @@ pub struct OutboxItem {
 }
 
 impl OutboxItem {
+    pub fn work_review(&self) -> Option<&crate::work_brief::execution::Review> {
+        self.task_mail.as_ref()?.work.as_ref()
+    }
+
     pub fn delivery_uncertain(&self) -> bool {
         self.delivery_attempts
             .last()
@@ -893,6 +899,7 @@ impl WritingTally {
 /// the session is created at run start, the route at setup. Best-effort —
 /// `None` on front-ends that record no session (batch, eval).
 pub struct OutboxRoute {
+    pub(crate) work: std::sync::OnceLock<std::sync::Arc<crate::work_brief::execution::Execution>>,
     pub task: std::sync::OnceLock<String>,
     pub store: OutboxStore,
     routed: std::collections::BTreeSet<String>,
@@ -907,6 +914,7 @@ impl OutboxRoute {
         publishes: impl IntoIterator<Item = String>,
     ) -> Self {
         OutboxRoute {
+            work: Default::default(),
             task: Default::default(),
             store,
             routed: routed.into_iter().collect(),
@@ -921,17 +929,30 @@ impl OutboxRoute {
         args: Value,
         taint: Taint,
         from: Provenance,
+        review: Option<crate::work_brief::execution::Review>,
     ) -> Result<OutboxItem> {
+        let guarded = review.is_some();
         let mail = self
             .task
             .get()
             .zip(tool.mcp_server())
             .filter(|_| tool.carried_files_arg().is_some())
             .map(|(task, server)| TaskMail {
+                work: review,
                 task: task.clone(),
                 server: server.to_owned(),
             });
-        self.store.stage_as(
+        anyhow::ensure!(!guarded || mail.is_some(), "No bound task mail route.");
+        if let Some(review) = mail.as_ref().and_then(|m| m.work.as_ref()) {
+            if let Some(other) = self.store.items_strict()?.iter().find(|d| {
+                d.status == "pending"
+                    && d.work_review().is_some_and(|r| r.item == review.item)
+                    && d.task_mail.as_ref().map(|m| &m.task) == self.task.get()
+            }) {
+                anyhow::bail!("Draft {} already awaits review. Do not retry.", other.id);
+            }
+        }
+        let draft = self.store.stage_as(
             Author::Model,
             tool.name(),
             self.kind_of(tool.name()),
@@ -940,7 +961,11 @@ impl OutboxRoute {
             from,
             None,
             mail,
-        )
+        )?;
+        if let Some(work) = self.work.get().filter(|_| guarded) {
+            work.staged(&draft)?;
+        }
+        Ok(draft)
     }
 
     pub fn routes(&self, tool: &str) -> bool {

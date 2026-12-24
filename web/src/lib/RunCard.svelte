@@ -1,4 +1,5 @@
 <script>
+  import { threadHref } from './work-brief.js';
   import { KIND_WORDS, openChatHref, runBadge, taintBadge, when } from './background.js';
   import { resultLine, runTitle } from './autopilot.js';
   import BrowserView from './BrowserView.svelte';
@@ -34,6 +35,7 @@
     <BrowserView {run} ended={browseEnded} />
   {/each}
   <div class="actions">
+    {#if threadHref(row.mail_thread)}<a href={threadHref(row.mail_thread)}>Open thread</a>{/if}
     {#if href}<button class="open" onclick={() => { controls.seen(row); navigate(href.slice(1)); }}>Open</button>{/if}
     {#if live && (row.kind === 'trigger' || row.task)}
       <button disabled={status?.busy || status?.requested === 'stop'} onclick={() => controls.act(row, 'stop')}>Stop</button>

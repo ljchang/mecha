@@ -1,4 +1,5 @@
 <script>
+  import { threadHref } from './work-brief.js';
   import { apiFetch } from './api.js';
   import { AGENT } from './background.js';
   import { conclusionOf } from './notifications.js';
@@ -416,6 +417,7 @@
           {/each}
         </div>
       {/if}
+      {#if threadHref(t.captured_from)}<a href={threadHref(t.captured_from)}>Open thread</a>{/if}
       {#if t.captured_from}
         <button class="statusbtn" class:srcopen={!!source} onclick={toggleSource}>{source ? 'Hide' : 'Read'} the {sourceWord(t)}</button>
       {/if}

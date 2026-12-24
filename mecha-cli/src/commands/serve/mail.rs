@@ -40,6 +40,8 @@ pub struct Row {
     /// exactly what the modal shows. Never fed to a run from here.
     summary: String,
     state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    work: Option<serde_json::Value>,
     reply_owed: Option<serde_json::Value>,
     reply_line: Option<&'static str>,
     /// A detached run can stage another reply on an already drafted
@@ -75,6 +77,7 @@ fn row(r: &Record) -> Row {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| r.subject.clone()),
         state: r.state.clone(),
+        work: None,
         reply_owed: match r.reply() {
             Ok(link) => link.map(|link| serde_json::json!(link)),
             Err(_) => {
@@ -130,6 +133,24 @@ pub async fn list(State(_): St) -> Response {
                 }
             }
             let mut rows: Vec<Row> = records.iter().map(row).collect();
+            if let Ok(home) = mecha_core::work::mecha_home() {
+                let progress = super::work_row::Progress::default();
+                let items = mecha_core::work_brief::Store::in_home(&home);
+                for row in &mut rows {
+                    let key = mecha_core::work_brief::Thread {
+                        account: row.account.clone(),
+                        thread_id: row.thread_id.clone(),
+                    };
+                    match items.with_run(&key) {
+                        Ok(Some(item)) => match progress.of(&item) {
+                            Ok(p) => row.work = Some(p),
+                            Err(e) => tracing::warn!("Cannot read work status: {e:#}"),
+                        },
+                        Err(e) => tracing::warn!("Cannot read work item: {e:#}"),
+                        _ => {}
+                    }
+                }
+            }
             rows.sort_by_key(|r| {
                 (
                     !r.needs_me,

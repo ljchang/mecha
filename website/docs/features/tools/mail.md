@@ -727,10 +727,28 @@ Drag the top edge to resize the plan. On a phone it fills the screen,
 with the brief above the conversation. Choose **Thread** to go back.
 Use **Open plan** on the same thread to pick up on another device.
 
-**Agree** saves the brief and uses the thread's open task, including
-one from **Reply after…**. If necessary, it creates a task. It leaves
-any reply owed in place. Starting work from a brief comes later.
-Nothing is sent or put in Drafts.
+**Start** approves the brief and runs the thread's open task, including
+one from **Reply after…**. If necessary, it creates a task. You can also
+start a brief you agreed to earlier. Fill a blank marked **you** or choose
+**Start anyway** to leave it for review.
+
+**Start sends the request under People to ask immediately.** Check the
+address, wording and files first. You can ask one person per brief.
+The row shows who you're waiting for and when the wait began. Their
+answer wakes the task. Tap the status to open the run.
+
+If the request failed before sending, choose **Start** again to replace
+it. If delivery is uncertain, check Sent first. Choose **It was sent**
+or **It wasn't sent** on the thread. Neither button sends mail. Without
+a receipt mecha can't watch for the answer. Once you have it, choose
+**Continue** and fill in the answer on the draft.
+
+When the draft is ready, choose **Review**. Fill any remaining blanks.
+If **Goes to** lists several people, mecha uses reply-all. The card names
+any planned address the reply will miss and any file mecha found but
+left off. Check each extra address before you send. Delivery completes
+the task. Dropping the task stops the run. In either case, choose
+**Plan this** to start new work on the same thread.
 
 ### Reviewing drafts
 

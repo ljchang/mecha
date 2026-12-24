@@ -227,6 +227,7 @@ fn reuses_a_live_capture_and_rejects_another_tasks_draft() {
         )
         .unwrap();
     item.task_mail = Some(TaskMail {
+        work: None,
         task: "task-elm".into(),
         server: "mail".into(),
     });
@@ -240,6 +241,7 @@ fn reuses_a_live_capture_and_rejects_another_tasks_draft() {
     // Restore the wire record the first-party mail adapter leaves on
     // staging from the linked task. No run transcript is present.
     item.task_mail = Some(TaskMail {
+        work: None,
         task: "task-fx0001".into(),
         server: "mail".into(),
     });
@@ -488,4 +490,21 @@ fn a_desk_read_clears_the_badge_for_this_task_and_arrival() {
     ]);
     assert!(!d.link().new_message);
     assert!(d.link().returned.is_none());
+}
+
+#[test]
+fn unreadable_work_warns_after_the_board_has_dropped_the_task() {
+    let d = Desk::empty();
+    d.run(&["tasks", "add", "Water the ferns"]);
+    let path = d.0.join("home/work-briefs");
+    fs::create_dir_all(&path).unwrap();
+    fs::write(path.join("broken.json"), "{").unwrap();
+    let out = d
+        .command(&["tasks", "set", "task-fx0001", "--status", "dropped"])
+        .output()
+        .unwrap();
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{message}");
+    assert_eq!(d.board()[0]["status"], "dropped");
+    assert!(message.contains("warning: task dropped"), "{message}");
 }

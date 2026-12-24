@@ -10864,8 +10864,8 @@ and deleting it would just make tomorrow's run recreate it.
 ## Work agreed beside a mail thread
 
 `work_brief` holds one item per account and thread, as a file of its own
-under `~/.mecha/work-briefs/` (`WORK-MANAGER-DESIGN.md` §9.1). The
-web row stops at agreement.
+under `~/.mecha/work-briefs/` (`WORK-MANAGER-DESIGN.md` §9.1). Start
+uses the existing task runner and the owner's reviewed version.
 
 - **Triage observes the committed state.** `observe_mail` records even
   an unseen offer or its expiry. It does no graph I/O. The mounted row
@@ -10891,28 +10891,61 @@ web row stops at agreement.
   across revisions. Merging by position could put an edited message on
   the wrong person after a deletion. Validate the merged brief too.
 - **One capture at a time per mail pointer.** Mail capture, Reply after
-  and Agree share a nonblocking ticket. A page poll can suggest an
+  and Start share a nonblocking ticket. A page poll can suggest an
   association. Only a fresh board lookup can authorize creation. A
   partial miss or a mismatched link stops agreement. The separate
   planning ticket serializes owner turns across devices. Neither ticket
   holds the work store writer during model or graph calls.
 
-- **One door writes** (`Store::apply`). It takes an act, not a record, and
+- **Bind the task before the first turn.** Look up the approved item
+  by task, including on retries, wakes and answers. An unreadable item
+  stops tasks captured from mail or owing a reply. Other board tasks
+  can still run. Merge both taint bits and append them before seeding
+  the session. A fresh attempt has none of the planner's history.
+  Record the workflow run id and session together. The row uses the
+  workflow, open questions, waits, drafts and delivery record for status.
+  Record a stop on the item while the run still owns the workflow.
+  Mail lists read the run list first, skip unstarted items, share one
+  question snapshot and never open run transcripts.
+- **Start authorizes one exact request.** The harness compares the
+  pinned arguments with the reviewed row again under the delivery lock.
+  Store the reply wait before dispatch. A retry cannot repeat Start.
+  A fresh owner Start checks earlier requests under the outbox lock
+  and replaces only drafts known unsent. An uncertain attempt needs
+  reconciliation. A manual confirmation supplies no provider thread,
+  so it allows continuation without a resend or an invented wake.
+  The single wait slot limits a brief to one request. Request receipts
+  can arm the wait but cannot satisfy the deliverable.
+- **Check both ends of staging.** Record successful reads by digest
+  over the run, call, arguments and result. Look across the item's
+  sessions including pre-compaction messages. Render the approved
+  preview in one pass before the hook. Repeated replacement could let
+  a value form a second token with a neighbouring brace. Derive
+  reply-all from the approved address count. Keep the envelope policy
+  on the outbox item. Check all new recipients and require explicit
+  approval for extras on the held reply list. Only an owner release
+  with a matching delivery receipt can finish the brief.
+- **One door writes** (`Store::record`, also used by `Store::apply`). It takes an act, not a record, and
   validates the whole item before it saves. A refusal names the field and
   its limit. A provider's id never becomes a path.
 - **Nothing skips approval.** A proposal may be replaced by the same
-  conversation until the owner approves one. After that the brief is fixed.
-  Ending the work retains it because a staged draft can still be sent
-  later and can refer to the item by task alone.
+  conversation until the owner approves one. After that only the owner can fill a remaining owner blank before Start.
+  Ended work never seeds a task. A new plan archives the old item
+  before changing the thread's current id. Earlier sessions, legacy
+  draft links and pending graph events stay with the old id.
 - **The armed mark can only arm.** Missing, false and unreadable all read
   as private and untrusted.
 - **A blank is filled only from the source it names** (`verify_fill`), and
   never by a result that holds the item's own thread, since the sender
-  wrote that.
-- **A release fails closed.** `check_release` refuses a mail draft whose
-  body or subject still shows one of its item's blanks, and refuses when
-  any item cannot be read, since whose draft it is is then unknown. Mail with no `{{` in it
-  is never looked up. `mecha doctor` names each item that would do this.
+  wrote that. A future lookup names a read family. Searching mail
+  often returns both threads, so the run cites the separate thread
+  or attachment read. Only `mail_attachment_get` can supply evidence
+  while saving a file. It retains its workspace effect and the
+  argument identifies its source thread.
+- **A release fails closed.** Each reviewed draft carries its own
+  blank names. For earlier drafts known by draft or task id alone,
+  `check_release` also checks archived agreements and blocks on an
+  unreadable record. A new agreement cannot discharge an older one.
 - **The graph gets ids and closed words.** Events wait in the item until
   the graph acknowledges each one, and go only to a graph that says it
   takes them. `forget` removes an item with its conversation.

@@ -140,6 +140,8 @@ pub(super) struct RunRow {
     /// Only for a person reading the run card. Keep the stored name intact.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mail_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mail_thread: Option<serde_json::Value>,
     pub state: RunState,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
@@ -233,6 +235,7 @@ impl RunRow {
             },
             name,
             mail_title: None,
+            mail_thread: None,
             state,
             started_at: None,
             finished_at: None,
@@ -465,6 +468,10 @@ fn delegated_row(
     let name = t["name"].as_str().unwrap_or(task);
     let mut row = RunRow::new(Kind::Task, name.into(), RunState::Unknown);
     let source = &t["captured_from"];
+    if source["kind"] == "mail" {
+        row.mail_thread =
+            Some(serde_json::json!({"kind":"mail","account":source["account"],"id":source["id"]}));
+    }
     row.mail_title =
         crate::commands::tasks::mail_title(name, source["kind"].as_str(), source["label"].as_str());
     row.task = Some(task.into());

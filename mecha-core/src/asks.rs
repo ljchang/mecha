@@ -884,6 +884,7 @@ mod tests {
         d.created_at = at(4).to_rfc3339();
         assert_eq!(runs.draft(&d).unwrap().task.as_deref(), Some("lamps"));
         d.task_mail = Some(crate::outbox::TaskMail {
+            work: None,
             task: "lamps".into(),
             server: "post".into(),
         });

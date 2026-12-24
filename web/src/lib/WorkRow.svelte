@@ -2,6 +2,8 @@
   import { onMount, tick, untrack } from 'svelte';
   import { apiFetch } from './api.js';
   import { commentAction } from './task-view.js';
+  import { progressLabel, runHref } from './work-brief.js';
+  import { reconcilePlanned } from './draft-card.js';
   import WorkBrief from './WorkBrief.svelte';
   import CommentBox from './CommentBox.svelte';
 
@@ -17,16 +19,28 @@
   let sending = $state('');
   let editing = $state(false);
   let filling = $state(null);
+  let warned = $state(false);
+  const progress = $derived(data?.progress);
+  function start(anyway = false) {
+    const blank = data.brief.preview.blanks.find(b => b.source.kind === 'owner');
+    if (blank && !anyway) {
+      warned = true;
+      filling = blank;
+      return;
+    }
+    act('start',{version:data.version});
+  }
   let showing = $state(false);
   let manualOpen = $state(false);
   let polling = false;
+  let startingUntil = 0;
   const changing = $derived(editing || !!filling);
   function focusPhone(node) { if (phone) node.focus({preventScroll:true}); }
   let transcript = $state(null);
   let alive = true;
   let generation = 0;
-  const ended = $derived(data?.status === 'dropped' && data.agreed);
-  const agreed = $derived(ended || data?.status === 'approved');
+  const ended = $derived(data?.status === 'dropped' || progress?.state === 'done');
+  const agreed = $derived((ended && data?.agreed) || data?.status === 'approved');
   const planning = $derived(agreed || ['planning','proposed'].includes(data?.status));
   const waiting = $derived(busy || showing || data?.busy);
   const fields = names => names.map(n => n.replaceAll('_',' ')).join(', ');
@@ -39,6 +53,20 @@
     });
     if (!res.ok) throw new Error((await res.text()).trim() || 'Could not open this plan.');
     return res.json();
+  }
+
+  async function reconcile(outcome) {
+    if (waiting || progress?.request !== 'uncertain') return;
+    busy = true;
+    generation++;
+    error = '';
+    try {
+      const {url,request} = reconcilePlanned(progress.draft,outcome);
+      const response = await apiFetch(url,request);
+      if (!response.ok) throw new Error((await response.text()).trim() || 'Could not record the delivery.');
+      await refresh();
+    } catch(e) { error = e.message; }
+    finally { busy = false; }
   }
 
   async function scrollChat() {
@@ -73,7 +101,7 @@
   onMount(() => {
     refresh();
     const timer = setInterval(async () => {
-      if (polling || changing || busy || !data?.busy) return;
+      if (polling || changing || busy || ended || (!data?.busy && !progress && Date.now() >= startingUntil)) return;
       polling = true;
       try { await refresh(); } finally { polling = false; }
     },1000);
@@ -92,8 +120,10 @@
       data = result;
       editing = false;
       filling = null;
+      if (verb === 'start' && !result.progress) startingUntil = Date.now() + 60000;
       if (verb === 'revise') comment = '';
-      if (verb === 'decline') open = false;
+      warned = false;
+      if (['decline','start','drop'].includes(verb)) open = false;
     } catch(e) {
       error = e.message;
       if (verb !== 'edit') await refresh();
@@ -116,7 +146,7 @@
   function finish() { if (dragging) { dragging = null; remember(); } }
 </script>
 
-{#snippet progress()}
+{#snippet planProgress()}
   <span role="status">{data.stopping ? 'Stopping…' : data.activity ?? 'Planning…'}</span>
   {#if data.run}<button disabled={busy || data.stopping} onclick={() => act('stop',{run:data.run})}>Stop</button>{/if}
 {/snippet}
@@ -124,10 +154,29 @@
 <div class="work-row" class:phone class:open style:--row-height={height+'px'}>
   {#if !open}
     <div class="bar">
-      {#if data?.status === 'started'}
-        <span role="status">Work in progress</span>
+      {#if progress}
+        <a href={runHref(progress)}>{progressLabel(progress)}</a>
+        {#if progress.draft}<a href={'#mail/drafts/'+encodeURIComponent(progress.draft)}>Review</a>{/if}
+        <a href={'#chat/'+encodeURIComponent(progress.session)}>Transcript</a>
+        {#if ended}
+          <button disabled={waiting} onclick={() => act('plan')}>Plan this</button>
+        {:else if progress.request === 'retry'}
+          <span>Request not sent. Start sends the reviewed request to <bdi>{progress.address}</bdi>.</span>
+          <button class="primary" disabled={waiting} onclick={() => act('start',{version:data.version})}>Start</button>
+        {:else if progress.request === 'uncertain'}
+          <span>Check Sent for the request to <bdi>{progress.address}</bdi>.</span>
+          <button disabled={waiting} onclick={() => reconcile('delivered')}>It was sent</button>
+          <button disabled={waiting} onclick={() => reconcile('not-delivered')}>It wasn't sent</button>
+        {:else if progress.request === 'sent'}
+          <span>Sent without a trackable receipt. Continue when you have the answer and fill it on the draft.</span>
+          <button disabled={waiting} onclick={() => act('continue',{version:data.version})}>Continue</button>
+        {/if}
+      {:else if data?.broken}
+        <span>{data.notice}</span>
+        <button disabled={waiting} onclick={() => act('drop',{version:data.version})}>Drop plan</button>
       {:else if planning}
-        {#if data.busy}{@render progress()}{:else}<span>{agreed ? 'Brief agreed' : data.notice ?? 'Your plan'}</span>{/if}
+        {#if ended}<button disabled={waiting} onclick={() => act('plan')}>Plan this</button>{/if}
+        {#if data.busy}{@render planProgress()}{:else}<span>{agreed ? 'Brief agreed' : data.notice ?? 'Your plan'}</span>{/if}
         <button onclick={() => { manualOpen = open = true; scrollChat(); if (!busy) refresh(); }}>{agreed ? 'View brief' : 'Open plan'}</button>
       {:else if data}
         {#if data.offer}<span>{data.offer}</span>{/if}
@@ -149,11 +198,15 @@
     {/if}
     <div class="bar heading">
       <strong>{agreed ? 'Agreed' : 'Work plan'}</strong>
-      <span class="state" role="status">{ended ? 'Work ended' : agreed ? 'Starting the work comes next' : 'Nothing has been sent and nothing will be.'}</span>
-      {#if data?.busy}{@render progress()}{/if}
+      <span class="state" role="status">{ended ? 'Work ended' : data?.brief?.people_to_ask.length ? 'Start sends the listed request from ' + thread.account + '. Check it first.' : 'You send the finished draft.'}</span>
+      {#if data?.busy}{@render planProgress()}{/if}
       {#if data?.brief && !agreed}
         <button disabled={waiting || !!filling} onclick={() => { editing = !editing; error = ''; }}>{editing ? 'Cancel edits' : 'Edit'}</button>
-        {#if !changing}<button class="primary" disabled={waiting || !!comment.trim()} onclick={() => act('agree',{version:data.version})}>Agree</button>{/if}
+      {/if}
+      {#if data?.broken}
+        <button disabled={waiting} onclick={() => act('drop',{version:data.version})}>Drop plan</button>
+      {:else if data?.brief && !ended && !changing}
+        <button class="primary" disabled={waiting || !!comment.trim()} onclick={() => start()}>Start</button>
       {/if}
       <button use:focusPhone disabled={changing} onclick={() => open = false}>{phone ? 'Thread' : 'Close'}</button>
     </div>
@@ -164,7 +217,8 @@
           {#if agreed && data.changed?.length}<p>Your changes · {fields(data.changed)}</p>{/if}
           {#key [data.version,editing].join(':')}
             <WorkBrief brief={data.brief} thread={thread.thread_id} {editing} approved={agreed}
-              bind:filling save={brief => act('edit',{version:data.version,brief})} busy={waiting} />
+              bind:filling bind:warned anyway={() => start(true)} {ended}
+              supply={(name,value) => act('fill',{version:data.version,name,value})} save={brief => act('edit',{version:data.version,brief})} busy={waiting} />
           {/key}
         {:else if waiting}
           <p role="status">Preparing the preview…</p>
@@ -205,7 +259,9 @@
   .work-row { background:var(--surface); border-top:1px solid var(--accent-700); color:var(--text); font:14px/1.45 var(--sans); overflow-wrap:anywhere; flex:none; }
   .open { display:flex; flex-direction:column; height:min(var(--row-height),80dvh); }
   .bar,.comment { display:flex; align-items:center; gap:8px; }
-  .bar { padding:7px 18px; }
+  .bar { padding:7px 18px; flex-wrap:wrap; }
+  .bar a { color: var(--accent-300); padding:6px 0; }
+  .bar a:first-child { margin-right:auto; }
   .bar:empty { display:none; }
   .bar span { margin-right:auto; }
   .state,small { color:var(--text-muted); font-size:13px; }

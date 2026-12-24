@@ -540,6 +540,7 @@ fn detail_json(
         "delivery_uncertain": item.delivery_uncertain(),
         "delivery_attempts": item.delivery_attempts,
         "args": item.args,
+        "work":item.work_review(),
         "session_id": item.session_id,
         "sources": sources.iter().map(|s| serde_json::json!({
             "tool": s.tool,
@@ -1181,14 +1182,27 @@ pub async fn approve(
     UrlPath(id): UrlPath<String>,
     body: Option<Json<ApproveBody>>,
 ) -> Response {
-    let list = body.and_then(|Json(b)| b.recipients);
+    let ApproveBody {
+        recipients: list,
+        accepted,
+    } = body.map(|Json(b)| b).unwrap_or_default();
     // Unknown is not "not a reply": nothing is released unread.
     let item = match staged(&state, &id) {
         Ok(item) => item,
         Err(refusal) => return *refusal,
     };
+    if let Some(review) = item.work_review() {
+        if let Err(e) = review.check(&item, list.as_ref(), &accepted) {
+            return (StatusCode::CONFLICT, e.to_string()).into_response();
+        }
+    }
     match release_command(&id, &item, list) {
-        Ok(command) => {
+        Ok(mut command) => {
+            command.extend(
+                accepted
+                    .into_iter()
+                    .map(|a| format!("--accept-address={a}")),
+            );
             let command: Vec<&str> = command.iter().map(String::as_str).collect();
             verb(&state, &command).await
         }
@@ -1231,6 +1245,8 @@ fn release_command(
 /// What a release from the page may carry.
 #[derive(serde::Deserialize, Default)]
 pub struct ApproveBody {
+    #[serde(default)]
+    pub accepted: Vec<String>,
     /// `{"to": [..], "cc": [..]}`, as [`recipients`] answered it.
     #[serde(default)]
     pub recipients: Option<serde_json::Value>,

@@ -1,4 +1,5 @@
 <script>
+  import { threadHref } from './work-brief.js';
   import AskRow from './AskRow.svelte';
   import { askKey, readAsks, questionsOf } from './asks.js';
   import { tick, untrack } from 'svelte';
@@ -199,14 +200,20 @@
     };
   });
 
-  const target = $derived(!runsView || !sub ? null : sub);
-  const fallback = $derived(openChatHref(notices?.items?.find((n) => encodeURIComponent(n.id) === target)));
   const sections = $derived([
     ['Needs you', runs.checks],
     ['Running', runs.running],
     ['Waiting', runs.waits],
     ['Finished', runs.finished],
   ]);
+  const target = $derived.by(() => {
+    if (!runsView || !sub) return null;
+    if (!['session','run'].includes(sub)) return sub;
+    const field = sub === 'session' ? 'session' : 'run_id';
+    const match = sections.flatMap(([,rows]) => rows).find(r => r[field] && encodeURIComponent(r[field]) === item);
+    return encodeURIComponent(match?.key ?? item);
+  });
+  const fallback = $derived(openChatHref(notices?.items?.find((n) => encodeURIComponent(n.id) === target)));
   const askTarget = $derived(target && [...runs.targets].find(([key]) => encodeURIComponent(key) === target)?.[1]);
   const destination = $derived(askTarget ? 'Needs you' : target && sections.find(([, rows]) => rows.some((r) => encodeURIComponent(r.key) === target))?.[0]);
 
@@ -379,6 +386,7 @@
                 <span class="when">{stamp}</span>
               </div>
               <div class="actions">
+                {#if threadHref(row.mail_thread)}<a href={threadHref(row.mail_thread)}>Open thread</a>{/if}
                 {#if href}<button class="open" onclick={() => { controls.seen(row); navigate(href.slice(1)); }}>Open</button>{/if}
                 {#if row.kind === 'trigger'}
                   <button disabled={status?.busy || status?.requested === 'run'} onclick={() => controls.act(row, 'run')}>Run again</button>

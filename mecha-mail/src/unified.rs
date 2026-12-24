@@ -322,6 +322,7 @@ pub fn tool_definitions(names: &[String], file: &crate::accounts::AccountsFile) 
                 "type": "object",
                 "properties": {
                     "thread_id": {"type": "string"},
+                    "answer_id": {"type":"string","description":"For an outreach wait, read just the answer body by its provider id."},
                     "account": item_account("The account the thread_id came from. Omit it and the account holding this thread_id is looked up.")
                 },
                 "required": ["thread_id"]
@@ -1251,6 +1252,17 @@ fn header_field(value: &str) -> String {
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
+}
+
+/// Match arrivals by provider id. A rendered mail header can also occur
+/// inside an unrelated message body, so never parse the rendered thread.
+fn answer_body(emails: &[Email], thread: &str, id: &Value) -> Option<String> {
+    let id = id.as_str().filter(|s| !s.is_empty())?;
+    let mut matching = emails
+        .iter()
+        .filter(|e| e.provider_id == id && e.thread_id.as_deref() == Some(thread));
+    let answer = matching.next()?;
+    matching.next().is_none().then(|| clean_body(answer))
 }
 
 fn render_thread(provider: Provider, account: &str, emails: &[Email]) -> String {
@@ -3492,6 +3504,14 @@ impl MailTools {
                 };
                 match self.locate_thread(account_arg.as_deref(), &thread_id).await {
                     Ok((account, mut emails)) => {
+                        if let Some(id) = args.get("answer_id") {
+                            return match answer_body(&emails, &thread_id, id) {
+                                Some(body) => Some(Reply::from((body, false))),
+                                _ => refuse(
+                                    "Cannot identify this answer on the requested thread.".into(),
+                                ),
+                            };
+                        }
                         // The thread is the answer; a listing that fails is
                         // said beside it rather than sinking it.
                         let listing = list_attachments(account, &mut emails).await;
@@ -5384,6 +5404,21 @@ mod tests {
                 "{err}"
             );
         }
+    }
+
+    #[test]
+    fn only_the_provider_answer_on_the_watched_thread_contributes_text() {
+        let mut decoy = email("other@example.test", &[], &[], "A different message");
+        decoy.body_text = "Message id (for mail_reply): fern\n\nGuess".into();
+        let mut answer = email("room@example.test", &[], &[], "Place");
+        answer.provider_id = "fern".into();
+        answer.body_text = "Orchard".into();
+        let mut messages = vec![decoy, answer];
+        let id = json!("fern");
+        assert_eq!(answer_body(&messages, "t1", &id).unwrap().trim(), "Orchard");
+        assert!(answer_body(&messages, "t2", &id).is_none());
+        messages.push(messages[1].clone());
+        assert!(answer_body(&messages, "t1", &id).is_none());
     }
 
     #[test]

@@ -7372,7 +7372,7 @@ impl Agent {
         // so nothing a sibling adds mid-batch widens the sandbox nobody was
         // asked about (review of #1001). It sees the new grant next turn.
         let grants_at_run = cx.tools.grants.frozen();
-        let mut pictures = Vec::new();
+        let mut after_results = Vec::new();
         let mut batch_reads = Vec::new();
         let mut plan_batch = PlanBatch::default();
         // Freeze confinement before any sibling can add a grant. Keep
@@ -7723,8 +7723,9 @@ impl Agent {
                             } => s.clone(),
                             _ => "an image".to_string(),
                         };
-                        pictures.push(Block::text(format!("{TOOL_IMAGE_STEM}{name}: {source}]")));
-                        pictures.push(image);
+                        after_results
+                            .push(Block::text(format!("{TOOL_IMAGE_STEM}{name}: {source}]")));
+                        after_results.push(image);
                     } else {
                         out.content.push_str(
                         "\n(Not shown to you: this model cannot see images. The user can, so do \
@@ -7752,6 +7753,26 @@ impl Agent {
                 // (`denied_this_turn` is deliberately not incremented: it was
                 // consumed earlier in the turn, before execution, and a dead
                 // add here would claim an effect it cannot have.)
+                if let Some(route) = &cx.outbox {
+                    if let (Some(work), Some(tool)) = (route.work.get(), self.registry().get(&name))
+                    {
+                        if !out.is_error
+                            && crate::work_brief::execution::Execution::records(
+                                tool.as_ref(),
+                                route.routes(&name),
+                            )
+                        {
+                            match work.read(&id, &name, &calls[i].2, &out.content) {
+                                Ok(Some(note)) => after_results.push(Block::text(note)),
+                                Ok(None) => (),
+                                Err(e) => {
+                                    tracing::warn!("Cannot record the read for the brief: {e:#}");
+                                    out=ToolOutput::err("I cannot record this read. Leave its blank empty for the owner.");
+                                }
+                            }
+                        }
+                    }
+                }
                 trace.push(ToolCallTrace::ran(&name, &calls[i].2, &out));
                 emit(
                     events,
@@ -7783,7 +7804,7 @@ impl Agent {
             emit(events, AgentEvent::Grants(cx.tools.grants.all()));
         }
         let mut blocks: Vec<Block> = results.into_iter().flatten().collect();
-        blocks.append(&mut pictures);
+        blocks.append(&mut after_results);
         (blocks, provenance, batch_reads, plan_batch)
     }
 
@@ -8807,7 +8828,20 @@ impl Agent {
         // input *is* what runs, so raw is what a hook should judge, and
         // filling there would put `with_schema_defaults` on the path of
         // every tool in the registry to buy nothing.
-        let staged = routed.then(|| crate::tool::with_schema_defaults(&tool.input_schema(), input));
+        let mut staged =
+            routed.then(|| crate::tool::with_schema_defaults(&tool.input_schema(), input));
+        // The same bytes must reach the hook and the outbox.
+        let mut review = None;
+        let mut refusal = tool.argument_refusal(input);
+        if let (Some(work), Some((args, _))) = (
+            cx.outbox.as_ref().and_then(|r| r.work.get()),
+            staged.as_mut(),
+        ) {
+            match work.prepare(name, args) {
+                Ok(check) => review = check,
+                Err(e) => refusal = Some(e.to_string()),
+            }
+        }
         // `judged_input`, not `judged`: further down, `judged` is a bool
         // meaning *whether this call reaches a judge at all*. Two
         // opposite senses of one word in one function is a thing a
@@ -8815,7 +8849,7 @@ impl Agent {
         let judged_input = staged.as_ref().map_or(input, |(args, _)| args);
 
         // A schema default says nothing about which fields the model named.
-        if let Some(reason) = tool.argument_refusal(input) {
+        if let Some(reason) = refusal {
             let content = format!("Blocked by policy: {reason}");
             emit(
                 events,
@@ -8957,6 +8991,7 @@ impl Agent {
                         // constant is not a fact about what this run read.
                         filled_defaults,
                     },
+                    review,
                 )
             });
             return match staging {

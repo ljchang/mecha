@@ -135,7 +135,7 @@ export class MailQueue {
     const known = new Map((this.rows ?? []).map((r) => [keyOf(r), r]));
     return (this.inbox ?? []).filter((r) => !this.hidden.has(keyOf(r))).map((r) => {
       const rec = known.get(keyOf(r));
-      return { ...r, reply_line: rec?.reply_line, reply_owed: rec?.reply_owed };
+      return { ...r, work: rec?.work, reply_line: rec?.reply_line, reply_owed: rec?.reply_owed };
     });
   });
 

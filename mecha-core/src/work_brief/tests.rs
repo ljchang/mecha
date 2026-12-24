@@ -237,11 +237,17 @@ async fn decline_is_a_button_and_a_started_fixture_survives_dismissal() -> Resul
     let store = Store::in_home(&dir);
     proposed(&store).await;
     let k = key("blue");
-    let approved = store.apply(&k, Act::Approve(brief()), None).await?;
-    let path = store.path(&k);
-    let mut wire = serde_json::to_value(&approved)?;
-    wire["status"] = json!("started");
-    fs::write(&path, serde_json::to_vec(&wire)?)?;
+    store.apply(&k, Act::Approve(brief()), None).await?;
+    store
+        .apply(
+            &k,
+            Act::Run(Run {
+                session_id: "mint".into(),
+                run_id: "oak".into(),
+            }),
+            None,
+        )
+        .await?;
     let untouched = store.apply(&k, Act::ThreadActedOn, None).await?;
     assert_eq!(untouched.status, Status::Started);
     assert!(untouched.approved.is_some());
@@ -417,6 +423,7 @@ async fn a_staged_draft_keeps_its_blanks_after_the_work_is_over() -> Result<()> 
         let mut stamped =
             outbox.stage_by_harness("mail__mail_reply", json!({"body_markdown":"At {{place}}"}))?;
         stamped.task_mail = Some(crate::outbox::TaskMail {
+            work: None,
             task: "task-7".into(),
             server: "mail".into(),
         });
@@ -923,6 +930,7 @@ async fn bindings_are_exact_and_the_task_stamp_also_guards_release() -> Result<(
     let outbox = OutboxStore::open(dir.join("outbox"))?;
     let mut draft = outbox.stage_by_harness("mail_reply", json!({"body_markdown":"{{place}}"}))?;
     draft.task_mail = Some(crate::outbox::TaskMail {
+        work: None,
         task: "task-7".into(),
         server: "mail".into(),
     });
@@ -1002,12 +1010,39 @@ async fn planning_without_an_offer_binds_early_and_never_invents_an_impression()
 }
 
 #[tokio::test]
+async fn edit_refuses_call_ids_like_propose_brief() -> Result<()> {
+    let dir = TestDir::new("work-source");
+    let store = Store::in_home(&dir);
+    let version = proposed(&store).await.version();
+    let err = store
+        .apply(
+            &key("blue"),
+            Act::Edit {
+                version,
+                brief: brief(),
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("owner, read or outreach"));
+    Ok(())
+}
+
+fn editable_brief() -> Brief {
+    let mut b = brief();
+    b.preview.blanks[0].source = Source::Owner;
+    b
+}
+
+#[tokio::test]
 async fn direct_changes_survive_a_revision_and_a_stale_agreement_fails() -> Result<()> {
     let dir = TestDir::new("mail-edits");
     let store = Store::in_home(&dir);
     let k = key("blue");
-    let offered = proposed(&store).await;
-    let mut edit = brief();
+    proposed(&store).await;
+    let offered = store.apply(&k, propose(editable_brief()), None).await?;
+    let mut edit = editable_brief();
     edit.steps.remove(1);
     edit.goes_to.as_mut().unwrap().addresses[0].address = "new@example.test".into();
     let edited = store
@@ -1020,7 +1055,7 @@ async fn direct_changes_survive_a_revision_and_a_stale_agreement_fails() -> Resu
             None,
         )
         .await?;
-    let mut revision = brief();
+    let mut revision = editable_brief();
     revision.preview.text = "From the new paper: {{count}} at {{place}}".into();
     // Echoing an edit back once must not release it on the next proposal.
     let echo = store.apply(&k, propose(edit.clone()), None).await?;
@@ -1198,7 +1233,7 @@ async fn the_same_proposal_after_an_owners_edit_changes_nothing() -> Result<()> 
     let store = Store::in_home(&dir);
     let k = key("blue");
     let version = proposed(&store).await.version();
-    let mut edit = brief();
+    let mut edit = editable_brief();
     edit.steps.pop();
     let edited = store
         .apply(
@@ -1214,5 +1249,76 @@ async fn the_same_proposal_after_an_owners_edit_changes_nothing() -> Result<()> 
     assert_eq!(again.version(), edited.version());
     assert_eq!(again.revisions, edited.revisions);
     assert_eq!(again.brief().unwrap().steps.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_ended_job_has_no_seed_and_a_new_plan_keeps_the_earlier_draft_guards() -> Result<()> {
+    for end in [Act::DropTask, Act::Deliverable("sent".into())] {
+        let dir = TestDir::new("fresh-plan");
+        let store = Store::in_home(&dir);
+        let k = key("blue");
+        proposed(&store).await;
+        store.record(&k, Act::Approve(brief()))?;
+        assert!(store.with_run(&k)?.is_none());
+        let first = store.record(
+            &k,
+            Act::Run(Run {
+                session_id: "cedar".into(),
+                run_id: "maple".into(),
+            }),
+        )?;
+        assert_eq!(store.with_run(&k)?.unwrap().item_id, first.item_id);
+        let out = OutboxStore::open(dir.join("outbox"))?;
+        let mut legacy =
+            out.stage_by_harness("mail_reply", json!({"body_markdown":"{{count}}"}))?;
+        store.record(&k, Act::Stage(legacy.id.clone()))?;
+        store.record(&k, end)?;
+        assert!(store.for_task("task-7")?.is_none());
+        let fresh = store.record(
+            &k,
+            Act::Plan {
+                session_id: "birch".into(),
+                take: false,
+            },
+        )?;
+        assert_ne!(fresh.item_id, first.item_id);
+        assert!(fresh.task_id.is_none() && fresh.brief().is_none() && fresh.runs.is_empty());
+        assert!(store
+            .for_run("task-7", true, Some("cedar"))?
+            .unwrap()
+            .ended());
+        assert!(store.check_release(&legacy, "{{count}}").is_err());
+        legacy.task_mail = Some(crate::outbox::TaskMail {
+            task: "task-7".into(),
+            server: "mail".into(),
+            work: Some(execution::Review {
+                item: first.item_id,
+                request: None,
+                done_when: None,
+                allowed: vec![],
+                outside: vec![],
+                blanks: vec!["other".into()],
+                located: vec![],
+            }),
+        });
+        assert!(store.check_release(&legacy, "{{OTHER}}").is_err());
+        assert_eq!(store.forget_task("task-7")?, 1);
+        assert!(store.check_release(&legacy, "{{other}}").is_err());
+        assert!(store.get(&k)?.is_some());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn unreadable_mail_stops_mail_runs_only_and_listing_skips_unstarted_bodies() -> Result<()> {
+    let dir = TestDir::new("brief-read");
+    let store = Store::in_home(&dir);
+    proposed(&store).await;
+    let k = key("blue");
+    fs::write(store.path(&k), br#"{"runs":[],"truncated"#)?;
+    assert!(store.with_run(&k)?.is_none());
+    assert!(store.for_run("task-7", true, None).is_err());
+    assert!(store.for_run("task-8", false, None)?.is_none());
     Ok(())
 }

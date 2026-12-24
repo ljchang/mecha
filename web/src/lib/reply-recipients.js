@@ -101,7 +101,7 @@ export function hasSavedRecipients(tool, args) {
 }
 
 export function canEditRecipients(draft) {
-  return draft.status === 'pending' && !draft.delivery_uncertain && isHeldReply(draft.tool, draft.args);
+  return !draft.work && draft.status === 'pending' && !draft.delivery_uncertain && isHeldReply(draft.tool, draft.args);
 }
 
 /** The editor shows full addresses. Reset puts the thread's list here

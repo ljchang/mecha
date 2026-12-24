@@ -59,7 +59,17 @@ brief.steps.splice(1,1);
 request('edit', {brief});
 const conflict = request('revise',{text:'Try a different paper'});
 assert.deepEqual(conflict.brief, brief);
-const agreed = request('agree');
+const agreed = {...conflict,status:'approved',agreed:true};
+const activeWork = request('start');
+now += 5000;
+const ready = request('view');
+const other = {account:'work',thread_id:'thr-hall'};
+work({thread:other,act:'plan'},now);
+now += 4000;
+const plan = structuredClone(work({thread:other,act:'view'},now));
+work({thread:other,act:'start'},now);
+now += 5000;
+const waitingFor = work({thread:other,act:'view'},now);
 for (const width of [390,420,1440]) {
   const rest = state => draw(state,false,width);
   assert.match(rest(offer), /Plan this/);
@@ -70,7 +80,30 @@ for (const width of [390,420,1440]) {
   }
   assert.match(rest(first), /Open plan/);
   assert.match(rest(agreed), /View brief/);
-  assert.match(rest({status:'started'}), /Work in progress/);
+  assert.match(rest(activeWork),/Working/);
+  assert.ok(rest({...activeWork,progress:{...activeWork.progress,run:'elm'}}).includes('#autopilot/run/elm'));
+  assert.match(rest(ready),/Draft ready/);
+  assert.match(rest(waitingFor),/Waiting on hall@example.test since/);
+  assert.match(draw(plan,true,width),/Start sends the listed request from work/);
+  for (const [state,label] of Object.entries({working:'Working',approve:'approve',tell:'answer',decide:'decide',do:'act',draft_ready:'Draft ready',done:'Done',failed:'Failed',stopped:'Stopped'})) {
+    const html=rest({status:'started',progress:{state,session:'oak',draft:state==='draft_ready'?'mint':null}});
+    assert.ok(html.includes(label));
+    assert.ok(html.includes('#autopilot/session/oak'));
+    if (state==='draft_ready') assert.ok(html.includes('#mail/drafts/mint'));
+  }
+  for (const data of [{status:'dropped',agreed:true},{status:'started',progress:{state:'done',session:'elm'}},{status:'dropped',progress:{state:'stopped',session:'elm'}}]) {
+    assert.match(rest(data),/Plan this/);
+  }
+  assert.doesNotMatch(rest(activeWork),/Plan this/);
+  const recovery = request => rest({status:'started',progress:{state:'failed',session:'elm',request,draft:'pine'}});
+  assert.match(recovery('retry'),/>Start</);
+  assert.match(recovery('uncertain'),/Check Sent/);
+  assert.match(recovery('uncertain'),/It was sent/);
+  assert.match(recovery('uncertain'),/It wasn.t sent/);
+  assert.doesNotMatch(recovery('uncertain'),/>Start</);
+  assert.match(recovery('sent'),/Continue/);
+  assert.match(rest({...first,broken:true}), /Drop plan/);
+  assert.match(render(Brief,{props:{brief:second.brief,filling:data,warned:true}}).body,/Start anyway/);
   for (const activity of ['Reading the thread','Looking in your mail','Writing the plan']) {
     const active = {status:'planning', busy:true, run:'this-turn', activity};
     for (const html of [rest(active),draw(active,true,width)]) {
@@ -94,7 +127,7 @@ for (const width of [390,420,1440]) {
   const open = draw(second,true,width);
   assert.equal(open.includes('Resize plan'), width === 1440);
   assert.equal(open.includes('phone'), width < 1200);
-  assert.match(open, /Nothing has been sent and nothing will be/);
+  assert.match(open, /You send the finished draft/);
   assert.doesNotMatch(open, /Show preview|thr-paper|reply_sent/);
   assert.ok(open.indexOf('Check preview') < open.indexOf('about sound'));
   assert.ok(open.indexOf('about sound') < open.indexOf('Check address'));
@@ -111,12 +144,12 @@ for (const width of [390,420,1440]) {
   assert.match(preview, /data link · you/);
   assert.match(preview, /tavi@example.test/);
   assert.match(preview, />Edit</);
-  assert.match(preview, />Agree</);
-  assert.doesNotMatch(preview, />Start<|>Revise</);
+  assert.match(preview, />Start</);
+  assert.doesNotMatch(preview, />Agree<|>Revise</);
   const final = draw(agreed,true,width);
   assert.doesNotMatch(final, />Edit<|>Agree<|>Fill blank</);
-  assert.match(final, /Starting the work comes next/);
-  assert.doesNotMatch(final, />Send<|>Start</);
+  assert.match(final, />Start</);
+  assert.doesNotMatch(final, />Send<|>Agree</);
   const ended = {...agreed, status:'dropped',agreed:true};
   assert.match(rest(ended), /View brief/);
   assert.match(draw(ended,true,width), /Work ended/);
