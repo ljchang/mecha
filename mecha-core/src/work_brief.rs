@@ -11,7 +11,8 @@
 //! thread and completion pointers 512, file paths 1,024, request bodies
 //! 8,000 and previews 16,000. A carried name is the original tamed name
 //! (120 ASCII characters). Addresses use the mail rule parser (254 bytes).
-//! Local IDs, tool names and blank names are ASCII tokens up to 128 bytes.
+//! Local IDs, tool names and blank names are ASCII tokens up to 64 bytes,
+//! the length the graph's log takes.
 //!
 //! One brief holds up to 32 recipients, 32 blanks, 12 steps of 400 characters
 //! and 12 requests, each subject to the carried file count and byte limits.
@@ -278,11 +279,11 @@ fn shown(field: &str, text: &str, max: usize) -> Result<()> {
 fn id(field: &str, value: &str) -> Result<()> {
     ensure!(
         !value.is_empty()
-            && value.len() <= 128
+            && value.len() <= 64
             && value
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
-        "Give {field} 1 to 128 ASCII letters, digits, '-' or '_'."
+        "Give {field} 1 to 64 ASCII letters, digits, '-' or '_'."
     );
     Ok(())
 }

@@ -1,4 +1,5 @@
 <script>
+  import { untrack } from 'svelte';
   import WatchProposal from './WatchProposal.svelte';
   import { features } from './features.svelte.js';
   import { refuses } from './features.js';
@@ -13,7 +14,7 @@
   // Accepting a proposal off a
   // one-line title is the failure this queue exists to prevent. The server
   // refuses an unread decision too — a greyed button is only a suggestion.
-  let { store = 'rules', onstore = () => {} } = $props();
+  let { store = 'rules', onstore = () => {}, single = null, onclose, ondecide } = $props();
 
   // Short enough to sit three-across on a phone. The store's own word for
   // itself ("rule proposals") comes from the API and heads the list.
@@ -57,14 +58,19 @@
     }
   }
 
-  loadStores();
+  $effect(() => { if (!single) loadStores(); });
   // Re-runs whenever the chip selection changes; `store` is a prop so a deep
   // link (#review/rules) lands on the right store with no extra plumbing.
   $effect(() => {
     store;
+    if (single) { untrack(() => open({ id: single })); return; }
     reading = null;
     loadList();
   });
+
+  function focusSingle(node) {
+    if (single) node.focus({ preventScroll: true });
+  }
 
   function pick(next) {
     if (next === store) return;
@@ -80,6 +86,7 @@
       if (!res.ok) throw new Error((await res.text()).trim());
       const card = await res.json();
       if (reading !== opened) return;
+      if (typeof card?.text !== 'string' || !card.text.trim()) throw new Error('Could not read this proposal.');
       if (store === 'proposedjobs' && card.id !== row.id) throw new Error('Proposal id changed.');
       reading = { row, text: card.text, card: store === 'proposedjobs' && card.edit ? card : null };
       error = null;
@@ -91,6 +98,7 @@
   }
 
   function back() {
+    if (single) return onclose();
     reading = null;
     sheet = null;
     reason = '';
@@ -117,6 +125,7 @@
       // The child's own first line: an accept can *apply* something —
       // a merge — and what it did is the child's to say.
       const out = JSON.parse(text);
+      if (single) return ondecide();
       toast = out.said || `${verb}ed`;
       setTimeout(() => (toast = null), 5000);
       error = null;
@@ -164,8 +173,10 @@
   </svg>
 {/snippet}
 
-<div class="page">
-  {#if !reading}
+<div class="page" class:single={!!single}>
+  {#if single && !reading}
+    <div role="status">{error ?? 'Reading proposal…'}</div>
+  {:else if !reading}
     <div class="chips">
       <!-- The entities store is the graph's: with the graph off its routes
            answer `feature_off`, so it is not offered. -->
@@ -214,7 +225,7 @@
   {:else}
     <div class="scroll">
       <div class="deckhead">
-        <button class="backbtn" onclick={back} aria-label="back">
+        <button class="backbtn" use:focusSingle onclick={back} aria-label="back">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6" /></svg>
         </button>
         <span class="dtitle">{reading.row.id}</span>
@@ -225,6 +236,7 @@
       {:else if reading.card}
         {#key reading.card.id}
           <WatchProposal card={reading.card} ondecide={(line) => {
+            if (single) return ondecide();
             toast = line;
             setTimeout(() => (toast = null), 5000);
             back();
@@ -294,7 +306,7 @@
             : 'Reject this proposal? The graph keeps no reason, so anything typed here is not stored.'}
         </div>
         {#if reasonKept}
-          <textarea
+          <textarea use:focusSingle
             class="editbox"
             rows="3"
             bind:value={reason}
@@ -319,6 +331,9 @@
 </div>
 
 <style>
+  .single .sheet { position: static; }
+  .single .scroll { padding: 10px 0; overflow: visible; }
+  .single .actionbar { padding: 6px 0; flex-wrap: wrap; }
   .page { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
   .chips { display: flex; gap: 8px; padding: 12px var(--gutter) 0; overflow-x: auto; }
   .chipbtn { flex-shrink: 0; display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 13px; background: var(--bg); border: 1px solid var(--accent-900); border-radius: var(--radius-chip); color: var(--text-muted); font-family: var(--mono); font-size: 12px; cursor: pointer; }

@@ -897,6 +897,11 @@ Records these wrote still load.
   you if the chat had read both private data and outside content before
   the sample, or if that history is unknown.
 
+- **Open asks in one place.** Autopilot’s **Needs you**, task cards
+  and `mecha asks` show questions, plans, drafts from unattended work
+  and pending proposals. Tick **Add what is waiting on me** on a
+  schedule or use `--list-asks` to include up to ten in the briefing.
+
 - **Work briefs keep named blanks out of outgoing mail.** Release stops
   before sending if a linked draft still shows a blank from its brief.
   The draft stays editable. Doctor names work items it cannot read.

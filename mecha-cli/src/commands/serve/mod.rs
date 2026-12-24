@@ -1371,6 +1371,7 @@ fn api() -> gate::Owned {
             Owner::Of(Feature::Tasks),
             axum::routing::post(board::task_parse),
         )
+        .at("/api/asks", Owner::Core, get(questions::asks))
         .at("/api/questions", Owner::Core, get(questions::list))
         // Tasks → Background: core, because triggers, follow-ups and the
         // machine's jobs are — the view opens with the board off.
@@ -2782,6 +2783,7 @@ mod tests {
             ("/api/proposals", Owner::Core),
             ("/api/proposals/{store}", Owner::ProposalStore),
             ("/api/chat/{key}/send", Owner::ChatKey),
+            ("/api/asks", Owner::Core),
             ("/api/questions", Owner::Core),
             ("/api/questions/dismiss", Owner::Core),
             ("/api/background", Owner::Core),

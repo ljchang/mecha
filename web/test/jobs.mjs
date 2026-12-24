@@ -88,6 +88,10 @@ registerHooks({
     return { format: 'module', shortCircuit: true, source: component.js.code };
   },
 });
+const { default: JobForm } = await import('../src/lib/JobForm.svelte');
+const checkbox = job => render(JobForm, { props: { job } }).body.match(/<input[^>]+>\s*<span[^>]*>Add what is waiting on me/)?.[0];
+t('a new schedule offers the list with the tick off', !!checkbox(null) && !checkbox(null).includes('checked'));
+t('editing keeps the saved tick', checkbox({ name: 'baskets', list_asks: true })?.includes('checked'));
 const { default: Card } = await import('../src/lib/WatchProposal.svelte');
 const draw = card => render(Card, { props: { card } }).body;
 const html = draw({ ...watch, reads: 'The check and job can read your mail.' });

@@ -344,6 +344,10 @@ pub struct Trigger {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub carry_last_answer: bool,
 
+    /// Append the harness's open asks at delivery only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub list_asks: bool,
+
     /// The proposal this job was accepted from, when a conversation proposed
     /// it (`job_proposal.rs`); absent on a job the owner wrote. It says
     /// whose words the prompt began as, and is kept through every later
@@ -509,6 +513,7 @@ impl Trigger {
             notify: None,
             serves: None,
             carry_last_answer: false,
+            list_asks: false,
             proposal: None,
             accepted_by: None,
             prompt_taint: None,
@@ -875,6 +880,10 @@ pub struct RunRecord {
         deserialize_with = "retry::optional"
     )]
     pub quiet_token: Option<bool>,
+    /// The bounded, already rendered delivery footer for Results. No ask
+    /// records, answers or pointers. Never part of the transcript or carry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_briefing: Option<String>,
     /// The original fire is attempt one, implicit on old and ordinary rows.
     #[serde(
         default,
@@ -920,6 +929,7 @@ impl RunRecord {
             carry_error: None,
             question_id: None,
             quiet_token: None,
+            ask_briefing: None,
             attempt: None,
             retry: None,
         }
@@ -1910,7 +1920,14 @@ mod tests {
     fn carrying_is_off_unless_the_file_says_so_and_an_old_ledger_row_still_loads() {
         let t = daily_7am("morning");
         assert!(!t.carry_last_answer);
+        assert!(!t.list_asks);
         let text = toml::to_string(&t).unwrap();
+        assert!(!text.contains("list_asks"));
+        assert!(
+            toml::from_str::<Trigger>(&format!("{text}list_asks = true\n"))
+                .unwrap()
+                .list_asks
+        );
         assert!(
             !text.contains("carry_last_answer"),
             "an unset switch is not written"
