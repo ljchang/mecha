@@ -661,7 +661,7 @@ choices can make the choice carry something.
   A missing account is reported. An older build counts an unfamiliar
   word as unknown. These are separate from inbox `classified` and
   mecha's own `replied`. The outbox writes `message_sent` for a released
-  new-message deliverable. A nudge still needs its own event.
+  new-message deliverable. A released reminder records `nudged`.
   One reply wait holds the requests. Answers in one check share a run.
   While a blank needs an answer, the run leaves the draft unstaged and
   waits on the remaining people with their original deadlines. Only the
@@ -707,9 +707,11 @@ choices can make the choice carry something.
   gains no word for it. No product the research found draws the two
   apart.
 - **A nudge is fixed wording, staged like any other draft** (W17).
-  No model writes it, and it still waits for the owner's release:
-  nothing here is sent without one. So a job that needs a reminder
-  costs a third act.
+  At the deadline, **Draft a reminder** stages one reply per silent
+  person named in the question. Each answers the original request
+  and goes to that person alone. Rejecting it restores the question.
+  Only the owner's release renews the deadline. There is no second
+  reminder for that request.
 - **The reply to the sender is always the owner's release.** The person
   who wrote the message is the one recipient an injection wants.
 - **The aim is two acts per job**: Start, and sending the finished
@@ -1122,7 +1124,7 @@ that design, it says so, and it is built once.
    one open task to a thread. Start is the owner's tap. Work done or a
    staged reply brings it back, as does a missed date, once. Sending,
    recording an outside reply or dropping the task ends the obligation.
-   The holding reply and nudge remain later work.
+   The holding reply remains later work.
 9. **Projects**: create, rank, label by structure, the project's view,
    the checklist layout. With them, the `list-item` shape, and the log
    lines for a label applied and corrected.
@@ -1171,7 +1173,8 @@ its own pull request:
 5. **Built. Start sends up to twelve reviewed requests.** Each has
    its own receipt, recovery, clock and first answer. One task claims
    the wake. The row names who answered and who is still to answer.
-6. **The nudge**, as a staged draft in fixed wording (W17).
+6. **Built. Draft a reminder** stages fixed wording for the owner to
+   release (W17). The same thread stays open for the answer.
 
 **Three rulings of 2026-12-20 set what three of these steps build.** The
 planning step draws the brief as §9.1 marks it by field: §6's warning on

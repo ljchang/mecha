@@ -159,7 +159,7 @@
     <div class="bar">
       {#if progress}
         <a href={runHref(progress)}>{progressLabel(progress)}</a>
-        {#if progress.draft}<a href={'#mail/drafts/'+encodeURIComponent(progress.draft)}>Review</a>{/if}
+        {#if progress.draft}<a href={'#mail/drafts/'+encodeURIComponent(progress.draft)}>{progress.reminder ? 'Review reminder' : 'Review'}</a>{/if}
         <a href={'#chat/'+encodeURIComponent(progress.session)}>Transcript</a>
         {#if ended}
           <button disabled={waiting} onclick={() => act('plan')}>Plan this</button>

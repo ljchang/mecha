@@ -262,6 +262,7 @@ impl Item {
             }
         }
         Ok(Review {
+            reminder: None,
             item: self.item_id.clone(),
             request: None,
             done_when: Some(b.done_when.id.clone()),
@@ -330,6 +331,8 @@ fn addresses(args: &Value) -> Result<Vec<String>> {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Review {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder: Option<crate::wait::Reminder>,
     pub item: String,
     pub request: Option<String>,
     pub done_when: Option<String>,
@@ -347,6 +350,9 @@ impl Review {
         held: Option<&Value>,
         accepted: &[String],
     ) -> Result<()> {
+        if let Some(r) = &self.reminder {
+            return r.check(draft, held, self);
+        }
         ensure!(
             self.request.is_none(),
             "A planned request can only go with Start."
@@ -839,6 +845,7 @@ impl Request {
                 task: item.task_id.clone().context("Missing task.")?,
                 server: tool.mcp_server().context("Missing server.")?.into(),
                 work: Some(Review {
+                    reminder: None,
                     item: item.item_id.clone(),
                     request: Some(self.id.clone()),
                     done_when: None,

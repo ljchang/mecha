@@ -316,7 +316,9 @@ impl Survey {
         let drafts: Vec<_> = drafts
             .into_iter()
             .filter(|d| {
-                d.author() == Author::Model
+                (d.author() == Author::Model
+                    || (d.author() == Author::Harness
+                        && d.work_review().is_some_and(|r| r.reminder.is_some())))
                     && (d.status == "pending") != history
                     && (d.session_id.is_some() || d.task_mail.is_some())
             })

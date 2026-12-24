@@ -3,9 +3,12 @@
 //! question lock comes first, as it does when answering a task question.
 
 mod outreach;
+mod reminder;
 mod reply;
 pub(crate) use outreach::people_line;
 use outreach::Outreach;
+pub use reminder::Reminder;
+use reminder::REMIND;
 pub use reply::pointer as valid_mail_pointer;
 pub use reply::{Arrival, Arrivals, MailRoute, Reply, ARRIVALS};
 
@@ -786,7 +789,7 @@ impl Wait {
             trigger: None,
             resume: Resume::Background,
         };
-        self.deadline_question(&mut q);
+        self.deadline_question(&mut q, now);
         q
     }
 }
@@ -1080,6 +1083,7 @@ impl WorkflowStore {
         let released = old.wakes > 0 && owner_released(listed, old);
         let _lock = questions.lock()?;
         let mut mailed = vec![];
+        let mut nudges = vec![];
         let mut other = vec![];
         let mut claim = None;
         let mut publish = false;
@@ -1142,6 +1146,7 @@ impl WorkflowStore {
                 wait.wakes = 0;
             }
 
+            wait.legacy_request(task, now)?;
             // A held or not-yet-due program supplied no new evidence.
             if wait.planned() {
                 let pending: BTreeSet<_> = wait
@@ -1151,6 +1156,12 @@ impl WorkflowStore {
                     .map(|e| e.draft.clone())
                     .collect();
                 wait.refresh_release(task);
+                for e in &mut wait.outreach {
+                    if let Some(nudge) = e.refresh_reminder()? {
+                        nudges.push(nudge);
+                    }
+                }
+                wait.summarize();
                 mailed.extend(
                     wait.outreach
                         .iter()
@@ -1219,6 +1230,15 @@ impl WorkflowStore {
             });
             Ok(())
         })?;
+        for n in nudges {
+            self.log_event(
+                &n.draft,
+                &n.thread,
+                crate::mail_events::NUDGED,
+                n.message.as_deref(),
+                n.at,
+            );
+        }
         if !mailed.is_empty() {
             self.log_mail(&updated, &mailed, false, now)
         }
@@ -1411,7 +1431,7 @@ impl WorkflowStore {
 }
 
 fn choice(q: &Question, answer: &str) -> Result<&'static str> {
-    [KEEP, GO, CONTINUE, STOP]
+    [KEEP, GO, CONTINUE, REMIND, STOP]
         .into_iter()
         .find(|s| s.eq_ignore_ascii_case(answer.trim()) && q.options.iter().any(|o| o == s))
         .with_context(|| format!("Choose one of {}", q.options.join(" | ")))
@@ -1437,7 +1457,7 @@ fn apply_answer(w: &mut Workflow, q: &Question, now: DateTime<Utc>) -> Result<()
     wait.state = State::Waiting;
     let decision = choice(q, q.answer.as_deref().context("Missing wait answer")?)?;
     if decision != STOP && !wait.targets.is_empty() {
-        return wait.decide(decision, now);
+        return wait.decide(q, decision, now);
     }
     match decision {
         KEEP => {

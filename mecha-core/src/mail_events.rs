@@ -40,6 +40,7 @@ pub const REPLY_RETURNED: &str = "reply_returned";
 pub const REPLY_SENT: &str = "reply_sent";
 pub const REPLY_DROPPED: &str = "reply_dropped";
 pub const MESSAGE_SENT: &str = "message_sent";
+pub const NUDGED: &str = "nudged";
 pub const REQUEST_SENT: &str = "request_sent";
 pub const ANSWER_ARRIVED: &str = "answer_arrived";
 
@@ -208,6 +209,7 @@ pub struct Counts {
     pub reply_events: BTreeMap<String, usize>,
     pub message_sent: usize,
     pub request_sent: usize,
+    pub nudged: usize,
     pub answer_arrived: usize,
     pub unreadable: usize,
     /// Subset of unreadable request and answer events missing their mailbox.
@@ -263,6 +265,7 @@ impl Kept {
                     *c.reply_events.entry(line.event.clone()).or_default() += 1;
                 }
                 MESSAGE_SENT => c.message_sent += 1,
+                NUDGED => c.nudged += 1,
                 REQUEST_SENT => c.request_sent += 1,
                 ANSWER_ARRIVED => c.answer_arrived += 1,
                 _ => c.unknown_events += 1,
@@ -328,7 +331,7 @@ impl Store {
         for line in lines {
             if matches!(
                 line.event.as_str(),
-                REQUEST_SENT | ANSWER_ARRIVED | MESSAGE_SENT
+                REQUEST_SENT | ANSWER_ARRIVED | MESSAGE_SENT | NUDGED
             ) {
                 anyhow::ensure!(
                     line.account
@@ -369,7 +372,7 @@ impl Store {
                 Ok(line)
                     if matches!(
                         line.event.as_str(),
-                        REQUEST_SENT | ANSWER_ARRIVED | MESSAGE_SENT
+                        REQUEST_SENT | ANSWER_ARRIVED | MESSAGE_SENT | NUDGED
                     ) && line.account.as_deref().is_none_or(|s| s.trim().is_empty()) =>
                 {
                     kept.missing_account += 1;
@@ -472,6 +475,8 @@ mod tests {
         let (_dir, store) = store();
         let mut line = Line::replied(None, "thread", "model", false, "item", "now");
         line.event = MESSAGE_SENT.into();
+        assert!(store.append(std::slice::from_ref(&line)).is_err());
+        line.event = NUDGED.into();
         assert!(store.append(std::slice::from_ref(&line)).is_err());
         line.event = REQUEST_SENT.into();
         assert!(store.append(&[line]).is_err());

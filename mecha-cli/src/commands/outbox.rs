@@ -1612,6 +1612,10 @@ async fn release_request(
 /// chosen (`open_store`).
 fn log_reply(store: &OutboxStore, item: &OutboxItem, configured: Option<&Path>) {
     use mecha_core::mail_events::{reply_target, Line};
+    // The reply watch records a nudge when it renews this person's deadline.
+    if item.work_review().is_some_and(|w| w.reminder.is_some()) {
+        return;
+    }
     if item
         .work_review()
         .is_some_and(|r| r.request.is_none() && r.outside.is_empty())
@@ -2876,6 +2880,7 @@ mod tests {
             task: "task-oak".into(),
             server: "mail".into(),
             work: Some(Review {
+                reminder: None,
                 item: "oak".into(),
                 request: Some("room".into()),
                 done_when: None,

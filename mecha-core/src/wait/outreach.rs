@@ -13,6 +13,10 @@ pub(super) struct Outreach {
     pub checked: Option<Check>,
     pub problems: u8,
     pub without: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder: Option<String>,
+    #[serde(default)]
+    pub nudged: bool,
     pub question: Option<String>,
 }
 
@@ -29,7 +33,9 @@ impl Outreach {
             .is_none_or(|c| c.result == ResultOfCheck::CannotCheck)
     }
     fn ask(&self, now: DateTime<Utc>) -> bool {
-        self.silent() && (self.deadline <= now || self.problems >= PROBLEM_CHECKS)
+        self.silent()
+            && (self.reminder.is_none() || self.nudged)
+            && (self.deadline <= now || self.problems >= PROBLEM_CHECKS)
     }
 }
 
@@ -158,17 +164,18 @@ impl Wait {
     // add another recipient to an owner decision.
     pub(super) fn deadline_due(&mut self, now: DateTime<Utc>) -> bool {
         if self.question.is_none() {
+            let eligible = self.outreach.iter().any(|e| e.can_remind(now));
             self.targets = self
                 .outreach
                 .iter()
-                .filter(|e| e.ask(now))
+                .filter(|e| e.ask(now) && (!eligible || e.can_remind(now)))
                 .map(|e| e.draft.clone())
                 .collect();
         }
         !self.targets.is_empty()
     }
 
-    pub(super) fn deadline_question(&self, q: &mut Question) {
+    pub(super) fn deadline_question(&self, q: &mut Question, now: DateTime<Utc>) {
         let rows: Vec<_> = self
             .outreach
             .iter()
@@ -184,16 +191,25 @@ impl Wait {
             format!("No answer from {who}. What should happen next?")
         };
         q.options = [KEEP, CONTINUE, STOP].map(String::from).into();
+        if rows.iter().all(|e| e.can_remind(now)) {
+            q.options.insert(1, REMIND.into());
+        }
     }
 
-    pub(super) fn decide(&mut self, choice: &str, now: DateTime<Utc>) -> Result<()> {
+    pub(super) fn decide(&mut self, q: &Question, choice: &str, now: DateTime<Utc>) -> Result<()> {
         for e in self
             .outreach
             .iter_mut()
             .filter(|e| self.targets.contains(&e.draft) && e.silent())
         {
             e.problems = 0;
-            if choice == KEEP {
+            if choice == REMIND {
+                e.remind(
+                    q.task_id.as_deref().context("No reminder task.")?,
+                    &self.session,
+                    &q.id,
+                )?;
+            } else if choice == KEEP {
                 e.deadline = e
                     .reply
                     .deadline(now)

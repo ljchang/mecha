@@ -318,6 +318,14 @@ impl Progress {
                     };
                     return Ok(p);
                 }
+                if let Some(wait) = &w.wait {
+                    if let Some(id) = wait.pending_reminder(drafts)? {
+                        p["state"] = json!("approve");
+                        p["reminder"] = json!(true);
+                        p["draft"] = json!(id);
+                        return Ok(p);
+                    }
+                }
             }
             let mut pending = None;
             for id in item.drafts.iter().rev() {

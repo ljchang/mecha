@@ -100,6 +100,9 @@ for (const width of [390,420,1440]) {
     assert.match(rest(data),/Plan this/);
   }
   assert.doesNotMatch(rest(activeWork),/Plan this/);
+  const reminder = rest({status:'started',progress:{state:'approve',session:'oak',draft:'leaf',reminder:true}});
+  assert.match(reminder, /#mail\/drafts\/leaf[^>]*>Review reminder</);
+  assert.doesNotMatch(reminder, />Send</);
   const recovery = request => rest({status:'started',progress:{state:'failed',session:'elm',request,draft:'pine',address:'bo@example.test',person:'Bo'}});
   assert.match(recovery('retry'),/>Try again</);
   assert.match(recovery('retry'),/>Bo<.*bo@example.test/);

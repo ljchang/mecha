@@ -184,6 +184,12 @@ fixed until the owner answers or a reply changes it. Keep waiting
 renews only their clocks. Go on leaves their blanks for the owner.
 Stop ends the whole wait.
 
+**Draft a reminder sends nothing.** Offer it once a check finds no
+answer by the deadline. Stage a separate reply to each person shown.
+Keep checking while the owner reviews it. Rejection returns to the
+question. A release renews only that clock and ends the offer for
+that request. The first answer still earns the same single wake.
+
 A deadline raises one question in the question store, in harness words, on
 the task: what it was waiting for, since when, and three answers: keep
 waiting, go on without it, stop. The question is what the owner already

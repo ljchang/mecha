@@ -110,10 +110,10 @@ enum Release {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct Thread {
-    account: String,
-    thread_id: String,
-    message_id: String,
+pub(super) struct Thread {
+    pub(super) account: String,
+    pub(super) thread_id: String,
+    pub(super) message_id: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -121,13 +121,13 @@ pub struct Reply {
     pub from: String,
     days: u64,
     zone: Option<String>,
-    root: PathBuf,
+    pub(super) root: PathBuf,
     pub(super) server: String,
     release: Release,
-    thread: Option<Thread>,
+    pub(super) thread: Option<Thread>,
     pub(super) answer: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    seen: BTreeSet<String>,
+    pub(super) seen: BTreeSet<String>,
     #[serde(default)]
     pub(super) count: usize,
 }
@@ -367,21 +367,62 @@ impl Wait {
         w.bind_reply(task, Some(route))?;
         let item = OutboxStore::open(&route.root)?.item(draft)?;
         let review = item.work_review().context("Missing planned request.")?;
+        w.track_request(review)?;
+        Ok(w)
+    }
+
+    fn track_request(&mut self, review: &crate::work_brief::execution::Review) -> Result<()> {
         let request = review.request.clone().context("Missing request row.")?;
-        w.outreach.push(Outreach {
+        let reply = self.reply.take().context("No reply watch.")?;
+        self.outreach.push(Outreach {
             item: review.item.clone(),
             request,
-            name: from.into(),
-            draft: draft.into(),
-            reply: w.reply.take().context("No reply watch.")?,
-            since: w.since,
-            deadline: w.deadline,
-            checked: None,
-            problems: 0,
+            name: reply.from.clone(),
+            draft: self.what.clone(),
+            reply,
+            since: self.since,
+            deadline: self.deadline,
+            checked: self.checked.clone(),
+            problems: self.problem_checks,
             without: false,
+            reminder: None,
+            nudged: false,
             question: None,
         });
-        Ok(w)
+        Ok(())
+    }
+
+    // Before a deadline needs the new choices, an older planned reply
+    // still polls exactly as saved. Never promote a model's own wait.
+    pub(super) fn legacy_request(&mut self, task: &str, now: DateTime<Utc>) -> Result<()> {
+        if self.kind != Kind::Reply
+            || self.deadline > now
+            || self.observed
+            || self.go_ahead
+            || self.question.is_some()
+        {
+            return Ok(());
+        }
+        if let Some(reply) = self.reply.as_ref().filter(|r| r.watching() && r.count == 0) {
+            let draft = OutboxStore::at(reply.root.clone())
+                .item_exact(&self.what)?
+                .context("Missing original mail draft.")?;
+            if let Some(review) = draft
+                .work_review()
+                .filter(|r| r.request.is_some() && draft.author() == Author::Harness)
+            {
+                ensure!(
+                    draft.session_id.as_ref() == Some(&self.session)
+                        && draft
+                            .task_mail
+                            .as_ref()
+                            .is_some_and(|m| m.task == task && m.server == reply.server),
+                    "Wrong request task."
+                );
+                self.track_request(review)?;
+            }
+        }
+        Ok(())
     }
     pub(crate) fn bind_reply(&mut self, task: &str, route: Option<&MailRoute>) -> Result<()> {
         let Some(reply) = &mut self.reply else {
@@ -696,7 +737,7 @@ impl WorkflowStore {
         answered: bool,
         now: DateTime<Utc>,
     ) {
-        use crate::mail_events::{Line, Store, ANSWER_ARRIVED, REQUEST_SENT};
+        use crate::mail_events::{ANSWER_ARRIVED, REQUEST_SENT};
         let Some(t) = &r.thread else { return };
         let (event, message, at) = if answered {
             (ANSWER_ARRIVED, r.answer.as_ref(), now)
@@ -704,6 +745,18 @@ impl WorkflowStore {
             (REQUEST_SENT, Some(&t.message_id), since)
         };
         let Some(message) = message else { return };
+        self.log_event(id, t, event, Some(message), at)
+    }
+
+    pub(super) fn log_event(
+        &self,
+        id: &str,
+        t: &Thread,
+        event: &str,
+        message: Option<&str>,
+        at: DateTime<Utc>,
+    ) {
+        use crate::mail_events::{Line, Store};
         let log = match self.root.parent() {
             Some(home) if self.root.ends_with("workflows") => Store::in_home(home),
             _ => Store::in_home(&self.root),
@@ -716,7 +769,7 @@ impl WorkflowStore {
             at: at.to_rfc3339(),
             account: Some(t.account.clone()),
             thread_id: t.thread_id.clone(),
-            message_id: Some(message.clone()),
+            message_id: message.map(String::from),
             outbox_item: Some(id.to_owned()),
             arrived_at: None,
             bucket: None,
@@ -1001,6 +1054,7 @@ mod tests {
     fn planned_mail_wakes_only_for_the_address_on_its_receipt() {
         let mut c = Case::new("mail_send");
         let review = crate::work_brief::execution::Review {
+            reminder: None,
             item: "fern".into(),
             request: Some("room".into()),
             done_when: None,
@@ -1232,7 +1286,7 @@ mod tests {
             let draft=c.out.stage_as(Author::Harness,"mail_send",OutboxKind::Message,
                 json!({"to":to,"account":"work","subject":"Room","body_markdown":"Which room?"}),
                 crate::agent::unknown_taint(),Provenance{session_id:Some("chat".into()),..Default::default()},None,
-                Some(TaskMail{task:TASK.into(),server:"mail".into(),work:Some(Review{
+                Some(TaskMail{task:TASK.into(),server:"mail".into(),work:Some(Review {reminder:None,
                     item:"fern".into(),request:Some(name.into()),done_when:None,allowed:vec![to.clone()],outside:vec![],blanks:vec![],located:vec![]
                 })})).unwrap();
             let mut next = Wait::planned_request(TASK, "chat", &c.route, &draft.id, &to).unwrap();
@@ -1472,5 +1526,193 @@ mod tests {
         assert_eq!(w.line(), "Cy answered. Waiting for Ana and Bo.");
         assert!(w.outreach[0].unread() && w.outreach[1].unread());
         assert!(w.outreach[2].reply.answer.is_some());
+    }
+
+    #[test]
+    fn reminder_is_staged_once_per_silent_person_and_rejection_asks_again() {
+        let mut c = group(3);
+        let claim = c.scan(&[1], false).unwrap();
+        c.consume(claim);
+        c.store
+            .update(TASK, |w| {
+                for e in &mut w.wait.as_mut().unwrap().outreach {
+                    e.deadline = c.now;
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(c.scan(&[1], false).is_none());
+        let q = c.ask();
+        assert!(q.options.iter().any(|s| s == "Draft a reminder"));
+        let before = c.saved();
+        c.store
+            .answer_wait(&c.questions, &q.id, "Draft a reminder", c.now)
+            .unwrap();
+        // Reopen the same durable decision after a lost workflow write.
+        c.store
+            .update(TASK, |w| {
+                w.wait = Some(before);
+                Ok(())
+            })
+            .unwrap();
+        assert!(c.pass().is_none());
+        assert!(c.saved().pending_reminder(&c.out).unwrap().is_some());
+        assert!(c.pass().is_none());
+        let drafts: Vec<_> = c
+            .out
+            .items_strict()
+            .unwrap()
+            .into_iter()
+            .filter(|d| d.tool == "mail_reply")
+            .collect();
+        assert_eq!(drafts.len(), 2);
+        assert!(c.questions.open_items().unwrap().is_empty());
+        for d in &drafts {
+            assert_eq!(d.author(), Author::Harness);
+            assert_eq!(d.status, "pending");
+            assert!(d.delivery_attempts.is_empty());
+            let (i, to) = match d.args["thread_id"].as_str().unwrap() {
+                "thread0" => (0, "Ana@example.test"),
+                "thread2" => (2, "Cy@example.test"),
+                _ => panic!("wrong thread"),
+            };
+            assert_eq!(
+                d.args,
+                json!({"account":"work","thread_id":format!("thread{i}"),"message_id":format!("out{i}"),
+                "reply_all":false,"from_only":false,"body_markdown":"Hello,\n\nI wanted to check whether you had a chance to look at my message below. Thank you."})
+            );
+            let review = d.work_review().unwrap();
+            let held = json!({"to":[to],"cc":[]});
+            review.check(d, Some(&held), &[]).unwrap();
+            for list in [
+                None,
+                Some(json!({"to":["extra@example.test"]})),
+                Some(json!({"to":[to],"cc":["extra@example.test"]})),
+            ] {
+                assert!(review
+                    .check(d, list.as_ref(), &["extra@example.test".into()])
+                    .is_err());
+            }
+            for (k, value) in [
+                ("body_markdown", json!("changed")),
+                ("reply_all", json!(true)),
+                ("bcc", json!("extra@example.test")),
+                ("message_id", json!("new")),
+            ] {
+                let mut edited = d.clone();
+                edited.args[k] = value;
+                assert!(review.check(&edited, Some(&held), &[]).is_err());
+            }
+            let mut changed = d.clone();
+            changed.args_before["thread_id"] = json!("moved");
+            assert!(review.check(&changed, Some(&held), &[]).is_err());
+            changed.args["thread_id"] = json!("moved");
+            changed.args["body_markdown"] = json!("changed");
+            changed.args_before = changed.args.clone();
+            assert!(review.check(&changed, Some(&held), &[]).is_err());
+            if i == 0 {
+                c.out
+                    .resolve(&d.id, "rejected", None, Actor::Owner)
+                    .unwrap();
+            } else {
+                c.out.begin_delivery(&d.id).unwrap();
+                c.out
+                    .resolve_with_receipt(
+                        &d.id,
+                        "sent",
+                        None,
+                        None,
+                        Actor::Owner,
+                        Some(MailReceipt {
+                            account: "work".into(),
+                            thread_id: "thread2".into(),
+                            message_id: "again".into(),
+                            recipients: vec![to.into()],
+                        }),
+                    )
+                    .unwrap();
+            }
+        }
+        c.pass();
+        assert!(c.saved().outreach[2].deadline > c.now);
+        assert_eq!(
+            c.saved().outreach[2]
+                .reply
+                .thread
+                .as_ref()
+                .unwrap()
+                .thread_id,
+            "thread2"
+        );
+        let q = c.ask();
+        assert!(q.question.contains("Ana") && !q.question.contains("Cy"));
+        assert!(q.options.iter().any(|s| s == "Draft a reminder"));
+        c.store
+            .answer_wait(&c.questions, &q.id, CONTINUE, c.now)
+            .unwrap();
+        let claim = c.pass().unwrap();
+        c.consume(claim);
+        c.now += Duration::days(10);
+        c.scan(&[], false);
+        let q = c.ask();
+        assert!(q.question.contains("Cy") && !q.options.iter().any(|s| s == "Draft a reminder"));
+        let log = crate::mail_events::Store::in_home(&c.dir);
+        assert_eq!(
+            log.load()
+                .unwrap()
+                .lines
+                .iter()
+                .filter(|l| l.event == "nudged"
+                    && l.account.as_deref() == Some("work")
+                    && l.thread_id == "thread2")
+                .count(),
+            1
+        );
+        assert!(!std::fs::read_to_string(log.path())
+            .unwrap()
+            .contains("Hello"));
+    }
+
+    #[test]
+    fn reminder_review_does_not_hold_up_an_answer() {
+        let mut c = group(1);
+        c.now += Duration::days(10);
+        c.scan(&[], false);
+        let q = c.ask();
+        c.store
+            .answer_wait(&c.questions, &q.id, REMIND, c.now)
+            .unwrap();
+        let claim = c.scan(&[0], false).unwrap();
+        c.consume(claim);
+        assert!(!c.row().waiting());
+        assert!(c
+            .out
+            .items_strict()
+            .unwrap()
+            .iter()
+            .any(|d| d.tool == "mail_reply" && d.delivery_attempts.is_empty()));
+    }
+    #[test]
+    fn reminder_also_follows_an_old_single_request_receipt() {
+        let mut c = group(1);
+        c.store
+            .update(TASK, |w| {
+                let wait = w.wait.as_mut().unwrap();
+                wait.reply = Some(wait.outreach.pop().unwrap().reply);
+                wait.deadline = c.now;
+                wait.checked = Some(Check {
+                    at: c.now,
+                    result: ResultOfCheck::NotYet,
+                });
+                Ok(())
+            })
+            .unwrap();
+        assert!(c.pass().is_none());
+        let q = c.ask();
+        assert!(q.options.iter().any(|o| o == REMIND));
+        c.store
+            .answer_wait(&c.questions, &q.id, REMIND, c.now)
+            .unwrap();
+        assert!(c.saved().pending_reminder(&c.out).unwrap().is_some());
     }
 }

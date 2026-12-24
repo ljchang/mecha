@@ -2956,8 +2956,8 @@ fn events_text(c: &mecha_core::mail_events::Counts) -> String {
     }
     let _ = writeln!(
         out,
-        "requests sent  {}\nanswers arrived  {}\nmessages sent  {}",
-        c.request_sent, c.answer_arrived, c.message_sent
+        "requests sent  {}\nreminders sent  {}\nanswers arrived  {}\nmessages sent  {}",
+        c.request_sent, c.nudged, c.answer_arrived, c.message_sent
     );
     if c.unknown_events > 0 {
         let _ = writeln!(

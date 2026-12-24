@@ -7810,6 +7810,14 @@ original clocks. A poll still reads from release, so a reply during
 the run is seen next time. Keep one question per thread for other
 messages. A deadline decision names a fixed set of drafts.
 
+**A reminder needs a separate release.** The deadline answer stages
+fixed text against the original outgoing message. Bind the draft to
+the request and question so replay after a crash finds the same draft.
+Check the reviewed address alone under the delivery lock. A rejection
+reopens the question. A confirmed release records `nudged` with the
+account and renews the deadline. Keep the original start of the scan
+or a reply during review could disappear.
+
 **Only the harness can read arrival metadata.** `mecha/mail/arrivals` is a
 first-party RPC outside the model's tool list. The check child opens the
 pinned server, without code mode, a model or a seat. It shares the custom
