@@ -32,11 +32,29 @@ async function ask(path, body = {}) {
   return said;
 }
 
+// One question to the passkey at a time, and none left behind. A password
+// manager's extension stands in for the browser's own function, and may
+// leave a question of its own open after answering, which then refuses the
+// next one. Ending the signal takes that one back too.
+let asking = null;
+async function passkey(ask) {
+  if (asking) asking.abort();
+  const mine = new AbortController();
+  asking = mine;
+  try {
+    return await ask(mine.signal);
+  } finally {
+    mine.abort();
+    if (asking === mine) asking = null;
+  }
+}
+
 // The passkey's answer to a challenge the vault gave over one thing.
 async function answer({ challenge, host }) {
-  const made = await navigator.credentials.get({
+  const made = await passkey((signal) => navigator.credentials.get({
+    signal,
     publicKey: { challenge: decode(challenge), rpId: host, userVerification: "required" },
-  });
+  }));
   return ask("/api/finish", {
     challenge,
     signed: {
@@ -52,7 +70,8 @@ const sign = async (act) => answer(await ask("/api/begin", act));
 
 async function enrol(code, name) {
   const { challenge, host } = await ask("/api/enrol/begin", { code, name });
-  const made = await navigator.credentials.create({
+  const made = await passkey((signal) => navigator.credentials.create({
+    signal,
     publicKey: {
       challenge: decode(challenge),
       rp: { id: host, name: "mecha vault" },
@@ -65,7 +84,7 @@ async function enrol(code, name) {
       authenticatorSelection: { residentKey: "required", userVerification: "required" },
       attestation: "none",
     },
-  });
+  }));
   await ask("/api/enrol/finish", {
     challenge,
     enrolment: {
@@ -326,11 +345,11 @@ function approve(entry) {
 }
 
 // One the site list has no place for: a token, or a code's key.
-function entryCard(entry) {
+function entryCard(entry, whole = true) {
   const card = element("div", "", "card");
   card.append(element("pre", entry.says));
   if (entry.cannot) card.append(element("p", `It cannot be approved: ${entry.cannot}`, "why"));
-  if (!entry.approved && !entry.cannot) card.append(approve(entry));
+  if (whole && !entry.approved && !entry.cannot) card.append(approve(entry));
   card.append(button("Remove", async () => {
     const { handle, shown } = entry;
     await sign({ act: "remove", handle, shown });
@@ -361,7 +380,8 @@ function siteCard({ site, says, shown }) {
 }
 
 function unfinished(entry, name) {
-  const card = entryCard(entry);
+  // Setting it up approves it. Approved alone it would be for no site.
+  const card = entryCard(entry, false);
   card.prepend(element("p", "Only its password is here. It is not set up yet.", "why"));
   card.append(button("Finish setting up", async () => edit(name), "main"));
   return card;
@@ -406,7 +426,10 @@ async function run(act) {
   try {
     await act();
   } catch (e) {
-    say(e.name === "NotAllowedError" ? "The passkey was not used." : e.message, true);
+    const pending = e.name === "OperationError" && /pending/i.test(e.message);
+    if (e.name === "NotAllowedError") say("The passkey was not used.", true);
+    else if (pending) say("Another passkey question is open in this browser, often a password manager's. Reload the page, or use a private window, where extensions are off.", true);
+    else say(e.message, true);
   } finally {
     busy = false;
   }

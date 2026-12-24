@@ -37,7 +37,7 @@
       <p id="live-says" aria-live="polite"></p>
       <canvas id="screen" width="390" height="640" aria-label="The site, as its browser shows it. Tap to click."></canvas>
       <form id="typing">
-        <label>Type into the page <input id="typed" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <label>Type into the page <input id="typed" data-lpignore="true" data-1p-ignore data-bwignore="true" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
         <button>Type it</button>
       </form>
       <div id="keys"></div>
@@ -48,8 +48,8 @@
       <summary>Add a site</summary>
       <form id="site">
         <label>Its web address. Best is a page that shows who you are once you are signed in <input id="address" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="app.acme.example" required></label>
-        <label>Your login there <input id="login" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="you@example.org" required></label>
-        <label>Password <input id="password" type="password" autocomplete="off"></label>
+        <label>Your login there <input id="login" data-lpignore="true" data-1p-ignore data-bwignore="true" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="you@example.org" required></label>
+        <label>Password <input id="password" data-lpignore="true" data-1p-ignore data-bwignore="true" type="password" autocomplete="off"></label>
         <p id="kept" hidden>Leave the password empty to keep the one that is stored.</p>
         <details id="more">
           <summary>More</summary>
