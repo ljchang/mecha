@@ -38,6 +38,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   declares.** A page in windows-1252, for example, used to show a
   replacement mark for every accented letter.
 
+- **A plan's question is no longer cut off mid-word.** A local model's
+  server took a tool's length limit as an order to stop writing. Tools now
+  say their limits and refuse what is over them. A plan's line may be 400
+  characters, up from 200.
+
 ### Added
 
 - **Schedules can run only when something changes.** In Autopilot,

@@ -226,7 +226,7 @@ impl Tool for SearchTool {
             "type": "object",
             "additionalProperties": false,
             "required": ["query"],
-            "properties": {"query": {"type": "string", "maxLength": 4096, "description": "Words to look for, at most 32."}}
+            "properties": {"query": {"type": "string", "description": "Words to look for, at most 32."}}
         })
     }
     fn read_only(&self) -> bool {
