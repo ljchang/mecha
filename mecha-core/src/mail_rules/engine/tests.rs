@@ -1331,7 +1331,10 @@ fn stored_triage_threads_order_mixed_precision_arrivals() {
             serde_json::json!({"account":"campus", "thread_id":id, "date":date, "state":"classified"}),
         )
         .unwrap();
-        triage.put(&record).unwrap();
+        assert_eq!(
+            triage.put(&record).unwrap(),
+            crate::mail_triage::Put::Written
+        );
     }
     let records = triage.list().unwrap();
     assert_eq!(records.len(), 2);

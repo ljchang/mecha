@@ -769,7 +769,7 @@ fn reopen_of(id: &str, record: Option<&crate::closure::Transition>) -> Reopen {
     let by = match record.map(|r| r.actor) {
         Some(Actor::Owner) => ReopenedBy::Owner,
         Some(Actor::OwnerApproved) => ReopenedBy::OwnerApproved,
-        Some(Actor::Unknown) | None => ReopenedBy::Unknown,
+        Some(Actor::Unknown | Actor::Harness) | None => ReopenedBy::Unknown,
     };
     let reason = record.and_then(|r| r.reason.as_deref()).and_then(one_line);
     let (owners_words, reason_withheld) = match by {
@@ -1722,6 +1722,8 @@ mod tests {
         );
 
         let mut unknown = approved.clone();
+        unknown.actor = crate::closure::Actor::Harness;
+        assert!(reopen_of("close-9", Some(&unknown)).owners_words.is_none());
         unknown.actor = crate::closure::Actor::Unknown;
         let words = reopen_words(&reopen_of("close-9", Some(&unknown)));
         assert!(!words.contains("MODEL-TEXT"), "{words}");

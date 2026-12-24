@@ -5,7 +5,7 @@ import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
 import { tasks as demoTasks, taskPlan as demoPlan, outboxDetail } from '../src/demo/fixtures.js';
 import { TAG_CHOICES, isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, captureDue, capturesTask, sheetAction, tagChoices, commentAction, filterTasks, orderTasks, planGate, planReveal, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView, waitOf, sentDraftText } from '../src/lib/task-view.js';
-import { openTaskPlan, takeTaskPlan, watchTaskPlans } from '../src/lib/question-resume.js';
+import { openTaskCard, openTaskPlan, takeTaskPlan, watchTaskPlans } from '../src/lib/question-resume.js';
 import { questionActions, questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
 let passed = 0;
@@ -132,6 +132,51 @@ const { default: Card } = await import('../src/lib/TaskCard.svelte');
 const draw = (t, extra = {}) => render(Card, {
   props: { t, open: true, questions: [], actions: { state: questionState() }, comment: '', starting: null, ...extra },
 }).body;
+
+const { default: ReplyAfter } = await import('../src/lib/ReplyAfter.svelte');
+test('thread actions follow the link and never offer an automatic send', () => {
+  const drawReply = (row) => render(ReplyAfter, { props: { row } }).body;
+  assert.match(drawReply({ reply_line: 'Check the room' }), /Reply after…/);
+  const reply = { task: 'birch', linked: true, line: 'Check <room>', lane: 'shared', since: '2026-10-01T00:00:00Z' };
+  for (const bad of [{ unreadable: true, task: 'birch' }, { ...reply, closing: 'unknown' }]) {
+    const html = drawReply({ reply_owed: bad });
+    assert.match(html, /Drop reply/);
+    assert.doesNotMatch(html, /Work done|I replied elsewhere/);
+  }
+  assert.match(drawReply({ reply_owed: { ...reply, returned: 'unknown' } }), /returned, reason unknown/);
+  assert.match(drawReply({ reply_owed: { ...reply, closing: 'unknown' } }), /closing, outcome unknown/);
+  const waiting = drawReply({ reply_owed: reply });
+  for (const text of ['Open task', 'Work done', 'I replied elsewhere', 'Drop task', 'Both', 'Check &lt;room']) {
+    assert.ok(waiting.includes(text), text);
+  }
+  const ready = drawReply({ reply_owed: { ...reply, ready: true, returned: 'draft' } });
+  assert.match(ready, /Ready to reply/);
+  assert.doesNotMatch(ready, /Work done|>Send</);
+  const incomplete = drawReply({ reply_owed: { ...reply, linked: false } });
+  assert.doesNotMatch(incomplete, /Open task|Drop task/);
+});
+
+test('an owed reply stays on both cards and offers Start through its chosen lane', () => {
+  const row = { ...old, lane: 'mecha', shape: 'unknown', offer: 'Check availability', captured_from: { kind: 'mail', id: 'spruce', account: 'office' }, reply_owed: { line: 'Check the room', task: old.id } };
+  for (const open of [true, false]) {
+    const html = draw(row, { open });
+    assert.match(html, /Check the room/);
+    assert.match(html, /spruce/);
+  }
+  assert.match(draw(row), />Start</);
+  for (const bad of [{ returned: 'unknown' }, { closing: 'unknown' }]) {
+    const html = draw({ ...row, reply_owed: { ...row.reply_owed, ...bad } });
+    assert.match(html, /unknown/);
+    assert.doesNotMatch(html, /Ready to reply|>Start</);
+  }
+  const late = { ...row.reply_owed, returned: 'late' };
+  assert.match(draw({ ...row, reply_owed: late }), />Start</);
+  assert.doesNotMatch(draw({ ...row, reply_owed: { ...late, ready: true } }), />Start</);
+  assert.doesNotMatch(draw({ ...row, lane: 'yours' }), />Start</);
+  const ready = { ...row, reply_owed: { ...row.reply_owed, returned: 'done' } };
+  assert.match(draw(ready), /the reply is still to send/);
+  assert.doesNotMatch(draw(ready), />Start</);
+});
 
 test('a reply shows its address literally, with no clock until release', () => {
   const sent = demoTasks.items.find(t => t.wait?.kind === 'reply');
@@ -285,12 +330,13 @@ test('Needs you opens that proposal on the task card without copying it to the r
     assert.equal(takeTaskPlan(), undefined);
     assert.match(draw(parked, { questions: [...questions, proposal], preferredQuestion }), /Plan to approve/);
     openTaskPlan({ ...proposal, id: 'lamps' });
-    assert.deepEqual(loads, [proposal.id, 'lamps']);
+    openTaskCard('birch');
+    assert.deepEqual(loads, [proposal.id, 'lamps', { task: 'birch' }]);
     assert.equal(takeTaskPlan(), undefined);
     leave();
     openTaskPlan(proposal);
     assert.equal(takeTaskPlan(), undefined);
-    assert.equal(loads.length, 2);
+    assert.equal(loads.length, 3);
   } finally {
     globalThis.window = window;
     globalThis.location = location;
