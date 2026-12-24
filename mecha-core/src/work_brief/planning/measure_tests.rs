@@ -291,7 +291,7 @@ async fn measure_local_briefs() -> Result<()> {
         kind: "local".into(),
         model: Some(std::env::var("MECHA_PLAN_MODEL")?),
         base_url: Some(
-            std::env::var("MECHA_PLAN_URL").unwrap_or_else(|_| "http://127.0.0.1:8080/v1".into()),
+            std::env::var("MECHA_PLAN_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".into()),
         ),
         ..Default::default()
     };
@@ -306,6 +306,7 @@ async fn measure_local_briefs() -> Result<()> {
         let mut report = json!({"case":case.0,"seconds":start.elapsed().as_secs_f64(),"accepted":item.proposed.is_some(),
             "tries":conv.messages.iter().flat_map(Message::tool_uses).filter(|(_,n,_)|*n=="propose_brief").count(),
             "tokens":outcome.as_ref().ok().map(|o|o.usage.total_input()+o.usage.output_tokens),
+            "refusals":refusals(&conv),"said":conv.messages.last().map(|m|m.text()),"brief":item.proposed,
             "error":outcome.err().map(|e|e.to_string()),"blanks":[],"invented_fact_candidates":[],"unseen_addresses":[],"outside_headers_and_lookups":[]});
         if let Some(b) = item.proposed {
             let findings = audit(&b, &t.results.lock().unwrap());
@@ -315,6 +316,36 @@ async fn measure_local_briefs() -> Result<()> {
                 .extend(findings.as_object().unwrap().clone());
         }
         println!("{report}");
+        // The owner's one line on the first case: another study was meant.
+        if case.0 == "paper" {
+            let item = Store::in_home(&t.dir).get(&t.item.thread)?.unwrap();
+            let change = "Not that study, the one about sound. I'll give you the data link.";
+            crate::agent::append_user_text(&mut conv.messages, prompt(&item, Some(change)));
+            let start = Instant::now();
+            let outcome = t.agent.run_in(&cx, &mut conv, None).await;
+            let after = Store::in_home(&t.dir).get(&t.item.thread)?.unwrap();
+            println!(
+                "{}",
+                json!({"case":"paper, corrected","seconds":start.elapsed().as_secs_f64(),
+                "accepted":after.revisions > item.revisions,"error":outcome.err().map(|e|e.to_string()),
+                "refusals":refusals(&conv),"said":conv.messages.last().map(|m|m.text()),"brief":after.proposed})
+            );
+        }
     }
     Ok(())
+}
+
+fn refusals(conv: &Conversation) -> Vec<String> {
+    conv.messages
+        .iter()
+        .flat_map(|m| &m.content)
+        .filter_map(|b| match b {
+            crate::message::Block::ToolResult {
+                content,
+                is_error: true,
+                ..
+            } => Some(content.chars().take(200).collect()),
+            _ => None,
+        })
+        .collect()
 }
