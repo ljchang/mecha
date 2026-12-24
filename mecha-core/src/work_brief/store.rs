@@ -81,12 +81,13 @@ impl Item {
         });
     }
 
-    /// The work is over. A draft already staged from it is not: the owner may
-    /// still send that, and its blanks are known only from the brief, so the
-    /// brief stays as long as there is one.
+    /// The work is over. A draft staged from it is not: the owner may still
+    /// send that, and its blanks are known only from the brief. A draft may be
+    /// linked by its task alone, so an agreed brief always stays, and only one
+    /// nobody agreed to is let go.
     fn abandon(&mut self) {
         self.status = Status::Dropped;
-        if !self.drafts.is_empty() {
+        if self.approved.is_some() || !self.drafts.is_empty() {
             return;
         }
         self.proposed = None;
