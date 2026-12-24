@@ -10,7 +10,7 @@ use super::{random, Refused, URL_SAFE_NO_PAD};
 use crate::enrolled::Site;
 use crate::entry::Digest;
 use crate::service::Service;
-use crate::site::view::{Hand, Screen, View, Visit};
+use crate::site::view::{Hand, View, Visit};
 use crate::HostPattern;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -71,8 +71,6 @@ pub(super) struct Lives {
 pub(super) struct Looking {
     width: u32,
     height: u32,
-    #[serde(default)]
-    scale: f64,
     /// What the page has. The answer waits a moment for something else.
     seen: Option<Digest>,
 }
@@ -276,14 +274,12 @@ impl Lives {
             }
             None => return Err(Refused::new(401, "open the site with your passkey first")),
         };
-        let screen = Screen {
-            width: asked.width,
-            height: asked.height,
-            scale: asked.scale,
-        };
         let until = Instant::now() + WAITS;
         loop {
-            let look = view.look(screen).await.map_err(trouble)?;
+            let look = view
+                .look((asked.width, asked.height))
+                .await
+                .map_err(trouble)?;
             if look.signed_in {
                 return self.close(token, "You are signed in.".into()).await;
             }
@@ -299,6 +295,7 @@ impl Lives {
                 "address": look.address,
                 "picture": look.picture.map(|p| STANDARD.encode(p)),
                 "seen": seen,
+                "dots": crate::site::DOTS,
             }));
         }
     }

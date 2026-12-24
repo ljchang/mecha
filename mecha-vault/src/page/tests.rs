@@ -1152,7 +1152,7 @@ async fn a_picture_is_sent_when_it_is_another() {
     let token = HeaderValue::from_str(said.unwrap()["view"].as_str().unwrap()).unwrap();
     let token = lives.is(Some(&token)).unwrap();
     let ask = |seen: &Value| {
-        let asked = json!({ "width": 390, "height": 640, "scale": 2, "seen": seen });
+        let asked = json!({ "width": 390, "height": 640, "seen": seen });
         read(asked.to_string().as_bytes()).unwrap()
     };
     let mut first = Value::Null;
@@ -1164,7 +1164,7 @@ async fn a_picture_is_sent_when_it_is_another() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let laid_out = script.was_asked("Emulation.setDeviceMetricsOverride");
-    assert_eq!(laid_out.last().unwrap()["deviceScaleFactor"], 2.0);
+    assert_eq!(laid_out.last().unwrap()["deviceScaleFactor"], 0);
     let (lives, token) = (&lives, &token);
     let timed = |seen: Value| {
         let asked = ask(&seen);

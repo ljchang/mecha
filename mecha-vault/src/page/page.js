@@ -293,14 +293,14 @@ function liveOver(why) {
   if (why) say(why);
 }
 
-async function draw(picture, scale) {
+async function draw(picture, dots) {
   const bytes = Uint8Array.from(atob(picture), (c) => c.charCodeAt(0));
   const image = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
   const screen = $("screen");
   if (screen.width !== image.width || screen.height !== image.height) {
     screen.width = image.width;
     screen.height = image.height;
-    screen.style.width = `${image.width / scale}px`;
+    screen.style.width = `${image.width / dots}px`;
   }
   screen.getContext("2d").drawImage(image, 0, 0);
 }
@@ -319,8 +319,7 @@ async function watchLive(mine) {
   let misses = 0;
   let seen = null;
   while (live === mine) {
-    const scale = window.devicePixelRatio > 1 ? 2 : 1;
-    const size = { width: $("stage").clientWidth, height: $("stage").clientHeight, scale };
+    const size = { width: $("stage").clientWidth, height: $("stage").clientHeight };
     let rest = 0;
     try {
       const said = await askLive("/api/view/look", { ...size, seen });
@@ -332,7 +331,7 @@ async function watchLive(mine) {
         rest = 250;
       } else if (said.picture) {
         liveSays(place(said.address));
-        if (said.seen !== seen) await draw(said.picture, scale);
+        if (said.seen !== seen) await draw(said.picture, said.dots);
       } else liveSays(`Not shown: ${place(said.address)} is not one of the site's own pages.`);
       seen = said.seen || null;
     } catch (error) {

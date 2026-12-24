@@ -862,8 +862,9 @@ async fn a_real_site_is_looked_at() {
     }
 }
 
-/// A box from another site, inside the page: a click given to the view
-/// reaches it, and its worker is not left waiting.
+/// A box from another site, inside the page: it is as large as the page
+/// makes it, a click given to the view lands where it was aimed, and its
+/// worker is not left waiting.
 #[tokio::test]
 async fn a_click_reaches_a_box_another_site_put_in_the_page() {
     use super::view::{Hand, Place, View};
@@ -887,7 +888,8 @@ async fn a_click_reaches_a_box_another_site_put_in_the_page() {
                     "/box" => r#"<style>*{margin:0} input{width:60px;height:60px}</style><input type=checkbox id=c>
 <script>const w = new Worker(URL.createObjectURL(new Blob(['postMessage(1)']))); w.onmessage = () => fetch('/worker');
 for (const k of ['mousemove','mousedown','mouseup','click','keydown']) document.addEventListener(k, (e) => fetch('/' + k + '-' + e.isTrusted));
-c.onchange = () => fetch('/ticked-' + c.checked);</script>"#.to_string(),
+c.onchange = () => fetch('/ticked-' + c.checked);
+addEventListener('mousedown', (e) => fetch('/down-' + e.clientX + ',' + e.clientY + '-in-' + innerWidth + 'x' + innerHeight));</script>"#.to_string(),
                     _ => String::new(),
                 };
                 let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
@@ -918,5 +920,8 @@ c.onchange = () => fetch('/ticked-' + c.checked);</script>"#.to_string(),
     .unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     view.end().await.unwrap();
-    assert!(asked.lock().unwrap().iter().any(|a| a == "/ticked-true"));
+    let asked = asked.lock().unwrap();
+    for said in ["/ticked-true", "/down-30,30-in-300x100"] {
+        assert!(asked.iter().any(|a| a == said), "{said}: {asked:?}");
+    }
 }

@@ -67,6 +67,8 @@ pub const READY: &[u8] = b"MECHA-SITE-READY\n";
 pub const UNPACKED: &[u8] = b"MECHA-SITE-UNPACKED\n";
 /// The most read while waiting for [`READY`].
 const MAX_BEFORE_READY: usize = 4096;
+/// How sharp a page is drawn, for the owner to read on any screen.
+pub const DOTS: u32 = 2;
 /// How long a wall has to come up, a VM's boot included.
 const START_LIMIT: Duration = Duration::from_secs(30);
 /// How long a browser has to close by itself, and a VM to write its disk
@@ -336,7 +338,10 @@ impl Browser {
         });
         let told = Inside {
             browser,
-            args: flags::browser_args(RELAY_PORT, PROFILE, no_sandbox),
+            args: [format!("--force-device-scale-factor={DOTS}")]
+                .into_iter()
+                .chain(flags::browser_args(RELAY_PORT, PROFILE, no_sandbox))
+                .collect(),
             probe: !no_sandbox,
             dictionaries,
         };
