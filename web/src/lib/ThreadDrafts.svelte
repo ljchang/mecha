@@ -8,7 +8,7 @@
 
   // Key this reader by account and thread. Only a new drafting session
   // matters on a queue refresh: the queue gets new objects every minute.
-  let { thread, messages, read, live, session, children } = $props();
+  let { thread, messages, read, live, session, children, onSent } = $props();
   let details = $state.raw([]);
   let error = $state('');
   let notice = $state('');
@@ -70,6 +70,7 @@
     details = details.map((d) => d.id === updated.id ? updated : d);
     notice = note || (updated.status === 'sent' ? 'Sent.' : updated.status === 'rejected' ? 'Discarded.' : '');
     load();
+    if (updated.status === 'sent' && thread.reply_owed) onSent?.();
   }
 </script>
 

@@ -731,7 +731,7 @@ mod tests {
             rest: Default::default(),
         };
         rec.state = super::super::CLASSIFIED.into();
-        store.put(&rec).unwrap();
+        assert_eq!(store.put(&rec).unwrap(), crate::mail_triage::Put::Written);
         assert!(store
             .correct_rule("campus", "t1", "bookings", "2026-11-07T10:00:00Z")
             .unwrap());

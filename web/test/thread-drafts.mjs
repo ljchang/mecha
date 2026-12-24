@@ -108,6 +108,8 @@ await check('both Mail pages mount the same keyed review', () => {
   const source = (file) => readFileSync(new URL('../src/lib/' + file, import.meta.url), 'utf8');
   for (const page of ['Mail.svelte', 'MailDesk.svelte']) {
     assert.match(source(page), /{#key keyOf\(cur\)}\s*<ThreadDrafts/);
+    assert.match(source(page), /<ReplyAfter row={cur} reload={q.load}/);
+    assert.match(source(page), /onSent={q.load}/);
     assert.match(source(page), /session={q\.draftSession\(cur\)}/);
     assert.doesNotMatch(source(page), /<DraftCard|<ReplyRecipients/);
   }
@@ -180,6 +182,51 @@ await check('a reply or forward hides the open row and advances, and Undo brings
     assert.ok(q.laneRows('drafted').some((r) => keyOf(r) === keyOf(first)));
   } finally {
     q.pending.undo();
+    globalThis.fetch = original;
+  }
+});
+
+await check('only the displayed successful read acknowledges the matching arrival', async () => {
+  const q = new MailQueue({ say: () => {} });
+  const record = { ...thread, reply_owed: { task: 'birch', latest: 'today', new_message: true } };
+  q.rows = [record];
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    if (url.startsWith('/api/mail/read?')) return new Response('thread');
+    calls.push(JSON.parse(opts.body));
+    return new Response('');
+  };
+  try {
+    q.readAround(record, []);
+    await new Promise(setImmediate);
+    await q.seen(record, { status: 'error', arrival: 'today' });
+    await q.seen(record, { status: 'ok', arrival: 'yesterday' });
+    assert.equal(calls.length, 0);
+    await q.seen(record, q.reads.get(keyOf(record)));
+    assert.deepEqual(calls, [{ verb: 'reply-seen', task: 'birch', latest: 'today', account: record.account, thread: record.thread_id }]);
+    assert.equal(q.rows[0].reply_owed.new_message, false);
+  } finally { globalThis.fetch = original; }
+});
+
+await check('new mail invalidates the cached read without ending Reply owed', async () => {
+  const q = new MailQueue({ say: () => {} });
+  const record = { ...thread, state: 'reply_owed', reply_owed: { task: 'birch', linked: true, latest: 'today' } };
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => Response.json([record]);
+  try {
+    q.reads.set(keyOf(record), { status: 'ok', text: 'old', arrival: 'yesterday' });
+    await q.load();
+    assert.equal(q.reads.has(keyOf(record)), false);
+    assert.equal(q.laneRows('reply_owed').length, 1);
+    q.inbox = [{ ...thread, fromInbox: true }];
+    assert.equal(q.inboxRows[0].reply_owed.task, 'birch');
+    assert.equal(q.hold([{ row: record, verb: 'archive' }], 'Archive'), false);
+    record.reply_owed.returned = 'draft';
+    record.draft_session = 'new';
+    await q.load();
+    assert.equal(q.draftSession(q.laneRows('respond')[0]), 'new');
+  } finally {
     globalThis.fetch = original;
   }
 });

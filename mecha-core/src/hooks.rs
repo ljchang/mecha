@@ -132,7 +132,13 @@ impl HookSet {
         payload: &Value,
         workdir: &std::path::Path,
     ) -> Result<(i32, String)> {
-        let mut child = tokio::process::Command::new("sh")
+        let mut command = tokio::process::Command::new("sh");
+        if hook.event == Event::PreTaskClose {
+            // Reading Mail from a gate must not try to close the same
+            // confirmed delivery recursively. This grants no authority.
+            command.env("MECHA_PRE_TASK_CLOSE", "1");
+        }
+        let mut child = command
             .arg("-c")
             .arg(&hook.command)
             .current_dir(workdir)

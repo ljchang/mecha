@@ -39,6 +39,13 @@ const t = (name, cond) => {
 };
 
 // ---- lanes ----
+const owed = { state: 'reply_owed', bucket: 'ignore', proposed: 'archive', reply_owed: { task: 'birch', linked: true } };
+t('work first leaves Needs you', laneOf(owed) === 'reply_owed');
+t('an overdue reply comes back even when ignored before', laneOf({ ...owed, reply_owed: { task: 'birch', linked: true, returned: 'late' } }) === 'respond');
+t('an unfinished graph write stays visible', laneOf({ ...owed, reply_owed: { task: 'birch', linked: false } }) === 'respond');
+t('a future close stays visible', laneOf({ ...owed, reply_owed: { ...owed.reply_owed, closing: 'unknown' } }) === 'respond');
+t('a missing link stays visible', laneOf({ state: 'reply_owed' }) === 'respond');
+t('the old proposal cannot bury a reply', !acceptVerb(owed) && !sweepGroups([owed], 'archive').length);
 t('a classified respond thread needs you', laneOf({ state: 'classified', bucket: 'respond' }) === 'respond');
 t('a classified notify thread is FYI', laneOf({ state: 'classified', bucket: 'notify' }) === 'notify');
 t('an ignored thread is in no lane', laneOf({ state: 'classified', bucket: 'ignore' }) === null);

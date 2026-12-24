@@ -461,6 +461,8 @@ impl WorkflowStore {
             _ => Store::in_home(&self.root),
         };
         let line = Line {
+            task: None,
+            reason: None,
             v: 1,
             event: event.into(),
             at: at.to_rfc3339(),

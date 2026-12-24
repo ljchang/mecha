@@ -40,14 +40,22 @@ export function watchTaskPlans(load) {
   return () => { reloadPlan = undefined; };
 }
 
+export function openTaskCard(task) {
+  requestCard({ task });
+}
+
 export function openTaskPlan(q) {
+  requestCard(q.id);
+}
+
+function requestCard(selection) {
   const target = `#tasks/${PLAN_VIEW}`;
   if (location.hash === target) {
     pendingPlan = undefined;
-    reloadPlan?.(q.id);
+    reloadPlan?.(selection);
     return;
   }
-  pendingPlan = q.id;
+  pendingPlan = selection;
   location.hash = target;
   // Drop the request if navigation never reached the board (e.g. feature off).
   window.addEventListener('hashchange', () => queueMicrotask(takeTaskPlan), { once: true });

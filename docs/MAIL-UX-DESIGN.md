@@ -25,6 +25,7 @@ Shipped and running, so these are facts rather than proposals:
 |---|---|
 | `mail_triage` | archive / read / unread / spam / trash, closed enum, thread-level, both providers |
 | `~/.mecha/mail-triage/` | one typed verdict per thread; ids and envelope metadata, never bodies |
+| Thread states | `classified`, `failed`, `acted`, `dismissed`, `parked`, `drafted`, `reply_owed` |
 | The classifier | no tools, no history, no system prompt, no shared cache prefix; one isolated call per thread |
 | `mecha mail` | `classify` / `list` / `show` / `dismiss` |
 | Escalation | snippet first; full body when the verdict is `respond` or names a request kind (~25% of threads) |
@@ -207,6 +208,13 @@ modal keys in §5 will drive these rather than reimplement them.
 the threads that die on day one.** §2 measures the failure as abandonment
 rather than mishandling; nothing else here operates after the user has stopped looking at
 the queue.
+
+**2026-12-23.** Day two covers untouched mail. A thread marked
+`reply_owed` returns to Needs you when the desk or its linked task
+stages a reply on that thread, or when the owner finishes the work.
+A missed date returns it once as late. A new arrival leaves the task
+in place. The badge clears when the reader displays that arrival. See
+`WORK-MANAGER-DESIGN.md` §9.
 
 The mechanism needs no new state. The triage store already holds the verdict,
 and `mail_search` can say whether an outbound message has gone since. So:

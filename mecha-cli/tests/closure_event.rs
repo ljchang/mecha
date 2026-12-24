@@ -982,7 +982,10 @@ fn mail_capture_keeps_prose_in_the_label_and_saves_a_typed_reading() {
                        "one_line":label,"request_type":"review","deadline":"2026-12-24"}
         }))
         .unwrap();
-        store.put(&rec).unwrap();
+        assert_eq!(
+            store.put(&rec).unwrap(),
+            mecha_core::mail_triage::Put::Written
+        );
         let out = f.command(&["mail", "task", "gaskets"], None);
         ok(&out);
         let warning = String::from_utf8_lossy(&out.stderr);
@@ -1021,7 +1024,10 @@ fn mail_capture_keeps_prose_in_the_label_and_saves_a_typed_reading() {
 
         rec.verdict = None;
         rec.date = "2026-12-18 open crates".into();
-        store.put(&rec).unwrap();
+        assert_eq!(
+            store.put(&rec).unwrap(),
+            mecha_core::mail_triage::Put::Written
+        );
         let out = f.command(
             &[
                 "mail",
