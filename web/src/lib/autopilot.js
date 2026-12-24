@@ -61,13 +61,6 @@ export function scheduleNames(rows) {
   return [...new Set(rows.filter(r => r.kind === 'trigger' && r.name).map(r => r.name))].sort();
 }
 
-export function emptyLine({ needs, running, gaps, lead }) {
-  // A feed that could not be read says nothing about what is running:
-  // an empty list from it is unknown, never "nothing".
-  if (gaps.length) return needs.length ? (running.length ? '' : 'Running could not be checked.') : lead;
-  return [!needs.length && 'Nothing needs you.', !running.length && 'Nothing is running.'].filter(Boolean).join(' ');
-}
-
 // A target can arrive before its run. Once found, a missing poll or a
 // move between sections must not replay the bell tap.
 export function bellTargetTracker() {

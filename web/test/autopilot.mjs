@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runBadge } from '../src/lib/background.js';
 import {
-  autopilotView, RECENT, checkSummary, alertsClosedWith, bellTargetTracker, emptyLine, finishedTitle, finishedView, hasMoreUnread, lastOutcome,
+  autopilotView, RECENT, checkSummary, alertsClosedWith, bellTargetTracker, finishedTitle, finishedView, hasMoreUnread, lastOutcome,
   pruneOpenRows, resultLine, runKey, runListUnread, runsOf, runTitle, scheduleNames, starterLabel,
 } from '../src/lib/autopilot.js';
 import { pauseSchedules, markResultRead, draftRoute, questionActions, questionState, runActions, scheduleAction, stopTask } from '../src/lib/run-actions.js';
@@ -448,19 +448,6 @@ const finished = (...rows) => runsOf(feed(rows), [], bell()).finished;
 const stamp = n => new Date(Date.parse('2026-12-24T00:00:00Z') + n * 60000).toISOString();
 const attempt = (name, n, conclusion = 'done', extra = {}) => ({
   kind: 'trigger', state: 'done', started_at: stamp(n), finished_at: stamp(n + 1), name, conclusion, ...extra,
-});
-
-test('empty sections share one line and never claim an all-clear on a partial read', () => {
-  const empty = runsOf(feed(), [], bell());
-  assert.equal(emptyLine(empty), 'Nothing needs you. Nothing is running.');
-  assert.equal(emptyLine({ ...empty, running: [{}] }), 'Nothing needs you.');
-  assert.equal(emptyLine({ ...empty, needs: [{}] }), 'Nothing is running.');
-  assert.equal(emptyLine({ ...empty, needs: [{}], running: [{}] }), '');
-  const partial = runsOf({}, null, null);
-  assert.match(emptyLine(partial), /could not check/i);
-  assert.doesNotMatch(emptyLine(partial), /nothing/i);
-  assert.equal(emptyLine({ ...partial, needs: [{}] }), 'Running could not be checked.');
-  assert.equal(emptyLine({ ...partial, needs: [{}], running: [{}] }), '');
 });
 
 test('only the same trigger folds, across intervening names, sessions and manual starts', () => {

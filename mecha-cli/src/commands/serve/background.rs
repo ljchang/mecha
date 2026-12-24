@@ -331,7 +331,7 @@ async fn task_section(state: &super::WebState, now: DateTime<Utc>) -> Section<Ru
     {
         return Section::error(off.sentence());
     }
-    let board = match super::board::read_board(state).await {
+    let board = match super::board::polled_board(state).await {
         Ok(board) => board,
         Err(e) => return Section::error(format!("{e:#}")),
     };

@@ -340,7 +340,7 @@ fn job_of(
         running,
         running_unknown,
         last: last.map(|r| Last {
-            status: if r.is_quiet() {
+            status: if r.said_nothing() {
                 "nothing to report"
             } else {
                 status_word(r.status)
@@ -1596,6 +1596,12 @@ echo '{"Ok":[{"text":"'"$n"'","tools":[],"taint":{"private":false,"untrusted":fa
         assert_eq!(rows[0]["quiet"], true);
         assert_eq!(rows[0]["result"]["unread"], false);
         assert_eq!(rows[1]["result"]["unread"], true);
+        // A quiet answer that carries the asks is delivered, and its answer
+        // was still nothing.
+        let mut asks = r.clone();
+        assert!(asks.is_quiet() && asks.said_nothing());
+        asks.ask_briefing = Some("1 thing waiting on you".into());
+        assert!(!asks.is_quiet() && asks.said_nothing());
         let results = get("/api/results").await;
         assert_eq!(results["cards"][0]["id"], "earlier");
         assert_eq!(
