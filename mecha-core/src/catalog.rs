@@ -644,6 +644,17 @@ pub const CATALOG: &[Entry] = &[
         // was measured on CUDA only, never on Metal, though a Mac at 128 GB is
         // offered this entry.
         //
+        // `probabilistic` lets the draft sample at the request's temperature,
+        // and the engine keeps or rejects each token so the output still
+        // follows the model's own distribution. Against the default, which
+        // drafts the likeliest token (2026-12-24, b13523, the uncensored
+        // graft, alternated on the live router): 1.05 times the decode rate
+        // with one chat (95% interval 1.03 to 1.07, 40 pairs) and 1.04 with
+        // two at once (1.02 to 1.06, 32 pairs), acceptance 0.50 to about
+        // 0.55. Drafting three or four tokens was slower than two in a short
+        // screen. The stock weights were not timed with it. The same option
+        // made no measurable difference to Muse Glimmer, so it is not set there.
+        //
         // The template's `reasoning_effort` (`xhigh` `high` `low` `off`) is
         // never named here: llama-server merges a preset's level into every
         // request, those that turn thinking off included, and the template
@@ -658,6 +669,7 @@ pub const CATALOG: &[Entry] = &[
             "spec-type = draft-mtp",
             "n-gpu-layers-draft = 999",
             "spec-draft-n-max = 2",
+            "spec-draft-sampling = probabilistic",
             "temp = 1.0",
             qwen_sampling!(),
         ],
@@ -767,6 +779,7 @@ pub const CATALOG: &[Entry] = &[
             "spec-type = draft-mtp",
             "n-gpu-layers-draft = 999",
             "spec-draft-n-max = 2",
+            "spec-draft-sampling = probabilistic",
             "temp = 1.0",
             qwen_sampling!(),
         ],

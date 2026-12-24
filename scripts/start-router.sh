@@ -465,6 +465,7 @@ image-min-tokens = 1024
 spec-type = draft-mtp
 n-gpu-layers-draft = 999
 spec-draft-n-max = 2
+spec-draft-sampling = probabilistic
 temp = 1.0
 top-p = 0.95
 top-k = 20
