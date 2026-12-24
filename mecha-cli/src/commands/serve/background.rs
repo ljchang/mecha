@@ -3,8 +3,8 @@
 //!
 //! This view lists and links. The board still owns Stop, Review owns
 //! answers and a workflow owns dismissal. The browser skips its board
-//! and question requests here. Instead this endpoint shares `read_board`
-//! with /api/tasks (one CLI child with a 30-second timeout, behind the
+//! and question requests here. Instead this endpoint shares `board::polled_board`
+//! with /api/asks (one CLI child with a 30-second timeout, behind the
 //! same feature gate), reads open questions and live markers once and
 //! joins at most `TASK_ROWS` workflows and transcripts by exact filename.
 //! No graph schema, prefix searches or per-card children.
