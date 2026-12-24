@@ -888,7 +888,7 @@ async fn a_click_reaches_a_box_another_site_put_in_the_page() {
                     "/box" => r#"<style>*{margin:0} input{width:60px;height:60px}</style><input type=checkbox id=c>
 <script>const w = new Worker(URL.createObjectURL(new Blob(['postMessage(1)']))); w.onmessage = () => fetch('/worker');
 for (const k of ['mousemove','mousedown','mouseup','click','keydown']) document.addEventListener(k, (e) => fetch('/' + k + '-' + e.isTrusted));
-c.onchange = () => { fetch('/ticked-' + c.checked); fetch('https://more.example/').catch(() => 0); };
+c.onchange = () => { fetch('/ticked-' + c.checked); for (const u of ['https://more.example/', 'http://192.168.64.1/']) fetch(u, { mode: 'no-cors' }).catch(() => 0); };
 addEventListener('mousedown', (e) => fetch('/down-' + e.clientX + ',' + e.clientY + '-in-' + innerWidth + 'x' + innerHeight));</script>"#.to_string(),
                     _ => String::new(),
                 };
@@ -922,7 +922,9 @@ addEventListener('mousedown', (e) => fetch('/down-' + e.clientX + ',' + e.client
     .unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     for _ in 0..2 {
-        assert!(view.unlisted().contains(&more), "{:?}", view.unlisted());
+        let told = view.unlisted();
+        assert!(told.contains(&more), "{told:?}");
+        assert!(told.contains(&"192.168.64.1".to_string()), "{told:?}");
     }
     view.end().await.unwrap();
     let asked = asked.lock().unwrap();

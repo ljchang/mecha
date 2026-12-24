@@ -474,6 +474,8 @@ impl Browser {
     }
 
     /// The hosts refused since the last call for not being on the site's list.
+    /// It empties what [`Browser::refusals`] reads, so a view has this one
+    /// reader.
     fn unlisted(&self) -> impl Iterator<Item = String> {
         let refused = self.proxy.refusals().into_iter();
         refused

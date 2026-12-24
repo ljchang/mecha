@@ -228,6 +228,15 @@ fn held(tabs: &Tabs) -> std::sync::MutexGuard<'_, Vec<Tab>> {
     tabs.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// `host` as a name or an address is written, and None for anything else.
+fn plain(host: &str) -> Option<String> {
+    let host = host.to_ascii_lowercase();
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    let address = bare.parse::<std::net::IpAddr>().is_ok();
+    let named = host == "localhost" || HostPattern::parse(&host).is_ok();
+    (address || named).then(|| bare.to_string())
+}
+
 pub struct View {
     cdp: Arc<Cdp>,
     place: Place,
@@ -381,12 +390,13 @@ impl View {
     }
 
     /// What the site has asked for in this view that its list does not name.
-    /// Only a host's name is kept, since a page chooses what it asks for.
+    /// A name or an address and nothing else, since a page chooses what it
+    /// asks for.
     pub fn unlisted(&self) -> Vec<String> {
         let mut all = self.unlisted.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(browser) = &*self.browser.lock().unwrap_or_else(|e| e.into_inner()) {
-            for host in browser.unlisted() {
-                if all.len() < MOST_SEEN && HostPattern::parse(&host).is_ok() {
+            for host in browser.unlisted().filter_map(|h| plain(&h)) {
+                if all.len() < MOST_SEEN {
                     all.insert(host);
                 }
             }
@@ -918,6 +928,23 @@ pub(crate) mod tests {
         }
     }
 
+    /// The owner's own machine and network are what matters most to be told of.
+    #[test]
+    fn a_blocked_address_is_told_as_well_as_a_name() {
+        for (asked, told) in [
+            ("more.example", Some("more.example")),
+            ("MORE.example", Some("more.example")),
+            ("127.0.0.1", Some("127.0.0.1")),
+            ("[::1]", Some("::1")),
+            ("::1", Some("::1")),
+            ("localhost", Some("localhost")),
+            ("(unreadable)", None),
+            ("<b>call us</b>", None),
+        ] {
+            assert_eq!(plain(asked).as_deref(), told, "{asked}");
+        }
+    }
+
     /// The rule itself, where no real browser is: what each document a page
     /// asks for is answered with.
     #[tokio::test]
@@ -1006,8 +1033,18 @@ pub(crate) mod tests {
         view.act(&key("SelectAll")).await.unwrap();
         let sent = &script.was_asked("Input.dispatchKeyEvent")[0];
         assert_eq!(
-            (&sent["commands"], &sent["text"]),
-            (&json!(["selectAll"]), &json!(""))
+            (
+                &sent["key"],
+                &sent["code"],
+                &sent["commands"],
+                &sent["text"]
+            ),
+            (
+                &json!("a"),
+                &json!("KeyA"),
+                &json!(["selectAll"]),
+                &json!("")
+            )
         );
         assert!(view.type_text(&"x".repeat(MAX_TEXT + 1)).await.is_err());
         assert!(script.was_asked("Input.insertText").is_empty());
