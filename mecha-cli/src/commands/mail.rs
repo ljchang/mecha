@@ -3342,6 +3342,104 @@ pub(super) fn mail_capture(rec: &Record, name: Option<&str>, context: &str) -> V
     args
 }
 
+fn existing_brief_task<'a>(
+    board: &'a Value,
+    rec: &Record,
+    expected: Option<&str>,
+) -> Result<Option<&'a str>> {
+    let link = rec.reply()?;
+    if let Some(ref link) = link {
+        anyhow::ensure!(
+            link.linked && link.closing.is_none() && link.task.is_some(),
+            "Refresh Mail to verify the reply task."
+        );
+    }
+    let linked = link.as_ref().and_then(|l| l.task.as_deref());
+    let existing = reply::open_on(board, rec)?;
+    anyhow::ensure!(
+        linked.is_none_or(|id| Some(id) == existing)
+            && expected.is_none_or(|id| Some(id) == existing),
+        "The linked task changed. Refresh Mail."
+    );
+    Ok(existing)
+}
+
+/// The same mail capture as the unnamed Task button. Agreement does
+/// not mark the mail acted on or change an existing reply obligation.
+pub(super) async fn task_for_brief(
+    prepared: &setup::PreparedTools,
+    rec: &Record,
+    expected: Option<&str>,
+) -> Result<String> {
+    let board = super::tasks::call_with(prepared, "kg_task_list", json!({})).await?;
+    if let Some(id) = existing_brief_task(&board, rec, expected)? {
+        return Ok(id.into());
+    }
+    let mut args = mail_capture(rec, None, "@email");
+    let shape = capture::mail_shape(rec.verdict.as_ref().map(|v| v.proposed));
+    let lane = capture::lane_of(shape, args["name"].as_str());
+    if let Some(date) = rec.verdict.as_ref().and_then(|v| v.deadline.as_ref()) {
+        args["due"] = json!(date);
+    }
+    super::tasks::stamp(
+        &mut args,
+        mecha_core::closure::LogWords {
+            actor: "owner",
+            surface: "mail",
+        },
+    );
+    let made = super::tasks::call_with(prepared, "kg_task_create", args).await?;
+    let id = made["id"]
+        .as_str()
+        .filter(|s| mecha_core::wait::valid_mail_pointer(s))
+        .context("Missing task id. Refresh Mail to check.")?;
+    let row = super::tasks::find_task_with(prepared, id).await?;
+    anyhow::ensure!(
+        rec.carries(&row) && super::tasks::open_task(&row),
+        "Could not verify the mail task."
+    );
+    super::tasks::save_capture_reading(prepared, id, shape, lane).await?;
+    Ok(id.into())
+}
+
+pub(super) fn work_graph(
+    prepared: &setup::PreparedTools,
+) -> Option<&std::sync::Arc<mecha_core::mcp::McpClient>> {
+    let name = find_tool(&prepared.registry, "kg_task_create")?.mcp_server()?;
+    prepared._mcp.iter().find(|m| m.name() == name)
+}
+
+// Capture or linking already succeeded. A damaged plan must never
+// invite a repeat of that act. Drop the triage writer before calling.
+async fn bind_work(prepared: &setup::PreparedTools, rec: &Record, task: &str) {
+    use mecha_core::work_brief::{Act, Store, Thread};
+    let flush = async {
+        let key = Thread {
+            account: rec.account.clone(),
+            thread_id: rec.thread_id.clone(),
+        };
+        let store = Store::in_home(&mecha_core::work::mecha_home()?);
+        if store.get(&key)?.is_some() {
+            store
+                .apply(&key, Act::BindTask(task.into()), work_graph(prepared))
+                .await?;
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    if let Err(e) = flush.await {
+        eprintln!("Task saved. Could not link this work row: {e:#}");
+    }
+}
+
+fn capture_ticket(rec: &Record) -> Result<std::fs::File> {
+    mecha_core::work_brief::Store::in_home(&mecha_core::work::mecha_home()?).capture_ticket(
+        &mecha_core::work_brief::Thread {
+            account: rec.account.clone(),
+            thread_id: rec.thread_id.clone(),
+        },
+    )
+}
+
 /// Put a thread on the task board, carrying its deadline.
 #[allow(clippy::too_many_arguments)]
 async fn task(
@@ -3363,6 +3461,7 @@ async fn task(
         .with_context(|| format!("no such thread in the triage store: {thread_id}"))?;
 
     let owner_name = name.filter(|s| !s.trim().is_empty());
+    let _capture = capture_ticket(&rec)?;
     let verdict = rec.verdict.as_ref();
     let mut args = mail_capture(&rec, owner_name, context);
     let name = args["name"].as_str().unwrap_or_default().to_owned();
@@ -3385,7 +3484,10 @@ async fn task(
         let board = super::tasks::call_with(&prepared, "kg_task_list", json!({})).await?;
         if let Some(id) = reply::open_on(&board, &rec)? {
             println!("Already on the board: {id}");
-            return lock.captured(rec);
+            lock.captured(rec.clone())?;
+            drop(lock);
+            bind_work(&prepared, &rec, id).await;
+            return Ok(());
         }
     }
     let create = find_tool(&prepared.registry, "kg_task_create").with_context(|| {
@@ -3414,15 +3516,15 @@ async fn task(
     }
     println!("{}", out.content.trim());
 
+    let created = serde_json::from_str::<Value>(&out.content).ok();
+    let task_id = created
+        .as_ref()
+        .and_then(|v| v["id"].as_str())
+        .filter(|s| !s.is_empty());
     if owner_name.is_none() {
         // Creation already succeeded. Never invite a duplicate capture if
         // an older graph ignores the reading or the read-back fails.
-        let created = serde_json::from_str::<Value>(&out.content).ok();
-        if let Some(id) = created
-            .as_ref()
-            .and_then(|v| v["id"].as_str())
-            .filter(|s| !s.is_empty())
-        {
+        if let Some(id) = task_id {
             let shape = capture::mail_shape(verdict.map(|v| v.proposed));
             if let Err(err) = super::tasks::save_capture_reading(
                 &prepared,
@@ -3442,6 +3544,10 @@ async fn task(
     }
 
     lock.captured(rec.clone())?;
+    drop(lock);
+    if let Some(id) = task_id {
+        bind_work(&prepared, &rec, id).await;
+    }
     println!("\n{}", name);
     match &due {
         Some(d) => println!(
@@ -3712,6 +3818,30 @@ fn finish_triage(
 #[cfg(test)]
 mod task_tests {
     use super::*;
+
+    #[test]
+    fn agreement_reuses_the_verified_task_or_requires_a_complete_miss() -> Result<()> {
+        let mut rec: Record = serde_json::from_value(
+            json!({"thread_id":"paper","account":"studio","state":"classified","verdict":{"bucket":"respond","urgency":"week","proposed":"reply"}}),
+        )?;
+        let mut board = json!({"items":[]});
+        assert_eq!(existing_brief_task(&board, &rec, None)?, None);
+        board["truncated"] = json!(true);
+        assert!(existing_brief_task(&board, &rec, None).is_err());
+        board["items"] = json!([{"id":"birch","status":"next","captured_from":{"kind":"mail","account":"studio","id":"paper"}}]);
+        assert_eq!(existing_brief_task(&board, &rec, None)?, Some("birch"));
+        assert!(existing_brief_task(&board, &rec, Some("elm")).is_err());
+        rec.state = OWED.into();
+        assert!(existing_brief_task(&board, &rec, None).is_err());
+        rec.rest.insert(OWED.into(),json!({"task":"birch","line":"Find the paper","lane":"shared","since":"2026-12-23T12:00:00Z","new_message":false,"linked":true}));
+        assert_eq!(
+            existing_brief_task(&board, &rec, Some("birch"))?,
+            Some("birch")
+        );
+        board["items"][0]["id"] = json!("elm");
+        assert!(existing_brief_task(&board, &rec, None).is_err());
+        Ok(())
+    }
 
     #[test]
     fn mail_capture_bounds_the_label_on_a_character_boundary() {

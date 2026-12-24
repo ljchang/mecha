@@ -6,6 +6,7 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { apiFetch as fetch } from './api.js';
   import { parseThread } from './mail-thread.js';
+  import WorkRow from './WorkRow.svelte';
   import ReplyAfter from './ReplyAfter.svelte';
   import { replyLabel, LANES, laneOf, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups, batchKeyVerb, askIsEmpty, askRefusal, askKey, isTyping } from './mail-desk.js';
   import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN, DRAFT_NOTE } from './mail-queue.svelte.js';
@@ -878,6 +879,9 @@
         {/if}
       </section>
     </div>
+    {#if cur && !bulk && curRead?.status === 'ok'}
+      {#key keyOf(cur)}<WorkRow row={cur} />{/key}
+    {/if}
   {:else}
     <div class="sweep">
       <div class="sweephead">

@@ -1,0 +1,43 @@
+export const kinds = {
+  reply: ['Reply', 'reply_sent'],
+  new_message: ['New message', 'message_sent'],
+  report: ['Report', 'report_saved'],
+  decision: ['Decision', 'decision_recorded'],
+};
+
+export function parts(text, blanks) {
+  return text.split(/(\{\{[a-zA-Z0-9_-]+\}\})/g).map((part, i) =>
+    i % 2 ? blanks.find(b => b.name === part.slice(2, -2)) ?? part : part);
+}
+
+export function sourceOf(blank, people) {
+  const source = blank.source;
+  if (source.kind === 'owner') return 'you';
+  if (source.kind === 'read') return 'mecha will look';
+  if (source.kind === 'tool') return 'recorded result';
+  const to = people.find(p => p.id === source.request_id)?.to;
+  return (to?.display_name || to?.address || 'Someone') + '’s answer';
+}
+
+export function fill(brief, blank, value) {
+  if (!value.trim() || blank.source.kind !== 'owner') return;
+  const replace = s => s.replaceAll('{{' + blank.name + '}}', () => value);
+  brief.preview.text = replace(brief.preview.text);
+  if (brief.goes_to?.subject) brief.goes_to.subject = replace(brief.goes_to.subject);
+  brief.preview.blanks = brief.preview.blanks.filter(b => b.name !== blank.name);
+}
+
+export function changeKind(brief, kind, thread) {
+  brief.deliverable = kind;
+  brief.done_when = { kind: kinds[kind][1], id: kind === 'reply' ? thread : '' };
+  brief.goes_to = ['reply', 'new_message'].includes(kind)
+    ? { addresses: brief.goes_to?.addresses ?? [{ address: '' }], subject: kind === 'reply' ? null : '' }
+    : null;
+}
+
+export function removePerson(brief, i) {
+  const [removed] = brief.people_to_ask.splice(i, 1);
+  for (const blank of brief.preview.blanks) {
+    if (blank.source.request_id === removed.id) blank.source = { kind: 'owner' };
+  }
+}

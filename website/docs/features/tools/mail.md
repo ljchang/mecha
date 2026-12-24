@@ -692,6 +692,35 @@ or discards a draft.
 If Mail cannot read the link, choose **Drop reply** to release it. If
 Mail cannot identify the task, it leaves the board unchanged.
 
+### Plan work beside an email
+
+Open a thread in **Mail** and choose **Plan this**. If mecha offers to
+help, **Not now** clears the offer. You can still plan later.
+
+Read the warning and choose **Show preview and addresses**. Look at
+the whole address for each recipient, including anyone mecha suggests
+asking for help. A sender can influence the plan.
+
+Suppose someone asks for a paper and its data. The preview might show
+**paper · mecha will look** and **data link · you**. Type “The other
+study, the one about sound” beside it and choose **Revise**. The
+preview changes in place. Tap a **you** blank to fill it. A blank
+marked with someone's answer depends on a message shown under
+**People to ask**.
+
+Use **Edit** to change the wording, addresses, requests or steps. Save
+your changes. A later suggestion keeps a field you edited and tells
+you if it tried to change it. Expand **Steps** to check who does what.
+
+Drag the top edge to resize the plan. On a phone it fills the screen,
+with the brief above the conversation. Choose **Thread** to go back.
+Use **Open plan** on the same thread to pick up on another device.
+
+**Agree** saves the brief and uses the thread's open task, including
+one from **Reply after…**. If necessary, it creates a task. It leaves
+any reply owed in place. Starting work from a brief comes later.
+Nothing is sent or put in Drafts.
+
 ### Reviewing drafts
 
 In the web app's **Mail** tab, **Reply** and **Forward** move you to the

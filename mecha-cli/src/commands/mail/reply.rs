@@ -94,6 +94,10 @@ pub async fn after(global: &GlobalOpts, args: After) -> Result<()> {
     if !link.linked {
         let prepared = prepared.as_ref().context("Thread changed. Refresh Mail.")?;
         link_task(prepared, &lock, &mut r, &mut link).await?;
+        drop(lock);
+        if let Some(id) = link.task.as_deref() {
+            super::bind_work(prepared, &r, id).await;
+        }
     }
     println!("{}", json!({"task":link.task, "state":OWED}));
     Ok(())
@@ -108,6 +112,7 @@ async fn link_task(
     if link.linked {
         return Ok(());
     }
+    let _capture = super::capture_ticket(r)?;
     let board = tasks::call_with(prepared, "kg_task_list", json!({})).await?;
     let existing = open_on(&board, r)?;
     if let Some(id) = &link.task {
@@ -176,7 +181,7 @@ async fn link_task(
     lock.linked(r, link)
 }
 
-pub(super) fn open_on<'a>(board: &'a Value, r: &Record) -> Result<Option<&'a str>> {
+pub(crate) fn open_on<'a>(board: &'a Value, r: &Record) -> Result<Option<&'a str>> {
     for row in board["items"]
         .as_array()
         .context("Board returned no task list")?
@@ -318,6 +323,10 @@ pub async fn refresh(global: &GlobalOpts) -> Result<()> {
                 lock.return_once(&mut r, &mut link, Return::Draft, Some(&draft.id))?;
             } else if link.due.is_some_and(|date| date < today) {
                 lock.return_once(&mut r, &mut link, Return::Late, None)?;
+            }
+            drop(lock);
+            if let (Some(prepared), Some(id)) = (prepared.as_ref(), link.task.as_deref()) {
+                super::bind_work(prepared, &r, id).await;
             }
             Ok(())
         }

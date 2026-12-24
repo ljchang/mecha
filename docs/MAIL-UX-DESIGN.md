@@ -358,6 +358,25 @@ Found by using it, which is the only way this kind of thing is found.
 
 ---
 
+### Planning beside the thread
+
+**2026-12-24.** In web Mail, **Reply after…** records that an answer is
+owed. **Plan this** works out what the answer or other deliverable should
+be. They share the same open task. Agreeing leaves the reply obligation
+alone. See the work manager design §9.1, steps 2 and 3.
+
+Triage makes one quiet offer for a response or request. Its words come
+from the capture shape. Only opening the thread and drawing the offer
+counts as shown. **Not now** declines it. Acting on the thread with an
+open offer expires it. Any thread can still be planned by hand.
+
+The conversation reads the thread by tool call. The first proposal
+shows a preview with named blanks. The owner can correct the study in
+chat, fill a link directly, or remove a request. Later proposals keep
+direct edits and name the fields they tried to change. The recorded
+conversation and the brief reopen together. Agree stops before any
+work starts or mail is staged.
+
 ## 6. Phase 6 — the correction loop
 
 `!` marks a verdict wrong. Three things happen, and keeping them apart is the

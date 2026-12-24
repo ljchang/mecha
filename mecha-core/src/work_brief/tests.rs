@@ -917,3 +917,215 @@ fn the_deliverable_decides_what_can_be_addressed() {
         b.validate(&key("blue")).unwrap();
     }
 }
+
+#[tokio::test]
+async fn planning_without_an_offer_binds_early_and_never_invents_an_impression() -> Result<()> {
+    let dir = TestDir::new("manual-brief");
+    let store = Store::in_home(&dir);
+    let k = key("blue");
+    let plan = Act::Plan {
+        session_id: "plan-7".into(),
+        take: false,
+    };
+    let item = store.apply(&k, plan, None).await?;
+    assert_eq!(item.status, Status::Planning);
+    assert_eq!(item.pending_count(), 0);
+    assert!(store.apply(&k, Act::Decline, None).await.is_err());
+    assert_eq!(
+        Store::in_home(&dir)
+            .get(&k)?
+            .unwrap()
+            .planning_session
+            .as_deref(),
+        Some("plan-7")
+    );
+    assert!(store
+        .apply(
+            &k,
+            Act::Propose {
+                session_id: "plan-8".into(),
+                brief: brief()
+            },
+            None
+        )
+        .await
+        .is_err());
+    let item = store.apply(&k, propose(brief()), None).await?;
+    assert_eq!(item.pending.len(), 1);
+    assert_eq!(item.pending[0].kind, EventKind::BriefProposed);
+    let turn = store.planning_turn(&k)?;
+    assert!(store.planning_turn(&k).is_err());
+    let _other = store.planning_turn(&key("red"))?;
+    let _capture = store.capture_ticket(&k)?;
+    assert!(Store::in_home(&dir).capture_ticket(&k).is_err());
+    drop(turn);
+    store.planning_turn(&k)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn direct_changes_survive_a_revision_and_a_stale_agreement_fails() -> Result<()> {
+    let dir = TestDir::new("mail-edits");
+    let store = Store::in_home(&dir);
+    let k = key("blue");
+    let offered = proposed(&store).await;
+    let mut edit = brief();
+    edit.steps.remove(1);
+    edit.goes_to.as_mut().unwrap().addresses[0].address = "new@example.test".into();
+    let edited = store
+        .apply(
+            &k,
+            Act::Edit {
+                version: offered.version(),
+                brief: edit.clone(),
+            },
+            None,
+        )
+        .await?;
+    let mut revision = brief();
+    revision.preview.text = "From the new paper: {{count}} at {{place}}".into();
+    // Echoing an edit back once must not release it on the next proposal.
+    let echo = store.apply(&k, propose(edit.clone()), None).await?;
+    assert!(echo.kept.is_empty());
+    let next = store.apply(&k, propose(revision.clone()), None).await?;
+    assert_eq!(next.kept, [Field::GoesTo, Field::Steps]);
+    assert_eq!(next.brief().unwrap().steps, edit.steps);
+    assert_eq!(next.brief().unwrap().goes_to, edit.goes_to);
+    assert_eq!(next.brief().unwrap().preview, revision.preview);
+    assert_eq!(next.proposed.as_ref(), Some(&revision));
+    assert!(store
+        .apply(
+            &k,
+            Act::Agree {
+                version: edited.version()
+            },
+            None
+        )
+        .await
+        .is_err());
+    let final_item = Store::in_home(&dir)
+        .apply(
+            &k,
+            Act::Agree {
+                version: next.version(),
+            },
+            None,
+        )
+        .await?;
+    assert_eq!(final_item.changed_fields, [Field::GoesTo, Field::Steps]);
+    assert_eq!(final_item.approved.as_ref(), next.brief());
+    assert!(final_item.drafts.is_empty() && final_item.runs.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn triage_makes_once_and_dismissal_expires_even_an_unseen_offer() -> Result<()> {
+    let dir = TestDir::new("mail-offer");
+    let store = Store::in_home(&dir);
+    let triage = crate::mail_triage::TriageStore::open(dir.join("mail-triage"))?;
+    let k = key("blue");
+    let mut row: crate::mail_triage::Record = serde_json::from_value(json!({
+        "thread_id":k.thread_id,"account":k.account,"state":"classified",
+        "subject":"Announce me first", "verdict":{"bucket":"notify","urgency":"week","proposed":"reply"}
+    }))?;
+    assert_eq!(triage.put(&row)?, crate::mail_triage::Put::Written);
+    assert!(store.get(&k)?.is_none());
+    row.verdict.as_mut().unwrap().request_type = Some("meeting".into());
+    assert_eq!(triage.put(&row)?, crate::mail_triage::Put::Written);
+    assert_eq!(triage.put(&row)?, crate::mail_triage::Put::Written);
+    let first = store.get(&k)?.unwrap();
+    assert_eq!(first.pending_count(), 1);
+    assert_eq!(first.offer, Offer::Made);
+    assert_eq!(first.shape, Shape::ReachSomeone);
+    assert!(!planning::offer_words(first.shape).contains(&row.subject));
+    triage.mark(
+        &k.account,
+        &k.thread_id,
+        "dismiss",
+        crate::mail_triage::DISMISSED,
+    )?;
+    let last = store.get(&k)?.unwrap();
+    assert_eq!(
+        last.pending.iter().map(|e| e.kind).collect::<Vec<_>>(),
+        [EventKind::OfferMade, EventKind::OfferExpired]
+    );
+    row.verdict.as_mut().unwrap().request_type = None;
+    row.verdict.as_mut().unwrap().bucket = crate::mail_triage::Bucket::Respond;
+    assert_eq!(triage.put(&row)?, crate::mail_triage::Put::Written);
+    assert_eq!(store.get(&k)?.unwrap().offer, Offer::Expired);
+    assert!(planning::offer_shape(row.verdict.as_ref().unwrap()).is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_drawn_offer_can_be_taken_and_reply_after_keeps_the_plan() -> Result<()> {
+    let dir = TestDir::new("row-take");
+    let store = Store::in_home(&dir);
+    let triage = crate::mail_triage::TriageStore::open(dir.join("mail-triage"))?;
+    let k = key("blue");
+    let mut row: crate::mail_triage::Record = serde_json::from_value(json!({
+        "thread_id":k.thread_id,"account":k.account,"state":"classified",
+        "verdict":{"bucket":"respond","urgency":"week","proposed":"reply"}
+    }))?;
+    assert_eq!(triage.put(&row)?, crate::mail_triage::Put::Written);
+    let take = || Act::Plan {
+        session_id: "plan-7".into(),
+        take: true,
+    };
+    assert!(store.apply(&k, take(), None).await.is_err());
+    for _ in 0..2 {
+        store.apply(&k, Act::DrawOpenThread, None).await?;
+    }
+    store.apply(&k, take(), None).await?;
+    assert!(store.apply(&k, take(), None).await.is_err());
+    let proposed = store.apply(&k, propose(brief()), None).await?;
+    assert_eq!(
+        proposed.pending.iter().map(|e| e.kind).collect::<Vec<_>>(),
+        [
+            EventKind::OfferMade,
+            EventKind::OfferShown,
+            EventKind::OfferTaken,
+            EventKind::BriefProposed
+        ]
+    );
+    let mut link = crate::mail_triage::reply::Reply::new(
+        &row,
+        None,
+        crate::capture::Lane::Shared,
+        None,
+        chrono::Utc::now(),
+    )?;
+    link.task = Some("task-7".into());
+    {
+        let lock = triage.lock()?;
+        lock.save(&mut row, &link)?;
+        lock.linked(&mut row, &mut link)?;
+    }
+    let linked = store
+        .apply(&k, Act::BindTask("task-7".into()), None)
+        .await?;
+    assert_eq!(linked.version(), proposed.version());
+    assert_eq!(linked.offer, Offer::Taken);
+    let agreed = store
+        .apply(
+            &k,
+            Act::Agree {
+                version: linked.version(),
+            },
+            None,
+        )
+        .await?;
+    assert_eq!(agreed.task_id, link.task);
+    assert_eq!(
+        agreed.pending.last().unwrap().kind,
+        EventKind::BriefApproved
+    );
+    assert_eq!(
+        triage
+            .get(&k.account, &k.thread_id)
+            .unwrap()
+            .reply_task_id(),
+        Some("task-7")
+    );
+    Ok(())
+}

@@ -914,6 +914,11 @@ Records these wrote still load.
   before sending if a linked draft still shows a blank from its brief.
   The draft stays editable. Doctor names work items it cannot read.
 
+- **Plan work beside a mail thread.** Choose **Plan this** to work out
+  a preview, missing details and steps in a recorded conversation. Edit
+  the brief directly or talk it through. **Agree** saves it with one
+  mail task. Nothing starts or goes to Drafts.
+
 ## [0.1.25] - 2026-12-11
 
 ### Changed

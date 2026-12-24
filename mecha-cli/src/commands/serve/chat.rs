@@ -3353,6 +3353,9 @@ fn ensure_session_as<'a>(
         let recorded = init.resume_from.as_deref().and_then(|id| {
             let path = Session::find(&chat.sessions_dir, id).ok()?;
             let (meta, convo) = Session::load(&path).ok()?;
+            if super::work_row::owns(&meta) {
+                return None;
+            }
             // Asked wherever a task is being opened. A task record with no
             // id cannot show the transcript is its own, and that is a no.
             if let Some(task) = init.task.as_ref() {
@@ -7882,6 +7885,9 @@ fn resume_locked(
         Ok(x) => x,
         Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}\n"))),
     };
+    if super::work_row::owns(&meta) {
+        return Err((StatusCode::CONFLICT, "Continue this plan in Mail.".into()));
+    }
     // The recorded jail, re-proved: a transcript names the workspace its
     // tool calls resolved against, and continuing it anywhere else would be
     // the outbox's wrong-bytes release through another door. Still checked

@@ -104,7 +104,8 @@ export function columnOf(t) {
   return t.status === 'done' ? 'done' : 'next';
 }
 
-export function commentAction(t, questions) {
+export function commentAction(t, questions, { planning = false } = {}) {
+  if (planning) return 'plan';
   if (running(t)) return 'steer';
   if (!questions) return 'unavailable';
   if (questions.length) return 'answer';

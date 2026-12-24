@@ -10849,8 +10849,29 @@ and deleting it would just make tomorrow's run recreate it.
 ## Work agreed beside a mail thread
 
 `work_brief` holds one item per account and thread, as a file of its own
-under `~/.mecha/work-briefs/` (`WORK-MANAGER-DESIGN.md` §9.1). Nothing
-reads it to act yet.
+under `~/.mecha/work-briefs/` (`WORK-MANAGER-DESIGN.md` §9.1). The
+web row stops at agreement.
+
+- **Triage observes the committed state.** `observe_mail` records even
+  an unseen offer or its expiry. It does no graph I/O. The mounted row
+  reports shown after drawing the open thread. Read-ahead cannot do so.
+  A manual plan adds no offer events.
+- **Resume through Mail.** A recorded Web session has a dedicated
+  `plan-<session>` workspace. Ordinary chat must never resume it with
+  ordinary tools. `planning::agent` uses the bound provider with a fresh
+  registry, no automatic recall, grants or outbox. The first proposal
+  requires the successful external read of that exact thread and both
+  legs of taint. A carried brief arms the transcript before its prompt.
+- **Approve the version on screen.** The version includes labels even
+  though address identity ignores them. Owner edits protect whole fields
+  across revisions. Merging by position could put an edited message on
+  the wrong person after a deletion. Validate the merged brief too.
+- **One capture at a time per mail pointer.** Mail capture, Reply after
+  and Agree share a nonblocking ticket. A page poll can suggest an
+  association. Only a fresh board lookup can authorize creation. A
+  partial miss or a mismatched link stops agreement. The separate
+  planning ticket serializes owner turns across devices. Neither ticket
+  holds the work store writer during model or graph calls.
 
 - **One door writes** (`Store::apply`). It takes an act, not a record, and
   validates the whole item before it saves. A refusal names the field and

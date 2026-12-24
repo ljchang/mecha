@@ -1,0 +1,234 @@
+<script>
+  import { onMount, tick, untrack } from 'svelte';
+  import { apiFetch } from './api.js';
+  import { commentAction } from './task-view.js';
+  import WorkBrief from './WorkBrief.svelte';
+  import CommentBox from './CommentBox.svelte';
+
+  let { row, phone = false, initial = null, opened = false, revealed = $bindable(false) } = $props();
+  const thread = untrack(() => ({account:row.account, thread_id:row.thread_id}));
+  let data = $state(untrack(() => initial));
+  let open = $state(untrack(() => opened));
+  let height = $state(410);
+  let dragging;
+  let busy = $state(false);
+  let error = $state('');
+  let comment = $state('');
+  let sending = $state('');
+  let editing = $state(false);
+  let filling = $state(null);
+  let showing = $state(false);
+  let proposing = false;
+  let polling = false;
+  const changing = $derived(editing || !!filling);
+  function focusPhone(node) { if (phone) node.focus({preventScroll:true}); }
+  let transcript = $state(null);
+  let alive = true;
+  let generation = 0;
+  const agreed = $derived(data?.status === 'approved');
+  const planning = $derived(['planning','proposed','approved'].includes(data?.status));
+  const waiting = $derived(busy || showing || data?.busy);
+  const fields = names => names.map(n => n.replaceAll('_',' ')).join(', ');
+  const action = commentAction(null, [], { planning: true });
+
+  async function request(act, extra = {}) {
+    const res = await apiFetch('/api/mail/work', {
+      method:'POST', headers:{'content-type':'application/json'},
+      body:JSON.stringify({thread,act,...extra}),
+    });
+    if (!res.ok) throw new Error((await res.text()).trim() || 'Could not open this plan.');
+    return res.json();
+  }
+
+  async function refresh() {
+    const seq = ++generation;
+    try {
+      const next = await request('view');
+      if (!alive || seq !== generation) return;
+      if (open && !['planning','proposed','approved'].includes(next.status)) open = false;
+      if (next.version !== data?.version) revealed = false;
+      data = next;
+      if (next.height) resize(next.height);
+      if (data.offer) {
+        // Only an actual mounted offer counts. Read-ahead never mounts a row.
+        showing = true;
+        await tick();
+        if (alive && generation === seq) {
+          const shown = await request('shown');
+          if (alive && generation === seq) data = shown;
+        }
+      }
+    } catch(e) { if (seq === generation) error = e.message; }
+    finally { if (seq === generation) showing = false; }
+  }
+
+  onMount(() => {
+    refresh();
+    const timer = setInterval(async () => {
+      if (polling || changing) return;
+      // A local model can spend much longer on its closing line than on
+      // the form. Show the committed form as soon as it is available.
+      if (busy && proposing) {
+        const seq = generation;
+        polling = true;
+        try {
+          const next = await request('view');
+          if (alive && busy && seq === generation && next.brief && next.version !== data?.version) {
+            data = next;
+          }
+        } catch { /* The turn's own response reports failures. */ }
+        finally { polling = false; }
+      } else if (data?.busy && !busy) {
+        polling = true;
+        try { await refresh(); } finally { polling = false; }
+      }
+    },1500);
+    return () => { alive = false; generation++; clearInterval(timer); };
+  });
+
+  async function act(verb, extra = {}) {
+    if (waiting) return;
+    generation++;
+    busy = true;
+    proposing = ['plan','take','revise'].includes(verb);
+    error = '';
+    if (['plan','take'].includes(verb)) open = true;
+    try {
+      const result = await request(verb,extra);
+      if (!alive) return;
+      data = result;
+      editing = false;
+      filling = null;
+      if (verb === 'revise') comment = '';
+      if (verb === 'agree') revealed = true;
+      if (verb === 'decline') open = false;
+    } catch(e) {
+      error = e.message;
+      if (verb !== 'edit') await refresh();
+      if (!planning) open = false;
+    } finally {
+      busy = false;
+      proposing = false;
+      sending = '';
+      await tick();
+      if (transcript) transcript.scrollTop = transcript.scrollHeight;
+    }
+  }
+
+  function send() {
+    if (action !== 'plan' || !comment.trim() || waiting) return;
+    sending = comment.trim();
+    act('revise',{version:data.version, text:sending});
+  }
+
+  function resize(h) { height = Math.round(Math.max(240,Math.min(h,window.innerHeight * .8))); }
+  function remember() { request('height',{height}).catch(e => error = e.message); }
+  function finish() { if (dragging) { dragging = null; remember(); } }
+</script>
+
+<div class="row" class:phone class:open data-own-keys style:--row-height={height+'px'}>
+  {#if !open}
+    <div class="bar">
+      {#if data?.status === 'started'}
+        <span role="status">Work in progress</span>
+      {:else if planning}
+        <span>{agreed ? 'Brief agreed' : data.busy ? 'Planning…' : 'Your plan'}</span>
+        <button onclick={() => { open = true; if (!busy) refresh(); }}>{agreed ? 'View brief' : 'Open plan'}</button>
+      {:else if data}
+        {#if data.offer}<span>{data.offer}</span>{/if}
+        <button class="primary" disabled={waiting} onclick={() => act(data.offer ? 'take' : 'plan')}>Plan this</button>
+        {#if data.offer}<button disabled={waiting} onclick={() => act('decline')}>Not now</button>{/if}
+      {/if}
+    </div>
+  {:else}
+    {#if !phone}
+      <button class="grip" aria-label="Resize plan" title="Drag or use arrow keys to resize"
+        onpointerdown={e => { dragging = {y:e.clientY,h:e.currentTarget.parentElement.offsetHeight}; e.currentTarget.setPointerCapture(e.pointerId); }}
+        onpointermove={e => { if (dragging) resize(dragging.h + dragging.y - e.clientY); }}
+        onpointerup={finish} onlostpointercapture={finish}
+        onkeydown={e => {
+          if (['ArrowUp','ArrowDown'].includes(e.key)) {
+            e.preventDefault(); resize(height + (e.key === 'ArrowUp' ? 30 : -30)); remember();
+          }
+        }}></button>
+    {/if}
+    <div class="bar heading">
+      <strong>{agreed ? 'Agreed' : 'Work plan'}</strong>
+      <span class="state" role="status">{agreed ? 'Starting the work comes next' : 'Nothing has been sent and nothing will be.'}</span>
+      {#if data?.brief && !agreed && revealed}
+        <button disabled={waiting || !!filling} onclick={() => { editing = !editing; error = ''; }}>{editing ? 'Cancel edits' : 'Edit'}</button>
+        {#if !changing}<button class="primary" disabled={waiting || !!comment.trim()} onclick={() => act('agree',{version:data.version})}>Agree</button>{/if}
+      {/if}
+      <button use:focusPhone disabled={changing} onclick={() => open = false}>{phone ? 'Thread' : 'Close'}</button>
+    </div>
+    <div class="panels">
+      <div class="brief">
+        {#if data?.brief}
+          {#if data.kept?.length}<p role="status">Kept your edits to {fields(data.kept)}.</p>{/if}
+          {#if agreed && data.changed?.length}<p>Your changes · {fields(data.changed)}</p>{/if}
+          {#key [data.version,editing].join(':')}
+            <WorkBrief brief={data.brief} thread={thread.thread_id} {editing} approved={agreed}
+              bind:revealed bind:filling save={brief => act('edit',{version:data.version,brief})} busy={waiting} />
+          {/key}
+        {:else if waiting}
+          <p role="status">Reading the thread and looking for what’s missing…</p>
+        {:else}
+          <p>No brief yet. Tell mecha what to work out.</p>
+        {/if}
+      </div>
+      <div class="chat">
+        <strong>Talk it through</strong>
+        <div class="turns" aria-live="polite" bind:this={transcript}>
+          {#each data?.messages ?? [] as m}
+            <div class:owner={m.owner}><small>{m.owner ? 'You' : 'mecha · from mail'}</small><bdi>{m.text}</bdi></div>
+          {/each}
+          {#if sending}<div class="owner"><small>You</small><bdi>{sending}</bdi></div>{/if}
+          {#if waiting}<span role="status">Working on the brief…</span>{/if}
+        </div>
+        {#if !agreed}
+          <div class="comment">
+            <CommentBox {action} value={comment} edit={text => comment = text} {send} disabled={changing || !!sending} focus={!phone} />
+            <button disabled={!comment.trim() || waiting || changing} onclick={send}>Revise</button>
+          </div>
+        {/if}
+      </div>
+    </div>
+  {/if}
+  {#if error}<div role="alert">{error} <button onclick={() => { error = ''; editing = false; filling = null; refresh(); }}>Reload plan</button></div>{/if}
+</div>
+
+<style>
+  .row { background:var(--surface); border-top:1px solid var(--accent-700); color:var(--text); font:14px/1.45 var(--sans); overflow-wrap:anywhere; flex:none; }
+  .open { display:flex; flex-direction:column; height:min(var(--row-height),80dvh); }
+  .bar,.comment { display:flex; align-items:center; gap:8px; }
+  .bar { padding:7px 18px; }
+  .bar:empty { display:none; }
+  .bar span { margin-right:auto; }
+  .state,small { color:var(--text-muted); font-size:13px; }
+  .heading { border-bottom:1px solid var(--accent-700); flex-wrap:wrap; }
+  button { cursor:pointer; color:var(--text); background:var(--bg); font:inherit; border:1px solid var(--accent-700); padding:6px 12px; border-radius:8px; flex:none; }
+  button:hover { border-color:var(--accent-400); }
+  button:disabled { opacity:.55; cursor:default; }
+  .primary { background:var(--accent-400); color:var(--bg); font-weight:600; }
+  .grip { width:100%; height:13px; padding:0; border:0; background:transparent; cursor:ns-resize; touch-action:none; }
+  .grip::after { content:''; display:block; margin:auto; width:60px; height:3px; background:var(--accent-700); }
+  .panels { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(0,1fr); min-height:0; flex:1; }
+  .brief,.chat { padding:14px 22px; min-height:0; overflow:auto; }
+  .brief { background:var(--bg); }
+  .chat { display:flex; flex-direction:column; gap:12px; }
+  .turns { flex:1; overflow:auto; }
+  .turns div { margin-bottom:14px; white-space:pre-wrap; }
+  .turns small { display:block; margin-bottom:4px; }
+  .owner { padding-left:14px; border-left:2px solid var(--accent-400); }
+  [role=alert] { color:var(--hazard); }
+  [role=alert] { padding:8px 16px; max-height:100px; overflow:auto; }
+  .open.phone { position:fixed; inset:0; z-index:120; height:100dvh; padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom); box-sizing:border-box; }
+  .phone .bar { padding:6px 10px; gap:6px; }
+  .phone .bar span { font-size:13px; }
+  .phone .state { order:1; flex-basis:100%; }
+  .phone .heading strong { margin-right:auto; }
+  .phone button { min-height:42px; padding:6px 10px; }
+  .phone .panels { display:block; overflow:auto; }
+  .phone .brief,.phone .chat { padding:14px; }
+  .phone .turns { overflow:visible; }
+</style>

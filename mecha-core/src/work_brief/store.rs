@@ -19,6 +19,18 @@ pub enum Act {
         shape: Shape,
         task_id: Option<String>,
     },
+    /// A manual plan is not an impression or acceptance of an offer.
+    Plan {
+        session_id: String,
+        take: bool,
+    },
+    Edit {
+        version: String,
+        brief: Brief,
+    },
+    Agree {
+        version: String,
+    },
     DrawOpenThread,
     Take,
     Decline,
@@ -54,6 +66,9 @@ impl Item {
             planning_session: None,
             proposed: None,
             approved: None,
+            edited: None,
+            kept: vec![],
+            protected: vec![],
             changed_fields: vec![],
             revisions: 0,
             armed: crate::agent::unknown_taint(),
@@ -85,6 +100,9 @@ impl Item {
         self.status = Status::Dropped;
         self.proposed = None;
         self.approved = None;
+        self.edited = None;
+        self.protected.clear();
+        self.kept.clear();
         self.changed_fields.clear();
         self.planning_session = None;
         self.outreach.clear();
@@ -98,13 +116,72 @@ impl Item {
         if self.status == Status::Dropped
             && !matches!(
                 &act,
-                Retry | BindTask(_) | Make { .. } | ThreadActedOn | DropTask | Decline
+                Plan { take: false, .. }
+                    | Retry
+                    | BindTask(_)
+                    | Make { .. }
+                    | ThreadActedOn
+                    | DropTask
+                    | Decline
             )
         {
             bail!("The work item has been dropped.");
         }
         let agreed = matches!(self.status, Status::Approved | Status::Started);
         match act {
+            Plan { session_id, take } => {
+                if take {
+                    anyhow::ensure!(
+                        self.status == Status::Offered && self.offer == Offer::Shown,
+                        "Offer changed. Reopen this thread."
+                    );
+                    self.offer = Offer::Taken;
+                    self.log(OfferTaken, None);
+                } else {
+                    anyhow::ensure!(
+                        matches!(self.status, Status::Dropped | Status::Offered)
+                            && self.runs.is_empty()
+                            && self.approved.is_none(),
+                        "Refresh the work row before planning."
+                    );
+                    self.offer = Offer::Manual;
+                }
+                self.planning_session = Some(session_id);
+                self.status = Status::Planning;
+            }
+            Edit { version, brief } if self.status == Status::Proposed => {
+                anyhow::ensure!(
+                    self.version() == version,
+                    "Brief changed. Reopen it to review the changes."
+                );
+                // Protect even label-only edits (address identity ignores labels).
+                // Agreement with a later proposal doesn't give away ownership.
+                let old = serde_json::to_value(self.brief().context("Missing proposal")?)?;
+                let new = serde_json::to_value(&brief)?;
+                for field in [
+                    Field::Deliverable,
+                    Field::GoesTo,
+                    Field::Preview,
+                    Field::Steps,
+                    Field::PeopleToAsk,
+                    Field::DoneWhen,
+                ] {
+                    let key = serde_json::to_value(field)?;
+                    let key = key.as_str().context("Field name")?;
+                    if old[key] != new[key] && !self.protected.contains(&field) {
+                        self.protected.push(field);
+                    }
+                }
+                self.edited = Some(brief);
+                self.kept.clear();
+            }
+            Agree { version } if self.status == Status::Proposed => {
+                anyhow::ensure!(
+                    self.version() == version,
+                    "Brief changed. Reopen it before agreeing."
+                );
+                return self.transition(Approve(self.brief().context("Missing brief")?.clone()));
+            }
             Retry => (),
             Make { shape, task_id } => ensure!(
                 self.shape == shape && self.task_id == task_id,
@@ -125,6 +202,7 @@ impl Item {
             Decline if self.offer == Offer::Declined => (),
             Decline
                 if self.status != Status::Dropped
+                    && self.offer != Offer::Manual
                     && (self.offer == Offer::Shown
                         || matches!(self.status, Status::Planning | Status::Proposed)) =>
             {
@@ -134,11 +212,19 @@ impl Item {
             }
             ThreadActedOn if matches!(self.status, Status::Started | Status::Dropped) => (),
             ThreadActedOn => {
-                self.offer = Offer::Expired;
+                if self.offer != Offer::Manual {
+                    self.offer = Offer::Expired;
+                    self.log(OfferExpired, None);
+                }
                 self.abandon();
-                self.log(OfferExpired, None);
             }
             Propose { session_id, brief } if self.status == Status::Planning => {
+                anyhow::ensure!(
+                    self.planning_session
+                        .as_ref()
+                        .is_none_or(|id| id == &session_id),
+                    "Another conversation is planning this work."
+                );
                 self.planning_session = Some(session_id);
                 self.proposed = Some(brief);
                 self.status = Status::Proposed;
@@ -153,7 +239,35 @@ impl Item {
                     self.planning_session.as_ref() == Some(&session_id),
                     "Another conversation is planning this work."
                 );
-                if self.proposed.as_ref() == Some(&brief) {
+                brief.validate(&self.thread)?;
+                if let Some(owner) = &self.edited {
+                    let mut visible = brief.clone();
+                    self.kept.clear();
+                    // A field includes its deletions. Positional merging would
+                    // silently transfer an edit to a different person or step.
+                    macro_rules! preserve {
+                        ($key:ident, $name:ident) => {
+                            if self.protected.contains(&Field::$name) {
+                                if serde_json::to_value(&owner.$key)?
+                                    != serde_json::to_value(&brief.$key)?
+                                {
+                                    self.kept.push(Field::$name);
+                                }
+                                visible.$key = owner.$key.clone();
+                            }
+                        };
+                    }
+                    preserve!(deliverable, Deliverable);
+                    preserve!(goes_to, GoesTo);
+                    preserve!(preview, Preview);
+                    preserve!(steps, Steps);
+                    preserve!(people_to_ask, PeopleToAsk);
+                    preserve!(done_when, DoneWhen);
+                    visible
+                        .validate(&self.thread)
+                        .context("Keep the owner's edited fields compatible")?;
+                    self.edited = Some(visible);
+                } else if self.proposed.as_ref() == Some(&brief) {
                     // Equality ignores display names. Even a replay must
                     // reject an unsafe label, just like an approval replay.
                     brief.validate(&self.thread)?;
@@ -171,6 +285,8 @@ impl Item {
                     .as_ref()
                     .context("Propose a brief first.")?
                     .changed(&brief);
+                self.edited = None;
+                self.protected.clear();
                 self.approved = Some(brief);
                 self.status = Status::Approved;
                 self.log(BriefApproved, None);
@@ -237,11 +353,13 @@ impl Item {
         Ok(true)
     }
 
-    pub(super) fn unknown(&self) -> bool {
+    pub fn unknown(&self) -> bool {
         // The shape is a reading, and "could not tell" is one of its words. It
         // only words the offer, so it never makes an item inert.
         self.status == Status::Unknown
             || self.offer == Offer::Unknown
+            || self.protected.contains(&Field::Unknown)
+            || self.kept.contains(&Field::Unknown)
             || self.changed_fields.contains(&Field::Unknown)
             || self.pending.iter().any(|e| {
                 e.kind == EventKind::Unknown
@@ -249,12 +367,17 @@ impl Item {
                         .as_ref()
                         .is_some_and(|f| f.contains(&Field::Unknown))
             })
-            || self.proposed.iter().chain(&self.approved).any(|b| {
-                b.deliverable == Deliverable::Unknown
-                    || b.done_when.kind == DoneKind::Unknown
-                    || b.steps.iter().any(|s| s.by == By::Unknown)
-                    || b.preview.blanks.iter().any(|x| x.source == Source::Unknown)
-            })
+            || self
+                .proposed
+                .iter()
+                .chain(&self.approved)
+                .chain(&self.edited)
+                .any(|b| {
+                    b.deliverable == Deliverable::Unknown
+                        || b.done_when.kind == DoneKind::Unknown
+                        || b.steps.iter().any(|s| s.by == By::Unknown)
+                        || b.preview.blanks.iter().any(|x| x.source == Source::Unknown)
+                })
     }
 
     fn validate(&self) -> Result<()> {
@@ -296,7 +419,12 @@ impl Item {
                 "Use an approved request id."
             );
         }
-        for brief in self.proposed.iter().chain(&self.approved) {
+        for brief in self
+            .proposed
+            .iter()
+            .chain(&self.approved)
+            .chain(&self.edited)
+        {
             brief.validate(&self.thread)?;
         }
         ensure!(
@@ -304,20 +432,21 @@ impl Item {
             "An unrecognized word makes this item read-only."
         );
         ensure!(
-            self.proposed.is_some() == self.planning_session.is_some(),
+            (self.proposed.is_some() == self.planning_session.is_some()
+                || self.status == Status::Planning)
+                && (self.edited.is_none() || self.status == Status::Proposed)
+                && self.protected.len() <= 6
+                && self.kept.len() <= 6,
             "A proposal needs its planning session."
         );
+        let planning = matches!(self.offer, Offer::Taken | Offer::Manual);
         let consistent = match self.status {
             Status::Offered => {
                 matches!(self.offer, Offer::Made | Offer::Shown) && self.proposed.is_none()
             }
-            Status::Planning => self.offer == Offer::Taken && self.proposed.is_none(),
-            Status::Proposed => {
-                self.offer == Offer::Taken && self.proposed.is_some() && self.approved.is_none()
-            }
-            Status::Approved | Status::Started => {
-                self.offer == Offer::Taken && self.approved.is_some()
-            }
+            Status::Planning => planning && self.proposed.is_none(),
+            Status::Proposed => planning && self.proposed.is_some() && self.approved.is_none(),
+            Status::Approved | Status::Started => planning && self.approved.is_some(),
             Status::Dropped => true,
             Status::Unknown => false,
         };
@@ -373,6 +502,22 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn remember_height(&self, height: u16) -> Result<()> {
+        crate::create_private_dir(&self.root)?;
+        crate::imagelib::write_atomic_mode(
+            &self.root.join("height"),
+            height.to_string().as_bytes(),
+            Some(0o600),
+        )
+    }
+
+    pub fn height(&self) -> Option<u16> {
+        fs::read_to_string(self.root.join("height"))
+            .ok()?
+            .parse()
+            .ok()
+    }
+
     pub fn in_home(home: &Path) -> Self {
         Self {
             root: home.join("work-briefs"),
@@ -386,6 +531,29 @@ impl Store {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         self.root.join(format!("{digest}.json"))
+    }
+
+    /// A nonblocking, per-thread admission ticket. Neither ticket locks
+    /// the store. Readers, proposals and unrelated threads stay independent.
+    fn ticket(&self, key: &Thread, kind: &str) -> Result<File> {
+        key.validate()?;
+        crate::create_private_dir(&self.root)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(self.path(key).with_extension(kind))?;
+        file.try_lock()
+            .context("This thread is busy. Try again shortly.")?;
+        Ok(file)
+    }
+    pub fn planning_turn(&self, key: &Thread) -> Result<File> {
+        self.ticket(key, "turn")
+    }
+    pub fn capture_ticket(&self, key: &Thread) -> Result<File> {
+        self.ticket(key, "capture")
     }
 
     fn lock(&self) -> Result<File> {
@@ -448,6 +616,48 @@ impl Store {
         Ok(())
     }
 
+    /// Triage observes the committed state transition under its own writer
+    /// lock. Do no graph I/O here. Unseen offers also have a record.
+    pub(crate) fn observe_mail(
+        &self,
+        rec: &crate::mail_triage::Record,
+        previous: Option<&str>,
+    ) -> Result<()> {
+        use crate::mail_triage::{reply::OWED, ACTED, CLASSIFIED, DISMISSED, DRAFTED, PARKED};
+        let key = Thread {
+            account: rec.account.clone(),
+            thread_id: rec.thread_id.clone(),
+        };
+        let state = rec.state.as_str();
+        let shape = rec.verdict.as_ref().and_then(planning::offer_shape);
+        if state == CLASSIFIED && shape.is_none()
+            || !matches!(
+                state,
+                CLASSIFIED | ACTED | DISMISSED | DRAFTED | PARKED | OWED
+            )
+        {
+            return Ok(());
+        }
+        let lock = self.lock()?;
+        let Some(mut item) = self.get(&key)? else {
+            if state == CLASSIFIED {
+                self.save(
+                    &Item::new(key, shape.context("Missing offer shape")?, None),
+                    &lock,
+                )?;
+            }
+            return Ok(());
+        };
+        if previous != Some(state)
+            && state != CLASSIFIED
+            && (item.status == Status::Offered || state == DISMISSED)
+        {
+            item.transition(Act::ThreadActedOn)?;
+            self.save(&item, &lock)?;
+        }
+        Ok(())
+    }
+
     /// Commit the observation and its retry id together, before touching MCP.
     /// Never hold the writer lock across a round trip. Concurrent flushes may
     /// repeat a call, so the graph checks the event id and the exact payload.
@@ -462,6 +672,19 @@ impl Store {
             let item = match self.get(thread)? {
                 None => match act {
                     Act::Make { shape, task_id } => Item::new(thread.clone(), shape, task_id),
+                    Act::Plan {
+                        session_id,
+                        take: false,
+                    } => {
+                        let mut item = Item::new(thread.clone(), Shape::Unknown, None);
+                        item.pending.clear();
+                        item.status = Status::Dropped;
+                        item.transition(Act::Plan {
+                            session_id,
+                            take: false,
+                        })?;
+                        item
+                    }
                     _ => bail!("Make an offer first."),
                 },
                 Some(mut item) => {
@@ -607,10 +830,15 @@ impl Store {
                 || item.runs.iter().any(|r| r.session_id == session)
                 || item.drafts.iter().any(|d| drafts.contains(d))
                 || asks.iter().any(|a| item.asks.contains_key(a))
-                || item.proposed.iter().chain(&item.approved).any(|b| {
-                    b.preview.blanks.iter().any(|blank|
+                || item
+                    .proposed
+                    .iter()
+                    .chain(&item.approved)
+                    .chain(&item.edited)
+                    .any(|b| {
+                        b.preview.blanks.iter().any(|blank|
                 matches!(&blank.source,Source::Tool{session_id,..} if session_id==session))
-                })
+                    })
         })
     }
 

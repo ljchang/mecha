@@ -152,6 +152,8 @@ pub const READ_ONLY_WRITERS: &[&str] = &[
     // Writes a proposal to the browse proposal store; nothing is browsed
     // until the owner releases it.
     "propose_browse",
+    // Persists the proposal in the thread's work item.
+    "propose_brief",
     // Writes a proposal to the follow-up store; nothing is scheduled until
     // the owner accepts it.
     "propose_follow_up",
@@ -1611,6 +1613,18 @@ mod tests {
         // (file, implementing type, registered name if a literal, class)
         const PINNED: &[(&str, &str, Option<&str>, bool)] = &[
             ("mecha-core/src/memory_runtime.rs", "BoundRead", None, PURE),
+            (
+                "mecha-core/src/work_brief/planning.rs",
+                "ThreadRead",
+                None,
+                PURE,
+            ),
+            (
+                "mecha-core/src/work_brief/planning.rs",
+                "Propose",
+                Some("propose_brief"),
+                WRITES,
+            ),
             (
                 "mecha-core/src/tool/request_access.rs",
                 "RequestAccess",

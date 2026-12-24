@@ -1400,7 +1400,7 @@ impl TriageStore {
         self.get_checked(account, thread_id).ok().flatten()
     }
 
-    fn get_checked(&self, account: &str, thread_id: &str) -> Result<Option<Record>> {
+    pub fn get_checked(&self, account: &str, thread_id: &str) -> Result<Option<Record>> {
         let probe = Record {
             thread_id: thread_id.to_string(),
             account: account.to_string(),
@@ -1534,6 +1534,7 @@ impl TriageStore {
     }
 
     fn write(&self, rec: &Record) -> Result<()> {
+        let previous = self.get(&rec.account, &rec.thread_id);
         let path = self.root.join(rec.file_name());
         let tmp = path.with_extension("json.tmp");
         let mut stored = rec.clone();
@@ -1541,6 +1542,17 @@ impl TriageStore {
         rule_records::clear_overlay(&mut stored);
         std::fs::write(&tmp, serde_json::to_string_pretty(&stored)?)?;
         std::fs::rename(&tmp, &path)?;
+        if let Some(home) = self
+            .root
+            .parent()
+            .filter(|_| self.root.ends_with("mail-triage"))
+        {
+            if let Err(error) = crate::work_brief::Store::in_home(home)
+                .observe_mail(rec, previous.as_ref().map(|r| r.state.as_str()))
+            {
+                tracing::warn!(%error, "Could not update this thread's work row");
+            }
+        }
         Ok(())
     }
 

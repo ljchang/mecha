@@ -71,6 +71,7 @@ mod preview;
 mod proposals;
 mod questions;
 mod results;
+mod work_row;
 // The Results pane's count is one row of `mecha review queues`, from the
 // pane's own read.
 pub(crate) use results::waiting as results_waiting;
@@ -1263,6 +1264,11 @@ fn api() -> gate::Owned {
             // Past axum's 2 MB default: the form may carry files.
             axum::routing::post(mail::compose)
                 .layer(axum::extract::DefaultBodyLimit::max(mail::MAX_COMPOSE_BODY)),
+        )
+        .at(
+            "/api/mail/work",
+            Owner::Of(Feature::Mail),
+            axum::routing::post(work_row::handle),
         )
         .at(
             "/api/mail/write",

@@ -6,6 +6,7 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { apiFetch as fetch } from './api.js';
   import { parseThread } from './mail-thread.js';
+  import WorkRow from './WorkRow.svelte';
   import ReplyAfter from './ReplyAfter.svelte';
   import { replyLabel, LANES, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups } from './mail-desk.js';
   import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN, DRAFT_NOTE } from './mail-queue.svelte.js';
@@ -519,6 +520,9 @@
         {/key}
       {/if}
     </div>
+    {#if curRead?.status === 'ok'}
+      {#key keyOf(cur)}<WorkRow row={cur} phone />{/key}
+    {/if}
     <div class="actions">
       {#if cur.reply_owed}
         <button class="abtn" onclick={() => ask('reply', 'Steering for the draft (optional)', 'decline politely; ask for the deadline', cur)}>Reply…</button>
