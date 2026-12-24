@@ -377,10 +377,11 @@ impl View {
         Ok(url.unwrap_or_default().to_string())
     }
 
-    /// The page as it is now, laid out for a screen of `size`.
+    /// The page as it is now, laid out for a screen of `size`. The picture
+    /// has `DOTS` dots to each of the page's own.
     pub async fn look(&self, size: (u32, u32)) -> Result<Look> {
         let session = self.top()?;
-        let size = (size.0.clamp(320, 1280), size.1.clamp(400, 900));
+        let size = (size.0.clamp(320, 1440), size.1.clamp(400, 900));
         let laid_out = held(&self.tabs)
             .iter()
             .any(|t| t.session == session && t.size == Some(size));
@@ -388,7 +389,10 @@ impl View {
             self.ask(
                 &session,
                 "Emulation.setDeviceMetricsOverride",
-                json!({"width": size.0, "height": size.1, "deviceScaleFactor": 1, "mobile": false}),
+                // No scale of its own: that reaches the page and not a frame
+                // of another site's, which is then drawn at half its size
+                // and clicked in the wrong place. `DOTS` is the browser's.
+                json!({"width": size.0, "height": size.1, "deviceScaleFactor": 0, "mobile": false}),
             )
             .await?;
             if let Some(tab) = held(&self.tabs).iter_mut().find(|t| t.session == session) {
@@ -518,16 +522,29 @@ impl View {
                     "Tab" => 9,
                     "Backspace" => 8,
                     "Escape" => 27,
+                    "End" => 35,
+                    "Home" => 36,
+                    "ArrowLeft" => 37,
+                    "ArrowUp" => 38,
+                    "ArrowRight" => 39,
+                    "ArrowDown" => 40,
+                    "Delete" => 46,
+                    // Everything in the field: what is typed next replaces it.
+                    "SelectAll" => 65,
                     _ => bail!("not a key this view sends"),
                 };
                 let text = if key == "Enter" { "\r" } else { "" };
+                let (key, commands) = match key.as_str() {
+                    "SelectAll" => ("KeyA", vec!["selectAll"]),
+                    key => (key, vec![]),
+                };
                 for (kind, text) in [("keyDown", text), ("keyUp", "")] {
                     self.ask(
                         &session,
                         "Input.dispatchKeyEvent",
                         json!({
                             "type": kind, "key": key, "code": key,
-                            "windowsVirtualKeyCode": code, "text": text,
+                            "windowsVirtualKeyCode": code, "text": text, "commands": commands,
                         }),
                     )
                     .await?;
@@ -969,6 +986,12 @@ pub(crate) mod tests {
             assert!(view.act(&refused).await.is_err(), "{refused:?}");
         }
         assert_eq!(script.was_asked("Input.dispatchMouseEvent").len(), 3);
+        view.act(&key("SelectAll")).await.unwrap();
+        let sent = &script.was_asked("Input.dispatchKeyEvent")[0];
+        assert_eq!(
+            (&sent["commands"], &sent["text"]),
+            (&json!(["selectAll"]), &json!(""))
+        );
         assert!(view.type_text(&"x".repeat(MAX_TEXT + 1)).await.is_err());
         assert!(script.was_asked("Input.insertText").is_empty());
     }
