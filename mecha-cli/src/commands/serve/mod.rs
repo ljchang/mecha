@@ -210,6 +210,8 @@ struct WebState {
     /// Where a feature route's refusal comes from: the global file, read per
     /// request (`gate`).
     gate: Arc<gate::Gate>,
+    /// The board as two polls of one page last read it (`board::polled_board`).
+    board: Arc<board::Polled>,
 }
 
 #[cfg(test)]
@@ -325,6 +327,7 @@ pub async fn execute(args: Args, dynamic_goals: bool) -> Result<()> {
     let review = Arc::new(review::review_state(&config)?);
     let voice_port = wiring.voice_port;
     let state = WebState {
+        board: Default::default(),
         owner_login: Arc::new(owner),
         chat,
         review,
@@ -2703,6 +2706,7 @@ mod tests {
     fn test_router_gated(gate: gate::Gate) -> Router {
         router(
             WebState {
+                board: Default::default(),
                 owner_login: Arc::new("owner@example.com".into()),
                 chat: None,
                 offer_target: None,
@@ -2726,6 +2730,7 @@ mod tests {
     /// `test_router`'s state, for a test that builds its own router.
     pub(super) fn test_state() -> WebState {
         WebState {
+            board: Default::default(),
             owner_login: Arc::new("owner@example.com".into()),
             chat: None,
             offer_target: None,
@@ -3660,6 +3665,7 @@ mod tests {
     fn test_router_with_voices_in(dir: &std::path::Path, lib: std::path::PathBuf) -> Router {
         router(
             WebState {
+                board: Default::default(),
                 owner_login: Arc::new("owner@example.com".into()),
                 chat: None,
                 offer_target: None,
@@ -3690,6 +3696,7 @@ mod tests {
         std::fs::write(dir.join("assets/index-abc123.js"), "console.log(1)").unwrap();
         router(
             WebState {
+                board: Default::default(),
                 owner_login: Arc::new("owner@example.com".into()),
                 chat: None,
                 offer_target: None,
@@ -5744,6 +5751,7 @@ mod boundary_tests {
     fn app_with_optional_chat(chat: Option<Arc<chat::ChatState>>) -> Router {
         router(
             WebState {
+                board: Default::default(),
                 owner_login: Arc::new("owner@example.com".into()),
                 chat,
                 features_at_start: Arc::default(),
@@ -6455,6 +6463,7 @@ mod boundary_tests {
         tokio::spawn(async move { axum::serve(listener, stt).await.ok() });
 
         let state = WebState {
+            board: Default::default(),
             owner_login: Arc::new("owner@example.com".into()),
             chat: None,
             features_at_start: Arc::default(),

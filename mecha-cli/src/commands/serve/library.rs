@@ -1545,6 +1545,7 @@ mod route_tests {
         imagelib::set_lock_password(&dir, "correct horse").unwrap();
         let app = router(
             WebState {
+                board: Default::default(),
                 owner_login: Arc::new("owner@example.com".into()),
                 chat,
                 offer_target: None,

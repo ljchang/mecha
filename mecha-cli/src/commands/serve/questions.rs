@@ -143,7 +143,7 @@ pub async fn asks(State(state): St) -> Response {
     {
         list.ordered(Board::Off)
     } else {
-        let board = super::board::read_board(&state).await.ok();
+        let board = super::board::polled_board(&state).await.ok();
         list.ordered(board.as_ref().map_or(Board::Unread, Board::Read))
     };
     let items: Vec<_> = list
