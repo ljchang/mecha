@@ -14,23 +14,24 @@
 //!   cookie: a cookie is the host's whatever the port, so the web app
 //!   could read it.
 //! - *The token changes nothing that is there.* Approving, removing,
-//!   inviting and forgetting each take a signature of their own. With the
-//!   token alone an entry can be added, which gives whoever adds it
-//!   nothing: it is used for nothing until it is approved (§3).
+//!   inviting, forgetting and setting up a site each take a signature of
+//!   their own. The token alone asks for a look at a site, in a browser
+//!   that holds nothing.
 //! - *A value typed on the page is the whole body of its request*, never
 //!   inside JSON, as on the vault's socket. The page never gets one back.
 //!   What is typed into a site in the live view is sent the same way.
-//! - *What is signed is an [`Act`] and carries what was shown*, so an
-//!   entry made anew in between is not the one approved.
+//! - *What is signed is an [`Act`] or a [`Setup`] and carries what was
+//!   shown*, so an entry made anew in between is not the one approved. A
+//!   `Setup`'s password waits in memory and is written with the signature.
 
 use crate::definition::Definitions;
 use crate::enrolled::Site;
 use crate::entry::{Digest, Handle, Invalid, Kind, NewEntry};
 use crate::passkey::{enrolled, proven, Challenge, Enrolment, Page, Signed};
-use crate::proto::{Request as Asks, Response as Answer};
+use crate::proto::Response as Answer;
 use crate::seal::Secret;
 use crate::service::{approve, Service};
-use crate::store::{Enrolled, Refusal, Store};
+use crate::store::{Enrolled, Refusal, Store, MAX_SITES};
 use crate::words;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -59,6 +60,8 @@ const TRIES: u32 = 10;
 /// How long a browser has to answer a challenge: enough to pick up a phone
 /// and point it at a code on another screen.
 const ASKED: Duration = Duration::from_secs(5 * 60);
+/// How often the questions whose time is up are dropped.
+const SWEPT: Duration = Duration::from_secs(30);
 /// How long one signature shows the listing for.
 const OPEN: Duration = Duration::from_secs(10 * 60);
 /// The most challenges, and the most open listings, held at once. The
@@ -97,14 +100,11 @@ pub enum Act {
         handle: Handle,
         shown: Digest,
     },
-    /// `shown` is the site under that name now, which this replaces.
-    Site {
-        site: Site,
-        shown: Option<Digest>,
-    },
+    /// With its password, when one is stored.
     DropSite {
         name: String,
         shown: Digest,
+        password: Option<Digest>,
     },
     /// Open the site in the live view, as it was shown.
     View {
@@ -125,7 +125,59 @@ impl Act {
     }
 }
 
+/// A site and the password that signs in to it, as one thing to sign.
+/// `was_*` is what was shown under that name, which this replaces.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Setup {
+    site: Site,
+    was_site: Option<Digest>,
+    entry: NewEntry,
+    was_entry: Option<Digest>,
+}
+
+impl Setup {
+    /// What can be said to be wrong before a passkey is asked for.
+    fn check(&self, definitions: &Definitions, typed: bool) -> Result<(), Refused> {
+        let bad = |why: String| Err(Refused::new(400, why));
+        if let Err(why) = self.site.check().and_then(|()| self.entry.check()) {
+            return bad(why.to_string());
+        }
+        let handle = self.site.signs_in_with();
+        if handle.is_err() || handle.ok().as_ref() != Some(&self.entry.handle) {
+            return bad("that password is not this site's".into());
+        }
+        let opens = |o: &crate::entry::Origin| self.site.may_open(o.host());
+        if let Some(origin) = self.entry.origins.iter().find(|o| !opens(o)) {
+            return bad(format!("{origin} is not one of the site's own addresses"));
+        }
+        if !typed && self.was_entry.is_none() {
+            return bad("type the password".into());
+        }
+        match definitions.of(&self.entry.handle) {
+            Ok(None) => Ok(()),
+            Ok(Some(_)) => bad("a vendor's definition has that name; choose another".into()),
+            Err(unreadable) => bad(unreadable.to_string()),
+        }
+    }
+
+    fn says(&self) -> String {
+        let mut says = words::describe_site(&self.site);
+        // What is typed as the login, which is not always what the site
+        // then shows. Quoted, so that it draws no row of its own.
+        if let Some(login) = &self.entry.username {
+            says += &format!("  {:<12}{login:?}\n", "login");
+        }
+        for origin in &self.entry.origins {
+            says += &format!("  {:<12}{origin}, and nowhere else\n", "types it at");
+        }
+        says
+    }
+}
+
 enum Asking {
+    /// The value waits here, and is wiped with the question.
+    Setup(Box<Setup>, Option<Secret>),
     /// Enrolling, with the invitation it was asked under.
     Enrol {
         name: String,
@@ -397,9 +449,9 @@ impl Door {
 
     fn finish(&self, service: &Service, answer: Finish) -> Result<Value, Refused> {
         let asked = self.answered(&answer.challenge)?;
-        let Asking::Act(act) = asked.asking else {
+        if let Asking::Enrol { .. } = asked.asking {
             return Err(Refused::new(403, "that challenge was for an enrolment"));
-        };
+        }
         let refused = |why: String| Refused::new(403, why);
         // The key is looked up and the act done under one hold of the
         // store, so a passkey forgotten meanwhile does nothing more.
@@ -407,7 +459,13 @@ impl Door {
             let keys: Vec<_> = store.passkeys()?.into_iter().map(|k| k.key).collect();
             proven(&answer.signed, &self.page, &asked.challenge, &keys)
                 .map_err(|why| refused(why.to_string()))?;
-            self.done(act, store, definitions, now, service.signings.clone())
+            match asked.asking {
+                Asking::Act(act) => {
+                    self.done(act, store, definitions, now, service.signings.clone())
+                }
+                Asking::Setup(setup, secret) => set_up(*setup, secret, store, definitions, now),
+                Asking::Enrol { .. } => Err(refused("that was for an enrolment".into())),
+            }
         })
     }
 
@@ -457,12 +515,25 @@ impl Door {
                 store.remove(&handle)?;
                 Ok(json!({ "done": "removed" }))
             }
-            Act::Site { site, shown } => {
-                store.enrol_site(site, shown.as_ref())?;
-                Ok(json!({ "done": "enrolled" }))
-            }
-            Act::DropSite { name, shown } => {
+            Act::DropSite {
+                name,
+                shown,
+                password,
+            } => {
+                let handle = Handle::new(&name, Kind::Password).map_err(Refusal::from)?;
+                let there = match store.get(&handle) {
+                    Ok(listed) => Some(listed.entry.binding()),
+                    Err(Refusal::NoSuchEntry(_)) => None,
+                    Err(e) => return Err(e.into()),
+                };
+                if there != password {
+                    let why = format!("the entry {handle} is not the one that was shown");
+                    return Err(Refused::new(409, why));
+                }
                 store.drop_site(&name, &shown)?;
+                if there.is_some() {
+                    store.remove(&handle)?;
+                }
                 Ok(json!({ "done": "dropped" }))
             }
             Act::View { name, shown } => {
@@ -493,35 +564,44 @@ impl Door {
     }
 }
 
-/// Adds a password. A token's entry says which requests it may go on, and
-/// is made at the terminal, where that can be read closely.
-fn add(service: &Service, entry: Option<&HeaderValue>, value: Bytes) -> Result<Value, Refused> {
-    let secret = Secret::new(value.to_vec());
-    // The vault's own copy is wiped when it goes. This one is wiped too,
-    // where nothing else holds it.
-    if let Ok(mut value) = value.try_into_mut() {
-        value.zeroize();
+/// Does what one signature said: the password first, approved, and then the
+/// site that signs in with it. A stop between the two leaves a password no
+/// site uses, which the page shows as one to finish.
+fn set_up(
+    setup: Setup,
+    secret: Option<Secret>,
+    store: &Store,
+    definitions: &Definitions,
+    now: u64,
+) -> Result<Value, Refused> {
+    setup.check(definitions, secret.is_some())?;
+    let name = setup.site.name.clone();
+    let sites = store.sites()?;
+    if setup.was_site.is_none() && sites.len() >= MAX_SITES {
+        let why = format!("the vault holds {MAX_SITES} sites and no more");
+        return Err(Refused::new(409, why));
     }
-    let unread = || Refused::new(400, "that request cannot be read");
-    let entry = entry
-        .and_then(|e| URL_SAFE_NO_PAD.decode(e).ok())
-        .ok_or_else(unread)?;
-    // The words for what is wrong are the entry's own and quote only it.
-    let entry: NewEntry =
-        serde_json::from_slice(&entry).map_err(|e| Refused::new(400, e.to_string()))?;
-    if entry.handle.kind() != Kind::Password {
-        return Err(Refused::new(400, "only a password is added on this page"));
+    let there = sites.into_iter().find(|s| s.name == name);
+    if there.map(|s| s.digest()) != setup.was_site {
+        let why = format!("the site {name} is not as it was shown; look at it again");
+        return Err(Refused::new(409, why));
     }
-    let secret = secret.map_err(|e| Refused::new(400, e.to_string()))?;
-    let asked = Asks::Add {
-        entry,
-        secret_len: secret.expose().len(),
-    };
-    match service.answer(0, asked, Some(secret)) {
-        Answer::Added { entry } => Ok(json!({ "added": entry.handle })),
-        Answer::Refused { message, .. } => Err(Refused::new(409, message)),
-        _ => Err(Refused::new(500, "the vault answered out of turn")),
+    let entry = store.settle(setup.entry, secret, setup.was_entry.as_ref(), now)?;
+    let approved = crate::service::approved_for(definitions, &entry.handle)?;
+    store.approve(&entry.handle, &approved, now)?;
+    store.enrol_site(setup.site, setup.was_site.as_ref())?;
+    Ok(json!({ "done": "set up" }))
+}
+
+/// A value that came as the whole of a request. The vault's own copy is
+/// wiped when it goes. The request's is wiped too, where nothing else
+/// holds it.
+fn value_of(body: Bytes) -> Result<Secret, Invalid> {
+    let secret = Secret::new(body.to_vec());
+    if let Ok(mut body) = body.try_into_mut() {
+        body.zeroize();
     }
+    secret
 }
 
 /// Everything the page shows, in the words the terminal uses.
@@ -550,6 +630,8 @@ fn listing(store: &Store, definitions: &Definitions) -> Result<Value, Refused> {
         entries.push(json!({
             "handle": handle,
             "says": says,
+            "account": listed.entry.username,
+            "origins": listed.entry.origins,
             "shown": listed.entry.binding(),
             "definition": definition,
             "cannot": cannot,
@@ -575,6 +657,12 @@ fn listing(store: &Store, definitions: &Definitions) -> Result<Value, Refused> {
     Ok(
         json!({ "entries": entries, "sites": sites, "sites_unreadable": sites_unreadable, "unreadable": unreadable, "passkeys": keys }),
     )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Find {
+    address: String,
 }
 
 #[derive(Deserialize)]
@@ -677,7 +765,7 @@ impl Door {
         }
         // Neither kind is one a plain form can send.
         let kind = match request.uri().path() {
-            "/api/add" | "/api/view/type" => "application/octet-stream",
+            "/api/setup" | "/api/view/type" => "application/octet-stream",
             _ => "application/json",
         };
         if request.method() == Method::POST
@@ -695,7 +783,7 @@ impl Door {
         let token = request.headers().get(TOKEN).cloned();
         let entry = request.headers().get(ENTRY).cloned();
         // Before the value is read: one nobody may add is not taken in.
-        if path == "/api/add" {
+        if path == "/api/setup" {
             self.is_open(token.as_ref())?;
         }
         if method == Method::GET {
@@ -730,21 +818,32 @@ impl Door {
                 if act != Act::Open {
                     self.is_open(token.as_ref())?;
                 }
-                // Said before the passkey is asked for.
-                if let Act::Site { site, .. } = &act {
-                    site.check().map_err(|e| Refused::new(400, e.to_string()))?;
-                }
                 let digest = act.digest()?;
                 self.ask(Asking::Act(act), &digest)?
             }
             "/api/finish" => self.finish(service, read(&body)?)?,
-            "/api/site" => {
-                self.is_open(token.as_ref())?;
-                let site: Site = read_said(&body)?;
-                site.check().map_err(|e| Refused::new(400, e.to_string()))?;
-                json!({ "says": words::describe_site(&site) })
+            "/api/setup" => {
+                let typed = !body.is_empty();
+                let secret = typed.then(|| value_of(body)).transpose();
+                let setup = entry
+                    .and_then(|e| URL_SAFE_NO_PAD.decode(e).ok())
+                    .ok_or_else(|| Refused::new(400, "that request cannot be read"))?;
+                let setup: Setup = read_said(&setup)?;
+                service.with_store(|_, definitions, _| setup.check(definitions, typed))?;
+                let secret = secret.map_err(|e| Refused::new(400, e.to_string()))?;
+                let said = serde_json::to_vec(&(&setup, typed))
+                    .map_err(|e| Refused::new(500, e.to_string()))?;
+                let says = setup.says();
+                let mut asked =
+                    self.ask(Asking::Setup(Box::new(setup), secret), &Digest::of(&said))?;
+                asked["says"] = says.into();
+                asked
             }
-            "/api/add" => add(service, entry.as_ref(), body)?,
+            "/api/find" => {
+                self.is_open(token.as_ref())?;
+                let asked: Find = read(&body)?;
+                self.live.find(&asked.address, self.opener.clone()).await?
+            }
             "/api/listing" => {
                 self.is_open(token.as_ref())?;
                 service.with_store(|store, definitions, _| listing(store, definitions))?
@@ -778,6 +877,16 @@ impl Door {
 /// Answers the page until the process ends.
 pub async fn serve(listener: TcpListener, door: Arc<Door>, service: Arc<Service>) {
     let room = Arc::new(tokio::sync::Semaphore::new(CONNECTIONS));
+    // A question nobody answered is dropped with the password it holds.
+    let asked = Arc::downgrade(&door);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(SWEPT).await;
+            let Some(door) = asked.upgrade() else { return };
+            let now = (door.now)();
+            door.held().asked.retain(|a| a.until > now);
+        }
+    });
     loop {
         let Ok(place) = room.clone().acquire_owned().await else {
             return;

@@ -355,6 +355,11 @@ recall. There are two surfaces:
   a taken-over `mecha serve` free to serve a page that leaked what was
   typed, and this does not.
 
+The page's form sets up a site and its password together, and one passkey
+confirmation saves and approves both (`SITE-SESSIONS-DESIGN.md` SS4). So
+an add on the page asks for more than the next paragraphs need: only the
+terminal's leaves an entry waiting for its approval.
+
 Either way the test is the same: a canary value appears in no log,
 transcript, session record or recall index.
 

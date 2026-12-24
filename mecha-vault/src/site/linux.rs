@@ -18,8 +18,8 @@ use landlock::{
 };
 
 use super::inside::{self, Inside, INSIDE_ENV, PROFILE};
+use super::view::Reach;
 use super::{Browser, Lock, Process, SiteId, Wall, ENDED_WELL, READY};
-use crate::HostPattern;
 
 /// Where systemd listens. The installer's unit names the same path.
 pub const SOCKET: &str = "/run/mecha-vault-site/site.sock";
@@ -52,8 +52,8 @@ const READS: &[&str] = &[
 const WRITES: &[&str] = &["/tmp", "/dev", "/proc"];
 
 /// Start `site`'s browser, letting it reach `hosts` and no other.
-pub async fn open(socket: &Path, site: &SiteId, hosts: Vec<HostPattern>) -> Result<Browser> {
-    super::some_hosts(&hosts)?;
+pub async fn open(socket: &Path, site: &SiteId, reach: Reach) -> Result<Browser> {
+    super::some_hosts(&reach)?;
     let stream = tokio::net::UnixStream::connect(socket)
         .await
         .with_context(|| {
@@ -62,7 +62,7 @@ pub async fn open(socket: &Path, site: &SiteId, hosts: Vec<HostPattern>) -> Resu
                 socket.display()
             )
         })?;
-    Browser::start(wall(stream, site), hosts).await
+    Browser::start(wall(stream, site), reach).await
 }
 
 pub(super) fn wall(stream: tokio::net::UnixStream, site: &SiteId) -> Wall {

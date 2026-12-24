@@ -11,6 +11,7 @@
 //! - *A picture is held in memory* and written nowhere, and so is what the
 //!   owner types.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -23,6 +24,7 @@ use tokio::sync::broadcast::error::RecvError;
 use super::cdp::{Cdp, Event};
 use super::Browser;
 use crate::enrolled::Site;
+use crate::HostPattern;
 
 /// How long the page has to answer one thing asked of it.
 const ANSWER: Duration = Duration::from_secs(10);
@@ -41,6 +43,92 @@ pub struct Place {
     start: String,
     account: String,
     opens: Opens,
+    /// In a private window, of which nothing is kept.
+    private: bool,
+}
+
+/// The hosts a look at a site came by: those a page was opened on, and
+/// every one that was asked for.
+#[derive(Debug, Default)]
+pub struct Seen {
+    pub pages: BTreeSet<String>,
+    pub asked: BTreeSet<String>,
+}
+
+/// What a site's browser may reach.
+#[derive(Clone)]
+pub enum Reach {
+    Only(Vec<HostPattern>),
+    /// Any public host, each written down. Only for a browser that holds
+    /// nothing (`find.rs`).
+    Public(Arc<Mutex<Seen>>),
+}
+
+/// The most hosts written down of one look.
+const MOST_SEEN: usize = 200;
+
+/// One opening of a site's browser: whose profile, what it may reach, and
+/// where it starts.
+#[derive(Clone)]
+pub struct Visit {
+    pub id: String,
+    pub reach: Reach,
+    pub place: Place,
+}
+
+impl Visit {
+    pub fn of(site: &Site) -> Visit {
+        Visit {
+            id: site.name.clone(),
+            reach: Reach::Only(site.reaches()),
+            place: Place::of(site),
+        }
+    }
+
+    /// A look at an address the owner typed, with nothing of the owner's.
+    pub(crate) fn looking(start: &str) -> (Visit, Arc<Mutex<Seen>>) {
+        let seen: Arc<Mutex<Seen>> = Arc::default();
+        let pages = seen.clone();
+        let place = Place {
+            start: start.to_string(),
+            account: String::new(),
+            private: true,
+            opens: Arc::new(move |url| {
+                let host = url.host_str().filter(|_| url.scheme() == "https");
+                if let Some(host) = host {
+                    let mut seen = pages.lock().unwrap_or_else(|e| e.into_inner());
+                    if seen.pages.len() < MOST_SEEN {
+                        seen.pages.insert(host.to_string());
+                    }
+                }
+                host.is_some()
+            }),
+        };
+        let visit = Visit {
+            // No site has it: a site's name does not end in a dash.
+            id: "looking-".into(),
+            reach: Reach::Public(seen.clone()),
+            place,
+        };
+        (visit, seen)
+    }
+}
+
+impl Reach {
+    pub(super) fn policy(self) -> super::proxy::Policy {
+        match self {
+            Reach::Only(hosts) => {
+                super::proxy::Policy::only(move |host| hosts.iter().any(|h| h.matches(host)))
+            }
+            Reach::Public(seen) => super::proxy::Policy::only(move |host| {
+                let mut seen = seen.lock().unwrap_or_else(|e| e.into_inner());
+                if seen.asked.len() < MOST_SEEN {
+                    seen.asked.insert(host.to_string());
+                }
+                true
+            }),
+        }
+    }
 }
 
 impl Place {
@@ -49,6 +137,7 @@ impl Place {
         Place {
             start: format!("{}{}", site.start, site.path),
             account: site.account.clone(),
+            private: false,
             opens: Arc::new(move |url| {
                 url.scheme() == "https" && url.host_str().is_some_and(|host| own.may_open(host))
             }),
@@ -68,8 +157,21 @@ impl Place {
         Place {
             start: start.to_string(),
             account: account.to_string(),
+            private: false,
             opens: Arc::new(move |url| url.origin() == own.origin()),
         }
+    }
+
+    #[cfg(all(
+        test,
+        any(
+            all(target_os = "macos", feature = "macos-vm-tests"),
+            all(target_os = "linux", feature = "linux-site-tests")
+        )
+    ))]
+    pub(crate) fn in_private(mut self) -> Place {
+        self.private = true;
+        self
     }
 
     /// Whether `address` is the very page the site starts at. Only there
@@ -162,12 +264,26 @@ impl View {
             #[cfg(test)]
             closing: None,
         };
+        let mut window = json!({});
+        if view.place.private {
+            let made = view
+                .cdp
+                .call(None, "Target.createBrowserContext", json!({}));
+            let id = made.await?["browserContextId"].clone();
+            if !id.is_string() {
+                bail!("the browser opened no private window");
+            }
+            window["browserContextId"] = id;
+        }
+        let within = |mut params: Value| {
+            if let Some(id) = window.get("browserContextId") {
+                params["browserContextId"] = id.clone();
+            }
+            params
+        };
+        let deny = within(json!({"behavior": "deny"}));
         view.cdp
-            .call(
-                None,
-                "Browser.setDownloadBehavior",
-                json!({"behavior": "deny"}),
-            )
+            .call(None, "Browser.setDownloadBehavior", deny)
             .await?;
         view.cdp
             .call(
@@ -178,7 +294,11 @@ impl View {
             .await?;
         let made = view
             .cdp
-            .call(None, "Target.createTarget", json!({"url": "about:blank"}))
+            .call(
+                None,
+                "Target.createTarget",
+                within(json!({"url": "about:blank"})),
+            )
             .await?;
         let target = made["targetId"].as_str().context("no tab was made")?;
         let session = tokio::time::timeout(ANSWER, async {
@@ -675,6 +795,7 @@ pub(crate) mod tests {
             let at = self.at.lock().unwrap().clone();
             let result = match method {
                 "Target.createTarget" => json!({"targetId": "T"}),
+                "Target.createBrowserContext" => json!({"browserContextId": "W"}),
                 "Page.getFrameTree" => {
                     // A page that names its document is a new one.
                     let page = self.page.lock().unwrap();
