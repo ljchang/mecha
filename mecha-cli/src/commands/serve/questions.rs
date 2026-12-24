@@ -132,18 +132,20 @@ pub async fn asks(State(state): St) -> Response {
     else {
         return (StatusCode::BAD_GATEWAY, "Could not read the asks.").into_response();
     };
-    let board = if list.needs_board()
-        && state
-            .gate
-            .refusal(mecha_core::feature::Feature::Tasks)
-            .await
-            .is_none()
+    use mecha_core::asks::Board;
+    let list = if !list.needs_board() {
+        list.ordered(Board::Unread)
+    } else if state
+        .gate
+        .refusal(mecha_core::feature::Feature::Tasks)
+        .await
+        .is_some()
     {
-        super::board::read_board(&state).await.ok()
+        list.ordered(Board::Off)
     } else {
-        None
+        let board = super::board::read_board(&state).await.ok();
+        list.ordered(board.as_ref().map_or(Board::Unread, Board::Read))
     };
-    let list = list.ordered(board.as_ref());
     let items: Vec<_> = list
         .items
         .iter()

@@ -171,6 +171,14 @@ impl Ask {
     }
 }
 
+/// The task board, as the caller found it. Off is the owner's setting and is
+/// no gap; unread is.
+pub enum Board<'a> {
+    Off,
+    Unread,
+    Read(&'a Value),
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct Listing {
     pub items: Vec<Ask>,
@@ -554,10 +562,18 @@ impl Listing {
 
     /// The host alone knows how to reach kg_task_list. Keep the direct
     /// pointers even if it is unavailable. A shared chat is not a task id.
-    pub fn ordered(mut self, board: Option<&Value>) -> Self {
+    pub fn ordered(mut self, board: Board) -> Self {
+        let off = matches!(board, Board::Off);
+        let board = match board {
+            Board::Read(rows) => Some(rows),
+            Board::Off | Board::Unread => None,
+        };
         let rows = board.and_then(|b| b["items"].as_array());
         let today = board.and_then(|b| b["today"].as_str()?.parse::<NaiveDate>().ok());
-        if self.needs_board() && (rows.is_none() || board.is_some_and(|b| b["truncated"] == true)) {
+        if !off
+            && self.needs_board()
+            && (rows.is_none() || board.is_some_and(|b| b["truncated"] == true))
+        {
             self.gaps.insert("tasks");
         }
         let mut by_id = HashMap::new();
@@ -656,7 +672,9 @@ impl Listing {
         }
         let mut lines = vec![format!(
             "{}{} thing{} waiting on you",
-            if self.gaps.is_empty() {
+            // The board only names and dates a row. It never adds one, so not
+            // reading it leaves the count whole.
+            if self.gaps.iter().all(|gap| *gap == "tasks") {
                 ""
             } else {
                 "At least "
@@ -771,13 +789,39 @@ mod tests {
             {"name":"Red","id":"cloud","due_at":"2032-03-09"},
             {"name":"Red","id":"road"}
         ]});
-        let s = s.ordered(Some(&board));
+        let s = s.ordered(Board::Read(&board));
         assert_eq!(
             s.items.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
             ["first", "late", "also", "sooner", "next", "stopped", "morning", "other"]
         );
         assert!(s.gaps.is_empty());
         assert_eq!(s.items[0].name.as_deref(), Some("Blue"));
+    }
+
+    #[test]
+    fn a_board_that_is_off_is_no_gap_and_an_unread_one_leaves_the_count_whole() {
+        let waiting = |gap: Option<&'static str>| Listing {
+            items: vec![Ask::new(
+                Source::Job,
+                "j".into(),
+                "mist".into(),
+                Some(at(0)),
+                true,
+            )],
+            gaps: gap.into_iter().collect(),
+        };
+        let off = waiting(None).ordered(Board::Off);
+        assert!(off.gaps.is_empty());
+        let unread = waiting(None).ordered(Board::Unread);
+        assert!(unread.gaps.contains("tasks"));
+        for list in [off, unread] {
+            assert!(list.briefing(at(1)).unwrap().starts_with("1 thing "));
+        }
+        let short = waiting(Some("drafts")).ordered(Board::Off);
+        assert!(short
+            .briefing(at(1))
+            .unwrap()
+            .starts_with("At least 1 thing "));
     }
 
     #[test]

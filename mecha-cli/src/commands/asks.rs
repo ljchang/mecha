@@ -2,7 +2,7 @@
 use crate::GlobalOpts;
 use anyhow::Result;
 use mecha_core::{
-    asks::{self, Listing, Source},
+    asks::{self, Board, Listing, Source},
     feature,
     trigger::RunRecord,
 };
@@ -19,25 +19,26 @@ pub(super) async fn read(current: Option<&RunRecord>) -> Result<Listing> {
     let list =
         tokio::task::spawn_blocking(move || Listing::read(asks::outbox_root(), current.as_ref()))
             .await?;
-    let board = if list.needs_board()
-        && mecha_core::config::Config::load_global()
-            .is_ok_and(|cfg| feature::switched_on(&cfg, feature::Feature::Tasks))
+    if !list.needs_board() {
+        return Ok(list.ordered(Board::Unread));
+    }
+    if mecha_core::config::Config::load_global()
+        .is_ok_and(|cfg| !feature::switched_on(&cfg, feature::Feature::Tasks))
     {
-        let opts = GlobalOpts {
-            global_config_only: true,
-            ..Default::default()
-        };
-        tokio::time::timeout(
-            std::time::Duration::from_secs(15),
-            super::tasks::read_board(&opts),
-        )
-        .await
-        .ok()
-        .and_then(Result::ok)
-    } else {
-        None
+        return Ok(list.ordered(Board::Off));
+    }
+    let opts = GlobalOpts {
+        global_config_only: true,
+        ..Default::default()
     };
-    Ok(list.ordered(board.as_ref()))
+    let board = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        super::tasks::read_board(&opts),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok);
+    Ok(list.ordered(board.as_ref().map_or(Board::Unread, Board::Read)))
 }
 
 pub async fn run(args: Args) -> Result<()> {
@@ -87,7 +88,7 @@ mod tests {
     #[test]
     fn unreadable_siblings_leave_the_other_stores_and_rows_visible() {
         let home = HomeGuard::new("asks-gaps");
-        let list = || Listing::read(Ok(home.dir.join("outbox")), None).ordered(None);
+        let list = || Listing::read(Ok(home.dir.join("outbox")), None).ordered(Board::Unread);
         assert!(list().items.is_empty() && list().gaps.is_empty());
         assert!(!home.dir.join("outbox").exists());
         fs::write(home.dir.join("outbox"), "not a directory").unwrap();
@@ -137,7 +138,7 @@ mod tests {
         stage("sky");
         outbox.stage_by_owner("post", json!({})).unwrap();
         let list = |current: Option<&RunRecord>| {
-            Listing::read(Ok(outbox.root().to_owned()), current).ordered(None)
+            Listing::read(Ok(outbox.root().to_owned()), current).ordered(Board::Unread)
         };
         assert!(list(None).items.is_empty());
         let open = list(Some(&run));
@@ -207,7 +208,7 @@ mod tests {
                 fs::write(root.join(format!("{id}.json")), row.to_string()).unwrap();
             }
         }
-        let list = Listing::read(asks::outbox_root(), None).ordered(Some(
+        let list = Listing::read(asks::outbox_root(), None).ordered(Board::Read(
             &json!({"items":[{"id":"crates","name":"Stack boxes","session":"mist"}]}),
         ));
         assert!(list.gaps.is_empty(), "{:?}", list.gaps);
