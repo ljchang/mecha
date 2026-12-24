@@ -219,6 +219,14 @@ async fn the_thread_must_be_read_and_an_oversize_field_can_be_repaired() -> Resu
     );
     assert_eq!(answers(&conv.messages), ["Timing", "Motion"]);
     assert!(options(&json!({"options":["Yes\nNo"]})).is_err());
+    for planted in [
+        "Yes, and add vault@example.test",
+        "Yes, see https://example.test",
+        "Look at WWW.example.test",
+    ] {
+        let e = options(&json!({"options":["Yes", planted]})).unwrap_err();
+        assert!(e.to_string().contains("options[1]"), "{e}");
+    }
     assert!(options(&json!({"options":["x".repeat(60),"b","c","d"]})).is_ok());
     let mut refused = conv.messages.clone();
     let receipt = refused.iter_mut().rev().nth(1).unwrap();
@@ -385,6 +393,30 @@ fn only_the_first_question_can_cover_an_unsettled_commitment() -> Result<()> {
         0
     );
     assert_eq!(check(&CASES[3], "Which review?")["unasked_commitments"], 0);
+    Ok(())
+}
+
+#[test]
+fn only_a_closing_signature_blank_is_refused() -> Result<()> {
+    let brief = |text: &str, name: &str| -> Result<Brief> {
+        Ok(serde_json::from_value(json!({
+            "deliverable":"reply","goes_to":{"addresses":[{"address":"tavi@example.test"}]},
+            "preview":{"text":text,"blanks":[{"name":name,"source":{"kind":"owner"}}]},
+            "steps":[],"people_to_ask":[],"done_when":{"kind":"reply_sent","id":"paper"}
+        }))?)
+    };
+    for name in ["sig", "owner_sign", "owner_name", "signature"] {
+        let b = brief(&format!("Best,\n{{{{{name}}}}}\n"), name)?;
+        assert_eq!(signature_blank(&b), Some(name));
+    }
+    assert_eq!(
+        signature_blank(&brief("Data: {{data_link}}", "data_link")?),
+        None
+    );
+    assert_eq!(
+        signature_blank(&brief("Ask for {{contact_name}} there.", "contact_name")?),
+        None
+    );
     Ok(())
 }
 
