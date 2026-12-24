@@ -10846,6 +10846,30 @@ Entries are counted, not files: a rendered bundle is a directory. The producer
 directory itself is never removed — an empty one is a directory, not an absence,
 and deleting it would just make tomorrow's run recreate it.
 
+## Work agreed beside a mail thread
+
+`work_brief` holds one item per account and thread, as a file of its own
+under `~/.mecha/work-briefs/` (`WORK-MANAGER-DESIGN.md` §9.1). Nothing
+reads it to act yet.
+
+- **One door writes** (`Store::apply`). It takes an act, not a record, and
+  validates the whole item before it saves. A refusal names the field and
+  its limit. A provider's id never becomes a path.
+- **Nothing skips approval.** A proposal may be replaced by the same
+  conversation until the owner approves one. After that the brief is fixed.
+- **The armed mark can only arm.** Missing, false and unreadable all read
+  as private and untrusted.
+- **A blank is filled only from the source it names** (`verify_fill`), and
+  never by a result that holds the item's own thread, since the sender
+  wrote that.
+- **A release fails closed.** `check_release` refuses a mail draft whose
+  body or subject still shows one of its item's blanks, and refuses when
+  an item that may own the draft cannot be read. Mail with no `{{` in it
+  is never looked up. `mecha doctor` names each item that would do this.
+- **The graph gets ids and closed words.** Events wait in the item until
+  the graph acknowledges each one, and go only to a graph that says it
+  takes them. `forget` removes an item with its conversation.
+
 ## Asks
 
 `asks::Listing` reads questions, drafts and proposed jobs, follow-ups

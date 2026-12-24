@@ -910,6 +910,10 @@ Records these wrote still load.
   link is unreadable, the board stays available and **Drop reply** in
   Mail releases the link.
 
+- **Work briefs keep named blanks out of outgoing mail.** Release stops
+  before sending if a linked draft still shows a blank from its brief.
+  The draft stays editable. Doctor names work items it cannot read.
+
 ## [0.1.25] - 2026-12-11
 
 ### Changed

@@ -1413,7 +1413,12 @@ impl Surface {
         };
         // Durable before dispatch. A crash, timeout or lost acknowledgement
         // must leave uncertainty, never a pending draft that retries blindly.
-        store.begin_delivery(&item.id)?;
+        if let Err(e) = store.begin_delivery(&item.id) {
+            // An open blank is refused here, and the owner mends it from the
+            // draft, so the draft says it.
+            store.record_error(&item.id, &e.to_string())?;
+            return Err(e);
+        }
         // The one place a send may carry files: this call is the release of
         // a draft the owner reviewed, so it is handed the store the draft's
         // files were pinned into (`mecha_core::carried`).
