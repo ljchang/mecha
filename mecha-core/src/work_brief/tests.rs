@@ -219,9 +219,9 @@ async fn four_hundred_characters_fit_and_refusals_name_the_field_and_limit() -> 
     check(bad, "attachments[0].sha256", "64");
     let mut bad = plan.clone();
     bad.preview.blanks[0].source = Source::Outreach {
-        request_id: "a".repeat(129),
+        request_id: "a".repeat(65),
     };
-    check(bad, "request_id", "128");
+    check(bad, "request_id", "64");
     let agreed = store.apply(&k, Act::Approve(plan), None).await?;
     assert_eq!(agreed.revisions, 1);
     Ok(())
@@ -553,10 +553,10 @@ async fn a_future_read_needs_the_cited_call_in_the_exact_run_and_no_original_thr
     proposed(&store).await;
     let mut plan = brief();
     let read = |tool: String| Source::Read { tool };
-    for tool in ["".into(), "bad\u{202e}".into(), "x".repeat(129)] {
+    for tool in ["".into(), "bad\u{202e}".into(), "x".repeat(65)] {
         plan.preview.blanks[0].source = read(tool);
         let message = plan.validate(&k).unwrap_err().to_string();
-        assert!(message.contains("source.tool") && message.contains("128"));
+        assert!(message.contains("source.tool") && message.contains("64"));
     }
     let expected = read("inventory__read".into());
     plan.preview.blanks[0].source = expected.clone();
