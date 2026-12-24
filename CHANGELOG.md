@@ -45,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A mail plan can ask up to twelve people.** Start sends each reviewed
+  request separately. The row names who answered, who is still to answer
+  and whose request needs a retry or a check in Sent.
+
 - **Schedules can run only when something changes.** In Autopilot,
   try a read-only check and see how often it found no change. The
   first check, a change or a failed check starts a run. The CLI accepts

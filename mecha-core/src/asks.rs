@@ -88,6 +88,9 @@ pub struct Ask {
     /// letters, digits, `-` and `_`. For a row only, never the briefing, a
     /// title or a count.
     pub handle: Option<String>,
+    /// Harness wording for the board and CLI. Never part of a briefing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<String>,
     pub blocks: Blocks,
     pub due_at: Option<NaiveDate>,
     pub tainted: bool,
@@ -117,6 +120,7 @@ impl Ask {
             schedule: None,
             name: None,
             handle: None,
+            waiting: None,
             blocks: Blocks::Other,
             due_at: None,
             question: None,
@@ -317,7 +321,13 @@ impl Survey {
                     && (d.session_id.is_some() || d.task_mail.is_some())
             })
             .collect();
-        if drafts.is_empty() && !s.list.items.iter().any(|a| a.source != Source::Question) {
+        if drafts.is_empty()
+            && !s
+                .list
+                .items
+                .iter()
+                .any(|a| a.source != Source::Question || a.action == Action::AnswerWait)
+        {
             return s;
         }
         let workflows = s.rows(
@@ -327,6 +337,16 @@ impl Survey {
         );
         let mut runs = Runs::default();
         runs.index(&workflows);
+        for ask in &mut s.list.items {
+            if ask.action == Action::AnswerWait {
+                ask.waiting = workflows
+                    .iter()
+                    .find(|w| Some(&w.id) == ask.task.as_ref())
+                    .and_then(|w| w.wait.as_ref())
+                    .filter(|wait| wait.open())
+                    .and_then(crate::wait::Wait::people);
+            }
+        }
         // Only sessions with a candidate matter. The firing schedule's row
         // has not reached runs.jsonl when delivery is assembled.
         let sessions: BTreeSet<_> = drafts

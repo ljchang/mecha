@@ -2,7 +2,10 @@
 //! Only serve checks waits. The workflow lock serializes claims and the
 //! question lock comes first, as it does when answering a task question.
 
+mod outreach;
 mod reply;
+pub(crate) use outreach::people_line;
+use outreach::Outreach;
 pub use reply::pointer as valid_mail_pointer;
 pub use reply::{Arrival, Arrivals, MailRoute, Reply, ARRIVALS};
 
@@ -99,6 +102,7 @@ pub type CheckOutcome = Result<Reading, Failure>;
 #[serde(untagged)]
 pub enum Sample {
     Arrivals(Arrivals),
+    Outreach(BTreeMap<String, Result<Arrivals, Failure>>),
     Check(Reading),
 }
 pub type PollOutcome = Result<Sample, Failure>;
@@ -179,6 +183,10 @@ pub struct Check {
 pub struct Wait {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply: Option<Reply>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    outreach: Vec<Outreach>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    targets: Vec<String>,
     pub id: String,
     pub kind: Kind,
     pub what: String,
@@ -350,6 +358,8 @@ impl Wait {
         );
         let mut wait = Self {
             reply,
+            outreach: vec![],
+            targets: vec![],
             reach: CheckReach::default(),
             polling: None,
             program,
@@ -421,6 +431,14 @@ impl Wait {
     /// each call, even if a name appeared in a string or a comment.
     pub fn needed_servers(&self) -> Result<BTreeSet<&str>, Failure> {
         if self.kind == Kind::Reply {
+            if self.planned() {
+                return Ok(self
+                    .outreach
+                    .iter()
+                    .filter(|e| e.poll())
+                    .map(|e| e.reply.server.as_str())
+                    .collect());
+            }
             let r = self
                 .reply
                 .as_ref()
@@ -471,7 +489,9 @@ impl Wait {
 
     pub fn due_at(&self) -> Option<DateTime<Utc>> {
         ((self.kind == Kind::Check
-            || self.kind == Kind::Reply && self.reply.as_ref().is_some_and(Reply::watching))
+            || self.kind == Kind::Reply
+                && (self.reply.as_ref().is_some_and(Reply::watching)
+                    || self.outreach.iter().any(|e| e.silent())))
             && self.open()
             && !self.observed
             && !self.go_ahead)
@@ -488,6 +508,7 @@ impl Wait {
     pub fn needs_check(&self) -> bool {
         self.open()
             || (self.state == State::Fired && self.claim.is_some())
+            || self.has_other()
             || (self.state == State::Cancelled && self.question.is_some())
     }
 
@@ -511,6 +532,9 @@ impl Wait {
     }
 
     fn event(&self) -> String {
+        if self.planned() {
+            return "answers to the approved requests".into();
+        }
         match self.kind {
             Kind::Reply => self.reply.as_ref().map_or_else(
                 || "an unknown mail reply".into(),
@@ -524,6 +548,11 @@ impl Wait {
     }
 
     pub fn line(&self) -> String {
+        if self.open() {
+            if let Some(line) = self.people() {
+                return line;
+            }
+        }
         let check = self.checked.as_ref().map_or_else(
             || "unchecked".into(),
             |c| {
@@ -679,7 +708,7 @@ impl Wait {
             } else {
                 "You chose to go on, but the task could not be continued after ten attempts."
             }
-        } else if self.wakes >= MAX_WAKES && self.observed {
+        } else if self.wakes >= self.wake_limit() && self.observed {
             "The event happened. The task has resumed five times without your input."
         } else if let Some(r) = &self.reply {
             failed = r.reason(self, now);
@@ -718,7 +747,7 @@ impl Wait {
         } else {
             "The deadline passed."
         };
-        Question {
+        let mut q = Question {
             id: id.into(),
             kind: QuestionKind::Wait,
             status: crate::questions::OPEN.into(),
@@ -756,7 +785,9 @@ impl Wait {
             plan: None,
             trigger: None,
             resume: Resume::Background,
-        }
+        };
+        self.deadline_question(&mut q);
+        q
     }
 }
 
@@ -792,7 +823,9 @@ impl Workflow {
 
     pub fn cancel_wait(&mut self) {
         if let Some(wait) = &mut self.wait {
-            if wait.open() || (wait.state == State::Fired && wait.claim.is_some()) {
+            if wait.open()
+                || (wait.state == State::Fired && (wait.claim.is_some() || wait.has_other()))
+            {
                 wait.state = State::Cancelled;
                 wait.clear_claim();
                 if self.state == "waiting" {
@@ -841,14 +874,26 @@ impl Workflow {
                 && self.session_id.as_deref() == Some(&next.session),
             "This run no longer owns the task."
         );
-        ensure!(!self.waiting(), "This task already has an open wait.");
+        if self.waiting() {
+            ensure!(
+                !self.reply_drafts.contains(&next.what),
+                "This draft already had a reply wait."
+            );
+            let draft = next.what.clone();
+            self.wait
+                .as_mut()
+                .context("Missing wait.")?
+                .append_request(next)?;
+            self.reply_drafts.push(draft);
+            return Ok(());
+        }
         ensure!(
             next.kind != Kind::Check || next.check_program().is_ok(),
             "No valid baseline for the check."
         );
         if next.kind == Kind::Reply {
             ensure!(
-                next.reply.as_ref().is_some_and(|r| !r.server.is_empty()),
+                next.planned() || next.reply.as_ref().is_some_and(|r| !r.server.is_empty()),
                 "No routed mail server."
             );
             ensure!(
@@ -969,7 +1014,7 @@ impl WorkflowStore {
         now: DateTime<Utc>,
         outcome: Option<PollOutcome>,
     ) -> Result<()> {
-        let mut answered = false;
+        let mut answered = vec![];
         let updated = self.update(task, |w| {
             let available = w.can_poll();
             if let Some(wait) = &mut w.wait {
@@ -978,14 +1023,7 @@ impl WorkflowStore {
                     if available && wait.due_at().is_some() {
                         if let Some(outcome) = outcome {
                             if wait.kind == Kind::Reply {
-                                wait.sample_reply(
-                                    outcome.and_then(|sample| match sample {
-                                        Sample::Arrivals(rows) => Ok(rows),
-                                        _ => Err(Failure::Provider),
-                                    }),
-                                    now,
-                                );
-                                answered = wait.observed;
+                                answered = wait.sample_reply(outcome, now);
                             } else {
                                 wait.sample(
                                     outcome.and_then(|sample| match sample {
@@ -1001,8 +1039,8 @@ impl WorkflowStore {
             }
             Ok(())
         })?;
-        if answered {
-            self.log_mail(&updated, true, now)
+        if !answered.is_empty() {
+            self.log_mail(&updated, &answered, true, now)
         }
         Ok(())
     }
@@ -1017,7 +1055,7 @@ impl WorkflowStore {
         board: &Value,
         now: DateTime<Utc>,
         may_start: bool,
-        notify: impl FnOnce(Notification),
+        mut notify: impl FnMut(Notification),
     ) -> Result<Option<Claim>> {
         let Some(old) = listed.wait.as_ref() else {
             return Ok(None);
@@ -1026,7 +1064,8 @@ impl WorkflowStore {
         // Do not rewrite and fsync every idle check on each minute pass.
         // A newly sampled row is passed in as the pre-reservation snapshot
         // (already due), so a change or a third failure is acted on now.
-        if old.state == State::Waiting
+        if !old.planned()
+            && old.state == State::Waiting
             && old.due_at().is_some_and(|at| at > now)
             && old.question.is_none()
             && !old.reply.as_ref().is_some_and(Reply::ask)
@@ -1040,18 +1079,17 @@ impl WorkflowStore {
         }
         let released = old.wakes > 0 && owner_released(listed, old);
         let _lock = questions.lock()?;
-        let mut mailed = false;
+        let mut mailed = vec![];
+        let mut other = vec![];
         let mut claim = None;
         let mut publish = false;
         let updated = self.update(task, |w| {
             if w.runner_pid.is_some_and(crate::process_alive) || w.task_id.as_ref() != Some(task) {
                 return Ok(());
             }
-            if !w
-                .wait
-                .as_ref()
-                .is_some_and(|a| a.id == old.id && a.since == old.since && a.needs_check())
-            {
+            if !w.wait.as_ref().is_some_and(|a| {
+                a.id == old.id && (a.planned() || a.since == old.since) && a.needs_check()
+            }) {
                 return Ok(());
             }
             let source = status(board, task);
@@ -1082,6 +1120,7 @@ impl WorkflowStore {
                 }
             }
             let wait = w.wait.as_mut().context("Missing wait")?;
+            other = wait.other_questions(questions, &mut w.questions, task, now)?;
             if wait.state == State::Fired && wait.claim.is_some() {
                 // Older records have a check time but no separate claim time.
                 let at = *wait
@@ -1104,7 +1143,25 @@ impl WorkflowStore {
             }
 
             // A held or not-yet-due program supplied no new evidence.
-            if wait.kind == Kind::Reply {
+            if wait.planned() {
+                let pending: BTreeSet<_> = wait
+                    .outreach
+                    .iter()
+                    .filter(|e| e.reply.awaiting_send())
+                    .map(|e| e.draft.clone())
+                    .collect();
+                wait.refresh_release(task);
+                mailed.extend(
+                    wait.outreach
+                        .iter()
+                        .filter(|e| e.reply.watching() && pending.contains(&e.draft))
+                        .map(|e| e.draft.clone()),
+                );
+                if w.state == "running" && w.runner_pid.is_some() {
+                    w.runner_pid = None;
+                    w.state = "waiting".into();
+                }
+            } else if wait.kind == Kind::Reply {
                 let pending = wait.reply.as_ref().is_some_and(Reply::awaiting_send);
                 wait.refresh_release(task);
                 let r = wait.reply.as_ref().context("Missing reply watch")?;
@@ -1115,7 +1172,9 @@ impl WorkflowStore {
                 if r.awaiting_send() {
                     return Ok(());
                 }
-                mailed = pending;
+                if pending {
+                    mailed.push(wait.what.clone());
+                }
             } else if wait.kind != Kind::Check {
                 let result = wait.check(now, board);
                 wait.checked = Some(Check { at: now, result });
@@ -1126,14 +1185,17 @@ impl WorkflowStore {
                 }
             }
             let ready = wait.go_ahead || wait.observed;
-            let capped = ready && wait.wakes >= MAX_WAKES;
+            let due = if wait.planned() {
+                !ready && wait.deadline_due(now)
+            } else {
+                wait.reply.as_ref().is_some_and(Reply::ask)
+                    || now >= wait.deadline
+                    || wait.problem_checks >= PROBLEM_CHECKS
+            };
+            let capped = ready && wait.wakes >= wait.wake_limit();
             if capped
                 || wait.refusals >= MAX_REFUSALS
-                || (!ready
-                    && (wait.reply.as_ref().is_some_and(Reply::ask)
-                        || now >= wait.deadline
-                        || wait.problem_checks >= PROBLEM_CHECKS
-                        || wait.question.is_some()))
+                || (!ready && (due || wait.question.is_some()))
             {
                 w.ask_about_wait();
                 publish = true;
@@ -1157,8 +1219,11 @@ impl WorkflowStore {
             });
             Ok(())
         })?;
-        if mailed {
-            self.log_mail(&updated, false, now)
+        if !mailed.is_empty() {
+            self.log_mail(&updated, &mailed, false, now)
+        }
+        for q in other {
+            Self::publish_question(q, questions, now, &mut notify)?;
         }
         if publish {
             Self::publish_wait(updated, questions, now, notify)?;
@@ -1177,6 +1242,17 @@ impl WorkflowStore {
         let wait = updated.wait.context("missing wait")?;
         let id = wait.question.as_deref().context("missing wait question")?;
         let q = wait.question(id, task, now);
+        Self::publish_question(q, questions, now, notify)
+    }
+
+    fn publish_question(
+        q: Question,
+        questions: &QuestionStore,
+        now: DateTime<Utc>,
+        notify: impl FnOnce(Notification),
+    ) -> Result<()> {
+        let id = &q.id;
+        let task = q.task_id.as_ref().context("Missing task.")?;
         if questions.exists(id)? {
             let mut stored = questions.get(id)?;
             let mut taint = stored.taint;
@@ -1200,7 +1276,7 @@ impl WorkflowStore {
                 started_by: StartedBy::FollowUp,
                 name: task.clone(),
                 conclusion: crate::conclusion::Conclusion::NeedsYou,
-                session: Some(wait.session),
+                session: Some(q.session_id),
                 question: Some(q.id),
                 staged: false,
             };
@@ -1225,9 +1301,12 @@ impl WorkflowStore {
             let w = self.get(q.task_id.as_deref().context("missing task")?)?;
             w.ensure_open()?;
             ensure!(
-                w.wait.is_some_and(
-                    |a| a.state == State::Expired && a.question.as_ref() == Some(&q.id)
-                ),
+                w.wait.is_some_and(|a| (a.state == State::Expired
+                    && a.question.as_ref() == Some(&q.id))
+                    || ((a.open() || a.state == State::Fired)
+                        && a.outreach
+                            .iter()
+                            .any(|e| e.question.as_ref() == Some(&q.id)))),
                 "This wait is no longer open."
             );
             Ok(())
@@ -1266,12 +1345,24 @@ impl WorkflowStore {
                 .context("Wake superseded")?;
             wait.clear_claim();
             ensure!(
-                wait.wakes < MAX_WAKES,
+                wait.wakes < wait.wake_limit(),
                 "The owner must decide before another wake."
             );
             wait.refusals = 0;
             wait.wakes += 1;
             wait.last_wake = Some(now);
+            // The claim consumed every latched answer. A later poll can only
+            // latch an unanswered row. Never reset a release clock here.
+            if wait
+                .outreach
+                .iter()
+                .any(|e| e.silent() || (!e.without && e.reply.awaiting_send()))
+            {
+                wait.observed = false;
+                wait.go_ahead = false;
+                wait.state = State::Waiting;
+                wait.summarize();
+            }
             Ok(())
         })?;
         Ok(())
@@ -1327,13 +1418,16 @@ fn choice(q: &Question, answer: &str) -> Result<&'static str> {
 }
 
 fn apply_answer(w: &mut Workflow, q: &Question, now: DateTime<Utc>) -> Result<()> {
-    let Some(wait) = w
-        .wait
-        .as_mut()
-        .filter(|a| a.state == State::Expired && a.question.as_ref() == Some(&q.id))
-    else {
+    let Some(wait) = w.wait.as_mut() else {
         return Ok(());
     };
+    if wait.state == State::Cancelled
+        || wait.other_answer(q)?
+        || wait.state != State::Expired
+        || wait.question.as_ref() != Some(&q.id)
+    {
+        return Ok(());
+    }
     wait.wakes = 0;
     wait.refusals = 0;
     wait.problem = None;
@@ -1341,7 +1435,11 @@ fn apply_answer(w: &mut Workflow, q: &Question, now: DateTime<Utc>) -> Result<()
     wait.question = None;
     wait.polling = None;
     wait.state = State::Waiting;
-    match choice(q, q.answer.as_deref().context("Missing wait answer")?)? {
+    let decision = choice(q, q.answer.as_deref().context("Missing wait answer")?)?;
+    if decision != STOP && !wait.targets.is_empty() {
+        return wait.decide(decision, now);
+    }
+    match decision {
         KEEP => {
             if let Some(r) = &mut wait.reply {
                 // Scan from the original send. Previously acknowledged
@@ -1366,17 +1464,23 @@ fn apply_answer(w: &mut Workflow, q: &Question, now: DateTime<Utc>) -> Result<()
 }
 
 pub(crate) fn withdraw(questions: &QuestionStore, wait: &mut Wait) -> Result<()> {
+    wait.targets.clear();
     if let Some(id) = wait.question.take() {
-        if questions.exists(&id)? {
-            let mut q = questions.get(&id)?;
-            ensure!(
-                q.id == id && q.kind == QuestionKind::Wait,
-                "invalid wait question"
-            );
-            if q.is_open() {
-                q.status = crate::questions::WITHDRAWN.into();
-                questions.put(&q)?;
-            }
+        withdraw_id(questions, &id)?;
+    }
+    Ok(())
+}
+
+fn withdraw_id(questions: &QuestionStore, id: &str) -> Result<()> {
+    if questions.exists(id)? {
+        let mut q = questions.get(id)?;
+        ensure!(
+            q.id == id && q.kind == QuestionKind::Wait,
+            "invalid wait question"
+        );
+        if q.is_open() {
+            q.status = crate::questions::WITHDRAWN.into();
+            questions.put(&q)?;
         }
     }
     Ok(())

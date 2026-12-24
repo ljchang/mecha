@@ -1499,8 +1499,33 @@ impl Surface {
 
 /// Only the invocation bearing the reviewed version can enter this path.
 /// Persist the wait before dispatch. A crash must never invite a second send.
-pub(super) async fn release_request(
+pub(super) async fn release_requests(
     global: &GlobalOpts,
+    prepared: &setup::Prepared,
+    item: &mecha_core::work_brief::Item,
+    rows: &[mecha_core::work_brief::Request],
+    items: &mecha_core::work_brief::Store,
+    flows: &mecha_core::workflow::WorkflowStore,
+    markers: &mecha_core::runmarker::RunMarkers,
+) -> Result<()> {
+    let surface = Surface::build(global, Some(&prepared.workspace)).await?;
+    let task = item.task_id.as_deref().context("Missing task.")?;
+    let mut result = Ok(());
+    for row in rows {
+        if markers.cancel_requested(task) {
+            break;
+        }
+        if let Err(e) = release_request(&surface, prepared, item, row, items, flows).await {
+            if result.is_ok() {
+                result = Err(e.context(format!("Check the request to {}.", row.label())));
+            }
+        }
+    }
+    result
+}
+
+async fn release_request(
+    surface: &Surface,
     prepared: &setup::Prepared,
     item: &mecha_core::work_brief::Item,
     row: &mecha_core::work_brief::Request,
@@ -1523,9 +1548,9 @@ pub(super) async fn release_request(
         prepared.config.agent.timezone(),
     )
     .context("No reply wait route.")?;
-    let surface = Surface::build(global, Some(&prepared.workspace)).await?;
     let draft = row.stage(item, tool.as_ref(), route, cx).await?;
-    let wait = Wait::planned_request(task, &session, &mail, &draft.id, &row.to.address)?;
+    let mut wait = Wait::planned_request(task, &session, &mail, &draft.id, &row.to.address)?;
+    wait.name_request(row.label());
     items
         .apply(&item.thread, Act::Stage(draft.id.clone()), None)
         .await?;
@@ -1533,10 +1558,12 @@ pub(super) async fn release_request(
     let store = &route.store;
     let _lock = store.lock()?;
     anyhow::ensure!(
-        items
-            .get(&item.thread)?
-            .is_some_and(|i| i.status == mecha_core::work_brief::Status::Started
-                && i.item_id == item.item_id),
+        items.get(&item.thread)?.is_some_and(|i| i.status
+            == mecha_core::work_brief::Status::Started
+            && i.item_id == item.item_id
+            && !i.ended()
+            && !i.outreach.contains_key(&row.id))
+            && !super::tasks::markers()?.cancel_requested(task),
         "The task stopped."
     );
     surface

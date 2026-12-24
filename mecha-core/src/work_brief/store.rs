@@ -53,6 +53,7 @@ pub enum Act {
         file: Option<String>,
         run: Run,
     },
+    ProceedWithout(String),
     Answer {
         thread: Thread,
         message: String,
@@ -97,6 +98,7 @@ impl Item {
             reads: Default::default(),
             located: Default::default(),
             answers: Default::default(),
+            without: Default::default(),
             fills: Default::default(),
             outreach: BTreeMap::new(),
             drafts: vec![],
@@ -372,6 +374,9 @@ impl Item {
                     .context("Missing proposal")?
                     .changed(brief);
             }
+            ProceedWithout(id) if self.status == Status::Started => {
+                self.without.insert(id);
+            }
             Answer { thread, message } if self.status == Status::Started => {
                 let (id, _) = self
                     .outreach
@@ -530,6 +535,14 @@ impl Item {
         }
         for ask in self.asks.keys() {
             id("ask id", ask)?;
+        }
+        for id in &self.without {
+            ensure!(
+                self.approved
+                    .as_ref()
+                    .is_some_and(|b| b.people_to_ask.iter().any(|r| &r.id == id)),
+                "Unknown skipped request."
+            );
         }
         for (key, value) in &self.answers {
             ensure!(
@@ -832,7 +845,11 @@ impl Store {
         act: Act,
         graph: Option<&Arc<McpClient>>,
     ) -> Result<Item> {
+        let dropping = matches!(act, Act::DropTask);
         let item = self.record(thread, act)?;
+        if dropping {
+            self.clear_watch(&item)?;
+        }
         self.flush(thread, item, graph).await
     }
 
@@ -1047,18 +1064,33 @@ impl Store {
         Ok(())
     }
 
+    fn clear_watch(&self, item: &Item) -> Result<()> {
+        if let Some(task) = item.task_id.as_deref().filter(|_| !item.runs.is_empty()) {
+            let home = self.root.parent().context("Missing work home.")?;
+            crate::workflow::WorkflowStore::at(home.join("workflows"))
+                .forget_brief(task, item, home)?;
+        }
+        Ok(())
+    }
+
     fn forget(&self, matches: impl Fn(&Item) -> bool) -> Result<usize> {
         if !self.root.try_exists()? {
             return Ok(0);
         }
-        let _lock = self.lock()?;
         let mut count = 0;
         for path in self.paths()? {
-            if matches(
-                &self
-                    .read(&path)
-                    .with_context(|| format!("reading {}", path.display()))?,
-            ) {
+            let item = self
+                .read(&path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            if matches(&item) {
+                // A task start takes the workflow lock before reading the brief.
+                self.clear_watch(&item)?;
+                let _lock = self.lock()?;
+                let current = self.read(&path)?;
+                ensure!(
+                    item.item_id == current.item_id && current.version() == item.version(),
+                    "Work changed during forget. Try again."
+                );
                 fs::remove_file(path)?;
                 count += 1;
             }

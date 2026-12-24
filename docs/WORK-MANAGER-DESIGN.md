@@ -648,10 +648,13 @@ choices can make the choice carry something.
   share. A request the run finds it needs later is one `approve` ask.
 - **One request per person, each on its own thread.** So the item holds
   several references: the thread it came from, each outreach thread,
-  the run, the staged drafts and the deliverable.
+  the run, the staged drafts and the deliverable. Start releases the
+  rows in order. A failure leaves the other rows alone. Try again
+  replaces only that person's known-unsent draft. If delivery is
+  uncertain, the owner checks Sent first.
 - **A reply is matched by the harness, by account and thread.** A reply
   from the person asked wakes the work as a follow-up does (§4), in a
-  run marked `StartedBy::FollowUp` (W21). **Task waits now record two of the four new events.**
+  run marked `StartedBy::FollowUp` (W21).
   For a released request with a structured receipt, the harness writes
   `request_sent` and then `answer_arrived` at the first matching answer.
   Both use account, thread, message and draft ids, without message text.
@@ -659,8 +662,11 @@ choices can make the choice carry something.
   word as unknown. These are separate from inbox `classified` and
   mecha's own `replied`. The outbox writes `message_sent` for a released
   new-message deliverable. A nudge still needs its own event.
-  A task wait follows one request through the first answer. Grouping
-  several outreach threads on an item remains work for the manager.
+  One reply wait holds the requests. Answers in one check share a run.
+  While a blank needs an answer, the run leaves the draft unstaged and
+  waits on the remaining people with their original deadlines. Only the
+  owner can go on without a named answer. Its blank stays in the draft
+  and must be filled before release.
   Each wake is its own run: its own row on Autopilot, its own bell
   decision. So **the item groups its runs**, and the feed does not. A
   reply is outside content arriving in an armed conversation, which is
@@ -1155,17 +1161,16 @@ its own pull request:
    as a new message.
    **2026-12-24.** Start agrees and starts the mail task. Each attempt
    records its protections before the approved brief. A staged reply
-   or new message needs owner release. Step 5 works for one request,
-   sent with Start through the outbox and watched by the task's reply
-   wait. More than one needs a way to hold several waits per task.
+   or new message needs owner release. Step 5 uses that same task and outbox.
    Saved reports and decisions still need a verifiable completion record.
    **2026-12-24, job checks.** Lookup blanks accept a cited read from
    the named family. The card flags missing files and missed recipients.
    Known-unsent requests can be replaced at Start. Uncertain attempts
    require the owner's Sent check. Ended work leaves the thread free
    for another plan. `measure_local_jobs` exercises six approved jobs.
-5. **Requests to other people and the wait for their answers**, building
-   on the task wait and the `request_sent` and `answer_arrived` events.
+5. **Built. Start sends up to twelve reviewed requests.** Each has
+   its own receipt, recovery, clock and first answer. One task claims
+   the wake. The row names who answered and who is still to answer.
 6. **The nudge**, as a staged draft in fixed wording (W17).
 
 **Three rulings of 2026-12-20 set what three of these steps build.** The

@@ -21,6 +21,9 @@
   let filling = $state(null);
   let warned = $state(false);
   const progress = $derived(data?.progress);
+  const requestCount = $derived(data?.brief?.people_to_ask.length ?? 0);
+  const sendingWhat = $derived(requestCount === 1 ? 'the listed request'
+    : requestCount === 2 ? 'both requests' : 'all ' + requestCount + ' requests');
   function start(anyway = false) {
     const blank = data.brief.preview.blanks.find(b => b.source.kind === 'owner');
     if (blank && !anyway) {
@@ -161,15 +164,15 @@
         {#if ended}
           <button disabled={waiting} onclick={() => act('plan')}>Plan this</button>
         {:else if progress.request === 'retry'}
-          <span>Request not sent. Start sends the reviewed request to <bdi>{progress.address}</bdi>.</span>
-          <button class="primary" disabled={waiting} onclick={() => act('start',{version:data.version})}>Start</button>
+          <span>Request to <bdi>{progress.person}</bdi> failed. Try again to send only to <bdi>{progress.address}</bdi>.</span>
+          <button class="primary" disabled={waiting} onclick={() => act('start',{version:progress.version})}>Try again</button>
         {:else if progress.request === 'uncertain'}
-          <span>Check Sent for the request to <bdi>{progress.address}</bdi>.</span>
+          <span>Check Sent for <bdi>{progress.person}</bdi> at <bdi>{progress.address}</bdi>.</span>
           <button disabled={waiting} onclick={() => reconcile('delivered')}>It was sent</button>
           <button disabled={waiting} onclick={() => reconcile('not-delivered')}>It wasn't sent</button>
         {:else if progress.request === 'sent'}
-          <span>Sent without a trackable receipt. Continue when you have the answer and fill it on the draft.</span>
-          <button disabled={waiting} onclick={() => act('continue',{version:data.version})}>Continue</button>
+          <span>Sent to <bdi>{progress.person}</bdi> without a trackable receipt. Continue when you have the answer and fill it on the draft.</span>
+          <button disabled={waiting} onclick={() => act('continue',{version:progress.version})}>Continue</button>
         {/if}
       {:else if data?.broken}
         <span>{data.notice}</span>
@@ -198,7 +201,7 @@
     {/if}
     <div class="bar heading">
       <strong>{agreed ? 'Agreed' : 'Work plan'}</strong>
-      <span class="state" role="status">{ended ? 'Work ended' : data?.brief?.people_to_ask.length ? 'Start sends the listed request from ' + thread.account + '. Check it first.' : 'You send the finished draft.'}</span>
+      <span class="state" role="status">{ended ? 'Work ended' : requestCount ? 'Start sends ' + sendingWhat + ' from ' + thread.account + '.' : 'You send the finished draft.'}</span>
       {#if data?.busy}{@render planProgress()}{/if}
       {#if data?.brief && !agreed}
         <button disabled={waiting || !!filling} onclick={() => { editing = !editing; error = ''; }}>{editing ? 'Cancel edits' : 'Edit'}</button>

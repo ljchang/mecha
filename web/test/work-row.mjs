@@ -13,7 +13,7 @@ registerHooks({
 });
 import { work, example } from '../src/demo/work.js';
 import { parts, fill, removePerson, changeKind } from '../src/lib/work-brief.js';
-import { commentAction } from '../src/lib/task-view.js';
+import { commentAction, waitOf } from '../src/lib/task-view.js';
 
 const { default: ReplyAfter } = await import('../src/lib/ReplyAfter.svelte');
 const { default: Row } = await import('../src/lib/WorkRow.svelte');
@@ -69,7 +69,8 @@ now += 4000;
 const plan = structuredClone(work({thread:other,act:'view'},now));
 work({thread:other,act:'start'},now);
 now += 5000;
-const waitingFor = work({thread:other,act:'view'},now);
+const waitingFor = structuredClone(work({thread:other,act:'view'},now));
+const partial = work({thread:other,act:'view'},now+4000);
 for (const width of [390,420,1440]) {
   const rest = state => draw(state,false,width);
   assert.match(rest(offer), /Plan this/);
@@ -83,8 +84,12 @@ for (const width of [390,420,1440]) {
   assert.match(rest(activeWork),/Working/);
   assert.ok(rest({...activeWork,progress:{...activeWork.progress,run:'elm'}}).includes('#autopilot/run/elm'));
   assert.match(rest(ready),/Draft ready/);
-  assert.match(rest(waitingFor),/Waiting on hall@example.test since/);
-  assert.match(draw(plan,true,width),/Start sends the listed request from work/);
+  assert.match(rest(waitingFor),/Waiting for Ana and Bo since/);
+  assert.match(rest(partial),/Ana answered\. Waiting for Bo\./);
+  const card = waitOf({wait:{kind:'reply',state:'waiting',people:partial.progress.line}});
+  assert.equal(card.line,partial.progress.line);
+  assert.equal(card.when,null);
+  assert.match(draw(plan,true,width),/Start sends both requests from work/);
   for (const [state,label] of Object.entries({working:'Working',approve:'approve',tell:'answer',decide:'decide',do:'act',draft_ready:'Draft ready',done:'Done',failed:'Failed',stopped:'Stopped'})) {
     const html=rest({status:'started',progress:{state,session:'oak',draft:state==='draft_ready'?'mint':null}});
     assert.ok(html.includes(label));
@@ -95,8 +100,9 @@ for (const width of [390,420,1440]) {
     assert.match(rest(data),/Plan this/);
   }
   assert.doesNotMatch(rest(activeWork),/Plan this/);
-  const recovery = request => rest({status:'started',progress:{state:'failed',session:'elm',request,draft:'pine'}});
-  assert.match(recovery('retry'),/>Start</);
+  const recovery = request => rest({status:'started',progress:{state:'failed',session:'elm',request,draft:'pine',address:'bo@example.test',person:'Bo'}});
+  assert.match(recovery('retry'),/>Try again</);
+  assert.match(recovery('retry'),/>Bo<.*bo@example.test/);
   assert.match(recovery('uncertain'),/Check Sent/);
   assert.match(recovery('uncertain'),/It was sent/);
   assert.match(recovery('uncertain'),/It wasn.t sent/);
