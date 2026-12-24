@@ -1167,3 +1167,52 @@ async fn only_a_drawn_offer_can_be_taken_and_reply_after_keeps_the_plan() -> Res
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn an_unagreed_plan_moves_to_the_open_task_and_an_agreed_one_never_does() -> Result<()> {
+    let dir = TestDir::new("work-agree-under");
+    let store = Store::in_home(&dir);
+    let k = key("blue");
+    proposed(&store).await;
+    // The task it began beside was closed on the board: agreeing goes on.
+    let item = store
+        .apply(&k, Act::AgreeUnder("task-8".into()), None)
+        .await?;
+    assert_eq!(item.task_id.as_deref(), Some("task-8"));
+    let version = item.version();
+    store.apply(&k, Act::Agree { version }, None).await?;
+    store
+        .apply(&k, Act::AgreeUnder("task-8".into()), None)
+        .await?;
+    let moved = store
+        .apply(&k, Act::AgreeUnder("task-9".into()), None)
+        .await;
+    assert!(moved.is_err());
+    assert_eq!(store.get(&k)?.unwrap().task_id.as_deref(), Some("task-8"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_same_proposal_after_an_owners_edit_changes_nothing() -> Result<()> {
+    let dir = TestDir::new("work-replay-edited");
+    let store = Store::in_home(&dir);
+    let k = key("blue");
+    let version = proposed(&store).await.version();
+    let mut edit = brief();
+    edit.steps.pop();
+    let edited = store
+        .apply(
+            &k,
+            Act::Edit {
+                version,
+                brief: edit,
+            },
+            None,
+        )
+        .await?;
+    let again = store.apply(&k, propose(brief()), None).await?;
+    assert_eq!(again.version(), edited.version());
+    assert_eq!(again.revisions, edited.revisions);
+    assert_eq!(again.brief().unwrap().steps.len(), 2);
+    Ok(())
+}

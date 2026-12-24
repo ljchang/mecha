@@ -42,6 +42,10 @@ pub enum Act {
     Approve(Brief),
     DropTask,
     BindTask(String),
+    /// The task the owner is about to agree under. Before anything is agreed
+    /// it may differ from the one the plan began beside, which can have been
+    /// closed on the board meanwhile. Afterwards it never moves.
+    AgreeUnder(String),
     Run(Run),
     Outreach {
         request_id: String,
@@ -195,6 +199,15 @@ impl Item {
                 "This thread already has an offer."
             ),
             BindTask(task) => bind(&mut self.task_id, task)?,
+            AgreeUnder(task)
+                if self.status == Status::Proposed
+                    && self.approved.is_none()
+                    && self.runs.is_empty()
+                    && self.drafts.is_empty() =>
+            {
+                self.task_id = Some(task);
+            }
+            AgreeUnder(task) => bind(&mut self.task_id, task)?,
             DrawOpenThread if self.offer == Offer::Shown => (),
             DrawOpenThread if self.offer == Offer::Made => {
                 self.offer = Offer::Shown;
@@ -246,7 +259,12 @@ impl Item {
                     self.planning_session.as_ref() == Some(&session_id),
                     "Another conversation is planning this work."
                 );
+                // Equality ignores display names, so even a replay is
+                // validated first, just like an approval replay.
                 brief.validate(&self.thread)?;
+                if self.proposed.as_ref() == Some(&brief) {
+                    return Ok(false);
+                }
                 if let Some(owner) = &self.edited {
                     let mut visible = brief.clone();
                     self.kept.clear();
@@ -274,11 +292,6 @@ impl Item {
                         .validate(&self.thread)
                         .context("Keep the owner's edited fields compatible")?;
                     self.edited = Some(visible);
-                } else if self.proposed.as_ref() == Some(&brief) {
-                    // Equality ignores display names. Even a replay must
-                    // reject an unsafe label, just like an approval replay.
-                    brief.validate(&self.thread)?;
-                    return Ok(false);
                 }
                 self.proposed = Some(brief);
                 self.revisions = self

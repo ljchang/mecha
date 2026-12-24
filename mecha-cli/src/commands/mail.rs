@@ -3342,11 +3342,7 @@ pub(super) fn mail_capture(rec: &Record, name: Option<&str>, context: &str) -> V
     args
 }
 
-fn existing_brief_task<'a>(
-    board: &'a Value,
-    rec: &Record,
-    expected: Option<&str>,
-) -> Result<Option<&'a str>> {
+fn existing_brief_task<'a>(board: &'a Value, rec: &Record) -> Result<Option<&'a str>> {
     let link = rec.reply()?;
     if let Some(ref link) = link {
         anyhow::ensure!(
@@ -3357,8 +3353,7 @@ fn existing_brief_task<'a>(
     let linked = link.as_ref().and_then(|l| l.task.as_deref());
     let existing = reply::open_on(board, rec)?;
     anyhow::ensure!(
-        linked.is_none_or(|id| Some(id) == existing)
-            && expected.is_none_or(|id| Some(id) == existing),
+        linked.is_none_or(|id| Some(id) == existing),
         "The linked task changed. Refresh Mail."
     );
     Ok(existing)
@@ -3366,13 +3361,14 @@ fn existing_brief_task<'a>(
 
 /// The same mail capture as the unnamed Task button. Agreement does
 /// not mark the mail acted on or change an existing reply obligation.
+/// The answer is the thread's open task, whichever one the plan began
+/// under: that one may have been closed on the board since.
 pub(super) async fn task_for_brief(
     prepared: &setup::PreparedTools,
     rec: &Record,
-    expected: Option<&str>,
 ) -> Result<String> {
     let board = super::tasks::call_with(prepared, "kg_task_list", json!({})).await?;
-    if let Some(id) = existing_brief_task(&board, rec, expected)? {
+    if let Some(id) = existing_brief_task(&board, rec)? {
         return Ok(id.into());
     }
     let mut args = mail_capture(rec, None, "@email");
@@ -3825,21 +3821,17 @@ mod task_tests {
             json!({"thread_id":"paper","account":"studio","state":"classified","verdict":{"bucket":"respond","urgency":"week","proposed":"reply"}}),
         )?;
         let mut board = json!({"items":[]});
-        assert_eq!(existing_brief_task(&board, &rec, None)?, None);
+        assert_eq!(existing_brief_task(&board, &rec)?, None);
         board["truncated"] = json!(true);
-        assert!(existing_brief_task(&board, &rec, None).is_err());
+        assert!(existing_brief_task(&board, &rec).is_err());
         board["items"] = json!([{"id":"birch","status":"next","captured_from":{"kind":"mail","account":"studio","id":"paper"}}]);
-        assert_eq!(existing_brief_task(&board, &rec, None)?, Some("birch"));
-        assert!(existing_brief_task(&board, &rec, Some("elm")).is_err());
+        assert_eq!(existing_brief_task(&board, &rec)?, Some("birch"));
         rec.state = OWED.into();
-        assert!(existing_brief_task(&board, &rec, None).is_err());
+        assert!(existing_brief_task(&board, &rec).is_err());
         rec.rest.insert(OWED.into(),json!({"task":"birch","line":"Find the paper","lane":"shared","since":"2026-12-23T12:00:00Z","new_message":false,"linked":true}));
-        assert_eq!(
-            existing_brief_task(&board, &rec, Some("birch"))?,
-            Some("birch")
-        );
+        assert_eq!(existing_brief_task(&board, &rec)?, Some("birch"));
         board["items"][0]["id"] = json!("elm");
-        assert!(existing_brief_task(&board, &rec, None).is_err());
+        assert!(existing_brief_task(&board, &rec).is_err());
         Ok(())
     }
 

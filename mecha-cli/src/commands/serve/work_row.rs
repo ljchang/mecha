@@ -395,9 +395,9 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
             let _capture = store.capture_ticket(&key)?;
             let prepared = setup::prepare_tools(chat.follower.opts(), false).await?;
             let r = record(&key)?;
-            let task = mail::task_for_brief(&prepared, &r, item.task_id.as_deref()).await?;
+            let task = mail::task_for_brief(&prepared, &r).await?;
             let writer = mail::work_graph(&prepared);
-            store.apply(&key, Act::BindTask(task), writer).await?;
+            store.apply(&key, Act::AgreeUnder(task), writer).await?;
             store.apply(&key, Act::Agree { version }, writer).await?;
         }
         Action::Plan | Action::Take | Action::Revise { .. } => {
