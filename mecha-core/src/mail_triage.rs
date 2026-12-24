@@ -1502,13 +1502,19 @@ impl TriageStore {
                 return Ok(Put::Skipped);
             }
             // The owner asked again: the new verdict lands however the reply
-            // ended, and how it ended stays on the thread.
+            // ended, and how it ended stays on the thread. A thread that was
+            // answered stays answered: a new reading is not a new message.
             if force && current.rest.contains_key(reply::CLOSED) {
                 let mut next = rec.clone();
                 for key in [reply::CLOSED, SURFACED_AT, reply::PENDING] {
                     if let Some(v) = current.rest.remove(key) {
                         next.rest.insert(key.into(), v);
                     }
+                }
+                if current.state != CLASSIFIED {
+                    next.state = current.state;
+                    next.acted = current.acted;
+                    next.acted_at = current.acted_at;
                 }
                 self.write(&next)?;
                 return Ok(Put::Written);

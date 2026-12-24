@@ -1833,7 +1833,7 @@ async fn classify(
             Ok(Put::Skipped) => {
                 // A verdict was paid for and not kept, so it is said.
                 eprintln!(
-                    "  = {}: a reply changed while it was read, so its verdict was not kept",
+                    "  = {}: its reply is owed or just ended, so this verdict was not kept",
                     rec.thread_id
                 );
                 continue;
@@ -5075,6 +5075,12 @@ mod draft_prompt_tests {
             "sent"
         );
         assert!(!got.dropped_reply());
+        // The new verdict landed, and an answered thread stays answered.
+        assert_eq!(
+            got.verdict.as_ref().unwrap().bucket,
+            mecha_core::mail_triage::Bucket::Notify
+        );
+        assert!(!got.needs_me() && got.acted.is_some() && got.acted_at.is_some());
     }
 
     /// A classified thread is one line on the mail events log, with its
