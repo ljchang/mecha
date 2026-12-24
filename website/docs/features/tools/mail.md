@@ -737,10 +737,18 @@ address, wording and files first. You can ask one person per brief.
 The row shows who you're waiting for and when the wait began. Their
 answer wakes the task. Tap the status to open the run.
 
-When the draft is ready, choose **Review**. Fill any remaining blanks
-and check each extra address outside **Goes to**. You send the finished
-reply or new message yourself. Delivery completes the task. Dropping
-the task stops the run.
+If the request failed before sending, choose **Start** again to replace
+it. If delivery is uncertain, check Sent first. Choose **It was sent**
+or **It wasn't sent** on the thread. Neither button sends mail. Without
+a receipt mecha can't watch for the answer. Once you have it, choose
+**Continue** and fill in the answer on the draft.
+
+When the draft is ready, choose **Review**. Fill any remaining blanks.
+If **Goes to** lists several people, mecha uses reply-all. The card names
+any planned address the reply will miss and any file mecha found but
+left off. Check each extra address before you send. Delivery completes
+the task. Dropping the task stops the run. In either case, choose
+**Plan this** to start new work on the same thread.
 
 ### Reviewing drafts
 

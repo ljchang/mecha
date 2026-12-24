@@ -1251,3 +1251,74 @@ async fn the_same_proposal_after_an_owners_edit_changes_nothing() -> Result<()> 
     assert_eq!(again.brief().unwrap().steps.len(), 2);
     Ok(())
 }
+
+#[tokio::test]
+async fn an_ended_job_has_no_seed_and_a_new_plan_keeps_the_earlier_draft_guards() -> Result<()> {
+    for end in [Act::DropTask, Act::Deliverable("sent".into())] {
+        let dir = TestDir::new("fresh-plan");
+        let store = Store::in_home(&dir);
+        let k = key("blue");
+        proposed(&store).await;
+        store.record(&k, Act::Approve(brief()))?;
+        assert!(store.with_run(&k)?.is_none());
+        let first = store.record(
+            &k,
+            Act::Run(Run {
+                session_id: "cedar".into(),
+                run_id: "maple".into(),
+            }),
+        )?;
+        assert_eq!(store.with_run(&k)?.unwrap().item_id, first.item_id);
+        let out = OutboxStore::open(dir.join("outbox"))?;
+        let mut legacy =
+            out.stage_by_harness("mail_reply", json!({"body_markdown":"{{count}}"}))?;
+        store.record(&k, Act::Stage(legacy.id.clone()))?;
+        store.record(&k, end)?;
+        assert!(store.for_task("task-7")?.is_none());
+        let fresh = store.record(
+            &k,
+            Act::Plan {
+                session_id: "birch".into(),
+                take: false,
+            },
+        )?;
+        assert_ne!(fresh.item_id, first.item_id);
+        assert!(fresh.task_id.is_none() && fresh.brief().is_none() && fresh.runs.is_empty());
+        assert!(store
+            .for_run("task-7", true, Some("cedar"))?
+            .unwrap()
+            .ended());
+        assert!(store.check_release(&legacy, "{{count}}").is_err());
+        legacy.task_mail = Some(crate::outbox::TaskMail {
+            task: "task-7".into(),
+            server: "mail".into(),
+            work: Some(execution::Review {
+                item: first.item_id,
+                request: None,
+                done_when: None,
+                allowed: vec![],
+                outside: vec![],
+                blanks: vec!["other".into()],
+                located: vec![],
+            }),
+        });
+        assert!(store.check_release(&legacy, "{{OTHER}}").is_err());
+        assert_eq!(store.forget_task("task-7")?, 1);
+        assert!(store.check_release(&legacy, "{{other}}").is_err());
+        assert!(store.get(&k)?.is_some());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn unreadable_mail_stops_mail_runs_only_and_listing_skips_unstarted_bodies() -> Result<()> {
+    let dir = TestDir::new("brief-read");
+    let store = Store::in_home(&dir);
+    proposed(&store).await;
+    let k = key("blue");
+    fs::write(store.path(&k), br#"{"runs":[],"truncated"#)?;
+    assert!(store.with_run(&k)?.is_none());
+    assert!(store.for_run("task-7", true, None).is_err());
+    assert!(store.for_run("task-8", false, None)?.is_none());
+    Ok(())
+}

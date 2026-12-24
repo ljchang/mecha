@@ -91,6 +91,17 @@ for (const width of [390,420,1440]) {
     assert.ok(html.includes('#autopilot/session/oak'));
     if (state==='draft_ready') assert.ok(html.includes('#mail/drafts/mint'));
   }
+  for (const data of [{status:'dropped',agreed:true},{status:'started',progress:{state:'done',session:'elm'}},{status:'dropped',progress:{state:'stopped',session:'elm'}}]) {
+    assert.match(rest(data),/Plan this/);
+  }
+  assert.doesNotMatch(rest(activeWork),/Plan this/);
+  const recovery = request => rest({status:'started',progress:{state:'failed',session:'elm',request,draft:'pine'}});
+  assert.match(recovery('retry'),/>Start</);
+  assert.match(recovery('uncertain'),/Check Sent/);
+  assert.match(recovery('uncertain'),/It was sent/);
+  assert.match(recovery('uncertain'),/It wasn.t sent/);
+  assert.doesNotMatch(recovery('uncertain'),/>Start</);
+  assert.match(recovery('sent'),/Continue/);
   assert.match(rest({...first,broken:true}), /Drop plan/);
   assert.match(render(Brief,{props:{brief:second.brief,filling:data,warned:true}}).body,/Start anyway/);
   for (const activity of ['Reading the thread','Looking in your mail','Writing the plan']) {

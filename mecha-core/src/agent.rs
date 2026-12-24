@@ -7372,7 +7372,7 @@ impl Agent {
         // so nothing a sibling adds mid-batch widens the sandbox nobody was
         // asked about (review of #1001). It sees the new grant next turn.
         let grants_at_run = cx.tools.grants.frozen();
-        let mut pictures = Vec::new();
+        let mut after_results = Vec::new();
         let mut batch_reads = Vec::new();
         let mut plan_batch = PlanBatch::default();
         // Freeze confinement before any sibling can add a grant. Keep
@@ -7723,8 +7723,9 @@ impl Agent {
                             } => s.clone(),
                             _ => "an image".to_string(),
                         };
-                        pictures.push(Block::text(format!("{TOOL_IMAGE_STEM}{name}: {source}]")));
-                        pictures.push(image);
+                        after_results
+                            .push(Block::text(format!("{TOOL_IMAGE_STEM}{name}: {source}]")));
+                        after_results.push(image);
                     } else {
                         out.content.push_str(
                         "\n(Not shown to you: this model cannot see images. The user can, so do \
@@ -7755,17 +7756,19 @@ impl Agent {
                 if let Some(route) = &cx.outbox {
                     if let (Some(work), Some(tool)) = (route.work.get(), self.registry().get(&name))
                     {
-                        use crate::tool::effect::{class_of, EffectClass};
                         if !out.is_error
-                            && matches!(
-                                class_of(tool.as_ref(), route.routes(&name)),
-                                EffectClass::Read | EffectClass::ReadThatRecords
+                            && crate::work_brief::execution::Execution::records(
+                                tool.as_ref(),
+                                route.routes(&name),
                             )
                         {
-                            if let Err(e) = work.read(&id, &name, &calls[i].2, &out.content) {
-                                out = ToolOutput::err(format!(
-                                    "Cannot record this read for the brief: {e}"
-                                ));
+                            match work.read(&id, &name, &calls[i].2, &out.content) {
+                                Ok(Some(note)) => after_results.push(Block::text(note)),
+                                Ok(None) => (),
+                                Err(e) => {
+                                    tracing::warn!("Cannot record the read for the brief: {e:#}");
+                                    out=ToolOutput::err("I cannot record this read. Leave its blank empty for the owner.");
+                                }
                             }
                         }
                     }
@@ -7801,7 +7804,7 @@ impl Agent {
             emit(events, AgentEvent::Grants(cx.tools.grants.all()));
         }
         let mut blocks: Vec<Block> = results.into_iter().flatten().collect();
-        blocks.append(&mut pictures);
+        blocks.append(&mut after_results);
         (blocks, provenance, batch_reads, plan_batch)
     }
 

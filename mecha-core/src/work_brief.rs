@@ -224,6 +224,9 @@ pub struct Run {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Item {
+    // First on disk so a mail listing can skip unstarted plans with a
+    // short prefix read. Older orderings fall back to a validated read.
+    pub runs: Vec<Run>,
     pub item_id: String,
     pub thread: Thread,
     pub shape: Shape,
@@ -247,9 +250,12 @@ pub struct Item {
     #[serde(default = "crate::agent::unknown_taint", deserialize_with = "armed")]
     armed: crate::agent::Taint,
     pub task_id: Option<String>,
-    pub runs: Vec<Run>,
+    #[serde(default)]
+    pub stopped: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     fills: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    located: BTreeSet<String>,
     // Hash of a completed read, including its input, result and run.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     reads: BTreeSet<String>,
@@ -572,6 +578,36 @@ pub enum Reason {
     ValueNotFound,
 }
 
+impl std::fmt::Display for Reason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use Reason::*;
+        f.write_str(match self {
+            OwnThread => "That result also holds the sender's own mail. Open the other thread and use that call.",
+            WrongSource | UnconfirmedOwner => "Use the source named in the brief. Leave owner blanks for the owner.",
+            MissingRecord | WrongRun => "Read the source again in this job and use that call.",
+            WrongTool => "Read from the same source as the planned lookup and use that call.",
+            NotRead => "Use a successful read of the planned source.",
+            Stale => "This result was replaced. Read the source again.",
+            ValueNotFound => "Copy the exact value from the recorded result or leave the blank empty.",
+        })
+    }
+}
+
+// Keep custom lookup names exact. A namespace alone never makes two
+// unknown tools interchangeable. The effect is checked independently.
+fn read_family(tool: &str) -> Option<&'static str> {
+    Some(match tool.rsplit("__").next()? {
+        "mail_search" | "mail_recent" | "mail_get_thread" | "mail_attachment_get" => "mail",
+        "calendar_list" | "calendar_list_events" | "calendar_freebusy" => "calendar",
+        "docs_list" | "docs_read" | "sheets_read" | "slides_read" => "documents",
+        "kg_search" | "kg_entity" | "kg_related" | "kg_timeline" | "kg_notes" | "kg_verify"
+        | "kg_pending" | "kg_shadow_queue" | "kg_task_list" => "graph",
+        "fs_read" | "fs_list" | "fs_search" | "document_read" => "files",
+        "web_search" | "web_open" | "http_fetch" => "web",
+        _ => return None,
+    })
+}
+
 impl Item {
     /// Compare the exact wire form, including address spelling and labels.
     pub fn version(&self) -> String {
@@ -581,6 +617,7 @@ impl Item {
             &self.planning_session,
             self.status,
             self.revisions,
+            self.runs.last(),
             self.brief(),
         ))
         .expect("brief fields serialize");
@@ -588,6 +625,10 @@ impl Item {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect()
+    }
+
+    pub fn ended(&self) -> bool {
+        self.status == Status::Dropped || self.deliverable_id.is_some()
     }
 
     pub fn taint(&self) -> crate::agent::Taint {
@@ -707,7 +748,9 @@ impl Item {
             {
                 return Err(WrongRun);
             }
-            if tool != expected {
+            if tool != expected
+                && !read_family(expected).is_some_and(|family| read_family(tool) == Some(family))
+            {
                 return Err(WrongTool);
             }
             if !matches!(effect, EffectClass::Read | EffectClass::ReadThatRecords) {

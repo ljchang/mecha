@@ -157,6 +157,29 @@ check('a brief holds the whole live list and needs each additional address', () 
   assert.deepEqual(JSON.parse(send.request.body),{recipients:{to:live.to,cc:live.cc},accepted:live.cc});
   assert.equal(draftCard({...d,work:{...d.work,request:'r'}},read).send,null);
 });
+check('the card names planned recipients left out and located files left behind', () => {
+  const d={...reply,work:{allowed:['alex@example.edu','fern@example.test'],outside:[],blanks:[],located:['fern.pdf']}};
+  assert.deepEqual(draftCard(d).missing,[]);
+  const review=draftCard(d,{...read,cc:['elm@example.test']});
+  assert.deepEqual(review.extras,['elm@example.test']);
+  assert.deepEqual(review.missing,['fern@example.test']);
+  assert.deepEqual(review.unattached,['fern.pdf']);
+  const attached={...d,args:{...d.args,attachments:[{name:'fern.pdf',size:6,sha256:'a'.repeat(64)}]}};
+  assert.deepEqual(draftCard(attached,{...read,cc:['FERN@example.test']}).missing,[]);
+  assert.deepEqual(draftCard(attached,read).unattached,[]);
+  assert.match(source('DraftCard.svelte'),/each missing as address/);
+  assert.match(source('DraftCard.svelte'),/each unattached as file/);
+});
+check('a planned request can be reconciled directly from Sent', () => {
+  const d={...reply,delivery_uncertain:true,work:{request:'room'}};
+  for(const outcome of ['not-delivered','delivered']) {
+    const req=reconcileRequest(d,outcome,'');
+    assert.equal(req.url,'/api/outbox/d1/reconcile');
+    assert.match(JSON.parse(req.request.body).evidence,/Sent/);
+    assert.equal(JSON.parse(req.request.body).outcome,outcome);
+  }
+  assert.equal(reconcileRequest({...d,work:null},'delivered',''),null);
+});
 check('an owner fill replaces the named blank in both fields without interpreting the value', () => {
   const d={...reply,args:{...reply.args,body_markdown:'Ask {{who}}',subject:'To {{ WHO }}'},work:{allowed:read.to,outside:[],blanks:['who']}};
   assert.equal(draftCard(d,read).send,null);

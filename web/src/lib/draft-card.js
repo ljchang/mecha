@@ -35,8 +35,18 @@ export function attachRequest(detail, files) {
   return post(detail, 'attach', typeof files === 'string' ? { remove: [files] } : { files: forRequest(files) });
 }
 
+export function reconcilePlanned(id, outcome) {
+  if (!id || !['delivered', 'not-delivered'].includes(outcome)) return null;
+  const evidence = outcome === 'delivered'
+    ? 'Owner found the request in Sent.'
+    : 'Owner checked Sent and confirmed the request did not go.';
+  return post({id}, 'reconcile', {outcome, evidence});
+}
+
 export function reconcileRequest(detail, outcome, evidence) {
-  if (detail.status !== 'pending' || !detail.delivery_uncertain || !evidence.trim()) return null;
+  if (detail.status !== 'pending' || !detail.delivery_uncertain) return null;
+  if (detail.work?.request) return reconcilePlanned(detail.id, outcome);
+  if (!evidence.trim()) return null;
   return post(detail, 'reconcile', { outcome, evidence: evidence.trim() });
 }
 
@@ -124,6 +134,10 @@ export function draftCard(detail, read = null, accepted = []) {
   const blanks = work?.blanks.filter(name => ['subject','body_markdown'].some(k => visibleBlank(name).test(args[k] ?? ''))) ?? [];
   const extras = work ? [...new Set([...work.outside, ...[...(read?.to ?? []), ...(read?.cc ?? [])]
     .map(a => a.trim().toLowerCase()).filter(a => !work.allowed.includes(a))])] : [];
+  const reached = read?.status === 'ok' ? [...read.to,...(read.cc ?? [])].map(a => a.trim().toLowerCase()) : null;
+  const missing = work && reached && toolSuffix(tool) === 'mail_reply'
+    ? work.allowed.filter(a => !reached.includes(a.toLowerCase())) : [];
+  const unattached = (work?.located ?? []).filter(name => !carried?.some(file => file.name === name));
   let send = null;
   if (pending && mayRelease(tool,args,read) && !work?.request && !blanks.length && extras.every(a => accepted.includes(a))) {
     const request = approveRequest(tool,args,read);
@@ -141,7 +155,7 @@ export function draftCard(detail, read = null, accepted = []) {
   );
 
   return {
-    blanks, extras, warning, kind, asEvent, args, mailHeaders, restHeaders, replyAll, failWhy, readThread,
+    blanks, extras, missing, unattached, warning, kind, asEvent, args, mailHeaders, restHeaders, replyAll, failWhy, readThread,
     answered, otherSources, fromThread, replyingTo, isForward, forwarded, carried, title, invited, doc,
     unshown, exact, approveLabel, canEdit, canDiscard: pending, send, sendRefusal,
     canAttach: pending && takesFiles(tool), unpinned: unpinnedFiles(tool, args),

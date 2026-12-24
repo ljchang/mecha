@@ -2855,6 +2855,7 @@ mod tests {
                 allowed: vec!["room@example.test".into()],
                 outside: vec![],
                 blanks: vec![],
+                located: vec![],
             }),
         });
         let path = store.root().join(format!("{}.json", draft.id));

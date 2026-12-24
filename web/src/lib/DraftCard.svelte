@@ -73,7 +73,7 @@
     await reload();
   }
   const {
-    blanks, extras, warning, kind, asEvent, args, mailHeaders, restHeaders, replyAll, failWhy, readThread,
+    blanks, extras, missing, unattached, warning, kind, asEvent, args, mailHeaders, restHeaders, replyAll, failWhy, readThread,
     answered, otherSources, fromThread, replyingTo, isForward, forwarded, carried, title, invited, doc,
     unshown, exact, approveLabel, canEdit, canDiscard, send, sendRefusal, canAttach, unpinned, checkThread,
   } = $derived(draftCard(detail, heldNow, accepted));
@@ -220,7 +220,7 @@
     if (outcome === 'delivered') {
       onchange({ ...draft, status: 'sent', delivery_uncertain: false }, 'Recorded as sent.');
     } else {
-      notice = 'Recorded as not sent — the draft can go again.';
+      notice = draft.work?.request ? 'Recorded as not sent. Use Start on the thread to try again.' : 'Recorded as not sent — the draft can go again.';
       await reload();
     }
   }
@@ -462,6 +462,12 @@
 
     {#if detail.work && detail.status === 'pending'}
       {#if detail.work.request}<p role="status">Only Start can send this request.</p>{/if}
+      {#each missing as address}
+        <p class="check-work" role="status">This reply will miss <bdi dir="ltr">{address}</bdi> from Goes to.</p>
+      {/each}
+      {#each unattached as file}
+        <p class="check-work" role="status">Found <bdi>{file}</bdi> but it isn’t attached.</p>
+      {/each}
       {#each extras as address}
         <label class="check-work"><input type="checkbox" bind:group={accepted} value={address} disabled={busy || !!stale} />
           <span>Outside Goes to · allow <bdi dir="ltr">{address}</bdi></span>
@@ -518,12 +524,14 @@
         {:else}
           <p class="note">Look in {fromThread ?? args.account ?? 'the account'}'s Sent folder{kind === 'event' ? ' or calendar' : ''}, then say what you found.</p>
         {/if}
+        {#if !detail.work?.request}
         <label class="field">What you checked
           <input bind:value={deliveryEvidence} placeholder={detail.kind === 'publish' ? 'e.g. no new version — or the version you found' : 'e.g. not in Sent — or the message id you found'} />
         </label>
+        {/if}
         <div class="btnrow start">
-          <button class="btn" disabled={busy || stale || !deliveryEvidence.trim()} onclick={() => reconcile('not-delivered')}>It wasn't sent</button>
-          <button class="btn" disabled={busy || stale || !deliveryEvidence.trim()} onclick={() => reconcile('delivered')}>It was sent</button>
+          <button class="btn" disabled={busy || stale || (!detail.work?.request && !deliveryEvidence.trim())} onclick={() => reconcile('not-delivered')}>It wasn't sent</button>
+          <button class="btn" disabled={busy || stale || (!detail.work?.request && !deliveryEvidence.trim())} onclick={() => reconcile('delivered')}>It was sent</button>
         </div>
       </div>
     {/if}

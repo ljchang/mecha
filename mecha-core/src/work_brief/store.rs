@@ -47,7 +47,12 @@ pub enum Act {
     /// closed on the board meanwhile. Afterwards it never moves.
     AgreeUnder(String),
     Run(Run),
-    Read(String),
+    Stopped(String),
+    Read {
+        hash: String,
+        file: Option<String>,
+        run: Run,
+    },
     Answer {
         thread: Thread,
         message: String,
@@ -88,7 +93,9 @@ impl Item {
             revisions: 0,
             armed: crate::agent::unknown_taint(),
             runs: vec![],
+            stopped: false,
             reads: Default::default(),
+            located: Default::default(),
             answers: Default::default(),
             fills: Default::default(),
             outreach: BTreeMap::new(),
@@ -114,10 +121,8 @@ impl Item {
         });
     }
 
-    /// The work is over. A draft staged from it is not: the owner may still
-    /// send that, and its blanks are known only from the brief. A draft may be
-    /// linked by its task alone, so an agreed brief always stays, and only one
-    /// nobody agreed to is let go.
+    /// New drafts carry their own review. Keep the agreement for legacy
+    /// task-only drafts and to recognize a later pick-up of this session.
     fn abandon(&mut self) {
         self.status = Status::Dropped;
         if self.approved.is_some() || !self.drafts.is_empty() {
@@ -379,7 +384,14 @@ impl Item {
                 );
                 self.answers.insert(id.clone(), message);
             }
-            Read(hash) if self.status == Status::Started => {
+            Read { hash, file, run } if self.status == Status::Started => {
+                ensure!(
+                    self.runs.last() == Some(&run),
+                    "This run has ended. Reopen the task."
+                );
+                if let Some(file) = file {
+                    self.located.insert(file);
+                }
                 ensure!(carried::is_sha256(&hash), "Invalid read record.");
                 self.reads.insert(hash);
             }
@@ -402,15 +414,21 @@ impl Item {
                 );
                 self.fills.insert(name, value);
             }
-            Run(run) if agreed => {
+            Stopped(id)
+                if self.status == Status::Started
+                    && self.runs.last().is_some_and(|r| r.run_id == id) =>
+            {
+                self.stopped = true
+            }
+            Run(run) if agreed && self.runs.contains(&run) => (),
+            Run(run) if agreed && !self.ended() => {
+                self.stopped = false;
                 self.status = Status::Started;
-                if !self.runs.contains(&run) {
-                    ensure!(
-                        !self.runs.iter().any(|r| r.run_id == run.run_id),
-                        "The run already belongs to a session."
-                    );
-                    self.runs.push(run);
-                }
+                ensure!(
+                    !self.runs.iter().any(|r| r.run_id == run.run_id),
+                    "The run already belongs to a session."
+                );
+                self.runs.push(run);
             }
             Stage(draft) if agreed => {
                 if !self.drafts.contains(&draft) {
@@ -679,28 +697,65 @@ impl Store {
         Ok(file)
     }
 
+    fn archived(&self, item: &Item) -> PathBuf {
+        let key: String = Sha256::digest(item.item_id.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        self.path(&item.thread)
+            .with_extension(format!("{key}.ended"))
+    }
+
     fn read(&self, path: &Path) -> Result<Item> {
+        self.read_item(path, false)?.context("Missing work item.")
+    }
+
+    fn read_item(&self, path: &Path, only_runs: bool) -> Result<Option<Item>> {
         let file = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(path)?;
         ensure!(file.metadata()?.is_file(), "Expected a regular work item.");
         let mut bytes = Vec::new();
-        file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        let mut bounded = file.take(MAX_BYTES + 1);
+        if only_runs {
+            let empty = br#"{"runs":[]"#;
+            bounded
+                .by_ref()
+                .take(empty.len() as u64)
+                .read_to_end(&mut bytes)?;
+            if bytes == empty {
+                return Ok(None);
+            }
+        }
+        bounded.read_to_end(&mut bytes)?;
         ensure!(bytes.len() as u64 <= MAX_BYTES, "Work item exceeds 2 MiB.");
         let item: Item = serde_json::from_slice(&bytes)?;
-        ensure!(self.path(&item.thread) == path, "Work item key mismatch.");
+        ensure!(
+            self.path(&item.thread) == path || (item.ended() && self.archived(&item) == path),
+            "Work item key mismatch."
+        );
         if !item.unknown() {
             item.validate()?;
         }
-        Ok(item)
+        Ok((!only_runs || !item.runs.is_empty()).then_some(item))
     }
 
     pub fn get(&self, thread: &Thread) -> Result<Option<Item>> {
+        self.find(thread, false)
+    }
+
+    /// Display only. Never use the listing shortcut to authorize work.
+    pub fn with_run(&self, thread: &Thread) -> Result<Option<Item>> {
+        self.find(thread, true)
+    }
+
+    fn find(&self, thread: &Thread, only_runs: bool) -> Result<Option<Item>> {
         thread.validate()?;
         let path = self.path(thread);
-        match self.read(&path) {
-            Ok(item) => {
+        match self.read_item(&path, only_runs) {
+            Ok(None) => Ok(None),
+            Ok(Some(item)) => {
                 ensure!(&item.thread == thread, "Work item key mismatch.");
                 Ok(Some(item))
             }
@@ -819,6 +874,23 @@ impl Store {
                     !item.unknown(),
                     "Unrecognized work item. Update mecha before changing it."
                 );
+                if matches!(&act, Act::Plan { take: false, .. })
+                    && item.ended()
+                    && item.approved.is_some()
+                {
+                    // Keep earlier task-only draft guards, session ownership
+                    // and unsynced observations separate from the next task.
+                    // A crash between the writes still leaves the old row.
+                    crate::imagelib::write_atomic_mode(
+                        &self.archived(&item),
+                        &serde_json::to_vec(&item)?,
+                        Some(0o600),
+                    )?;
+                    File::open(&self.root)?.sync_all()?;
+                    item = Item::new(thread.clone(), Shape::Unknown, None);
+                    item.pending.clear();
+                    item.status = Status::Dropped;
+                }
                 if !item.transition(act)? {
                     return Ok(item);
                 }
@@ -877,12 +949,32 @@ impl Store {
     /// The board can name a different conversation. Only the item binds
     /// the task. A failed read cannot prove this is an ordinary task.
     pub fn for_task(&self, task: &str) -> Result<Option<Item>> {
+        self.for_run(task, true, None)
+    }
+
+    /// The board establishes whether mail is involved. Only in that case
+    /// can a damaged record hide an agreement. Return an ended item only
+    /// when the caller needs to recognize its session and start fresh.
+    pub fn for_run(&self, task: &str, mail: bool, resume: Option<&str>) -> Result<Option<Item>> {
         let mut found = None;
         for path in self.paths()? {
-            let item = self
-                .read(&path)
-                .with_context(|| format!("Cannot check work item {}", path.display()))?;
+            if resume.is_none() && path.extension().is_some_and(|e| e == "ended") {
+                continue;
+            }
+            let item = match self.read(&path) {
+                Ok(i) => i,
+                Err(_) if !mail => continue,
+                Err(e) => {
+                    return Err(e.context(format!("Cannot check work item {}", path.display())))
+                }
+            };
             if item.task_id.as_deref() == Some(task) {
+                if item.ended() {
+                    if resume.is_some_and(|s| item.runs.iter().any(|r| r.session_id == s)) {
+                        return Ok(Some(item));
+                    }
+                    continue;
+                }
                 ensure!(!item.unknown(), "Unknown work item.");
                 if item.approved.is_some() {
                     ensure!(found.is_none(), "Several briefs name this task.");
@@ -902,7 +994,10 @@ impl Store {
         let mut paths = Vec::new();
         for entry in entries {
             let path = entry?.path();
-            if path.extension().is_some_and(|e| e == "json") {
+            if path
+                .extension()
+                .is_some_and(|e| e == "json" || e == "ended")
+            {
                 paths.push(path);
             }
         }
@@ -930,6 +1025,9 @@ impl Store {
         draft: &crate::outbox::OutboxItem,
         body: &str,
     ) -> Result<()> {
+        if let Some(review) = draft.work_review() {
+            return review.check_blanks(body);
+        }
         for path in self.paths()? {
             let item = self
                 .read(&path)

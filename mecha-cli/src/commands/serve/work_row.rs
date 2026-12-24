@@ -121,6 +121,9 @@ enum Action {
         version: String,
         brief: Box<Brief>,
     },
+    Continue {
+        version: String,
+    },
     Start {
         version: String,
     },
@@ -239,94 +242,141 @@ async fn associated(state: &WebState, r: &mail_triage::Record) -> Option<String>
         .map(str::to_owned)
 }
 
-pub(super) fn progress(item: &mecha_core::work_brief::Item, dir: &Path) -> Result<Value> {
-    use mecha_core::{
-        questions::{QuestionKind, QuestionStore},
-        workflow::WorkflowStore,
-    };
-    let run = item.runs.last().context("Missing run.")?;
-    let task = item.task_id.as_deref().context("Missing task.")?;
-    let mut p = json!({"run":run.run_id,"session":run.session_id});
-    let word = if item.status == Status::Dropped {
-        "stopped"
-    } else if item.deliverable_id.is_some() {
-        "done"
-    } else {
-        let w = WorkflowStore::default_store()?.get(task)?;
-        let drafts = super::super::outbox::open_store()?;
-        let mut pending = None;
-        for id in item.drafts.iter().rev() {
-            let d = drafts.item_exact(id)?.context("Cannot read work draft.")?;
-            if d.status == "pending" {
-                pending = Some(d);
-                break;
+use mecha_core::{
+    questions::{QuestionKind, QuestionStore},
+    work_brief::execution::Recovery,
+    workflow::WorkflowStore,
+};
+
+#[derive(Default)]
+pub(super) struct Progress {
+    stores: std::sync::OnceLock<Result<Active>>,
+}
+
+struct Active {
+    workflows: WorkflowStore,
+    drafts: mecha_core::outbox::OutboxStore,
+    questions: HashMap<String, &'static str>,
+}
+
+impl Active {
+    fn load() -> Result<Self> {
+        let mut questions = HashMap::new();
+        for q in QuestionStore::at(QuestionStore::default_root()?).open_items()? {
+            if let Some(task) = q.task_id {
+                questions.entry(task).or_insert(match q.kind {
+                    QuestionKind::Plan => "approve",
+                    QuestionKind::Ask if q.options.is_empty() => "tell",
+                    _ => "decide",
+                });
             }
         }
-        let question = QuestionStore::at(QuestionStore::default_root()?)
-            .open_items()?
-            .into_iter()
-            .find(|q| q.task_id.as_deref() == Some(task));
-        if let Some(d) = pending {
-            p["draft"] = json!(d.id);
-            if d.work_review().is_some_and(|r| r.request.is_some()) {
-                // A request can never be approved later from the draft card.
-                if w.state == "running" && w.runner_pid.is_some_and(mecha_core::process_alive) {
-                    "working"
-                } else {
-                    "failed"
-                }
-            } else if d
-                .work_review()
-                .is_some_and(|r| r.request.is_none() && r.outside.is_empty())
-            {
-                "draft_ready"
-            } else {
-                "approve"
-            }
-        } else if let Some(q) = question {
-            match q.kind {
-                QuestionKind::Plan => "approve",
-                QuestionKind::Ask if q.options.is_empty() => "tell",
-                _ => "decide",
-            }
-        } else if let Some(mut wait) = w.wait.filter(|w| w.open()) {
-            wait.refresh_release(task);
-            if let Some(reply) = &wait.reply {
-                if reply.problem().is_some() || reply.awaiting_send() {
-                    "failed"
-                } else {
-                    let name = item
+        Ok(Self {
+            workflows: WorkflowStore::default_store()?,
+            drafts: super::super::outbox::open_store()?,
+            questions,
+        })
+    }
+}
+
+impl Progress {
+    pub(super) fn of(&self, item: &mecha_core::work_brief::Item) -> Result<Value> {
+        let run = item.runs.last().context("Missing run.")?;
+        let task = item.task_id.as_deref().context("Missing task.")?;
+        let mut p = json!({"run":run.run_id,"session":run.session_id});
+        let word = if item.status == Status::Dropped {
+            "stopped"
+        } else if item.deliverable_id.is_some() {
+            "done"
+        } else {
+            let active = self
+                .stores
+                .get_or_init(Active::load)
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!("{e:#}"))?;
+            let w = active.workflows.get(task)?;
+            let drafts = &active.drafts;
+            let running =
+                w.state == "running" && w.runner_pid.is_some_and(mecha_core::process_alive);
+            if !running {
+                if let Some(recovery) = item.recovery(drafts)? {
+                    p["state"] = json!("failed");
+                    p["address"] = json!(item
                         .approved
                         .as_ref()
-                        .and_then(|b| b.people_to_ask.iter().find(|p| p.to.matches(&reply.from)))
-                        .and_then(|p| p.to.display_name.as_deref())
-                        .unwrap_or(&reply.from);
-                    p["person"] = json!(name);
-                    p["since"] = json!(wait.since);
-                    "person"
+                        .and_then(|b| b.people_to_ask.first())
+                        .map(|r| &r.to.address));
+                    p["request"] = match recovery {
+                        Recovery::Retry => json!("retry"),
+                        Recovery::Sent => json!("sent"),
+                        Recovery::Uncertain(id) => {
+                            p["draft"] = json!(id);
+                            json!("uncertain")
+                        }
+                    };
+                    return Ok(p);
                 }
-            } else {
+            }
+            let mut pending = None;
+            for id in item.drafts.iter().rev() {
+                let d = drafts.item_exact(id)?.context("Cannot read work draft.")?;
+                if d.status == "pending" {
+                    pending = Some(d);
+                    break;
+                }
+            }
+            let question = active.questions.get(task);
+            if let Some(d) = pending {
+                p["draft"] = json!(d.id);
+                if d.work_review().is_some_and(|r| r.request.is_some()) {
+                    // A request can never be approved later from the draft card.
+                    if running {
+                        "working"
+                    } else {
+                        "failed"
+                    }
+                } else if d
+                    .work_review()
+                    .is_some_and(|r| r.request.is_none() && r.outside.is_empty())
+                {
+                    "draft_ready"
+                } else {
+                    "approve"
+                }
+            } else if let Some(q) = question {
+                q
+            } else if let Some(mut wait) = w.wait.filter(|w| w.open()) {
+                wait.refresh_release(task);
+                if let Some(reply) = &wait.reply {
+                    if reply.problem().is_some() || reply.awaiting_send() {
+                        "failed"
+                    } else {
+                        let name = item
+                            .approved
+                            .as_ref()
+                            .and_then(|b| {
+                                b.people_to_ask.iter().find(|p| p.to.matches(&reply.from))
+                            })
+                            .and_then(|p| p.to.display_name.as_deref())
+                            .unwrap_or(&reply.from);
+                        p["person"] = json!(name);
+                        p["since"] = json!(wait.since);
+                        "person"
+                    }
+                } else {
+                    "working"
+                }
+            } else if running {
                 "working"
+            } else if item.stopped {
+                "stopped"
+            } else {
+                "failed"
             }
-        } else if w.state == "running" && w.runner_pid.is_some_and(mecha_core::process_alive) {
-            "working"
-        } else if matches!(w.state.as_str(), "failed" | "interrupted" | "running") {
-            "failed"
-        } else {
-            let log = Session::read(&dir.join(format!("{}.jsonl", run.session_id)))?;
-            match log.outcomes.last().and_then(|o| o.stop_cause) {
-                Some(
-                    StopCause::Stopped
-                    | StopCause::Interrupted
-                    | StopCause::Shutdown
-                    | StopCause::Waiting,
-                ) => "stopped",
-                _ => "failed",
-            }
-        }
-    };
-    p["state"] = json!(word);
-    Ok(p)
+        };
+        p["state"] = json!(word);
+        Ok(p)
+    }
 }
 
 fn view(store: &Store, key: &Thread, dir: &Path, plans: Option<&LivePlans>) -> Result<Value> {
@@ -347,7 +397,7 @@ fn view(store: &Store, key: &Thread, dir: &Path, plans: Option<&LivePlans>) -> R
         if item.status == Status::Started
             || (item.status == Status::Dropped && !item.runs.is_empty())
         {
-            view["progress"] = progress(&item, dir)?;
+            view["progress"] = Progress::default().of(&item)?;
             return Ok(view);
         }
         if let Some(id) = item
@@ -537,15 +587,31 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
                 )
                 .await?;
         }
-        Action::Start { version } => {
+        Action::Continue { ref version } | Action::Start { ref version } => {
+            let continuing = matches!(action, Action::Continue { .. });
+            let version = version.clone();
             let item = current.context("No plan.")?;
             ensure!(
-                matches!(item.status, Status::Proposed | Status::Approved)
+                !item.ended()
+                    && matches!(
+                        item.status,
+                        Status::Proposed | Status::Approved | Status::Started
+                    )
                     && item.version() == version,
                 "The brief changed. Review it again."
             );
             if let Some(reason) = state.gate.refusal(Feature::Tasks).await {
                 bail!("{}", reason.why);
+            }
+            if item.status == Status::Started || continuing {
+                let state = item.recovery(&super::super::outbox::open_store()?)?;
+                ensure!(
+                    matches!(
+                        (continuing, state),
+                        (true, Some(Recovery::Sent)) | (false, Some(Recovery::Retry))
+                    ),
+                    "Check the request in Sent and refresh this thread."
+                );
             }
             let brief = item.startable()?;
             ensure!(
@@ -589,9 +655,9 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
                     .as_ref()
                     .is_some_and(|i| i.status == Status::Offered);
                 ensure!(
-                    current.as_ref().is_none_or(|i| !i.unknown()
-                        && i.approved.is_none()
-                        && matches!(i.status, Status::Dropped | Status::Offered))
+                    current
+                        .as_ref()
+                        .is_none_or(|i| !i.unknown() && (i.ended() || i.status == Status::Offered))
                         && take == (offered && eligible(&r)),
                     "Reopen this thread before planning."
                 );
@@ -727,6 +793,98 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
 mod tests {
     use super::*;
     use mecha_core::message::Message;
+    #[tokio::test]
+    async fn listing_uses_one_question_snapshot_and_no_session_files() -> Result<()> {
+        use mecha_core::{notification::StartedBy, work_brief::Run};
+        let home = crate::testenv::HomeGuard::new("row-list");
+        let key = Thread {
+            account: "studio".into(),
+            thread_id: "leaf".into(),
+        };
+        let store = Store::in_home(&home.dir);
+        let session_id = "elm".to_owned();
+        let brief = serde_json::from_value(json!({
+            "deliverable":"reply","goes_to":{"addresses":[{"address":"elm@example.test"}]},
+            "preview":{"text":"Thank you.","blanks":[]},
+            "steps":[{"by":"mecha","text":"Prepare the reply."}],"people_to_ask":[],
+            "done_when":{"kind":"reply_sent","id":"leaf"}
+        }))?;
+        for act in [
+            Act::Plan {
+                session_id: "plan".into(),
+                take: false,
+            },
+            Act::Propose {
+                session_id: "plan".into(),
+                brief,
+            },
+        ] {
+            store.apply(&key, act, None).await?;
+        }
+        let proposed = store
+            .apply(&key, Act::AgreeUnder("task-elm".into()), None)
+            .await?;
+        store
+            .apply(
+                &key,
+                Act::Agree {
+                    version: proposed.version(),
+                },
+                None,
+            )
+            .await?;
+        let flows = WorkflowStore::default_store()?;
+        let guard = flows.start_task(
+            "task-elm",
+            "Reply",
+            &session_id,
+            &home.dir,
+            StartedBy::Owner,
+            chrono::Utc::now(),
+        )?;
+        store
+            .apply(
+                &key,
+                Act::Run(Run {
+                    session_id: session_id.clone(),
+                    run_id: guard.run_id().into(),
+                }),
+                None,
+            )
+            .await?;
+        flows.finish_task(
+            "task-elm",
+            guard.run_id(),
+            false,
+            vec![],
+            vec![],
+            chrono::Utc::now(),
+        )?;
+        let stopped = store
+            .apply(&key, Act::Stopped(guard.run_id().into()), None)
+            .await?;
+        let poll = Progress::default();
+        assert_eq!(poll.of(&stopped)?["state"], "stopped");
+        let q = QuestionStore::open(QuestionStore::default_root()?)?;
+        q.park(
+            "Which room?",
+            vec![],
+            &session_id,
+            Some("task-elm".into()),
+            None,
+            stopped.taint(),
+            None,
+        )?;
+        assert_eq!(poll.of(&stopped)?["state"], "stopped");
+        assert_eq!(Progress::default().of(&stopped)?["state"], "tell");
+        let end = store
+            .apply(&key, Act::Deliverable("sent".into()), None)
+            .await?;
+        let poll = Progress::default();
+        assert_eq!(poll.of(&end)?["state"], "done");
+        assert!(poll.stores.get().is_none());
+        Ok(())
+    }
 
     #[test]
     fn work_actions_accept_a_pointer_and_never_a_task_or_verdict() -> Result<()> {

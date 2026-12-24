@@ -795,6 +795,7 @@ mod tests {
             allowed: vec![TARGET.into()],
             outside: vec![],
             blanks: vec![],
+            located: vec![],
         };
         let draft=c.out.stage_as(Author::Harness,"mail_send",OutboxKind::Message,
         json!({"to":TARGET,"account":"work","body_markdown":"Which room?","subject":"Room"}),

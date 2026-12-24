@@ -943,10 +943,10 @@ impl OutboxRoute {
                 server: server.to_owned(),
             });
         anyhow::ensure!(!guarded || mail.is_some(), "No bound task mail route.");
-        if guarded {
+        if let Some(review) = mail.as_ref().and_then(|m| m.work.as_ref()) {
             if let Some(other) = self.store.items_strict()?.iter().find(|d| {
                 d.status == "pending"
-                    && d.work_review().is_some()
+                    && d.work_review().is_some_and(|r| r.item == review.item)
                     && d.task_mail.as_ref().map(|m| &m.task) == self.task.get()
             }) {
                 anyhow::bail!("Draft {} already awaits review. Do not retry.", other.id);

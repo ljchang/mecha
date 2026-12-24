@@ -52,17 +52,24 @@ impl Tool for Fake {
         "Fixture"
     }
     fn read_only(&self) -> bool {
-        matches!(self.0, "http_fetch" | "read_tiles" | "mail_get_thread")
+        matches!(
+            self.0,
+            "http_fetch" | "read_tiles" | "mail_get_thread" | "mail_search" | "mail_attachment_get"
+        )
     }
     fn capabilities(&self) -> Capabilities {
-        if matches!(self.0, "read_tiles" | "mail_get_thread") {
+        if self.read_only() && self.0 != "http_fetch" {
             Capabilities::default().private().untrusted()
         } else {
             Capabilities::default().sends()
         }
     }
     fn effect(&self) -> Option<Effect> {
-        Some(Effect::Read)
+        Some(if self.0 == "mail_attachment_get" {
+            Effect::Workspace
+        } else {
+            Effect::Read
+        })
     }
     fn input_schema(&self) -> Value {
         json!({"type":"object"})
@@ -74,6 +81,12 @@ impl Tool for Fake {
         self.0.starts_with("mail_").then_some("attachments")
     }
     async fn call(&self, _: Value, _: &ToolCtx) -> Result<ToolOutput> {
+        if self.0 == "mail_attachment_get" {
+            return Ok(ToolOutput::ok("saved: attachments/fern.pdf").from_outside());
+        }
+        if self.0 == "mail_search" {
+            return Ok(ToolOutput::ok("spruce, alder: fern.pdf").from_outside());
+        }
         ensure!(
             matches!(self.0, "read_tiles" | "mail_get_thread"),
             "No direct send."
@@ -145,6 +158,8 @@ impl Fixture {
         for name in [
             "http_fetch",
             "read_tiles",
+            "mail_search",
+            "mail_attachment_get",
             "mail_get_thread",
             "mail_send",
             "mail_reply",
@@ -525,3 +540,200 @@ fn a_saved_agreement_allows_only_the_named_owner_fill_before_start() -> Result<(
         .contains("one person"));
     Ok(())
 }
+
+#[test]
+fn only_known_read_families_substitute_and_refusals_give_directions() -> Result<()> {
+    let mut f = Fixture::new()?;
+    f.item.runs.push(Run {
+        session_id: "studio".into(),
+        run_id: "leaf".into(),
+    });
+    let mut blank = f.item.brief().unwrap().preview.blanks[0].clone();
+    let pairs = [
+        ("mail_search", "mail__mail_get_thread"),
+        ("calendar_list", "calendar_freebusy"),
+        ("docs_list", "sheets_read"),
+        ("kg_search", "kg_entity"),
+        ("fs_list", "document_read"),
+        ("web_search", "web_open"),
+    ];
+    for (expected, _) in pairs {
+        blank.source = Source::Read {
+            tool: expected.into(),
+        };
+        for (family, tool) in pairs {
+            let result = f.item.verify_fill(
+                &blank,
+                &Fill {
+                    source: &Source::Tool {
+                        session_id: "studio".into(),
+                        call_id: "call".into(),
+                    },
+                    text: "seven",
+                },
+                &|_, _| {
+                    Some(Recorded::Call {
+                        tool,
+                        text: "seven",
+                        holds_own_thread: false,
+                        run_id: Some("leaf"),
+                        effect: EffectClass::Read,
+                    })
+                },
+            );
+            if family == expected {
+                assert_eq!(result, Ok(()));
+            } else {
+                assert_eq!(result, Err(Reason::WrongTool));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_search_that_includes_the_sender_needs_a_separate_attachment_read() -> Result<()> {
+    let f = Fixture::new()?;
+    let mut wire = serde_json::to_value(&f.item)?;
+    for field in ["approved", "proposed"] {
+        wire[field]["preview"]["blanks"][0]["source"]["tool"] = json!("mail_search");
+    }
+    std::fs::write(f.store.path(&f.item.thread), serde_json::to_vec(&wire)?)?;
+    let fill = |id: &str, source: &str| {
+        call(
+            id,
+            "fill_blank",
+            json!({"name":"count","value":"fern.pdf","call_id":source}),
+        )
+    };
+    let attach = |id: &str, thread: &str| {
+        call(
+            id,
+            "mail_attachment_get",
+            json!({"thread_id":thread,"attachment":1}),
+        )
+    };
+    let c = f
+        .attempt(
+            &f.session()?,
+            "leaf",
+            vec![
+                fetch(),
+                call("query", "mail_search", json!({"query":"fern"})),
+                fill("mixed", "query"),
+                attach("own", "spruce"),
+                fill("self", "own"),
+                attach("paper", "alder"),
+                fill("other", "paper"),
+                call("draft", "mail_reply", json!({"thread_id":"spruce"})),
+            ],
+        )
+        .await?;
+    let wire = serde_json::to_string(&c.messages)?;
+    assert!(wire.contains("has call_id paper"), "{wire}");
+    assert_eq!(
+        wire.matches("Open the other thread and use that call.")
+            .count(),
+        2
+    );
+    let d = OutboxStore::open(f.dir.join("outbox"))?
+        .items_strict()?
+        .remove(0);
+    assert_eq!(d.args["body_markdown"], "fern.pdf at {{where}}.", "{wire}");
+    assert_eq!(
+        serde_json::to_value(d.work_review())?["located"],
+        json!(["fern.pdf"])
+    );
+    for word in ["mail_attachment_get", "attachments", "file name"] {
+        assert!(f.item.opening()?.contains(word));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_fill_cannot_create_a_second_substitution_and_goes_to_controls_reply_all() -> Result<()> {
+    let mut f = Fixture::new()?;
+    f.item.fills.insert("a".into(), "{".into());
+    f.item.fills.insert("b".into(), "wrong".into());
+    assert_eq!(f.item.rendered("{{a}}{b}} {{b}}"), "{{b}} wrong");
+    for all in [false, true] {
+        let mut args = json!({"thread_id":"spruce","reply_all":!all,"from_only":true});
+        f.item.prepare("mail_reply", &mut args)?;
+        assert_eq!(args["reply_all"], all);
+        assert_eq!(args["from_only"], false);
+        f.item
+            .approved
+            .as_mut()
+            .unwrap()
+            .goes_to
+            .as_mut()
+            .unwrap()
+            .addresses
+            .push(Address {
+                address: "b@example.test".into(),
+                display_name: None,
+            });
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_request_can_only_be_replaced_when_known_unsent() -> Result<()> {
+    use crate::{closure::Actor, outbox::DeliveryOutcome};
+    for outcome in [
+        None,
+        Some(DeliveryOutcome::NotDelivered),
+        Some(DeliveryOutcome::Delivered),
+    ] {
+        let f = Fixture::new()?;
+        let agent = f.agent(vec![])?;
+        let route = agent.context().outbox.as_ref().unwrap();
+        route.set_session_id("pine");
+        let row: Request = serde_json::from_value(
+            json!({"id":"room","to":{"address":"elm@example.test"},"subject":"Room","body":"Which room?","attachments":[]}),
+        )?;
+        let mut item = f.item;
+        item.approved
+            .as_mut()
+            .unwrap()
+            .people_to_ask
+            .push(row.clone());
+        item.status = Status::Started;
+        item.runs.push(Run {
+            session_id: "pine".into(),
+            run_id: "leaf".into(),
+        });
+        let store = &route.store;
+        assert_eq!(item.recovery(store)?, Some(Recovery::Retry));
+        let d = row
+            .stage(&item, &Fake("mail_send"), route, agent.context())
+            .await?;
+        item.drafts.push(d.id.clone());
+        if let Some(outcome) = outcome {
+            store.begin_delivery(&d.id)?;
+            assert_eq!(
+                item.recovery(store)?,
+                Some(Recovery::Uncertain(d.id.clone()))
+            );
+            assert!(item.supersede_request(store).is_err());
+            store.reconcile_delivery(&d.id, outcome, "Checked Sent.", Actor::Owner)?;
+            if outcome == DeliveryOutcome::Delivered {
+                assert_eq!(item.recovery(store)?, Some(Recovery::Sent));
+                assert!(item.supersede_request(store).is_err());
+                item.runs.push(Run {
+                    session_id: "fern".into(),
+                    run_id: "next".into(),
+                });
+                assert_eq!(item.recovery(store)?, None);
+                continue;
+            }
+        }
+        assert_eq!(item.recovery(store)?, Some(Recovery::Retry));
+        item.supersede_request(store)?;
+        assert_eq!(store.item(&d.id)?.status, "rejected");
+    }
+    Ok(())
+}
+
+#[path = "measure_tests.rs"]
+mod measure_tests;

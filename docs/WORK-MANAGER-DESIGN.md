@@ -547,9 +547,8 @@ the next.
   answers, and the check is built on it. One job is several runs, so a
   source is looked up in everything the item's sessions ever held
   (`Session::messages_ever`) and never in a live conversation, where
-  a compacted result is only a marker that it went stale. That walk
-  reads one transcript today; reading across an item's sessions is new
-  code the step writes.
+  a compacted result is only a marker that it went stale. The current
+  run also holds its successful reads until its transcript is written.
 
 **The planning conversation.**
 
@@ -1160,6 +1159,11 @@ its own pull request:
    sent with Start through the outbox and watched by the task's reply
    wait. More than one needs a way to hold several waits per task.
    Saved reports and decisions still need a verifiable completion record.
+   **2026-12-24, job checks.** Lookup blanks accept a cited read from
+   the named family. The card flags missing files and missed recipients.
+   Known-unsent requests can be replaced at Start. Uncertain attempts
+   require the owner's Sent check. Ended work leaves the thread free
+   for another plan. `measure_local_jobs` exercises six approved jobs.
 5. **Requests to other people and the wait for their answers**, building
    on the task wait and the `request_sent` and `answer_arrived` events.
 6. **The nudge**, as a staged draft in fixed wording (W17).

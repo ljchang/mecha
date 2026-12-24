@@ -449,15 +449,29 @@ async fn answer_and_resume(
 
     let (meta, mut prior) = (asked.meta, asked.convo);
     let work_store = mecha_core::work_brief::Store::in_home(&mecha_core::work::mecha_home()?);
-    let work_item = q
-        .task_id
-        .as_deref()
-        .map(|id| work_store.for_task(id))
-        .transpose()?
-        .flatten();
+    let work_item = if let Some(id) = q.task_id.as_deref() {
+        match work_store.for_run(id, true, Some(&meta.id)) {
+            Ok(item) => item,
+            Err(error) => {
+                let row = super::tasks::find_task_in(
+                    prepared.agent.registry(),
+                    &prepared.agent.context().tools,
+                    id,
+                )
+                .await?;
+                if row["captured_from"]["kind"] == "mail" {
+                    return Err(error);
+                }
+                work_store.for_run(id, false, Some(&meta.id))?
+            }
+        }
+    } else {
+        None
+    };
     if let Some(item) = &work_item {
         anyhow::ensure!(
-            item.status == mecha_core::work_brief::Status::Started
+            !item.ended()
+                && item.status == mecha_core::work_brief::Status::Started
                 && item.runs.iter().any(|r| r.session_id == meta.id),
             "This question does not belong to the running brief."
         );
@@ -763,6 +777,8 @@ async fn answer_and_resume(
             &outcome,
             asker.parked().into_iter().next(),
         );
+        super::tasks::record_brief_stop(&work_store, work_item.as_ref(), guard.run_id(), &outcome)
+            .await;
         if let Err(e) = store.finish_task(
             id,
             guard.run_id(),

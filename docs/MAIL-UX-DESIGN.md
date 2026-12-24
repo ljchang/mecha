@@ -389,7 +389,14 @@ request. One person can be asked at a time.
 
 The row links the current state to its run. An answer can wake the task.
 The owner reviews the finished draft separately, types missing values
-and accepts each additional recipient before sending.
+and accepts each additional recipient before sending. When *Goes to*
+lists several people, the harness selects reply-all. The card names
+anyone left out and any file found but absent from the draft.
+
+An unsent request offers **Start** again. An uncertain one asks the
+owner to check Sent and record the result in one tap. If the owner
+confirms delivery without a receipt, **Continue** prepares the draft
+without sending the request again. **Plan this** returns when work ends.
 
 ## 6. Phase 6 — the correction loop
 

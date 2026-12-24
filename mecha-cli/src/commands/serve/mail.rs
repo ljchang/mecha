@@ -133,23 +133,19 @@ pub async fn list(State(_): St) -> Response {
                 }
             }
             let mut rows: Vec<Row> = records.iter().map(row).collect();
-            if let (Ok(home), Ok(dir)) = (
-                mecha_core::work::mecha_home(),
-                mecha_core::session::Session::default_dir(),
-            ) {
+            if let Ok(home) = mecha_core::work::mecha_home() {
+                let progress = super::work_row::Progress::default();
                 let items = mecha_core::work_brief::Store::in_home(&home);
                 for row in &mut rows {
                     let key = mecha_core::work_brief::Thread {
                         account: row.account.clone(),
                         thread_id: row.thread_id.clone(),
                     };
-                    match items.get(&key) {
-                        Ok(Some(item)) if !item.runs.is_empty() => {
-                            match super::work_row::progress(&item, &dir) {
-                                Ok(p) => row.work = Some(p),
-                                Err(e) => tracing::warn!("Cannot read work status: {e:#}"),
-                            }
-                        }
+                    match items.with_run(&key) {
+                        Ok(Some(item)) => match progress.of(&item) {
+                            Ok(p) => row.work = Some(p),
+                            Err(e) => tracing::warn!("Cannot read work status: {e:#}"),
+                        },
                         Err(e) => tracing::warn!("Cannot read work item: {e:#}"),
                         _ => {}
                     }

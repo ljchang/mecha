@@ -932,6 +932,11 @@ Records these wrote still load.
   plan whose conversation cannot be read. Forced classification keeps
   draft links and corrections and reports skipped replies.
 
+- **Mail jobs can use a file found in another thread.** The draft shows
+  missing attachments and planned recipients a reply would miss. Start
+  can replace an unsent request. Check Sent to resolve an uncertain one.
+  You can plan another job on the same thread after the first ends.
+
 ## [0.1.25] - 2026-12-11
 
 ### Changed

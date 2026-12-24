@@ -3,6 +3,7 @@
   import { apiFetch } from './api.js';
   import { commentAction } from './task-view.js';
   import { progressLabel, runHref } from './work-brief.js';
+  import { reconcilePlanned } from './draft-card.js';
   import WorkBrief from './WorkBrief.svelte';
   import CommentBox from './CommentBox.svelte';
 
@@ -38,8 +39,8 @@
   let transcript = $state(null);
   let alive = true;
   let generation = 0;
-  const ended = $derived(data?.status === 'dropped' && data.agreed);
-  const agreed = $derived(ended || data?.status === 'approved');
+  const ended = $derived(data?.status === 'dropped' || progress?.state === 'done');
+  const agreed = $derived((ended && data?.agreed) || data?.status === 'approved');
   const planning = $derived(agreed || ['planning','proposed'].includes(data?.status));
   const waiting = $derived(busy || showing || data?.busy);
   const fields = names => names.map(n => n.replaceAll('_',' ')).join(', ');
@@ -52,6 +53,20 @@
     });
     if (!res.ok) throw new Error((await res.text()).trim() || 'Could not open this plan.');
     return res.json();
+  }
+
+  async function reconcile(outcome) {
+    if (waiting || progress?.request !== 'uncertain') return;
+    busy = true;
+    generation++;
+    error = '';
+    try {
+      const {url,request} = reconcilePlanned(progress.draft,outcome);
+      const response = await apiFetch(url,request);
+      if (!response.ok) throw new Error((await response.text()).trim() || 'Could not record the delivery.');
+      await refresh();
+    } catch(e) { error = e.message; }
+    finally { busy = false; }
   }
 
   async function scrollChat() {
@@ -86,7 +101,7 @@
   onMount(() => {
     refresh();
     const timer = setInterval(async () => {
-      if (polling || changing || busy || (!data?.busy && !progress && Date.now() >= startingUntil)) return;
+      if (polling || changing || busy || ended || (!data?.busy && !progress && Date.now() >= startingUntil)) return;
       polling = true;
       try { await refresh(); } finally { polling = false; }
     },1000);
@@ -143,10 +158,24 @@
         <a href={runHref(progress)}>{progressLabel(progress)}</a>
         {#if progress.draft}<a href={'#mail/drafts/'+encodeURIComponent(progress.draft)}>Review</a>{/if}
         <a href={'#chat/'+encodeURIComponent(progress.session)}>Transcript</a>
+        {#if ended}
+          <button disabled={waiting} onclick={() => act('plan')}>Plan this</button>
+        {:else if progress.request === 'retry'}
+          <span>Request not sent. Start sends the reviewed request to <bdi>{progress.address}</bdi>.</span>
+          <button class="primary" disabled={waiting} onclick={() => act('start',{version:data.version})}>Start</button>
+        {:else if progress.request === 'uncertain'}
+          <span>Check Sent for the request to <bdi>{progress.address}</bdi>.</span>
+          <button disabled={waiting} onclick={() => reconcile('delivered')}>It was sent</button>
+          <button disabled={waiting} onclick={() => reconcile('not-delivered')}>It wasn't sent</button>
+        {:else if progress.request === 'sent'}
+          <span>Sent without a trackable receipt. Continue when you have the answer and fill it on the draft.</span>
+          <button disabled={waiting} onclick={() => act('continue',{version:data.version})}>Continue</button>
+        {/if}
       {:else if data?.broken}
         <span>{data.notice}</span>
         <button disabled={waiting} onclick={() => act('drop',{version:data.version})}>Drop plan</button>
       {:else if planning}
+        {#if ended}<button disabled={waiting} onclick={() => act('plan')}>Plan this</button>{/if}
         {#if data.busy}{@render planProgress()}{:else}<span>{agreed ? 'Brief agreed' : data.notice ?? 'Your plan'}</span>{/if}
         <button onclick={() => { manualOpen = open = true; scrollChat(); if (!busy) refresh(); }}>{agreed ? 'View brief' : 'Open plan'}</button>
       {:else if data}

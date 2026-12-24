@@ -1679,13 +1679,10 @@ async fn set(
         }
     }
     if status.as_deref() == Some("dropped") {
-        markers()?.request_cancel(task)?;
-        let items = mecha_core::work_brief::Store::in_home(&mecha_core::work::mecha_home()?);
-        if let Some(item) = items.for_task(task)? {
-            items
-                .apply(&item.thread, mecha_core::work_brief::Act::DropTask, None)
-                .await?;
+        if let Err(e) = markers().and_then(|m| m.request_cancel(task)) {
+            eprintln!("warning: task dropped but the run could not be stopped: {e:#}");
         }
+        drop_brief(task).await;
     }
     if observed.is_some() || outcome == Some(Finish::Sent) {
         begun.finish(None).await;
@@ -1740,6 +1737,22 @@ async fn set(
         }))
         .await;
     Ok(())
+}
+
+async fn drop_brief(task: &str) {
+    let cleanup = async {
+        let items = mecha_core::work_brief::Store::in_home(&mecha_core::work::mecha_home()?);
+        if let Some(item) = items.for_task(task)? {
+            items
+                .apply(&item.thread, mecha_core::work_brief::Act::DropTask, None)
+                .await?;
+        }
+        Ok::<(), anyhow::Error>(())
+    }
+    .await;
+    if let Err(e) = cleanup {
+        eprintln!("warning: task dropped but the mail work record could not be updated: {e:#}");
+    }
 }
 
 /// `--only-open`: the row going in must be open, or nothing changes. A row
@@ -2093,7 +2106,7 @@ pub(super) async fn find_task_with(
     find_task_in(&prepared.registry, &tool_ctx(prepared), task_id).await
 }
 
-async fn find_task_in(
+pub(super) async fn find_task_in(
     registry: &mecha_core::tool::Registry,
     ctx: &mecha_core::tool::ToolCtx,
     task_id: &str,
@@ -3309,6 +3322,31 @@ fn markers_dir_under(home: &std::path::Path) -> std::path::PathBuf {
 /// ceiling for a delegation without touching what a chat turn gets.
 pub(crate) const TASK_MAX_TURNS: u32 = 200;
 
+pub(super) async fn record_brief_stop(
+    store: &mecha_core::work_brief::Store,
+    item: Option<&mecha_core::work_brief::Item>,
+    run: &str,
+    outcome: &Result<mecha_core::agent::RunOutcome>,
+) {
+    use mecha_core::agent::StopCause;
+    let Some(item) = item else { return };
+    if matches!(
+        outcome.as_ref().map(|o| o.stop_cause),
+        Ok(StopCause::Stopped | StopCause::Interrupted | StopCause::Shutdown | StopCause::Waiting)
+    ) {
+        if let Err(e) = store
+            .apply(
+                &item.thread,
+                mecha_core::work_brief::Act::Stopped(run.into()),
+                None,
+            )
+            .await
+        {
+            eprintln!("warning: could not record the work stopping: {e:#}");
+        }
+    }
+}
+
 /// Both starting a delegation and answering its question end a distinct
 /// run. Take the facts from this turn, never the previous one on disk.
 pub(super) fn notify_task_run(
@@ -4055,7 +4093,10 @@ pub(super) fn check_brief(
     for tool in agent.registry().iter() {
         let name = tool.name();
         let bare = name.rsplit("__").next().unwrap_or(name);
-        if matches!(bare, "mail_get_thread" | "mail_search" | "mail_recent") {
+        if matches!(
+            bare,
+            "mail_get_thread" | "mail_search" | "mail_recent" | "mail_attachment_get"
+        ) {
             anyhow::ensure!(
                 tool.mcp_server() == Some(server),
                 "Use one mail server for this brief so its reads can be verified."
@@ -4331,17 +4372,33 @@ async fn work(
         .with_context(|| format!("no such task: {task_id} — `mecha tasks list` shows the board"))?;
 
     let work_store = mecha_core::work_brief::Store::in_home(&mecha_core::work::mecha_home()?);
-    let mut work_item = work_store.for_task(task_id)?;
+    let reply = TriageStore::open_existing_default()
+        .map(|store| store.for_task(&task))
+        .transpose()?
+        .flatten();
+    use mecha_core::work_brief::{execution::Recovery, Status as BriefStatus};
+    let mail = task["captured_from"]["kind"] == "mail" || reply.is_some();
+    let mut work_item = work_store.for_run(task_id, mail, resume)?;
+    // Picking up a dropped job must not put its opening back into an
+    // ordinary conversation. A stale automatic wake cannot start either.
+    let (resume, pick_up) = if work_item.as_ref().is_some_and(|i| i.ended()) {
+        anyhow::ensure!(wake.is_none(), "This wait ended.");
+        work_item = work_store.for_run(task_id, mail, None)?;
+        (None, false)
+    } else {
+        (resume, pick_up)
+    };
+    let mut continuing = false;
     if let Some(version) = start_brief {
         anyhow::ensure!(
             super::actor::acting_actor() == mecha_core::closure::Actor::Owner,
             "Only the owner can start a brief."
         );
         anyhow::ensure!(
-            work_item
-                .as_ref()
-                .is_some_and(|i| i.status == mecha_core::work_brief::Status::Approved
-                    && i.version() == version),
+            work_item.as_ref().is_some_and(|i| matches!(
+                i.status,
+                BriefStatus::Approved | BriefStatus::Started
+            ) && i.version() == version),
             "Brief changed. Review it again."
         );
     }
@@ -4359,19 +4416,35 @@ async fn work(
             start_brief.is_some() || item.status == mecha_core::work_brief::Status::Started,
             "Use Start on the mail thread first."
         );
-        anyhow::ensure!(
-            item.approved
+        if item.status == BriefStatus::Started {
+            let route = prepared
+                .agent
+                .context()
+                .outbox
                 .as_ref()
-                .is_some_and(|b| b.people_to_ask.is_empty())
-                || start_brief.is_some()
-                || !item.outreach.is_empty(),
-            "Check the planned request in Mail before continuing."
-        );
+                .context("No outbox for this brief.")?;
+            match item.recovery(&route.store)? {
+                Some(Recovery::Uncertain(_)) => {
+                    bail!("Check Sent and record whether the request went before continuing.")
+                }
+                Some(Recovery::Retry) => anyhow::ensure!(
+                    start_brief.is_some(),
+                    "Use Start on the thread to retry the unsent request."
+                ),
+                Some(Recovery::Sent) => {
+                    anyhow::ensure!(
+                        start_brief.is_some(),
+                        "Use Continue on the thread after checking Sent."
+                    );
+                    continuing = true;
+                }
+                None => anyhow::ensure!(
+                    start_brief.is_none(),
+                    "This work already started. Refresh the thread."
+                ),
+            }
+        }
     }
-    let reply = TriageStore::open_existing_default()
-        .map(|store| store.for_task(&task))
-        .transpose()?
-        .flatten();
     if reply.is_some()
         && work_item.as_ref().is_some_and(|i| {
             i.brief()
@@ -4605,6 +4678,15 @@ async fn work(
                         .is_some_and(|current| current.version() == version),
                     "Work already started or changed. Refresh the thread."
                 );
+                if item.status == BriefStatus::Started && !continuing {
+                    let route = prepared
+                        .agent
+                        .context()
+                        .outbox
+                        .as_ref()
+                        .context("No outbox for this brief.")?;
+                    item.supersede_request(&route.store)?;
+                }
             }
             w.outbox_root = prepared.config.outbox.dir.clone();
             if let Some(token) = wake_wait {
@@ -4760,7 +4842,7 @@ async fn work(
     // of them could see.
     let request = work_item
         .as_ref()
-        .filter(|_| start_brief.is_some())
+        .filter(|_| start_brief.is_some() && !continuing)
         .and_then(|i| i.approved.as_ref()?.people_to_ask.first().map(|r| (i, r)));
     if request.is_none() {
         run_markers.mark_running_for(task_id, None, Some(&session.meta.id))?;
@@ -4971,6 +5053,13 @@ async fn work(
         &outcome,
         asker.parked().into_iter().next(),
     );
+    record_brief_stop(
+        &work_store,
+        work_item.as_ref(),
+        _workflow_run.run_id(),
+        &outcome,
+    )
+    .await;
     let workflow_recording = workflows.finish_task(
         task_id,
         _workflow_run.run_id(),
