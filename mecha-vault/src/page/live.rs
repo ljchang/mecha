@@ -296,6 +296,7 @@ impl Lives {
                 "picture": look.picture.map(|p| STANDARD.encode(p)),
                 "seen": seen,
                 "dots": crate::site::DOTS,
+                "unlisted": view.unlisted(),
             }));
         }
     }

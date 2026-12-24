@@ -4874,6 +4874,9 @@ the vault then runs from boot.
   approval and origins hold as they do for mecha; the hour's rest after a
   failure does not, because the owner is there. A human check on the page is
   the owner's to pass, and the browser is not disguised to pass one.
+- **The window names the hosts it blocked** (`View::unlisted`). A site's list
+  is made from one look before anyone has signed in, so a page may later want
+  a host that is not on it, and fail without saying why.
 - **It closes the browser and does not kill it**, since the profile is
   written then: at the account's name, at fifteen minutes, or after ninety
   seconds with nobody looking. The name counts only on the very page the
