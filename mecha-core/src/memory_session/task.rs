@@ -505,6 +505,51 @@ mod tests {
         Ok(())
     }
 
+    /// The opening is a hand-over nobody asked for, so one word in common is
+    /// not enough and the run is left as it was.
+    #[tokio::test]
+    async fn an_opening_that_shares_one_word_hands_over_nothing() -> Result<()> {
+        use crate::{
+            agent::Conversation,
+            config::PermissionMode,
+            tool::{ModeApprover, Registry},
+        };
+        let b = Board::new()?;
+        b.park()?;
+        let cx = crate::agent::RunContext::new(
+            ToolCtx::default().with_workspace(b.session.meta.workspace.clone()),
+            Arc::new(ModeApprover {
+                mode: PermissionMode::ReadOnly,
+            }),
+        );
+        let agent = crate::memory_runtime::host_reader(Registry::new(), &cx)?;
+        for (query, handed) in [("gaskets reach someone", false), ("count gaskets", true)] {
+            let session = Session::create(
+                &b.dir.join("sessions"),
+                SessionMeta {
+                    id: Session::new_id(),
+                    ..b.session.meta.clone()
+                },
+            )?;
+            session.append(&Record::GoalAnchor {
+                goal: Some(b.goal.clone()),
+            })?;
+            let opening = TaskOpening::fresh("Check gaskets", "Check gaskets, warned".into());
+            let run = b.memory.begin_task(&session, opening, &b.goal)?;
+            let mut convo = Conversation::new();
+            let input = delivery_input(query).unwrap();
+            let found = b
+                .memory
+                .task_delivery(&run, &agent, &mut convo, input)
+                .await;
+            let text = found.unwrap_or_default().unwrap_or_default();
+            assert_eq!(text.contains("Count gaskets"), handed, "{query}: {text}");
+            assert_eq!(convo.taint.trifecta_armed(), handed, "{query}");
+            b.memory.abandon_unsealed(&run)?;
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn opening_receipt_is_separate_from_the_boards_goal_tool() -> Result<()> {
         use crate::{

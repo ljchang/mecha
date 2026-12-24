@@ -160,6 +160,17 @@ pub fn delivery_input(prompt: &str) -> Value {
     json!({ "query": cut(prompt, QUERY_BYTES) })
 }
 
+/// `input` as a search a web chat's door makes of its own accord: from this
+/// conversation, for the owner's own passages only, and held to
+/// `crate::relevance`. Both of the door's searches are made here, so neither
+/// can go without one of the three.
+pub fn from_the_door(mut input: Value, conversation: &str) -> Value {
+    input["conversation"] = json!(conversation);
+    input["clean"] = json!(true);
+    input["unasked"] = json!(true);
+    input
+}
+
 /// The search the harness makes after a call that worked: what the call
 /// returned. `None` for a memory lookup, whose result is earlier hits, and
 /// for an acknowledgement too short to be about anything.
@@ -2671,6 +2682,20 @@ mod tests {
                     || t.contains("Drafted")
             }),
             "{owner:?}"
+        );
+    }
+
+    #[test]
+    fn a_search_from_the_door_is_held_to_all_three() {
+        let input = from_the_door(delivery_input("the crane permit"), "c1");
+        assert_eq!(
+            input,
+            json!({
+                "query": "the crane permit",
+                "conversation": "c1",
+                "clean": true,
+                "unasked": true,
+            })
         );
     }
 

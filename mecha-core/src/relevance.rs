@@ -18,6 +18,11 @@
 //! the record they read as common, and the one earlier conversation about the
 //! subject was the one that could not be found (2026-12-24).
 //!
+//! Each store compares words as it holds them: the task store by their stems,
+//! the chat index by the forms written. A store with a handful of
+//! conversations has no common words (`FEW`), and next to nothing to hand
+//! over.
+//!
 //! The cost is a question with one telling word in it, which is handed
 //! nothing.
 

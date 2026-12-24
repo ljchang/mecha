@@ -32,6 +32,8 @@ pub struct RecallHit {
 pub(super) struct RecallBatch<S> {
     pub hits: Vec<SelectedAnchor<S>>,
     pub budget_omitted: bool,
+    /// For a hand-over nobody asked for, the question's uncommon words.
+    pub telling: Option<Vec<String>>,
 }
 
 pub(super) struct SelectedAnchor<S> {
@@ -134,11 +136,13 @@ impl Memory {
         let mut statement = lexical_statement(&scorer, mention)?;
         let rows = lexical_rows(&mut statement, &expression, mention)?.filter(|row| {
             match (&bearing, row) {
-                (Some(bearing), Ok(row)) => bearing.contains(&row.reference.revision),
+                (Some((revisions, _)), Ok(row)) => revisions.contains(&row.reference.revision),
                 _ => true,
             }
         });
-        budgeted_recall(&query, access, tx, guard, rows)
+        let mut batch = budgeted_recall(&query, access, tx, guard, rows)?;
+        batch.telling = bearing.map(|(_, telling)| telling);
+        Ok(batch)
     }
 
     /// Hold every recall on this handle to `crate::relevance`: it is for a
@@ -225,14 +229,15 @@ pub(super) fn conversation(e: &Capture) -> String {
     e.source.id.split(':').next().unwrap_or_default().into()
 }
 
-/// The records that share enough uncommon words with the query. Counted over
+/// The records that share enough uncommon words with the query, and those
+/// words. Counted over
 /// `scorer`, which holds only what this caller may read, so how common a word
 /// is tells nothing of a record it may not.
 fn bearing(
     scorer: &Connection,
     text: &str,
     conversations: &HashMap<String, String>,
-) -> Result<HashSet<String>> {
+) -> Result<(HashSet<String>, Vec<String>)> {
     let all: HashSet<_> = conversations.values().collect();
     let mut statement = scorer.prepare("SELECT revision FROM evidence WHERE evidence MATCH ?1")?;
     // Two words of one stem are one word, by the index's own stemmer.
@@ -240,6 +245,7 @@ fn bearing(
         "CREATE VIRTUAL TABLE asked USING fts5(term,tokenize='porter unicode61');",
     )?;
     let mut shared: HashMap<String, usize> = HashMap::new();
+    let mut telling = Vec::new();
     let terms: BTreeSet<String> = text
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| crate::relevance::telling(w))
@@ -266,13 +272,15 @@ fn bearing(
             for revision in holding {
                 *shared.entry(revision).or_default() += 1;
             }
+            telling.push(term);
         }
     }
-    Ok(shared
+    let revisions = shared
         .into_iter()
         .filter(|(_, words)| *words >= crate::relevance::SHARED)
         .map(|(revision, _)| revision)
-        .collect())
+        .collect();
+    Ok((revisions, telling))
 }
 
 pub(super) fn lexical_statement<'a>(
@@ -413,6 +421,7 @@ pub(super) fn budgeted_recall<S>(
     Ok(RecallBatch {
         hits,
         budget_omitted,
+        telling: None,
     })
 }
 

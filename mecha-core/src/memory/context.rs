@@ -151,8 +151,8 @@ impl Memory {
         let batch = self.recall_in(&query, None, &policy.access, &tx, Some(&selection_checks))?;
         let initial = batch.candidates();
         let empty = || empty_packet(&query, valid_at.as_deref(), situation, batch.budget_omitted);
-        // A concept is found by any word it shares, so with no record that
-        // bears on the question there is nothing for one to explain.
+        // With no record that bears on the question there is nothing for a
+        // concept to explain.
         if self.unasked && initial.is_empty() {
             return Ok(empty());
         }
@@ -162,6 +162,7 @@ impl Memory {
             &policy.access,
             empty(),
             &initial,
+            batch.telling.as_deref(),
             Some(&selection_checks),
         )?;
         if request.bindings.is_empty() {
@@ -237,6 +238,7 @@ impl Memory {
             &policy.access,
             packet,
             &candidates,
+            batch.telling.as_deref(),
             Some(&selection_checks),
         )?;
         ensure!(
@@ -336,6 +338,7 @@ pub(super) fn assemble(
     access: &Access,
     mut packet: ContextPacket,
     candidates: &[Hit],
+    telling: Option<&[String]>,
     guard: Option<&dyn host_capture::ExternalSourceGuard>,
 ) -> Result<ContextPacket> {
     let budget = query.max_bytes;
@@ -417,7 +420,25 @@ pub(super) fn assemble(
     // Order by recency, not global FTS statistics: inaccessible/future records
     // must not affect the ranking of eligible knowledge. Filter whole bundles
     // before applying the cap; never return an abstraction without its inputs.
-    let expression = fts_expression(&query.text)?.replace(" AND ", " OR ");
+    // A concept brings every record it rests on, so one nobody asked for is
+    // held to the records' own rule: it shares two of the uncommon words.
+    let expression = match telling {
+        Some(words) => {
+            let pairs: Vec<String> = words
+                .iter()
+                .enumerate()
+                .flat_map(|(at, a)| {
+                    let rest = words[at + 1..].iter();
+                    rest.map(move |b| format!("(\"{a}\" AND \"{b}\")"))
+                })
+                .collect();
+            if pairs.is_empty() {
+                return Ok(packet);
+            }
+            pairs.join(" OR ")
+        }
+        None => fts_expression(&query.text)?.replace(" AND ", " OR "),
+    };
     let mut statement = conn.prepare(
         "SELECT r.object_id,r.id FROM memory_fts JOIN revision r ON r.id=memory_fts.revision
          WHERE memory_fts MATCH ?1 AND r.seq<=?2 AND r.lifecycle='active'
