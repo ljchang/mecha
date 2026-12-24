@@ -121,6 +121,45 @@ pub struct Form {
     pub press: Option<usize>,
 }
 
+impl Reading {
+    /// Where the login and the password go, by the marks a page's own maker
+    /// puts on them. For the live view, where the owner sees what was filled
+    /// in and sends it; what mecha signs in with is chosen by a pass.
+    pub(crate) fn by_its_marks(&self) -> Form {
+        let marked = |f: &Field, mark: &str| f.autocomplete.split(' ').any(|m| m == mark);
+        let password = self
+            .fields
+            .iter()
+            .position(|f| f.kind == "password" && !marked(f, "new-password"));
+        let named = |f: &Field| {
+            let said = format!("{} {} {}", f.label, f.hint, f.name).to_lowercase();
+            ["email", "e-mail", "user", "login"]
+                .iter()
+                .any(|w| said.contains(w))
+        };
+        let login = |f: &Field| {
+            f.kind != "password"
+                && !marked(f, "one-time-code")
+                && (marked(f, "username") || marked(f, "email") || f.kind == "email" || named(f))
+        };
+        // The one right before the password, where there is one: a search or
+        // a newsletter above the form is not its login.
+        let before = &self.fields[..password.unwrap_or(self.fields.len())];
+        let name = match password {
+            Some(_) => before.iter().rposition(login),
+            None => before
+                .iter()
+                .position(|f| marked(f, "username"))
+                .or_else(|| before.iter().position(login)),
+        };
+        Form {
+            name,
+            password,
+            ..Form::default()
+        }
+    }
+}
+
 /// What there is to fill in, and the only origins it may be typed at.
 pub struct Values<'a> {
     pub origins: Vec<String>,
@@ -299,6 +338,12 @@ impl View {
     /// Fills in what was last read, once, and sends it. With nothing to fill
     /// in, what was chosen is only pressed.
     pub async fn fill(&self, form: &Form, values: &Values<'_>) -> Result<()> {
+        self.put(form, values, true).await
+    }
+
+    /// Fills in what was last read, once. What is `send`ing it is the button,
+    /// or the Enter key; without it that is left to whoever is watching.
+    pub(crate) async fn put(&self, form: &Form, values: &Values<'_>, send: bool) -> Result<()> {
         let read = self.signing().read.take();
         let read = read.context("the page has not been read")?;
         if self.driven().await? != read.session
@@ -344,6 +389,7 @@ impl View {
                 .with_context(|| format!("the {what} was not filled in"))?;
         }
         match press {
+            _ if !send => Ok(()),
             Some((context, at)) => {
                 self.run(
                     &read.session,
@@ -381,6 +427,51 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_login_is_found_by_the_marks_its_page_puts_on_it() {
+        let field = |kind: &str, label: &str, autocomplete: &str| Field {
+            origin: String::new(),
+            kind: kind.into(),
+            label: label.into(),
+            hint: String::new(),
+            name: String::new(),
+            autocomplete: autocomplete.into(),
+        };
+        let chosen = |fields: Vec<Field>| {
+            let reading = Reading {
+                title: String::new(),
+                fields,
+                presses: Vec::new(),
+            };
+            let form = reading.by_its_marks();
+            assert_eq!((form.code, form.press), (None, None));
+            (form.name, form.password)
+        };
+        let password = || field("password", "Password", "current-password");
+        let news = || field("email", "Our newsletter", "email");
+        let login = || field("text", "Email address*", "");
+        assert_eq!(chosen(vec![login(), password()]), (Some(0), Some(1)));
+        assert_eq!(
+            chosen(vec![news(), login(), password()]),
+            (Some(1), Some(2))
+        );
+        // In two steps: the name, and then the password alone.
+        assert_eq!(
+            chosen(vec![news(), field("text", "", "username")]),
+            (Some(1), None)
+        );
+        assert_eq!(chosen(vec![password()]), (None, Some(0)));
+        // Not where one is made up, nor where a code goes.
+        assert_eq!(
+            chosen(vec![field("password", "", "new-password")]),
+            (None, None)
+        );
+        assert_eq!(
+            chosen(vec![field("text", "Login code", "one-time-code")]),
+            (None, None)
+        );
+    }
 
     /// A place in the reading is found in the frame it was read in.
     #[test]

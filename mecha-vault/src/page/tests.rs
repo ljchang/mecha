@@ -1005,7 +1005,7 @@ async fn a_live_view_takes_a_passkey_and_a_token_of_its_own() {
     // The listing's token is not this one, and this is not the listing's.
     let hand = json!({ "do": "click", "x": 0.5, "y": 0.5 });
     for not in ["", "made-up", token.as_str()] {
-        for path in ["look", "act", "check", "close"] {
+        for path in ["look", "act", "fill", "check", "close"] {
             let (status, _) = site.ask(&format!("/api/view/{path}"), not, &hand).await;
             assert_eq!(status, 401, "{path}");
         }
@@ -1087,6 +1087,98 @@ async fn a_live_view_ends_when_nobody_looks_and_when_its_time_is_up() {
         };
         assert_eq!(ended, why);
     }
+}
+
+/// The owner's button puts the stored login in and presses nothing, also
+/// where the same password has just failed for mecha. Not without the
+/// entry's approval, and not on a page of another origin's.
+#[tokio::test]
+async fn the_stored_login_is_filled_in_for_the_owner_to_send() {
+    let tmp = tempfile::tempdir().unwrap();
+    let script = crate::site::view::tests::Script::default();
+    *script.page.lock().unwrap() = Some(json!({
+        "origin": "https://login.acme.example", "presses": ["Log in"],
+        "fields": [{ "kind": "email" }, { "kind": "password" }],
+    }));
+    let site = site_with(tmp.path(), |d| d.opener = Some(scripted(&script))).await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let all = acme_with("me@example.org", (Value::Null, Value::Null));
+    let acme = crate::enrolled::tests::acme();
+    let (handle, mut entry) = {
+        let entry: NewEntry = serde_json::from_value(all["entry"].clone()).unwrap();
+        (entry.handle.clone(), entry)
+    };
+    entry.origins = vec![serde_json::from_value(json!("https://login.acme.example")).unwrap()];
+    site.service.with_store(|s, _, now| {
+        s.enrol_site(acme.clone(), None).unwrap();
+        let secret = Secret::new(CANARY.as_bytes().to_vec()).unwrap();
+        s.add(entry, secret, now).unwrap();
+    });
+    let open = json!({ "act": "view", "name": "acme", "shown": acme.digest() });
+    let (_, said) = site.act(&phone, &token, open).await;
+    let view = said["view"].as_str().unwrap().to_string();
+    assert_eq!(looked(&site, &view).await.0, 200);
+    let fill = json!({});
+    let (status, said) = site.ask("/api/view/fill", &view, &fill).await;
+    assert_eq!(status, 409, "not approved: {said}");
+    assert!(script.was_asked("Runtime.callFunctionOn").is_empty());
+    site.service
+        .with_store(|s, _, now| s.approve(&handle, &crate::service::listed_only(), now))
+        .unwrap();
+    let (status, said) = site.ask("/api/view/fill", &view, &fill).await;
+    assert_eq!((status, &said), (200, &json!({ "done": true })));
+    let filled = script.was_asked("Runtime.callFunctionOn");
+    let typed: Vec<_> = filled.iter().map(|f| &f["arguments"][1]["value"]).collect();
+    assert_eq!(typed, [&json!("me@example.org"), &json!(CANARY)]);
+    for one in &filled {
+        let only = &one["arguments"][2]["value"];
+        assert_eq!(*only, json!(["https://login.acme.example"]));
+    }
+    assert!(
+        script.was_asked("Input.dispatchKeyEvent").is_empty(),
+        "sent"
+    );
+}
+
+/// A page that looks as it did is waited on, and one that changed is not.
+#[tokio::test]
+async fn a_picture_is_sent_when_it_is_another() {
+    let lives = live::Lives::default();
+    let script = crate::site::view::tests::Script::default();
+    let acme = crate::enrolled::tests::acme();
+    let said = lives.open(acme, scripted(&script), Default::default());
+    let token = HeaderValue::from_str(said.unwrap()["view"].as_str().unwrap()).unwrap();
+    let token = lives.is(Some(&token)).unwrap();
+    let ask = |seen: &Value| {
+        let asked = json!({ "width": 390, "height": 640, "scale": 2, "seen": seen });
+        read(asked.to_string().as_bytes()).unwrap()
+    };
+    let mut first = Value::Null;
+    for _ in 0..100 {
+        first = lives.look(&token, ask(&Value::Null)).await.unwrap();
+        if first["state"] == "open" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let laid_out = script.was_asked("Emulation.setDeviceMetricsOverride");
+    assert_eq!(laid_out.last().unwrap()["deviceScaleFactor"], 2.0);
+    let (lives, token) = (&lives, &token);
+    let timed = |seen: Value| {
+        let asked = ask(&seen);
+        async move {
+            let from = std::time::Instant::now();
+            let said = lives.look(token, asked).await.unwrap();
+            (from.elapsed(), said["seen"].clone())
+        }
+    };
+    let (took, same) = timed(first["seen"].clone()).await;
+    assert_eq!(same, first["seen"]);
+    assert!(took > Duration::from_secs(1), "{took:?}");
+    let (took, _) = timed(json!(Digest::of(b"another"))).await;
+    assert!(took < Duration::from_secs(1), "{took:?}");
 }
 
 /// A list of sites the vault did not write is said to be that, and never to

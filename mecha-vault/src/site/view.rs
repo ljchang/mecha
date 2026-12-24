@@ -203,6 +203,25 @@ pub enum Hand {
     Back,
 }
 
+/// What a page is laid out for, in its own units, and how many of the
+/// picture's dots go into one of them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Screen {
+    pub width: u32,
+    pub height: u32,
+    pub scale: f64,
+}
+
+impl From<(u32, u32)> for Screen {
+    fn from((width, height): (u32, u32)) -> Screen {
+        Screen {
+            width,
+            height,
+            scale: 1.0,
+        }
+    }
+}
+
 /// What the page looks like now.
 pub struct Look {
     pub address: String,
@@ -215,7 +234,7 @@ pub struct Look {
 struct Tab {
     target: String,
     session: String,
-    size: Option<(u32, u32)>,
+    size: Option<Screen>,
     /// One of the site's, and not the blank one Chrome starts with.
     opened: bool,
     /// Its rules are in place. It is not shown or driven before.
@@ -378,9 +397,14 @@ impl View {
     }
 
     /// The page as it is now, laid out for a screen of `size`.
-    pub async fn look(&self, size: (u32, u32)) -> Result<Look> {
+    pub async fn look(&self, size: impl Into<Screen>) -> Result<Look> {
         let session = self.top()?;
-        let size = (size.0.clamp(320, 1280), size.1.clamp(400, 900));
+        let size = size.into();
+        let size = Screen {
+            width: size.width.clamp(320, 1280),
+            height: size.height.clamp(400, 900),
+            scale: if size.scale > 1.0 { 2.0 } else { 1.0 },
+        };
         let laid_out = held(&self.tabs)
             .iter()
             .any(|t| t.session == session && t.size == Some(size));
@@ -388,7 +412,8 @@ impl View {
             self.ask(
                 &session,
                 "Emulation.setDeviceMetricsOverride",
-                json!({"width": size.0, "height": size.1, "deviceScaleFactor": 1, "mobile": false}),
+                json!({"width": size.width, "height": size.height,
+                    "deviceScaleFactor": size.scale, "mobile": false}),
             )
             .await?;
             if let Some(tab) = held(&self.tabs).iter_mut().find(|t| t.session == session) {
@@ -518,16 +543,29 @@ impl View {
                     "Tab" => 9,
                     "Backspace" => 8,
                     "Escape" => 27,
+                    "End" => 35,
+                    "Home" => 36,
+                    "ArrowLeft" => 37,
+                    "ArrowUp" => 38,
+                    "ArrowRight" => 39,
+                    "ArrowDown" => 40,
+                    "Delete" => 46,
+                    // Everything in the field: what is typed next replaces it.
+                    "SelectAll" => 65,
                     _ => bail!("not a key this view sends"),
                 };
                 let text = if key == "Enter" { "\r" } else { "" };
+                let (key, commands) = match key.as_str() {
+                    "SelectAll" => ("KeyA", vec!["selectAll"]),
+                    key => (key, vec![]),
+                };
                 for (kind, text) in [("keyDown", text), ("keyUp", "")] {
                     self.ask(
                         &session,
                         "Input.dispatchKeyEvent",
                         json!({
                             "type": kind, "key": key, "code": key,
-                            "windowsVirtualKeyCode": code, "text": text,
+                            "windowsVirtualKeyCode": code, "text": text, "commands": commands,
                         }),
                     )
                     .await?;
@@ -969,6 +1007,12 @@ pub(crate) mod tests {
             assert!(view.act(&refused).await.is_err(), "{refused:?}");
         }
         assert_eq!(script.was_asked("Input.dispatchMouseEvent").len(), 3);
+        view.act(&key("SelectAll")).await.unwrap();
+        let sent = &script.was_asked("Input.dispatchKeyEvent")[0];
+        assert_eq!(
+            (&sent["commands"], &sent["text"]),
+            (&json!(["selectAll"]), &json!(""))
+        );
         assert!(view.type_text(&"x".repeat(MAX_TEXT + 1)).await.is_err());
         assert!(script.was_asked("Input.insertText").is_empty());
     }

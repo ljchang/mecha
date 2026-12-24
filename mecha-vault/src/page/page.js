@@ -9,6 +9,8 @@ const $ = (id) => document.getElementById(id);
 function say(text, bad = false) {
   $("status").textContent = text;
   $("status").classList.toggle("bad", bad);
+  // The site's window covers the page, so it says it there as well.
+  $("live-note").textContent = text;
 }
 
 function encode(buffer) {
@@ -284,56 +286,102 @@ function liveSays(text) {
 
 function liveOver(why) {
   live = null;
-  $("live").hidden = true;
-  $("typing").reset();
+  $("live").close();
+  $("keys").value = "";
   const screen = $("screen");
   screen.getContext("2d").clearRect(0, 0, screen.width, screen.height);
   if (why) say(why);
 }
 
-async function draw(picture) {
+async function draw(picture, scale) {
   const bytes = Uint8Array.from(atob(picture), (c) => c.charCodeAt(0));
   const image = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
   const screen = $("screen");
-  screen.width = image.width;
-  screen.height = image.height;
+  if (screen.width !== image.width || screen.height !== image.height) {
+    screen.width = image.width;
+    screen.height = image.height;
+    screen.style.width = `${image.width / scale}px`;
+  }
   screen.getContext("2d").drawImage(image, 0, 0);
 }
 
+// An address without what follows its path, which is long and says nothing.
+function place(text) {
+  try {
+    const url = new URL(text);
+    return url.host + url.pathname;
+  } catch {
+    return text;
+  }
+}
+
 async function watchLive(mine) {
-  const width = Math.round($("live").clientWidth) || 390;
-  const size = { width, height: width < 700 ? 640 : 800 };
   let misses = 0;
+  let seen = null;
   while (live === mine) {
+    const scale = window.devicePixelRatio > 1 ? 2 : 1;
+    const size = { width: $("stage").clientWidth, height: $("stage").clientHeight, scale };
+    let rest = 0;
     try {
-      const said = await askLive("/api/view/look", size);
+      const said = await askLive("/api/view/look", { ...size, seen });
       if (live !== mine) return;
       misses = 0;
       if (said.state === "closed") return liveOver(said.why);
-      if (said.state === "starting") liveSays("Starting the site's browser…");
-      else if (said.picture) {
-        liveSays(said.address);
-        await draw(said.picture);
-      } else liveSays(`Not shown: ${said.address} is not one of the site's own pages.`);
+      if (said.state === "starting") {
+        liveSays("Starting the site's browser…");
+        rest = 250;
+      } else if (said.picture) {
+        liveSays(place(said.address));
+        if (said.seen !== seen) await draw(said.picture, scale);
+      } else liveSays(`Not shown: ${place(said.address)} is not one of the site's own pages.`);
+      seen = said.seen || null;
     } catch (error) {
       // A page between two addresses may miss a look. Many is a lost view.
       misses += 1;
-      if (live === mine && misses > 10) return liveOver(error.message);
+      rest = 250;
+      if (live === mine && misses > 20) return liveOver(error.message);
     }
-    await new Promise((next) => setTimeout(next, 400));
+    if (rest) await new Promise((next) => setTimeout(next, rest));
   }
 }
 
 async function openLive(name, shown) {
   const { view } = await sign({ act: "view", name, shown });
   live = { token: view };
+  waiting.length = 0;
   liveSays("Starting the site's browser…");
-  $("live").hidden = false;
-  $("live").scrollIntoView({ block: "start" });
+  const entry = passwordOf(name);
+  $("live-fill").hidden = !(entry && entry.approved);
+  $("live").showModal();
+  $("keys").value = HOLDS;
+  $("keys").focus();
   watchLive(live);
 }
 
-const hand = (act) => run(() => askLive("/api/view/act", act));
+// What the owner does to the site, one after another and in order. What is
+// typed while one is on its way goes as one.
+const waiting = [];
+let sending = false;
+async function send(thing) {
+  const last = waiting.at(-1);
+  if (last && thing.text && last.text) last.text += thing.text;
+  else if (last && thing.do === "scroll" && last.do === "scroll") last.dy += thing.dy;
+  else waiting.push(thing);
+  if (sending) return;
+  sending = true;
+  try {
+    while (live && waiting.length) {
+      const next = waiting.shift();
+      if (next.text) await typeLive(next.text);
+      else await askLive("/api/view/act", next);
+    }
+  } catch (e) {
+    waiting.length = 0;
+    say(e.message, true);
+  } finally {
+    sending = false;
+  }
+}
 
 function approve(entry) {
   return button("Approve", async () => {
@@ -488,30 +536,62 @@ $("site").addEventListener("submit", (event) => {
   });
 });
 
-$("screen").addEventListener("click", (event) => {
+// A drag scrolls, as on any page a finger moves; anything less is a click.
+const spot = (event) => {
   const box = $("screen").getBoundingClientRect();
   const at = (v, size) => Math.min(1, Math.max(0, v / size));
-  hand({ do: "click", x: at(event.clientX - box.left, box.width), y: at(event.clientY - box.top, box.height) });
+  return { x: at(event.clientX - box.left, box.width), y: at(event.clientY - box.top, box.height) };
+};
+let finger = null;
+$("screen").addEventListener("pointerdown", (event) => {
+  finger = { y: event.clientY, from: event.clientY, touch: event.pointerType === "touch", moved: false };
 });
-
-$("typing").addEventListener("submit", (event) => {
+$("screen").addEventListener("pointermove", (event) => {
+  if (!finger || !finger.touch) return;
+  if (Math.abs(event.clientY - finger.from) > 8) finger.moved = true;
+  if (!finger.moved) return;
+  send({ do: "scroll", ...spot(event), dy: finger.y - event.clientY });
+  finger.y = event.clientY;
+});
+$("screen").addEventListener("click", (event) => {
+  const dragged = finger && finger.moved;
+  finger = null;
+  if (dragged) return;
+  say("");
+  send({ do: "click", ...spot(event) });
+  $("keys").focus({ preventScroll: true });
+});
+$("screen").addEventListener("wheel", (event) => {
   event.preventDefault();
-  const text = $("typed").value;
-  $("typing").reset();
-  if (text) run(() => typeLive(text));
+  send({ do: "scroll", ...spot(event), dy: event.deltaMode ? event.deltaY * 20 : event.deltaY });
+}, { passive: false });
+
+// The field always holds one character, so that a phone's delete key, which
+// says nothing of itself, can be told by its going.
+const HOLDS = " ";
+$("keys").addEventListener("input", () => {
+  const { value } = $("keys");
+  $("keys").value = HOLDS;
+  if (value === "") send({ do: "key", key: "Backspace" });
+  else send({ text: value.startsWith(HOLDS) && value.length > 1 ? value.slice(1) : value });
 });
+$("keys").addEventListener("keydown", (event) => {
+  const { key } = event;
+  const whole = (event.metaKey || event.ctrlKey) && key.toLowerCase() === "a";
+  const sent = ["Enter", "Tab", "Escape", "Backspace", "Delete", "Home", "End", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+  if (key === "Tab" && event.shiftKey) return;
+  if (!whole && !sent.includes(key)) return;
+  event.preventDefault();
+  send({ do: "key", key: whole ? "SelectAll" : key });
+});
+// Escape is the site's, and does not close its window.
+$("live").addEventListener("cancel", (event) => event.preventDefault());
 
-for (const [label, act] of [
-  ["Enter", { do: "key", key: "Enter" }],
-  ["Next field", { do: "key", key: "Tab" }],
-  ["Delete", { do: "key", key: "Backspace" }],
-  ["Up", { do: "scroll", x: 0.5, y: 0.5, dy: -400 }],
-  ["Down", { do: "scroll", x: 0.5, y: 0.5, dy: 400 }],
-  ["Go back", { do: "back" }],
-]) {
-  $("keys").append(button(label, () => askLive("/api/view/act", act)), " ");
-}
-
+$("live-fill").addEventListener("click", () => run(async () => {
+  await askLive("/api/view/fill");
+  $("keys").focus({ preventScroll: true });
+}));
+$("live-back").addEventListener("click", () => send({ do: "back" }));
 $("live-check").addEventListener("click", () =>
   run(async () => liveOver((await askLive("/api/view/check")).why)));
 $("live-close").addEventListener("click", () =>

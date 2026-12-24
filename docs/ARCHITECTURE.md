@@ -4863,6 +4863,17 @@ the vault then runs from boot.
   the site's `hosts`, and downloads and file choosers are off. The proxy
   holds the host list as ever. A page that is not the site's own is neither
   shown nor typed into.
+  It fills the window, and keys, clicks and scrolling go to the page as they
+  are made, in order (`send` in `page.js`). A look is held until the page
+  looks different (`Looking::seen`), so a key is seen within some fifty
+  milliseconds on the same machine; a fixed wait between pictures was
+  unusable (the owner, 2026-12-23).
+- **"Fill in my login" types the stored login and presses nothing**
+  (`Service::fill_for_the_owner`). It goes by the marks on the fields and not
+  by a pass, since the owner sees the result and sends it. The entry's
+  approval and origins hold as they do for mecha; the hour's rest after a
+  failure does not, because the owner is there. A human check on the page is
+  the owner's to pass, and the browser is not disguised to pass one.
 - **It closes the browser and does not kill it**, since the profile is
   written then: at the account's name, at fifteen minutes, or after ninety
   seconds with nobody looking. The name counts only on the very page the
