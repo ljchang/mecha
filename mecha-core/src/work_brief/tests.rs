@@ -670,6 +670,12 @@ async fn release_checks_the_actual_draft_before_an_attempt() -> Result<()> {
             .to_string()
             .contains("count"));
         assert!(outbox.item(&draft.id)?.delivery_attempts.is_empty());
+        let titled = outbox.stage_by_harness(
+            tool,
+            json!({"subject":"We counted {{count}}","body_markdown":"See above."}),
+        )?;
+        store.apply(&k, Act::Stage(titled.id.clone()), None).await?;
+        assert!(release(&titled.id).is_err(), "a blank in the subject");
         let harmless = stage("{{someone_else}}")?;
         store
             .apply(&k, Act::Stage(harmless.id.clone()), None)

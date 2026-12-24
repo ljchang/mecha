@@ -1612,8 +1612,10 @@ impl OutboxStore {
             item.tool.rsplit("__").next(),
             Some("mail_send" | "mail_reply" | "mail_forward")
         ) {
+            // The subject goes out as plainly as the body does.
             let mut bodies = BODY_FIELDS
                 .iter()
+                .chain(&["subject", "title"])
                 .filter_map(|k| item.args[*k].as_str())
                 .filter(|s| s.contains("{{") && s.contains("}}"))
                 .peekable();

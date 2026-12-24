@@ -238,13 +238,13 @@ impl Item {
     }
 
     pub(super) fn unknown(&self) -> bool {
-        self.shape == Shape::Unknown
-            || self.status == Status::Unknown
+        // The shape is a reading, and "could not tell" is one of its words. It
+        // only words the offer, so it never makes an item inert.
+        self.status == Status::Unknown
             || self.offer == Offer::Unknown
             || self.changed_fields.contains(&Field::Unknown)
             || self.pending.iter().any(|e| {
                 e.kind == EventKind::Unknown
-                    || e.shape == Some(Shape::Unknown)
                     || e.changed_fields
                         .as_ref()
                         .is_some_and(|f| f.contains(&Field::Unknown))
@@ -533,11 +533,19 @@ impl Store {
         Ok(paths)
     }
 
-    pub(crate) fn unreadable(&self) -> Result<Vec<PathBuf>> {
+    /// Items that hold up a release, each with why: one that cannot be read,
+    /// or one written with a word this build does not know.
+    pub(crate) fn unreadable(&self) -> Result<Vec<(PathBuf, String)>> {
         Ok(self
             .paths()?
             .into_iter()
-            .filter(|p| self.read(p).is_err())
+            .filter_map(|p| match self.read(&p) {
+                Err(e) => Some((p, format!("{e:#}"))),
+                Ok(item) if item.unknown() => {
+                    Some((p, "it holds a word from a newer mecha".into()))
+                }
+                Ok(_) => None,
+            })
             .collect())
     }
 

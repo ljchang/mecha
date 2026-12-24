@@ -453,14 +453,17 @@ impl Brief {
             }
         }
         let mut used = BTreeSet::new();
-        let mut tail = self.preview.text.as_str();
+        // A subject goes out too, so its blanks are declared as the text's are.
+        let subject = self.goes_to.as_ref().and_then(|g| g.subject.as_deref());
+        let text = [subject.unwrap_or(""), &self.preview.text].join("\n");
+        let mut tail = text.as_str();
         while let Some((before, rest)) = tail.split_once("{{") {
             let (name, after) = rest
                 .split_once("}}")
                 .context("Close each {{name}} in the preview.")?;
             ensure!(
                 !before.contains("}}") && names.contains(name),
-                "Declare every {{{{name}}}} in the preview."
+                "Declare every {{{{name}}}} in the preview and its subject."
             );
             used.insert(name);
             tail = after;

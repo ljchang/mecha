@@ -170,11 +170,19 @@ pub fn check_corrections(home: &Path) -> Vec<Finding> {
     }
 }
 
+/// Work agreed beside a mail thread, whose record cannot be used. A draft
+/// that may belong to one is not released while this stands.
 pub fn check_work_briefs(home: &Path) -> Vec<Finding> {
     match crate::work_brief::Store::in_home(home).unreadable() {
         Ok(paths) => paths
             .into_iter()
-            .map(|p| Finding::unreadable("work-briefs", "work item", p.display()))
+            .map(|(p, why)| {
+                Finding::unreadable(
+                    "work-briefs",
+                    "work item",
+                    format!("{}: {why}", p.display()),
+                )
+            })
             .collect(),
         Err(e) => vec![Finding::unreadable("work-briefs", "work items", e)],
     }

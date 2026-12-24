@@ -1613,7 +1613,7 @@ impl WorkEventWriter<'_> {
             .as_str()
             .and_then(|s| serde_json::from_str::<Value>(s).ok());
         anyhow::ensure!(
-            reply["isError"] == false
+            reply["isError"] != true
                 && text_only_result(&reply)
                 && reply["content"].as_array().is_some_and(|v| v.len() == 1)
                 && ack == Some(json!({"recorded":event["event_id"]})),
