@@ -473,9 +473,9 @@ async function run(act) {
   try {
     await act();
   } catch (e) {
-    const pending = e.name === "OperationError" && /pending/i.test(e.message);
-    if (e.name === "NotAllowedError") say("The passkey was not used.", true);
-    else if (pending) say("Another passkey question is open in this browser, often a password manager's. Reload the page, or use a private window, where extensions are off.", true);
+    // By its words: browsers and extensions name this error differently.
+    if (/request is already pending/i.test(e.message)) say("Another passkey question is open in this browser, often a password manager's. Reload the page, or use a private window, where extensions are off.", true);
+    else if (e.name === "NotAllowedError") say("The passkey was not used.", true);
     else say(e.message, true);
   } finally {
     busy = false;
@@ -568,12 +568,17 @@ $("screen").addEventListener("wheel", (event) => {
 // The field always holds one character, so that a phone's delete key, which
 // says nothing of itself, can be told by its going.
 const HOLDS = " ";
-$("keys").addEventListener("input", () => {
+function takeKeys() {
   const { value } = $("keys");
+  if (value === HOLDS) return;
   $("keys").value = HOLDS;
   if (value === "") send({ do: "key", key: "Backspace" });
   else send({ text: value.startsWith(HOLDS) && value.length > 1 ? value.slice(1) : value });
-});
+}
+// A word still being put together, as an accent or another script is, is
+// sent when it is done.
+$("keys").addEventListener("input", (event) => event.isComposing || takeKeys());
+$("keys").addEventListener("compositionend", takeKeys);
 $("keys").addEventListener("keydown", (event) => {
   const { key } = event;
   const whole = (event.metaKey || event.ctrlKey) && key.toLowerCase() === "a";

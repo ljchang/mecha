@@ -381,7 +381,7 @@ impl View {
     /// has `DOTS` dots to each of the page's own.
     pub async fn look(&self, size: (u32, u32)) -> Result<Look> {
         let session = self.top()?;
-        let size = (size.0.clamp(320, 1600), size.1.clamp(400, 1000));
+        let size = (size.0.clamp(320, 1440), size.1.clamp(400, 900));
         let laid_out = held(&self.tabs)
             .iter()
             .any(|t| t.session == session && t.size == Some(size));

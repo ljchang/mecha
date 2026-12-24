@@ -1089,9 +1089,8 @@ async fn a_live_view_ends_when_nobody_looks_and_when_its_time_is_up() {
     }
 }
 
-/// The owner's button puts the stored login in and presses nothing, also
-/// where the same password has just failed for mecha. Not without the
-/// entry's approval, and not on a page of another origin's.
+/// The owner's button puts the stored login in and presses nothing. Not
+/// without the entry's approval, and only at the entry's own origins.
 #[tokio::test]
 async fn the_stored_login_is_filled_in_for_the_owner_to_send() {
     let tmp = tempfile::tempdir().unwrap();

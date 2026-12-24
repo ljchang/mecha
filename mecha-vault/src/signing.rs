@@ -635,6 +635,36 @@ mod tests {
         assert!(!signings.rests(&old, &with));
     }
 
+    /// mecha does not get a password that has just failed, and the owner,
+    /// who is looking at the page, does.
+    #[tokio::test]
+    async fn a_password_that_failed_rests_from_mecha_and_not_from_the_owner() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = crate::seal::Key::from_bytes(&[1; 32]).unwrap();
+        let store = crate::store::Store::open(&tmp.path().join("v"), key).unwrap();
+        let entry = serde_json::from_value(json!({
+            "handle": "acme/password", "username": "me@example.org",
+            "origins": ["https://login.acme.example"], "uses": [], "hops": [], "carried": null,
+        }));
+        let secret = Secret::new(b"canary".to_vec()).unwrap();
+        let entry = store.add(entry.unwrap(), secret, 1).unwrap();
+        let listed = crate::service::listed_only();
+        store.approve(&entry.handle, &listed, 1).unwrap();
+        let service = Service::new(store, 501).unwrap();
+        let site = crate::enrolled::tests::acme();
+        let form = Form {
+            password: Some(0),
+            ..Form::default()
+        };
+        assert!(service.login(&site, &form, false).is_ok());
+        let failed = (entry.binding(), service.stored(&site), Instant::now());
+        service.signings.failed.lock().unwrap().push(failed);
+        let why = service.login(&site, &form, false).err();
+        assert!(why.unwrap().contains("not tried again yet"));
+        let owners = service.login(&site, &form, true).unwrap();
+        assert_eq!(owners.password.unwrap().expose(), b"canary");
+    }
+
     /// A link is followed to the sign-in, and once a secret is typed a page
     /// with nothing to fill in is not pressed on: it may be the account.
     #[tokio::test(start_paused = true)]
