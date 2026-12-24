@@ -340,7 +340,7 @@ fn job_of(
         running,
         running_unknown,
         last: last.map(|r| Last {
-            status: if r.is_quiet() {
+            status: if r.said_nothing() {
                 "nothing to report"
             } else {
                 status_word(r.status)
@@ -1535,6 +1535,24 @@ echo '{"Ok":[{"text":"'"$n"'","tools":[],"taint":{"private":false,"untrusted":fa
         t.check.as_mut().unwrap().program = "'seven'".into();
         store.save(&t, false).unwrap();
         assert!(get("/api/jobs").await["jobs"][0]["check_status"].is_null());
+    }
+
+    #[tokio::test]
+    async fn a_quiet_answer_delivered_with_the_asks_still_said_nothing_on_its_job() {
+        let _home = crate::testenv::HomeGuard::new("jobs-quiet-asks");
+        let store = TriggerStore::open_default().unwrap();
+        let t = Trigger::new("sweep", "@daily".parse().unwrap(), "Look");
+        store.save(&t, false).unwrap();
+        let mut r = RunRecord::started("sweep", Some(Utc::now()), false);
+        r.tool_denied = Some(0);
+        r.session_id = Some("quiet".into());
+        r.record_quiet_token(mecha_core::conclusion::QUIET_TOKEN);
+        assert!(r.is_quiet(), "the fixture is a quiet run");
+        r.ask_briefing = Some("1 thing waiting on you".into());
+        assert!(!r.is_quiet(), "and is delivered with the asks");
+        store.append_run(&r).unwrap();
+        let jobs = get("/api/jobs").await;
+        assert_eq!(jobs["jobs"][0]["last"]["status"], "nothing to report");
     }
 
     #[tokio::test]

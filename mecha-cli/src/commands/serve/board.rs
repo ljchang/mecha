@@ -23,6 +23,31 @@ pub(super) async fn read_board(state: &super::WebState) -> anyhow::Result<serde_
     self_json(state, &["tasks", "list", "--closed", "--json"]).await
 }
 
+/// A board read by one poll, for the others of the same moment.
+pub(super) type Polled =
+    tokio::sync::Mutex<Option<(std::time::Instant, Result<serde_json::Value, String>)>>;
+
+/// Under one poll's interval, so no page shows a board older than its last
+/// tick would have.
+const POLLED_FOR: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// [`read_board`] for the feeds a page polls together (`/api/background`,
+/// `/api/asks`): each read is a child and an MCP startup. The second caller
+/// waits for the first one's answer, a failure included: a board that takes
+/// its whole budget to fail must not cost the page that twice. `/api/tasks`
+/// reads its own, since the owner has just changed something there.
+pub(super) async fn polled_board(state: &super::WebState) -> anyhow::Result<serde_json::Value> {
+    let mut last = state.board.lock().await;
+    if let Some((at, board)) = &*last {
+        if at.elapsed() < POLLED_FOR {
+            return board.clone().map_err(anyhow::Error::msg);
+        }
+    }
+    let board = read_board(state).await.map_err(|e| format!("{e:#}"));
+    *last = Some((std::time::Instant::now(), board.clone()));
+    board.map_err(anyhow::Error::msg)
+}
+
 /// GET /api/tasks — the board, straight off `kg_task_list`'s own JSON, with
 /// how each delegated run *went* attached (D16).
 ///
@@ -2060,6 +2085,42 @@ mod tests {
                 }
                 super::wake_waits(&state).await.unwrap();
                 assert_eq!(json!(store.get("task-1").unwrap().wait)["changed"], "eight");
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn two_polls_of_one_moment_share_a_board_read_and_its_failure() {
+        use std::os::unix::fs::PermissionsExt;
+        let _home = crate::testenv::HomeGuard::new("polled-board");
+        let dir = mecha_core::testdir::TestDir::new("polled-board");
+        let child = dir.join("board");
+        std::fs::write(
+            &child,
+            "#!/bin/sh\necho x >> \"$0.reads\"\ntest -e \"$0.ok\" || exit 1\necho '{\"items\":[]}'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let reads = || {
+            std::fs::read_to_string(child.with_extension("reads"))
+                .unwrap()
+                .lines()
+                .count()
+        };
+        let state = super::super::tests::test_state();
+        super::super::review::JSON_CHILD_EXE
+            .scope(child.clone(), async {
+                let (a, b) = tokio::join!(super::polled_board(&state), super::polled_board(&state));
+                assert!(a.is_err() && b.is_err());
+                assert_eq!(reads(), 1, "one failure, shared");
+                std::fs::write(child.with_extension("ok"), "").unwrap();
+                *state.board.lock().await = None;
+                let (a, b) = tokio::join!(super::polled_board(&state), super::polled_board(&state));
+                assert_eq!(a.unwrap(), b.unwrap());
+                assert_eq!(reads(), 2, "one read, shared");
+                // The owner's own page always asks.
+                super::read_board(&state).await.unwrap();
+                assert_eq!(reads(), 3);
             })
             .await;
     }

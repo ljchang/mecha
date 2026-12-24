@@ -16377,6 +16377,7 @@ mod tests {
         let (target, _) = voice_runner(&["default", "vctk_p297"]).await;
         let library = Arc::new(LibraryState::new(w.root.join("imagelib")));
         let state = |offer_target: Option<String>| super::super::WebState {
+            board: Default::default(),
             owner_login: Arc::new("owner@example.com".into()),
             chat: Some(Arc::clone(&w.chat)),
             offer_target: offer_target.map(Arc::new),
@@ -16505,6 +16506,7 @@ mod tests {
         let (target, bodies) = voice_runner(&["default", "en-f-2"]).await;
         let library = Arc::new(LibraryState::new(w.root.join("imagelib")));
         let state = super::super::WebState {
+            board: Default::default(),
             owner_login: Arc::new("owner@example.com".into()),
             chat: Some(Arc::clone(&w.chat)),
             offer_target: Some(Arc::new(target)),
@@ -16690,6 +16692,7 @@ mod tests {
     ) -> (super::super::WebState, Arc<LibraryState>) {
         let library = Arc::new(LibraryState::new(w.root.join("imagelib")));
         let state = super::super::WebState {
+            board: Default::default(),
             owner_login: Arc::new("owner@example.com".into()),
             chat: Some(Arc::clone(&w.chat)),
             offer_target: Some(Arc::new(target)),
@@ -17182,6 +17185,7 @@ mod tests {
             let addr = listener.local_addr().unwrap();
             tokio::spawn(async move { axum::serve(listener, app).await.ok() });
             let state = super::super::WebState {
+                board: Default::default(),
                 owner_login: Arc::new("owner@example.com".into()),
                 chat: Some(Arc::clone(&w.chat)),
                 offer_target: Some(Arc::new(format!("http://{addr}/api/offer"))),
@@ -17234,6 +17238,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, app).await.ok() });
         let library = Arc::new(LibraryState::new(w.root.join("imagelib")));
         let state = |target: String| super::super::WebState {
+            board: Default::default(),
             owner_login: Arc::new("owner@example.com".into()),
             chat: Some(Arc::clone(&w.chat)),
             offer_target: Some(Arc::new(target)),
@@ -17376,6 +17381,7 @@ mod tests {
         let library = Arc::new(LibraryState::new(w.root.join("imagelib")));
         let speak = |stream: bool| {
             let state = super::super::WebState {
+                board: Default::default(),
                 owner_login: Arc::new("owner@example.com".into()),
                 chat: Some(Arc::clone(&w.chat)),
                 offer_target: Some(Arc::new(format!("http://{addr}/api/offer"))),
@@ -17489,6 +17495,7 @@ mod tests {
         let library = Arc::new(LibraryState::new(w.root.join("imagelib")));
         let tap = |target: String, text: &str, index: u32| {
             let state = super::super::WebState {
+                board: Default::default(),
                 owner_login: Arc::new("owner@example.com".into()),
                 chat: Some(Arc::clone(&w.chat)),
                 offer_target: Some(Arc::new(target)),

@@ -434,7 +434,7 @@ pub fn load(limit_runs: usize) -> anyhow::Result<TriggersModal> {
             .rev()
             .find(|r| r.session_id.is_some())
             .and_then(|r| {
-                if r.is_quiet() {
+                if r.said_nothing() {
                     Some("nothing to report".into())
                 } else {
                     read_answer(r.session_id.as_deref().unwrap_or_default())
