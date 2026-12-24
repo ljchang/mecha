@@ -5785,11 +5785,11 @@ fn task_query(fresh: bool, task: &Value) -> Option<String> {
     if !fresh {
         return None;
     }
-    let shape = delivery_shape(task)?;
-    Some(format!(
-        "{} {shape}",
-        task["name"].as_str().unwrap_or_default()
-    ))
+    delivery_shape(task)?;
+    // The name alone. The shape's own words say how the work is done and not
+    // what it is about: searched with them, "assemble-and-draft" found every
+    // record holding "draft".
+    Some(task["name"].as_str().unwrap_or_default().to_string())
 }
 
 #[cfg(feature = "memory-prototype")]
@@ -6905,10 +6905,7 @@ mod tests {
                     &format!("\n{warning}\n\nWork this task")
                 )
             );
-            assert_eq!(
-                task_query(true, &row).as_deref(),
-                Some("Count lamps reach-someone")
-            );
+            assert_eq!(task_query(true, &row).as_deref(), Some("Count lamps"));
             assert_eq!(task_query(false, &row), None);
             row["shape"] = json!("look-up");
             assert_eq!(

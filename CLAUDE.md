@@ -302,6 +302,8 @@ carried.rs   files a staged send carries: pinned by hash when the draft is stage
 candidate.rs a proposed harness change, its falsifiable prediction, and the gate
 sample.rs    seeded uniform draws: the holdout that prioritised replay cannot bias
 diagnose.rs  the one place a model authors a change: counters in, a typed candidate out
+relevance.rs whether an earlier record bears on what is asked: two uncommon words in
+             common, for a hand-over the harness makes and nobody asked for
 replay.rs    re-run a transcript against its recorded tool results
 replay_run.rs  the driver behind that, shared with the validation probes
 work.rs      ~/.mecha/work/<producer>/ — a run's workspace, and its retention

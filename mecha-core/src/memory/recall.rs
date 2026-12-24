@@ -3,6 +3,7 @@ use super::{sql::*, *};
 use anyhow::{ensure, Result};
 use rusqlite::{params, Connection, Statement};
 use serde::Serialize;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Debug)]
 pub struct RecallQuery {
@@ -118,12 +119,32 @@ impl Memory {
         guard: Option<&dyn host_capture::ExternalSourceGuard>,
     ) -> Result<RecallBatch<f64>> {
         let (query, expression) = self.check_recall_in(query, mention, access, tx)?;
-        let scorer = eligible_index(tx, &query, access, mention.is_some(), guard, |_, _, _| {
+        let mut conversations = HashMap::new();
+        let scorer = eligible_index(tx, &query, access, mention.is_some(), guard, |hit, _, _| {
+            if let (true, Record::Evidence(e)) = (self.unasked, &hit.record) {
+                conversations.insert(hit.reference.revision.clone(), conversation(e));
+            }
             Ok(())
         })?;
+        let bearing = if self.unasked {
+            Some(bearing(&scorer, &query.text, &conversations)?)
+        } else {
+            None
+        };
         let mut statement = lexical_statement(&scorer, mention)?;
-        let rows = lexical_rows(&mut statement, &expression, mention)?;
+        let rows = lexical_rows(&mut statement, &expression, mention)?.filter(|row| {
+            match (&bearing, row) {
+                (Some(bearing), Ok(row)) => bearing.contains(&row.reference.revision),
+                _ => true,
+            }
+        });
         budgeted_recall(&query, access, tx, guard, rows)
+    }
+
+    /// Hold every recall on this handle to `crate::relevance`: it is for a
+    /// hand-over the harness makes, which nobody asked for.
+    pub(crate) fn set_unasked(&mut self) {
+        self.unasked = true;
     }
 
     pub(super) fn check_recall_in(
@@ -179,6 +200,79 @@ impl Memory {
         );
         Ok((query, expression))
     }
+}
+
+/// The conversation a record is from: what a transcript's line says, what a
+/// capture's receipt says, else the session a captured passage's id begins
+/// with. A source with none of them stands for itself.
+pub(super) fn conversation(e: &Capture) -> String {
+    #[derive(serde::Deserialize)]
+    struct Receipt {
+        identity: Identity,
+    }
+    #[derive(serde::Deserialize)]
+    struct Identity {
+        session_id: String,
+    }
+    if let Some(meta) = &e.transcript {
+        return meta.session_id.clone();
+    }
+    if e.source.connector.starts_with("host-capture-projection-") {
+        if let Ok(receipt) = serde_json::from_str::<Receipt>(&e.text) {
+            return receipt.identity.session_id;
+        }
+    }
+    e.source.id.split(':').next().unwrap_or_default().into()
+}
+
+/// The records that share enough uncommon words with the query. Counted over
+/// `scorer`, which holds only what this caller may read, so how common a word
+/// is tells nothing of a record it may not.
+fn bearing(
+    scorer: &Connection,
+    text: &str,
+    conversations: &HashMap<String, String>,
+) -> Result<HashSet<String>> {
+    let all: HashSet<_> = conversations.values().collect();
+    let mut statement = scorer.prepare("SELECT revision FROM evidence WHERE evidence MATCH ?1")?;
+    // Two words of one stem are one word, by the index's own stemmer.
+    scorer.execute_batch(
+        "CREATE VIRTUAL TABLE asked USING fts5(term,tokenize='porter unicode61');",
+    )?;
+    let mut shared: HashMap<String, usize> = HashMap::new();
+    let terms: BTreeSet<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| crate::relevance::telling(w))
+        .map(str::to_lowercase)
+        .collect();
+    for term in terms {
+        let expression = format!("\"{term}\"");
+        if scorer.query_row(
+            "SELECT EXISTS(SELECT 1 FROM asked WHERE asked MATCH ?1)",
+            [&expression],
+            |r| r.get(0),
+        )? {
+            continue;
+        }
+        scorer.execute("INSERT INTO asked VALUES (?1)", [&term])?;
+        let holding = statement
+            .query_map([&expression], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let said: HashSet<_> = holding
+            .iter()
+            .filter_map(|r| conversations.get(r))
+            .collect();
+        if crate::relevance::uncommon(said.len(), all.len()) {
+            for revision in holding {
+                *shared.entry(revision).or_default() += 1;
+            }
+        }
+    }
+    Ok(shared
+        .into_iter()
+        .filter(|(_, words)| *words >= crate::relevance::SHARED)
+        .map(|(revision, _)| revision)
+        .collect())
 }
 
 pub(super) fn lexical_statement<'a>(

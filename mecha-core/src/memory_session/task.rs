@@ -475,12 +475,10 @@ mod tests {
                 let tool = m.goal_memory(&recall)?;
                 // Exercise the host's reader below the fresh-only gate so
                 // there really are retained ranges of this session to exclude.
-                let opening = m.goal_reader(
-                    m.authority.frozen(&recall.id)?,
-                    Some("gaskets reach someone"),
-                )?;
+                let opening =
+                    m.goal_reader(m.authority.frozen(&recall.id)?, Some("count gaskets"))?;
                 let out = opening
-                    .opening(delivery_input("gaskets reach someone").unwrap(), &ctx)
+                    .opening(delivery_input("count gaskets").unwrap(), &ctx)
                     .await?;
                 assert!(!out.is_error, "{}", out.content);
                 assert_eq!(
@@ -563,7 +561,7 @@ mod tests {
                 let _reader = m.goal_memory(&run)?;
             }
             let mut convo = Conversation::new();
-            let input = delivery_input("gaskets reach someone").unwrap();
+            let input = delivery_input("count gaskets").unwrap();
             let content = m
                 .task_delivery(&run, &agent, &mut convo, input.clone())
                 .await?

@@ -5907,6 +5907,7 @@ fn begin_turn(
                 let mut input = spans::delivery_input(&asked);
                 input["conversation"] = serde_json::json!(chat);
                 input["clean"] = serde_json::json!(true);
+                input["unasked"] = serde_json::json!(true);
                 // Under a deadline: the turn does not wait on a slow
                 // embeddings server. Late or failed, nothing is handed
                 // over before this turn, and the log says which.
@@ -5963,6 +5964,7 @@ fn begin_turn(
                     let mut asked = spans::result_input(tool, input, result)?;
                     asked["conversation"] = serde_json::json!(asking);
                     asked["clean"] = serde_json::json!(true);
+                    asked["unasked"] = serde_json::json!(true);
                     Some(asked)
                 }),
                 stem: spans::OWN_CUE_STEM.into(),

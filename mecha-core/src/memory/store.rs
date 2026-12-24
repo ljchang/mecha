@@ -11,6 +11,8 @@ pub struct Memory {
     pub(super) domain: String,
     storage: StorageAccess,
     pub(super) source_guard: Option<std::sync::Arc<dyn host_capture::ExternalSourceGuard>>,
+    /// Whether a recall is one nobody asked for: see `set_unasked`.
+    pub(super) unasked: bool,
 }
 
 impl Memory {
@@ -66,6 +68,7 @@ impl Memory {
             Ok(Self {
                 conn,
                 source_guard: None,
+                unasked: false,
                 instance,
                 domain: domain.into(),
                 storage,
@@ -105,6 +108,7 @@ impl Memory {
         Ok(Self {
             conn,
             source_guard: None,
+            unasked: false,
             instance,
             domain,
             storage,
@@ -133,6 +137,7 @@ impl Memory {
         Ok(Self {
             conn,
             source_guard: None,
+            unasked: false,
             instance,
             domain,
             storage,
@@ -147,6 +152,7 @@ impl Memory {
             "memory store was replaced"
         );
         live.source_guard.clone_from(&self.source_guard);
+        live.unasked = self.unasked;
         Ok(live)
     }
 

@@ -151,6 +151,11 @@ impl Memory {
         let batch = self.recall_in(&query, None, &policy.access, &tx, Some(&selection_checks))?;
         let initial = batch.candidates();
         let empty = || empty_packet(&query, valid_at.as_deref(), situation, batch.budget_omitted);
+        // A concept is found by any word it shares, so with no record that
+        // bears on the question there is nothing for one to explain.
+        if self.unasked && initial.is_empty() {
+            return Ok(empty());
+        }
         let first = assemble(
             &tx,
             &query,
