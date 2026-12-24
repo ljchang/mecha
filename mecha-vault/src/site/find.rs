@@ -100,12 +100,11 @@ pub(crate) fn propose(start: &str, signs_in_at: Option<String>, seen: &Seen) -> 
 /// none left it is taken for the sign-in, which many ask in two steps; a
 /// newsletter's can be too, and the owner reads the address either way.
 fn asks_at(reading: &Reading, arrived: bool) -> Option<&str> {
-    let says = |f: &super::signin::Field, word: &str| f.autocomplete.split(' ').any(|w| w == word);
     let mut fields = reading.fields.iter();
     let sure = fields.find(|f| {
-        (f.kind == "password" && !says(f, "new-password"))
-            || says(f, "username")
-            || says(f, "current-password")
+        (f.kind == "password" && !f.marked("new-password"))
+            || f.marked("username")
+            || f.marked("current-password")
     });
     let maybe = || {
         let name = |f: &&super::signin::Field| {
@@ -239,7 +238,7 @@ mod tests {
         assert_eq!((leads(&shop), asks_at(&shop, false)), (Some(1), None));
         let form = page(vec![field("text", "Username", "")], &["Next"]);
         assert_eq!(asks_at(&form, true), Some("https://acme.example"));
-        let join = page(vec![field("password", "Choose one", "new-password")], &[]);
+        let join = page(vec![field("password", "Choose one", "New-Password")], &[]);
         assert_eq!(asks_at(&join, true), None);
         let sure = page(vec![field("password", "", "")], &["Log in"]);
         assert!(asks_at(&sure, false).is_some());

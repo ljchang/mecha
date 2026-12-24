@@ -121,16 +121,23 @@ pub struct Form {
     pub press: Option<usize>,
 }
 
+impl Field {
+    /// Whether its maker marked it so, in whatever case.
+    pub(super) fn marked(&self, mark: &str) -> bool {
+        let mut marks = self.autocomplete.split(' ');
+        marks.any(|m| m.eq_ignore_ascii_case(mark))
+    }
+}
+
 impl Reading {
     /// Where the login and the password go, by the marks a page's own maker
     /// puts on them. For the live view, where the owner sees what was filled
     /// in and sends it; what mecha signs in with is chosen by a pass.
     pub(crate) fn by_its_marks(&self) -> Form {
-        let marked = |f: &Field, mark: &str| f.autocomplete.split(' ').any(|m| m == mark);
         let password = self
             .fields
             .iter()
-            .position(|f| f.kind == "password" && !marked(f, "new-password"));
+            .position(|f| f.kind == "password" && !f.marked("new-password"));
         let named = |f: &Field| {
             let said = format!("{} {} {}", f.label, f.hint, f.name).to_lowercase();
             ["email", "e-mail", "user", "login"]
@@ -139,8 +146,8 @@ impl Reading {
         };
         let login = |f: &Field| {
             f.kind != "password"
-                && !marked(f, "one-time-code")
-                && (marked(f, "username") || marked(f, "email") || f.kind == "email" || named(f))
+                && !f.marked("one-time-code")
+                && (f.marked("username") || f.marked("email") || f.kind == "email" || named(f))
         };
         // The one right before the password, where there is one: a search or
         // a newsletter above the form is not its login.
@@ -149,7 +156,7 @@ impl Reading {
             Some(_) => before.iter().rposition(login),
             None => before
                 .iter()
-                .position(|f| marked(f, "username"))
+                .position(|f| f.marked("username"))
                 .or_else(|| before.iter().position(login)),
         };
         Form {
@@ -464,7 +471,7 @@ mod tests {
         assert_eq!(chosen(vec![password()]), (None, Some(0)));
         // Not where one is made up, nor where a code goes.
         assert_eq!(
-            chosen(vec![field("password", "", "new-password")]),
+            chosen(vec![field("password", "", "New-Password")]),
             (None, None)
         );
         assert_eq!(
