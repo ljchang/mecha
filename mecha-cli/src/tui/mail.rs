@@ -260,7 +260,8 @@ fn row(r: &Record) -> MailRow {
             .unwrap_or_else(|| r.subject.clone()),
         from: r.from.clone(),
         state: r.state.clone(),
-        needs_me: r.state == CLASSIFIED && v.is_some_and(|v| v.bucket == Bucket::Respond)
+        needs_me: r.dropped_reply()
+            || r.state == CLASSIFIED && v.is_some_and(|v| v.bucket == Bucket::Respond)
             || r.state == FAILED
             // Owed and come back, or not linked yet (`Record::needs_me`).
             || r.state == mecha_core::mail_triage::reply::OWED && r.needs_me(),
@@ -686,6 +687,21 @@ fn draw_recipient_input(frame: &mut Frame, input: &MailInput) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Dropping an owed reply puts the thread back with the owner, whatever
+    /// the sweep first made of it. The web and the list say so too.
+    #[test]
+    fn a_dropped_reply_needs_the_owner_here_as_everywhere() {
+        let mut r: Record = serde_json::from_value(serde_json::json!({
+            "thread_id": "maple", "account": "desk", "state": "classified",
+            "verdict": {"bucket": "notify", "urgency": "week", "proposed": "reply"},
+            "reply_closed": {"task": "task-1", "how": "dropped"},
+        }))
+        .unwrap();
+        assert!(r.needs_me() && super::row(&r).needs_me);
+        r.rest.remove(mecha_core::mail_triage::reply::CLOSED);
+        assert!(!super::row(&r).needs_me);
+    }
 
     /// One table, checked both ways. A legend advertising a key the map does
     /// not answer to is worse than no legend — it teaches a keypress that

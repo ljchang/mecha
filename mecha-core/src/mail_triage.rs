@@ -1501,7 +1501,9 @@ impl TriageStore {
             if rec.state == reply::OWED || rec.rest.contains_key(reply::OWED) {
                 return Ok(Put::Skipped);
             }
-            if force && current.dropped_reply() {
+            // The owner asked again: the new verdict lands however the reply
+            // ended, and how it ended stays on the thread.
+            if force && current.rest.contains_key(reply::CLOSED) {
                 let mut next = rec.clone();
                 for key in [reply::CLOSED, SURFACED_AT, reply::PENDING] {
                     if let Some(v) = current.rest.remove(key) {
