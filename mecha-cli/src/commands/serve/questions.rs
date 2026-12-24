@@ -122,6 +122,44 @@ impl From<&Question> for Row {
     }
 }
 
+/// GET /api/asks. Only the question controls need prose on this read.
+/// A proposal or draft still has to be opened through its own review door.
+pub async fn asks(State(state): St) -> Response {
+    let outbox = state.review.outbox_root.clone();
+    let Ok(list) =
+        tokio::task::spawn_blocking(move || mecha_core::asks::Listing::read(Ok(outbox), None))
+            .await
+    else {
+        return (StatusCode::BAD_GATEWAY, "Could not read the asks.").into_response();
+    };
+    use mecha_core::asks::Board;
+    let list = if !list.needs_board() {
+        list.ordered(Board::Unread)
+    } else if state
+        .gate
+        .refusal(mecha_core::feature::Feature::Tasks)
+        .await
+        .is_some()
+    {
+        list.ordered(Board::Off)
+    } else {
+        let board = super::board::polled_board(&state).await.ok();
+        list.ordered(board.as_ref().map_or(Board::Unread, Board::Read))
+    };
+    let items: Vec<_> = list
+        .items
+        .iter()
+        .map(|a| {
+            let mut item = serde_json::json!(a);
+            if let Some(q) = a.question.as_deref() {
+                item["question"] = serde_json::json!(Row::from(q));
+            }
+            item
+        })
+        .collect();
+    Json(serde_json::json!({ "items": items, "gaps": list.gaps })).into_response()
+}
+
 /// GET /api/questions — what is waiting on you.
 ///
 /// Open items only. The history is `mecha questions list --all`, and it is
@@ -330,6 +368,38 @@ mod tests {
             resume: Default::default(),
             trigger: None,
         }
+    }
+
+    #[tokio::test]
+    async fn ask_cards_use_the_question_controls_and_lose_closed_rows() {
+        let home = crate::testenv::HomeGuard::new("ask-cards");
+        let mut state = super::super::tests::test_state();
+        state.review = Arc::new(super::super::review::ReviewState {
+            outbox_root: home.dir.join("outbox"),
+            sessions_dir: None,
+        });
+        let store = QuestionStore::open(home.dir.join("questions")).unwrap();
+        let mut q = question("crates", true);
+        q.task_id = None;
+        q.workspace = Some(home.dir.join("private-workspace"));
+        q.options = vec!["blue".into()];
+        store.put(&q).unwrap();
+        std::fs::write(home.dir.join("questions/torn.json"), "{").unwrap();
+        let read = || async {
+            let response = asks(State(state.clone())).await;
+            let bytes = axum::body::to_bytes(response.into_body(), 65536)
+                .await
+                .unwrap();
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+        };
+        let first = read().await;
+        assert_eq!(first["gaps"], serde_json::json!(["questions"]));
+        let card = &first["items"][0];
+        assert_eq!(card["kind"], "decide");
+        assert_eq!(card["question"], serde_json::json!(Row::from(&q)));
+        assert!(!card.to_string().contains("private-workspace"));
+        store.dismiss(&q.id).unwrap();
+        assert_eq!(read().await["items"], serde_json::json!([]));
     }
 
     #[tokio::test]

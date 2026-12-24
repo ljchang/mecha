@@ -16,7 +16,8 @@
   import { handedLine, notRunningLine, takeBoardNote } from './job-handoff.js';
   import Results from './Results.svelte';
   import { chatHref, PLAN_VIEW, watchTaskPlans } from './question-resume.js';
-  import { questionActions, questionState, readQuestions, RESUME_GRACE_POLLS, startTask, steerTask, stopTask, writeTask } from './run-actions.js';
+  import { askGaps, questionsOf, readAsks } from './asks.js';
+  import { questionActions, questionState, RESUME_GRACE_POLLS, startTask, steerTask, stopTask, writeTask } from './run-actions.js';
   import RunQuestion from './RunQuestion.svelte';
   // The GTD board, over `mecha tasks …` — which reaches the graph's own
   // store through its MCP surface. Nothing here confirms: every status is
@@ -90,7 +91,9 @@
   // two reads that happen to be drawn on one card. `null` until the first
   // answers, because "no questions" and "have not looked" are different
   // things and only one of them should quiet the card.
-  let questions = $state(null);
+  let asks = $state();
+  const questions = $derived(questionsOf(asks));
+  const uncertain = $derived(!asks || asks.gaps.includes('questions'));
   // **All of them, not the first.** A run can park more than one — several
   // `ask_user` calls in one turn all park — and rendering `find` left the
   // rest reachable from nowhere, which is the shape a queue grows in. The
@@ -107,19 +110,28 @@
     return (questions ?? []).filter((q) => !q.task || !known.has(q.task));
   });
 
+  let asksRequest = 0;
   async function loadQuestions() {
-    try {
-      questions = await readQuestions();
-      actions.reconcile(questions);
-    } catch (e) {
-      // Loud, not quiet. A question store that will not load looks exactly
-      // like an empty one from a blank card, and those are opposite findings
-      // — the dash-never-zero rule, on the surface where the consequence is a
-      // delegation frozen with nobody able to see why.
-      questions = null;
-      error = `questions: ${String(e?.message ?? e)}`;
-    }
+    const mine = ++asksRequest;
+    const next = await readAsks().catch(() => null);
+    if (mine !== asksRequest) return;
+    asks = next;
+    if (!uncertain) actions.reconcile(questions);
   }
+
+  // A decision can also land through Autopilot or another tab.
+  $effect(() => {
+    if (!selected && filter !== JOBS) return;
+    const refresh = () => {
+      if (!watching && document.visibilityState === 'visible') loadQuestions();
+    };
+    const timer = setInterval(refresh, 15000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  });
 
   const replies = $state(questionState());
   $effect(() => actions.attach());
@@ -165,7 +177,7 @@
   function sendComment(t) {
     const text = comments[t.id]?.trim();
     if (!text || busy) return;
-    const action = commentAction(t, questions && questionsFor(t));
+    const action = commentAction(t, uncertain ? null : questionsFor(t));
     if (action === 'steer') steer(t.id, text);
     if (action === 'start') runInBackground(t, text);
   }
@@ -805,7 +817,10 @@
   function toggle(t, i) {
     pointAt(i);
     selected = selected === t.id ? null : t.id;
-    if (selected) loadPlan(t);
+    if (selected) {
+      loadPlan(t);
+      loadQuestions();
+    }
   }
 </script>
 
@@ -834,6 +849,7 @@
       up={canOrder && i > 0 ? () => reorder(t.id, i - 1) : undefined}
       down={canOrder && i < tasks.length - 1 ? () => reorder(t.id, i + 1) : undefined}
       {setStatus} {busy} {starting} plan={planFor(t)} questions={questions && questionsFor(t)}
+      asks={asks?.items.filter(a => a.task === t.id)} refresh={loadQuestions} {uncertain}
       {actions} {preferredQuestion} review={filter === JOBS} {stopMecha} {askMecha} {runInBackground}
       source={openSource === t.id ? sources[t.id] : null} toggleSource={() => toggleSource(t)}
       draft={notes[t.id]} editNote={(text) => notes[t.id] = text}
@@ -885,6 +901,9 @@
         <button class="undo" onclick={() => (handed = null)} aria-label="dismiss">✕</button>
       </div>
     {/if}
+    {#if asks !== undefined}
+      {#each askGaps(asks) as gap}<div class="warnline">{gap}</div>{/each}
+    {/if}
     {#if data === null && !error}
       <div class="empty">reaching the graph…</div>
     {/if}
@@ -899,9 +918,9 @@
       <!-- Every read must have answered: "none waiting" while the questions
            or the results are unread is a dash shown as zero, on the one view
            that exists so a blocked delegation is never invisible. -->
-      {#if data !== null && questions === null}
+      {#if data !== null && asks === undefined}
         <div class="empty">reading the runs' questions…</div>
-      {:else if data !== null && resultCount === 0 && !tasks.length && !orphanQuestions.length && !continued.length}
+      {:else if data !== null && !uncertain && resultCount === 0 && !tasks.length && !orphanQuestions.length && !continued.length}
         <div class="empty">Nothing waiting for you.</div>
       {/if}
       {#each continued as c (c.id)}

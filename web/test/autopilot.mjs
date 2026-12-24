@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runBadge } from '../src/lib/background.js';
 import {
-  RECENT, checkSummary, alertsClosedWith, bellTargetTracker, emptyLine, finishedTitle, finishedView, hasMoreUnread, lastOutcome,
+  autopilotView, RECENT, checkSummary, alertsClosedWith, bellTargetTracker, finishedTitle, finishedView, hasMoreUnread, lastOutcome,
   pruneOpenRows, resultLine, runKey, runListUnread, runsOf, runTitle, scheduleNames, starterLabel,
 } from '../src/lib/autopilot.js';
 import { pauseSchedules, markResultRead, draftRoute, questionActions, questionState, runActions, scheduleAction, stopTask } from '../src/lib/run-actions.js';
@@ -78,6 +78,8 @@ test('unknown and future outcomes cannot pass for done in history or on a schedu
     // Outside the feed's window, or with the feed unread, the ledger's word stands.
     assert.equal(lastOutcome({ name: 'sweep', last: { at: at(999), status: 'finished' } }, { rows: [r] }), 'finished');
     assert.equal(lastOutcome({ name: 'sweep', last: { at: at(999), status: 'finished' } }, undefined), 'finished');
+    const asks = { ...r, quiet: false, conclusion: 'done' };
+    assert.equal(lastOutcome({ name: 'sweep', last: { at: r.finished_at, status: 'nothing to report' } }, { rows: [asks] }), 'nothing to report');
   }
 });
 
@@ -450,19 +452,6 @@ const attempt = (name, n, conclusion = 'done', extra = {}) => ({
   kind: 'trigger', state: 'done', started_at: stamp(n), finished_at: stamp(n + 1), name, conclusion, ...extra,
 });
 
-test('empty sections share one line and never claim an all-clear on a partial read', () => {
-  const empty = runsOf(feed(), [], bell());
-  assert.equal(emptyLine(empty), 'Nothing needs you. Nothing is running.');
-  assert.equal(emptyLine({ ...empty, running: [{}] }), 'Nothing needs you.');
-  assert.equal(emptyLine({ ...empty, needs: [{}] }), 'Nothing is running.');
-  assert.equal(emptyLine({ ...empty, needs: [{}], running: [{}] }), '');
-  const partial = runsOf({}, null, null);
-  assert.match(emptyLine(partial), /could not check/i);
-  assert.doesNotMatch(emptyLine(partial), /nothing/i);
-  assert.equal(emptyLine({ ...partial, needs: [{}] }), 'Running could not be checked.');
-  assert.equal(emptyLine({ ...partial, needs: [{}], running: [{}] }), '');
-});
-
 test('only the same trigger folds, across intervening names, sessions and manual starts', () => {
   const tasks = ['a', 'b'].map(task => ({ kind: 'task', name: 'lamps', task, state: 'done', conclusion: 'done' }));
   const follow = ['a', 'b'].map(workflow => ({ kind: 'follow_up', name: 'lamps', workflow, state: 'done', conclusion: 'done' }));
@@ -584,4 +573,46 @@ test('a check span describes silence separately from the last run', () => {
   const job = { timezone: 'UTC', unchanged: { count: 14, since: '10:00', last: '11:05' }, last: { status: 'failed' } };
   assert.equal(checkSummary(job, (at, tz) => at + ' ' + tz), 'Checked 14 times since 10:00 UTC, last at 11:05 UTC, nothing changed.');
   assert.equal(lastOutcome(job, null), 'failed');
+});
+
+
+test('Needs you counts each open record once and puts unread failures below the asks', () => {
+  const q = { id: 'q', task: 'a', question: 'Untrusted words' };
+  const failed = { ...schedule(2, 'failed'), state: 'failed', summary: 'Private summary' };
+  const draft = { ...schedule(3, 'needs-you'), session: 'fog' };
+  const notices = bell(alert(parked), alert(failed), alert(draft));
+  const body = feed([parked, failed, draft]);
+  const items = [
+    { source: 'question', id: 'q', task: 'a', name: 'Same', question: q },
+    { source: 'job', id: 'q', task: 'a', name: 'Same' },
+    { source: 'browse', id: 'q', task: 'b', name: 'Same' },
+    { source: 'draft', id: 'q', session: 'fog', schedule: draft.name },
+  ];
+  const view = autopilotView(body, { items, gaps: [] }, notices);
+  assert.deepEqual(view.groups.map(g => [g.key, g.rows.length]), [['task:a', 2], ['task:b', 1], ['draft:q', 1]]);
+  assert.equal(view.lead, '4 things waiting on you and 1 run to check.');
+  assert.equal(view.count, 5);
+  assert.equal(view.checks[0].key, runKey(failed));
+  assert.equal(view.targets.get(runKey(parked)), 'question:q');
+  assert.equal(view.targets.get(runKey(draft)), 'draft:q');
+  const closed = autopilotView(body, { items: [], gaps: [] }, notices);
+  assert.equal(closed.count, 1);
+  assert.equal(closed.groups.length, 0);
+  assert.equal(closed.targets.size, 0);
+});
+
+test('a partial list never says nothing waits', () => {
+  const view = autopilotView(feed(), { items: [], gaps: ['drafts'] }, bell());
+  assert.match(view.gaps.join(' '), /drafts/);
+  assert.doesNotMatch(view.lead, /Nothing waits/);
+  assert.equal(autopilotView(feed(), { items: [], gaps: [] }, bell()).lead, 'Nothing waits for you.');
+});
+
+test('a failed follow-up keeps model words out of Needs you headings and counts', () => {
+  const row = { kind: 'follow_up', workflow: 'wake-3', name: 'Private words',
+    state: 'failed', conclusion: 'failed', mail_title: 'Private subject' };
+  const view = autopilotView(feed([], [], [row]), { items: [], gaps: [] }, bell(alert(row)));
+  assert.equal(view.checks.length, 1);
+  assert.doesNotMatch(view.lead + runTitle(view.checks[0]), /Private/);
+  assert.equal(view.checks[0].mail_title, null);
 });

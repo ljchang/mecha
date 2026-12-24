@@ -7664,7 +7664,7 @@ That keeps the model's words out of listings, Activity and the bell.
 a parked run. An unknown `By` displays as `unassigned`, while
 `ProposedPlan::parse` checks tool input strictly. `mecha questions show`
 prints the steps and open questions after warning about untrusted or
-unknown sources. On the web, only an open task card shows them, in
+unknown sources. On the web, Needs you and the open task card show them in
 **What mecha wrote**. `proposalGate` requires a
 tap after a warning if outside content was present or the source is
 unknown. Revealing one question never reveals the next. The owner
@@ -10605,7 +10605,7 @@ Answers stay in Review, stops on the board card and dismissals on the
 workflow card.
 
 **Autopilot shares the actions as well as the feed** (`AUTOPILOT-DESIGN.md`
-§8). `runsOf` joins the open questions to the run rows and the shell's
+§8). `autopilotView` uses `runsOf` to match open asks to run rows and the shell's
 notification listing. Reading an alert never closes a question, and a
 stale alert cannot reopen one. Questions outlive the seven-day window.
 `RunQuestion.svelte` and `questionActions` keep the warning, the typed
@@ -10622,7 +10622,8 @@ Jobs hides next times without changing `enabled`. Run now and Run again
 both use `mecha trigger run` and stay available (§Triggers).
 
 **A quiet scheduled run is already read.** `RunRecord::is_quiet` requires
-the exact trimmed token and a clean `Done`. `background::trigger_row` carries
+the exact trimmed token, a clean `Done` and no ask section.
+`background::trigger_row` carries
 that fact to `results::History::result` and the web app. The row has
 state `done`, no question and no interrupting conclusion, so `runsOf`
 puts it in Finished, where `resultLine` says “nothing to report”.
@@ -10795,6 +10796,46 @@ prefix and a UUID, directories only, never a symlink).
 Entries are counted, not files: a rendered bundle is a directory. The producer
 directory itself is never removed — an empty one is a directory, not an absence,
 and deleting it would just make tomorrow's run recreate it.
+
+## Asks
+
+`asks::Listing` reads questions, drafts and proposed jobs, follow-ups
+and browses on demand (work manager §5, W5 and W9). Only the original
+store can settle an ask. Holding a second copy would let a stale alert
+reopen a decision after the owner answered elsewhere. A read error
+leaves the good records in place and names the gap. A missing taint
+snapshot keeps the warning. `do` has no producer yet.
+
+A chat can outlive its run. Match the session id and bound it by the
+schedule or workflow timestamps. A task's mail route records the task
+directly. For other task drafts a workflow alone proves too little.
+An interactive turn can claim that workflow, and refreshing it links
+every draft in the chat. A staged unattended task notice within the
+same run supplies the missing evidence. Its read bit has no bearing.
+Old drafts with no surviving evidence stay in Drafts. The current
+schedule supplies its own run record before the ledger append.
+
+Only the host reads the board. Join by task id, with a unique board
+session as a fallback for a proposal. Sort overdue tasks first, then
+by due date, then stopped runs, then other asks. The oldest ask breaks
+ties and sets the position of the whole task group. `/api/asks` adds
+only the existing question card fields. `AskRow` shares the plan gate
+and answer actions with the task card. Draft and proposal review still
+read the full original item through their own routes. Runs to check
+remain a separate group. Reading this list never marks an alert read.
+
+`trigger::delivery` runs after settlement. With `list_asks` on, it
+appends at most ten lines of kind, task or schedule name and age, plus
+the count and any remainder. A count over partial records is a lower
+bound. Only the rendered delivery section travels with the run for
+Results and `show --last`. The transcript, prompt and next run's carry
+never receive it. An otherwise quiet answer with open asks still
+delivers. Its token remains recorded so the carry skips it, and its
+conclusion still governs the bell.
+
+`closed_over_three_days` uses the original opening and decision times
+for settled records. A missing or reversed interval is a gap. Open
+records never enter that count.
 
 ## Notifications
 

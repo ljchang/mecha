@@ -147,6 +147,8 @@ pub(super) struct RunRow {
     pub retry_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask_briefing: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub checking: bool,
     /// The session id *Open chat* resumes (`#chat/<id>`) — never a chat key,
@@ -236,6 +238,7 @@ impl RunRow {
             finished_at: None,
             retry_at: None,
             quiet: false,
+            ask_briefing: None,
             checking: false,
             session: None,
             question: None,
@@ -328,7 +331,7 @@ async fn task_section(state: &super::WebState, now: DateTime<Utc>) -> Section<Ru
     {
         return Section::error(off.sentence());
     }
-    let board = match super::board::read_board(state).await {
+    let board = match super::board::polled_board(state).await {
         Ok(board) => board,
         Err(e) => return Section::error(format!("{e:#}")),
     };
@@ -664,6 +667,7 @@ pub(super) fn trigger_row(
     row.question = r.question_id.clone();
     row.taint = trigger_taint(r, sessions);
     row.quiet = r.is_quiet();
+    row.ask_briefing.clone_from(&r.ask_briefing);
     row.summary = first_line(&r.summary);
     row.detail = detail;
     if state == RunState::Waiting {

@@ -71,6 +71,7 @@ pub(super) struct Job {
     pub timezone: String,
     pub enabled: bool,
     pub carry_last_answer: bool,
+    pub list_asks: bool,
     pub check: Option<ScheduleCheck>,
     pub check_status: Option<String>,
     pub unchanged: Option<CheckSummary>,
@@ -142,6 +143,7 @@ pub(super) fn kept_fields(t: &Trigger) -> Vec<String> {
         timezone: _,
         enabled: _,
         carry_last_answer: _,
+        list_asks: _,
         check: _,
         // Shown on the job in their own words (`permission`, `tools`).
         permission_mode: _,
@@ -301,6 +303,7 @@ fn job_of(
         timezone: t.tz(fallback).to_string(),
         enabled: t.enabled,
         carry_last_answer: t.carry_last_answer,
+        list_asks: t.list_asks,
         check: t.check.clone(),
         check_status: crate::commands::trigger::check_status(store, t, t.tz(fallback)),
         unchanged: scheduled.and_then(|r| {
@@ -337,7 +340,7 @@ fn job_of(
         running,
         running_unknown,
         last: last.map(|r| Last {
-            status: if r.is_quiet() {
+            status: if r.said_nothing() {
                 "nothing to report"
             } else {
                 status_word(r.status)
@@ -501,6 +504,7 @@ pub struct SaveBody {
     /// Absent keeps the file's, as `enabled` does.
     #[serde(default)]
     pub carry_last_answer: Option<bool>,
+    pub list_asks: Option<bool>,
     // Older clients omit both. Only explicit removal clears a check.
     pub check: Option<ScheduleCheck>,
     #[serde(default)]
@@ -537,6 +541,9 @@ pub(super) fn apply(t: &mut Trigger, body: &SaveBody, fallback: Option<Tz>) -> R
     t.timezone = Some(tz.to_string());
     if let Some(on) = body.enabled {
         t.enabled = on;
+    }
+    if let Some(on) = body.list_asks {
+        t.list_asks = on;
     }
     if let Some(carry) = body.carry_last_answer {
         t.carry_last_answer = carry;
@@ -924,6 +931,7 @@ mod tests {
             timezone: Some("Europe/London".into()),
             enabled: Some(false),
             carry_last_answer: Some(true),
+            list_asks: Some(true),
             check: None,
             clear_check: false,
         }
@@ -988,6 +996,7 @@ mod tests {
         assert_eq!(t.timezone.as_deref(), Some("Europe/London"));
         assert!(!t.enabled);
         assert!(t.carry_last_answer);
+        assert!(t.list_asks);
         // Kept as the file had them:
         assert_eq!(t.notify.as_deref(), Some("notify-send"));
         assert_eq!(t.tools, ["mail__mail_recent"]);
@@ -1002,9 +1011,11 @@ mod tests {
         let mut b = body("0 7 * * *");
         b.enabled = None;
         b.carry_last_answer = None;
+        b.list_asks = None;
         let mut paused = Trigger::new("brief", "0 7 * * *".parse().unwrap(), "old");
         paused.enabled = false;
         paused.carry_last_answer = true;
+        paused.list_asks = true;
         apply(&mut paused, &b, None).unwrap();
         assert!(
             !paused.enabled,
@@ -1015,6 +1026,7 @@ mod tests {
             "nor turn off carrying by omission"
         );
 
+        assert!(paused.list_asks);
         let kept = kept_fields(&t);
         for want in [
             "a notify command",
@@ -1523,6 +1535,24 @@ echo '{"Ok":[{"text":"'"$n"'","tools":[],"taint":{"private":false,"untrusted":fa
         t.check.as_mut().unwrap().program = "'seven'".into();
         store.save(&t, false).unwrap();
         assert!(get("/api/jobs").await["jobs"][0]["check_status"].is_null());
+    }
+
+    #[tokio::test]
+    async fn a_quiet_answer_delivered_with_the_asks_still_said_nothing_on_its_job() {
+        let _home = crate::testenv::HomeGuard::new("jobs-quiet-asks");
+        let store = TriggerStore::open_default().unwrap();
+        let t = Trigger::new("sweep", "@daily".parse().unwrap(), "Look");
+        store.save(&t, false).unwrap();
+        let mut r = RunRecord::started("sweep", Some(Utc::now()), false);
+        r.tool_denied = Some(0);
+        r.session_id = Some("quiet".into());
+        r.record_quiet_token(mecha_core::conclusion::QUIET_TOKEN);
+        assert!(r.is_quiet(), "the fixture is a quiet run");
+        r.ask_briefing = Some("1 thing waiting on you".into());
+        assert!(!r.is_quiet(), "and is delivered with the asks");
+        store.append_run(&r).unwrap();
+        let jobs = get("/api/jobs").await;
+        assert_eq!(jobs["jobs"][0]["last"]["status"], "nothing to report");
     }
 
     #[tokio::test]

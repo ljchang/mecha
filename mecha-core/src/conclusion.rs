@@ -442,7 +442,7 @@ impl RunRecord {
     /// the model emits, and an injection that makes it answer with the
     /// token would otherwise switch off the delivery, the bell and the
     /// unread result. Such a run says what it found in words.
-    pub fn is_quiet(&self) -> bool {
+    pub fn said_nothing(&self) -> bool {
         self.quiet_token == Some(true)
             && !self.manual
             && !self.taint.untrusted
@@ -450,6 +450,13 @@ impl RunRecord {
             && self.tool_denied == Some(0)
             && self.blocked_sends == 0
             && self.ending_in(None).conclusion == Conclusion::Done
+    }
+
+    /// Nothing to deliver either: the run said nothing and the harness had
+    /// no asks to add. For what the *answer* was, ask [`Self::said_nothing`],
+    /// or the bare token reaches a screen.
+    pub fn is_quiet(&self) -> bool {
+        self.said_nothing() && self.ask_briefing.is_none()
     }
 
     /// A trigger starts its own session. Any resumed turn belongs to the

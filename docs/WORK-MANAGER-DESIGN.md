@@ -1112,6 +1112,9 @@ that design, it says so, and it is built once.
    bell is the channel (W5); the briefing only lists what is still open
    (W9). This is the Needs you section
    of the Autopilot design's step 5, and Pause all.
+   **2026-12-23.** Autopilot, task cards and `mecha asks` read the open
+   stores together. Schedules can add the list at delivery with
+   `list_asks`. The bell keeps its rules. No source produces `do` yet.
 8. **Reply owed.**
 9. **Projects**: create, rank, label by structure, the project's view,
    the checklist layout. With them, the `list-item` shape, and the log

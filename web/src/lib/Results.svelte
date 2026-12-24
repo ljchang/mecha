@@ -133,9 +133,10 @@
         <p>its answer is in the chat it was proposed in.</p>
       {:else if c.resumed}
         <p>it asked you a question and went on as your turn in its chat. The answer and any drafts are there.</p>
-      {:else if c.state !== 'failed'}
+      {:else if c.state !== 'failed' && !c.ask_briefing}
         <p class="note">no answer could be read from this run's transcript.</p>
       {/if}
+      {#if c.ask_briefing}<div class="briefing">{c.ask_briefing}</div>{/if}
       {#if c.drafts_error}
         <p class="hazard">its drafts could not be read: {c.drafts_error}</p>
       {/if}
@@ -169,6 +170,7 @@
   h3 { font-size: 14px; margin: 0; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
   p { margin: 0; font-size: 12.5px; color: var(--text-muted); line-height: 1.5; overflow-wrap: anywhere; }
   .hazard { color: var(--hazard); }
+  .briefing { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
   .answer { font-size: 14px; line-height: 1.55; border-left: 2px solid var(--accent-900); padding-left: 12px; overflow-wrap: anywhere; }
   .drafts { display: flex; flex-direction: column; gap: 3px; font-family: var(--mono); font-size: 11px; color: var(--text); }
   .dlabel { color: var(--text-muted); }

@@ -1,3 +1,4 @@
+import { askGroups, askGaps, askKey, needsLine, questionsOf } from './asks.js';
 import { runBadge, runState, sectionOf } from './background.js';
 import { conclusionOf, shown } from './notifications.js';
 import { isHarnessMailName } from './task-view.js';
@@ -58,13 +59,6 @@ export function finishedTitle(row) {
 
 export function scheduleNames(rows) {
   return [...new Set(rows.filter(r => r.kind === 'trigger' && r.name).map(r => r.name))].sort();
-}
-
-export function emptyLine({ needs, running, gaps, lead }) {
-  // A feed that could not be read says nothing about what is running:
-  // an empty list from it is unknown, never "nothing".
-  if (gaps.length) return needs.length ? (running.length ? '' : 'Running could not be checked.') : lead;
-  return [!needs.length && 'Nothing needs you.', !running.length && 'Nothing is running.'].filter(Boolean).join(' ');
 }
 
 // A target can arrive before its run. Once found, a missing poll or a
@@ -297,7 +291,8 @@ export function lastOutcome(job, triggers) {
   const last = job.last;
   const run = triggers?.rows?.find((r) => r.name === job.name && r.state !== 'running' &&
     (last.session ? r.session === last.session : (r.finished_at ?? r.started_at) === last.at));
-  if (run) return run.quiet ? 'nothing to report' : runBadge(run).word;
+  // A quiet answer delivered with what waits on the owner is not a quiet run.
+  if (run) return run.quiet || last.status === 'nothing to report' ? 'nothing to report' : runBadge(run).word;
   // No matching run: it is older than the feed's window, or the feed could
   // not be read. The ledger's own word is what Jobs shows and is all that
   // is known. It accounts for the slot and says nothing of how it went.
@@ -323,4 +318,32 @@ export function alertsClosedWith(notices, question) {
 export function checkSummary(job, format) {
   const { count, since, last } = job.unchanged;
   return `Checked ${count} ${count === 1 ? 'time' : 'times'} since ${format(since, job.timezone)}, last at ${format(last, job.timezone)}, nothing changed.`;
+}
+
+// Runs retain their own history and bell links. Only the open stores can
+// supply an answerable row. An old draft alert cannot resurrect a draft.
+export function autopilotView(body, list, notices, boardOn) {
+  const questions = questionsOf(list);
+  const runs = runsOf(body, questions, notices, boardOn);
+  const gaps = [...runs.gaps, ...askGaps(list)];
+  const items = list?.items ?? [];
+  const groups = askGroups(items);
+  const targets = new Map();
+  const checks = [];
+  for (const row of runs.needs) {
+    if (row.questions.length) {
+      targets.set(row.key, 'question:' + row.questions[0].id);
+    } else if (row.conclusion === 'needs-you' && row.state !== 'waiting') {
+      const draft = items.find(a => a.source === 'draft' && a.session && a.session === row.session &&
+        (a.task ? a.task === row.task : a.schedule ? a.schedule === row.name : row.kind === 'follow_up'));
+      if (draft) targets.set(row.key, askKey(draft));
+      runs.finished.push(row);
+    } else {
+      // A follow-up's name and a mail subject are prose, never headings here.
+      checks.push({ ...row, name: finishedTitle(row), mail_title: null });
+    }
+  }
+  const count = items.length + checks.length;
+  return { ...runs, groups, checks, targets, count, gaps,
+    lead: needsLine(items.length, checks.length, gaps.length > 0) };
 }
