@@ -3,7 +3,7 @@
   import { replyLabel } from './mail-desk.js';
   import { openTaskCard } from './question-resume.js';
 
-  let { row, reload } = $props();
+  let { row, reload, desk = false } = $props();
   function focusField(node) { node.focus(); }
   const reply = $derived(row.reply_owed);
   let editing = $state(false);
@@ -12,6 +12,12 @@
   let due = $state('');
   let busy = $state(false);
   let error = $state('');
+
+  export function open() {
+    if (editing || busy || reply) return;
+    line = row.reply_line;
+    editing = true;
+  }
 
   async function act(verb) {
     if (busy) return;
@@ -35,6 +41,7 @@
   }
 </script>
 
+{#if !desk || reply || editing}
 <div class="after" data-own-keys>
   {#if reply}
     <div><strong>{replyLabel(reply)}</strong>{#if reply.due} · due {reply.due}{/if}</div>
@@ -66,11 +73,12 @@
       <button type="submit" disabled={busy || !line.trim()}>Save</button>
       <button type="button" disabled={busy} onclick={() => { editing = false; error = ''; }}>Cancel</button>
     </form>
-  {:else}
-    <button onclick={() => { line = row.reply_line; editing = true; }}>Reply after…</button>
+  {:else if !desk}
+    <button onclick={open}>Reply after…</button>
   {/if}
   {#if error}<div role="alert">{error}</div>{/if}
 </div>
+{/if}
 
 <style>
   .after { margin-block: 10px; overflow-wrap: anywhere; }

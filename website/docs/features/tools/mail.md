@@ -670,6 +670,7 @@ label argument would put `spam` inside a verb that reads as harmless.
 ### When work comes first
 
 Choose **Reply after…** on a classified, parked or drafted thread.
+On the desk it's beside **Reply**. You can also press `w`.
 Ignored, dismissed and already acted-on threads do not offer it. Keep the suggested
 line or write what you need to do first. Choose **Me**, **mecha** or
 **Both**, add a date if you want one and save. **Reply owed** shows who
@@ -691,6 +692,45 @@ or discards a draft.
 
 If Mail cannot read the link, choose **Drop reply** to release it. If
 Mail cannot identify the task, it leaves the board unchanged.
+
+### Plan work beside an email
+
+Open a thread in **Mail** and choose **Plan this**. If mecha offers to
+help, **Not now** clears the offer. You can still plan later.
+
+You can see when mecha is reading the thread, looking in your mail
+or writing the plan. Reloading the page keeps the same conversation.
+**Stop** interrupts the current turn. Send a message to continue.
+
+The preview appears under a warning. Look at
+the whole address for each recipient, including anyone mecha suggests
+asking for help. A sender can influence the plan.
+
+Suppose someone asks for a paper and its data. The preview might show
+**paper · mecha will look** and **data link · you**. Type “The other
+study, the one about sound” beside it and choose **Send**. This sends
+your words to the planning chat only. The
+preview changes in place. Tap a **you** blank to fill it. A blank
+marked with someone's answer depends on a message shown under
+**People to ask**.
+
+If mecha drafts a yes to a request you haven't accepted, check its
+first question. Tap an answer to send those words in chat or type
+your own. Nothing is selected for you. Check any dates and promises
+in the preview before agreeing.
+
+Use **Edit** to change the wording, addresses, requests or steps. Save
+your changes. A later suggestion keeps a field you edited and tells
+you if it tried to change it. Expand **Steps** to check who does what.
+
+Drag the top edge to resize the plan. On a phone it fills the screen,
+with the brief above the conversation. Choose **Thread** to go back.
+Use **Open plan** on the same thread to pick up on another device.
+
+**Agree** saves the brief and uses the thread's open task, including
+one from **Reply after…**. If necessary, it creates a task. It leaves
+any reply owed in place. Starting work from a brief comes later.
+Nothing is sent or put in Drafts.
 
 ### Reviewing drafts
 

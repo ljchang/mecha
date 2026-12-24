@@ -4,6 +4,7 @@
   import { conclusionOf } from './notifications.js';
   import { chatHref } from './question-resume.js';
   import { closed, columnOf, commentAction, planGate, planReveal, planSummary, running, stateOf, COLUMNS, taskTitle, readingOf, waitOf, sentDraftText, SHAPES } from './task-view.js';
+  import CommentBox from './CommentBox.svelte';
   import AskRow from './AskRow.svelte';
   import { askKey } from './asks.js';
   import RunQuestion from './RunQuestion.svelte';
@@ -380,14 +381,7 @@
           {@const steer = action === 'steer'}
           <label>
             {steer ? 'Steer the live run' : 'Start a background run with this instruction'}
-            <textarea aria-label="Comment" rows="2" value={comment} disabled={locked}
-              oninput={(e) => editComment(e.currentTarget.value)}
-              onkeydown={(e) => {
-                if (steer && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-                  e.preventDefault();
-                  if (!e.repeat) send();
-                }
-              }}></textarea>
+            <CommentBox value={comment} edit={editComment} {send} {action} disabled={locked} />
           </label>
           <div class="actions">
             {#if !steer && !comment.trim()}
@@ -460,7 +454,6 @@
   h3 { font: 600 13px var(--sans); color: var(--text); margin: 0 auto 0 0; }
   textarea, select { font: 14px var(--sans); color: var(--text); background: var(--surface); border: 1px solid var(--accent-900); border-radius: var(--radius); padding: 8px; min-height: 40px; max-width: 100%; }
   textarea { width: 100%; resize: vertical; line-height: 1.45; }
-  label textarea { display: block; margin-top: 8px; }
   .actions span { margin-right: auto; font-size: 12px; }
   .now, .statusbtn[aria-pressed=true] { color: var(--accent-100); background: var(--accent-900); border-color: var(--accent-500); }
   .warnline { font-size: 13px; color: var(--hazard); }

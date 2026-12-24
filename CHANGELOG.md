@@ -919,6 +919,14 @@ Records these wrote still load.
   before sending if a linked draft still shows a blank from its brief.
   The draft stays editable. Doctor names work items it cannot read.
 
+- **Plan work beside a mail thread.** Choose **Plan this** to work out
+  the reply itself, with its missing details and steps, in a recorded
+  conversation. See what mecha is doing, stop it, tap a suggested answer,
+  or edit the plan directly. **Agree** saves it with one mail task.
+  Nothing starts or goes to Drafts. **Reply after…** joins the desk
+  actions with shortcut `w`.
+
+
 ## [0.1.25] - 2026-12-11
 
 ### Changed

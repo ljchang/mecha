@@ -2999,10 +2999,22 @@ impl Agent {
         cfg: AgentConfig,
         model: Option<String>,
     ) -> Result<Self> {
+        Self::new_shared(Arc::from(provider), registry, approver, ctx, cfg, model)
+    }
+
+    /// A new tool surface and context on an already admitted connection.
+    pub fn new_shared(
+        provider: Arc<dyn Provider>,
+        registry: Registry,
+        approver: Arc<dyn Approver>,
+        ctx: ToolCtx,
+        cfg: AgentConfig,
+        model: Option<String>,
+    ) -> Result<Self> {
         let model = model.unwrap_or_else(|| provider.default_model().to_string());
         let system = cfg.resolve_system_prompt()?;
         Ok(Agent {
-            provider: Arc::from(provider),
+            provider,
             registry,
             cx: Arc::new(RunContext::new(ctx, approver)),
             cfg,

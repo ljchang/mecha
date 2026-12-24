@@ -30,6 +30,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod planning;
 mod store;
 pub use store::{Act, Store};
 #[cfg(test)]
@@ -44,6 +45,7 @@ macro_rules! words {
     };
 }
 words!(Offer {
+    Manual,
     Made,
     Shown,
     Taken,
@@ -228,6 +230,13 @@ pub struct Item {
     pub status: Status,
     pub planning_session: Option<String>,
     pub proposed: Option<Brief>,
+    /// The model's proposal stays intact for comparison at agreement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    edited: Option<Brief>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    protected: Vec<Field>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<Field>,
     pub approved: Option<Brief>,
     pub changed_fields: Vec<Field>,
     /// How many times the planning conversation replaced its proposal.
@@ -544,6 +553,23 @@ pub enum Reason {
 }
 
 impl Item {
+    /// Compare the exact wire form, including address spelling and labels.
+    pub fn version(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let bytes = serde_json::to_vec(&(
+            &self.item_id,
+            &self.planning_session,
+            self.status,
+            self.revisions,
+            self.brief(),
+        ))
+        .expect("brief fields serialize");
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
     pub fn taint(&self) -> crate::agent::Taint {
         self.armed
     }
@@ -551,8 +577,11 @@ impl Item {
         self.pending.len()
     }
 
-    fn brief(&self) -> Option<&Brief> {
-        self.approved.as_ref().or(self.proposed.as_ref())
+    pub fn brief(&self) -> Option<&Brief> {
+        self.approved
+            .as_ref()
+            .or(self.edited.as_ref())
+            .or(self.proposed.as_ref())
     }
 
     /// Look up the citation independently for the named blank. The lookup

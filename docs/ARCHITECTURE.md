@@ -10864,14 +10864,46 @@ and deleting it would just make tomorrow's run recreate it.
 ## Work agreed beside a mail thread
 
 `work_brief` holds one item per account and thread, as a file of its own
-under `~/.mecha/work-briefs/` (`WORK-MANAGER-DESIGN.md` §9.1). Nothing
-reads it to act yet.
+under `~/.mecha/work-briefs/` (`WORK-MANAGER-DESIGN.md` §9.1). The
+web row stops at agreement.
+
+- **Triage observes the committed state.** `observe_mail` records even
+  an unseen offer or its expiry. It does no graph I/O. The mounted row
+  reports shown after drawing the open thread. Read-ahead cannot do so.
+  A manual plan adds no offer events.
+- **Resume through Mail.** A recorded Web session has a dedicated
+  `plan-<session>` workspace. Ordinary chat must never resume it with
+  ordinary tools. `planning::agent` uses the bound provider with a fresh
+  registry, no automatic recall, grants or outbox. The first proposal
+  requires the successful external read of that exact thread and both
+  legs of taint. A carried brief arms the transcript before its prompt.
+- **The page observes a planning turn.** The server tracks the worker
+  through shutdown. `LivePlans` maps the session to a fresh run id, a
+  cancellation handle and fixed words selected by tool name. A stale
+  Stop cannot cancel a later turn. Completion and interruption come
+  from the recorded outcome at the end of the transcript.
+- **Suggestions belong to one question.** `planning::answers` checks
+  the latest turn for an accepted proposal with a matching tool result.
+  The proposed answers stay outside the brief. Only a tap submits the
+  visible text through the same owner change path as typing.
+- **Approve the version on screen.** The version includes labels even
+  though address identity ignores them. Owner edits protect whole fields
+  across revisions. Merging by position could put an edited message on
+  the wrong person after a deletion. Validate the merged brief too.
+- **One capture at a time per mail pointer.** Mail capture, Reply after
+  and Agree share a nonblocking ticket. A page poll can suggest an
+  association. Only a fresh board lookup can authorize creation. A
+  partial miss or a mismatched link stops agreement. The separate
+  planning ticket serializes owner turns across devices. Neither ticket
+  holds the work store writer during model or graph calls.
 
 - **One door writes** (`Store::apply`). It takes an act, not a record, and
   validates the whole item before it saves. A refusal names the field and
   its limit. A provider's id never becomes a path.
 - **Nothing skips approval.** A proposal may be replaced by the same
   conversation until the owner approves one. After that the brief is fixed.
+  Ending the work retains it because a staged draft can still be sent
+  later and can refer to the item by task alone.
 - **The armed mark can only arm.** Missing, false and unreadable all read
   as private and untrusted.
 - **A blank is filled only from the source it names** (`verify_fill`), and
@@ -10879,7 +10911,7 @@ reads it to act yet.
   wrote that.
 - **A release fails closed.** `check_release` refuses a mail draft whose
   body or subject still shows one of its item's blanks, and refuses when
-  an item that may own the draft cannot be read. Mail with no `{{` in it
+  any item cannot be read, since whose draft it is is then unknown. Mail with no `{{` in it
   is never looked up. `mecha doctor` names each item that would do this.
 - **The graph gets ids and closed words.** Events wait in the item until
   the graph acknowledges each one, and go only to a graph that says it

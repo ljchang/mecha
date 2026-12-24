@@ -120,6 +120,12 @@ export const library = {
 // --- mail ----------------------------------------------------------------
 
 export const mail = [
+  {
+    thread_id: 'thr-paper', handle: 'paper', account: 'work', from: 'tavi@example.test', from_name: 'Tavi Moss',
+    subject: 'Hyper study · preprint and data', summary: 'Asks for the preprint and a data link.',
+    date: '2026-12-23T10:05:00Z', needs_me: true, urgency: 'now', state: 'classified',
+    bucket: 'respond', proposed: 'reply', tags: ['research'], reply_line: 'Check what can be shared',
+  },
   // The shape `/api/mail` serves (`serve/mail.rs`'s `Row`): the store's
   // state and the classifier's bucket and proposal, which is what the desktop
   // desk sorts into lanes and what Enter accepts.
@@ -394,6 +400,10 @@ export function calendarMonth(month, now = Date.now()) {
 }
 
 export const mailRead = {
+  'thr-paper': {
+    subject: 'Hyper study · preprint and data', meta: 'Tavi Moss <tavi@example.test> · work · 2026-12-23',
+    body: 'Hi! Could you send Sora’s preprint and data?\nI mean the Hyper study.\nThanks, Tavi',
+  },
   // The demo reply's thread as it is *now*: the two messages the draft was
   // written from, and one that arrived while it waited in the outbox — so
   // the outbox's reread has something to find.

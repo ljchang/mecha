@@ -116,6 +116,7 @@ pub struct ChatState {
     /// route of the assistant's can reach one (`persona_chat`).
     pub(super) personas: Arc<super::persona_chat::PersonaChats>,
     pub(super) stopping: tokio_util::sync::CancellationToken,
+    pub(super) plans: super::work_row::LivePlans,
     pub(super) runs: tokio_util::task::TaskTracker,
     /// The assistant chats' background jobs (`late`): a picture drawn past
     /// the turn that asked for it. Kept chats only — an incognito one keeps
@@ -755,6 +756,7 @@ impl ChatState {
                     )),
             ),
             stopping: Default::default(),
+            plans: Default::default(),
             runs: Default::default(),
             jobs: super::late::Jobs::marked("chat")?,
             #[cfg(test)]
@@ -768,6 +770,7 @@ impl ChatState {
     pub async fn stop(&self) {
         let mut sessions = self.sessions.lock().await;
         self.stopping.cancel();
+        self.plans.shutdown();
         #[cfg(feature = "memory-prototype")]
         for slot in sessions.values() {
             if let ChatSlot::Memory(memory) = slot {
@@ -3353,6 +3356,9 @@ fn ensure_session_as<'a>(
         let recorded = init.resume_from.as_deref().and_then(|id| {
             let path = Session::find(&chat.sessions_dir, id).ok()?;
             let (meta, convo) = Session::load(&path).ok()?;
+            if super::work_row::owns(&meta) {
+                return None;
+            }
             // Asked wherever a task is being opened. A task record with no
             // id cannot show the transcript is its own, and that is a no.
             if let Some(task) = init.task.as_ref() {
@@ -7882,6 +7888,9 @@ fn resume_locked(
         Ok(x) => x,
         Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}\n"))),
     };
+    if super::work_row::owns(&meta) {
+        return Err((StatusCode::CONFLICT, "Continue this plan in Mail.".into()));
+    }
     // The recorded jail, re-proved: a transcript names the workspace its
     // tool calls resolved against, and continuing it anywhere else would be
     // the outbox's wrong-bytes release through another door. Still checked
@@ -9376,6 +9385,7 @@ pub(super) fn test_chat() -> Arc<ChatState> {
         memory_test_hooks: Default::default(),
         personas: Arc::new(super::persona_chat::PersonaChats::for_tests()),
         stopping: Default::default(),
+        plans: Default::default(),
         runs: Default::default(),
         jobs: Default::default(),
         test_roots: vec![test_guard],
@@ -10216,6 +10226,7 @@ fn test_chat_assembled(
         memory_test_hooks: Default::default(),
         personas: Arc::new(personas),
         stopping: Default::default(),
+        plans: Default::default(),
         runs: Default::default(),
         jobs: Default::default(),
         test_roots: vec![test_guard],
@@ -11677,6 +11688,7 @@ mod wake_tests {
             memory_test_hooks: Default::default(),
             personas: Arc::new(super::super::persona_chat::PersonaChats::for_tests()),
             stopping: Default::default(),
+            plans: Default::default(),
             runs: Default::default(),
             jobs: Default::default(),
             test_roots: vec![test_guard],

@@ -27,6 +27,7 @@
 // asks the ROUTES table below whether every endpoint the app reaches is
 // answered, and fails the docs build when one is not.
 
+import { work } from './work.js';
 import * as fx from './fixtures.js';
 import { canOffer, defaultLane } from '../lib/task-view.js';
 
@@ -136,6 +137,7 @@ export const ROUTES = [
   })],
 
   ['GET', /^\/api\/mail$/, () => fx.mail],
+  ['POST', /^\/api\/mail\/work$/, (_url, _matches, init) => work(JSON.parse(init.body))],
   ['GET', /^\/api\/mail\/inbox$/, () => fx.mailInbox],
   ['GET', /^\/api\/mail\/calendars$/, () => fx.mailCalendars],
   // Any month: the demo's events are in the reader's current week.

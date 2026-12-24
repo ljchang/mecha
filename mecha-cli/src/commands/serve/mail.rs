@@ -686,7 +686,11 @@ pub async fn act(State(state): St, Json(body): Json<ActBody>) -> Response {
     let account = body.account.as_str();
     match body.verb.as_str() {
         "archive" | "trash" | "spam" | "dismiss" => {
-            verb_now(&state, &[&body.verb, thread, "--account", account]).await
+            let response = verb_now(&state, &[&body.verb, thread, "--account", account]).await;
+            if response.status().is_success() {
+                super::work_row::flush(&state, account, thread).await;
+            }
+            response
         }
         "reply-after" => {
             let mut args = vec![
@@ -753,7 +757,7 @@ pub async fn act(State(state): St, Json(body): Json<ActBody>) -> Response {
                 )
                     .into_response();
             };
-            verb_now(
+            let response = verb_now(
                 &state,
                 &[
                     "needs-info",
@@ -764,7 +768,11 @@ pub async fn act(State(state): St, Json(body): Json<ActBody>) -> Response {
                     missing,
                 ],
             )
-            .await
+            .await;
+            if response.status().is_success() {
+                super::work_row::flush(&state, account, thread).await;
+            }
+            response
         }
         "reply" | "schedule" => {
             let mut args = vec![body.verb.as_str(), thread, "--account", account];

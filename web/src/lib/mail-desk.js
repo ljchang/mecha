@@ -215,7 +215,7 @@ export function askRefusal(asking, text, to) {
  */
 export function isTyping(target) {
   if (!target) return false;
-  return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || !!target.isContentEditable || !!target.closest?.('[data-own-keys]');
+  return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || !!target.isContentEditable || !!target.closest?.('[data-own-keys]');
 }
 
 /**
