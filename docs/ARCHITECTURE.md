@@ -10910,7 +10910,7 @@ web row stops at agreement.
   wrote that.
 - **A release fails closed.** `check_release` refuses a mail draft whose
   body or subject still shows one of its item's blanks, and refuses when
-  an item that may own the draft cannot be read. Mail with no `{{` in it
+  any item cannot be read, since whose draft it is is then unknown. Mail with no `{{` in it
   is never looked up. `mecha doctor` names each item that would do this.
 - **The graph gets ids and closed words.** Events wait in the item until
   the graph acknowledges each one, and go only to a graph that says it
