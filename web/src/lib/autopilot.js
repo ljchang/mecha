@@ -1,3 +1,4 @@
+import { askGroups, askGaps, askKey, needsLine, questionsOf } from './asks.js';
 import { runBadge, runState, sectionOf } from './background.js';
 import { conclusionOf, shown } from './notifications.js';
 import { isHarnessMailName } from './task-view.js';
@@ -323,4 +324,32 @@ export function alertsClosedWith(notices, question) {
 export function checkSummary(job, format) {
   const { count, since, last } = job.unchanged;
   return `Checked ${count} ${count === 1 ? 'time' : 'times'} since ${format(since, job.timezone)}, last at ${format(last, job.timezone)}, nothing changed.`;
+}
+
+// Runs retain their own history and bell links. Only the open stores can
+// supply an answerable row. An old draft alert cannot resurrect a draft.
+export function autopilotView(body, list, notices, boardOn) {
+  const questions = questionsOf(list);
+  const runs = runsOf(body, questions, notices, boardOn);
+  const gaps = [...runs.gaps, ...askGaps(list)];
+  const items = list?.items ?? [];
+  const groups = askGroups(items);
+  const targets = new Map();
+  const checks = [];
+  for (const row of runs.needs) {
+    if (row.questions.length) {
+      targets.set(row.key, 'question:' + row.questions[0].id);
+    } else if (row.conclusion === 'needs-you' && row.state !== 'waiting') {
+      const draft = items.find(a => a.source === 'draft' && a.session && a.session === row.session &&
+        (a.task ? a.task === row.task : a.schedule ? a.schedule === row.name : row.kind === 'follow_up'));
+      if (draft) targets.set(row.key, askKey(draft));
+      runs.finished.push(row);
+    } else {
+      // A follow-up's name and a mail subject are prose, never headings here.
+      checks.push({ ...row, name: finishedTitle(row), mail_title: null });
+    }
+  }
+  const count = items.length + checks.length;
+  return { ...runs, groups, checks, targets, count, gaps,
+    lead: needsLine(items.length, checks.length, gaps.length > 0) };
 }

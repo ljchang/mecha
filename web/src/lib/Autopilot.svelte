@@ -1,4 +1,6 @@
 <script>
+  import AskRow from './AskRow.svelte';
+  import { askKey, readAsks, questionsOf } from './asks.js';
   import { tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { apiFetch as fetch } from './api.js';
@@ -6,14 +8,14 @@
   import { isShown } from './features.js';
   import { runVerb } from './keymap.js';
   import {
-    alertsClosedWith, bellTargetTracker, emptyLine, finishedTitle, finishedView, hasMoreUnread, pruneOpenRows,
-    resultLine, runListUnread, runsOf, scheduleNames, starterLabel,
+    alertsClosedWith, bellTargetTracker, autopilotView, finishedTitle, finishedView, hasMoreUnread, pruneOpenRows,
+    resultLine, runListUnread, scheduleNames, starterLabel,
   } from './autopilot.js';
   import { browsesOfRun } from './browser-view.js';
   import { KIND_WORDS, openChatHref, runBadge, sectionOf, taintBadge, when } from './background.js';
   import { startedBy } from './notifications.js';
   import {
-    pauseSchedules, questionActions, questionState, readQuestions, runActions,
+    pauseSchedules, questionActions, questionState, runActions,
   } from './run-actions.js';
   import { chatHref } from './question-resume.js';
   import Jobs from './Jobs.svelte';
@@ -32,7 +34,7 @@
   const runsView = $derived(!schedules && !followups);
   const boardOn = $derived(isShown(features.rows, 'tasks'));
   let body = $state(null);
-  let questions = $state();
+  let asks = $state();
   let now = $state(Date.now());
   let error = $state('');
   let expanded = $state(false);
@@ -51,8 +53,8 @@
     return () => ctl.abort();
   });
   const notices = $derived(longer ?? listing);
-  const runs = $derived(runsOf(body, questions, notices, boardOn));
-  const quietLine = $derived(emptyLine(runs));
+  const runs = $derived(autopilotView(body, asks, notices, boardOn));
+
   let outcome = $state('All');
   let schedule = $state('');
   let query = $state('');
@@ -74,7 +76,7 @@
   const replies = $state(questionState());
   $effect(() => actions.attach());
   const actions = questionActions(replies, {
-    load: async () => { await refreshQuestions(); reload(); },
+    load: async () => { await refreshAsks(); reload(); },
     report: (why) => (error = why),
     resolved: (id) => alertsClosedWith(notices, id).forEach((alert) => markRead(alert)),
   });
@@ -150,26 +152,25 @@
   }
 
   let request = 0;
-  async function refreshQuestions() {
+  async function refreshAsks() {
     const mine = ++request;
     try {
-      const next = await readQuestions();
+      const next = await readAsks();
       if (request !== mine) return;
-      actions.reconcile(next);
-      questions = next;
+      if (!next.gaps.includes('questions')) actions.reconcile(questionsOf(next));
+      asks = next;
     } catch {
-      if (request === mine) questions = null;
+      if (request === mine) asks = null;
     }
   }
 
-  // The child gets the board's six five-second polls without starting
-  // another board read for each one.
+  // Keep the detached child’s six five-second polls.
   const resuming = $derived(Object.keys(replies.resuming).length > 0);
   $effect(() => {
     if (!resuming) return;
     const timer = setInterval(async () => {
       if (document.visibilityState !== 'visible') return;
-      await refreshQuestions();
+      await refreshAsks();
       if (!resuming) reload();
     }, 5000);
     return () => clearInterval(timer);
@@ -187,7 +188,7 @@
       if (first || !idle) reload();
       if (!definitions) readBrowses();
       first = false;
-      if (!definitions && !resuming) refreshQuestions();
+      if (!definitions && !resuming) refreshAsks();
     };
     untrack(refresh);
     const timer = setInterval(refresh, definitions ? 30_000 : 15_000);
@@ -201,17 +202,18 @@
   const target = $derived(!runsView || !sub ? null : sub);
   const fallback = $derived(openChatHref(notices?.items?.find((n) => encodeURIComponent(n.id) === target)));
   const sections = $derived([
-    ['Needs you', runs.needs],
+    ['Needs you', runs.checks],
     ['Running', runs.running],
     ['Waiting', runs.waits],
     ['Finished', runs.finished],
   ]);
-  const destination = $derived(target && sections.find(([, rows]) => rows.some((r) => encodeURIComponent(r.key) === target))?.[0]);
+  const askTarget = $derived(target && [...runs.targets].find(([key]) => encodeURIComponent(key) === target)?.[1]);
+  const destination = $derived(askTarget ? 'Needs you' : target && sections.find(([, rows]) => rows.some((r) => encodeURIComponent(r.key) === target))?.[0]);
 
   const newBellTarget = bellTargetTracker();
   $effect(() => {
-    if (body === null || questions === undefined || !newBellTarget(target, destination)) return;
-    const id = `run-${target}`;
+    if (body === null || asks === undefined || !newBellTarget(target, destination)) return;
+    const id = askTarget ? `ask-${encodeURIComponent(askTarget)}` : `run-${target}`;
     if (destination === 'Finished') {
       expanded = true;
       untrack(() => {
@@ -279,20 +281,31 @@
   {:else if followups}
     <p class="lead">What mecha said it would follow up on, and where each stands.</p>
     <Workflows {navigate} />
-  {:else if body === null || questions === undefined}
+  {:else if body === null || asks === undefined}
     <p>Reading the runs…</p>
   {:else}
-    {#if runs.needs.length}
-      <section aria-label="Needs you">
-        {@render heading('Needs you', runs.needs.length)}
-        <p class="lead">{runs.lead}</p>
-        {@render warnings()}
-        {@render cards(runs.needs)}
-      </section>
-    {:else}
+    <section aria-label="Needs you">
+      {@render heading('Needs you', runs.count)}
+      <p class="lead">{runs.lead}</p>
       {@render warnings()}
-    {/if}
-    {#if quietLine}<p class="quiet">{quietLine}</p>{/if}
+      {#each runs.groups as group (group.key)}
+        <div class="card asks">
+          {#if group.task}
+            <h3>Task</h3>
+            <div class="task-name"><bdi>{group.name ?? group.task}</bdi></div>
+          {/if}
+          {#each group.rows as ask (askKey(ask))}
+            <article tabindex="-1" class:targeted={askTarget === askKey(ask)} id={'ask-' + encodeURIComponent(askKey(ask))}>
+              <AskRow {ask} {actions} {now} refresh={refreshAsks} />
+            </article>
+          {/each}
+        </div>
+      {/each}
+      {#if runs.checks.length}
+        <h3>Runs to check</h3>
+        {@render cards(runs.checks)}
+      {/if}
+    </section>
     {#if runs.running.length}
       <section aria-label="Running">
         {@render heading('Running', runs.running.length)}
@@ -386,6 +399,7 @@
                   {#if taint === 'outside'}<p class="warn">This run read outside content.</p>
                   {:else if taint === 'unknown'}<p>Taint unknown.</p>{/if}
                   {#if row.kind === 'follow_up' && row.name}<p class="source">Follow-up proposed by mecha · {row.name}</p>{/if}
+                  {#if row.ask_briefing}<p class="briefing">{row.ask_briefing}</p>{/if}
                   {#if row.mail_title}<p class="source">Mail title · {row.mail_title}</p>{/if}
                   {#each browsesOfRun(browses, row.session) as run (run.id)}
                     <BrowserView {run} ended={readBrowses} />
@@ -411,7 +425,7 @@
 
 {#snippet warnings()}
   {#each runs.gaps as gap}<p class="warn">{gap}</p>{/each}
-  {#if !boardOn}<p>The task board is off. Only open questions from tasks appear here.</p>{/if}
+  {#if !boardOn}<p>The task board is off. Task names and dates may be missing.</p>{/if}
   {#if target && !destination}
     <p class="warn">This alert’s run is outside the available list.
       {#if fallback}<button onclick={() => navigate(fallback.slice(1))}>Open chat</button>{/if}
@@ -430,6 +444,12 @@
 {/snippet}
 
 <style>
+  .briefing { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .asks { padding: 12px 14px; overflow-wrap: anywhere; }
+  .asks article + article { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--accent-900); }
+  .asks article:focus, .asks article.targeted { outline: 1px solid var(--accent-400); outline-offset: 5px; }
+  h3 { font-size: 14px; margin: 6px 0; }
+  .task-name { margin-bottom: 10px; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 14px var(--gutter-gear) 12px var(--gutter); border-bottom: 1px solid var(--accent-900); }
   h1 { font-size: 17px; font-weight: 600; margin: 0 6px 0 0; }
   button { background: none; border: 1px solid var(--accent-900); color: var(--text-muted); border-radius: var(--radius); padding: 6px 12px; font: inherit; font-size: 13px; min-height: 40px; cursor: pointer; }
@@ -444,7 +464,6 @@
   .lead { margin-bottom: 4px; }
   .warn { color: var(--hazard); }
   .more { align-self: center; color: var(--accent-400); }
-  .quiet { margin-bottom: 14px; }
   .finished { container-type: inline-size; }
   .controls, .layouts, .summary, .identity, .result, .actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .controls { flex-wrap: wrap; }

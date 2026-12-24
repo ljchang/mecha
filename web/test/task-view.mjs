@@ -271,6 +271,22 @@ test('the open card alone shows a clean proposal and accepts changes', () => {
   }
 });
 
+const { default: AskRow } = await import('../src/lib/AskRow.svelte');
+test('the task and Autopilot share the warning, draft link and proposal review controls', () => {
+  const asks = [
+    { kind: 'approve', source: 'draft', id: 'box 1' },
+    ...['job', 'browse', 'follow-up'].map(source => ({ kind: 'approve', source, id: 'box', tainted: false })),
+    { kind: 'approve', source: 'question', id: proposal.id, question: { ...proposal, tainted: true } },
+  ];
+  const row = ask => render(AskRow, { props: { ask, actions: { state: questionState() } } }).body;
+  for (const html of [asks.map(row).join(''), draw(parked, { asks, questions: [asks.at(-1).question] })]) {
+    assert.match(html, /outside the conversation[\s\S]*#drafts\/box%201/);
+    assert.equal(html.match(/Review proposal/g)?.length, 3);
+    assert.match(html, /Show plan/);
+    assert.doesNotMatch(html, /Count crates|Check lamps|Which gaskets|>Accept</);
+  }
+});
+
 const { default: RunQuestion } = await import('../src/lib/RunQuestion.svelte');
 test('a wait question offers its own answers and no text box', () => {
   const q = { id: 'w', kind: 'wait', question: 'What should happen next?', options: ['Keep waiting', 'Stop'], tainted: false };

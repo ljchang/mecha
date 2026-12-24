@@ -554,6 +554,25 @@ hook does, so a relative path in it lands in the trigger's own work directory �
 inside the path jail, where tomorrow's run can read it back — rather than
 wherever the daemon was started.
 
+## Add open asks to a briefing
+
+In **Autopilot → Schedules**, open a schedule and tick **Add what is
+waiting on me**. It starts off. For a new schedule on the command line,
+use `mecha trigger add` with `--list-asks`. In the schedule file set
+`list_asks = true`.
+
+After the run, mecha adds the open count and up to ten lines in the
+same order as **Needs you**. Each line gives the kind, task or
+schedule name (or **Chat**) and time waiting. A final line counts
+any more. For example, a reminder might read
+`approve · Order lamps · waiting 2d`.
+
+The section goes to the schedule's delivery destination, including
+any `notify` command. Choose a destination where you can share those
+names. Questions, drafts and proposals stay out of the section.
+The model never sees the list. Open asks still reach you on a quiet
+day. With none open, delivery works as before. The bell works as usual.
+
 ## Nothing to report
 
 The model still runs. The harness tells it to reply with exactly

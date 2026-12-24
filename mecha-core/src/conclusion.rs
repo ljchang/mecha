@@ -444,6 +444,7 @@ impl RunRecord {
     /// unread result. Such a run says what it found in words.
     pub fn is_quiet(&self) -> bool {
         self.quiet_token == Some(true)
+            && self.ask_briefing.is_none()
             && !self.manual
             && !self.taint.untrusted
             && self.slot.is_some()

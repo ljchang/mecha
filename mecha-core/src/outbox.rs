@@ -1048,11 +1048,16 @@ impl OutboxStore {
     /// paths that must not create state as a side effect.
     pub fn open_existing_default() -> Option<Self> {
         let root = Self::default_root().ok()?;
-        root.is_dir().then_some(OutboxStore {
+        root.is_dir().then(|| Self::at(root))
+    }
+
+    /// A reader on a configured path. Do not create or chmod it on GET.
+    pub(crate) fn at(root: PathBuf) -> Self {
+        OutboxStore {
             root,
             forecasting: None,
             forecast_patience: std::sync::OnceLock::new(),
-        })
+        }
     }
 
     pub fn root(&self) -> &Path {

@@ -897,6 +897,11 @@ Records these wrote still load.
   you if the chat had read both private data and outside content before
   the sample, or if that history is unknown.
 
+- **Open asks in one place.** Autopilot’s **Needs you**, task cards
+  and `mecha asks` show questions, plans, drafts from unattended work
+  and pending proposals. Tick **Add what is waiting on me** on a
+  schedule or use `--list-asks` to include up to ten in the briefing.
+
 - **Reply after…** in Mail and `mecha mail reply-after` keep a thread
   with its board task while you or mecha do the work. A staged reply,
   finished work or a missed date brings it back to Needs you. Sending
