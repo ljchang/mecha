@@ -237,11 +237,17 @@ async fn decline_is_a_button_and_a_started_fixture_survives_dismissal() -> Resul
     let store = Store::in_home(&dir);
     proposed(&store).await;
     let k = key("blue");
-    let approved = store.apply(&k, Act::Approve(brief()), None).await?;
-    let path = store.path(&k);
-    let mut wire = serde_json::to_value(&approved)?;
-    wire["status"] = json!("started");
-    fs::write(&path, serde_json::to_vec(&wire)?)?;
+    store.apply(&k, Act::Approve(brief()), None).await?;
+    store
+        .apply(
+            &k,
+            Act::Run(Run {
+                session_id: "mint".into(),
+                run_id: "oak".into(),
+            }),
+            None,
+        )
+        .await?;
     let untouched = store.apply(&k, Act::ThreadActedOn, None).await?;
     assert_eq!(untouched.status, Status::Started);
     assert!(untouched.approved.is_some());
@@ -417,6 +423,7 @@ async fn a_staged_draft_keeps_its_blanks_after_the_work_is_over() -> Result<()> 
         let mut stamped =
             outbox.stage_by_harness("mail__mail_reply", json!({"body_markdown":"At {{place}}"}))?;
         stamped.task_mail = Some(crate::outbox::TaskMail {
+            work: None,
             task: "task-7".into(),
             server: "mail".into(),
         });
@@ -923,6 +930,7 @@ async fn bindings_are_exact_and_the_task_stamp_also_guards_release() -> Result<(
     let outbox = OutboxStore::open(dir.join("outbox"))?;
     let mut draft = outbox.stage_by_harness("mail_reply", json!({"body_markdown":"{{place}}"}))?;
     draft.task_mail = Some(crate::outbox::TaskMail {
+        work: None,
         task: "task-7".into(),
         server: "mail".into(),
     });
@@ -1002,12 +1010,39 @@ async fn planning_without_an_offer_binds_early_and_never_invents_an_impression()
 }
 
 #[tokio::test]
+async fn edit_refuses_call_ids_like_propose_brief() -> Result<()> {
+    let dir = TestDir::new("work-source");
+    let store = Store::in_home(&dir);
+    let version = proposed(&store).await.version();
+    let err = store
+        .apply(
+            &key("blue"),
+            Act::Edit {
+                version,
+                brief: brief(),
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("owner, read or outreach"));
+    Ok(())
+}
+
+fn editable_brief() -> Brief {
+    let mut b = brief();
+    b.preview.blanks[0].source = Source::Owner;
+    b
+}
+
+#[tokio::test]
 async fn direct_changes_survive_a_revision_and_a_stale_agreement_fails() -> Result<()> {
     let dir = TestDir::new("mail-edits");
     let store = Store::in_home(&dir);
     let k = key("blue");
-    let offered = proposed(&store).await;
-    let mut edit = brief();
+    proposed(&store).await;
+    let offered = store.apply(&k, propose(editable_brief()), None).await?;
+    let mut edit = editable_brief();
     edit.steps.remove(1);
     edit.goes_to.as_mut().unwrap().addresses[0].address = "new@example.test".into();
     let edited = store
@@ -1020,7 +1055,7 @@ async fn direct_changes_survive_a_revision_and_a_stale_agreement_fails() -> Resu
             None,
         )
         .await?;
-    let mut revision = brief();
+    let mut revision = editable_brief();
     revision.preview.text = "From the new paper: {{count}} at {{place}}".into();
     // Echoing an edit back once must not release it on the next proposal.
     let echo = store.apply(&k, propose(edit.clone()), None).await?;
@@ -1198,7 +1233,7 @@ async fn the_same_proposal_after_an_owners_edit_changes_nothing() -> Result<()> 
     let store = Store::in_home(&dir);
     let k = key("blue");
     let version = proposed(&store).await.version();
-    let mut edit = brief();
+    let mut edit = editable_brief();
     edit.steps.pop();
     let edited = store
         .apply(

@@ -1506,7 +1506,8 @@ impl TriageStore {
             // answered stays answered: a new reading is not a new message.
             if force && current.rest.contains_key(reply::CLOSED) {
                 let mut next = rec.clone();
-                for key in [reply::CLOSED, SURFACED_AT, reply::PENDING] {
+                next.corrections = current.corrections;
+                for key in [reply::CLOSED, SURFACED_AT, reply::PENDING, DRAFT_SESSION] {
                     if let Some(v) = current.rest.remove(key) {
                         next.rest.insert(key.into(), v);
                     }

@@ -106,15 +106,35 @@ impl LivePlans {
 #[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
     View,
-    Stop { run: String },
+    Stop {
+        run: String,
+    },
     Shown,
     Decline,
     Take,
     Plan,
-    Revise { version: String, text: String },
-    Edit { version: String, brief: Box<Brief> },
-    Agree { version: String },
-    Height { height: u16 },
+    Revise {
+        version: String,
+        text: String,
+    },
+    Edit {
+        version: String,
+        brief: Box<Brief>,
+    },
+    Start {
+        version: String,
+    },
+    Fill {
+        version: String,
+        name: String,
+        value: String,
+    },
+    Drop {
+        version: String,
+    },
+    Height {
+        height: u16,
+    },
 }
 #[derive(Deserialize)]
 pub struct Request {
@@ -219,6 +239,96 @@ async fn associated(state: &WebState, r: &mail_triage::Record) -> Option<String>
         .map(str::to_owned)
 }
 
+pub(super) fn progress(item: &mecha_core::work_brief::Item, dir: &Path) -> Result<Value> {
+    use mecha_core::{
+        questions::{QuestionKind, QuestionStore},
+        workflow::WorkflowStore,
+    };
+    let run = item.runs.last().context("Missing run.")?;
+    let task = item.task_id.as_deref().context("Missing task.")?;
+    let mut p = json!({"run":run.run_id,"session":run.session_id});
+    let word = if item.status == Status::Dropped {
+        "stopped"
+    } else if item.deliverable_id.is_some() {
+        "done"
+    } else {
+        let w = WorkflowStore::default_store()?.get(task)?;
+        let drafts = super::super::outbox::open_store()?;
+        let mut pending = None;
+        for id in item.drafts.iter().rev() {
+            let d = drafts.item_exact(id)?.context("Cannot read work draft.")?;
+            if d.status == "pending" {
+                pending = Some(d);
+                break;
+            }
+        }
+        let question = QuestionStore::at(QuestionStore::default_root()?)
+            .open_items()?
+            .into_iter()
+            .find(|q| q.task_id.as_deref() == Some(task));
+        if let Some(d) = pending {
+            p["draft"] = json!(d.id);
+            if d.work_review().is_some_and(|r| r.request.is_some()) {
+                // A request can never be approved later from the draft card.
+                if w.state == "running" && w.runner_pid.is_some_and(mecha_core::process_alive) {
+                    "working"
+                } else {
+                    "failed"
+                }
+            } else if d
+                .work_review()
+                .is_some_and(|r| r.request.is_none() && r.outside.is_empty())
+            {
+                "draft_ready"
+            } else {
+                "approve"
+            }
+        } else if let Some(q) = question {
+            match q.kind {
+                QuestionKind::Plan => "approve",
+                QuestionKind::Ask if q.options.is_empty() => "tell",
+                _ => "decide",
+            }
+        } else if let Some(mut wait) = w.wait.filter(|w| w.open()) {
+            wait.refresh_release(task);
+            if let Some(reply) = &wait.reply {
+                if reply.problem().is_some() || reply.awaiting_send() {
+                    "failed"
+                } else {
+                    let name = item
+                        .approved
+                        .as_ref()
+                        .and_then(|b| b.people_to_ask.iter().find(|p| p.to.matches(&reply.from)))
+                        .and_then(|p| p.to.display_name.as_deref())
+                        .unwrap_or(&reply.from);
+                    p["person"] = json!(name);
+                    p["since"] = json!(wait.since);
+                    "person"
+                }
+            } else {
+                "working"
+            }
+        } else if w.state == "running" && w.runner_pid.is_some_and(mecha_core::process_alive) {
+            "working"
+        } else if matches!(w.state.as_str(), "failed" | "interrupted" | "running") {
+            "failed"
+        } else {
+            let log = Session::read(&dir.join(format!("{}.jsonl", run.session_id)))?;
+            match log.outcomes.last().and_then(|o| o.stop_cause) {
+                Some(
+                    StopCause::Stopped
+                    | StopCause::Interrupted
+                    | StopCause::Shutdown
+                    | StopCause::Waiting,
+                ) => "stopped",
+                _ => "failed",
+            }
+        }
+    };
+    p["state"] = json!(word);
+    Ok(p)
+}
+
 fn view(store: &Store, key: &Thread, dir: &Path, plans: Option<&LivePlans>) -> Result<Value> {
     let height = store.height();
     let mut view = json!({"height":height});
@@ -234,11 +344,25 @@ fn view(store: &Store, key: &Thread, dir: &Path, plans: Option<&LivePlans>) -> R
         if item.status == Status::Offered && eligible(&record(key)?) {
             view["offer"] = json!(planning::offer_words(item.shape));
         }
-        if let Some(id) = &item.planning_session {
+        if item.status == Status::Started
+            || (item.status == Status::Dropped && !item.runs.is_empty())
+        {
+            view["progress"] = progress(&item, dir)?;
+            return Ok(view);
+        }
+        if let Some(id) = item
+            .planning_session
+            .as_ref()
+            .filter(|_| item.status != Status::Dropped)
+        {
             let live = plans.and_then(|p| p.get(id));
             let busy = live.is_some() || store.planning_turn(key).is_err();
             view["busy"] = json!(busy);
-            let (_, conv, cause) = load(dir, id)?;
+            let Ok((_, conv, cause)) = load(dir, id) else {
+                view["broken"] = json!(true);
+                view["notice"] = json!("Cannot read the planning conversation.");
+                return Ok(view);
+            };
             if let Some(turn) = live {
                 view["run"] = json!(turn.run);
                 view["activity"] = json!(*turn.activity.lock().unwrap());
@@ -368,6 +492,19 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
         store.apply(&key, Act::Decline, writer).await?;
         return view(&store, &key, &dir, plans);
     }
+    if let Action::Drop { version } = action {
+        let item = current.context("Missing plan.")?;
+        ensure!(
+            item.version() == version
+                && matches!(
+                    item.status,
+                    Status::Proposed | Status::Planning | Status::Approved
+                ),
+            "Plan changed."
+        );
+        store.apply(&key, Act::DropTask, writer).await?;
+        return view(&store, &key, &dir, plans);
+    }
     let chat = state.chat.as_ref().context("Chat is unavailable.")?;
     let bound = bound.context("Chat is unavailable.")?;
     match action {
@@ -383,22 +520,58 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
                 )
                 .await?;
         }
-        Action::Agree { version } => {
+        Action::Fill {
+            version,
+            name,
+            value,
+        } => {
+            store
+                .apply(
+                    &key,
+                    Act::OwnerFill {
+                        version,
+                        name,
+                        value,
+                    },
+                    graph(&bound),
+                )
+                .await?;
+        }
+        Action::Start { version } => {
             let item = current.context("No plan.")?;
             ensure!(
-                item.status == Status::Proposed && item.version() == version,
+                matches!(item.status, Status::Proposed | Status::Approved)
+                    && item.version() == version,
                 "The brief changed. Review it again."
             );
             if let Some(reason) = state.gate.refusal(Feature::Tasks).await {
                 bail!("{}", reason.why);
             }
+            let brief = item.startable()?;
+            ensure!(
+                r.reply()?.is_none()
+                    || brief.deliverable == mecha_core::work_brief::Deliverable::Reply,
+                "This task owes a reply. Choose a reply for the deliverable."
+            );
+            load(
+                &dir,
+                item.planning_session
+                    .as_deref()
+                    .context("Missing planning session.")?,
+            )?;
             let _capture = store.capture_ticket(&key)?;
             let prepared = setup::prepare_tools(chat.follower.opts(), false).await?;
             let r = record(&key)?;
-            let task = mail::task_for_brief(&prepared, &r).await?;
-            let writer = mail::work_graph(&prepared);
-            store.apply(&key, Act::AgreeUnder(task), writer).await?;
-            store.apply(&key, Act::Agree { version }, writer).await?;
+            let agreed = if item.status == Status::Proposed {
+                let task = mail::task_for_brief(&prepared, &r).await?;
+                let writer = mail::work_graph(&prepared);
+                store.apply(&key, Act::AgreeUnder(task), writer).await?;
+                store.apply(&key, Act::Agree { version }, writer).await?
+            } else {
+                item
+            };
+            let task = agreed.task_id.as_deref().context("Missing mail task.")?;
+            super::board::start_brief(&state, task, &agreed.version()).await?;
         }
         Action::Plan | Action::Take | Action::Revise { .. } => {
             let (item, text) = if let Action::Revise { version, text } = action {
@@ -560,6 +733,10 @@ mod tests {
         let body = json!({"thread":{"account":"studio","thread_id":"paper"},"act":"revise","text":"About sound","version":"abc"});
         let req: Request = serde_json::from_value(body.clone())?;
         assert!(matches!(req.action, Action::Revise { .. }));
+        let start: Request = serde_json::from_value(
+            json!({"thread":body["thread"],"act":"start","version":"mint"}),
+        )?;
+        assert!(matches!(start.action,Action::Start{version} if version=="mint"));
         for key in ["verdict", "task", "session_id"] {
             let mut bad = body.clone();
             bad[key] = json!("override");
@@ -673,6 +850,13 @@ mod tests {
         assert!(!next.turn.cancel.is_cancelled());
         plans.shutdown();
         assert!(next.turn.cancel.is_cancelled());
+        drop(next);
+        std::fs::write(&session.path, "not a transcript")?;
+        assert_eq!(reload()?["broken"], true);
+        store.apply(&key, Act::DropTask, None).await?;
+        let dropped = reload()?;
+        assert_eq!(dropped["status"], "dropped");
+        assert!(dropped["broken"].is_null());
         Ok(())
     }
 }

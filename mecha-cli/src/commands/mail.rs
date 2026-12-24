@@ -1639,7 +1639,13 @@ async fn classify(
                 }
             }
             match save_classified(&store, &rec, force, Some(rule.as_str()), &mut unlogged) {
-                Ok(Put::Skipped) => continue,
+                Ok(Put::Skipped) => {
+                    eprintln!(
+                        "  · {} — skipped because the reply changed during classification.",
+                        thread.thread_id
+                    );
+                    continue;
+                }
                 Err(e) => {
                     eprintln!("  ! {} — {e}", thread.thread_id);
                     failed += 1;
@@ -2950,8 +2956,8 @@ fn events_text(c: &mecha_core::mail_events::Counts) -> String {
     }
     let _ = writeln!(
         out,
-        "requests sent  {}\nanswers arrived  {}",
-        c.request_sent, c.answer_arrived
+        "requests sent  {}\nanswers arrived  {}\nmessages sent  {}",
+        c.request_sent, c.answer_arrived, c.message_sent
     );
     if c.unknown_events > 0 {
         let _ = writeln!(
@@ -5179,6 +5185,14 @@ mod draft_prompt_tests {
         assert_eq!(lines[1].bucket.as_deref(), Some("notify"));
         // Asked again after the reply went out, too.
         let mut r = store.get("desk", "oak").unwrap();
+        r.rest
+            .insert("draft_session".into(), serde_json::json!("session-mint"));
+        r.corrections.push(mecha_core::mail_triage::Correction {
+            field: "bucket".into(),
+            was: "ignore".into(),
+            now: "notify".into(),
+            at: "now".into(),
+        });
         store.lock().unwrap().save(&mut r, &link).unwrap();
         store
             .lock()
@@ -5197,6 +5211,8 @@ mod draft_prompt_tests {
             "sent"
         );
         assert!(!got.dropped_reply());
+        assert_eq!(got.rest["draft_session"], "session-mint");
+        assert_eq!(got.corrections.len(), 1);
         // The new verdict landed, and an answered thread stays answered.
         assert_eq!(
             got.verdict.as_ref().unwrap().bucket,

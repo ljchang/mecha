@@ -19,7 +19,7 @@
   import FileViewer from './FileViewer.svelte';
   import ReplyRecipients from './ReplyRecipients.svelte';
   import { pickRefusal, read as readFile } from './compose-files.js';
-  import { draftCard, discardRequest, editRequest, attachRequest, reconcileRequest } from './draft-card.js';
+  import { fillRequest, draftCard, discardRequest, editRequest, attachRequest, reconcileRequest } from './draft-card.js';
   import {
     eventFields, eventArgs, inclusiveEnd, whenLabel, eventZone, ago, localZone, unreadableAccounts,
     unreadableNote, threadOf, toolSuffix, heldFiles, msgWhen, REJECT_REASONS,
@@ -66,11 +66,17 @@
   // In chat it stays mounted, so it needs to be asked to read again.
   let heldStamp = $state(0);
   const heldNow = $derived(heldRead?.id === id ? heldRead.read : null);
+  let accepted = $state([]);
+  let values = $state({});
+  async function fillOne(name) {
+    await act(fillRequest(detail, name, values[name]));
+    await reload();
+  }
   const {
-    warning, kind, asEvent, args, mailHeaders, restHeaders, replyAll, failWhy, readThread,
+    blanks, extras, warning, kind, asEvent, args, mailHeaders, restHeaders, replyAll, failWhy, readThread,
     answered, otherSources, fromThread, replyingTo, isForward, forwarded, carried, title, invited, doc,
     unshown, exact, approveLabel, canEdit, canDiscard, send, sendRefusal, canAttach, unpinned, checkThread,
-  } = $derived(draftCard(detail, heldNow));
+  } = $derived(draftCard(detail, heldNow, accepted));
 
   // What the draft pane is doing.
   let mode = $state('read'); // read | prose | event | reject
@@ -454,6 +460,20 @@
       </div>
     {/if}
 
+    {#if detail.work && detail.status === 'pending'}
+      {#if detail.work.request}<p role="status">Only Start can send this request.</p>{/if}
+      {#each extras as address}
+        <label class="check-work"><input type="checkbox" bind:group={accepted} value={address} disabled={busy || !!stale} />
+          <span>Outside Goes to · allow <bdi dir="ltr">{address}</bdi></span>
+        </label>
+      {/each}
+      {#each blanks as name}
+        <div class="check-work">
+          <label>Fill {name.replaceAll('_',' ')} <input bind:value={values[name]} disabled={busy || !!stale} /></label>
+          <button class="btn" disabled={busy || !!stale || !values[name]?.trim()} onclick={() => fillOne(name)}>Fill blank</button>
+        </div>
+      {/each}
+    {/if}
     <div class="dtop">
       {#if desk && !wide}
         <button class="backbtn" onclick={desk.back} aria-label="back">
@@ -868,6 +888,9 @@
 {/if}
 
 <style>
+  .check-work { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:10px 0; color:var(--hazard); overflow-wrap:anywhere; }
+  .check-work input { font:16px var(--sans); max-width:100%; accent-color:var(--accent-400); }
+  .check-work input[type=checkbox] { width:20px; height:20px; }
   .grow { flex: 1; min-width: 0; }
   .muted { color: var(--text-muted); font-size: 12px; }
   .mono { font-family: var(--mono); font-size: 11px; }

@@ -1,4 +1,5 @@
 <script>
+  import { progressLabel } from "./work-brief.js";
   import { pickRefusal, read as readFile, forRequest } from './compose-files.js';
   import { refreshDraftCount } from './draft-count.svelte.js';
   import { sizeLabel } from './outbox-view.js';
@@ -434,6 +435,7 @@
                     <span class="age">{ageOf(r.date)}</span>
                   </span>
                   <span class="subject">{r.subject || r.summary}</span>
+                  {#if r.work}<span class="owed">{progressLabel(r.work)}</span>{/if}
                   {#if r.reply_owed}<span class="owed">{replyLabel(r.reply_owed)}</span>{/if}
                   <span class="line3">
                     <span class="summary">{r.subject && r.summary !== r.subject ? r.summary : ''}</span>

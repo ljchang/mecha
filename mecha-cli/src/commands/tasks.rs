@@ -255,6 +255,9 @@ pub enum Cmd {
         /// One claimed task wait. Its words never travel on the command line.
         #[arg(long, hide = true, requires = "pick_up", conflicts_with = "note")]
         wake_wait: Option<String>,
+        /// Exact approved item version, supplied only by the owner's Start.
+        #[arg(long, hide=true, requires="unattended", conflicts_with_all=["resume","note","again"])]
+        start_brief: Option<String>,
     },
 }
 
@@ -332,7 +335,7 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             };
             set(
                 global, &task, status, notes, now, due, defer, context, waiting_on, project,
-                session, surface, reason, only_open, None,
+                session, surface, reason, only_open, None, None,
             )
             .await
         }
@@ -385,6 +388,7 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             resume,
             pick_up,
             wake_wait,
+            start_brief,
         } => {
             let note = (!note.is_empty()).then(|| note.join(" "));
             let result = work(
@@ -396,6 +400,7 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
                 resume.as_deref(),
                 pick_up,
                 wake_wait.as_deref(),
+                start_brief.as_deref(),
             )
             .await;
             // Also covers a refusal after serve's start window closed.
@@ -1165,6 +1170,53 @@ async fn add(
     Ok(())
 }
 
+/// Reread the durable receipt after releasing the outbox lock.
+pub(super) async fn finish_brief(global: &GlobalOpts, task: &str, draft: &str) -> Result<()> {
+    let items = mecha_core::work_brief::Store::in_home(&mecha_core::work::mecha_home()?);
+    let Some(item) = items.for_task(task)? else {
+        return Ok(());
+    };
+    let current = super::outbox::open_store()?.item(draft)?;
+    if current.status == "sent" && current.work_review().is_some_and(|w| !w.outside.is_empty()) {
+        items
+            .apply(
+                &item.thread,
+                mecha_core::work_brief::Act::AnswerAsk(draft.into()),
+                None,
+            )
+            .await?;
+    }
+    if item.confirmed(&current) {
+        set(
+            global,
+            task,
+            Some("done".into()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            true,
+            None,
+            Some(draft),
+        )
+        .await?;
+        items
+            .apply(
+                &item.thread,
+                mecha_core::work_brief::Act::Deliverable(draft.into()),
+                None,
+            )
+            .await?;
+    }
+    Ok(())
+}
+
 /// The thread verbs use exactly the board's write, hooks and actor gates.
 /// Only local reconciliation requests Sent. The evidence is read again
 /// under the lock, even for this internal call.
@@ -1190,6 +1242,7 @@ pub(super) async fn reply_action(
         None,
         false,
         Some(how),
+        None,
     )
     .await
 }
@@ -1216,6 +1269,7 @@ async fn set(
     reason: Option<String>,
     only_open: bool,
     reply_action: Option<Option<Finish>>,
+    observed: Option<&str>,
 ) -> Result<()> {
     let mut args = json!({ "task": task });
     let refiled = project.is_some();
@@ -1384,6 +1438,16 @@ async fn set(
             }
         }
     }
+    if let Some(id) = observed {
+        let item = mecha_core::work_brief::Store::in_home(&mecha_core::work::mecha_home()?)
+            .for_task(task)?
+            .context("Missing brief.")?;
+        anyhow::ensure!(
+            item.confirmed(&super::outbox::open_store()?.item(id)?),
+            "No confirmed deliverable."
+        );
+        stamp(&mut args, mecha_core::closure::LogWords::harness("outbox"));
+    }
     let mut outcome = None;
     let mut sent_item = None;
     if let (Some((r, link)), Some(lock), Some(b), Some(triage)) =
@@ -1419,6 +1483,13 @@ async fn set(
                     .or_else(|| sent_item.as_ref().map(|_| Finish::Sent))
                     .or(requested)
             };
+            if observed.is_some() {
+                anyhow::ensure!(
+                    outcome == Some(Finish::Sent)
+                        && sent_item.as_ref().map(|d| d.id.as_str()) == observed,
+                    "The linked reply is still owed."
+                );
+            }
             if outcome == Some(Finish::Sent) {
                 anyhow::ensure!(sent_item.is_some(), "No confirmed reply on this thread.");
                 stamp(&mut args, mecha_core::closure::LogWords::harness("outbox"));
@@ -1489,7 +1560,7 @@ async fn set(
     // of which may refuse it with nothing changed.
     let begun = match (moving, status.as_deref(), before.as_ref()) {
         (Some(kind), Some(to), Some(b)) => {
-            let surface = if outcome == Some(Finish::Sent) {
+            let surface = if observed.is_some() || outcome == Some(Finish::Sent) {
                 Some(mecha_core::closure::Surface::Outbox)
             } else {
                 flagged
@@ -1583,7 +1654,7 @@ async fn set(
         lock.finish(r, link, how, sent_item.as_ref())?;
     }
     drop(lock);
-    if reply_action.is_none() {
+    if reply_action.is_none() && observed.is_none() {
         println!("{}", serde_json::to_string_pretty(&out)?);
     }
 
@@ -1607,7 +1678,16 @@ async fn set(
             }
         }
     }
-    if outcome == Some(Finish::Sent) {
+    if status.as_deref() == Some("dropped") {
+        markers()?.request_cancel(task)?;
+        let items = mecha_core::work_brief::Store::in_home(&mecha_core::work::mecha_home()?);
+        if let Some(item) = items.for_task(task)? {
+            items
+                .apply(&item.thread, mecha_core::work_brief::Act::DropTask, None)
+                .await?;
+        }
+    }
+    if observed.is_some() || outcome == Some(Finish::Sent) {
         begun.finish(None).await;
         return Ok(());
     }
@@ -3949,6 +4029,79 @@ fn task_context(agent: &mecha_core::agent::Agent) -> mecha_core::agent::RunConte
     cx
 }
 
+/// Mail from a brief must reach a first-party server through the outbox.
+/// An operator's more permissive interactive setting cannot weaken Start.
+pub(super) fn check_brief(
+    agent: &mut mecha_core::agent::Agent,
+    item: &mecha_core::work_brief::Item,
+) -> Result<()> {
+    use mecha_core::work_brief::{Deliverable, Status};
+    let brief = item.startable()?;
+    anyhow::ensure!(
+        matches!(item.status, Status::Approved | Status::Started),
+        "This work stopped."
+    );
+    agent.ctx_mut().security.trifecta = mecha_core::config::TrifectaPolicy::Block;
+    let route = agent
+        .context()
+        .outbox
+        .as_ref()
+        .context("No outbox for this brief.")?;
+    let mut reply = false;
+    let mut send = false;
+    let reader =
+        find_tool(agent.registry(), "mail_get_thread").context("No mail reader for this task.")?;
+    let server = reader.mcp_server().context("Missing mail server.")?;
+    for tool in agent.registry().iter() {
+        let name = tool.name();
+        let bare = name.rsplit("__").next().unwrap_or(name);
+        if matches!(bare, "mail_get_thread" | "mail_search" | "mail_recent") {
+            anyhow::ensure!(
+                tool.mcp_server() == Some(server),
+                "Use one mail server for this brief so its reads can be verified."
+            );
+        }
+        if matches!(bare, "mail_send" | "mail_reply" | "mail_forward") {
+            anyhow::ensure!(
+                route.routes(name)
+                    && route.kind_of(name) == mecha_core::outbox::OutboxKind::Message,
+                "Route {name} through the outbox before starting."
+            );
+            if bare != "mail_forward" {
+                anyhow::ensure!(
+                    tool.carried_files_arg().is_some() && tool.mcp_server() == Some(server),
+                    "Use the same first-party mail server to read and stage mail."
+                );
+                if bare == "mail_reply" {
+                    reply = tool.release_only_arg().contains(&"expect_recipients");
+                } else {
+                    send = true;
+                }
+            }
+        }
+    }
+    anyhow::ensure!(
+        brief.deliverable != Deliverable::Reply || reply,
+        "No mail reply tool that checks the reviewed recipients."
+    );
+    anyhow::ensure!(
+        send || (brief.deliverable != Deliverable::NewMessage && brief.people_to_ask.is_empty()),
+        "No routed mail_send tool."
+    );
+    if brief
+        .preview
+        .blanks
+        .iter()
+        .any(|b| matches!(b.source, mecha_core::work_brief::Source::Outreach { .. }))
+    {
+        anyhow::ensure!(
+            reader.input_schema()["properties"]["answer_id"]["type"] == "string",
+            "Update the mail server to read individual answers."
+        );
+    }
+    Ok(())
+}
+
 /// Hand one task to the agent: a seeded run whose subject is the task.
 ///
 /// The shape is `mail draft`'s, one noun over — a fresh `Conversation`, a
@@ -3979,6 +4132,7 @@ async fn work(
     resume: Option<&str>,
     pick_up: bool,
     wake_wait: Option<&str>,
+    start_brief: Option<&str>,
 ) -> Result<()> {
     // Refuse unsupported history before a permit, workspace, or MCP setup.
     // Keep the later writer check and reread: this is only a preflight.
@@ -4176,10 +4330,56 @@ async fn work(
         .cloned()
         .with_context(|| format!("no such task: {task_id} — `mecha tasks list` shows the board"))?;
 
+    let work_store = mecha_core::work_brief::Store::in_home(&mecha_core::work::mecha_home()?);
+    let mut work_item = work_store.for_task(task_id)?;
+    if let Some(version) = start_brief {
+        anyhow::ensure!(
+            super::actor::acting_actor() == mecha_core::closure::Actor::Owner,
+            "Only the owner can start a brief."
+        );
+        anyhow::ensure!(
+            work_item
+                .as_ref()
+                .is_some_and(|i| i.status == mecha_core::work_brief::Status::Approved
+                    && i.version() == version),
+            "Brief changed. Review it again."
+        );
+    }
+    if let Some(item) = &work_item {
+        anyhow::ensure!(!again, "Only one run can work on a mail brief at a time.");
+        check_brief(&mut prepared.agent, item)?;
+        let ptr = &task["captured_from"];
+        anyhow::ensure!(
+            ptr["kind"] == "mail"
+                && ptr["account"] == item.thread.account
+                && ptr["id"] == item.thread.thread_id,
+            "This task no longer points to the approved mail."
+        );
+        anyhow::ensure!(
+            start_brief.is_some() || item.status == mecha_core::work_brief::Status::Started,
+            "Use Start on the mail thread first."
+        );
+        anyhow::ensure!(
+            item.approved
+                .as_ref()
+                .is_some_and(|b| b.people_to_ask.is_empty())
+                || start_brief.is_some()
+                || !item.outreach.is_empty(),
+            "Check the planned request in Mail before continuing."
+        );
+    }
     let reply = TriageStore::open_existing_default()
         .map(|store| store.for_task(&task))
         .transpose()?
         .flatten();
+    if reply.is_some()
+        && work_item.as_ref().is_some_and(|i| {
+            i.brief()
+                .is_some_and(|b| b.deliverable != mecha_core::work_brief::Deliverable::Reply)
+        })
+    {
+        bail!("This task owes a reply. Choose a reply for the deliverable.");
+    }
     if let Some((r, _)) = &reply {
         let route = prepared
             .agent
@@ -4396,6 +4596,16 @@ async fn work(
         },
         chrono::Utc::now(),
         |w| {
+            // A second Start may have read the agreement while the first
+            // child was launching. Never let it cancel the first one's wait.
+            if let (Some(item), Some(version)) = (&work_item, start_brief) {
+                anyhow::ensure!(
+                    work_store
+                        .get(&item.thread)?
+                        .is_some_and(|current| current.version() == version),
+                    "Work already started or changed. Refresh the thread."
+                );
+            }
             w.outbox_root = prepared.config.outbox.dir.clone();
             if let Some(token) = wake_wait {
                 anyhow::ensure!(
@@ -4420,6 +4630,38 @@ async fn work(
     // conversation, so restating it would replace what was agreed with a
     // paraphrase of it — the compaction lesson, arriving through a door where
     // nothing was even under pressure.
+    if let (Some(item), Some((account, thread_id, message))) =
+        (&work_item, wake.as_ref().and_then(|w| w.matched_answer()))
+    {
+        let thread = mecha_core::work_brief::Thread {
+            account: account.into(),
+            thread_id: thread_id.into(),
+        };
+        if item.outreach.values().any(|t| t == &thread) {
+            work_item = Some(
+                work_store
+                    .apply(
+                        &item.thread,
+                        mecha_core::work_brief::Act::Answer {
+                            thread,
+                            message: message.into(),
+                        },
+                        None,
+                    )
+                    .await?,
+            );
+        }
+    }
+    if let Some(item) = &work_item {
+        mecha_core::work_brief::execution::Execution::install(
+            &mut prepared.agent,
+            work_store.clone(),
+            item,
+            &session,
+            &mut convo,
+            _workflow_run.run_id(),
+        )?;
+    }
     let today = board["today"].as_str().unwrap_or_default();
     let explain_start = |mut seed: String| {
         if let Some((_, link)) = &reply {
@@ -4449,11 +4691,20 @@ async fn work(
             &reach,
         )
     };
-    let seed = explain_start(seed);
+    let (seed, noted) = if let Some(item) = &work_item {
+        let mut prompt = item.opening()?;
+        if wake.is_some() {
+            prompt.push('\n');
+            prompt.push_str(&seed);
+        }
+        (prompt, note.map(str::to_owned))
+    } else {
+        (explain_start(seed), noted)
+    };
     #[cfg(feature = "memory-prototype")]
     let (mut memory, seed, second) = {
         use mecha_core::memory_session::TaskOpening;
-        let lookup = task_query(fresh, &task).map(|query| {
+        let lookup = task_query(fresh && work_item.is_none(), &task).map(|query| {
             (
                 query,
                 explain_start(work_prompt_with_delivery(
@@ -4507,13 +4758,19 @@ async fn work(
     // live run owns this session — the cross-process half of "one
     // conversation, one writer", which every `resume` surface needs and none
     // of them could see.
-    run_markers.mark_running_for(task_id, None, Some(&session.meta.id))?;
+    let request = work_item
+        .as_ref()
+        .filter(|_| start_brief.is_some())
+        .and_then(|i| i.approved.as_ref()?.people_to_ask.first().map(|r| (i, r)));
+    if request.is_none() {
+        run_markers.mark_running_for(task_id, None, Some(&session.meta.id))?;
+    }
     // Belt and braces on `mark_running`'s own sweep: a cancel written in the
     // window between `tasks stop`'s liveness check and the previous run's
     // `clear` outlives it, and `cancel_requested` is a bare existence check.
     // A run that cancels itself two seconds in and reports a near-empty
     // partial is indistinguishable from a model that gave up.
-    debug_assert!(!run_markers.cancel_requested(task_id));
+    debug_assert!(request.is_some() || !run_markers.cancel_requested(task_id));
 
     // Moved before the model sees anything, so the board tells the truth for
     // the whole time the run is in flight rather than only after it lands —
@@ -4540,6 +4797,50 @@ async fn work(
     );
     eprintln!("{name}");
 
+    if let Some((item, request)) = request {
+        // This invocation owns the workflow, transcript and board session.
+        // Its only work is the reviewed release. No model sees a send tool.
+        seed_the_run(&mut convo, &session, seed, second, false)?;
+        let result = super::outbox::release_request(
+            global,
+            &prepared,
+            item,
+            request,
+            &work_store,
+            &workflows,
+        )
+        .await;
+        let ended = chrono::Utc::now();
+        let recorded = session.append(&mecha_core::session::Record::Outcome(
+            mecha_core::session::RunStats {
+                stop_cause: result
+                    .is_ok()
+                    .then_some(mecha_core::agent::StopCause::Waiting),
+                ended_at: Some(ended),
+                ..Default::default()
+            },
+        ));
+        workflows.finish_task(
+            task_id,
+            _workflow_run.run_id(),
+            result.is_err(),
+            vec![],
+            vec![],
+            ended,
+        )?;
+        move_task(
+            prepared.agent.registry(),
+            &update,
+            &tctx,
+            task_id,
+            "waiting",
+            if result.is_ok() { "" } else { OWNER },
+            None,
+        )
+        .await?;
+        result?;
+        return recorded;
+    }
     // Steering, for a run nobody is sitting in front of. The queue is the
     // same one the TUI's typed input goes into; only the door differs.
     let steering = std::sync::Arc::new(std::sync::Mutex::new(

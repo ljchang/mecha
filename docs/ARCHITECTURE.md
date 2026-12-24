@@ -10864,8 +10864,8 @@ and deleting it would just make tomorrow's run recreate it.
 ## Work agreed beside a mail thread
 
 `work_brief` holds one item per account and thread, as a file of its own
-under `~/.mecha/work-briefs/` (`WORK-MANAGER-DESIGN.md` §9.1). The
-web row stops at agreement.
+under `~/.mecha/work-briefs/` (`WORK-MANAGER-DESIGN.md` §9.1). Start
+uses the existing task runner and the owner's reviewed version.
 
 - **Triage observes the committed state.** `observe_mail` records even
   an unseen offer or its expiry. It does no graph I/O. The mounted row
@@ -10891,17 +10891,35 @@ web row stops at agreement.
   across revisions. Merging by position could put an edited message on
   the wrong person after a deletion. Validate the merged brief too.
 - **One capture at a time per mail pointer.** Mail capture, Reply after
-  and Agree share a nonblocking ticket. A page poll can suggest an
+  and Start share a nonblocking ticket. A page poll can suggest an
   association. Only a fresh board lookup can authorize creation. A
   partial miss or a mismatched link stops agreement. The separate
   planning ticket serializes owner turns across devices. Neither ticket
   holds the work store writer during model or graph calls.
 
-- **One door writes** (`Store::apply`). It takes an act, not a record, and
+- **Bind the task before the first turn.** Look up the approved item
+  by task, including on retries, wakes and answers. An unreadable item
+  stops the start. Merge both taint bits and append them before seeding
+  the session. A fresh attempt has none of the planner's history.
+  Record the workflow run id and session together. The row uses the
+  workflow, open questions, waits, drafts and delivery record for status.
+- **Start authorizes one exact request.** The harness compares the
+  pinned arguments with the reviewed row again under the delivery lock.
+  Store the reply wait before dispatch. A retry cannot repeat Start.
+  The single wait slot limits a brief to one request. Request receipts
+  can arm the wait but cannot satisfy the deliverable.
+- **Check both ends of staging.** Record successful reads by digest
+  over the run, call, arguments and result. Look across the item's
+  sessions including pre-compaction messages. Render the approved
+  preview with verified fills before the hook. Keep the envelope policy
+  on the outbox item. Check all new recipients and require explicit
+  approval for extras on the held reply list. Only an owner release
+  with a matching delivery receipt can finish the brief.
+- **One door writes** (`Store::record`, also used by `Store::apply`). It takes an act, not a record, and
   validates the whole item before it saves. A refusal names the field and
   its limit. A provider's id never becomes a path.
 - **Nothing skips approval.** A proposal may be replaced by the same
-  conversation until the owner approves one. After that the brief is fixed.
+  conversation until the owner approves one. After that only the owner can fill a remaining owner blank before Start.
   Ending the work retains it because a staged draft can still be sent
   later and can refer to the item by task alone.
 - **The armed mark can only arm.** Missing, false and unreadable all read

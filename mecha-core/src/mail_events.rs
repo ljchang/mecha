@@ -39,6 +39,7 @@ pub const REPLY_OWED: &str = "reply_owed";
 pub const REPLY_RETURNED: &str = "reply_returned";
 pub const REPLY_SENT: &str = "reply_sent";
 pub const REPLY_DROPPED: &str = "reply_dropped";
+pub const MESSAGE_SENT: &str = "message_sent";
 pub const REQUEST_SENT: &str = "request_sent";
 pub const ANSWER_ARRIVED: &str = "answer_arrived";
 
@@ -205,6 +206,7 @@ pub struct Counts {
     /// Lines whose event this build does not know.
     pub unknown_events: usize,
     pub reply_events: BTreeMap<String, usize>,
+    pub message_sent: usize,
     pub request_sent: usize,
     pub answer_arrived: usize,
     pub unreadable: usize,
@@ -260,6 +262,7 @@ impl Kept {
                 REPLY_OWED | REPLY_RETURNED | REPLY_SENT | REPLY_DROPPED => {
                     *c.reply_events.entry(line.event.clone()).or_default() += 1;
                 }
+                MESSAGE_SENT => c.message_sent += 1,
                 REQUEST_SENT => c.request_sent += 1,
                 ANSWER_ARRIVED => c.answer_arrived += 1,
                 _ => c.unknown_events += 1,
@@ -323,7 +326,10 @@ impl Store {
         }
         let mut text = String::new();
         for line in lines {
-            if matches!(line.event.as_str(), REQUEST_SENT | ANSWER_ARRIVED) {
+            if matches!(
+                line.event.as_str(),
+                REQUEST_SENT | ANSWER_ARRIVED | MESSAGE_SENT
+            ) {
                 anyhow::ensure!(
                     line.account
                         .as_deref()
@@ -361,8 +367,10 @@ impl Store {
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             match serde_json::from_str::<Line>(line) {
                 Ok(line)
-                    if matches!(line.event.as_str(), REQUEST_SENT | ANSWER_ARRIVED)
-                        && line.account.as_deref().is_none_or(|s| s.trim().is_empty()) =>
+                    if matches!(
+                        line.event.as_str(),
+                        REQUEST_SENT | ANSWER_ARRIVED | MESSAGE_SENT
+                    ) && line.account.as_deref().is_none_or(|s| s.trim().is_empty()) =>
                 {
                     kept.missing_account += 1;
                     kept.unreadable += 1;
@@ -463,6 +471,8 @@ mod tests {
     fn reply_wait_events_require_an_account_on_write_and_read() {
         let (_dir, store) = store();
         let mut line = Line::replied(None, "thread", "model", false, "item", "now");
+        line.event = MESSAGE_SENT.into();
+        assert!(store.append(std::slice::from_ref(&line)).is_err());
         line.event = REQUEST_SENT.into();
         assert!(store.append(&[line]).is_err());
         store

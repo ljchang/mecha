@@ -832,7 +832,7 @@ impl Workflow {
         }
     }
 
-    pub(crate) fn set_wait(&mut self, mut next: Wait) -> Result<()> {
+    pub fn set_wait(&mut self, mut next: Wait) -> Result<()> {
         self.ensure_open()?;
         ensure!(
             self.state == "running"

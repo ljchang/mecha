@@ -1,4 +1,5 @@
 <script>
+  import LinkedThread from './lib/LinkedThread.svelte';
   import { onMount } from 'svelte';
   import Home from './lib/Home.svelte';
   import Chat from './lib/Chat.svelte';
@@ -198,7 +199,7 @@
     {:else if view === 'mail'}
       <!-- #mail/rules is one responsive page for both builds; the pane's
            feature (PANE_FEATURE) sends a link home while it refuses. -->
-      {#if route.sub === 'rules'}<MailRules {navigate} />{:else if wide}<MailDesk {navigate} />{:else}<Mail {navigate} />{/if}
+      {#if route.sub === 'thread'}{#key route.item}<LinkedThread pointer={route.item} phone={!wide} />{/key}{:else if route.sub === 'rules'}<MailRules {navigate} />{:else if wide}<MailDesk {navigate} />{:else}<Mail {navigate} />{/if}
     {:else if view === 'autopilot'}
       <Autopilot sub={route.sub} item={route.item} {navigate} {listing} markRead={(id) => bell.markRead({ id })} />
     {:else if view === 'review' || view === 'tasks'}

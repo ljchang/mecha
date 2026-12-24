@@ -362,8 +362,8 @@ Found by using it, which is the only way this kind of thing is found.
 
 **2026-12-24.** In web Mail, **Reply after…** records that an answer is
 owed. **Plan this** works out what the answer or other deliverable should
-be. They share the same open task. Agreeing leaves the reply obligation
-alone. See the work manager design §9.1, steps 2 and 3.
+be. They share the same open task. Starting leaves the reply obligation
+in place. See the work manager design §9.1, steps 2 to 5.
 
 Triage makes one quiet offer for a response or request. Its words come
 from the capture shape. Only opening the thread and drawing the offer
@@ -382,8 +382,14 @@ answer takes one tap to send in chat. No answer is preselected.
 The owner can correct the study in
 chat, fill a link directly, or remove a request. Later proposals keep
 direct edits and name the fields they tried to change. The recorded
-conversation and the brief reopen together. Agree stops before any
-work starts or mail is staged.
+conversation and the brief reopen together. **Start** agrees to the brief
+and runs the task. It points to an empty owner blank first and offers
+**Start anyway**. The header warns when Start also sends a planned
+request. One person can be asked at a time.
+
+The row links the current state to its run. An answer can wake the task.
+The owner reviews the finished draft separately, types missing values
+and accepts each additional recipient before sending.
 
 ## 6. Phase 6 — the correction loop
 

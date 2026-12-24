@@ -1,3 +1,20 @@
+export function runHref(p) {
+  return '#autopilot/' + (p.run ? 'run/' + encodeURIComponent(p.run) : 'session/' + encodeURIComponent(p.session));
+}
+
+export function progressLabel(p) {
+  if (p.state === 'person') return 'Waiting on ' + p.person + ' since ' + new Date(p.since).toLocaleString();
+  return ({
+    working:'Working', draft_ready:'Draft ready', done:'Done', failed:'Failed', stopped:'Stopped',
+    approve:'Waiting on you · approve', tell:'Waiting on you · answer', decide:'Waiting on you · decide', do:'Waiting on you · act',
+  })[p.state] ?? 'Status unavailable';
+}
+
+export function threadHref(source) {
+  if (source?.kind !== 'mail' || !source.account || !source.id) return null;
+  return '#mail/thread/' + encodeURIComponent(JSON.stringify([source.account,source.id]));
+}
+
 export const kinds = {
   reply: ['Reply', 'reply_sent', 'your reply on this thread is sent'],
   new_message: ['New message', 'message_sent', 'your message is sent'],

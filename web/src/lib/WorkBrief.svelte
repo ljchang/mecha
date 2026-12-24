@@ -1,11 +1,12 @@
 <script>
   import { untrack } from 'svelte';
   import { changeKind, fill, kinds, parts, removePerson, sourceOf } from './work-brief.js';
-  let { brief, thread, editing, approved, save, busy, filling = $bindable(null) } = $props();
+  let { brief, thread, editing, approved, save, busy, warned=$bindable(false), anyway, supply, ended=false, filling = $bindable(null) } = $props();
   let draft = $state(untrack(() => $state.snapshot(brief)));
   let value = $state('');
   function focus(node) { node.focus(); }
   function applyBlank() {
+    if (approved) return supply(filling.name,value);
     const next = $state.snapshot(draft);
     fill(next, filling, value);
     save(next);
@@ -28,7 +29,7 @@
 {/snippet}
 
 {#snippet mail(text)}
-  <div class="prose">{#each parts(text, draft.preview.blanks) as part}{#if typeof part === 'string'}{part}{:else if part.source.kind === 'owner' && !approved}<button class="blank mine" disabled={busy || !!filling} onclick={() => { filling = part; value = ''; }}>{part.name.replaceAll('_',' ')} · you</button>{:else}<span class="blank">{part.name.replaceAll('_',' ')} · <bdi>{sourceOf(part, draft.people_to_ask)}</bdi></span>{/if}{/each}</div>
+  <div class="prose">{#each parts(text, draft.preview.blanks) as part}{#if typeof part === 'string'}{part}{:else if part.source.kind === 'owner' && !ended}<button class="blank mine" disabled={busy || !!filling} onclick={() => { filling = part; value = ''; }}>{part.name.replaceAll('_',' ')} · you</button>{:else}<span class="blank">{part.name.replaceAll('_',' ')} · <bdi>{sourceOf(part, draft.people_to_ask)}</bdi></span>{/if}{/each}</div>
 {/snippet}
 
 <fieldset disabled={busy}>
@@ -62,10 +63,12 @@
     {#if draft.goes_to?.subject}<strong>Subject</strong>{@render mail(draft.goes_to.subject)}{/if}
     {@render mail(draft.preview.text)}
     {#if filling}
+      {#if warned}<strong role="status">Fill {filling.name.replaceAll('_',' ')} or leave it blank for review.</strong>{/if}
       <form class="line" onsubmit={e => { e.preventDefault(); applyBlank(); }}>
-        <label>{filling.name.replaceAll('_',' ')}<input use:focus bind:value /></label>
+        <label>{filling.name.replaceAll('_',' ')}<input use:focus bind:value maxlength="1024" /></label>
         <button disabled={!value.trim()}>Fill blank</button>
-        <button type="button" onclick={() => filling = null}>Cancel</button>
+        {#if warned}<button type="button" onclick={anyway}>Start anyway</button>{/if}
+        <button type="button" onclick={() => { value = ''; filling = null; warned = false; }}>Cancel</button>
       </form>
     {/if}
   {/if}

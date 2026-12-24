@@ -587,12 +587,9 @@ the next.
   Start begins and for each wake after it: a wake is a new
   conversation, and would otherwise start clean with the same
   model-written prompt.
-- **Nothing carries that mark today, so the Start step writes it.** The
-  work is a task producing runs (§3 of `AUTOPILOT-DESIGN.md`), and a
-  task's run begins from an empty taint; it has one only when it resumes
-  a session. `Trigger::prompt_taint` does this for a schedule's run and
-  nothing reads it for a task's. So the mark is recorded on the item
-  with the brief, and the path that starts a task's run reads it before
+- **Start reads the armed mark on every attempt.** A fresh task session
+  would otherwise begin with empty taint. The mark is recorded on the
+  item with the brief, and the path that starts a task's run reads it before
   the first turn. **The mark can only arm; its absence never clears.**
   An item that holds a brief and no readable mark (a write that stopped
   between the two, an item from an older build, a field this build does
@@ -661,8 +658,8 @@ choices can make the choice carry something.
   Both use account, thread, message and draft ids, without message text.
   A missing account is reported. An older build counts an unfamiliar
   word as unknown. These are separate from inbox `classified` and
-  mecha's own `replied`. Recording a nudge when its draft is released
-  and a deliverable sent as a new message still belongs to those steps.
+  mecha's own `replied`. The outbox writes `message_sent` for a released
+  new-message deliverable. A nudge still needs its own event.
   A task wait follows one request through the first answer. Grouping
   several outreach threads on an item remains work for the manager.
   Each wake is its own run: its own row on Autopilot, its own bell
@@ -1146,7 +1143,7 @@ its own pull request:
    The preview leads, with a warning above it. Planning survives a
    page reload and can be stopped. The first question checks an
    undecided commitment and can offer up to four answers. Agreement
-   survives the end of the work. There is no Start in the row yet.
+   survives the end of the work.
 4. **Start.** The brief as the prompt; the mark that arms every run the
    item starts, read by the path that starts a task's run, written in
    the order `open_run` in `commands/trigger.rs` already keeps for a
@@ -1157,6 +1154,12 @@ its own pull request:
    unreadable; the blanks check with its walk across an item's sessions;
    the reply or new message staged; and the word for a deliverable sent
    as a new message.
+   **2026-12-24.** Start agrees and starts the mail task. Each attempt
+   records its protections before the approved brief. A staged reply
+   or new message needs owner release. Step 5 works for one request,
+   sent with Start through the outbox and watched by the task's reply
+   wait. More than one needs a way to hold several waits per task.
+   Saved reports and decisions still need a verifiable completion record.
 5. **Requests to other people and the wait for their answers**, building
    on the task wait and the `request_sent` and `answer_arrived` events.
 6. **The nudge**, as a staged draft in fixed wording (W17).

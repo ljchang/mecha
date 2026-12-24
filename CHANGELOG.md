@@ -922,10 +922,15 @@ Records these wrote still load.
 - **Plan work beside a mail thread.** Choose **Plan this** to work out
   the reply itself, with its missing details and steps, in a recorded
   conversation. See what mecha is doing, stop it, tap a suggested answer,
-  or edit the plan directly. **Agree** saves it with one mail task.
-  Nothing starts or goes to Drafts. **Reply after…** joins the desk
-  actions with shortcut `w`.
+  or edit the plan directly. **Reply after…** joins the desk actions
+  with shortcut `w`.
 
+- **Start work from Mail.** Start approves the plan, sends one reviewed
+  request if listed and runs the thread's task. Follow the wait and the
+  draft from the thread. Fill missing details and check extra recipients
+  before sending the finished reply or new message. You can also drop a
+  plan whose conversation cannot be read. Forced classification keeps
+  draft links and corrections and reports skipped replies.
 
 ## [0.1.25] - 2026-12-11
 

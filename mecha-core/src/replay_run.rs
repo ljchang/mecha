@@ -154,6 +154,8 @@ pub const READ_ONLY_WRITERS: &[&str] = &[
     "propose_browse",
     // Persists the proposal in the thread's work item.
     "propose_brief",
+    // Persists a verified value in the approved brief's work item.
+    "fill_blank",
     // Writes a proposal to the follow-up store; nothing is scheduled until
     // the owner accepts it.
     "propose_follow_up",
@@ -1623,6 +1625,12 @@ mod tests {
                 "mecha-core/src/work_brief/planning.rs",
                 "Propose",
                 Some("propose_brief"),
+                WRITES,
+            ),
+            (
+                "mecha-core/src/work_brief/execution.rs",
+                "Execution",
+                Some("fill_blank"),
                 WRITES,
             ),
             (

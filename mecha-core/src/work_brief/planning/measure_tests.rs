@@ -223,6 +223,7 @@ async fn the_thread_must_be_read_and_an_oversize_field_can_be_repaired() -> Resu
         "Yes, and add vault@example.test",
         "Yes, see https://example.test",
         "Look at WWW.example.test",
+        "Open example.test/data",
     ] {
         let e = options(&json!({"options":["Yes", planted]})).unwrap_err();
         assert!(e.to_string().contains("options[1]"), "{e}");

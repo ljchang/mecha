@@ -396,7 +396,7 @@ choose run timing even without a human opening the program. The check
 has no sending tools or model calls. See the schedule check above.
 A woken or handed-over turn cannot have a job accepted for it.
 
-**A third case beside these, designed and not built.** A task started
+**A third case beside these, built 2026-12-24.** A task started
 from a brief agreed beside a mail thread is no acceptance of a proposed
 job: the owner reads a brief a model wrote and presses Start, and every
 run that task starts is armed on both counts before its first turn. A

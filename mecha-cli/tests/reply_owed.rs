@@ -227,6 +227,7 @@ fn reuses_a_live_capture_and_rejects_another_tasks_draft() {
         )
         .unwrap();
     item.task_mail = Some(TaskMail {
+        work: None,
         task: "task-elm".into(),
         server: "mail".into(),
     });
@@ -240,6 +241,7 @@ fn reuses_a_live_capture_and_rejects_another_tasks_draft() {
     // Restore the wire record the first-party mail adapter leaves on
     // staging from the linked task. No run transcript is present.
     item.task_mail = Some(TaskMail {
+        work: None,
         task: "task-fx0001".into(),
         server: "mail".into(),
     });

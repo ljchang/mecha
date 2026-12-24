@@ -1,5 +1,5 @@
 //! One work item per (account, thread). The only mutation door is
-//! [Store::apply]. No model, release, planning or run starts here.
+//! the store, which validates each act before saving.
 //! The graph receives only observations, never the brief or the mail key.
 //!
 //! A blank with source `owner` needs a value only the owner can supply.
@@ -30,6 +30,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod execution;
 pub mod planning;
 mod store;
 pub use store::{Act, Store};
@@ -247,6 +248,13 @@ pub struct Item {
     armed: crate::agent::Taint,
     pub task_id: Option<String>,
     pub runs: Vec<Run>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    fills: BTreeMap<String, String>,
+    // Hash of a completed read, including its input, result and run.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    reads: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    answers: BTreeMap<String, String>,
     /// Request id to the provider's account-scoped thread.
     pub outreach: BTreeMap<String, Thread>,
     pub drafts: Vec<String>,
@@ -318,6 +326,18 @@ impl Thread {
 }
 
 impl Brief {
+    fn editable(&self) -> Result<()> {
+        ensure!(
+            !self
+                .preview
+                .blanks
+                .iter()
+                .any(|b| matches!(b.source, Source::Tool { .. })),
+            "Use owner, read or outreach for preview.blanks.source."
+        );
+        Ok(())
+    }
+
     fn changed(&self, other: &Self) -> Vec<Field> {
         [
             (self.deliverable != other.deliverable, Field::Deliverable),

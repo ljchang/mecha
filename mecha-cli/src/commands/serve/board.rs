@@ -798,6 +798,23 @@ async fn start_wait(
     }
 }
 
+/// Same process and marker handshake as the task card.
+pub(super) async fn start_brief(
+    state: &super::WebState,
+    task: &str,
+    version: &str,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(task_id_ok(task), "Invalid task id.");
+    super::chat::release_for_task_run(state, task, None).await?;
+    let mut argv = work_argv(task, Continue::Fresh, None, false);
+    argv.push(format!("--start-brief={version}"));
+    match spawn_task_run(task, &argv).await? {
+        super::mail::Start::Started => Ok(()),
+        super::mail::Start::StillStarting => Ok(()),
+        super::mail::Start::Refused(reason) => anyhow::bail!("{reason}"),
+    }
+}
+
 /// A task id this page may put on a command line and in a marker's file
 /// name: one ordinary path segment that no parser reads as a flag.
 fn task_id_ok(task: &str) -> bool {

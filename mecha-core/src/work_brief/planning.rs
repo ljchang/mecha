@@ -105,6 +105,8 @@ impl Tool for ThreadRead {
 }
 
 fn options(input: &Value) -> Result<Vec<String>> {
+    static DOMAIN: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\p{L}\.\p{L}").unwrap());
     let Some(list) = input.get("options") else {
         return Ok(vec![]);
     };
@@ -124,7 +126,10 @@ fn options(input: &Value) -> Result<Vec<String>> {
             ensure!(
                 !text.contains(['@', '\u{ff20}', '\u{fe6b}'])
                     && !text.contains("://")
-                    && !text.to_lowercase().contains("www."),
+                    && !text.to_lowercase().contains("www.")
+                    && !text
+                        .split_whitespace()
+                        .any(|w| w.contains('/') && DOMAIN.is_match(w)),
                 "Take the address or link out of options[{i}]. The owner types those."
             );
             ensure!(
@@ -236,15 +241,8 @@ impl Tool for Propose {
                 "Take {{{{{name}}}}} out of the preview and blanks. The owner's signature is added for them."
             )));
         }
-        if brief
-            .preview
-            .blanks
-            .iter()
-            .any(|b| matches!(b.source, Source::Tool { .. }))
-        {
-            return Ok(ToolOutput::err(
-                "Use owner, read or outreach for preview.blanks.source.",
-            ));
+        if let Err(e) = brief.editable() {
+            return Ok(ToolOutput::err(e.to_string()));
         }
         let act = Act::Propose {
             session_id: self.session_id.clone(),

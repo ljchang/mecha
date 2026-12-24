@@ -40,7 +40,22 @@ export function reconcileRequest(detail, outcome, evidence) {
   return post(detail, 'reconcile', { outcome, evidence: evidence.trim() });
 }
 
-export function draftCard(detail, read = null) {
+// Work-brief names are ASCII tokens. Match the release guard even after
+// someone has edited the spelling or spacing in the draft.
+function visibleBlank(name) {
+  return new RegExp('\\{\\{\\s*' + name + '\\s*\\}\\}', 'gi');
+}
+
+export function fillRequest(detail, name, value) {
+  if (!waiting(detail) || !detail.work?.blanks.includes(name) || !value?.trim()) return null;
+  const args = {...detail.args};
+  for (const key of ['subject','body_markdown']) {
+    if (args[key]) args[key] = args[key].replace(visibleBlank(name), () => value);
+  }
+  return post(detail, 'edit', {args});
+}
+
+export function draftCard(detail, read = null, accepted = []) {
   // The taint warning sits above everything: it is the one thing that
   // changes how the rest should be read. Outside text alone matters here,
   // even before the conversation has also seen private data.
@@ -105,18 +120,28 @@ export function draftCard(detail, read = null) {
   // A reply goes with the recipients this card showed, the thread's
   // or the ones the owner saved, and is held to them. A card that
   // showed neither cannot send it.
-  const send = pending && mayRelease(tool, args, read)
-    ? action(detail, 'approve', approveRequest(tool, args, read)) : null;
+  const work = detail.work;
+  const blanks = work?.blanks.filter(name => ['subject','body_markdown'].some(k => visibleBlank(name).test(args[k] ?? ''))) ?? [];
+  const extras = work ? [...new Set([...work.outside, ...[...(read?.to ?? []), ...(read?.cc ?? [])]
+    .map(a => a.trim().toLowerCase()).filter(a => !work.allowed.includes(a))])] : [];
+  let send = null;
+  if (pending && mayRelease(tool,args,read) && !work?.request && !blanks.length && extras.every(a => accepted.includes(a))) {
+    const request = approveRequest(tool,args,read);
+    send = extras.length ? post(detail,'approve',{...JSON.parse(request.body ?? '{}'),accepted:extras}) : action(detail,'approve',request);
+  }
 
   // A keyboard press can still ask why the button is unavailable.
-  const sendRefusal = !pending || send ? null : recipientReview(args, read).warning ?? (
+  const sendRefusal = !pending || send ? null : work?.request ? 'Only Start can send this request.'
+    : blanks.length ? 'Fill the blank ' + blanks[0] + ' before sending.'
+    : extras.some(a => !accepted.includes(a)) ? 'Accept each extra address before sending.'
+    : recipientReview(args, read).warning ?? (
     read?.status === 'error'
       ? 'Who this reply goes to could not be read, so it cannot be sent. Try again on the card.'
       : 'Who this reply goes to has not been read yet, so it cannot be sent.'
   );
 
   return {
-    warning, kind, asEvent, args, mailHeaders, restHeaders, replyAll, failWhy, readThread,
+    blanks, extras, warning, kind, asEvent, args, mailHeaders, restHeaders, replyAll, failWhy, readThread,
     answered, otherSources, fromThread, replyingTo, isForward, forwarded, carried, title, invited, doc,
     unshown, exact, approveLabel, canEdit, canDiscard: pending, send, sendRefusal,
     canAttach: pending && takesFiles(tool), unpinned: unpinnedFiles(tool, args),

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { ROUTES } from '../src/demo/index.js';
 import { heldEntry, saveRecipientsRequest } from '../src/lib/reply-recipients.js';
 import { placeDrafts } from '../src/lib/chat-drafts.js';
-import { draftCard, discardRequest, editRequest, attachRequest, reconcileRequest } from '../src/lib/draft-card.js';
+import { fillRequest, draftCard, discardRequest, editRequest, attachRequest, reconcileRequest } from '../src/lib/draft-card.js';
 
 const source = (file) => readFileSync(new URL('../src/lib/' + file, import.meta.url), 'utf8');
 let passed = 0;
@@ -147,4 +147,23 @@ check('the viewer receives the file the demo pins', () => {
   assert.equal(createHash('sha256').update(new Uint8Array(bytes)).digest('hex'), file.sha256);
 });
 
+
+check('a brief holds the whole live list and needs each additional address', () => {
+  const d = {...reply,work:{allowed:['alex@example.edu'],outside:[],blanks:[]}};
+  const live = {...read,cc:['a@example.test','b@example.test']};
+  assert.equal(draftCard(d).send,null);
+  assert.equal(draftCard(d,live,['a@example.test']).send,null);
+  const {send} = draftCard(d,live,live.cc);
+  assert.deepEqual(JSON.parse(send.request.body),{recipients:{to:live.to,cc:live.cc},accepted:live.cc});
+  assert.equal(draftCard({...d,work:{...d.work,request:'r'}},read).send,null);
+});
+check('an owner fill replaces the named blank in both fields without interpreting the value', () => {
+  const d={...reply,args:{...reply.args,body_markdown:'Ask {{who}}',subject:'To {{ WHO }}'},work:{allowed:read.to,outside:[],blanks:['who']}};
+  assert.equal(draftCard(d,read).send,null);
+  assert.deepEqual(draftCard(d,read).blanks,['who']);
+  const {args}=JSON.parse(fillRequest(d,'who','$&').request.body);
+  assert.equal(args.subject,'To $&');
+  assert.equal(args.body_markdown,'Ask $&');
+  assert.ok(draftCard({...d,args},read).send);
+});
 console.log(`\n${passed} passed, 0 failed`);

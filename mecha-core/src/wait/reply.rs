@@ -192,7 +192,8 @@ impl Reply {
         let item = OutboxStore::open(&self.root).ok()?.item_exact(id).ok()??;
         (item.id == id
             && item.kind == OutboxKind::Message
-            && item.author() == Author::Model
+            && (item.author() == Author::Model
+                || (item.author() == Author::Harness && item.work_review()?.request.is_some()))
             && item.session_id.as_deref() == Some(session)
             && item.task_mail.as_ref()?.task == task
             && matches!(
@@ -265,6 +266,29 @@ impl Reply {
 }
 
 impl Wait {
+    pub fn matched_answer(&self) -> Option<(&str, &str, &str)> {
+        let r = self.reply.as_ref()?;
+        let t = r.thread.as_ref()?;
+        Some((&t.account, &t.thread_id, r.answer.as_deref()?))
+    }
+
+    pub fn planned_request(
+        task: &str,
+        session: &str,
+        route: &MailRoute,
+        draft: &str,
+        from: &str,
+    ) -> Result<Self> {
+        let mut w = Self::parse(
+            serde_json::json!({"kind":"reply","draft":draft,"from":from,"then":"Read the answer and finish the approved brief."}),
+            task,
+            session,
+            crate::agent::unknown_taint(),
+            Utc::now(),
+        )?;
+        w.bind_reply(task, Some(route))?;
+        Ok(w)
+    }
     pub(crate) fn bind_reply(&mut self, task: &str, route: Option<&MailRoute>) -> Result<()> {
         let Some(reply) = &mut self.reply else {
             return Ok(());
@@ -334,6 +358,18 @@ impl Wait {
                 let Some(sent) = item.mail_receipt else {
                     return;
                 };
+                if item
+                    .task_mail
+                    .as_ref()
+                    .and_then(|m| m.work.as_ref())
+                    .is_some_and(|w| w.request.is_some())
+                    && (sent.recipients.len() != 1
+                        || item.args["account"] != sent.account
+                        || !pointer(&sent.thread_id)
+                        || !pointer(&sent.message_id))
+                {
+                    return;
+                }
                 r.thread = Some(Thread {
                     account: sent.account,
                     thread_id: sent.thread_id,
@@ -535,6 +571,7 @@ mod tests {
                     },
                     None,
                     Some(TaskMail {
+                        work: None,
                         task: TASK.into(),
                         server: "mail".into(),
                     }),
@@ -746,6 +783,37 @@ mod tests {
                 assert_eq!(c.ask().options, [CONTINUE, STOP]);
             }
         }
+    }
+
+    #[test]
+    fn planned_mail_wakes_only_for_the_address_on_its_receipt() {
+        let mut c = Case::new("mail_send");
+        let review = crate::work_brief::execution::Review {
+            item: "fern".into(),
+            request: Some("room".into()),
+            done_when: None,
+            allowed: vec![TARGET.into()],
+            outside: vec![],
+            blanks: vec![],
+        };
+        let draft=c.out.stage_as(Author::Harness,"mail_send",OutboxKind::Message,
+        json!({"to":TARGET,"account":"work","body_markdown":"Which room?","subject":"Room"}),
+        crate::agent::unknown_taint(),Provenance{session_id:Some("chat".into()),..Default::default()},None,
+        Some(TaskMail{task:TASK.into(),server:"mail".into(),work:Some(review)})).unwrap();
+        c.id = draft.id;
+        c.park();
+        c.send(Some(TARGET));
+        let at = c.now + Duration::seconds(1);
+        let row = |id: &str, sender: &str| json!({"id":id,"sender":sender,"automatic":false,"received":at});
+        assert!(c
+            .poll(json!([row("wrong", "other@example.test")]))
+            .is_none());
+        assert!(c.poll(json!([row("right", TARGET)])).is_some());
+        assert_eq!(
+            c.saved().matched_answer(),
+            Some(("work", "thread123", "right"))
+        );
+        assert!(c.pass().is_none());
     }
 
     #[test]

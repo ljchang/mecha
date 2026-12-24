@@ -55,7 +55,17 @@ export function work(req, now = Date.now()) {
     p.changed=Object.keys(req.brief).filter(k => p.changed.includes(k) || JSON.stringify(req.brief[k])!==JSON.stringify(p.brief[k]));
     p.brief=req.brief;
   }
-  if (act==='agree') p.status='approved';
+  if (act==='start') {
+    p.status='started';
+    p.started=now;
+    p.agreed=true;
+  }
+  if (p.status==='started') {
+    const age = now - p.started;
+    const person = p.brief.people_to_ask[0]?.to.address;
+    const state = age < 4000 ? 'working' : person && age < 12000 ? 'person' : 'draft_ready';
+    p.progress = {state, session:'demo-work', person, since:new Date(p.started).toISOString()};
+  }
   if (!['view','shown'].includes(act)) p.version++;
   return {...p,height};
 }
@@ -65,6 +75,7 @@ function propose(p, thread, text) {
   if (!p.brief) {
     p.status = 'proposed';
     p.brief = example(thread);
+    if (!paper) p.brief.people_to_ask.push({id:'venue',to:{address:'hall@example.test'},subject:'Room',body:'Can we use the room on Friday?',attachments:[]});
   }
   if (!text || (paper && !p.changed.length && !/about /i.test(text))) {
     p.options = paper ? ['The one about timing','The one about motion'] : ['Yes, decline','No, accept'];
