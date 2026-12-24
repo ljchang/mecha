@@ -78,6 +78,8 @@ test('unknown and future outcomes cannot pass for done in history or on a schedu
     // Outside the feed's window, or with the feed unread, the ledger's word stands.
     assert.equal(lastOutcome({ name: 'sweep', last: { at: at(999), status: 'finished' } }, { rows: [r] }), 'finished');
     assert.equal(lastOutcome({ name: 'sweep', last: { at: at(999), status: 'finished' } }, undefined), 'finished');
+    const asks = { ...r, quiet: false, conclusion: 'done' };
+    assert.equal(lastOutcome({ name: 'sweep', last: { at: r.finished_at, status: 'nothing to report' } }, { rows: [asks] }), 'nothing to report');
   }
 });
 

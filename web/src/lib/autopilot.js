@@ -291,7 +291,8 @@ export function lastOutcome(job, triggers) {
   const last = job.last;
   const run = triggers?.rows?.find((r) => r.name === job.name && r.state !== 'running' &&
     (last.session ? r.session === last.session : (r.finished_at ?? r.started_at) === last.at));
-  if (run) return run.quiet ? 'nothing to report' : runBadge(run).word;
+  // A quiet answer delivered with what waits on the owner is not a quiet run.
+  if (run) return run.quiet || last.status === 'nothing to report' ? 'nothing to report' : runBadge(run).word;
   // No matching run: it is older than the feed's window, or the feed could
   // not be read. The ledger's own word is what Jobs shows and is all that
   // is known. It accounts for the slot and says nothing of how it went.

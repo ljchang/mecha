@@ -1538,6 +1538,24 @@ echo '{"Ok":[{"text":"'"$n"'","tools":[],"taint":{"private":false,"untrusted":fa
     }
 
     #[tokio::test]
+    async fn a_quiet_answer_delivered_with_the_asks_still_said_nothing_on_its_job() {
+        let _home = crate::testenv::HomeGuard::new("jobs-quiet-asks");
+        let store = TriggerStore::open_default().unwrap();
+        let t = Trigger::new("sweep", "@daily".parse().unwrap(), "Look");
+        store.save(&t, false).unwrap();
+        let mut r = RunRecord::started("sweep", Some(Utc::now()), false);
+        r.tool_denied = Some(0);
+        r.session_id = Some("quiet".into());
+        r.record_quiet_token(mecha_core::conclusion::QUIET_TOKEN);
+        assert!(r.is_quiet(), "the fixture is a quiet run");
+        r.ask_briefing = Some("1 thing waiting on you".into());
+        assert!(!r.is_quiet(), "and is delivered with the asks");
+        store.append_run(&r).unwrap();
+        let jobs = get("/api/jobs").await;
+        assert_eq!(jobs["jobs"][0]["last"]["status"], "nothing to report");
+    }
+
+    #[tokio::test]
     async fn unchanged_counts_on_the_job_and_never_becomes_a_run_or_result() {
         let _home = crate::testenv::HomeGuard::new("schedule-count");
         let store = TriggerStore::open_default().unwrap();
@@ -1596,12 +1614,6 @@ echo '{"Ok":[{"text":"'"$n"'","tools":[],"taint":{"private":false,"untrusted":fa
         assert_eq!(rows[0]["quiet"], true);
         assert_eq!(rows[0]["result"]["unread"], false);
         assert_eq!(rows[1]["result"]["unread"], true);
-        // A quiet answer that carries the asks is delivered, and its answer
-        // was still nothing.
-        let mut asks = r.clone();
-        assert!(asks.is_quiet() && asks.said_nothing());
-        asks.ask_briefing = Some("1 thing waiting on you".into());
-        assert!(!asks.is_quiet() && asks.said_nothing());
         let results = get("/api/results").await;
         assert_eq!(results["cards"][0]["id"], "earlier");
         assert_eq!(

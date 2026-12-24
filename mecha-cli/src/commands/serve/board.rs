@@ -24,7 +24,8 @@ pub(super) async fn read_board(state: &super::WebState) -> anyhow::Result<serde_
 }
 
 /// A board read by one poll, for the others of the same moment.
-pub(super) type Polled = tokio::sync::Mutex<Option<(std::time::Instant, serde_json::Value)>>;
+pub(super) type Polled =
+    tokio::sync::Mutex<Option<(std::time::Instant, Result<serde_json::Value, String>)>>;
 
 /// Under one poll's interval, so no page shows a board older than its last
 /// tick would have.
@@ -32,19 +33,19 @@ const POLLED_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// [`read_board`] for the feeds a page polls together (`/api/background`,
 /// `/api/asks`): each read is a child and an MCP startup. The second caller
-/// waits for the first one's answer. A failure is never kept. `/api/tasks`
+/// waits for the first one's answer, a failure included: a board that takes
+/// its whole budget to fail must not cost the page that twice. `/api/tasks`
 /// reads its own, since the owner has just changed something there.
 pub(super) async fn polled_board(state: &super::WebState) -> anyhow::Result<serde_json::Value> {
     let mut last = state.board.lock().await;
     if let Some((at, board)) = &*last {
         if at.elapsed() < POLLED_FOR {
-            return Ok(board.clone());
+            return board.clone().map_err(anyhow::Error::msg);
         }
     }
-    *last = None;
-    let board = read_board(state).await?;
+    let board = read_board(state).await.map_err(|e| format!("{e:#}"));
     *last = Some((std::time::Instant::now(), board.clone()));
-    Ok(board)
+    board.map_err(anyhow::Error::msg)
 }
 
 /// GET /api/tasks — the board, straight off `kg_task_list`'s own JSON, with
@@ -2089,7 +2090,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn two_polls_of_one_moment_share_a_board_read_and_a_failure_is_never_kept() {
+    async fn two_polls_of_one_moment_share_a_board_read_and_its_failure() {
         use std::os::unix::fs::PermissionsExt;
         let _home = crate::testenv::HomeGuard::new("polled-board");
         let dir = mecha_core::testdir::TestDir::new("polled-board");
@@ -2109,11 +2110,14 @@ mod tests {
         let state = super::super::tests::test_state();
         super::super::review::JSON_CHILD_EXE
             .scope(child.clone(), async {
-                assert!(super::polled_board(&state).await.is_err());
+                let (a, b) = tokio::join!(super::polled_board(&state), super::polled_board(&state));
+                assert!(a.is_err() && b.is_err());
+                assert_eq!(reads(), 1, "one failure, shared");
                 std::fs::write(child.with_extension("ok"), "").unwrap();
+                *state.board.lock().await = None;
                 let (a, b) = tokio::join!(super::polled_board(&state), super::polled_board(&state));
                 assert_eq!(a.unwrap(), b.unwrap());
-                assert_eq!(reads(), 2, "one failed, one shared");
+                assert_eq!(reads(), 2, "one read, shared");
                 // The owner's own page always asks.
                 super::read_board(&state).await.unwrap();
                 assert_eq!(reads(), 3);
