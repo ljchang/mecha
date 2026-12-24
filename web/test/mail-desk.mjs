@@ -300,7 +300,7 @@ t('an optional steer submits empty', askRefusal({ verb: 'reply' }, '', '') === n
 // inside a panel that takes its own keys.
 const inPanel = { tagName: 'BUTTON', closest: (sel) => (sel === '[data-own-keys]' ? {} : null) };
 const inReader = { tagName: 'BUTTON', closest: () => null };
-t('a key in a text field is the field\'s', isTyping({ tagName: 'INPUT' }) && isTyping({ tagName: 'TEXTAREA' }) && isTyping({ tagName: 'DIV', isContentEditable: true }));
+t('a key in a text field is the field\'s', isTyping({ tagName: 'INPUT' }) && isTyping({ tagName: 'TEXTAREA' }) && isTyping({ tagName: 'SELECT' }) && isTyping({ tagName: 'DIV', isContentEditable: true }));
 t('a key on a button inside a panel that takes its own keys is the panel\'s', isTyping(inPanel) === true);
 t('a key on any other button, or with nothing focused, is the desk\'s', isTyping(inReader) === false && isTyping({ tagName: 'BODY' }) === false && isTyping(null) === false && isTyping(undefined) === false);
 

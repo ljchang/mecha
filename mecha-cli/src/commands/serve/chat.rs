@@ -116,6 +116,7 @@ pub struct ChatState {
     /// route of the assistant's can reach one (`persona_chat`).
     pub(super) personas: Arc<super::persona_chat::PersonaChats>,
     pub(super) stopping: tokio_util::sync::CancellationToken,
+    pub(super) plans: super::work_row::LivePlans,
     pub(super) runs: tokio_util::task::TaskTracker,
     /// The assistant chats' background jobs (`late`): a picture drawn past
     /// the turn that asked for it. Kept chats only — an incognito one keeps
@@ -755,6 +756,7 @@ impl ChatState {
                     )),
             ),
             stopping: Default::default(),
+            plans: Default::default(),
             runs: Default::default(),
             jobs: super::late::Jobs::marked("chat")?,
             #[cfg(test)]
@@ -768,6 +770,7 @@ impl ChatState {
     pub async fn stop(&self) {
         let mut sessions = self.sessions.lock().await;
         self.stopping.cancel();
+        self.plans.shutdown();
         #[cfg(feature = "memory-prototype")]
         for slot in sessions.values() {
             if let ChatSlot::Memory(memory) = slot {
@@ -9382,6 +9385,7 @@ pub(super) fn test_chat() -> Arc<ChatState> {
         memory_test_hooks: Default::default(),
         personas: Arc::new(super::persona_chat::PersonaChats::for_tests()),
         stopping: Default::default(),
+        plans: Default::default(),
         runs: Default::default(),
         jobs: Default::default(),
         test_roots: vec![test_guard],
@@ -10222,6 +10226,7 @@ fn test_chat_assembled(
         memory_test_hooks: Default::default(),
         personas: Arc::new(personas),
         stopping: Default::default(),
+        plans: Default::default(),
         runs: Default::default(),
         jobs: Default::default(),
         test_roots: vec![test_guard],
@@ -11683,6 +11688,7 @@ mod wake_tests {
             memory_test_hooks: Default::default(),
             personas: Arc::new(super::super::persona_chat::PersonaChats::for_tests()),
             stopping: Default::default(),
+            plans: Default::default(),
             runs: Default::default(),
             jobs: Default::default(),
             test_roots: vec![test_guard],

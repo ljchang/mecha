@@ -132,6 +132,7 @@
   const visible = $derived((lane === 'inbox' ? laneRows : sortRows(laneRows)).filter(matches));
 
   const at = $derived(Math.max(0, Math.min(cursor, visible.length - 1)));
+  let replyAfter = $state(null);
   const cur = $derived(visible[at] ?? null);
   // The selection, not what the filter currently shows: typing into `/` after
   // selecting must not quietly narrow what "applies to all" applies to.
@@ -522,7 +523,7 @@
     // Compose, a lane) — not a triage key aimed at the cursor thread. The
     // thread rows are buttons too, and after a click on one the keys must
     // still triage, so they are the exception.
-    if ((e.key === 'Enter' || e.key === ' ') && t?.closest?.('button, a, select, label') && !t.closest('.row')) return;
+    if ((e.key === 'Enter' || e.key === ' ') && t?.closest?.('button, a, select, label, summary') && !t.closest('.row')) return;
     if (composing) {
       if (e.key === 'Escape') composing = false;
       return;
@@ -587,6 +588,10 @@
       case 'Delete': case 'Backspace': if (!e.shiftKey) run('trash'); else return; break;
       case 'd': run('dismiss'); break;
       case 't': run('task'); break;
+      case 'w':
+        if (bulk || !cur?.reply_line || cur.reply_owed) return;
+        replyAfter?.open();
+        break;
       case 'r': ask('reply', 'Steer the reply (optional) — Enter to draft', 'decline politely; ask for the deadline'); break;
       case 's': run('schedule'); break;
       case 'S': ask('schedule', 'Add to calendar — anything to change? Enter to draft', 'invite Priya too; make it 30 minutes'); break;
@@ -798,7 +803,7 @@
               {#if rulesOn}<button class="ghost small makerule" onclick={() => makeRule(cur)}>Make a rule…</button>{/if}
             </div>
             {#key keyOf(cur)}
-              {#if cur.reply_owed || cur.reply_line}<ReplyAfter row={cur} reload={q.load} />{/if}
+              {#if cur.reply_owed || cur.reply_line}<ReplyAfter row={cur} reload={q.load} desk bind:this={replyAfter} />{/if}
             {/key}
             {#if failed.has(keyOf(cur))}
               <div class="warn">The last action on this thread failed: {failed.get(keyOf(cur))}</div>
@@ -865,6 +870,7 @@
                 <button onclick={() => run('archive')}><kbd>a</kbd>Archive</button>
                 <button onclick={() => run('trash')}><kbd>⌫</kbd>Trash</button>
                 <button onclick={() => ask('reply', 'Steer the reply (optional) — Enter to draft', 'decline politely; ask for the deadline')}><kbd>r</kbd>Reply</button>
+                {#if cur.reply_line}<button aria-keyshortcuts="w" onclick={() => replyAfter?.open()}><kbd>w</kbd>Reply after…</button>{/if}
                 <button onclick={() => run('task')}><kbd>t</kbd>Task</button>
                 <button onclick={() => run('schedule')} title="Adds the thread's date and time to your calendar as a private hold, made directly; name people with ⇧S and it drafts an invitation for review instead"><kbd>s</kbd>Add to calendar</button>
                 <button onclick={() => ask('forward', 'Forward to, and a covering line', 'FYI — the one I mentioned', { wantTo: true })}><kbd>f</kbd>Forward</button>
@@ -963,7 +969,7 @@
           <p><kbd>t</kbd> make a task on the board</p>
           <p><kbd>⇧E</kbd> <kbd>⇧D</kbd> <kbd>⇧T</kbd> also work — and <kbd>⌘E</kbd> <kbd>⌘D</kbd> once more than one thread is selected</p></div>
         <div><div class="kicker">Draft and schedule</div>
-          <p><kbd>r</kbd> reply · <kbd>f</kbd> forward · <kbd>c</kbd> compose new</p>
+          <p><kbd>r</kbd> reply · <kbd>w</kbd> reply after · <kbd>f</kbd> forward · <kbd>c</kbd> compose new</p>
           <p><kbd>s</kbd> add to calendar — a private hold, made directly</p>
           <p><kbd>⇧S</kbd> add to calendar, with instructions; naming people drafts an invitation</p></div>
         <div><div class="kicker">Batch and recover</div>
@@ -1108,7 +1114,7 @@
   .p-spam { color: #d4526e; }
   .row.cur .prop { border-color: currentColor; }
 
-  .reader { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+  .reader { container-type:inline-size; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
   .readscroll { flex: 1; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 22px 32px; display: flex; flex-direction: column; gap: 16px; }
   .reader h1 { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; }
   .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--text-muted); }

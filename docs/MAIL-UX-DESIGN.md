@@ -371,7 +371,15 @@ counts as shown. **Not now** declines it. Acting on the thread with an
 open offer expires it. Any thread can still be planned by hand.
 
 The conversation reads the thread by tool call. The first proposal
-shows a preview with named blanks. The owner can correct the study in
+shows the preview immediately, with a warning above it and a mark on
+each address and message. **Reply after…** sits beside Reply on the
+desk (`w`). A line names the current tool activity in fixed words.
+**Stop** ends that turn. Reloading finds the same turn.
+
+The planner asks about an undecided commitment first and leaves dates
+and times the owner would be held to for the owner to fill. A suggested
+answer takes one tap to send in chat. No answer is preselected.
+The owner can correct the study in
 chat, fill a link directly, or remove a request. Later proposals keep
 direct edits and name the fields they tried to change. The recorded
 conversation and the brief reopen together. Agree stops before any

@@ -5,7 +5,7 @@
   import WorkBrief from './WorkBrief.svelte';
   import CommentBox from './CommentBox.svelte';
 
-  let { row, phone = false, initial = null, opened = false, revealed = $bindable(false) } = $props();
+  let { row, phone = false, initial = null, opened = false } = $props();
   const thread = untrack(() => ({account:row.account, thread_id:row.thread_id}));
   let data = $state(untrack(() => initial));
   let open = $state(untrack(() => opened));
@@ -18,15 +18,16 @@
   let editing = $state(false);
   let filling = $state(null);
   let showing = $state(false);
-  let proposing = false;
+  let manualOpen = $state(false);
   let polling = false;
   const changing = $derived(editing || !!filling);
   function focusPhone(node) { if (phone) node.focus({preventScroll:true}); }
   let transcript = $state(null);
   let alive = true;
   let generation = 0;
-  const agreed = $derived(data?.status === 'approved');
-  const planning = $derived(['planning','proposed','approved'].includes(data?.status));
+  const ended = $derived(data?.status === 'dropped' && data.agreed);
+  const agreed = $derived(ended || data?.status === 'approved');
+  const planning = $derived(agreed || ['planning','proposed'].includes(data?.status));
   const waiting = $derived(busy || showing || data?.busy);
   const fields = names => names.map(n => n.replaceAll('_',' ')).join(', ');
   const action = commentAction(null, [], { planning: true });
@@ -40,15 +41,22 @@
     return res.json();
   }
 
+  async function scrollChat() {
+    await tick();
+    if (transcript) transcript.scrollTop = transcript.scrollHeight;
+  }
+
   async function refresh() {
     const seq = ++generation;
     try {
       const next = await request('view');
       if (!alive || seq !== generation) return;
-      if (open && !['planning','proposed','approved'].includes(next.status)) open = false;
-      if (next.version !== data?.version) revealed = false;
+      if (!data && next.run) open = true;
+      const changed = next.messages?.length !== data?.messages?.length || (data?.busy && !next.busy);
+      if (!data && next.height) resize(next.height);
       data = next;
-      if (next.height) resize(next.height);
+      if (!planning) open = false;
+      if (changed) scrollChat();
       if (data.offer) {
         // Only an actual mounted offer counts. Read-ahead never mounts a row.
         showing = true;
@@ -65,34 +73,19 @@
   onMount(() => {
     refresh();
     const timer = setInterval(async () => {
-      if (polling || changing) return;
-      // A local model can spend much longer on its closing line than on
-      // the form. Show the committed form as soon as it is available.
-      if (busy && proposing) {
-        const seq = generation;
-        polling = true;
-        try {
-          const next = await request('view');
-          if (alive && busy && seq === generation && next.brief && next.version !== data?.version) {
-            data = next;
-          }
-        } catch { /* The turn's own response reports failures. */ }
-        finally { polling = false; }
-      } else if (data?.busy && !busy) {
-        polling = true;
-        try { await refresh(); } finally { polling = false; }
-      }
-    },1500);
+      if (polling || changing || busy || !data?.busy) return;
+      polling = true;
+      try { await refresh(); } finally { polling = false; }
+    },1000);
     return () => { alive = false; generation++; clearInterval(timer); };
   });
 
   async function act(verb, extra = {}) {
-    if (waiting) return;
+    if (busy || (waiting && verb !== 'stop')) return;
     generation++;
     busy = true;
-    proposing = ['plan','take','revise'].includes(verb);
     error = '';
-    if (['plan','take'].includes(verb)) open = true;
+    if (['plan','take'].includes(verb)) manualOpen = open = true;
     try {
       const result = await request(verb,extra);
       if (!alive) return;
@@ -100,7 +93,6 @@
       editing = false;
       filling = null;
       if (verb === 'revise') comment = '';
-      if (verb === 'agree') revealed = true;
       if (verb === 'decline') open = false;
     } catch(e) {
       error = e.message;
@@ -108,16 +100,14 @@
       if (!planning) open = false;
     } finally {
       busy = false;
-      proposing = false;
       sending = '';
-      await tick();
-      if (transcript) transcript.scrollTop = transcript.scrollHeight;
+      scrollChat();
     }
   }
 
-  function send() {
-    if (action !== 'plan' || !comment.trim() || waiting) return;
-    sending = comment.trim();
+  function send(text = comment) {
+    if (action !== 'plan' || !text.trim() || waiting || changing) return;
+    sending = text.trim();
     act('revise',{version:data.version, text:sending});
   }
 
@@ -126,14 +116,19 @@
   function finish() { if (dragging) { dragging = null; remember(); } }
 </script>
 
-<div class="row" class:phone class:open data-own-keys style:--row-height={height+'px'}>
+{#snippet progress()}
+  <span role="status">{data.stopping ? 'Stopping…' : data.activity ?? 'Planning…'}</span>
+  {#if data.run}<button disabled={busy || data.stopping} onclick={() => act('stop',{run:data.run})}>Stop</button>{/if}
+{/snippet}
+
+<div class="work-row" class:phone class:open style:--row-height={height+'px'}>
   {#if !open}
     <div class="bar">
       {#if data?.status === 'started'}
         <span role="status">Work in progress</span>
       {:else if planning}
-        <span>{agreed ? 'Brief agreed' : data.busy ? 'Planning…' : 'Your plan'}</span>
-        <button onclick={() => { open = true; if (!busy) refresh(); }}>{agreed ? 'View brief' : 'Open plan'}</button>
+        {#if data.busy}{@render progress()}{:else}<span>{agreed ? 'Brief agreed' : data.notice ?? 'Your plan'}</span>{/if}
+        <button onclick={() => { manualOpen = open = true; scrollChat(); if (!busy) refresh(); }}>{agreed ? 'View brief' : 'Open plan'}</button>
       {:else if data}
         {#if data.offer}<span>{data.offer}</span>{/if}
         <button class="primary" disabled={waiting} onclick={() => act(data.offer ? 'take' : 'plan')}>Plan this</button>
@@ -148,14 +143,15 @@
         onpointerup={finish} onlostpointercapture={finish}
         onkeydown={e => {
           if (['ArrowUp','ArrowDown'].includes(e.key)) {
-            e.preventDefault(); resize(height + (e.key === 'ArrowUp' ? 30 : -30)); remember();
+            e.stopPropagation(); e.preventDefault(); resize(height + (e.key === 'ArrowUp' ? 30 : -30)); remember();
           }
         }}></button>
     {/if}
     <div class="bar heading">
       <strong>{agreed ? 'Agreed' : 'Work plan'}</strong>
-      <span class="state" role="status">{agreed ? 'Starting the work comes next' : 'Nothing has been sent and nothing will be.'}</span>
-      {#if data?.brief && !agreed && revealed}
+      <span class="state" role="status">{ended ? 'Work ended' : agreed ? 'Starting the work comes next' : 'Nothing has been sent and nothing will be.'}</span>
+      {#if data?.busy}{@render progress()}{/if}
+      {#if data?.brief && !agreed}
         <button disabled={waiting || !!filling} onclick={() => { editing = !editing; error = ''; }}>{editing ? 'Cancel edits' : 'Edit'}</button>
         {#if !changing}<button class="primary" disabled={waiting || !!comment.trim()} onclick={() => act('agree',{version:data.version})}>Agree</button>{/if}
       {/if}
@@ -168,10 +164,10 @@
           {#if agreed && data.changed?.length}<p>Your changes · {fields(data.changed)}</p>{/if}
           {#key [data.version,editing].join(':')}
             <WorkBrief brief={data.brief} thread={thread.thread_id} {editing} approved={agreed}
-              bind:revealed bind:filling save={brief => act('edit',{version:data.version,brief})} busy={waiting} />
+              bind:filling save={brief => act('edit',{version:data.version,brief})} busy={waiting} />
           {/key}
         {:else if waiting}
-          <p role="status">Reading the thread and looking for what’s missing…</p>
+          <p role="status">Preparing the preview…</p>
         {:else}
           <p>No brief yet. Tell mecha what to work out.</p>
         {/if}
@@ -183,12 +179,20 @@
             <div class:owner={m.owner}><small>{m.owner ? 'You' : 'mecha · from mail'}</small><bdi>{m.text}</bdi></div>
           {/each}
           {#if sending}<div class="owner"><small>You</small><bdi>{sending}</bdi></div>{/if}
-          {#if waiting}<span role="status">Working on the brief…</span>{/if}
+          {#if data?.notice && !waiting}<span role="status">{data.notice}</span>{/if}
+          {#if !agreed && !waiting && data?.options?.length}
+            <small>Suggested replies · tap to send in chat</small>
+            <div class="answers">
+              {#each data.options as answer}
+                <button disabled={changing || !!comment.trim()} onclick={() => send(answer)}><bdi>{answer}</bdi></button>
+              {/each}
+            </div>
+          {/if}
         </div>
         {#if !agreed}
           <div class="comment">
-            <CommentBox {action} value={comment} edit={text => comment = text} {send} disabled={changing || !!sending} focus={!phone} />
-            <button disabled={!comment.trim() || waiting || changing} onclick={send}>Revise</button>
+            <CommentBox {action} value={comment} edit={text => comment = text} {send} disabled={changing || !!sending} focus={!phone && manualOpen} />
+            <button disabled={!comment.trim() || waiting || changing} onclick={() => send()}>Send</button>
           </div>
         {/if}
       </div>
@@ -198,7 +202,7 @@
 </div>
 
 <style>
-  .row { background:var(--surface); border-top:1px solid var(--accent-700); color:var(--text); font:14px/1.45 var(--sans); overflow-wrap:anywhere; flex:none; }
+  .work-row { background:var(--surface); border-top:1px solid var(--accent-700); color:var(--text); font:14px/1.45 var(--sans); overflow-wrap:anywhere; flex:none; }
   .open { display:flex; flex-direction:column; height:min(var(--row-height),80dvh); }
   .bar,.comment { display:flex; align-items:center; gap:8px; }
   .bar { padding:7px 18px; }
@@ -218,6 +222,8 @@
   .chat { display:flex; flex-direction:column; gap:12px; }
   .turns { flex:1; overflow:auto; }
   .turns div { margin-bottom:14px; white-space:pre-wrap; }
+  .answers { display:flex; flex-wrap:wrap; gap:6px; }
+  .answers button { max-width:100%; text-align:start; }
   .turns small { display:block; margin-bottom:4px; }
   .owner { padding-left:14px; border-left:2px solid var(--accent-400); }
   [role=alert] { color:var(--hazard); }

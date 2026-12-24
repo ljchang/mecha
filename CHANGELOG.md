@@ -919,6 +919,10 @@ Records these wrote still load.
   the brief directly or talk it through. **Agree** saves it with one
   mail task. Nothing starts or goes to Drafts.
 
+- **Mail plans open on the preview.** See what mecha is doing, stop it
+  or tap a suggested answer in chat. The agreed brief stays when the
+  work ends. **Reply after…** joins the desk actions with shortcut `w`.
+
 ## [0.1.25] - 2026-12-11
 
 ### Changed

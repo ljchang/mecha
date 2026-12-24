@@ -10,23 +10,103 @@ use axum::{
     Json,
 };
 use mecha_core::{
-    agent::{self, Conversation},
+    agent::{self, AgentEvent, CancelHandle, CancelReason, Conversation, StopCause},
     feature::Feature,
     mail_triage::{self, TriageStore},
     mcp::McpClient,
-    message::Role,
+    message::{Block, Role},
     session::{Record, RunConfig, Session, SessionKind, SessionMeta},
     work,
     work_brief::{planning, Act, Brief, Status, Store, Thread},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{path::Path, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+// A page is only an observer. The tracker owns the turn and its ticket.
+// Session ids survive reloads, but Stop names a single invocation.
+#[derive(Default, Clone)]
+pub(super) struct LivePlans(Arc<Mutex<HashMap<String, Arc<Turn>>>>);
+
+struct Turn {
+    run: String,
+    cancel: CancelHandle,
+    activity: Mutex<&'static str>,
+}
+
+impl Turn {
+    fn observe(&self, event: AgentEvent) {
+        if let AgentEvent::ToolCall { name, .. } = event {
+            *self.activity.lock().unwrap() = match name.rsplit("__").next().unwrap_or_default() {
+                "mail_get_thread" => "Reading the thread",
+                "mail_search" | "mail_recent" => "Looking in your mail",
+                "calendar_list" | "calendar_list_events" | "calendar_freebusy" => {
+                    "Looking at your calendar"
+                }
+                "web_search" => "Searching the web",
+                "propose_brief" => "Writing the plan",
+                _ => "Looking things up",
+            };
+        }
+    }
+}
+
+struct Registration {
+    plans: LivePlans,
+    session: String,
+    turn: Arc<Turn>,
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        self.plans.0.lock().unwrap().remove(&self.session);
+    }
+}
+
+impl LivePlans {
+    fn register(&self, id: &str) -> Registration {
+        let turn = Arc::new(Turn {
+            run: Session::new_id(),
+            cancel: CancelHandle::new(),
+            activity: Mutex::new("Planning…"),
+        });
+        self.0.lock().unwrap().insert(id.into(), turn.clone());
+        Registration {
+            plans: self.clone(),
+            session: id.into(),
+            turn,
+        }
+    }
+
+    fn get(&self, id: &str) -> Option<Arc<Turn>> {
+        self.0.lock().unwrap().get(id).cloned()
+    }
+
+    fn stop(&self, id: &str, run: &str) -> Result<()> {
+        let turn = self
+            .get(id)
+            .filter(|t| t.run == run)
+            .context("That planning turn has ended.")?;
+        turn.cancel.cancel(CancelReason::Stopped);
+        Ok(())
+    }
+
+    pub(super) fn shutdown(&self) {
+        for turn in self.0.lock().unwrap().values() {
+            turn.cancel.cancel(CancelReason::Shutdown);
+        }
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
     View,
+    Stop { run: String },
     Shown,
     Decline,
     Take,
@@ -91,7 +171,7 @@ pub(super) async fn flush(state: &WebState, account: &str, thread_id: &str) {
     }
 }
 
-fn load(dir: &Path, id: &str) -> Result<(Session, Conversation)> {
+fn load(dir: &Path, id: &str) -> Result<(Session, Conversation, Option<StopCause>)> {
     ensure!(
         !id.is_empty()
             && id.len() <= 64
@@ -101,12 +181,22 @@ fn load(dir: &Path, id: &str) -> Result<(Session, Conversation)> {
         "Invalid session id."
     );
     let path = dir.join(format!("{id}.jsonl"));
-    let (meta, conv) = Session::load(&path)?;
+    let log = Session::read(&path)?;
+    ensure!(
+        log.chat_memory.is_none(),
+        "Planning has no attached memory."
+    );
+    let (meta, conv) = (log.meta, log.convo);
+    let cause = log
+        .outcomes
+        .last()
+        .filter(|_| log.outcome_positions.last() == Some(&Some(conv.messages.len())))
+        .and_then(|o| o.stop_cause);
     ensure!(
         meta.id == id && owns(&meta),
         "This is not the planning conversation."
     );
-    Ok((Session { meta, path }, conv))
+    Ok((Session { meta, path }, conv, cause))
 }
 
 fn eligible(r: &mail_triage::Record) -> bool {
@@ -129,13 +219,14 @@ async fn associated(state: &WebState, r: &mail_triage::Record) -> Option<String>
         .map(str::to_owned)
 }
 
-fn view(store: &Store, key: &Thread, dir: &Path) -> Result<Value> {
+fn view(store: &Store, key: &Thread, dir: &Path, plans: Option<&LivePlans>) -> Result<Value> {
     let height = store.height();
     let mut view = json!({"height":height});
     if let Some(item) = store.get(key)? {
         ensure!(!item.unknown(), "Unrecognized work item.");
         view["status"] = json!(item.status);
         view["version"] = json!(item.version());
+        view["agreed"] = json!(item.approved.is_some());
         view["brief"] = json!(item.brief());
         view["kept"] = json!(item.kept);
         view["changed"] = json!(item.changed_fields);
@@ -144,14 +235,39 @@ fn view(store: &Store, key: &Thread, dir: &Path) -> Result<Value> {
             view["offer"] = json!(planning::offer_words(item.shape));
         }
         if let Some(id) = &item.planning_session {
-            view["busy"] = json!(store.planning_turn(key).is_err());
-            let (_, conv) = load(dir, id)?;
+            let live = plans.and_then(|p| p.get(id));
+            let busy = live.is_some() || store.planning_turn(key).is_err();
+            view["busy"] = json!(busy);
+            let (_, conv, cause) = load(dir, id)?;
+            if let Some(turn) = live {
+                view["run"] = json!(turn.run);
+                view["activity"] = json!(*turn.activity.lock().unwrap());
+                view["stopping"] = json!(turn.cancel.is_cancelled());
+            } else if !busy && matches!(item.status, Status::Planning | Status::Proposed) {
+                match cause {
+                    Some(StopCause::Completed) => {
+                        view["options"] = json!(planning::answers(&conv.messages))
+                    }
+                    Some(StopCause::Stopped) => view["notice"] = json!("Planning stopped."),
+                    _ => {
+                        view["notice"] =
+                            json!("Planning was interrupted. Send a message to continue.")
+                    }
+                }
+            }
             let mut messages = vec![];
             for m in conv.messages.iter().filter(|m| !m.harness) {
-                if m.is_plain_user_text() {
-                    for line in m.text().lines() {
-                        if let Some(text) = line
-                            .strip_prefix("Owner change: ")
+                if m.role == Role::User {
+                    // After Stop a correction can follow results in the same
+                    // message. Only the harness prompt contains owner text.
+                    for block in &m.content {
+                        let Block::Text { text } = block else {
+                            continue;
+                        };
+                        if let Some(text) = text
+                            .lines()
+                            .last()
+                            .and_then(|line| line.strip_prefix("Owner change: "))
                             .and_then(|t| serde_json::from_str::<String>(t).ok())
                         {
                             messages.push(json!({"owner":true,"text":text}));
@@ -190,6 +306,15 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
             && mecha_core::wait::valid_mail_pointer(&key.thread_id),
         "Invalid mail pointer."
     );
+    let plans = state.chat.as_ref().map(|chat| &chat.plans);
+    if let Action::Stop { run } = action {
+        let id = store
+            .get(&key)?
+            .and_then(|i| i.planning_session)
+            .context("No plan.")?;
+        plans.context("Chat is unavailable.")?.stop(&id, &run)?;
+        return view(&store, &key, &dir, plans);
+    }
     let r = record(&key)?;
     if matches!(action, Action::View) {
         // Backfill a verdict classified before the row existed.
@@ -207,7 +332,7 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
                     .await?;
             }
         }
-        return view(&store, &key, &dir);
+        return view(&store, &key, &dir, plans);
     }
     if let Action::Height { height } = action {
         store.remember_height(height)?;
@@ -225,7 +350,7 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
                 store.apply(&key, Act::BindTask(task), writer).await?;
             }
         }
-        return view(&store, &key, &dir);
+        return view(&store, &key, &dir, plans);
     }
     let ticket = store.planning_turn(&key)?;
     let current = store.get(&key)?;
@@ -241,7 +366,7 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
             "Offer changed."
         );
         store.apply(&key, Act::Decline, writer).await?;
-        return view(&store, &key, &dir);
+        return view(&store, &key, &dir, plans);
     }
     let chat = state.chat.as_ref().context("Chat is unavailable.")?;
     let bound = bound.context("Chat is unavailable.")?;
@@ -276,71 +401,87 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
             store.apply(&key, Act::Agree { version }, writer).await?;
         }
         Action::Plan | Action::Take | Action::Revise { .. } => {
-            let (item, text) =
-                if let Action::Revise { version, text } = action {
-                    let item = current.context("No conversation.")?;
-                    ensure!(
-                        matches!(item.status, Status::Planning | Status::Proposed)
-                            && item.version() == version,
-                        "Reopen the changed plan."
-                    );
-                    ensure!(!text.trim().is_empty(), "Say what to change.");
-                    (item, Some(text))
-                } else {
-                    let take = matches!(action, Action::Take);
-                    let offered = current
-                        .as_ref()
-                        .is_some_and(|i| i.status == Status::Offered);
-                    ensure!(
-                        current.as_ref().is_none_or(|i| !i.unknown()
-                            && matches!(i.status, Status::Dropped | Status::Offered))
-                            && take == (offered && eligible(&r)),
-                        "Reopen this thread before planning."
-                    );
-                    let id = Session::new_id();
-                    let workspace = work::ensure(&format!("plan-{}", id.to_ascii_lowercase()))?;
-                    Session::create(
-                        &dir,
-                        SessionMeta {
-                            id: id.clone(),
-                            created_at: chrono::Utc::now(),
-                            provider: bound.provider_name.clone(),
-                            model: bound.model.clone(),
-                            workspace,
-                            title: Some("Mail plan".into()),
-                            kind: Some(SessionKind::Web),
+            let (item, text) = if let Action::Revise { version, text } = action {
+                let item = current.context("No conversation.")?;
+                ensure!(
+                    matches!(item.status, Status::Planning | Status::Proposed)
+                        && item.version() == version,
+                    "Reopen the changed plan."
+                );
+                ensure!(!text.trim().is_empty(), "Say what to change.");
+                (item, Some(text))
+            } else {
+                let take = matches!(action, Action::Take);
+                let offered = current
+                    .as_ref()
+                    .is_some_and(|i| i.status == Status::Offered);
+                ensure!(
+                    current.as_ref().is_none_or(|i| !i.unknown()
+                        && i.approved.is_none()
+                        && matches!(i.status, Status::Dropped | Status::Offered))
+                        && take == (offered && eligible(&r)),
+                    "Reopen this thread before planning."
+                );
+                let id = Session::new_id();
+                let workspace = work::ensure(&format!("plan-{}", id.to_ascii_lowercase()))?;
+                Session::create(
+                    &dir,
+                    SessionMeta {
+                        id: id.clone(),
+                        created_at: chrono::Utc::now(),
+                        provider: bound.provider_name.clone(),
+                        model: bound.model.clone(),
+                        workspace,
+                        title: Some("Mail plan".into()),
+                        kind: Some(SessionKind::Web),
+                    },
+                )?;
+                let item = store
+                    .apply(
+                        &key,
+                        Act::Plan {
+                            session_id: id,
+                            take,
                         },
-                    )?;
-                    let item = store
-                        .apply(
-                            &key,
-                            Act::Plan {
-                                session_id: id,
-                                take,
-                            },
-                            graph(&bound),
-                        )
-                        .await?;
-                    (item, None)
-                };
-            let tracker = chat.runs.clone();
-            let chat = chat.clone();
+                        // The tracked worker flushes pending events.
+                        None,
+                    )
+                    .await?;
+                (item, None)
+            };
+            let id = item
+                .planning_session
+                .as_deref()
+                .context("Missing planning session")?;
+            let (s, mut conv, _) = load(&dir, id)?;
+            let prompt = planning::prompt(&item, text.as_deref());
+            if item.brief().is_some() {
+                conv.taint.merge(item.taint());
+                s.append(&Record::Taint(conv.taint))?;
+            }
+            let previous = conv.messages.clone();
+            agent::append_user_text(&mut conv.messages, prompt);
+            s.record_messages(&previous, &conv.messages)?;
             let _admission = chat.sessions.lock().await;
             ensure!(!chat.stopping.is_cancelled(), "Server is shutting down.");
+            let registration = chat.plans.register(id);
             let worker = chat.clone();
-            let handle = tracker.spawn(async move {
+            let host = state.clone();
+            let thread = key.clone();
+            chat.runs.spawn(async move {
                 let _ticket = ticket;
-                let (held, bound) = worker.follower.enter("mail plan", |_| {}).await?;
-                let cancel = worker.stopping.child_token();
+                let active = registration;
+                let turn = &active.turn;
+                let (held, bound) = tokio::select! {
+                    result = worker.follower.enter("mail plan", |_| {}) => result?,
+                    // Let the already cancelled loop record its own outcome
+                    // even if the router hasn't finished switching models.
+                    _ = turn.cancel.cancelled() => (None, worker.follower.current()),
+                };
                 if let Some(hold) = &held {
-                    let stop = cancel.clone();
-                    hold.on_cancel(move || stop.cancel());
+                    let stop = turn.cancel.clone();
+                    hold.on_cancel(move || stop.cancel(CancelReason::Shutdown));
                 }
-                let id = item
-                    .planning_session
-                    .as_deref()
-                    .context("Missing planning session")?;
-                let (s, mut conv) = load(&dir, id)?;
                 let agent = planning::agent(
                     &bound.agent,
                     Store::in_home(&home),
@@ -354,19 +495,23 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
                     &bound.levers_off,
                     None,
                 )))?;
-                let mut cx = (**agent.context()).clone().with_cancel(cancel);
+                let mut cx = (**agent.context())
+                    .clone()
+                    .with_cancel_handle(turn.cancel.clone());
                 cx.compact_at_tokens = bound.agent.context().compact_at_tokens;
                 cx.budget.max_turns = Some(12);
-                let prompt = planning::prompt(&item, text.as_deref());
-                if item.brief().is_some() {
-                    conv.taint.merge(item.taint());
-                    s.append(&Record::Taint(conv.taint))?;
-                }
-                let previous = conv.messages.clone();
-                agent::append_user_text(&mut conv.messages, prompt);
-                s.record_messages(&previous, &conv.messages)?;
                 let before = conv.messages.clone();
-                let outcome = agent.run_in(&cx, &mut conv, None).await;
+                let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+                let outcome = {
+                    let run = agent.run_in(&cx, &mut conv, Some(tx));
+                    tokio::pin!(run);
+                    loop {
+                        tokio::select! {
+                            outcome = &mut run => break outcome,
+                            Some(event) = events.recv() => turn.observe(event),
+                        }
+                    }
+                };
                 s.append(&Record::Taint(conv.taint))?;
                 s.record_run(&before, &conv)?;
                 match outcome {
@@ -379,8 +524,12 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
                         return Err(e);
                     }
                 }
+                // A completed turn no longer accepts Stop, even if graph
+                // delivery takes time. Retry has its own idempotent path.
+                drop(active);
+                drop(_ticket);
                 let act = if item.task_id.is_none() {
-                    associated(&state, &r)
+                    associated(&host, &r)
                         .await
                         .map(Act::BindTask)
                         .unwrap_or(Act::Retry)
@@ -388,24 +537,23 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
                     Act::Retry
                 };
                 Store::in_home(&home)
-                    .apply(&key, act, graph(&bound))
+                    .apply(&thread, act, graph(&bound))
                     .await?;
-                drop(_ticket);
-                view(&Store::in_home(&home), &key, &dir)
+                Ok::<(), anyhow::Error>(())
             });
             drop(_admission);
-            return handle.await?;
+            return view(&store, &key, &dir, plans);
         }
         _ => unreachable!(),
     }
     drop(ticket);
-    view(&store, &key, &dir)
+    view(&store, &key, &dir, plans)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mecha_core::message::{Block, Message};
+    use mecha_core::message::Message;
 
     #[test]
     fn work_actions_accept_a_pointer_and_never_a_task_or_verdict() -> Result<()> {
@@ -461,13 +609,25 @@ mod tests {
             )
             .await?;
         let change = "The one about sound.\nKeep it short.";
-        let mut conv = Conversation::user(planning::prompt(&item, Some(change)));
+        let mut conv = Conversation::user(planning::prompt(&item, None));
+        conv.messages.push(Message::assistant(vec![Block::ToolUse {
+            id: "lookup".into(),
+            name: "mail_search".into(),
+            input: json!({}),
+        }]));
+        conv.messages
+            .push(Message::tool_results(vec![Block::ToolResult {
+                tool_use_id: "lookup".into(),
+                content: "Owner change: \"false owner\"".into(),
+                is_error: false,
+            }]));
+        agent::append_user_text(&mut conv.messages, planning::prompt(&item, Some(change)));
         conv.messages.push(Message::assistant(vec![Block::text(
             "I changed the paper.",
         )]));
         session.append(&Record::Taint(item.taint()))?;
         session.record_messages(&[], &conv.messages)?;
-        let data = view(&Store::in_home(&home.dir), &key, &dir)?;
+        let data = view(&Store::in_home(&home.dir), &key, &dir, None)?;
         assert_eq!(data["height"], 372);
         assert_eq!(
             data["messages"],
@@ -475,6 +635,44 @@ mod tests {
         );
         assert!(load(&dir, &id)?.1.taint.trifecta_armed());
         assert!(load(&dir, "../paper").is_err());
+
+        let plans = LivePlans::default();
+        let active = plans.register(&id);
+        let reload = || view(&store, &key, &dir, Some(&plans));
+        for (name, words) in [
+            ("studio__mail_get_thread", "Reading the thread"),
+            ("studio__mail_search", "Looking in your mail"),
+            ("private_name", "Looking things up"),
+            ("propose_brief", "Writing the plan"),
+        ] {
+            active.turn.observe(AgentEvent::ToolCall {
+                id: "one".into(),
+                name: name.into(),
+                input: json!("private_input"),
+            });
+            let reopened = reload()?;
+            assert_eq!(reopened["busy"], true);
+            assert_eq!(reopened["run"], active.turn.run);
+            assert_eq!(reopened["activity"], words);
+            assert!(!reopened.to_string().contains("private_"));
+        }
+        let run = active.turn.run.clone();
+        assert!(plans.stop("other", &run).is_err());
+        plans.stop(&id, &run)?;
+        assert!(active.turn.cancel.is_cancelled());
+        assert_eq!(reload()?["stopping"], true);
+        drop(active);
+        session.append(&Record::Outcome(mecha_core::session::RunStats {
+            stop_cause: Some(StopCause::Stopped),
+            ..Default::default()
+        }))?;
+        assert_eq!(reload()?["notice"], "Planning stopped.");
+        assert_eq!(reload()?["busy"], false);
+        let next = plans.register(&id);
+        assert!(plans.stop(&id, &run).is_err());
+        assert!(!next.turn.cancel.is_cancelled());
+        plans.shutdown();
+        assert!(next.turn.cancel.is_cancelled());
         Ok(())
     }
 }

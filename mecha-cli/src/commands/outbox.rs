@@ -1416,7 +1416,7 @@ impl Surface {
         if let Err(e) = store.begin_delivery(&item.id) {
             // An open blank is refused here, and the owner mends it from the
             // draft, so the draft says it.
-            store.record_error(&item.id, &e.to_string())?;
+            store.record_error(&item.id, &format!("{e:#}"))?;
             return Err(e);
         }
         // The one place a send may carry files: this call is the release of

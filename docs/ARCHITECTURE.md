@@ -10862,6 +10862,15 @@ web row stops at agreement.
   registry, no automatic recall, grants or outbox. The first proposal
   requires the successful external read of that exact thread and both
   legs of taint. A carried brief arms the transcript before its prompt.
+- **The page observes a planning turn.** The server tracks the worker
+  through shutdown. `LivePlans` maps the session to a fresh run id, a
+  cancellation handle and fixed words selected by tool name. A stale
+  Stop cannot cancel a later turn. Completion and interruption come
+  from the recorded outcome at the end of the transcript.
+- **Suggestions belong to one question.** `planning::answers` checks
+  the latest turn for an accepted proposal with a matching tool result.
+  The proposed answers stay outside the brief. Only a tap submits the
+  visible text through the same owner change path as typing.
 - **Approve the version on screen.** The version includes labels even
   though address identity ignores them. Owner edits protect whole fields
   across revisions. Merging by position could put an edited message on
@@ -10878,6 +10887,8 @@ web row stops at agreement.
   its limit. A provider's id never becomes a path.
 - **Nothing skips approval.** A proposal may be replaced by the same
   conversation until the owner approves one. After that the brief is fixed.
+  Ending the work retains it because a staged draft can still be sent
+  later and can refer to the item by task alone.
 - **The armed mark can only arm.** Missing, false and unreadable all read
   as private and untrusted.
 - **A blank is filled only from the source it names** (`verify_fill`), and

@@ -4,7 +4,7 @@
 </script>
 
 <textarea use:onOpen aria-label="Comment" rows="2" {value} {disabled}
-  placeholder={action === 'plan' ? 'What should change?' : undefined}
+  placeholder={action === 'plan' ? 'Tell mecha what to change' : undefined}
   oninput={(e) => edit(e.currentTarget.value)}
   onkeydown={(e) => {
     if ((action === 'steer' || action === 'plan') && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {

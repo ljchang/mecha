@@ -1143,7 +1143,10 @@ its own pull request:
    a recorded conversation per thread and account. Agree binds the
    open mail task or captures one and records the reviewed brief.
    A direct edit protects that whole field through later proposals.
-   There is no Start in the row yet.
+   The preview leads, with a warning above it. Planning survives a
+   page reload and can be stopped. The first question checks an
+   undecided commitment and can offer up to four answers. Agreement
+   survives the end of the work. There is no Start in the row yet.
 4. **Start.** The brief as the prompt; the mark that arms every run the
    item starts, read by the path that starts a task's run, written in
    the order `open_run` in `commands/trigger.rs` already keeps for a

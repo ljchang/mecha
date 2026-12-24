@@ -120,7 +120,11 @@ async fn each_act_once_and_no_backward_moves() -> Result<()> {
         .is_err());
     let item = store.apply(&k, Act::ThreadActedOn, None).await?;
     assert_eq!(item.offer, Offer::Expired);
-    assert!(item.proposed.is_none() && item.approved.is_none());
+    assert_eq!(
+        item.approved.as_ref(),
+        Some(&changed),
+        "an agreed brief stays"
+    );
     assert_eq!(
         store
             .apply(&k, Act::ThreadActedOn, None)
@@ -389,6 +393,40 @@ fn check_count(item: &Item, source: &Source, record: Option<Recorded<'_>>) -> Ch
     .unwrap()
     .remove("count")
     .unwrap()
+}
+
+/// The owner answering the thread themselves ends the work, and is the common
+/// way it ends. A draft staged before that still shows its blank.
+#[tokio::test]
+async fn a_staged_draft_keeps_its_blanks_after_the_work_is_over() -> Result<()> {
+    for over in [Act::ThreadActedOn, Act::DropTask] {
+        let dir = TestDir::new("work-over");
+        let store = Store::in_home(&dir);
+        proposed(&store).await;
+        let k = key("blue");
+        store.apply(&k, Act::Approve(brief()), None).await?;
+        let outbox = OutboxStore::open(dir.join("outbox"))?;
+        let draft = outbox.stage_by_harness(
+            "mail__mail_reply",
+            json!({"body_markdown":"Found {{count}}"}),
+        )?;
+        store.apply(&k, Act::Stage(draft.id.clone()), None).await?;
+        let release = || outbox.begin_delivery_with(&draft.id, || Ok(vec![dir.to_path_buf()]));
+        assert!(release().is_err());
+        // Known by its task's stamp alone, never staged through the item.
+        let mut stamped =
+            outbox.stage_by_harness("mail__mail_reply", json!({"body_markdown":"At {{place}}"}))?;
+        stamped.task_mail = Some(crate::outbox::TaskMail {
+            task: "task-7".into(),
+            server: "mail".into(),
+        });
+        let item = store.apply(&k, over, None).await?;
+        assert!(store.check_release(&stamped, "At {{place}}").is_err());
+        assert_eq!(item.status, Status::Dropped);
+        assert!(release().is_err(), "the blank went out");
+        assert!(store.get(&k)?.is_some(), "and the item still reads");
+    }
+    Ok(())
 }
 
 /// A preview is a mail. One that could hold no line break would make every
