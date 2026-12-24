@@ -3787,3 +3787,37 @@ mod jail_tests {
 
 #[cfg(all(test, feature = "memory-prototype"))]
 mod goal_memory_tests;
+
+#[cfg(test)]
+mod length_limits {
+    /// The local server can compile this keyword into its grammar, and then a
+    /// model is stopped mid-word at the limit and the call still parses: a
+    /// plan's question reached the owner as "the published 202". A tool says
+    /// its limit in the description and refuses what is over it.
+    #[test]
+    fn no_tool_asks_the_server_to_cut_text_short() {
+        let keyword = concat!("max", "Length");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut dirs = vec![root.join("mecha-core/src"), root.join("mecha-cli/src")];
+        let mut tools = 0;
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                // `mcp.rs` only reads the keyword, in a third party's schema.
+                if text.contains("fn input_schema") && !path.ends_with("mcp.rs") {
+                    tools += 1;
+                    assert!(!text.contains(keyword), "{}", path.display());
+                }
+            }
+        }
+        assert!(tools > 20, "the tools moved: {tools}");
+    }
+}

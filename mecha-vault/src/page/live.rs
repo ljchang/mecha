@@ -9,7 +9,8 @@
 use super::{random, Refused, URL_SAFE_NO_PAD};
 use crate::enrolled::Site;
 use crate::entry::Digest;
-use crate::site::view::{Hand, Place, View};
+use crate::site::view::{Hand, View, Visit};
+use crate::HostPattern;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use hyper::body::Bytes;
@@ -27,10 +28,13 @@ use zeroize::{Zeroize, Zeroizing};
 const LONGEST: Duration = Duration::from_secs(15 * 60);
 /// How long it stays open with nobody looking: a phone that was put away.
 const UNSEEN: Duration = Duration::from_secs(90);
+/// How long a look at a site to be set up goes on, inside what one request
+/// may take (`CONNECTION`) with a browser's start and end.
+const FINDS: Duration = Duration::from_secs(25);
 
 type Opening = Pin<Box<dyn Future<Output = anyhow::Result<View>> + Send>>;
 /// Starts a site's browser, as this system does it.
-pub type Opener = Arc<dyn Fn(Site, Place) -> Opening + Send + Sync>;
+pub type Opener = Arc<dyn Fn(Visit) -> Opening + Send + Sync>;
 
 enum State {
     Starting,
@@ -53,6 +57,7 @@ pub(super) struct Lives {
     /// Held from before a browser starts until it is up, or gone again:
     /// two never want one site's profile at once.
     starting: Arc<tokio::sync::Mutex<()>>,
+    finding: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Deserialize)]
@@ -98,13 +103,59 @@ impl Lives {
                 let _ = view.end().await;
             }
             signings.give_way(&site.name).await;
-            let place = Place::of(&site);
-            match opener(site, place).await {
+            match opener(Visit::of(&site)).await {
                 Ok(view) => lives.watch(given, Arc::new(view), turn).await,
                 Err(e) => drop(lives.over(&given, format!("The site did not open: {e:#}"))),
             }
         });
         Ok(json!({ "view": token }))
+    }
+
+    /// Looks at the site at `address` in a browser that holds nothing, and
+    /// says what setting it up would take. It opens nothing of the owner's,
+    /// so an open vault is enough to ask.
+    pub(super) async fn find(
+        &self,
+        address: &str,
+        opener: Option<Opener>,
+    ) -> Result<Value, Refused> {
+        let bad = |why: &str| Refused::new(400, why);
+        let opener = opener.ok_or_else(|| {
+            Refused::new(
+                409,
+                "the vault has no browser here; run its installer with --site",
+            )
+        })?;
+        let url = reqwest::Url::parse(address).map_err(|_| bad("that is not an address"))?;
+        let host = url.host_str().unwrap_or_default().to_string();
+        if url.scheme() != "https" || url.port().is_some() || HostPattern::parse(&host).is_err() {
+            return Err(bad(
+                "the address has to be a site's, starting with https://",
+            ));
+        }
+        let start = format!("https://{host}{}", url.path());
+        let Ok(one) = self.finding.clone().try_lock_owned() else {
+            return Err(Refused::new(409, "another site is being looked at"));
+        };
+        let (visit, seen) = Visit::looking(&start);
+        // In a task of its own, so that a page closed meanwhile leaves no
+        // browser half way.
+        let looking = tokio::spawn(async move {
+            let _one = one;
+            let view = opener(visit).await?;
+            let at = tokio::time::timeout(FINDS, view.find_sign_in()).await;
+            let _ = view.end().await;
+            anyhow::Ok(at.unwrap_or(Ok(None))?)
+        });
+        let at = looking
+            .await
+            .map_err(|_| Refused::new(500, "the look at the site stopped"))?
+            .map_err(trouble)?;
+        let seen = seen.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.pages.is_empty() {
+            return Err(Refused::new(409, "nothing opened at that address"));
+        }
+        Ok(json!(crate::site::find::propose(&host, at, &seen)))
     }
 
     /// Puts the view up, and takes it down when its time comes.

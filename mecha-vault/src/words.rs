@@ -126,8 +126,11 @@ pub fn describe_site(site: &Site) -> String {
     for host in &site.hosts {
         row("may open", host.to_string());
     }
+    if !site.assets.is_empty() {
+        row("may fetch", "from these, and never open one:".into());
+    }
     for host in &site.assets {
-        row("may fetch", format!("from {host}, and never open it"));
+        row("", host.to_string());
     }
     row("signs in", format!("with {}/password", site.name));
     row(
