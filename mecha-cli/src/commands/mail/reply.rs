@@ -67,7 +67,12 @@ pub async fn after(global: &GlobalOpts, args: After) -> Result<()> {
         initial.state == OWED || initial.can_reply_after(),
         "Reply after is unavailable for this thread."
     );
-    let prepared = if initial.reply()?.is_some_and(|link| link.linked) {
+    let owed = initial.reply()?.is_some_and(|link| link.linked);
+    ensure!(
+        !owed || (line.is_none() && args.due.is_none()),
+        "A reply is already owed on this thread, and its line and date stand. Drop it first to start again."
+    );
+    let prepared = if owed {
         None
     } else {
         Some(setup::prepare_tools(global, false).await?)

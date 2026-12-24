@@ -1280,18 +1280,23 @@ async fn set(
         })?),
         None => None,
     };
+    // Only a task from mail can owe a reply. Any other lets the mail store go
+    // here, before a close hook that may itself write to it, and closes on
+    // the one startup it always had.
+    if before
+        .as_ref()
+        .is_some_and(|row| row["captured_from"]["kind"] != "mail")
+    {
+        lock = None;
+        triage = None;
+    }
     let gated = !global.no_hooks
+        && lock.is_some()
         && prepared
             .config
             .hooks
             .iter()
-            .any(|h| h.event == "pre_task_close")
-        // The lock and the second look are for a reply this task may owe. A
-        // task from anywhere else closes as it always has, on one startup.
-        && triage.is_some()
-        && before
-            .as_ref()
-            .is_some_and(|row| row["captured_from"]["kind"] == "mail");
+            .any(|h| h.event == "pre_task_close");
     let snapshot = if gated { before.clone() } else { None };
     let prior = before.as_ref().and_then(|row| row["status"].as_str());
     if status.is_some() || owner_edit(&args) {

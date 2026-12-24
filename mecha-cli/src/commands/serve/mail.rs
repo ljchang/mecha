@@ -109,14 +109,20 @@ fn row(r: &Record) -> Row {
 /// GET /api/mail — every record, sorted the way a person works: respond
 /// first, then by urgency. The page filters display; the sort is policy and
 /// lives here so every reader agrees with the TUI's.
-pub async fn list(State(state): St) -> Response {
+pub async fn list(State(_): St) -> Response {
     let Some(store) = TriageStore::open_existing_default() else {
         return Json(Vec::<Row>::new()).into_response();
     };
     match store.list() {
         Ok(mut records) => {
             if records.iter().any(Record::needs_reply_check) {
-                if let Err(e) = self_text(&state, &["mail", "sync-replies"]).await {
+                if let Err(e) = self_text_within(
+                    &["mail", "sync-replies"],
+                    std::time::Duration::from_secs(30),
+                    true,
+                )
+                .await
+                {
                     tracing::warn!("Could not refresh replies: {e:#}");
                 }
                 if let Ok(fresh) = store.list() {
@@ -1100,11 +1106,23 @@ const STILL_STARTING: &str = "still starting — it is taking longer than usual.
 /// budget is minutes where review's is seconds.
 pub(super) async fn self_text(state: &super::WebState, args: &[&str]) -> anyhow::Result<String> {
     let _ = state;
+    self_text_within(args, std::time::Duration::from_secs(120), false).await
+}
+
+/// `leave_none`: a read's own upkeep, whose child must not outlive the
+/// request still holding the mail store's lock. Never for the owner's act: a
+/// closed tab must not stop one half way.
+async fn self_text_within(
+    args: &[&str],
+    budget: std::time::Duration,
+    leave_none: bool,
+) -> anyhow::Result<String> {
     let mut cmd = tokio::process::Command::new(crate::exe::self_exe());
     if let Some(dir) = super::child_cwd() {
         cmd.current_dir(dir);
     }
-    let output = tokio::time::timeout(std::time::Duration::from_secs(120), cmd.args(args).output())
+    cmd.kill_on_drop(leave_none);
+    let output = tokio::time::timeout(budget, cmd.args(args).output())
         .await
         .map_err(|_| anyhow::anyhow!("timed out"))??;
     if !output.status.success() {

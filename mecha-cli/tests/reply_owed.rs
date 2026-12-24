@@ -361,6 +361,22 @@ fn a_close_hook_can_read_mail_without_reentering_the_close() {
     assert_eq!(d.board()[0]["status"], "done");
 }
 
+/// The mail store is not held over the hook of a task that owes no reply, so
+/// a hook that writes to Mail does not wait on its own close.
+#[test]
+fn a_close_hook_can_write_mail_when_the_task_is_not_from_mail() {
+    let d = Desk::new();
+    let path = d.0.join("board/board.json");
+    let mut board: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut plain = json!({"id":"task-plain","name":"Water the ferns","status":"next"});
+    plain["captured_from"] = Value::Null;
+    board["tasks"].as_array_mut().unwrap().push(plain);
+    fs::write(&path, board.to_string()).unwrap();
+    d.hook("dismiss maple");
+    d.run(&["tasks", "set", "task-plain", "--status", "done"]);
+    assert_eq!(d.store().get("desk", "maple").unwrap().state, "dismissed");
+}
+
 #[test]
 fn a_close_hook_changing_the_debt_forces_a_recheck() {
     let d = Desk::new();
