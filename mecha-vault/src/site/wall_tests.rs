@@ -812,3 +812,52 @@ async fn a_sign_in_in_steps_ends_signed_in_or_with_the_owner() {
         }
     }
 }
+
+/// The look follows the link to the sign-in in a private window, types
+/// nothing, and writes down the hosts it met.
+#[tokio::test]
+async fn a_look_finds_the_sign_in_in_a_real_browser() {
+    use super::view::{Place, View, Visit};
+    let (at, asked) = signing_in().await;
+    let base = format!("http://steps.bank.example:{}", at.port());
+    let (visit, seen) = Visit::looking("https://steps.bank.example/home");
+    let policy = visit
+        .reach
+        .policy()
+        .serving(move |_, _| std::future::ready(vec![at]), |_| true);
+    let walls = Walls::new();
+    let wall = walls.wall(&visit.id).await.unwrap();
+    let browser = Browser::start_with(wall, policy).await.unwrap();
+    // The pages of this site are not https, so the place is its own.
+    let place = Place::served(&format!("{base}/home"), "").in_private();
+    let view = View::of(browser, place).await.unwrap();
+    let found = view.find_sign_in().await;
+    view.end().await.unwrap();
+    assert_eq!(found.unwrap(), Some(base));
+    assert!(seen.lock().unwrap().asked.contains("steps.bank.example"));
+    let asked = asked.lock().unwrap();
+    assert!(asked.iter().any(|a| a.ends_with(" /steps")), "{asked:?}");
+}
+
+/// Looks at real sites, by the addresses in `$MECHA_VAULT_LOOK`: what the
+/// form would be filled in with. Nothing is typed anywhere.
+#[tokio::test]
+#[ignore = "network: looks at the sites it is given"]
+async fn a_real_site_is_looked_at() {
+    use super::view::{View, Visit};
+    let walls = Walls::new();
+    let all = std::env::var("MECHA_VAULT_LOOK").expect("addresses, a space between");
+    for address in all.split(' ') {
+        let from = std::time::Instant::now();
+        let (visit, seen) = Visit::looking(address);
+        let wall = walls.wall(&visit.id).await.unwrap();
+        let browser = Browser::start(wall, visit.reach).await.unwrap();
+        let view = View::of(browser, visit.place).await.unwrap();
+        let at = view.find_sign_in().await;
+        view.end().await.unwrap();
+        let host = reqwest::Url::parse(address).unwrap();
+        let host = host.host_str().unwrap().to_string();
+        let found = super::find::propose(&host, at.unwrap(), &seen.lock().unwrap());
+        println!("{address} {:?} {found:#?}", from.elapsed());
+    }
+}

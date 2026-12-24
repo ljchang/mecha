@@ -244,7 +244,8 @@ step 2 adds one grant: its page's port, on loopback, behind `tailscale
 serve` as on Linux.
 
 **Step 2 lands in three parts**: the page, the passkey and approving with it
-(built); adding a password and enrolling a site there (built); the live view (built: pictures asked for one at a time, as the
+(built); adding a password and enrolling a site there (built, first as two forms and
+since 2026-12-23 as one, SS4); the live view (built: pictures asked for one at a time, as the
 open browser's are, and not a screencast). The
 owner agreed to the page having an address of its own on the tailnet, on a
 port of its own (2026-12-22). The first passkey is enrolled with a code from
@@ -263,6 +264,7 @@ its process.
 | SS1 | **On a Mac a site's browser runs in the vault's own VM (§3), and step 1 is built on both systems** (2026-12-22). Asked as "Do you approve building the Mac side with the vault running its own small VM, starting with step one on both Linux and the Mac?"; the owner's answer was "yes". |
 | SS2 | **Nothing routine waits for the owner** (2026-12-22): the owner's words at the top of this file. They were about each access; that they also reach browser updates and the order of steps was this file's reading, put to the owner before the same "yes". |
 | SS3 | **The Mac's vault takes its browser updates from Google itself; a signed mecha release is the ruled fallback** (2026-12-22). Asked as SSO1 with the table below, (a) recommended; the owner's answer was "that's fine either google or our github". Read as: (a) is built, and if measuring it fails, (b) needs no new question. |
+| SS4 | **Adding a password and setting up a site are one form** (2026-12-23). The owner: "I'm finding adding a site and adding password to be confusing. what's the difference? and why can't they be combined?", and after the answer, "I definitely want them combined." The owner gives an address, a login and a password; the vault looks at the site for the rest, and one passkey confirmation saves and approves all of it. A token or a code's setup key is still added at the terminal. |
 
 **What SS3 chose between.** It is a question for the Mac only. On Linux a
 site session runs the host's own Chrome, which the system's package manager

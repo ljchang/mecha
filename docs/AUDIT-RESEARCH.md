@@ -319,7 +319,13 @@ schema's `maxLength` a bound here: on the :8080 router
 (qwen3.6-35b-a3b-uncensored), it was not enforced on tool-call arguments
 (3/3: a 406-char string against `maxLength` 20; `tool_choice` auto,
 thinking off; measured the same night). Other models and templates,
-thinking on, and a forced `tool_choice` are unmeasured.
+thinking on, and a forced `tool_choice` are unmeasured. **On 2026-12-23 it
+was a bound, for a string inside an array** (qwen4-35b-a3b-uncensored,
+thinking on): `propose_plan`'s questions stopped at exactly 200 characters,
+mid-word, in 5 of 6 tries, and none did with the keyword gone. In the same
+hour a tool's one top-level string ran past a cap of 60 in 3 of 4. So it
+neither protects a tool nor leaves it alone: no tool's schema carries it
+(`length_limits` in `tool/mod.rs`), and each refuses in its own code.
 
 ### Explorations
 

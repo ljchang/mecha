@@ -34,7 +34,7 @@ use crate::proto::{RefusalKind, Response};
 use crate::seal::Secret;
 use crate::service::Service;
 use crate::site::signin::{Form, Reading, Values};
-use crate::site::view::{Place, View};
+use crate::site::view::{View, Visit};
 use crate::totp::Seed;
 
 /// How long one step may work, under what the client waits (`SIGNING`) with
@@ -396,8 +396,7 @@ impl Service {
             };
         }
         let began = Instant::now();
-        let place = Place::of(&site);
-        let attempt = match opener(site.clone(), place).await {
+        let attempt = match opener(Visit::of(&site)).await {
             Ok(view) => Attempt::of(view),
             Err(e) => {
                 let why = format!("the site did not open: {e:#}");
@@ -505,7 +504,7 @@ impl Service {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::view::tests::Script;
+    use crate::site::view::{tests::Script, Place};
     use serde_json::json;
 
     fn login() -> Login {

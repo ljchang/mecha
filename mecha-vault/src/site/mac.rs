@@ -11,8 +11,8 @@ use std::process::Stdio;
 
 use anyhow::{bail, Context, Result};
 
+use super::view::Reach;
 use super::{Browser, Lock, Process, SiteId, Wall};
-use crate::HostPattern;
 
 /// Where the browser and its dictionary are, inside the VM.
 const BROWSER: &str = "/opt/chrome/chrome";
@@ -41,9 +41,9 @@ pub struct Disks {
 
 impl Disks {
     /// Start `site`'s browser, making its disk if this is its first.
-    pub async fn open(&self, site: &SiteId, hosts: Vec<HostPattern>) -> Result<Browser> {
-        super::some_hosts(&hosts)?;
-        Browser::start(self.wall(site)?, hosts).await
+    pub async fn open(&self, site: &SiteId, reach: Reach) -> Result<Browser> {
+        super::some_hosts(&reach)?;
+        Browser::start(self.wall(site)?, reach).await
     }
 
     pub(super) fn wall(&self, site: &SiteId) -> Result<Wall> {
@@ -236,7 +236,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let disks = disks(dir.path());
         let site = SiteId::parse("a-site").unwrap();
-        let Err(e) = disks.open(&site, Vec::new()).await else {
+        let Err(e) = disks.open(&site, Reach::Only(Vec::new())).await else {
             panic!("it opened");
         };
         assert!(e.to_string().contains("lists no hosts"), "{e:#}");

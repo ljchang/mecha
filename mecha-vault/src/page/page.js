@@ -32,9 +32,8 @@ async function ask(path, body = {}) {
   return said;
 }
 
-// Asks the vault for a challenge over one act and the passkey to sign it.
-async function sign(act) {
-  const { challenge, host } = await ask("/api/begin", act);
+// The passkey's answer to a challenge the vault gave over one thing.
+async function answer({ challenge, host }) {
   const made = await navigator.credentials.get({
     publicKey: { challenge: decode(challenge), rpId: host, userVerification: "required" },
   });
@@ -48,6 +47,8 @@ async function sign(act) {
     },
   });
 }
+
+const sign = async (act) => answer(await ask("/api/begin", act));
 
 async function enrol(code, name) {
   const { challenge, host } = await ask("/api/enrol/begin", { code, name });
@@ -74,94 +75,145 @@ async function enrol(code, name) {
   });
 }
 
-// The address as the vault keeps it: where the page is, and none of what
-// follows, which can carry a search or a ticket.
-function origin(address) {
-  const url = new URL(address);
+const field = (id) => $(id).value.trim();
+const lines = (id) => $(id).value.split("\n").map((l) => l.trim().toLowerCase()).filter(Boolean);
+
+// As people type one: without its https, more often than not. What follows
+// the path can carry a search or a ticket, and is dropped.
+function address(text) {
+  const url = new URL(/^[a-z]+:\/\//i.test(text) ? text : `https://${text}`);
   if (url.protocol !== "https:") throw new Error("The address has to start with https://");
-  return url.origin;
+  return url;
 }
 
-async function add() {
-  const entry = {
-    handle: `${$("vendor").value.trim()}/password`,
-    username: $("account").value.trim(),
-    origins: [origin($("address").value.trim())],
-    uses: [],
-    hops: [],
-    carried: null,
+// What is in the vault now, as last shown, by the site's name.
+let there = { sites: [], entries: [] };
+const siteOf = (name) => there.sites.find((s) => s.site.name === name);
+const passwordOf = (name) => there.entries.find((e) => e.handle === `${name}/password`);
+
+// The address the fields under More are for, and the name being changed.
+let looked = null;
+let changing = null;
+
+// Has the vault look at the site, and says whether that found everything.
+async function look(url) {
+  say("Looking at the site. This takes a few seconds…");
+  const found = await ask("/api/find", { address: url.origin + url.pathname });
+  if (!changing) $("name-of").value = found.name;
+  $("signs-in").value = found.signs_in_at || "";
+  $("hosts").value = found.hosts.join("\n");
+  $("assets").value = found.assets.join("\n");
+  looked = url.href;
+  say("");
+  if (found.more) say("The site asks for more addresses than a site may list. Some are left out.", true);
+  return Boolean(found.signs_in_at);
+}
+
+function setup(url) {
+  const name = field("name-of");
+  const login = field("login");
+  const [site, entry] = [siteOf(name), passwordOf(name)];
+  return {
+    site: {
+      name,
+      start: url.origin,
+      path: url.pathname,
+      hosts: [...new Set([url.hostname, ...lines("hosts")])],
+      assets: [...new Set(lines("assets"))],
+      account: field("shows") || login,
+    },
+    was_site: site ? site.shown : null,
+    entry: {
+      handle: `${name}/password`,
+      username: login,
+      origins: [address(field("signs-in")).origin],
+      uses: [],
+      hops: [],
+      carried: null,
+    },
+    was_entry: entry ? entry.shown : null,
   };
-  const answer = await fetch("/api/add", {
+}
+
+// Shown in the vault's own words, for the owner to read before signing. The
+// password is the whole body of its request, never inside JSON.
+async function review(url) {
+  const all = setup(url);
+  const said = await fetch("/api/setup", {
     method: "POST",
     headers: {
       "content-type": "application/octet-stream",
       "x-vault-token": token,
-      "x-vault-entry": encode(new TextEncoder().encode(JSON.stringify(entry))),
+      "x-vault-entry": encode(new TextEncoder().encode(JSON.stringify(all))),
     },
     body: new TextEncoder().encode($("password").value),
   });
-  const said = await answer.json();
-  if (answer.status === 401) close();
-  if (!answer.ok) throw new Error(said.error);
-  return said.added;
-}
-
-const lines = (id) => $(id).value.split("\n").map((l) => l.trim().toLowerCase()).filter(Boolean);
-
-// The site as the form says it. The host it starts at is always its own.
-function siteFrom() {
-  const start = new URL($("site-start").value.trim());
-  return {
-    name: $("site-name").value.trim(),
-    start: origin(start.href),
-    path: start.pathname,
-    hosts: [...new Set([start.hostname, ...lines("site-hosts")])],
-    assets: [...new Set(lines("site-assets"))],
-    account: $("site-account").value.trim(),
-  };
-}
-
-// Shown in the vault's own words, for the owner to read before signing.
-async function review(site, shown) {
-  const { says } = await ask("/api/site", site);
+  const asked = await said.json();
+  if (said.status === 401) close();
+  if (!said.ok) throw new Error(asked.error);
   const card = element("div", "", "card");
-  card.append(element("pre", says));
-  if (shown) card.append(element("p", "This replaces the site as it is now.", "why"));
-  card.append(button("Enrol this site", async () => {
-    await sign({ act: "site", site, shown });
-    $("site").reset();
-    $("siting").open = false;
+  card.append(element("pre", asked.says));
+  if (all.was_site || all.was_entry) {
+    card.append(element("p", `This replaces what is stored as ${all.site.name}.`, "why"));
+  }
+  card.append(button("Save with your passkey", async () => {
+    // Good once: a prompt that was dismissed starts again from Next.
     $("review").replaceChildren();
+    await answer(asked);
+    clearForm();
     await show();
-    say(`Enrolled ${site.name}.`);
+    say(`${all.site.name} is set up. The vault may sign in to it.`);
   }, "main"));
   $("review").replaceChildren(card);
   card.scrollIntoView({ block: "nearest" });
 }
 
-function edit(site) {
-  $("site-name").value = site.name;
-  $("site-start").value = site.start + site.path;
-  $("site-hosts").value = site.hosts.join("\n");
-  $("site-assets").value = site.assets.join("\n");
-  $("site-account").value = site.account;
-  $("siting").open = true;
-  $("site-name").focus();
+function clearForm() {
+  $("site").reset();
+  $("review").replaceChildren();
+  $("more").open = false;
+  $("kept").hidden = true;
+  $("adding").open = false;
+  looked = null;
+  changing = null;
+}
+
+// The form with what is stored. A password alone still wants the look.
+function edit(name) {
+  clearForm();
+  const [found, entry] = [siteOf(name), passwordOf(name)];
+  changing = name;
+  $("name-of").value = name;
+  if (entry) {
+    $("login").value = entry.account || "";
+    $("signs-in").value = entry.origins[0] || "";
+    $("address").value = entry.origins[0] || "";
+  }
+  if (found) {
+    const { site } = found;
+    $("address").value = site.start + site.path;
+    $("hosts").value = site.hosts.join("\n");
+    $("assets").value = site.assets.join("\n");
+    if (site.account !== $("login").value) $("shows").value = site.account;
+    if (!entry) $("login").value = site.account;
+    looked = entry ? address($("address").value).href : null;
+  }
+  $("kept").hidden = !entry;
+  $("adding").open = true;
+  $("address").focus();
 }
 
 function close() {
   token = null;
   if (live) askLive("/api/view/close").catch(() => {});
   liveOver();
-  $("site").reset();
-  $("siting").open = false;
-  $("review").replaceChildren();
-  $("sites").replaceChildren();
   // A password half typed is not left in a closed page.
-  $("add").reset();
-  $("adding").open = false;
+  clearForm();
+  there = { sites: [], entries: [] };
+  $("sites").replaceChildren();
   clearTimeout(closing);
   $("entries").replaceChildren();
+  $("others").hidden = true;
   $("passkeys").replaceChildren();
   $("invited").hidden = true;
   $("invited").textContent = "";
@@ -181,8 +233,6 @@ function button(text, act, name) {
   made.addEventListener("click", () => run(act));
   return made;
 }
-
-let enrolled = [];
 
 // The live view: one site at a time, with a token of its own.
 let live = null;
@@ -266,47 +316,76 @@ async function openLive(name, shown) {
 
 const hand = (act) => run(() => askLive("/api/view/act", act));
 
+function approve(entry) {
+  return button("Approve", async () => {
+    const { handle, shown, definition } = entry;
+    await sign({ act: "approve", handle, shown, definition });
+    await show();
+    say(`Approved ${handle}.`);
+  }, "main");
+}
+
+// One the site list has no place for: a token, or a code's key.
+function entryCard(entry) {
+  const card = element("div", "", "card");
+  card.append(element("pre", entry.says));
+  if (entry.cannot) card.append(element("p", `It cannot be approved: ${entry.cannot}`, "why"));
+  if (!entry.approved && !entry.cannot) card.append(approve(entry));
+  card.append(button("Remove", async () => {
+    const { handle, shown } = entry;
+    await sign({ act: "remove", handle, shown });
+    await show();
+    say(`Removed ${handle}.`);
+  }));
+  return card;
+}
+
+// A site and its password, as the one thing they are to the owner.
+function siteCard({ site, says, shown }) {
+  const { name } = site;
+  const entry = passwordOf(name);
+  const card = element("div", "", "card");
+  card.append(element("pre", entry ? `${says}\n${entry.says}` : says));
+  if (!entry) card.append(element("p", "No password is stored for it, so only you can sign in.", "why"));
+  else if (entry.cannot) card.append(element("p", `Its password cannot be approved: ${entry.cannot}`, "why"));
+  else if (!entry.approved) card.append(element("p", "Its password is not approved, so the vault does not use it.", "why"));
+  if (entry && !entry.approved && !entry.cannot) card.append(approve(entry));
+  card.append(button("Open", () => openLive(name, shown)));
+  card.append(button("Change", async () => edit(name)));
+  card.append(button("Remove", async () => {
+    await sign({ act: "drop_site", name, shown, password: entry ? entry.shown : null });
+    await show();
+    say(`Removed ${name}.`);
+  }));
+  return card;
+}
+
+function unfinished(entry, name) {
+  const card = entryCard(entry);
+  card.prepend(element("p", "Only its password is here. It is not set up yet.", "why"));
+  card.append(button("Finish setting up", async () => edit(name), "main"));
+  return card;
+}
+
 async function show() {
-  const { entries, sites, sites_unreadable, passkeys, unreadable } = await ask("/api/listing");
-  enrolled = sites;
-  const cards = entries.map((entry) => {
-    const card = element("div", "", "card");
-    card.append(element("pre", entry.says));
-    if (entry.cannot) card.append(element("p", `It cannot be approved: ${entry.cannot}`, "why"));
-    if (!entry.approved && !entry.cannot) {
-      card.append(button("Approve", async () => {
-        const { handle, shown, definition } = entry;
-        await sign({ act: "approve", handle, shown, definition });
-        await show();
-        say(`Approved ${handle}.`);
-      }, "main"));
-    }
-    card.append(button("Remove", async () => {
-      const { handle, shown } = entry;
-      await sign({ act: "remove", handle, shown });
-      await show();
-      say(`Removed ${handle}.`);
-    }));
-    return card;
-  });
-  for (const why of unreadable) cards.push(element("p", why, "why"));
-  if (!cards.length) cards.push(element("p", "The vault holds no entries."));
-  $("entries").replaceChildren(...cards);
-  const shownSites = sites.map(({ site, says, shown }) => {
-    const card = element("div", "", "card");
-    card.append(element("pre", says));
-    card.append(button("Open", () => openLive(site.name, shown)));
-    card.append(button("Change", async () => edit(site)));
-    card.append(button("Remove", async () => {
-      await sign({ act: "drop_site", name: site.name, shown });
-      await show();
-      say(`Removed the site ${site.name}.`);
-    }));
-    return card;
-  });
-  if (sites_unreadable) shownSites.push(element("p", sites_unreadable));
-  else if (!sites.length) shownSites.push(element("p", "No site is set up."));
-  $("sites").replaceChildren(...shownSites);
+  const listing = await ask("/api/listing");
+  const { entries, sites, sites_unreadable, passkeys, unreadable } = listing;
+  there = listing;
+  const cards = sites.map(siteCard);
+  const others = [];
+  for (const entry of entries) {
+    const [name, kind] = entry.handle.split("/");
+    if (kind === "password" && siteOf(name)) continue;
+    // With the sites unreadable, none is said to be missing.
+    if (kind === "password" && !sites_unreadable) cards.push(unfinished(entry, name));
+    else others.push(entryCard(entry));
+  }
+  if (sites_unreadable) cards.push(element("p", sites_unreadable));
+  else if (!cards.length) cards.push(element("p", "No site is set up."));
+  for (const why of unreadable) others.push(element("p", why, "why"));
+  $("sites").replaceChildren(...cards);
+  $("entries").replaceChildren(...others);
+  $("others").hidden = !others.length;
   $("passkeys").replaceChildren(...passkeys.map(({ id, name, at }) => {
     const card = element("div", "", "card");
     card.append(element("p", `${name}, set up ${at}`));
@@ -360,23 +439,29 @@ $("enrol").addEventListener("submit", (event) => {
   });
 });
 
-$("add").addEventListener("submit", (event) => {
-  event.preventDefault();
-  run(async () => {
-    const added = await add();
-    $("add").reset();
-    $("adding").open = false;
-    await show();
-    say(`Added ${added}. Approve it to let the vault use it.`);
-  });
-});
-
 $("site").addEventListener("submit", (event) => {
   event.preventDefault();
   run(async () => {
-    const site = siteFrom();
-    const now = enrolled.find((e) => e.site.name === site.name);
-    await review(site, now ? now.shown : null);
+    $("review").replaceChildren();
+    const url = address(field("address"));
+    // Before the look, which takes a while. A name typed under More may be
+    // one whose password is stored.
+    if (!$("password").value && !passwordOf(field("name-of"))) throw new Error("Type the password.");
+    if (looked !== url.href) {
+      let found = false;
+      try {
+        found = await look(url);
+      } catch (e) {
+        $("more").open = true;
+        throw e;
+      }
+      if (!found) {
+        $("more").open = true;
+        say("The vault found no sign-in there. Fill in where it asks for the password, then press Next.", true);
+        return;
+      }
+    }
+    await review(url);
   });
 });
 

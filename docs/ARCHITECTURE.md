@@ -4827,10 +4827,26 @@ the vault then runs from boot.
   that any process of the owner's could enrol a key of its own and approve.
 - **Unsigned, the page gives its own files and nothing of the vault's.** A
   signature opens the listing for ten minutes; its token is a header, kept
-  in the page's memory, and changes nothing that is there. With it alone a
-  password can be added, which is used for nothing until it is approved; the
-  value is the whole body of its request, never inside JSON. No answer sets a
+  in the page's memory, and changes nothing that is there. No answer sets a
   cookie, since a cookie is the host's whatever the port.
+- **A site and its password are one form and one signature** (`Setup`,
+  `set_up`; the owner, 2026-12-23: "I definitely want them combined"). The
+  value is the whole body of its request, never inside JSON, and waits in
+  memory until the signature comes, or is dropped with its question
+  (`SWEPT`). Nothing is written before that. The signature covers the site,
+  the entry and what each replaces, and approves the entry. With no password
+  typed the stored one is sealed again to the entry as it now reads
+  (`Store::settle`), so a wrong address is mended without the value.
+  The password goes only to an origin on the site's own `hosts`.
+- **What the form is filled in with is found by looking** (`site/find.rs`):
+  the vault opens the address in a private window of a profile no site has
+  (`Visit::looking`), which holds nothing and has nothing typed into it.
+  That is the one browser that may reach any public host (`Reach::Public`),
+  since which ones is the question; the list of internal addresses stands.
+  An open listing is enough to ask for it. What it finds is a proposal: the
+  site chooses what its pages ask for, so the owner reads the hosts and
+  signs them. A wildcard is proposed only when a page was opened on two
+  hosts of the site's own domain.
 - **The port is what separates it from the web app**, so an address without
   one is refused (`Door::at`).
 - **The lists of passkeys and of sites carry the vault's mark** (`MarkedFile`),
@@ -4870,7 +4886,8 @@ the vault then runs from boot.
 ### A site's browser (`mecha-vault/src/site`)
 
 `docs/SITE-SESSIONS-DESIGN.md` is the design; this is what a change must
-not break. Only the live view opens a site; mecha has no tool for one yet.
+not break. The live view, a sign-in and the look for a new site open one; mecha has no
+tool for it yet.
 
 - **Signing in is a reading, a choice and a fill** (`site/signin.rs`). The
   reading is what a page has to fill and press, and none is taken of a
