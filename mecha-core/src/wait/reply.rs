@@ -1656,21 +1656,6 @@ mod tests {
         c.scan(&[], false);
         let q = c.ask();
         assert!(q.question.contains("Cy") && !q.options.iter().any(|s| s == "Draft a reminder"));
-        let log = crate::mail_events::Store::in_home(&c.dir);
-        assert_eq!(
-            log.load()
-                .unwrap()
-                .lines
-                .iter()
-                .filter(|l| l.event == "nudged"
-                    && l.account.as_deref() == Some("work")
-                    && l.thread_id == "thread2")
-                .count(),
-            1
-        );
-        assert!(!std::fs::read_to_string(log.path())
-            .unwrap()
-            .contains("Hello"));
     }
 
     #[test]
@@ -1710,6 +1695,66 @@ mod tests {
         assert!(c.scan(&[], false).is_none());
         assert!(!c.ask().options.iter().any(|s| s == REMIND));
         assert!(c.scan(&[0], false).is_some());
+    }
+
+    /// The answer is on disk before the reminder is staged, and is replayed
+    /// every pass, so a request draft that is gone must not end the wait.
+    #[test]
+    fn a_reminder_that_cannot_be_drafted_does_not_hold_up_an_answer() {
+        let mut c = group(2);
+        c.now += Duration::days(10);
+        c.scan(&[], false);
+        let q = c.ask();
+        let first = c.saved().outreach[0].draft.clone();
+        std::fs::remove_file(c.out.root().join(format!("{first}.json"))).unwrap();
+        c.store
+            .answer_wait(&c.questions, &q.id, REMIND, c.now)
+            .unwrap();
+        assert!(c.saved().outreach[0].reminder.is_none());
+        assert!(c.saved().outreach[1].reminder.is_some());
+        assert!(c.pass().is_none());
+        let q = c.ask();
+        assert!(q.question.contains("Ana") && !q.question.contains("Bo"));
+        assert!(!q.options.iter().any(|s| s == REMIND));
+        assert!(c.scan(&[0], false).is_some());
+    }
+
+    /// Ten refused starts name nobody, so the question offers only what the
+    /// wait can do: go on waiting, each request on its own clock, or stop.
+    #[test]
+    fn a_question_that_names_nobody_offers_no_way_on_without_them() {
+        let mut c = group(2);
+        let clocks =
+            |c: &Case| -> Vec<_> { c.saved().outreach.iter().map(|e| e.deadline).collect() };
+        let before = clocks(&c);
+        c.store
+            .update(TASK, |w| {
+                w.wait.as_mut().unwrap().refusals = MAX_REFUSALS;
+                Ok(())
+            })
+            .unwrap();
+        assert!(c.pass().is_none());
+        let q = c.ask();
+        assert_eq!(q.options, [KEEP, STOP]);
+        assert!(!q.question.contains("You chose"), "{}", q.question);
+        c.store
+            .answer_wait(&c.questions, &q.id, KEEP, c.now)
+            .unwrap();
+        assert!(c.pass().is_none());
+        assert!(c.questions.open_items().unwrap().is_empty());
+        assert_eq!(clocks(&c), before);
+        assert!(c.scan(&[0], false).is_some());
+    }
+
+    #[test]
+    fn an_idle_pass_over_several_requests_writes_nothing() {
+        let mut c = group(3);
+        c.scan(&[], false);
+        let path = c.dir.join("workflows").join(format!("{TASK}.json"));
+        let at = || std::fs::metadata(&path).unwrap().modified().unwrap();
+        let before = at();
+        assert!(c.pass().is_none());
+        assert_eq!(at(), before);
     }
 
     #[test]

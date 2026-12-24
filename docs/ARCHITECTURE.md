@@ -7814,9 +7814,11 @@ messages. A deadline decision names a fixed set of drafts.
 fixed text against the original outgoing message. Bind the draft to
 the request and question so replay after a crash finds the same draft.
 Check the reviewed address alone under the delivery lock. A rejection
-reopens the question. A confirmed release records `nudged` with the
-account and renews the deadline. Keep the original start of the scan
-or a reply during review could disappear.
+reopens the question. The release records `nudged`, and a confirmed one
+renews the deadline. Keep the original start of the scan or a reply
+during review could disappear. A reminder that cannot be drafted or read
+fails its own row alone: the owner's answer is on disk and replayed every
+pass, so an error there would stop the task's wait for everybody.
 
 **Only the harness can read arrival metadata.** `mecha/mail/arrivals` is a
 first-party RPC outside the model's tool list. The check child opens the

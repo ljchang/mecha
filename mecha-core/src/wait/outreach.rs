@@ -204,11 +204,18 @@ impl Wait {
         {
             e.problems = 0;
             if choice == REMIND {
-                e.remind(
-                    q.task_id.as_deref().context("No reminder task.")?,
-                    &self.session,
-                    &q.id,
-                )?;
+                // The answer is already on disk and is replayed every pass,
+                // so an error here would stop the whole task's wait. The
+                // owner is asked again, without the offer that failed.
+                let staged = q
+                    .task_id
+                    .as_deref()
+                    .context("No reminder task.")
+                    .and_then(|task| e.remind(task, &self.session, &q.id));
+                if let Err(err) = staged {
+                    tracing::warn!("a reminder could not be drafted: {err:#}");
+                    e.nudged = true;
+                }
             } else if choice == KEEP {
                 e.deadline = e
                     .reply
@@ -222,6 +229,17 @@ impl Wait {
         self.targets.clear();
         self.summarize();
         Ok(())
+    }
+
+    /// Something the next pass must read that no clock on the wait shows.
+    pub(super) fn outreach_pending(&self, now: DateTime<Utc>) -> bool {
+        self.outreach.iter().any(|e| {
+            e.question.is_some()
+                || e.reply.count > 0
+                || e.ask(now)
+                || (!e.without && e.reply.awaiting_send())
+                || (e.reminder.is_some() && !e.nudged)
+        })
     }
 
     pub(super) fn has_other(&self) -> bool {

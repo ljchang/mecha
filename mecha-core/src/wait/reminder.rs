@@ -59,13 +59,6 @@ impl Reminder {
     }
 }
 
-pub(super) struct Nudge {
-    pub draft: String,
-    pub at: DateTime<Utc>,
-    pub message: Option<String>,
-    pub thread: super::reply::Thread,
-}
-
 impl Outreach {
     pub(super) fn can_remind(&self, now: DateTime<Utc>) -> bool {
         self.silent()
@@ -158,12 +151,12 @@ impl Outreach {
         Ok(())
     }
 
-    pub(super) fn refresh_reminder(&mut self) -> Result<Option<Nudge>> {
+    pub(super) fn refresh_reminder(&mut self) -> Result<()> {
         let Some(id) = &self.reminder else {
-            return Ok(None);
+            return Ok(());
         };
         if self.nudged {
-            return Ok(None);
+            return Ok(());
         }
         let out = OutboxStore::open(&self.reply.root)?;
         let d = out.item_exact(id)?.context("Missing reminder draft.")?;
@@ -184,24 +177,13 @@ impl Outreach {
                     .context("Cannot extend reminder deadline.")?;
                 self.nudged = true;
                 self.problems = 0;
-                let message = d.mail_receipt.map(|r| r.message_id);
-                if let Some(mid) = &message {
-                    self.reply.seen.insert(mid.clone());
+                if let Some(r) = d.mail_receipt {
+                    self.reply.seen.insert(r.message_id);
                 }
-                return Ok(Some(Nudge {
-                    draft: id.clone(),
-                    at,
-                    message,
-                    thread: self
-                        .reply
-                        .thread
-                        .clone()
-                        .context("Missing reminder thread.")?,
-                }));
             }
             _ => anyhow::bail!("Cannot verify reminder delivery."),
         }
-        Ok(None)
+        Ok(())
     }
 }
 

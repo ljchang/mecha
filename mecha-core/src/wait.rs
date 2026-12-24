@@ -708,11 +708,17 @@ impl Wait {
         let reason = if self.refusals >= MAX_REFUSALS {
             if self.observed {
                 "The event happened, but the task could not be continued after ten attempts."
-            } else {
+            } else if self.go_ahead {
                 "You chose to go on, but the task could not be continued after ten attempts."
+            } else {
+                "The task could not be continued after ten attempts."
             }
         } else if self.wakes >= self.wake_limit() && self.observed {
-            "The event happened. The task has resumed five times without your input."
+            failed = format!(
+                "The event happened. The task has resumed {} times without your input.",
+                self.wakes
+            );
+            &failed
         } else if let Some(r) = &self.reply {
             failed = r.reason(self, now);
             &failed
@@ -771,6 +777,10 @@ impl Wait {
                 || self.reply.as_ref().is_some_and(|r| !r.watching())
             {
                 [CONTINUE, STOP].map(String::from).into()
+            } else if self.planned() {
+                // Going on without somebody is asked about by name
+                // (`deadline_question`). No one is named here.
+                [KEEP, STOP].map(String::from).into()
             } else if self.reply.is_some() {
                 [KEEP, CONTINUE, STOP].map(String::from).into()
             } else {
@@ -1067,7 +1077,8 @@ impl WorkflowStore {
         // Do not rewrite and fsync every idle check on each minute pass.
         // A newly sampled row is passed in as the pre-reservation snapshot
         // (already due), so a change or a third failure is acted on now.
-        if !old.planned()
+        if !old.outreach_pending(now)
+            && listed.state != "running"
             && old.state == State::Waiting
             && old.due_at().is_some_and(|at| at > now)
             && old.question.is_none()
@@ -1083,7 +1094,6 @@ impl WorkflowStore {
         let released = old.wakes > 0 && owner_released(listed, old);
         let _lock = questions.lock()?;
         let mut mailed = vec![];
-        let mut nudges = vec![];
         let mut other = vec![];
         let mut claim = None;
         let mut publish = false;
@@ -1157,17 +1167,13 @@ impl WorkflowStore {
                     .collect();
                 wait.refresh_release(task);
                 for e in &mut wait.outreach {
-                    match e.refresh_reminder() {
-                        Ok(nudge) => nudges.extend(nudge),
-                        // One draft that cannot be read must not hold up
-                        // everybody's answers. The owner is asked again,
-                        // and no second reminder is offered, since the
-                        // first may have gone.
-                        Err(err) => {
-                            tracing::warn!("a reminder could not be followed: {err:#}");
-                            e.reminder = None;
-                            e.nudged = true;
-                        }
+                    // One draft that cannot be read must not hold up
+                    // everybody's answers. The owner is asked again, and no
+                    // second reminder is offered: the first may have gone.
+                    if let Err(err) = e.refresh_reminder() {
+                        tracing::warn!("a reminder could not be followed: {err:#}");
+                        e.reminder = None;
+                        e.nudged = true;
                     }
                 }
                 wait.summarize();
@@ -1239,15 +1245,6 @@ impl WorkflowStore {
             });
             Ok(())
         })?;
-        for n in nudges {
-            self.log_event(
-                &n.draft,
-                &n.thread,
-                crate::mail_events::NUDGED,
-                n.message.as_deref(),
-                n.at,
-            );
-        }
         if !mailed.is_empty() {
             self.log_mail(&updated, &mailed, false, now)
         }
@@ -1469,6 +1466,8 @@ fn apply_answer(w: &mut Workflow, q: &Question, now: DateTime<Utc>) -> Result<()
         return wait.decide(q, decision, now);
     }
     match decision {
+        // Each request keeps its own deadline.
+        KEEP if wait.planned() => {}
         KEEP => {
             if let Some(r) = &mut wait.reply {
                 // Scan from the original send. Previously acknowledged
@@ -2446,7 +2445,7 @@ mod tests {
         assert!(f.pass(&board("done")).is_none());
         assert!(f.questions.open_items().unwrap()[0]
             .question
-            .contains("five"));
+            .contains("resumed 5 times"));
         let q = &f.questions.open_items().unwrap()[0];
         assert_eq!(q.options, ["Go on", STOP]);
         assert!(q.question.contains("event happened"));
