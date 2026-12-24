@@ -1,0 +1,627 @@
+use super::*;
+use crate::mcp::McpClient;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{ErrorKind, Read},
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use uuid::Uuid;
+
+/// Total encoded size, independently of the individual field limits.
+const MAX_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Observations supplied by the harness. No action starts a run or sends mail.
+pub enum Act {
+    Make {
+        shape: Shape,
+        task_id: Option<String>,
+    },
+    DrawOpenThread,
+    Take,
+    Decline,
+    ThreadActedOn,
+    Propose {
+        session_id: String,
+        brief: Brief,
+    },
+    Approve(Brief),
+    DropTask,
+    BindTask(String),
+    Run(Run),
+    Outreach {
+        request_id: String,
+        thread: Thread,
+    },
+    Stage(String),
+    Deliverable(String),
+    RaiseAsk(String),
+    AnswerAsk(String),
+    Retry,
+}
+
+impl Item {
+    fn new(thread: Thread, shape: Shape, task_id: Option<String>) -> Self {
+        let mut item = Self {
+            item_id: Uuid::new_v4().to_string(),
+            thread,
+            shape,
+            task_id,
+            offer: Offer::Made,
+            status: Status::Offered,
+            planning_session: None,
+            proposed: None,
+            approved: None,
+            changed_fields: vec![],
+            revisions: 0,
+            armed: crate::agent::unknown_taint(),
+            runs: vec![],
+            outreach: BTreeMap::new(),
+            drafts: vec![],
+            deliverable_id: None,
+            asks: BTreeMap::new(),
+            pending: vec![],
+            warned: false,
+        };
+        item.log(EventKind::OfferMade, None);
+        item
+    }
+
+    fn log(&mut self, kind: EventKind, ask_id: Option<String>) {
+        self.pending.push(Event {
+            event_id: Uuid::new_v4().to_string(),
+            item_id: self.item_id.clone(),
+            at: chrono::Utc::now(),
+            kind,
+            ask_id,
+            shape: (kind == EventKind::OfferMade).then_some(self.shape),
+            changed_fields: (kind == EventKind::BriefApproved).then(|| self.changed_fields.clone()),
+        });
+    }
+
+    /// The work is over. A draft staged from it is not: the owner may still
+    /// send that, and its blanks are known only from the brief. A draft may be
+    /// linked by its task alone, so an agreed brief always stays, and only one
+    /// nobody agreed to is let go.
+    fn abandon(&mut self) {
+        self.status = Status::Dropped;
+        if self.approved.is_some() || !self.drafts.is_empty() {
+            return;
+        }
+        self.proposed = None;
+        self.approved = None;
+        self.changed_fields.clear();
+        self.planning_session = None;
+        self.outreach.clear();
+    }
+
+    /// A proposal replay leaves the file and its delivery queue untouched.
+    /// All other acts (including Retry) may flush pending events.
+    fn transition(&mut self, act: Act) -> Result<bool> {
+        use Act::*;
+        use EventKind::*;
+        if self.status == Status::Dropped
+            && !matches!(
+                &act,
+                Retry | BindTask(_) | Make { .. } | ThreadActedOn | DropTask | Decline
+            )
+        {
+            bail!("The work item has been dropped.");
+        }
+        let agreed = matches!(self.status, Status::Approved | Status::Started);
+        match act {
+            Retry => (),
+            Make { shape, task_id } => ensure!(
+                self.shape == shape && self.task_id == task_id,
+                "This thread already has an offer."
+            ),
+            BindTask(task) => bind(&mut self.task_id, task)?,
+            DrawOpenThread if self.offer == Offer::Shown => (),
+            DrawOpenThread if self.offer == Offer::Made => {
+                self.offer = Offer::Shown;
+                self.log(OfferShown, None);
+            }
+            Take if self.status == Status::Planning => (),
+            Take if self.offer == Offer::Shown => {
+                self.offer = Offer::Taken;
+                self.status = Status::Planning;
+                self.log(OfferTaken, None);
+            }
+            Decline if self.offer == Offer::Declined => (),
+            Decline
+                if self.status != Status::Dropped
+                    && (self.offer == Offer::Shown
+                        || matches!(self.status, Status::Planning | Status::Proposed)) =>
+            {
+                self.offer = Offer::Declined;
+                self.abandon();
+                self.log(OfferDeclined, None);
+            }
+            ThreadActedOn if matches!(self.status, Status::Started | Status::Dropped) => (),
+            ThreadActedOn => {
+                self.offer = Offer::Expired;
+                self.abandon();
+                self.log(OfferExpired, None);
+            }
+            Propose { session_id, brief } if self.status == Status::Planning => {
+                self.planning_session = Some(session_id);
+                self.proposed = Some(brief);
+                self.status = Status::Proposed;
+                self.log(BriefProposed, None);
+            }
+            Propose { session_id, brief } if self.status == Status::Proposed => {
+                // The plan is worked out in conversation, so a later version
+                // replaces an earlier one until the owner agrees. `proposed`
+                // is then what stood when they did, and what their own edits
+                // are measured against.
+                ensure!(
+                    self.planning_session.as_ref() == Some(&session_id),
+                    "Another conversation is planning this work."
+                );
+                if self.proposed.as_ref() == Some(&brief) {
+                    // Equality ignores display names. Even a replay must
+                    // reject an unsafe label, just like an approval replay.
+                    brief.validate(&self.thread)?;
+                    return Ok(false);
+                }
+                self.proposed = Some(brief);
+                self.revisions = self
+                    .revisions
+                    .checked_add(1)
+                    .with_context(|| format!("The revisions limit is {}.", u32::MAX))?;
+            }
+            Approve(brief) if self.status == Status::Proposed => {
+                self.changed_fields = self
+                    .proposed
+                    .as_ref()
+                    .context("Propose a brief first.")?
+                    .changed(&brief);
+                self.approved = Some(brief);
+                self.status = Status::Approved;
+                self.log(BriefApproved, None);
+            }
+            Approve(brief) if self.status == Status::Approved => {
+                ensure!(
+                    self.approved.as_ref() == Some(&brief),
+                    "The approved brief is fixed."
+                );
+                brief.validate(&self.thread)?;
+            }
+            DropTask if self.status == Status::Dropped => (),
+            DropTask => self.status = Status::Dropped,
+            Run(run) if agreed => {
+                if !self.runs.contains(&run) {
+                    ensure!(
+                        !self.runs.iter().any(|r| r.run_id == run.run_id),
+                        "The run already belongs to a session."
+                    );
+                    self.runs.push(run);
+                }
+            }
+            Stage(draft) if agreed => {
+                if !self.drafts.contains(&draft) {
+                    self.drafts.push(draft);
+                }
+            }
+            Outreach { request_id, thread } if agreed => {
+                if let Some(old) = self.outreach.get(&request_id) {
+                    ensure!(*old == thread, "This request already has a thread.");
+                } else {
+                    ensure!(
+                        self.thread != thread && !self.outreach.values().any(|t| t == &thread),
+                        "Use a separate outreach thread for each request."
+                    );
+                    self.outreach.insert(request_id, thread);
+                }
+            }
+            Deliverable(value) if agreed => bind(&mut self.deliverable_id, value)?,
+            RaiseAsk(ask) => match self.asks.get(&ask) {
+                Some(true) => bail!("This ask is already answered."),
+                Some(false) => (),
+                None => {
+                    self.asks.insert(ask.clone(), false);
+                    self.log(AskRaised, Some(ask));
+                }
+            },
+            AnswerAsk(ask) => {
+                let answered = self
+                    .asks
+                    .get_mut(&ask)
+                    .context("Raise the ask before answering it.")?;
+                if !*answered {
+                    *answered = true;
+                    self.log(AskAnswered, Some(ask));
+                }
+            }
+            _ => bail!(
+                "This act cannot follow {:?} ({:?}).",
+                self.status,
+                self.offer
+            ),
+        }
+        Ok(true)
+    }
+
+    pub(super) fn unknown(&self) -> bool {
+        // The shape is a reading, and "could not tell" is one of its words. It
+        // only words the offer, so it never makes an item inert.
+        self.status == Status::Unknown
+            || self.offer == Offer::Unknown
+            || self.changed_fields.contains(&Field::Unknown)
+            || self.pending.iter().any(|e| {
+                e.kind == EventKind::Unknown
+                    || e.changed_fields
+                        .as_ref()
+                        .is_some_and(|f| f.contains(&Field::Unknown))
+            })
+            || self.proposed.iter().chain(&self.approved).any(|b| {
+                b.deliverable == Deliverable::Unknown
+                    || b.done_when.kind == DoneKind::Unknown
+                    || b.steps.iter().any(|s| s.by == By::Unknown)
+                    || b.preview.blanks.iter().any(|x| x.source == Source::Unknown)
+            })
+    }
+
+    fn validate(&self) -> Result<()> {
+        self.thread.validate()?;
+        id("item id", &self.item_id)?;
+        for (key, value) in [
+            ("task id", &self.task_id),
+            ("planning session", &self.planning_session),
+            ("deliverable id", &self.deliverable_id),
+        ] {
+            if let Some(value) = value {
+                id(key, value)?;
+            }
+        }
+        for (field, count, limit) in [
+            ("runs", self.runs.len(), 128),
+            ("drafts", self.drafts.len(), 128),
+            ("asks", self.asks.len(), 128),
+            ("outreach", self.outreach.len(), 12),
+        ] {
+            ensure!(count <= limit, "Keep {field} to at most {limit} entries.");
+        }
+        for run in &self.runs {
+            id("session id", &run.session_id)?;
+            id("run id", &run.run_id)?;
+        }
+        for draft in &self.drafts {
+            id("draft id", draft)?;
+        }
+        for ask in self.asks.keys() {
+            id("ask id", ask)?;
+        }
+        for (request, thread) in &self.outreach {
+            thread.validate()?;
+            ensure!(
+                self.approved
+                    .as_ref()
+                    .is_some_and(|b| b.people_to_ask.iter().any(|r| r.id == *request)),
+                "Use an approved request id."
+            );
+        }
+        for brief in self.proposed.iter().chain(&self.approved) {
+            brief.validate(&self.thread)?;
+        }
+        ensure!(
+            !self.unknown(),
+            "An unrecognized word makes this item read-only."
+        );
+        ensure!(
+            self.proposed.is_some() == self.planning_session.is_some(),
+            "A proposal needs its planning session."
+        );
+        let consistent = match self.status {
+            Status::Offered => {
+                matches!(self.offer, Offer::Made | Offer::Shown) && self.proposed.is_none()
+            }
+            Status::Planning => self.offer == Offer::Taken && self.proposed.is_none(),
+            Status::Proposed => {
+                self.offer == Offer::Taken && self.proposed.is_some() && self.approved.is_none()
+            }
+            Status::Approved | Status::Started => {
+                self.offer == Offer::Taken && self.approved.is_some()
+            }
+            Status::Dropped => true,
+            Status::Unknown => false,
+        };
+        ensure!(consistent, "Inconsistent offer and brief status.");
+        let expected = match &self.approved {
+            Some(b) => self
+                .proposed
+                .as_ref()
+                .context("Missing proposal.")?
+                .changed(b),
+            None => vec![],
+        };
+        ensure!(self.changed_fields == expected, "Incorrect changed fields.");
+        // An offer, its responses and the two snapshots, plus two lines per ask.
+        ensure!(
+            self.pending.len() <= 264,
+            "Keep pending to at most 264 task events."
+        );
+        for event in &self.pending {
+            id("event id", &event.event_id)?;
+            ensure!(
+                event.changed_fields.as_ref().is_none_or(|v| v.len() <= 6),
+                "Keep pending changed_fields to at most 6 entries."
+            );
+            ensure!(
+                event.item_id == self.item_id
+                    && event.shape == (event.kind == EventKind::OfferMade).then_some(self.shape)
+                    && event.changed_fields.is_some() == (event.kind == EventKind::BriefApproved)
+                    && event.ask_id.is_some()
+                        == matches!(event.kind, EventKind::AskRaised | EventKind::AskAnswered)
+                    && event
+                        .ask_id
+                        .as_ref()
+                        .is_none_or(|a| self.asks.contains_key(a)),
+                "Invalid pending event."
+            );
+        }
+        Ok(())
+    }
+}
+
+fn bind(slot: &mut Option<String>, value: String) -> Result<()> {
+    ensure!(
+        slot.as_ref().is_none_or(|old| old == &value),
+        "Cannot replace an existing id."
+    );
+    *slot = Some(value);
+    Ok(())
+}
+
+pub struct Store {
+    root: PathBuf,
+}
+
+impl Store {
+    pub fn in_home(home: &Path) -> Self {
+        Self {
+            root: home.join("work-briefs"),
+        }
+    }
+
+    pub(super) fn path(&self, thread: &Thread) -> PathBuf {
+        // Neither a lossy filename substitution nor a provider id as a path.
+        let digest = Sha256::digest(serde_json::to_vec(thread).expect("string fields"))
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        self.root.join(format!("{digest}.json"))
+    }
+
+    fn lock(&self) -> Result<File> {
+        crate::create_private_dir(&self.root)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(self.root.join(".lock"))?;
+        file.lock()?;
+        Ok(file)
+    }
+
+    fn read(&self, path: &Path) -> Result<Item> {
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        ensure!(file.metadata()?.is_file(), "Expected a regular work item.");
+        let mut bytes = Vec::new();
+        file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() as u64 <= MAX_BYTES, "Work item exceeds 2 MiB.");
+        let item: Item = serde_json::from_slice(&bytes)?;
+        ensure!(self.path(&item.thread) == path, "Work item key mismatch.");
+        if !item.unknown() {
+            item.validate()?;
+        }
+        Ok(item)
+    }
+
+    pub fn get(&self, thread: &Thread) -> Result<Option<Item>> {
+        thread.validate()?;
+        let path = self.path(thread);
+        match self.read(&path) {
+            Ok(item) => {
+                ensure!(&item.thread == thread, "Work item key mismatch.");
+                Ok(Some(item))
+            }
+            Err(e)
+                if e.downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == ErrorKind::NotFound) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e.context(format!("reading {}", path.display()))),
+        }
+    }
+
+    fn save(&self, item: &Item, _lock: &File) -> Result<()> {
+        item.validate()?;
+        let bytes = serde_json::to_vec(item)?;
+        ensure!(
+            bytes.len() as u64 <= MAX_BYTES,
+            "Reduce the work item to 2 MiB or less."
+        );
+        crate::imagelib::write_atomic_mode(&self.path(&item.thread), &bytes, Some(0o600))?;
+        File::open(&self.root)?.sync_all()?;
+        Ok(())
+    }
+
+    /// Commit the observation and its retry id together, before touching MCP.
+    /// Never hold the writer lock across a round trip. Concurrent flushes may
+    /// repeat a call, so the graph checks the event id and the exact payload.
+    pub async fn apply(
+        &self,
+        thread: &Thread,
+        act: Act,
+        graph: Option<&Arc<McpClient>>,
+    ) -> Result<Item> {
+        let item = {
+            let lock = self.lock()?;
+            let item = match self.get(thread)? {
+                None => match act {
+                    Act::Make { shape, task_id } => Item::new(thread.clone(), shape, task_id),
+                    _ => bail!("Make an offer first."),
+                },
+                Some(mut item) => {
+                    ensure!(
+                        !item.unknown(),
+                        "Unrecognized work item. Update mecha before changing it."
+                    );
+                    if !item.transition(act)? {
+                        return Ok(item);
+                    }
+                    item
+                }
+            };
+            self.save(&item, &lock)?;
+            item
+        };
+        let Some(task) = &item.task_id else {
+            return Ok(item);
+        };
+        if item.pending.is_empty() {
+            return Ok(item);
+        }
+        let mut sent = 0;
+        if let Some(graph) = graph {
+            if let Ok(Some(writer)) = graph.work_event_writer().await {
+                for event in &item.pending {
+                    if writer
+                        .record(task, serde_json::to_value(event)?)
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                    sent += 1;
+                }
+            }
+        }
+        if sent == 0 && item.warned {
+            return Ok(item);
+        }
+        let lock = self.lock()?;
+        let mut current = self.get(thread)?.context("Work item was forgotten.")?;
+        ensure!(current.item_id == item.item_id, "Work item was replaced.");
+        let acknowledged = &item.pending[..sent];
+        current
+            .pending
+            .retain(|e| !acknowledged.iter().any(|done| done.event_id == e.event_id));
+        if sent < item.pending.len() && !current.pending.is_empty() && !current.warned {
+            tracing::warn!("Work events pending. The graph has not acknowledged them. Retry with a graph supporting work events.");
+            current.warned = true;
+        }
+        self.save(&current, &lock)?;
+        Ok(current)
+    }
+
+    fn paths(&self) -> Result<Vec<PathBuf>> {
+        let entries = match fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
+            Err(e) => return Err(e.into()),
+        };
+        let mut paths = Vec::new();
+        for entry in entries {
+            let path = entry?.path();
+            if path.extension().is_some_and(|e| e == "json") {
+                paths.push(path);
+            }
+        }
+        Ok(paths)
+    }
+
+    /// Items that hold up a release, each with why: one that cannot be read,
+    /// or one written with a word this build does not know.
+    pub(crate) fn unreadable(&self) -> Result<Vec<(PathBuf, String)>> {
+        Ok(self
+            .paths()?
+            .into_iter()
+            .filter_map(|p| match self.read(&p) {
+                Err(e) => Some((p, format!("{e:#}"))),
+                Ok(item) if item.unknown() => {
+                    Some((p, "it holds a word from a newer mecha".into()))
+                }
+                Ok(_) => None,
+            })
+            .collect())
+    }
+
+    pub(crate) fn check_release(
+        &self,
+        draft: &crate::outbox::OutboxItem,
+        body: &str,
+    ) -> Result<()> {
+        for path in self.paths()? {
+            let item = self
+                .read(&path)
+                .with_context(|| format!("Cannot check work item {}", path.display()))?;
+            if item.drafts.contains(&draft.id)
+                || draft
+                    .task_mail
+                    .as_ref()
+                    .is_some_and(|m| Some(&m.task) == item.task_id.as_ref())
+            {
+                ensure!(!item.unknown(), "Cannot check an unrecognized work item.");
+                if let Some(name) = item.visible_blank(body) {
+                    bail!("Fill the blank {{{{{name}}}}} before sending.");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn forget(&self, matches: impl Fn(&Item) -> bool) -> Result<usize> {
+        if !self.root.try_exists()? {
+            return Ok(0);
+        }
+        let _lock = self.lock()?;
+        let mut count = 0;
+        for path in self.paths()? {
+            if matches(
+                &self
+                    .read(&path)
+                    .with_context(|| format!("reading {}", path.display()))?,
+            ) {
+                fs::remove_file(path)?;
+                count += 1;
+            }
+        }
+        File::open(&self.root)?.sync_all()?;
+        Ok(count)
+    }
+
+    /// Prose and pins cannot reliably be separated by contributor. Remove
+    /// the whole local item. Already accepted graph observations contain
+    /// no session, mailbox, thread, recipient, pin or brief text.
+    pub(crate) fn forget_session(
+        &self,
+        session: &str,
+        drafts: &[String],
+        asks: &[String],
+    ) -> Result<usize> {
+        self.forget(|item| {
+            item.planning_session.as_deref() == Some(session)
+                || item.runs.iter().any(|r| r.session_id == session)
+                || item.drafts.iter().any(|d| drafts.contains(d))
+                || asks.iter().any(|a| item.asks.contains_key(a))
+                || item.proposed.iter().chain(&item.approved).any(|b| {
+                    b.preview.blanks.iter().any(|blank|
+                matches!(&blank.source,Source::Tool{session_id,..} if session_id==session))
+                })
+        })
+    }
+
+    pub fn forget_task(&self, task: &str) -> Result<usize> {
+        self.forget(|item| item.task_id.as_deref() == Some(task))
+    }
+}

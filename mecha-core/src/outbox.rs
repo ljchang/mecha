@@ -1594,9 +1594,45 @@ impl OutboxStore {
     /// The caller holds the store lock across this write and remote dispatch.
     /// Persist first: failure here must prevent the external action entirely.
     pub fn begin_delivery(&self, id: &str) -> Result<OutboxItem> {
+        // Both homes: a release run with `MECHA_HOME` pointed elsewhere would
+        // find the real draft and an empty store of briefs, and pass.
+        self.begin_delivery_with(id, crate::work::guard_homes)
+    }
+
+    // The brief lives in the home even when [outbox] dir relocates drafts.
+    pub(crate) fn begin_delivery_with(
+        &self,
+        id: &str,
+        homes: impl FnOnce() -> Result<Vec<PathBuf>>,
+    ) -> Result<OutboxItem> {
         let mut item = self.item(id)?;
         item.ensure_delivery_ready()?;
         item.ensure_prediction_ready()?;
+        // Shared by every surface, after edits and before a delivery can
+        // become uncertain. No lookup for mail without a possible marker.
+        if matches!(
+            item.tool.rsplit("__").next(),
+            Some("mail_send" | "mail_reply" | "mail_forward")
+        ) {
+            // The subject goes out as plainly as the body does.
+            let mut bodies = BODY_FIELDS
+                .iter()
+                .chain(&["subject", "title"])
+                .filter_map(|k| item.args[*k].as_str())
+                .filter(|s| s.contains("{{") && s.contains("}}"))
+                .peekable();
+            if bodies.peek().is_some() {
+                let stores: Vec<_> = homes()?
+                    .iter()
+                    .map(|home| crate::work_brief::Store::in_home(home))
+                    .collect();
+                for body in bodies {
+                    for store in &stores {
+                        store.check_release(&item, body)?;
+                    }
+                }
+            }
+        }
         item.delivery_attempts.push(DeliveryAttempt {
             prediction_id: item
                 .predictions

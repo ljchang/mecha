@@ -181,6 +181,10 @@ mail_events.rs a thread's arrival and its reply through mecha, as appended lines
              closed words and times, never prose; a reply sent elsewhere is not in it
 mail_write.rs a new email from the owner's instruction: a quarantined pass into the
              compose form; it stages nothing
+work_brief.rs work agreed beside a mail thread: the offer, the brief as proposed and
+             approved, blanks and what may fill each; nothing starts from it yet
+asks.rs      what only the owner can settle, read on demand from the stores that can
+             settle it; ordered by what it blocks, and never a store of its own
 tool/        Tool trait, Registry, Approver, builtin.rs
 tool/wait_for.rs wait_for records a board task's wait and stops its run
 tool/plan.rs propose_plan: a task's steps and questions for the owner to approve or change

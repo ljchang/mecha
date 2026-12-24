@@ -64,7 +64,7 @@ fn hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn is_sha256(s: &str) -> bool {
+pub(crate) fn is_sha256(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -73,7 +73,7 @@ fn is_sha256(s: &str) -> bool {
 /// A content type from a file's extension, for the common office kinds;
 /// anything else is bytes. Never read from the file: a wrong label here is
 /// cosmetic, and the recipient's client decides for itself.
-fn mime_of(name: &str) -> &'static str {
+pub(crate) fn mime_of(name: &str) -> &'static str {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
     match ext.as_deref() {
         Some("pdf") => "application/pdf",

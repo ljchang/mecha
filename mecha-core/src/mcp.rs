@@ -1202,6 +1202,7 @@ impl McpClient {
                     .map(|s| crate::tool::effect::release_only_arg(s, &remote_name))
                     .unwrap_or_default();
                 Some(McpTool {
+                    work_events: remote_name == "kg_task_update" && t["_meta"][WORK_EVENT] == 1,
                     says_saved: self
                         .first_party
                         .and_then(|s| crate::tool::effect::told_what_was_saved(s, &remote_name)),
@@ -1275,6 +1276,20 @@ impl McpClient {
                 })
             })
             .collect())
+    }
+
+    /// Only an operator's enabled graph tool can receive item observations.
+    /// Keep this out of Tool::call. The call metadata never comes from args.
+    pub(crate) async fn work_event_writer(self: &Arc<Self>) -> Result<Option<WorkEventWriter<'_>>> {
+        if self.first_party != Some(crate::tool::effect::FirstParty::Graph) || self.text_only {
+            return Ok(None);
+        }
+        Ok(self
+            .list_tools_inner(true)
+            .await?
+            .iter()
+            .any(|t| t.work_events)
+            .then_some(WorkEventWriter(self)))
     }
 
     // pub(crate) for `distill`, which pushes episodes through a graph
@@ -1579,8 +1594,38 @@ fn chat_folder(workspace: &Path) -> Option<String> {
         .flatten()
 }
 
+const WORK_EVENT: &str = "mecha-factory.ai/work-event";
+
+pub(crate) struct WorkEventWriter<'a>(&'a McpClient);
+
+impl WorkEventWriter<'_> {
+    pub(crate) async fn record(&self, task: &str, event: Value) -> Result<()> {
+        let reply = self
+            .0
+            .request(
+                "tools/call",
+                json!({
+                    "name":"kg_task_update","arguments":{"task":task},"_meta":{(WORK_EVENT):event}
+                }),
+            )
+            .await?;
+        let ack = reply["content"][0]["text"]
+            .as_str()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok());
+        anyhow::ensure!(
+            reply["isError"] != true
+                && text_only_result(&reply)
+                && reply["content"].as_array().is_some_and(|v| v.len() == 1)
+                && ack == Some(json!({"recorded":event["event_id"]})),
+            "Graph did not acknowledge the work event."
+        );
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 struct McpTool {
+    work_events: bool,
     /// The method this tool's server is told on which of its files the
     /// harness wrote (`effect::told_what_was_saved`); `None` for every
     /// tool but the table's.
