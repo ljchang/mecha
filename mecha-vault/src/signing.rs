@@ -277,8 +277,9 @@ fn busy() -> Response {
 
 impl Service {
     /// The entry that signs in to `site`, as approved, and its values that
-    /// `form` has a place for.
-    fn login(&self, site: &Site, form: &Form) -> Result<Login, String> {
+    /// `form` has a place for. One that failed rests from mecha, and not from
+    /// the owner, who is there to see it.
+    fn login(&self, site: &Site, form: &Form, by_owner: bool) -> Result<Login, String> {
         let words = |e: &dyn std::fmt::Display| e.to_string();
         let handle = site.signs_in_with().map_err(|e| words(&e))?;
         let (mut login, handle, approved) = self.with_store(|store, definitions, _| {
@@ -299,12 +300,34 @@ impl Service {
         if form.password.is_some() {
             let entry = self.with_store(|store, _, _| store.usable(&handle, &approved));
             let entry = entry.map_err(|e| words(&e))?.binding();
-            self.rested(site, &entry, "password")?;
+            if !by_owner {
+                self.rested(site, &entry, "password")?;
+            }
             login.entries.push(entry);
             let taken = self.with_store(|store, _, now| store.take(&handle, &approved, now));
             login.password = Some(taken.map_err(|e| words(&e))?.1);
         }
         Ok(login)
+    }
+
+    /// Fills in the login on the page the owner is looking at, and sends
+    /// nothing: what else the page asks, and the button, are theirs.
+    pub(crate) async fn fill_for_the_owner(&self, site: &Site, view: &View) -> Result<(), String> {
+        let words = |e: anyhow::Error| format!("{e:#}");
+        let form = view.read_sign_in().await.map_err(words)?.by_its_marks();
+        if form.name.or(form.password).is_none() {
+            return Err("there is no login to fill in on this page".into());
+        }
+        let login = self.login(site, &form, true)?;
+        let password = login.password.as_ref().map(|p| p.expose());
+        let password = password.map(std::str::from_utf8).transpose();
+        let values = Values {
+            origins: login.origins.clone(),
+            name: &login.name,
+            password: password.map_err(|_| "the password is not text")?,
+            code: None,
+        };
+        view.put(&form, &values, false).await.map_err(words)
     }
 
     fn stored(&self, site: &Site) -> Stored {
@@ -390,7 +413,7 @@ impl Service {
         // Nothing is opened for an entry the owner has not approved. One that
         // rests is no reason not to look: the owner may have signed in by
         // hand since, and then no password is needed.
-        if let Err(why) = self.login(&site, &Form::default()) {
+        if let Err(why) = self.login(&site, &Form::default(), false) {
             return Response::SignIn {
                 step: Step::Owner { why },
             };
@@ -422,7 +445,7 @@ impl Service {
             return Response::refused(RefusalKind::NotWhatWasShown, "that sign-in is over");
         };
         let login = match held.attempt.may_give(form) {
-            Ok(()) => match self.login(&held.site, form) {
+            Ok(()) => match self.login(&held.site, form, false) {
                 Ok(mut login) if form.code.is_some() => {
                     let added = self.add_code(&held.site, &mut login).await;
                     added.map(|()| login)
@@ -610,6 +633,36 @@ mod tests {
         assert!(signings.rests(&old, &None), "what is stored is not known");
         tokio::time::advance(REST).await;
         assert!(!signings.rests(&old, &with));
+    }
+
+    /// mecha does not get a password that has just failed, and the owner,
+    /// who is looking at the page, does.
+    #[tokio::test]
+    async fn a_password_that_failed_rests_from_mecha_and_not_from_the_owner() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = crate::seal::Key::from_bytes(&[1; 32]).unwrap();
+        let store = crate::store::Store::open(&tmp.path().join("v"), key).unwrap();
+        let entry = serde_json::from_value(json!({
+            "handle": "acme/password", "username": "me@example.org",
+            "origins": ["https://login.acme.example"], "uses": [], "hops": [], "carried": null,
+        }));
+        let secret = Secret::new(b"canary".to_vec()).unwrap();
+        let entry = store.add(entry.unwrap(), secret, 1).unwrap();
+        let listed = crate::service::listed_only();
+        store.approve(&entry.handle, &listed, 1).unwrap();
+        let service = Service::new(store, 501).unwrap();
+        let site = crate::enrolled::tests::acme();
+        let form = Form {
+            password: Some(0),
+            ..Form::default()
+        };
+        assert!(service.login(&site, &form, false).is_ok());
+        let failed = (entry.binding(), service.stored(&site), Instant::now());
+        service.signings.failed.lock().unwrap().push(failed);
+        let why = service.login(&site, &form, false).err();
+        assert!(why.unwrap().contains("not tried again yet"));
+        let owners = service.login(&site, &form, true).unwrap();
+        assert_eq!(owners.password.unwrap().expose(), b"canary");
     }
 
     /// A link is followed to the sign-in, and once a secret is typed a page

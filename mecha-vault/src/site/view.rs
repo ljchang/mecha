@@ -228,6 +228,17 @@ fn held(tabs: &Tabs) -> std::sync::MutexGuard<'_, Vec<Tab>> {
     tabs.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// `host` as a name or an address is written, and None for anything else.
+fn plain(host: &str) -> Option<String> {
+    // It is spelled as the page asked for it, a last dot included. A pattern
+    // is not a host, and the owner may copy what is told into the list.
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    let address = bare.parse::<std::net::IpAddr>().is_ok();
+    let named = host == "localhost" || (!host.contains('*') && HostPattern::parse(&host).is_ok());
+    (address || named).then(|| bare.to_string())
+}
+
 pub struct View {
     cdp: Arc<Cdp>,
     place: Place,
@@ -236,6 +247,8 @@ pub struct View {
     /// Taken when the view ends. None in a test with no browser.
     browser: Mutex<Option<Browser>>,
     signing: Mutex<super::signin::State>,
+    /// Hosts the site asked for that are not on its list.
+    unlisted: Mutex<BTreeSet<String>>,
     /// How long a test's browser takes to close, and that it has.
     #[cfg(test)]
     closing: Option<(Duration, Arc<std::sync::atomic::AtomicBool>)>,
@@ -261,6 +274,7 @@ impl View {
             guard,
             browser: Mutex::new(None),
             signing: Mutex::default(),
+            unlisted: Mutex::default(),
             #[cfg(test)]
             closing: None,
         };
@@ -377,10 +391,26 @@ impl View {
         Ok(url.unwrap_or_default().to_string())
     }
 
-    /// The page as it is now, laid out for a screen of `size`.
+    /// What the site has asked for in this view that its list does not name.
+    /// A name or an address and nothing else, since a page chooses what it
+    /// asks for.
+    pub fn unlisted(&self) -> Vec<String> {
+        let mut all = self.unlisted.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(browser) = &*self.browser.lock().unwrap_or_else(|e| e.into_inner()) {
+            for host in browser.unlisted().filter_map(|h| plain(&h)) {
+                if all.len() < MOST_SEEN {
+                    all.insert(host);
+                }
+            }
+        }
+        all.iter().cloned().collect()
+    }
+
+    /// The page as it is now, laid out for a screen of `size`. The picture
+    /// has `DOTS` dots to each of the page's own.
     pub async fn look(&self, size: (u32, u32)) -> Result<Look> {
         let session = self.top()?;
-        let size = (size.0.clamp(320, 1280), size.1.clamp(400, 900));
+        let size = (size.0.clamp(320, 1440), size.1.clamp(400, 900));
         let laid_out = held(&self.tabs)
             .iter()
             .any(|t| t.session == session && t.size == Some(size));
@@ -388,7 +418,10 @@ impl View {
             self.ask(
                 &session,
                 "Emulation.setDeviceMetricsOverride",
-                json!({"width": size.0, "height": size.1, "deviceScaleFactor": 1, "mobile": false}),
+                // No scale of its own: that reaches the page and not a frame
+                // of another site's, which is then drawn at half its size
+                // and clicked in the wrong place. `DOTS` is the browser's.
+                json!({"width": size.0, "height": size.1, "deviceScaleFactor": 0, "mobile": false}),
             )
             .await?;
             if let Some(tab) = held(&self.tabs).iter_mut().find(|t| t.session == session) {
@@ -513,21 +546,34 @@ impl View {
                 .await?;
             }
             Hand::Key { key } => {
-                let code = match key.as_str() {
+                let number = match key.as_str() {
                     "Enter" => 13,
                     "Tab" => 9,
                     "Backspace" => 8,
                     "Escape" => 27,
+                    "End" => 35,
+                    "Home" => 36,
+                    "ArrowLeft" => 37,
+                    "ArrowUp" => 38,
+                    "ArrowRight" => 39,
+                    "ArrowDown" => 40,
+                    "Delete" => 46,
+                    // Everything in the field: what is typed next replaces it.
+                    "SelectAll" => 65,
                     _ => bail!("not a key this view sends"),
                 };
                 let text = if key == "Enter" { "\r" } else { "" };
+                let (key, code, commands) = match key.as_str() {
+                    "SelectAll" => ("a", "KeyA", vec!["selectAll"]),
+                    key => (key, key, vec![]),
+                };
                 for (kind, text) in [("keyDown", text), ("keyUp", "")] {
                     self.ask(
                         &session,
                         "Input.dispatchKeyEvent",
                         json!({
-                            "type": kind, "key": key, "code": key,
-                            "windowsVirtualKeyCode": code, "text": text,
+                            "type": kind, "key": key, "code": code,
+                            "windowsVirtualKeyCode": number, "text": text, "commands": commands,
                         }),
                     )
                     .await?;
@@ -884,6 +930,25 @@ pub(crate) mod tests {
         }
     }
 
+    /// The owner's own machine and network are what matters most to be told of.
+    #[test]
+    fn a_blocked_address_is_told_as_well_as_a_name() {
+        for (asked, told) in [
+            ("more.example", Some("more.example")),
+            ("MORE.example", Some("more.example")),
+            ("more.example.", Some("more.example")),
+            ("*.more.example", None),
+            ("127.0.0.1", Some("127.0.0.1")),
+            ("[::1]", Some("::1")),
+            ("::1", Some("::1")),
+            ("localhost", Some("localhost")),
+            ("(unreadable)", None),
+            ("<b>call us</b>", None),
+        ] {
+            assert_eq!(plain(asked).as_deref(), told, "{asked}");
+        }
+    }
+
     /// The rule itself, where no real browser is: what each document a page
     /// asks for is answered with.
     #[tokio::test]
@@ -969,6 +1034,22 @@ pub(crate) mod tests {
             assert!(view.act(&refused).await.is_err(), "{refused:?}");
         }
         assert_eq!(script.was_asked("Input.dispatchMouseEvent").len(), 3);
+        view.act(&key("SelectAll")).await.unwrap();
+        let sent = &script.was_asked("Input.dispatchKeyEvent")[0];
+        assert_eq!(
+            (
+                &sent["key"],
+                &sent["code"],
+                &sent["commands"],
+                &sent["text"]
+            ),
+            (
+                &json!("a"),
+                &json!("KeyA"),
+                &json!(["selectAll"]),
+                &json!("")
+            )
+        );
         assert!(view.type_text(&"x".repeat(MAX_TEXT + 1)).await.is_err());
         assert!(script.was_asked("Input.insertText").is_empty());
     }

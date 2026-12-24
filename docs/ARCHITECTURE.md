@@ -4863,6 +4863,20 @@ the vault then runs from boot.
   the site's `hosts`, and downloads and file choosers are off. The proxy
   holds the host list as ever. A page that is not the site's own is neither
   shown nor typed into.
+  It fills the window, and keys, clicks and scrolling go to the page as they
+  are made, in order (`send` in `page.js`). A look is held until the page
+  looks different (`Looking::seen`), so a key is seen within some fifty
+  milliseconds on the same machine; a fixed wait between pictures was
+  unusable (the owner, 2026-12-23).
+- **"Fill in my login" types the stored login and presses nothing**
+  (`Service::fill_for_the_owner`). It goes by the marks on the fields and not
+  by a pass, since the owner sees the result and sends it. The entry's
+  approval and origins hold as they do for mecha; the hour's rest after a
+  failure does not, because the owner is there. A human check on the page is
+  the owner's to pass, and the browser is not disguised to pass one.
+- **The window names the hosts it blocked** (`View::unlisted`). A site's list
+  is made from one look before anyone has signed in, so a page may later want
+  a host that is not on it, and fail without saying why.
 - **It closes the browser and does not kill it**, since the profile is
   written then: at the account's name, at fifteen minutes, or after ninety
   seconds with nobody looking. The name counts only on the very page the
@@ -10846,6 +10860,30 @@ prefix and a UUID, directories only, never a symlink).
 Entries are counted, not files: a rendered bundle is a directory. The producer
 directory itself is never removed — an empty one is a directory, not an absence,
 and deleting it would just make tomorrow's run recreate it.
+
+## Work agreed beside a mail thread
+
+`work_brief` holds one item per account and thread, as a file of its own
+under `~/.mecha/work-briefs/` (`WORK-MANAGER-DESIGN.md` §9.1). Nothing
+reads it to act yet.
+
+- **One door writes** (`Store::apply`). It takes an act, not a record, and
+  validates the whole item before it saves. A refusal names the field and
+  its limit. A provider's id never becomes a path.
+- **Nothing skips approval.** A proposal may be replaced by the same
+  conversation until the owner approves one. After that the brief is fixed.
+- **The armed mark can only arm.** Missing, false and unreadable all read
+  as private and untrusted.
+- **A blank is filled only from the source it names** (`verify_fill`), and
+  never by a result that holds the item's own thread, since the sender
+  wrote that.
+- **A release fails closed.** `check_release` refuses a mail draft whose
+  body or subject still shows one of its item's blanks, and refuses when
+  an item that may own the draft cannot be read. Mail with no `{{` in it
+  is never looked up. `mecha doctor` names each item that would do this.
+- **The graph gets ids and closed words.** Events wait in the item until
+  the graph acknowledges each one, and go only to a graph that says it
+  takes them. `forget` removes an item with its conversation.
 
 ## Asks
 

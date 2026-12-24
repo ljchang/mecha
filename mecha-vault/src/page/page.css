@@ -44,5 +44,20 @@ input, textarea { display: block; width: 100%; min-height: 44px; margin-top: 6px
 ::placeholder { color: var(--text-muted); opacity: .7; }
 #invited { font-size: 15px; color: var(--text); }
 #passkeys p { color: var(--text); font-size: 14px; }
-canvas { display: block; width: 100%; height: auto; margin: 12px 0; border: 1px solid var(--accent-700); border-radius: 4px; touch-action: manipulation; }
+/* The site takes the whole window: it is a page to use, not a picture. */
+#live { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 8px 12px 12px; border: 0; background: var(--void); color: var(--text); }
+#live[open] { display: flex; flex-direction: column; gap: 6px; }
+#live-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#live-bar button { margin: 0; }
+#live-says { flex: 1 1 12rem; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.6 var(--mono); }
+#live-note { margin: 0; color: var(--hazard); }
+#live-note:empty { display: none; }
+#live-unlisted { font-size: 13px; }
+#live-unlisted p { margin: 4px 0; max-height: 6rem; overflow: auto; font: 12px/1.6 var(--mono); }
+#stage { flex: 1; min-height: 0; position: relative; display: flex; justify-content: center; align-items: flex-start; }
+canvas { display: block; max-width: 100%; max-height: 100%; border-radius: 4px; background: #fff; touch-action: none; cursor: default; }
+#stage:focus-within canvas { outline: 2px solid var(--accent-400); outline-offset: 1px; }
+/* Where the keys arrive: it has to be there for a phone to show its
+ * keyboard, and what it holds is never on it. */
+#keys { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 details details { margin: 0 0 14px; background: none; padding: 0 12px; }

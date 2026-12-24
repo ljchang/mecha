@@ -9,6 +9,7 @@
 use super::{random, Refused, URL_SAFE_NO_PAD};
 use crate::enrolled::Site;
 use crate::entry::Digest;
+use crate::service::Service;
 use crate::site::view::{Hand, View, Visit};
 use crate::HostPattern;
 use base64::engine::general_purpose::STANDARD;
@@ -28,6 +29,10 @@ use zeroize::{Zeroize, Zeroizing};
 const LONGEST: Duration = Duration::from_secs(15 * 60);
 /// How long it stays open with nobody looking: a phone that was put away.
 const UNSEEN: Duration = Duration::from_secs(90);
+/// How long a look waits for the page to change, and how often it looks. A
+/// picture takes some thirty milliseconds.
+const WAITS: Duration = Duration::from_millis(1500);
+const BETWEEN: Duration = Duration::from_millis(40);
 /// How long a look at a site to be set up goes on, inside what one request
 /// may take (`CONNECTION`) with a browser's start and end.
 const FINDS: Duration = Duration::from_secs(25);
@@ -44,6 +49,7 @@ enum State {
 }
 
 struct Live {
+    site: Site,
     token: Digest,
     state: State,
     until: Instant,
@@ -62,9 +68,11 @@ pub(super) struct Lives {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Screen {
+pub(super) struct Looking {
     width: u32,
     height: u32,
+    /// What the page has. The answer waits a moment for something else.
+    seen: Option<Digest>,
 }
 
 fn trouble(e: anyhow::Error) -> Refused {
@@ -90,6 +98,7 @@ impl Lives {
         let now = Instant::now();
         let before = self.held().replace(Live {
             token: given,
+            site: site.clone(),
             state: State::Starting,
             until: now + LONGEST,
             seen: now,
@@ -251,7 +260,9 @@ impl Lives {
         }
     }
 
-    pub(super) async fn look(&self, token: &Digest, screen: Screen) -> Result<Value, Refused> {
+    /// The page as it is, or as it next becomes: one that looks just as it
+    /// did is waited on, so that a change is on its way as it happens.
+    pub(super) async fn look(&self, token: &Digest, asked: Looking) -> Result<Value, Refused> {
         let view = match self.held().as_mut().filter(|l| l.token == *token) {
             Some(live) => {
                 live.seen = Instant::now();
@@ -263,18 +274,47 @@ impl Lives {
             }
             None => return Err(Refused::new(401, "open the site with your passkey first")),
         };
-        let look = view
-            .look((screen.width, screen.height))
-            .await
-            .map_err(trouble)?;
-        if look.signed_in {
-            return self.close(token, "You are signed in.".into()).await;
+        let until = Instant::now() + WAITS;
+        loop {
+            let look = view
+                .look((asked.width, asked.height))
+                .await
+                .map_err(trouble)?;
+            if look.signed_in {
+                return self.close(token, "You are signed in.".into()).await;
+            }
+            let mut shown = look.address.clone().into_bytes();
+            shown.extend(look.picture.iter().flatten());
+            let seen = Digest::of(&shown);
+            if asked.seen == Some(seen) && Instant::now() < until {
+                tokio::time::sleep(BETWEEN).await;
+                continue;
+            }
+            return Ok(json!({
+                "state": "open",
+                "address": look.address,
+                "picture": look.picture.map(|p| STANDARD.encode(p)),
+                "seen": seen,
+                "dots": crate::site::DOTS,
+                "unlisted": view.unlisted(),
+            }));
         }
-        Ok(json!({
-            "state": "open",
-            "address": look.address,
-            "picture": look.picture.map(|p| STANDARD.encode(p)),
-        }))
+    }
+
+    /// The stored login goes into the page the owner is looking at. They
+    /// opened this very site with a passkey, and the entry's own approval
+    /// says where its value may be typed.
+    pub(super) async fn fill(&self, token: &Digest, service: &Service) -> Result<Value, Refused> {
+        let view = self.view(token)?;
+        let site = self
+            .held()
+            .as_ref()
+            .filter(|l| l.token == *token)
+            .map(|l| l.site.clone());
+        let site = site.ok_or_else(|| Refused::new(409, "the site is not open"))?;
+        let filled = service.fill_for_the_owner(&site, &view).await;
+        filled.map_err(|why| Refused::new(409, format!("Not filled in: {why}")))?;
+        Ok(json!({ "done": true }))
     }
 
     pub(super) async fn act(&self, token: &Digest, hand: Hand) -> Result<Value, Refused> {

@@ -861,3 +861,74 @@ async fn a_real_site_is_looked_at() {
         println!("{address} {:?} {found:#?}", from.elapsed());
     }
 }
+
+/// A box from another site, inside the page: it is as large as the page
+/// makes it, a click given to the view lands where it was aimed, and its
+/// worker is not left waiting. What it asks for off the list is told.
+#[tokio::test]
+async fn a_click_reaches_a_box_another_site_put_in_the_page() {
+    use super::view::{Hand, Place, View};
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let at = listener.local_addr().unwrap();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let log = log.clone();
+            tokio::spawn(async move {
+                let mut head = vec![0; 8192];
+                let n = stream.read(&mut head).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&head[..n]).into_owned();
+                let path = head.split(' ').nth(1).unwrap_or("/").to_string();
+                log.lock().unwrap().push(path.clone());
+                let body = match path.as_str() {
+                    "/home" => format!(r#"<style>*{{margin:0}}</style><iframe src="http://check.example:{}/box" style="border:0;width:300px;height:100px"></iframe>"#, at.port()),
+                    "/box" => r#"<style>*{margin:0} input{width:60px;height:60px}</style><input type=checkbox id=c>
+<script>const w = new Worker(URL.createObjectURL(new Blob(['postMessage(1)']))); w.onmessage = () => fetch('/worker');
+for (const k of ['mousemove','mousedown','mouseup','click','keydown']) document.addEventListener(k, (e) => fetch('/' + k + '-' + e.isTrusted));
+c.onchange = () => { fetch('/ticked-' + c.checked); for (const u of ['https://more.example/', 'http://192.168.64.1/']) fetch(u, { mode: 'no-cors' }).catch(() => 0); };
+addEventListener('mousedown', (e) => fetch('/down-' + e.clientX + ',' + e.clientY + '-in-' + innerWidth + 'x' + innerHeight));</script>"#.to_string(),
+                    _ => String::new(),
+                };
+                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+            });
+        }
+    });
+    let policy = Policy::only(|h| ["bank.example", "check.example"].contains(&h))
+        .serving(move |_, _| std::future::ready(vec![at]), |_| true);
+    let walls = Walls::new();
+    let browser = Browser::start_with(walls.wall("box").await.unwrap(), policy)
+        .await
+        .unwrap();
+    let place = Place::served(&format!("http://bank.example:{}/home", at.port()), "me");
+    let view = View::of(browser, place).await.unwrap();
+    for _ in 0..40 {
+        if asked.lock().unwrap().iter().any(|a| a == "/worker") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let more = "more.example".to_string();
+    assert!(!view.unlisted().contains(&more), "before the click");
+    // A click is a fraction of the picture last taken.
+    view.look((700, 800)).await.unwrap();
+    view.act(&Hand::Click {
+        x: 30.0 / 700.0,
+        y: 30.0 / 800.0,
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for _ in 0..2 {
+        let told = view.unlisted();
+        assert!(told.contains(&more), "{told:?}");
+        assert!(told.contains(&"192.168.64.1".to_string()), "{told:?}");
+    }
+    view.end().await.unwrap();
+    let asked = asked.lock().unwrap();
+    for said in ["/ticked-true", "/down-30,30-in-300x100"] {
+        assert!(asked.iter().any(|a| a == said), "{said}: {asked:?}");
+    }
+}

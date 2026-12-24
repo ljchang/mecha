@@ -100,7 +100,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows you what it found, and one confirmation saves it all. You can open a site there and sign in to it by hand;
   the vault stays signed in. mecha cannot use a site yet. It looks like
   the web app, whose Settings has a link to it. Set it up with the
-  installer's `--page` and `sudo mecha-vault passkey invite`.
+  installer's `--page` and `sudo mecha-vault passkey invite`. A password manager's
+  extension that leaves its own passkey question open no longer blocks the
+  next one, and is asked not to fill in the vault's boxes.
+  When a site needs you, it opens over the whole window: you type and click
+  in it as on any page, and one button fills in the stored login.
+  It also names any address the site asked for that its list does not allow.
 - **The vault can sign in to a site by itself.** Store the site's password on
   the vault's page, and its code's setup key if it asks for one, then run
   `mecha sites sign-in <site>`. A model says which field is which from their
@@ -909,6 +914,10 @@ Records these wrote still load.
   or drop the task. Opening the thread clears **New message**. If a
   link is unreadable, the board stays available and **Drop reply** in
   Mail releases the link.
+
+- **Work briefs keep named blanks out of outgoing mail.** Release stops
+  before sending if a linked draft still shows a blank from its brief.
+  The draft stays editable. Doctor names work items it cannot read.
 
 ## [0.1.25] - 2026-12-11
 

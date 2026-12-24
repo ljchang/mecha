@@ -33,23 +33,13 @@
 
   <section id="opened" hidden>
     <h2>Sites</h2>
-    <section id="live" class="card" hidden>
-      <p id="live-says" aria-live="polite"></p>
-      <canvas id="screen" width="390" height="640" aria-label="The site, as its browser shows it. Tap to click."></canvas>
-      <form id="typing">
-        <label>Type into the page <input id="typed" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-        <button>Type it</button>
-      </form>
-      <div id="keys"></div>
-      <div><button id="live-check" type="button" class="main">I am signed in</button> <button id="live-close" type="button">Close the site</button></div>
-    </section>
     <div id="sites"></div>
     <details id="adding">
       <summary>Add a site</summary>
       <form id="site">
         <label>Its web address. Best is a page that shows who you are once you are signed in <input id="address" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="app.acme.example" required></label>
-        <label>Your login there <input id="login" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="you@example.org" required></label>
-        <label>Password <input id="password" type="password" autocomplete="off"></label>
+        <label>Your login there <input id="login" data-lpignore="true" data-1p-ignore data-bwignore="true" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="you@example.org" required></label>
+        <label>Password <input id="password" data-lpignore="true" data-1p-ignore data-bwignore="true" type="password" autocomplete="off"></label>
         <p id="kept" hidden>Leave the password empty to keep the one that is stored.</p>
         <details id="more">
           <summary>More</summary>
@@ -74,6 +64,24 @@
     <p id="invited" hidden></p>
     <button id="close" type="button">Close the vault</button>
   </section>
+  <dialog id="live" aria-label="The site, as the vault's browser shows it">
+    <div id="live-bar">
+      <p id="live-says" aria-live="polite"></p>
+      <button id="live-fill" type="button" class="main">Fill in my login</button>
+      <button id="live-back" type="button">Back</button>
+      <button id="live-check" type="button">I am signed in</button>
+      <button id="live-close" type="button">Close</button>
+    </div>
+    <p id="live-note" aria-live="polite"></p>
+    <details id="live-unlisted" hidden>
+      <summary></summary>
+      <p></p>
+    </details>
+    <div id="stage">
+      <canvas id="screen" width="390" height="640"></canvas>
+      <input id="keys" data-lpignore="true" data-1p-ignore data-bwignore="true" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="What you type here goes to the site. Shift and Tab leaves it.">
+    </div>
+  </dialog>
 </main>
 </body>
 </html>
