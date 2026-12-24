@@ -127,6 +127,17 @@ fn attach_reading(row: &mut serde_json::Value) {
         && row["run"].is_null()
         && row["waiting_on"] != AGENT
         && matches!(lane, Some(Lane::Mecha | Lane::Shared));
+    if row["reply_owed"]["task"].is_string() && row["reply_owed"]["task"] == row["id"] {
+        let reply = &row["reply_owed"];
+        let waiting =
+            reply["returned"].is_null() || (reply["returned"] == "late" && reply["ready"] != true);
+        row["offer"] = if eligible && waiting {
+            json!("mecha can do the work and stage a reply for you to review.")
+        } else {
+            serde_json::Value::Null
+        };
+        return;
+    }
     if let Some(words) = shape
         .filter(|&s| eligible && lane == Some(lane_of(s, mail_name(row))))
         .and_then(offer)

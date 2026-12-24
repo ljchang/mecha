@@ -6,7 +6,8 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { apiFetch as fetch } from './api.js';
   import { parseThread } from './mail-thread.js';
-  import { LANES, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups } from './mail-desk.js';
+  import ReplyAfter from './ReplyAfter.svelte';
+  import { replyLabel, LANES, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups } from './mail-desk.js';
   import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN, DRAFT_NOTE } from './mail-queue.svelte.js';
   import MailFiles from './MailFiles.svelte';
   import ThreadDrafts from './ThreadDrafts.svelte';
@@ -88,6 +89,9 @@
   const at = $derived(Math.max(0, Math.min(cursor, visible.length - 1)));
   const cur = $derived(screen === 'thread' ? (visible[at] ?? null) : null);
   const curRead = $derived(cur ? q.reads.get(keyOf(cur)) : null);
+  $effect(() => {
+    if (cur) void q.seen(cur, curRead);
+  });
   const parsed = $derived(curRead?.status === 'ok' ? parseThread(curRead.text) : null);
   const leftCount = $derived(Object.values(q.laneCounts).reduce((a, b) => a + b, 0));
 
@@ -429,6 +433,7 @@
                     <span class="age">{ageOf(r.date)}</span>
                   </span>
                   <span class="subject">{r.subject || r.summary}</span>
+                  {#if r.reply_owed}<span class="owed">{replyLabel(r.reply_owed)}</span>{/if}
                   <span class="line3">
                     <span class="summary">{r.subject && r.summary !== r.subject ? r.summary : ''}</span>
                     {#if r.deadline}<span class="chip due">due {r.deadline}</span>{/if}
@@ -470,6 +475,9 @@
         {#if cur.date}<span>· {ageOf(cur.date)} ago</span>{/if}
         {#if cur.deadline}<span class="chip due">due {cur.deadline}</span>{/if}
       </div>
+      {#key keyOf(cur)}
+        {#if cur.reply_owed || cur.reply_line}<ReplyAfter row={cur} reload={q.load} />{/if}
+      {/key}
       {#if q.failed.has(keyOf(cur))}
         <div class="warnline">{@render hazardGlyph()}<span>The last action on this thread failed: {q.failed.get(keyOf(cur))}</span></div>
       {/if}
@@ -483,7 +491,7 @@
         <div class="empty">reading the thread…</div>
       {:else}
         {#key keyOf(cur)}
-          <ThreadDrafts thread={cur} messages={parsed?.messages ?? []} read={curRead} live={q.draftThreads} session={q.draftSession(cur)}>
+          <ThreadDrafts thread={cur} messages={parsed?.messages ?? []} read={curRead} live={q.draftThreads} session={q.draftSession(cur)} onSent={q.load}>
             {#snippet children(msg, mi)}
               {#if msg}
                 <div class="msg">
@@ -512,26 +520,30 @@
       {/if}
     </div>
     <div class="actions">
-      {#if acceptVerb(cur)}
-        <button class="bigaccept" onclick={() => accept(cur)}>Accept · {VERB_LABEL[acceptVerb(cur)]}</button>
-      {/if}
-      {#if more}
-        <div class="grid">
-          <button class="abtn" onclick={() => run('schedule', [cur])}>Add to calendar</button>
-          <button class="abtn" onclick={() => ask('forward', 'Forward to (comma-separated) + covering note', 'FYI — this is the one I mentioned', cur, { wantTo: true })}>Forward…</button>
-          <button class="abtn" onclick={() => run('dismiss', [cur])}>Dismiss</button>
-          <button class="abtn" onclick={() => { more = false; confirmSpam = cur; }}>Spam…</button>
-          {#if rulesOn}<button class="abtn" onclick={() => makeRule(cur)}>Make a rule…</button>{/if}
-        </div>
-      {/if}
-      <div class="grid">
-        <button class="abtn" onclick={() => run('archive', [cur])}>Archive</button>
-        <button class="abtn" onclick={() => run('task', [cur])}>Task</button>
+      {#if cur.reply_owed}
         <button class="abtn" onclick={() => ask('reply', 'Steering for the draft (optional)', 'decline politely; ask for the deadline', cur)}>Reply…</button>
-        <button class="abtn" onclick={() => ask('needs-info', 'What are you waiting for?', 'their dates, before I can book', cur, { required: true })}>Park…</button>
-      </div>
-      <button class="morebtn" onclick={() => (more = !more)}>{more ? 'fewer actions' : 'more actions'}</button>
-      <div class="barnote">{DRAFT_NOTE} Add to calendar makes a private hold directly.</div>
+      {:else}
+        {#if acceptVerb(cur)}
+          <button class="bigaccept" onclick={() => accept(cur)}>Accept · {VERB_LABEL[acceptVerb(cur)]}</button>
+        {/if}
+        {#if more}
+          <div class="grid">
+            <button class="abtn" onclick={() => run('schedule', [cur])}>Add to calendar</button>
+            <button class="abtn" onclick={() => ask('forward', 'Forward to (comma-separated) + covering note', 'FYI — this is the one I mentioned', cur, { wantTo: true })}>Forward…</button>
+            <button class="abtn" onclick={() => run('dismiss', [cur])}>Dismiss</button>
+            <button class="abtn" onclick={() => { more = false; confirmSpam = cur; }}>Spam…</button>
+            {#if rulesOn}<button class="abtn" onclick={() => makeRule(cur)}>Make a rule…</button>{/if}
+          </div>
+        {/if}
+        <div class="grid">
+          <button class="abtn" onclick={() => run('archive', [cur])}>Archive</button>
+          <button class="abtn" onclick={() => run('task', [cur])}>Task</button>
+          <button class="abtn" onclick={() => ask('reply', 'Steering for the draft (optional)', 'decline politely; ask for the deadline', cur)}>Reply…</button>
+          <button class="abtn" onclick={() => ask('needs-info', 'What are you waiting for?', 'their dates, before I can book', cur, { required: true })}>Park…</button>
+        </div>
+        <button class="morebtn" onclick={() => (more = !more)}>{more ? 'fewer actions' : 'more actions'}</button>
+        <div class="barnote">{DRAFT_NOTE} Add to calendar makes a private hold directly.</div>
+      {/if}
     </div>
   {:else if screen === 'sweep'}
     <header class="threadhead">
@@ -649,6 +661,7 @@
 </div>
 
 <style>
+  .owed { display: block; font-size: 13px; color: var(--accent-300); white-space: normal; overflow-wrap: anywhere; }
   .page { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
   .grow { flex: 1; min-width: 0; }
   .n { font-family: var(--mono); font-size: 11px; color: var(--text-muted); }

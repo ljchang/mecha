@@ -81,8 +81,14 @@ impl Item {
         });
     }
 
+    /// The work is over. A draft already staged from it is not: the owner may
+    /// still send that, and its blanks are known only from the brief, so the
+    /// brief stays as long as there is one.
     fn abandon(&mut self) {
         self.status = Status::Dropped;
+        if !self.drafts.is_empty() {
+            return;
+        }
         self.proposed = None;
         self.approved = None;
         self.changed_fields.clear();

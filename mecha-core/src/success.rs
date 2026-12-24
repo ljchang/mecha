@@ -459,7 +459,7 @@ pub fn derive(src: &Sources<'_>, facts: &dyn SessionFacts) -> Successes {
     // twin). A reopen names what it undoes; a reopen that names nothing
     // (a closure older than the record) has no success here to withdraw.
     for c in src.closures {
-        if c.kind != Move::Close || c.to != "done" {
+        if c.kind != Move::Close || c.to != "done" || c.actor == Actor::Harness {
             continue;
         }
         let success = Success {
@@ -848,7 +848,13 @@ mod tests {
     fn a_drop_is_no_success_and_an_unread_actor_is_unknown() {
         let mut unread = closure("cl-9", "task-b", "done", "close", None);
         unread.actor = Actor::Unknown;
-        let closures = vec![closure("cl-8", "task-a", "dropped", "close", None), unread];
+        let mut sent = closure("cl-7", "task-a", "done", "close", None);
+        sent.actor = Actor::Harness;
+        let closures = vec![
+            closure("cl-8", "task-a", "dropped", "close", None),
+            unread,
+            sent,
+        ];
         let set = derive(
             &Sources {
                 closures: &closures,

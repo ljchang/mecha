@@ -902,6 +902,14 @@ Records these wrote still load.
   and pending proposals. Tick **Add what is waiting on me** on a
   schedule or use `--list-asks` to include up to ten in the briefing.
 
+- **Reply after…** in Mail and `mecha mail reply-after` keep a thread
+  with its board task while you or mecha do the work. A staged reply,
+  finished work or a missed date brings it back to Needs you. Sending
+  the reply closes the task. You can also record a reply sent elsewhere
+  or drop the task. Opening the thread clears **New message**. If a
+  link is unreadable, the board stays available and **Drop reply** in
+  Mail releases the link.
+
 - **Work briefs keep named blanks out of outgoing mail.** Release stops
   before sending if a linked draft still shows a blank from its brief.
   The draft stays editable. Doctor names work items it cannot read.

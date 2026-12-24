@@ -19,6 +19,7 @@
 /** The lanes, in display order. `key` is the digit that jumps to it. */
 export const LANES = [
   { id: 'respond', label: 'Needs you', key: '1' },
+  { id: 'reply_owed', label: 'Reply owed', key: '6' },
   { id: 'notify', label: 'FYI', key: '2' },
   { id: 'parked', label: 'Parked', key: '3' },
   { id: 'drafted', label: 'Drafted', key: '4' },
@@ -33,6 +34,8 @@ export const LANES = [
  */
 export function laneOf(row) {
   switch (row.state) {
+    case 'reply_owed':
+      return row.reply_owed?.task && row.reply_owed.linked && row.reply_owed.closing !== 'unknown' && !row.reply_owed.returned ? 'reply_owed' : 'respond';
     case 'failed':
       return 'respond';
     case 'parked':
@@ -51,6 +54,14 @@ export function laneOf(row) {
     default:
       return 'respond';
   }
+}
+
+export function replyLabel(reply) {
+  if (reply.unreadable) return 'Unreadable reply link';
+  if (reply.closing === 'unknown') return 'closing, outcome unknown';
+  const who = { yours: 'Me', shared: 'Both', mecha: 'mecha' }[reply.lane] ?? 'Me';
+  const state = reply.returned === 'unknown' ? 'returned, reason unknown' : reply.returned === 'late' ? (reply.ready ? 'Late · Ready to reply' : 'Late') : reply.returned ? 'Ready to reply' : 'Reply owed';
+  return [state, reply.new_message && 'New message', who, ageOf(reply.since), reply.line].filter(Boolean).join(' · ');
 }
 
 const URGENCY_RANK = { now: 0, today: 1, week: 2 };
@@ -72,6 +83,7 @@ export function sortRows(rows) {
  * both return null and the page asks instead of guessing.
  */
 export function acceptVerb(row) {
+  if (row.reply_owed) return null;
   switch (row.proposed) {
     case 'reply':
     case 'archive':
@@ -98,7 +110,7 @@ export const senderOf = (row) => (row.from_name ?? '').trim() || row.from || 'un
 export function sweepGroups(rows, verb) {
   const groups = new Map();
   for (const row of rows) {
-    if (row.proposed !== verb) continue;
+    if (row.reply_owed || row.proposed !== verb) continue;
     const k = row.from || '(no address)';
     if (!groups.has(k)) groups.set(k, { key: k, name: senderOf(row), rows: [] });
     groups.get(k).rows.push(row);

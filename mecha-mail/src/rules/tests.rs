@@ -132,12 +132,18 @@ fn private_annotations_survive_classification_and_never_invent_a_verdict() {
     let store = mail_triage::TriageStore::open(root).unwrap();
     assert!(store.get("campus", "thread-alpha").is_none());
     let r: mail_triage::Record = serde_json::from_value(json!({"account":"campus","thread_id":"thread-alpha","state":"classified","classified_at":"2026-11-03T12:00:00Z"})).unwrap();
-    store.put(&r).unwrap();
+    assert_eq!(
+        store.put(&r).unwrap(),
+        mecha_core::mail_triage::Put::Written
+    );
     assert_eq!(
         store.get("campus", "thread-alpha").unwrap().rest["rule_tags"],
         json!(["notice"])
     );
-    store.put(&r).unwrap();
+    assert_eq!(
+        store.put(&r).unwrap(),
+        mecha_core::mail_triage::Put::Written
+    );
     assert_eq!(
         store.list().unwrap()[0].rest["digest_rules"],
         json!(["archive-notice"])
@@ -992,7 +998,10 @@ fn after_classify_enumerates_recent_verdicts_and_outstanding_queue_without_write
         record("unknown", "invalid"),
         record("future", &(now + chrono::Duration::days(1)).to_rfc3339()),
     ] {
-        triage.put(&r).unwrap();
+        assert_eq!(
+            triage.put(&r).unwrap(),
+            mecha_core::mail_triage::Put::Written
+        );
     }
     let rule = store.install("digest", "description = 'Review notice'\n[match]\nfrom_domain = ['example.com']\n[[action]]\ndo = 'digest'", &Default::default()).unwrap();
     for account in ["campus", "personal"] {
@@ -1172,7 +1181,10 @@ fn unreadable_overlay_holds_engine_even_without_a_classifier_record() {
                 "state":"classified", "classified_at":"2026-11-03T12:00:00Z",
                 "verdict":{"bucket":"notify", "urgency":"none", "proposed":"none"}}))
                 .unwrap();
-            triage.put(&record).unwrap();
+            assert_eq!(
+                triage.put(&record).unwrap(),
+                mecha_core::mail_triage::Put::Written
+            );
         }
         assert!(
             classified_record(&root, "campus", "thread-alpha").is_err(),
@@ -2107,7 +2119,10 @@ async fn rule_mailbox_uses_the_engine_clock_for_recent_verdicts() {
     let triage = mail_triage::TriageStore::open(dir.path().join("triage")).unwrap();
     let now: DateTime<Utc> = "2020-01-15T12:00:00Z".parse().unwrap();
     let record: mail_triage::Record = serde_json::from_value(json!({"account":"campus", "thread_id":"recent", "state":"classified", "classified_at":now.to_rfc3339(), "verdict":{"bucket":"notify", "urgency":"none", "proposed":"none"}})).unwrap();
-    triage.put(&record).unwrap();
+    assert_eq!(
+        triage.put(&record).unwrap(),
+        mecha_core::mail_triage::Put::Written
+    );
     let mailbox = RuleMailbox {
         tools: MailTools::empty_for_rules_test(),
         triage_root: triage.root().into(),

@@ -277,6 +277,12 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
                 DeliveryOutcome::NotDelivered
             };
             let item = store.reconcile_delivery(&id, outcome, &evidence, acting_actor())?;
+            drop(_lock);
+            if item.status == "sent"
+                && mecha_core::mail_events::reply_target(&item.tool, &item.args).is_some()
+            {
+                super::mail::reply::observe(global).await;
+            }
             println!(
                 "{}: {} — reconciliation recorded; nothing sent",
                 item.id, item.status
@@ -1410,7 +1416,7 @@ impl Surface {
         if let Err(e) = store.begin_delivery(&item.id) {
             // An open blank is refused here, and the owner mends it from the
             // draft, so the draft says it.
-            store.record_error(&item.id, &e.to_string())?;
+            store.record_error(&item.id, &format!("{e:#}"))?;
             return Err(e);
         }
         // The one place a send may carry files: this call is the release of
@@ -1852,6 +1858,14 @@ async fn send(
             }
         }
     }
+    drop(lock);
+    if sent > 0
+        && items
+            .iter()
+            .any(|item| mecha_core::mail_events::reply_target(&item.tool, &item.args).is_some())
+    {
+        super::mail::reply::observe(global).await;
+    }
     if items.len() > 1 || failed > 0 {
         println!("\n{sent} sent, {failed} failed and still pending");
     }
@@ -1947,6 +1961,11 @@ async fn review(
                     match release {
                         Ok(output) => {
                             sent += 1;
+                            if mecha_core::mail_events::reply_target(&current.tool, &current.args)
+                                .is_some()
+                            {
+                                super::mail::reply::observe(global).await;
+                            }
                             println!("sent via `{}`", current.tool);
                             if !output.is_empty() {
                                 println!("{}", indent(&output));
@@ -2923,7 +2942,10 @@ mod tests {
                 "thread_id": thread, "account": account, "state": "classified"
             }))
             .unwrap();
-            store.put(&rec).unwrap();
+            assert_eq!(
+                store.put(&rec).unwrap(),
+                mecha_core::mail_triage::Put::Written
+            );
         };
         put("campus", "t1");
         put("campus", "t2");
