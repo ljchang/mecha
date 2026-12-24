@@ -1285,7 +1285,13 @@ async fn set(
             .config
             .hooks
             .iter()
-            .any(|h| h.event == "pre_task_close");
+            .any(|h| h.event == "pre_task_close")
+        // The lock and the second look are for a reply this task may owe. A
+        // task from anywhere else closes as it always has, on one startup.
+        && triage.is_some()
+        && before
+            .as_ref()
+            .is_some_and(|row| row["captured_from"]["kind"] == "mail");
     let snapshot = if gated { before.clone() } else { None };
     let prior = before.as_ref().and_then(|row| row["status"].as_str());
     if status.is_some() || owner_edit(&args) {
@@ -1364,7 +1370,10 @@ async fn set(
                             .is_some_and(|c| c["task"] == task)
                     })
                 {
-                    println!("{}", json!({"task":row}));
+                    // Called from a listing, whose stdout is one document.
+                    if reply_action.is_none() {
+                        println!("{}", json!({"task":row}));
+                    }
                     return Ok(());
                 }
             }

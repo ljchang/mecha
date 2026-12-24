@@ -2201,6 +2201,7 @@ fn fail_now(
     match store.put(&failed_record(&thread, prev.as_ref(), &e, false)) {
         Ok(Put::Skipped) => return false,
         Err(err) => {
+            eprintln!("  ! {} — {e:#}", thread.thread_id);
             write_error.get_or_insert(err);
             return false;
         }
@@ -3500,6 +3501,10 @@ fn needs_info(thread_id: &str, account: Option<&str>, missing: &str) -> Result<(
         .get(&account, thread_id)
         .with_context(|| format!("no such thread in the triage store: {thread_id}"))?;
 
+    anyhow::ensure!(
+        rec.state != mecha_core::mail_triage::reply::OWED,
+        "A reply is still owed. Drop the task or mark the reply sent first."
+    );
     rec.state = mecha_core::mail_triage::PARKED.to_string();
     rec.acted = Some("needs-info".into());
     rec.acted_at = Some(chrono::Utc::now().to_rfc3339());

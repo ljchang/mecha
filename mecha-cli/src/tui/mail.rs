@@ -261,7 +261,9 @@ fn row(r: &Record) -> MailRow {
         from: r.from.clone(),
         state: r.state.clone(),
         needs_me: r.state == CLASSIFIED && v.is_some_and(|v| v.bucket == Bucket::Respond)
-            || r.state == FAILED,
+            || r.state == FAILED
+            // Owed and come back, or not linked yet (`Record::needs_me`).
+            || r.state == mecha_core::mail_triage::reply::OWED && r.needs_me(),
     }
 }
 
