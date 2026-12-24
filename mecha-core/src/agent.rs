@@ -7746,13 +7746,6 @@ impl Agent {
                         .await;
                 }
 
-                // `out.refusal` is an in-process guard's "no" — the harness
-                // working, exactly as an approver or hook denial is — so it
-                // lands on the denied side of the failure accounting rather
-                // than in `ended_on_failed_call` and the tool-error rate.
-                // (`denied_this_turn` is deliberately not incremented: it was
-                // consumed earlier in the turn, before execution, and a dead
-                // add here would claim an effect it cannot have.)
                 if let Some(route) = &cx.outbox {
                     if let (Some(work), Some(tool)) = (route.work.get(), self.registry().get(&name))
                     {
@@ -7773,6 +7766,13 @@ impl Agent {
                         }
                     }
                 }
+                // `out.refusal` is an in-process guard's "no" — the harness
+                // working, exactly as an approver or hook denial is — so it
+                // lands on the denied side of the failure accounting rather
+                // than in `ended_on_failed_call` and the tool-error rate.
+                // (`denied_this_turn` is deliberately not incremented: it was
+                // consumed earlier in the turn, before execution, and a dead
+                // add here would claim an effect it cannot have.)
                 trace.push(ToolCallTrace::ran(&name, &calls[i].2, &out));
                 emit(
                     events,

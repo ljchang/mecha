@@ -398,7 +398,11 @@ impl Item {
                     self.located.insert(file);
                 }
                 ensure!(carried::is_sha256(&hash), "Invalid read record.");
-                self.reads.insert(hash);
+                // Past the cap a read is not kept, so nothing can cite it and
+                // its blank stays for the owner. The run goes on.
+                if self.reads.len() < MAX_READS {
+                    self.reads.insert(hash);
+                }
             }
             Fill(execution::VerifiedFill { name, value, run })
                 if self.status == Status::Started =>
@@ -523,6 +527,7 @@ impl Item {
             ("drafts", self.drafts.len(), 128),
             ("asks", self.asks.len(), 128),
             ("outreach", self.outreach.len(), 12),
+            ("reads", self.reads.len(), MAX_READS),
         ] {
             ensure!(count <= limit, "Keep {field} to at most {limit} entries.");
         }
@@ -636,6 +641,9 @@ fn bind(slot: &mut Option<String>, value: String) -> Result<()> {
     *slot = Some(value);
     Ok(())
 }
+
+/// Reads one job may record.
+const MAX_READS: usize = 2048;
 
 #[derive(Clone)]
 pub struct Store {

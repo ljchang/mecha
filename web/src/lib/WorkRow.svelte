@@ -176,7 +176,7 @@
         {/if}
       {:else if data?.broken}
         <span>{data.notice}</span>
-        <button disabled={waiting} onclick={() => act('drop',{version:data.version})}>Drop plan</button>
+        {#if data.status !== 'started'}<button disabled={waiting} onclick={() => act('drop',{version:data.version})}>Drop plan</button>{/if}
       {:else if planning}
         {#if ended}<button disabled={waiting} onclick={() => act('plan')}>Plan this</button>{/if}
         {#if data.busy}{@render planProgress()}{:else}<span>{agreed ? 'Brief agreed' : data.notice ?? 'Your plan'}</span>{/if}

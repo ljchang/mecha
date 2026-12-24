@@ -1157,8 +1157,17 @@ impl WorkflowStore {
                     .collect();
                 wait.refresh_release(task);
                 for e in &mut wait.outreach {
-                    if let Some(nudge) = e.refresh_reminder()? {
-                        nudges.push(nudge);
+                    match e.refresh_reminder() {
+                        Ok(nudge) => nudges.extend(nudge),
+                        // One draft that cannot be read must not hold up
+                        // everybody's answers. The owner is asked again,
+                        // and no second reminder is offered, since the
+                        // first may have gone.
+                        Err(err) => {
+                            tracing::warn!("a reminder could not be followed: {err:#}");
+                            e.reminder = None;
+                            e.nudged = true;
+                        }
                     }
                 }
                 wait.summarize();

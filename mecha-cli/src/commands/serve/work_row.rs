@@ -415,7 +415,14 @@ fn view(store: &Store, key: &Thread, dir: &Path, plans: Option<&LivePlans>) -> R
         if item.status == Status::Started
             || (item.status == Status::Dropped && !item.runs.is_empty())
         {
-            view["progress"] = Progress::default().of(&item)?;
+            match Progress::default().of(&item) {
+                Ok(p) => view["progress"] = p,
+                Err(e) => {
+                    tracing::warn!("Cannot read work status: {e:#}");
+                    view["broken"] = json!(true);
+                    view["notice"] = json!("Cannot read this job's progress.");
+                }
+            }
             return Ok(view);
         }
         if let Some(id) = item

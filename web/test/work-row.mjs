@@ -106,6 +106,10 @@ for (const width of [390,420,1440]) {
   const recovery = request => rest({status:'started',progress:{state:'failed',session:'elm',request,draft:'pine',address:'bo@example.test',person:'Bo'}});
   assert.match(recovery('retry'),/>Try again</);
   assert.match(recovery('retry'),/>Bo<.*bo@example.test/);
+  // A started job whose progress cannot be read says so and offers no drop.
+  const unread = rest({status:'started',broken:true,notice:'Cannot read this job\'s progress.'});
+  assert.match(unread,/Cannot read this job/);
+  assert.doesNotMatch(unread,/Drop plan/);
   assert.match(recovery('uncertain'),/Check Sent/);
   assert.match(recovery('uncertain'),/It was sent/);
   assert.match(recovery('uncertain'),/It wasn.t sent/);

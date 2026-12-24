@@ -1693,6 +1693,26 @@ mod tests {
             .any(|d| d.tool == "mail_reply" && d.delivery_attempts.is_empty()));
     }
     #[test]
+    fn a_reminder_draft_that_is_gone_does_not_hold_up_an_answer() {
+        let mut c = group(2);
+        c.now += Duration::days(10);
+        c.scan(&[], false);
+        let q = c.ask();
+        c.store
+            .answer_wait(&c.questions, &q.id, REMIND, c.now)
+            .unwrap();
+        for d in c.out.items_strict().unwrap() {
+            if d.tool == "mail_reply" {
+                std::fs::remove_file(c.out.root().join(format!("{}.json", d.id))).unwrap();
+            }
+        }
+        // Asked again, and offered no second reminder: the first may have gone.
+        assert!(c.scan(&[], false).is_none());
+        assert!(!c.ask().options.iter().any(|s| s == REMIND));
+        assert!(c.scan(&[0], false).is_some());
+    }
+
+    #[test]
     fn reminder_also_follows_an_old_single_request_receipt() {
         let mut c = group(1);
         c.store
