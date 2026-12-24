@@ -230,10 +230,12 @@ fn held(tabs: &Tabs) -> std::sync::MutexGuard<'_, Vec<Tab>> {
 
 /// `host` as a name or an address is written, and None for anything else.
 fn plain(host: &str) -> Option<String> {
-    let host = host.to_ascii_lowercase();
+    // It is spelled as the page asked for it, a last dot included. A pattern
+    // is not a host, and the owner may copy what is told into the list.
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
     let bare = host.trim_start_matches('[').trim_end_matches(']');
     let address = bare.parse::<std::net::IpAddr>().is_ok();
-    let named = host == "localhost" || HostPattern::parse(&host).is_ok();
+    let named = host == "localhost" || (!host.contains('*') && HostPattern::parse(&host).is_ok());
     (address || named).then(|| bare.to_string())
 }
 
@@ -934,6 +936,8 @@ pub(crate) mod tests {
         for (asked, told) in [
             ("more.example", Some("more.example")),
             ("MORE.example", Some("more.example")),
+            ("more.example.", Some("more.example")),
+            ("*.more.example", None),
             ("127.0.0.1", Some("127.0.0.1")),
             ("[::1]", Some("::1")),
             ("::1", Some("::1")),
