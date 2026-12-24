@@ -315,6 +315,13 @@ function place(text) {
   }
 }
 
+// Hosts the site wanted and did not get: a page may not work without them.
+function showUnlisted(hosts) {
+  $("live-unlisted").hidden = !hosts.length;
+  $("live-unlisted").querySelector("summary").textContent = `Blocked: ${hosts.length} ${hosts.length === 1 ? "address" : "addresses"} not on this site's list`;
+  $("live-unlisted").querySelector("p").textContent = hosts.join(", ");
+}
+
 async function watchLive(mine) {
   let misses = 0;
   let seen = null;
@@ -333,6 +340,7 @@ async function watchLive(mine) {
         liveSays(place(said.address));
         if (said.seen !== seen) await draw(said.picture, said.dots);
       } else liveSays(`Not shown: ${place(said.address)} is not one of the site's own pages.`);
+      showUnlisted(said.unlisted || []);
       seen = said.seen || null;
     } catch (error) {
       // A page between two addresses may miss a look. Many is a lost view.
@@ -351,6 +359,8 @@ async function openLive(name, shown) {
   liveSays("Starting the site's browser…");
   const entry = passwordOf(name);
   $("live-fill").hidden = !(entry && entry.approved);
+  showUnlisted([]);
+  $("live-note").textContent = "";
   $("live").showModal();
   $("keys").value = HOLDS;
   $("keys").focus();
