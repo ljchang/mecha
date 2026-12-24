@@ -890,6 +890,10 @@ Records these wrote still load.
   you if the chat had read both private data and outside content before
   the sample, or if that history is unknown.
 
+- **Work briefs keep named blanks out of outgoing mail.** Release stops
+  before sending if a linked draft still shows a blank from its brief.
+  The draft stays editable. Doctor names work items it cannot read.
+
 ## [0.1.25] - 2026-12-11
 
 ### Changed

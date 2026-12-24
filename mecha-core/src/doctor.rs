@@ -170,6 +170,16 @@ pub fn check_corrections(home: &Path) -> Vec<Finding> {
     }
 }
 
+pub fn check_work_briefs(home: &Path) -> Vec<Finding> {
+    match crate::work_brief::Store::in_home(home).unreadable() {
+        Ok(paths) => paths
+            .into_iter()
+            .map(|p| Finding::unreadable("work-briefs", "work item", p.display()))
+            .collect(),
+        Err(e) => vec![Finding::unreadable("work-briefs", "work items", e)],
+    }
+}
+
 /// The mail events log (`mail_events`): a file that cannot be read, or a
 /// line that cannot, is an arrival or a reply missing from every time
 /// read off it later, and the log cannot be rebuilt. A file that is not
@@ -995,6 +1005,7 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
     findings.extend(check_charter(&home.join("charter.toml")));
     findings.extend(check_corrections(home));
     findings.extend(check_mail_events(home));
+    findings.extend(check_work_briefs(home));
     findings.extend(check_image_learning(home));
     findings.extend(check_runs(&home.join("sessions"), charter));
     findings.extend(check_unfinished_forgets(&home.join("sessions")));

@@ -301,6 +301,10 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
             Vec::new()
         }
     };
+    report.attempt(
+        "work briefs",
+        crate::work_brief::Store::in_home(&roots.home).forget_session(id, &items, &questions),
+    );
     // Proposed follow-ups: the conversation's own words about what to come
     // back to. Found now and removed last, with the questions: an accepted
     // one was copied into a workflow (`followup::workflow_for` — its title
@@ -1322,6 +1326,7 @@ fn still_naming(roots: &Roots, id: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
     .into_iter()
     .cloned()
     .chain([
+        roots.home.join("work-briefs"),
         roots.home.join("slack").join("threads"),
         roots.regression_pins.clone(),
         // The record only: its pins are pictures, named by their bytes.

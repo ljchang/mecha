@@ -1589,9 +1589,36 @@ impl OutboxStore {
     /// The caller holds the store lock across this write and remote dispatch.
     /// Persist first: failure here must prevent the external action entirely.
     pub fn begin_delivery(&self, id: &str) -> Result<OutboxItem> {
+        self.begin_delivery_with(id, crate::work::mecha_home)
+    }
+
+    // The brief lives in the home even when [outbox] dir relocates drafts.
+    pub(crate) fn begin_delivery_with(
+        &self,
+        id: &str,
+        home: impl FnOnce() -> Result<PathBuf>,
+    ) -> Result<OutboxItem> {
         let mut item = self.item(id)?;
         item.ensure_delivery_ready()?;
         item.ensure_prediction_ready()?;
+        // Shared by every surface, after edits and before a delivery can
+        // become uncertain. No lookup for mail without a possible marker.
+        if matches!(
+            item.tool.rsplit("__").next(),
+            Some("mail_send" | "mail_reply" | "mail_forward")
+        ) {
+            let mut bodies = BODY_FIELDS
+                .iter()
+                .filter_map(|k| item.args[*k].as_str())
+                .filter(|s| s.contains("{{") && s.contains("}}"))
+                .peekable();
+            if bodies.peek().is_some() {
+                let store = crate::work_brief::Store::in_home(&home()?);
+                for body in bodies {
+                    store.check_release(&item, body)?;
+                }
+            }
+        }
         item.delivery_attempts.push(DeliveryAttempt {
             prediction_id: item
                 .predictions
