@@ -391,6 +391,25 @@ fn check_count(item: &Item, source: &Source, record: Option<Recorded<'_>>) -> Ch
     .unwrap()
 }
 
+/// A preview is a mail. One that could hold no line break would make every
+/// reply a single paragraph.
+#[test]
+fn mail_has_paragraphs_and_nothing_else_a_line_may_not_hold() {
+    let k = key("blue");
+    let mut b = brief();
+    b.preview.text = "Hello,\n\nWe counted {{count}}:\r\n\t- at {{place}}\n\nBest".into();
+    b.people_to_ask[0].body = "Hello,\n\nWhere is the crate?\n".into();
+    b.validate(&k).unwrap();
+    for bad in ["a\u{202e}b", "a\u{1b}[2Jb", "a\u{2028}b", "\n \n"] {
+        let mut b = brief();
+        b.people_to_ask[0].body = bad.into();
+        assert!(b.validate(&k).is_err(), "{bad:?}");
+    }
+    let mut b = brief();
+    b.steps[0].text = "one\ntwo".into();
+    assert!(b.validate(&k).is_err(), "a step is one line");
+}
+
 #[tokio::test]
 async fn only_the_named_source_can_fill_a_blank() -> Result<()> {
     let dir = TestDir::new("work-fill");
@@ -655,7 +674,9 @@ async fn release_checks_the_actual_draft_before_an_attempt() -> Result<()> {
     let k = key("blue");
     store.apply(&k, Act::Approve(brief()), None).await?;
     let outbox = OutboxStore::open(dir.join("elsewhere/outbox"))?;
-    let release = |id: &str| outbox.begin_delivery_with(id, || Ok(dir.to_path_buf()));
+    let release = |id: &str| {
+        outbox.begin_delivery_with(id, || Ok(vec![dir.join("elsewhere"), dir.to_path_buf()]))
+    };
     for tool in ["mail__mail_reply", "mail_send", "mail_forward", "other"] {
         let stage = |body: &str| outbox.stage_by_harness(tool, json!({"body_markdown":body}));
         release(&stage("{{count}}")?.id)?;
@@ -676,6 +697,11 @@ async fn release_checks_the_actual_draft_before_an_attempt() -> Result<()> {
         )?;
         store.apply(&k, Act::Stage(titled.id.clone()), None).await?;
         assert!(release(&titled.id).is_err(), "a blank in the subject");
+        for respelled in ["Found {{ count }}", "Found {{Count}}"] {
+            let draft = stage(respelled)?;
+            store.apply(&k, Act::Stage(draft.id.clone()), None).await?;
+            assert!(release(&draft.id).is_err(), "{respelled}");
+        }
         let harmless = stage("{{someone_else}}")?;
         store
             .apply(&k, Act::Stage(harmless.id.clone()), None)

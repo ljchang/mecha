@@ -1594,14 +1594,16 @@ impl OutboxStore {
     /// The caller holds the store lock across this write and remote dispatch.
     /// Persist first: failure here must prevent the external action entirely.
     pub fn begin_delivery(&self, id: &str) -> Result<OutboxItem> {
-        self.begin_delivery_with(id, crate::work::mecha_home)
+        // Both homes: a release run with `MECHA_HOME` pointed elsewhere would
+        // find the real draft and an empty store of briefs, and pass.
+        self.begin_delivery_with(id, crate::work::guard_homes)
     }
 
     // The brief lives in the home even when [outbox] dir relocates drafts.
     pub(crate) fn begin_delivery_with(
         &self,
         id: &str,
-        home: impl FnOnce() -> Result<PathBuf>,
+        homes: impl FnOnce() -> Result<Vec<PathBuf>>,
     ) -> Result<OutboxItem> {
         let mut item = self.item(id)?;
         item.ensure_delivery_ready()?;
@@ -1620,9 +1622,14 @@ impl OutboxStore {
                 .filter(|s| s.contains("{{") && s.contains("}}"))
                 .peekable();
             if bodies.peek().is_some() {
-                let store = crate::work_brief::Store::in_home(&home()?);
+                let stores: Vec<_> = homes()?
+                    .iter()
+                    .map(|home| crate::work_brief::Store::in_home(home))
+                    .collect();
                 for body in bodies {
-                    store.check_release(&item, body)?;
+                    for store in &stores {
+                        store.check_release(&item, body)?;
+                    }
                 }
             }
         }

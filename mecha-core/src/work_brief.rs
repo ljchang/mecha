@@ -268,6 +268,19 @@ struct Event {
     ask_id: Option<String>,
 }
 
+/// Mail as it will read: paragraphs, so line breaks and tabs are its own.
+/// Everything else [`shown`] refuses is refused line by line.
+fn prose(field: &str, text: &str, max: usize) -> Result<()> {
+    ensure!(
+        !text.trim().is_empty() && text.chars().count() <= max,
+        "Give {field} 1 to {max} nonblank characters."
+    );
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        shown(field, &line.replace('\t', " "), max)?;
+    }
+    Ok(())
+}
+
 fn shown(field: &str, text: &str, max: usize) -> Result<()> {
     static UNSAFE: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]").unwrap());
@@ -383,7 +396,7 @@ impl Brief {
                 "Ask each address once."
             );
             shown(&format!("{row}.subject"), &request.subject, 256)?;
-            shown(&format!("{row}.body"), &request.body, 8000)?;
+            prose(&format!("{row}.body"), &request.body, 8000)?;
             ensure!(
                 request.attachments.len() <= carried::MAX_FILES,
                 "Keep {row}.attachments to at most {} files.",
@@ -417,7 +430,7 @@ impl Brief {
                 );
             }
         }
-        shown("preview.text", &self.preview.text, 16000)?;
+        prose("preview.text", &self.preview.text, 16000)?;
         ensure!(
             self.preview.blanks.len() <= 32,
             "Use at most 32 blanks in preview.blanks."
@@ -661,12 +674,19 @@ impl Item {
         Ok(())
     }
 
+    /// A blank still showing, however a draft came to spell it: spaces inside
+    /// the braces and letter case do not fill one.
     pub fn visible_blank(&self, text: &str) -> Option<&str> {
+        let shown: Vec<&str> = text
+            .split("{{")
+            .skip(1)
+            .filter_map(|rest| Some(rest.split_once("}}")?.0.trim()))
+            .collect();
         self.brief()?
             .preview
             .blanks
             .iter()
-            .find(|b| text.contains(&format!("{{{{{}}}}}", b.name)))
+            .find(|b| shown.iter().any(|s| s.eq_ignore_ascii_case(&b.name)))
             .map(|b| b.name.as_str())
     }
 }
