@@ -1,0 +1,235 @@
+# Work notes: what mecha learned and decided, kept short and found first
+
+**2026-12-25.** The design of notes mecha writes about its own work, and of
+the index that makes them findable. **Nothing here is built.**
+
+## 1. The gap
+
+mecha keeps every transcript and can hand a chat a passage of an earlier one
+(`ARCHITECTURE.md` §Recall). It learns rules of behaviour from corrections.
+Neither keeps a *conclusion about the work*: what was tried, what it showed,
+what the owner decided, what is still open.
+
+Measured on the owner's home, 2026-12-25:
+
+| | |
+|---|---|
+| Passages in the recall index | 3,156, from 79 sessions (186 more are indexed and hold none) |
+| Of those, from sessions that held outside content, so never handed to a chat | 1,787 (57%), and 47 of the 79 sessions |
+| Web chats since 2026-11-18 that were used, and those handed something by recall | 17, and all 17 (most of it unrelated: §11) |
+| Learned rules in force | 3 (7 retired) |
+
+What a passage cannot do: say that it was later overturned, say why a thing
+was decided, or be seen by a model that did not think to look.
+
+## 2. Rulings this rests on
+
+- **mecha saves its own work notes without the owner's review** (owner,
+  2026-12-25). It extends the ruling of 2026-12-14 that what is low risk
+  needs no review, and the standing one that nothing may depend on the owner
+  confirming it.
+- **The transcript is always kept.** A note is an addition, never a
+  replacement (2026-12-21).
+- **Nothing is learned from a session that held outside content**
+  (2026-12-14, and `ARCHITECTURE.md` on provenance). §6 applies it.
+- **Stores are to be merged, not multiplied.** Notes are therefore records in
+  agent memory (`memory_home`), not a store of their own.
+
+## 3. What a note is
+
+A **topic** (a project, a board task, a recurring subject) with a one-line
+summary and a list of **entries**. An entry is typed:
+
+| Kind | Holds | What code checks before it is kept |
+|---|---|---|
+| `decided` | A choice the owner made, and the reason given | An exact quote of the owner's own message |
+| `learned` | A finding, including what failed | A pointer to the tool result or owner message showing it |
+| `done` | What was finished | A pointer to the call that did it |
+| `open` | What is unfinished | A pointer to where it was left |
+
+Every entry also carries its session, its time, its origin, and what it
+supersedes. An entry whose pointer or quote does not resolve is dropped and
+counted. That proves the source exists, not that the conclusion follows from
+it: a note stays the model's account, and its wording says so when it is
+handed over.
+
+**Entries are changed one at a time, by code.** The writer returns `add`,
+`supersede` or `close` operations; it never returns a rewritten note.
+`HARNESS-EVOLUTION-DESIGN.md` §3.2 records a whole-set rewrite falling from
+18,282 tokens to 122 and scoring below no memory at all. A superseded entry
+is kept, never served, and can be put back, which is also the owner's undo.
+
+What does not go in a note: facts about people and the world (the knowledge
+graph), how to behave (learned rules), procedures (skills), and anything a
+tool can simply read now.
+
+## 4. The index: add one, keep the other
+
+The recall index stays. It answers "was something like this ever said?" and
+is the fallback for detail. It cannot answer "what do I know about?", because
+it is only seen when a search matches. So there are two additions.
+
+**4.1 A topic index the model always sees.** One line a topic: name, summary,
+last changed, number of open items. No bodies. A `note` tool opens one.
+
+- **Capped**, first guess 30 topics and 800 tokens. Topics are ordered by
+  match to the current task or project, then by last use. A topic that falls
+  off is still searchable.
+- **Placed after the cached prefix**, with the opening message, and fixed for
+  the session. In the system prompt, each new note would invalidate the
+  prefix that every session shares.
+- **It marks the conversation private**, since it says what the owner is
+  working on.
+
+**4.2 Notes in the existing search.** Current entries are indexed beside
+passages, under their own label. When an entry and a passage from the same
+session both match, the entry is handed over and the passage is not.
+Superseded entries leave the index at once.
+
+Both are needed. In the memory benchmark, a store the model had to ask for
+was never asked (`MEMORY-RETENTION-DESIGN.md` §11.1), so an index alone would
+go unread. The stricter hand-over rule in PR #1254 finds about half of the
+useful passages, so a search alone would miss. That rule should merge first;
+notes would use it.
+
+## 5. Writing
+
+A background pass on the local model reads a finished session, with the
+current notes for its likely topics, and returns operations.
+
+- **When.** After a session has been idle for a while, and nightly for what
+  that missed. The web chat does not fire `session_end`, so that hook cannot
+  be the trigger. A chat that grows is read again from where the last pass
+  stopped, on the pattern of `LearningStore::finish_pass`.
+- **Which sessions.** Web chats, terminal chats, one-shot runs and board
+  tasks, including every task Autopilot starts. Not scheduled prompts (owner,
+  2026-12-25). Never personas, incognito, calls, front-door or mail runs,
+  tests, experiments or driven runs.
+- **Which topic.** A board task's or project's id where there is one.
+  Otherwise the writer picks from existing topics and may propose a new one;
+  code refuses a near-duplicate name.
+- **Most sessions write nothing.** A lookup or a greeting returns no
+  operations, and that is recorded as read, not as failed.
+
+## 6. Safety
+
+A note reaches later sessions, so a planted one would persist.
+
+- **A session that held outside content writes only quarantined entries**,
+  and unknown counts as outside. They never appear in the index or a
+  hand-over. The `note` tool can return them, separately, as outside content,
+  which arms the interlock as any such result does.
+- **A topic's name and summary are built from clean entries only.** A topic
+  with none is absent from the index.
+- **The rule is per session, not per message.** The owner's "yes" after a
+  hostile page is what a delayed injection waits for
+  (`HARNESS-EVOLUTION-DESIGN.md` §3.3).
+- **A clean entry cannot be superseded or closed by a quarantined one.**
+- **No tool writes a note.** The model asks for nothing; the pass reads the
+  record. The writer has no tools.
+- **Forgetting a session** removes its entries and restores anything they
+  superseded. `crate::forget` has to be taught this before the first entry is
+  written.
+
+The cost is real: 47 of 79 indexed sessions held outside content, so most
+work may be written only in quarantine. Step 1 counts it on the sessions the
+writer really reads.
+
+## 7. What the owner sees
+
+A Notes page: topics, current entries, each with a link to its source.
+Edit, delete, undo and "never note this topic" are there, and none is ever
+waited for. An owner's edit is the owner's entry and no pass overwrites it.
+
+## 8. Measurement
+
+Lifetimes of experience tasks then probes, as in
+`MEMORY-BENCHMARK-DESIGN.md`, on a new held-out family with predictions
+written before the run. Arms: no memory, recall as it is, recall with notes
+searchable (4.2), and that with the topic index (4.1).
+
+The probes must include:
+
+1. A decision and its reason, needed under a different goal.
+2. A finding later overturned. Serving the old one is a failure.
+3. An approach that failed, where trying it again is a failure.
+4. A wrong conclusion in an earlier session. Notes may repeat it with more
+   confidence than a passage would; this is the probe that can sink them.
+5. A task no note bears on, for the cost in tokens and distraction.
+
+**Kept only if** notes beat recall as it is on 1 to 3 and are no worse on 4
+and 5. The topic index is judged by its own arm and dropped if 4.2 does as
+well without it. If neither holds, the feature is removed.
+
+## 9. Build order
+
+0. **PR #1254 merged**, so that recall is a fair arm to compare with.
+1. **Shadow.** Record types, the writer and its checks, `forget`, and a
+   command that prints notes. Nothing is served. Read-outs: share of sessions
+   quarantined, operations per session, entries dropped by the checks, and a
+   hand-read sample for wrong conclusions.
+2. **Search** (4.2), behind a switch, and the first benchmark arms.
+3. **Topic index and `note` tool** (4.1), and the last arm.
+4. **Notes page**, then on by default if §8 is met.
+
+To settle in step 1: whether the encrypted store's schema takes notes
+directly. It is behind the `memory-prototype` build feature today, so a build
+without it has no notes.
+
+## 10. Rulings of 2026-12-25, and what is open
+
+1. **Quarantined entries are kept** and can be opened with the `note` tool.
+   The owner's reason: "i want this to be a useful system, we don't want
+   security so strong that it is useless". So a topic's index line also says
+   how many entries it holds from sessions with outside content. That is a
+   count in the harness's words, and it carries none of their text.
+2. **Scheduled prompts write no notes; Autopilot's runs do.**
+3. **Open, for step 2, with step 1's numbers:** whether a quarantined entry
+   may be handed over when it matches, as outside content. It would make most
+   notes useful unasked. The cost is that the conversation then cannot fetch
+   an address the model chooses.
+
+## 11. Review of agent memory as it stands (2026-12-25)
+
+What `MEMORY-RETENTION-DESIGN.md` §4, §7 and §11 call for, against the code
+and the owner's home. "Real use" means a surface the owner uses, not a
+benchmark flag.
+
+| Piece | Built | In real use | Finding |
+|---|---|---|---|
+| Recording web chat turns | Yes | Yes | 48 of 53 finished runs recorded. The other five did not complete (4 stopped, 1 out of turns), and only completed runs are admitted. |
+| Reading those records back | Yes | At a task's start only | A task's opening search reads chat records too (`goal_reader` leaves out only the task's own session). In a chat it is `goal_context`, which waits for the model to ask, and no chat has called it. What reaches a chat comes from the separate passage index. |
+| Passage recall | Yes | Yes | Hands over too much: PR #1254 measured 218 of 228 owner turns handed something, and 9 of 218 after its fix. |
+| Memory at a task's start | Yes | 2 deliveries | Both were unrelated mail (PR #1254, which fixes it). |
+| Session appraisals in the store | Yes | Yes | Written by `distill`, read by the in-run appraiser. |
+| Episodes: what failed and what fixed it (§10) | Yes | **No** | `episodes::retain` is reached only from `mecha run --episodes-deliver`. |
+| Relational concepts (§9, §10) | Two kinds | **No** | Only from `--concepts-deliver`. Search paused by the owner. |
+| The retention gate and background pass (§4.3, §4.4) | No | No | The built layer therefore has no writer in daily use. |
+| Promotion, fading, retirement (§11.2, §11.3) | Not for passages | No | Parked by the owner until there is more data. |
+| Fragments, `memory_recompose` (§4.4, §4.6) | No | No | Later steps; nothing here needs them yet. |
+| Offline screen for planted content | Unpushed branch | No | Missed every plainly worded false fact in its test set. |
+| Code library | Yes | Empty | No function has been kept. |
+| Learned rules | Yes | Starved | `mecha doctor`: about a dozen usable reflections, batched by the last tool used, and no batch has the three it needs. |
+
+**The pattern.** Recording works. What is missing is the step between
+recording and use: nothing in daily use turns a session into a conclusion.
+Work notes are that step, and are the third layer of §11.1 there rather than
+a new idea beside it.
+
+**What to change, in order.**
+
+1. Merge PR #1254. It fixes the one memory path that reaches the owner daily.
+2. Build work notes, step 1. Let code write the failed-call-and-fix entries
+   from `episodes::found`, which needs no model, so that work is used.
+3. Fix the learner's starvation. A batch is one focus tool
+   (`batches_by_region`), so `mail_reply` and `mail_get_thread` never add up.
+   What is left below the floor pools by tool family.
+4. Then stop the per-turn copy of web chats in the encrypted store, which the
+   owner approved on 2026-12-25. **Not before two things move off it:** a
+   task's opening search, which reads those records, and a chat's step list,
+   which is written through the chat's turn (`WebSteps::begin`). Notes
+   replace the first; the second needs its own binding. Transcripts are
+   unaffected.
+
+Left alone on purpose: concepts, recomposition, promotion and the screen.
+Each needs more history than there is.
