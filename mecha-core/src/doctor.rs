@@ -3358,7 +3358,7 @@ pub fn legacy_learning_git(learning: &Path) -> Option<PathBuf> {
 }
 
 /// The starved learner: reflections keep arriving, the origin gate keeps
-/// excluding them, and no domain ever reaches `learn`'s floor — so the rule
+/// excluding them, and no batch ever reaches `learn`'s floor — so the rule
 /// learner reports success every night and has produced nothing for weeks.
 ///
 /// This is the null-run bug one layer up from the trigger version: every
@@ -3417,7 +3417,7 @@ fn check_learning(root: &Path, sessions: &Path, now: DateTime<Utc>) -> Vec<Findi
     };
     // domain → clean unprocessed reflections. Kept as records rather than
     // a count because the floor `learn` applies is per *situation batch*
-    // within a domain, not per domain: three reflections on three focus
+    // within a domain, not per domain: three reflections on three unrelated
     // tools read as a healthy pool by count while nothing is ever learned,
     // which is the incident `LEARN_MIN_REFLECTIONS` exists for, one level
     // down (found on review).
@@ -3479,14 +3479,12 @@ fn check_learning(root: &Path, sessions: &Path, now: DateTime<Utc>) -> Vec<Findi
     }
 
     let floor = crate::learning::LEARN_MIN_REFLECTIONS;
-    // Any domain at the floor means learn will consolidate on its next pass:
-    // not starved, whatever the exclusion count says.
-    // The same split `learn` makes: a batch of one situation reaches the
-    // floor, or nothing does.
+    // Count the same pools learn will see. Three tools can be one batch
+    // at the floor, or three unrelated lessons still waiting.
     let batches: Vec<(String, crate::situation::Situation, usize)> = waiting
-        .iter()
+        .into_iter()
         .flat_map(|(domain, rs)| {
-            crate::learning::batches_by_region(rs.clone())
+            crate::learning::batches_by_region(rs, floor)
                 .into_iter()
                 .map(move |(region, batch)| (domain.clone(), region, batch.len()))
         })
@@ -5724,8 +5722,55 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    #[test]
+    fn doctor_and_learn_count_the_same_mail_pool() {
+        use crate::learning::{batches_by_region, Reflexion, LEARN_MIN_REFLECTIONS};
+        let home = home("learning-family");
+        let mut lines: Vec<_> = (0..12)
+            .map(|i| reflection_line(&format!("u{i}"), "untrusted", false, NOW))
+            .collect();
+        let mut clean = Vec::new();
+        for tool in [
+            "mail__mail_reply",
+            "mail__mail_search",
+            "mail__mail_get_thread",
+        ] {
+            let mut r: Reflexion =
+                serde_json::from_str(&reflection_line(tool, "clean", false, NOW)).unwrap();
+            r.situation = Some(crate::situation::Situation::recorded(
+                &[tool.into()],
+                "steer",
+                None,
+                None,
+            ));
+            lines.push(serde_json::to_string(&r).unwrap());
+            clean.push(r);
+            write_reflections(&home, &lines);
+
+            let batches = batches_by_region(clean.clone(), LEARN_MIN_REFLECTIONS);
+            assert_eq!(batches.len(), 1);
+            let (region, members) = &batches[0];
+            assert_eq!(members.len(), clean.len());
+            let findings = examine(&home, utc(NOW));
+            let learning = of(&findings, "learning");
+            if members.len() < LEARN_MIN_REFLECTIONS {
+                assert_eq!(learning.len(), 1);
+                let count = format!(
+                    "[{}] {}/{}",
+                    region.describe(),
+                    members.len(),
+                    LEARN_MIN_REFLECTIONS
+                );
+                assert!(learning[0].detail.contains(&count), "{learning:?}");
+            } else {
+                assert!(learning.is_empty(), "{learning:?}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(home);
+    }
+
     /// The floor is per situation batch, as `learn` applies it: three
-    /// clean reflections on three different focus tools do not meet it,
+    /// clean reflections on three unrelated focus tools do not meet it,
     /// and the finding names each batch. Fails on the per-domain count.
     #[test]
     fn a_pool_split_across_situations_below_the_floor_is_still_starved() {

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Lessons about related tools now add up.** `mecha learn` can learn
+  from one correction each on a mail search, a thread and a reply.
+  A tool with enough examples still gets its own batch, and calendar
+  stays separate. The new rule loads only where all three tools are
+  available. `mecha doctor` counts the same batches.
+
 - **A forward from Outlook whose confirmation is lost stays in Sent.**
   mecha deleted that message and then asked you to check Sent for it. Now
   nothing is deleted once sending has begun, and a forward that fails

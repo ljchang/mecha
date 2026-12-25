@@ -3947,12 +3947,30 @@ because an empty tool list matches every run and a dropped key would widen
 the scope), the trigger, the
 surface, the workspace; never a tool argument, never the reflector's
 `error_type`, because a key a model can author is a key an injection can
-set (`situation.rs`) — and `mecha learn` batches a domain's pool by focus
-tool (`batches_by_region`), one learner call per batch, with the rules
+set (`situation.rs`).
+
+**Batch by focus tool first, then pool only the leftovers within a
+family.** After holdout, `batches_by_region` keeps each focus that reaches
+`--min` on its own. Smaller batches in the same domain add up by
+`ToolFamily` — the MCP server (mail and calendar kept apart on `mail`) or
+one of the built-in families. A tool without a family waits on its own.
+The standing batch has no focus and stays separate. A pool below the
+floor waits as one batch. Doctor uses the same split. A lesson apiece on
+four mail tools used to leave all four waiting indefinitely.
+
+**A pooled rule requires every focus tool.** Keep the other scope keys
+the windows share, as `Situation::region` does for a single focus.
+Intersecting the tools as well could leave none and load a mail rule
+everywhere. A server usually mounts its tools together. A run missing
+even one goes without the rule. Support still records the actual windows,
+so a retirement scan that would drop a required tool retires the rule
+instead of calling that a narrowing.
+
+`mecha learn` makes one learner call per ready batch, with the rules
 scoped exactly to the region rewritable and every other rule shown as
 immutable context (`rewritable_in` is equality, not containment: a wider
 batch rewriting a narrower rule would widen it on no evidence). The
-harness assigns the new rules' `scope` from the keys the batch shared
+harness assigns the new rules' `scope` from the batch's region
 (`finalize_region_rules`); the learner never names one. **A reflection
 from before the field gets its situation back by recomputation, or stays
 without one and says why** (`mecha reflect --backfill-situations`,
@@ -15854,7 +15872,7 @@ recoverable from the finding's own name:
   and never an absolute floor, or a prompt that legitimately needs no tools
   reads as the broken one; suppressed when the run also errored, because that
   already has a finding.
-- **A rule learner starved by provenance** — every domain below the learn floor
+- **A rule learner starved by provenance** — every batch below the learn floor
   while ten or more reflections sit excluded by origin and new ones keep
   arriving: the gate working exactly as designed, nightly, with nothing
   downstream to show for it, which no per-night `ok` line can distinguish from

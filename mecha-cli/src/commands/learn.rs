@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(clap::Args, Debug)]
 pub struct Args {
-    /// Only run when a domain has at least this many unprocessed reflections.
+    /// Minimum reflections per batch. Smaller batches on related tools add up.
     #[arg(long, default_value_t = mecha_core::learning::LEARN_MIN_REFLECTIONS)]
     pub min: usize,
 
@@ -174,8 +174,7 @@ fn stamp_probation(
     mecha_core::learning::release_probation_when_measured_clean(rules, tallies);
 }
 
-/// One situation batch of one domain: the domain, the region its
-/// reflections share, and the reflections.
+/// One situation batch of one domain: the domain, the scope and the reflections.
 type Batch = (
     String,
     mecha_core::situation::Situation,
@@ -377,23 +376,11 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
             }
         }
     }
-    by_domain.retain(|domain, rs| {
-        if rs.len() < args.min {
-            println!(
-                "{domain}: {} unprocessed reflection(s), below --min {}; skipping",
-                rs.len(),
-                args.min
-            );
-            false
-        } else {
-            true
-        }
-    });
 
     // Decide every batch before anything expensive is built: which
     // situation batches of which domains this pass will actually argue.
     // One learner call per batch, not per domain — the rules it writes are
-    // scoped to the region the batch shares, and it is shown the domain's
+    // scoped to the batch region, and it is shown the domain's
     // other rules as context it may not rewrite (`learning::batches_by_region`,
     // `Learner::learn`). Deciding here rather than inside the loop keeps the
     // brakes below ahead of `setup::prepare`: `--auto` on an unchanged pool
@@ -410,9 +397,9 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
     // below, because the order decides which batch of a domain claims the
     // one proposal slot under `--propose`.
     let mut candidates: Vec<Batch> = by_domain
-        .iter()
+        .into_iter()
         .flat_map(|(domain, reflexions)| {
-            batches_by_region(reflexions.clone())
+            batches_by_region(reflexions, args.min)
                 .into_iter()
                 .map(move |(region, rs)| (domain.clone(), region, rs))
         })
@@ -443,14 +430,8 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
     for (domain, region, reflexions) in candidates {
         let domain = &domain;
         let reflexions = &reflexions;
-        // The floor is per batch as well as per domain: the learner call
-        // moved inside the batch, and a domain floor alone let three
-        // reflections on three tools pass `--min 3` as three
-        // single-incident learner calls, each minting a scoped rule (and
-        // under `--auto` a probe pair) from one event — the permissive
-        // failure, found on review. A small region waits, unprocessed,
-        // until its own pool reaches the floor; the standing batch
-        // usually gets there first.
+        // Apply the floor after pooling, even in a small domain, so the
+        // owner sees each waiting batch once and what it still needs.
         if reflexions.len() < args.min {
             waiting += 1;
             println!(

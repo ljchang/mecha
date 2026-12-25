@@ -187,6 +187,43 @@ impl<'de> Deserialize<'de> for GoalKey {
     }
 }
 
+/// Small batches can borrow evidence only within one family. Keep MCP
+/// names apart from built-ins: a server named `web` can offer anything.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ToolFamily {
+    Server(String),
+    Mail,
+    Calendar,
+    Files,
+    Shell,
+    Web,
+    Pictures,
+    Graph,
+}
+
+impl ToolFamily {
+    pub(crate) fn of(tool: &str) -> Option<Self> {
+        // Mail and calendar share a server, but a lesson about a reply
+        // says nothing about scheduling a meeting.
+        if let Some((server, name)) = tool.split_once("__") {
+            return match server {
+                "mail" if name.starts_with("mail_") => Some(Self::Mail),
+                "mail" if name.starts_with("calendar_") => Some(Self::Calendar),
+                "" => None,
+                _ => Some(Self::Server(server.into())),
+            };
+        }
+        match tool {
+            "shell" | "code" => Some(Self::Shell),
+            "web_search" | "web_open" | "http_fetch" | "browse" => Some(Self::Web),
+            t if t.starts_with("fs_") => Some(Self::Files),
+            t if t.starts_with("image_") || t.starts_with("video_") => Some(Self::Pictures),
+            t if t.starts_with("kg_") => Some(Self::Graph),
+            _ => None,
+        }
+    }
+}
+
 /// The closed-set description of where a record was made. See the module
 /// doc for what may be a key.
 ///
