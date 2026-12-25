@@ -243,9 +243,8 @@ impl Lives {
         Ok(json!({ "state": "closed", "why": why }))
     }
 
-    /// Deletes what the browser of a site that was just removed had kept,
-    /// once nothing has it open. The site is off the list by then, so
-    /// nothing opens it after.
+    /// Deletes what the browser of a site that is not on the list had kept,
+    /// once nothing has it open. Nothing opens one that is not on it.
     pub(super) async fn forget(
         &self,
         name: String,
@@ -268,7 +267,7 @@ impl Lives {
         let until = Instant::now() + LETS_GO;
         loop {
             match forgetter(name.clone()).await {
-                Err(_) if Instant::now() < until => {
+                Err(e) if e.is::<crate::site::Busy>() && Instant::now() < until => {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
                 done => return done,

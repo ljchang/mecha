@@ -457,26 +457,49 @@ impl Door {
 
     async fn finish(&self, service: &Service, answer: Finish) -> Result<Value, Refused> {
         let asked = self.answered(&answer.challenge)?;
-        let dropped = match &asked.asking {
-            Asking::Act(Act::DropSite { name, .. }) => Some(name.clone()),
-            _ => None,
-        };
+        let (mut dropped, mut new) = (None, None);
+        match &asked.asking {
+            Asking::Act(Act::DropSite { name, .. }) => dropped = Some(name.clone()),
+            Asking::Setup(setup, _) if setup.was_site.is_none() => {
+                new = Some(setup.site.name.clone());
+            }
+            _ => {}
+        }
+        // A site that is new starts with nothing, also when one of its name
+        // was removed and its profile could not be deleted then. Asked of
+        // the list, since what is on it is not to be touched.
+        if let Some(name) = new {
+            let listed = service.with_store(|store, _, _| store.sites())?;
+            if !listed.iter().any(|s| s.name == name) {
+                if let Err(why) = self.forget_site(service, name.clone()).await {
+                    let why = format!(
+                        "an earlier site was named {name}, and what its browser kept could not be deleted: {why}"
+                    );
+                    return Err(Refused::new(409, why));
+                }
+            }
+        }
         let mut said = self.finish_asked(service, answer, asked)?;
-        if let (Some(name), Some(forgetter)) = (dropped, self.forgetter.clone()) {
-            // In a task of its own: a page closed meanwhile stops nothing.
-            let (lives, signings) = (self.live.clone(), service.signings.clone());
-            let gone = tokio::spawn(async move { lives.forget(name, forgetter, signings).await });
-            let left = match gone.await {
-                Ok(Ok(())) => None,
-                Ok(Err(e)) => Some(format!("{e:#}")),
-                Err(_) => Some("deleting it stopped".into()),
-            };
-            if let Some(why) = left {
+        if let Some(name) = dropped {
+            if let Err(why) = self.forget_site(service, name).await {
                 eprintln!("mecha-vault: a removed site's browser data was not deleted: {why}");
                 said["left"] = why.into();
             }
         }
         Ok(said)
+    }
+
+    async fn forget_site(&self, service: &Service, name: String) -> Result<(), String> {
+        let Some(forgetter) = self.forgetter.clone() else {
+            return Ok(());
+        };
+        // In a task of its own: a page closed meanwhile stops nothing.
+        let (lives, signings) = (self.live.clone(), service.signings.clone());
+        let gone = tokio::spawn(async move { lives.forget(name, forgetter, signings).await });
+        match gone.await {
+            Ok(done) => done.map_err(|e| format!("{e:#}")),
+            Err(_) => Err("deleting it stopped".into()),
+        }
     }
 
     fn finish_asked(

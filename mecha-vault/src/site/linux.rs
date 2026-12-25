@@ -79,16 +79,30 @@ pub(super) fn wall(stream: tokio::net::UnixStream, site: &SiteId) -> Wall {
 /// Told in place of what to run: the site is to be forgotten.
 const FORGET: &str = "forget";
 const FORGOTTEN: &[u8] = b"MECHA-SITE-FORGOTTEN\n";
+const BUSY: &[u8] = b"MECHA-SITE-BUSY\n";
+/// The unit that listens at [`SOCKET`], as the installer places it.
+const UNIT: &str = "/etc/systemd/system/mecha-vault-site.socket";
 /// How long the service has to delete a profile.
 const FORGETS: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Has the service delete what `site`'s browser kept, its sign-in with it.
 /// Only its own word for it counts: a service of before this knows no such
-/// request, and ends saying nothing.
-pub async fn forget(socket: &Path, site: &SiteId) -> Result<()> {
+/// request, and ends saying nothing. Where the service was never installed
+/// no browser ran, and there is nothing to delete.
+pub async fn forget(site: &SiteId) -> Result<()> {
+    forget_at(Path::new(SOCKET), Path::new(UNIT), site).await
+}
+
+async fn forget_at(socket: &Path, unit: &Path, site: &SiteId) -> Result<()> {
+    let missing = |at: &Path| matches!(at.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+    if missing(socket) && missing(unit) {
+        return Ok(());
+    }
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let asked = async {
-        let mut stream = tokio::net::UnixStream::connect(socket).await?;
+        let mut stream = tokio::net::UnixStream::connect(socket)
+            .await
+            .context("reaching the site browser's service")?;
         super::ready(&mut stream).await?;
         for said in [site.0.as_str(), FORGET] {
             stream.write_all(&(said.len() as u32).to_be_bytes()).await?;
@@ -96,6 +110,9 @@ pub async fn forget(socket: &Path, site: &SiteId) -> Result<()> {
         }
         let mut answer = Vec::new();
         stream.take(64).read_to_end(&mut answer).await?;
+        if answer == BUSY {
+            bail!(super::Busy);
+        }
         if answer != FORGOTTEN {
             bail!("the site browser's service did not delete the site's profile; its log says why");
         }
@@ -109,9 +126,8 @@ pub async fn forget(socket: &Path, site: &SiteId) -> Result<()> {
 /// Deletes the site's profile. Refused while a session has it. The lock's
 /// file stays, empty: one that was deleted could be held by two at once.
 fn forget_here(state: &Path, site: &SiteId) -> Result<()> {
-    let _only = Lock::take(&site.file(state, "lock"))
-        .context("the site's lock")?
-        .context("this site already has a session")?;
+    let only = Lock::take(&site.file(state, "lock")).context("the site's lock")?;
+    let _only = only.ok_or(super::Busy)?;
     match std::fs::remove_dir_all(site.file(state, "profile")) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             Err(e).context("deleting the site's profile")
@@ -134,8 +150,12 @@ pub fn inside() -> Result<i32> {
     let site = SiteId::parse(&frame()?)?;
     let told = frame()?;
     if told == FORGET {
-        forget_here(&state, &site)?;
-        std::io::stdout().write_all(FORGOTTEN)?;
+        let says = match forget_here(&state, &site) {
+            Ok(()) => FORGOTTEN,
+            Err(e) if e.is::<super::Busy>() => BUSY,
+            Err(e) => return Err(e),
+        };
+        std::io::stdout().write_all(says)?;
         std::io::stdout().flush()?;
         return Ok(0);
     }
@@ -330,7 +350,8 @@ mod tests {
         }
         let there = |s: &SiteId| s.file(state.path(), "profile").exists();
         let held = Lock::take(&one.file(state.path(), "lock")).unwrap();
-        assert!(forget_here(state.path(), &one).is_err(), "a session has it");
+        let e = forget_here(state.path(), &one).unwrap_err();
+        assert!(e.is::<crate::site::Busy>(), "{e:#}");
         assert!(there(&one));
         drop(held);
         forget_here(state.path(), &one).unwrap();
@@ -342,7 +363,13 @@ mod tests {
     #[tokio::test]
     async fn a_site_is_forgotten_only_when_the_service_says_so() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        for (says, done) in [(FORGOTTEN, true), (&b""[..], false), (ENDED_WELL, false)] {
+        let none = Path::new("/nonexistent/unit");
+        for (says, done, busy) in [
+            (FORGOTTEN, true, false),
+            (&b""[..], false, false),
+            (ENDED_WELL, false, false),
+            (BUSY, false, true),
+        ] {
             let dir = tempfile::tempdir().unwrap();
             let at = dir.path().join("s");
             let listener = tokio::net::UnixListener::bind(&at).unwrap();
@@ -355,9 +382,18 @@ mod tests {
                 told
             });
             let site = SiteId::parse("one").unwrap();
-            assert_eq!(forget(&at, &site).await.is_ok(), done, "{says:?}");
+            let went = forget_at(&at, none, &site).await;
+            assert_eq!(went.is_ok(), done, "{says:?}");
+            assert_eq!(went.is_err_and(|e| e.is::<crate::site::Busy>()), busy);
             assert_eq!(&service.await.unwrap(), b"\0\0\0\x03one\0\0\0\x06forget");
         }
+        // Never installed, and installed but not listening, are not the same.
+        let dir = tempfile::tempdir().unwrap();
+        let (socket, unit) = (dir.path().join("none"), dir.path().join("unit"));
+        let site = SiteId::parse("one").unwrap();
+        forget_at(&socket, &unit, &site).await.unwrap();
+        std::fs::write(&unit, b"").unwrap();
+        assert!(forget_at(&socket, &unit, &site).await.is_err());
     }
 
     #[test]

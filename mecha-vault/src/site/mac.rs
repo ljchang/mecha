@@ -84,30 +84,29 @@ impl Disks {
         Ok(())
     }
 
-    /// Forgets every site that is not one of `enrolled`, and says which.
-    pub fn forget_all_but(&self, enrolled: &[String]) -> Result<Vec<String>> {
-        let mut gone = Vec::new();
+    /// Forgets every site that is not one of `enrolled`, and says how each
+    /// went. One that fails stops none of the others.
+    pub fn forget_all_but(&self, enrolled: &[String]) -> Result<Vec<(String, Result<()>)>> {
+        let mut went = Vec::new();
         for found in std::fs::read_dir(&self.sites)? {
             let name = found?.file_name().to_string_lossy().into_owned();
             let Some(id) = name.strip_suffix(".disk") else {
                 continue;
             };
-            if enrolled.iter().any(|e| e == id) {
-                continue;
+            if id != super::view::LOOKING && !enrolled.iter().any(|e| e == id) {
+                let done = SiteId::parse(id).and_then(|id| self.forget(&id));
+                went.push((id.to_string(), done));
             }
-            self.forget(&SiteId::parse(id)?)?;
-            gone.push(id.to_string());
         }
-        Ok(gone)
+        Ok(went)
     }
 
     /// The site's lock, or a refusal while another session holds it. Two
     /// VMs writing one filesystem would destroy it.
     fn only(&self, site: &SiteId) -> Result<Lock> {
         let at = site.file(&self.sites, "lock");
-        Lock::take(&at)
-            .with_context(|| format!("opening {}", at.display()))?
-            .context("this site already has a session")
+        let taken = Lock::take(&at).with_context(|| format!("opening {}", at.display()))?;
+        Ok(taken.ok_or(super::Busy)?)
     }
 
     /// The site's disk, made if there is none, and in either case checked:
@@ -287,7 +286,10 @@ mod tests {
             disks.disk(&id(site)).unwrap();
         }
         let held = disks.only(&id("one")).unwrap();
-        assert!(disks.forget(&id("one")).is_err(), "a session has it");
+        assert!(disks
+            .forget(&id("one"))
+            .unwrap_err()
+            .is::<crate::site::Busy>());
         assert!(there("one"));
         drop(held);
         disks.forget(&id("one")).unwrap();
@@ -295,9 +297,15 @@ mod tests {
         disks.forget(&id("one")).unwrap();
         disks.forget(&id("never")).unwrap();
 
-        let gone = disks.forget_all_but(&["one-more".into()]).unwrap();
-        assert_eq!(gone, ["gone"]);
-        assert!(!there("gone") && there("one-more"));
+        for site in ["held", "looking-"] {
+            disks.disk(&id(site)).unwrap();
+        }
+        let _held = disks.only(&id("held")).unwrap();
+        let mut went = disks.forget_all_but(&["one-more".into()]).unwrap();
+        went.sort_by(|a, b| a.0.cmp(&b.0));
+        let went: Vec<_> = went.iter().map(|(n, d)| (n.as_str(), d.is_ok())).collect();
+        assert_eq!(went, [("gone", true), ("held", false)]);
+        assert!(!there("gone") && there("one-more") && there("looking-"));
     }
 
     #[test]

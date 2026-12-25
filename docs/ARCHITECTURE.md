@@ -4914,7 +4914,8 @@ the vault then runs from boot.
 - **Removing a site signs the vault out of it** (`Lives::forget`,
   `Disks::forget`, `site::linux::forget`). The site leaves the list, its
   browser is closed, and then its profile is deleted. A profile that could
-  not be deleted is named in the answer, never passed over. A Mac's vault
+  not be deleted is named in the answer, never passed over, and a new site
+  of that name is not set up until it is gone. A Mac's vault
   also deletes, as it starts, the disk of every site that is not on the list
   (`Disks::forget_all_but`), and none when the list cannot be read; on Linux
   the profiles are another user's and nothing sweeps them.

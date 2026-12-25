@@ -82,6 +82,19 @@ pub fn browser_policy() -> Value {
     flags::policy()
 }
 
+/// Another session has the site, which passes: the one refusal of its
+/// profile that is worth trying again.
+#[derive(Debug)]
+pub struct Busy;
+
+impl std::fmt::Display for Busy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("this site already has a session")
+    }
+}
+
+impl std::error::Error for Busy {}
+
 /// A file held by one holder at a time, for as long as this lives.
 #[derive(Debug)]
 pub struct Lock(std::fs::File);

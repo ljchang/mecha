@@ -1244,8 +1244,10 @@ async fn a_removed_site_is_forgotten_after_its_browser_has_closed() {
             let tries = log.lock().unwrap().len();
             Box::pin(async move {
                 // Busy at first, as a disk is that is just let go.
-                anyhow::ensure!(!stays && tries > 1, "this site already has a session");
-                Ok(())
+                match !stays && tries > 1 {
+                    true => Ok(()),
+                    false => Err(crate::site::Busy.into()),
+                }
             })
         });
         let site = site_with(tmp.path(), |door| {
@@ -1276,6 +1278,55 @@ async fn a_removed_site_is_forgotten_after_its_browser_has_closed() {
         assert!(asked.iter().all(|a| *a == ("acme".to_string(), true)));
         assert_eq!(looked(&site, &view).await.1["state"], "closed");
     }
+}
+
+/// Setting up a site whose name an earlier one had takes over nothing of
+/// it, and changing a site deletes nothing.
+#[tokio::test]
+async fn a_new_site_starts_with_nothing_of_an_earlier_one_of_its_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let fails = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (log, failing) = (asked.clone(), fails.clone());
+    let forgetter: live::Forgetter = Arc::new(move |name| {
+        log.lock().unwrap().push(name);
+        let fails = failing.load(std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move {
+            anyhow::ensure!(!fails, "the disk is on fire");
+            Ok(())
+        })
+    });
+    let site = site_with(tmp.path(), |door| door.forgetter = Some(forgetter)).await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let new = acme_with("me@example.org", (Value::Null, Value::Null));
+    let (status, said) = site.set_up(&phone, &token, &new, CANARY).await;
+    assert_eq!(status, 409, "{said}");
+    assert!(said.to_string().contains("on fire"), "{said}");
+    let now = site.listing(&token).await;
+    assert_eq!((&now["sites"], &now["entries"]), (&json!([]), &json!([])));
+    assert_eq!(asked.lock().unwrap().len(), 1, "tried again for nothing");
+
+    fails.store(false, std::sync::atomic::Ordering::SeqCst);
+    let (status, said) = site.set_up(&phone, &token, &new, CANARY).await;
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(*asked.lock().unwrap(), ["acme", "acme"]);
+    let now = site.listing(&token).await;
+    let was = (
+        now["sites"][0]["shown"].clone(),
+        now["entries"][0]["shown"].clone(),
+    );
+    let changed = acme_with("other@example.org", was);
+    let (status, said) = site.set_up(&phone, &token, &changed, CANARY).await;
+    assert_eq!(status, 200, "{said}");
+    // Nor by claiming that a site on the list is new.
+    assert_eq!(site.set_up(&phone, &token, &new, CANARY).await.0, 409);
+    assert_eq!(
+        asked.lock().unwrap().len(),
+        2,
+        "a listed site was signed out"
+    );
 }
 
 /// Whoever asks is sent to a page that is there, or told there is none.

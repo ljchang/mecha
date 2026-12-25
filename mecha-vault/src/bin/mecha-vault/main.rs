@@ -844,8 +844,7 @@ fn serve_at(
     let forgetter: Option<mecha_vault::page::live::Forgetter> = Some(Arc::new(|name| {
         Box::pin(async move {
             let id = mecha_vault::site::SiteId::parse(&name)?;
-            let socket = Path::new(mecha_vault::site::linux::SOCKET);
-            mecha_vault::site::linux::forget(socket, &id).await
+            mecha_vault::site::linux::forget(&id).await
         })
     }));
     #[cfg(target_os = "macos")]
@@ -868,15 +867,18 @@ fn serve_at(
                 match &enrolled {
                     Ok(sites) => {
                         let names: Vec<_> = sites.iter().map(|s| s.name.clone()).collect();
-                        match browsers.placed.forget_all_but(&names) {
-                            Ok(gone) if gone.is_empty() => {}
-                            Ok(gone) => eprintln!(
-                                "mecha-vault: deleted what the browser kept of {}, no longer a site",
-                                gone.join(", ")
-                            ),
-                            Err(e) => eprintln!(
-                                "mecha-vault: a removed site's browser data was not deleted: {e:#}"
-                            ),
+                        let went = browsers.placed.forget_all_but(&names);
+                        for (name, done) in went.unwrap_or_else(|e| {
+                            eprintln!("mecha-vault: the sites' folder cannot be read: {e:#}");
+                            Vec::new()
+                        }) {
+                            let is = "is no longer a site; what its browser kept";
+                            match done {
+                                Ok(()) => eprintln!("mecha-vault: {name} {is} was deleted"),
+                                Err(e) => eprintln!(
+                                    "mecha-vault: {name} {is} could not be deleted: {e:#}"
+                                ),
+                            }
                         }
                     }
                     Err(e) => eprintln!("mecha-vault: the sites cannot be read: {e}"),

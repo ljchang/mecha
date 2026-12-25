@@ -431,8 +431,8 @@ function siteCard({ site, says, shown }) {
   card.append(button("Remove", async () => {
     const { left } = await sign({ act: "drop_site", name, shown, password: entry ? entry.shown : null });
     await show();
-    if (left) say(`Removed ${name}. What its browser kept, which may be a sign-in, is still on the vault's disk: ${left}`);
-    else say(`Removed ${name}, and signed the vault out of it.`);
+    if (left) say(`Removed ${name}. What its browser kept, which may be a sign-in, is still on the vault's disk: ${left}`, true);
+    else say(`Removed ${name}, and all its browser kept.`);
   }));
   return card;
 }
