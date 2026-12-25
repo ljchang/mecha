@@ -110,10 +110,10 @@ enum Release {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct Thread {
-    account: String,
-    thread_id: String,
-    message_id: String,
+pub(super) struct Thread {
+    pub(super) account: String,
+    pub(super) thread_id: String,
+    pub(super) message_id: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -121,15 +121,15 @@ pub struct Reply {
     pub from: String,
     days: u64,
     zone: Option<String>,
-    root: PathBuf,
+    pub(super) root: PathBuf,
     pub(super) server: String,
     release: Release,
-    thread: Option<Thread>,
-    answer: Option<String>,
+    pub(super) thread: Option<Thread>,
+    pub(super) answer: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    seen: BTreeSet<String>,
+    pub(super) seen: BTreeSet<String>,
     #[serde(default)]
-    count: usize,
+    pub(super) count: usize,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -178,7 +178,7 @@ impl Reply {
         })
     }
 
-    fn deadline(&self, start: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    pub(super) fn deadline(&self, start: DateTime<Utc>) -> Option<DateTime<Utc>> {
         match &self.zone {
             Some(zone) => working_days(start, zone.parse::<chrono_tz::Tz>().ok()?, self.days),
             None => working_days(start, chrono::Local, self.days),
@@ -217,6 +217,18 @@ impl Reply {
     }
     pub(super) fn rejected(&self) -> bool {
         self.release == Release::Rejected
+    }
+    /// The day as the owner's calendar has it, which is where the deadline
+    /// is counted too.
+    pub(super) fn weekday(&self, at: DateTime<Utc>) -> String {
+        match self
+            .zone
+            .as_ref()
+            .and_then(|z| z.parse::<chrono_tz::Tz>().ok())
+        {
+            Some(zone) => at.with_timezone(&zone).format("%a").to_string(),
+            None => at.format("%a").to_string(),
+        }
     }
     pub fn problem(&self) -> Option<&'static str> {
         match self.release {
@@ -266,6 +278,84 @@ impl Reply {
 }
 
 impl Wait {
+    /// A crash can leave a receipt in the outbox ahead of the item.
+    /// Check the row again before replaying that link or its answer.
+    pub fn request_updates(
+        &self,
+        item: &crate::work_brief::Item,
+    ) -> Result<Vec<crate::work_brief::Act>> {
+        use crate::work_brief::{Act, Thread};
+        let rows = &item.startable()?.people_to_ask;
+        let mut acts = vec![];
+        for e in &self.outreach {
+            let row = rows
+                .iter()
+                .find(|r| r.id == e.request)
+                .context("Unknown request.")?;
+            ensure!(
+                item.item_id == e.item
+                    && row.to.matches(&e.reply.from)
+                    && item.drafts.contains(&e.draft),
+                "The request changed."
+            );
+            if let Some(t) = e.reply.thread.as_ref().filter(|_| e.reply.watching()) {
+                ensure!(
+                    t.account == item.thread.account,
+                    "Wrong account for request."
+                );
+                let thread = Thread {
+                    account: t.account.clone(),
+                    thread_id: t.thread_id.clone(),
+                };
+                acts.push(Act::Outreach {
+                    request_id: e.request.clone(),
+                    thread: thread.clone(),
+                });
+                if let Some(message) = &e.reply.answer {
+                    acts.push(Act::Answer {
+                        thread,
+                        message: message.clone(),
+                    });
+                }
+            }
+            if e.without {
+                acts.push(Act::ProceedWithout(e.request.clone()));
+            }
+        }
+        // Single-request records from before outreach entries.
+        if let Some(r) = self
+            .reply
+            .as_ref()
+            .filter(|_| rows.len() == 1 && item.drafts.contains(&self.what))
+        {
+            let row = &rows[0];
+            if row.to.matches(&r.from) && r.watching() {
+                let t = r.thread.as_ref().context("Missing request thread.")?;
+                ensure!(
+                    t.account == item.thread.account,
+                    "Wrong account for request."
+                );
+                let thread = Thread {
+                    account: t.account.clone(),
+                    thread_id: t.thread_id.clone(),
+                };
+                acts.push(Act::Outreach {
+                    request_id: row.id.clone(),
+                    thread: thread.clone(),
+                });
+                if let Some(message) = &r.answer {
+                    acts.push(Act::Answer {
+                        thread,
+                        message: message.clone(),
+                    });
+                } else if self.go_ahead {
+                    acts.push(Act::ProceedWithout(row.id.clone()));
+                }
+            }
+        }
+        Ok(acts)
+    }
+
     pub fn matched_answer(&self) -> Option<(&str, &str, &str)> {
         let r = self.reply.as_ref()?;
         let t = r.thread.as_ref()?;
@@ -287,7 +377,64 @@ impl Wait {
             Utc::now(),
         )?;
         w.bind_reply(task, Some(route))?;
+        let item = OutboxStore::open(&route.root)?.item(draft)?;
+        let review = item.work_review().context("Missing planned request.")?;
+        w.track_request(review)?;
         Ok(w)
+    }
+
+    fn track_request(&mut self, review: &crate::work_brief::execution::Review) -> Result<()> {
+        let request = review.request.clone().context("Missing request row.")?;
+        let reply = self.reply.take().context("No reply watch.")?;
+        self.outreach.push(Outreach {
+            item: review.item.clone(),
+            request,
+            name: reply.from.clone(),
+            draft: self.what.clone(),
+            reply,
+            since: self.since,
+            deadline: self.deadline,
+            checked: self.checked.clone(),
+            problems: self.problem_checks,
+            without: false,
+            reminder: None,
+            nudged: false,
+            question: None,
+        });
+        Ok(())
+    }
+
+    // Before a deadline needs the new choices, an older planned reply
+    // still polls exactly as saved. Never promote a model's own wait.
+    pub(super) fn legacy_request(&mut self, task: &str, now: DateTime<Utc>) -> Result<()> {
+        if self.kind != Kind::Reply
+            || self.deadline > now
+            || self.observed
+            || self.go_ahead
+            || self.question.is_some()
+        {
+            return Ok(());
+        }
+        if let Some(reply) = self.reply.as_ref().filter(|r| r.watching() && r.count == 0) {
+            let draft = OutboxStore::at(reply.root.clone())
+                .item_exact(&self.what)?
+                .context("Missing original mail draft.")?;
+            if let Some(review) = draft
+                .work_review()
+                .filter(|r| r.request.is_some() && draft.author() == Author::Harness)
+            {
+                ensure!(
+                    draft.session_id.as_ref() == Some(&self.session)
+                        && draft
+                            .task_mail
+                            .as_ref()
+                            .is_some_and(|m| m.task == task && m.server == reply.server),
+                    "Wrong request task."
+                );
+                self.track_request(review)?;
+            }
+        }
+        Ok(())
     }
     pub(crate) fn bind_reply(&mut self, task: &str, route: Option<&MailRoute>) -> Result<()> {
         let Some(reply) = &mut self.reply else {
@@ -324,12 +471,113 @@ impl Wait {
         if !self.open() || self.go_ahead {
             return;
         }
-        let Some(r) = &mut self.reply else { return };
+        if let Some(r) = &mut self.reply {
+            r.refresh(
+                &self.what,
+                task,
+                &self.session,
+                &mut self.since,
+                &mut self.deadline,
+            );
+        }
+        for e in &mut self.outreach {
+            e.reply
+                .refresh(&e.draft, task, &self.session, &mut e.since, &mut e.deadline);
+        }
+        self.summarize();
+    }
+
+    pub async fn read_arrivals(
+        &self,
+        clients: &[std::sync::Arc<crate::mcp::McpClient>],
+    ) -> PollOutcome {
+        if let Some(r) = &self.reply {
+            return r.read(self.since, clients).await.map(Sample::Arrivals);
+        }
+        let rows = futures::future::join_all(
+            self.outreach
+                .iter()
+                .filter(|e| e.poll())
+                .map(|e| async move { (e.draft.clone(), e.reply.read(e.since, clients).await) }),
+        )
+        .await;
+        Ok(Sample::Outreach(rows.into_iter().collect()))
+    }
+
+    pub(super) fn sample_reply(&mut self, sample: PollOutcome, now: DateTime<Utc>) -> Vec<String> {
+        self.taint.merge(crate::agent::unknown_taint());
+        let mut answered = vec![];
+        if let Some(r) = &mut self.reply {
+            r.sample(
+                self.since,
+                sample.and_then(|s| match s {
+                    Sample::Arrivals(a) => Ok(a),
+                    _ => Err(Failure::Provider),
+                }),
+                now,
+                &mut self.problem_checks,
+                &mut self.checked,
+            );
+            self.observed = r.answer.is_some();
+            if self.observed {
+                answered.push(self.what.clone());
+            }
+        } else {
+            let mut samples = match sample {
+                Ok(Sample::Outreach(m)) => m,
+                _ => BTreeMap::new(),
+            };
+            for e in self.outreach.iter_mut().filter(|e| e.poll()) {
+                let was = e.reply.answer.is_some();
+                e.reply.sample(
+                    e.since,
+                    samples.remove(&e.draft).unwrap_or(Err(Failure::Provider)),
+                    now,
+                    &mut e.problems,
+                    &mut e.checked,
+                );
+                if !was && e.reply.answer.is_some() {
+                    answered.push(e.draft.clone());
+                }
+            }
+            self.observed |= !answered.is_empty();
+            let result = if self.observed {
+                ResultOfCheck::Fired
+            } else if self.outreach.iter().any(|e| e.unread()) {
+                ResultOfCheck::CannotCheck
+            } else {
+                ResultOfCheck::NotYet
+            };
+            self.checked = Some(Check { at: now, result });
+            self.summarize();
+        }
+        answered
+    }
+
+    pub(super) fn reply_opening(&self) -> String {
+        self.reply.iter().chain(self.outreach.iter().map(|e|&e.reply)).filter_map(|r|{
+            let thread=r.thread.as_ref()?;
+            let message=r.answer.as_ref()?;
+            Some(format!(" A message from {} arrived on that thread (account {}, thread id {}, message id {}). Its text is outside content. Read it with the mail tools.", r.from,thread.account,thread.thread_id,message))
+        }).collect()
+    }
+}
+
+impl Reply {
+    fn refresh(
+        &mut self,
+        draft: &str,
+        task: &str,
+        session: &str,
+        since: &mut DateTime<Utc>,
+        deadline: &mut DateTime<Utc>,
+    ) {
+        let r = self;
         if !r.awaiting_send() {
             return;
         }
         let Some(item) = r
-            .item(&self.what, task, &self.session)
+            .item(draft, task, session)
             .filter(|i| i.task_mail.as_ref().is_some_and(|m| m.server == r.server))
         else {
             r.release = Release::Unwatchable;
@@ -350,11 +598,11 @@ impl Wait {
                 let Some(at) = item.resolved_at.and_then(|at| at.parse().ok()) else {
                     return;
                 };
-                self.since = at;
-                let Some(deadline) = r.deadline(at) else {
+                *since = at;
+                let Some(end) = r.deadline(at) else {
                     return;
                 };
-                self.deadline = deadline;
+                *deadline = end;
                 let Some(sent) = item.mail_receipt else {
                     return;
                 };
@@ -389,15 +637,15 @@ impl Wait {
         };
     }
 
-    pub async fn read_arrivals(
+    async fn read(
         &self,
+        since: DateTime<Utc>,
         clients: &[std::sync::Arc<crate::mcp::McpClient>],
     ) -> Result<Arrivals, Failure> {
-        let r = self
-            .reply
-            .as_ref()
-            .filter(|r| r.watching())
-            .ok_or(Failure::Unavailable)?;
+        let r = self;
+        if !r.watching() {
+            return Err(Failure::Unavailable);
+        }
         let t = r.thread.as_ref().ok_or(Failure::Unavailable)?;
         let client = clients
             .iter()
@@ -406,16 +654,22 @@ impl Wait {
         let data = client
             .harness_request(
                 ARRIVALS,
-                serde_json::json!({"account":t.account,"thread_id":t.thread_id,"after":self.since}),
+                serde_json::json!({"account":t.account,"thread_id":t.thread_id,"after":since}),
             )
             .await
             .map_err(|_| Failure::Provider)?;
         serde_json::from_value(data).map_err(|_| Failure::Provider)
     }
 
-    pub(super) fn sample_reply(&mut self, sample: Result<Arrivals, Failure>, now: DateTime<Utc>) {
-        self.taint.merge(crate::agent::unknown_taint());
-        let Some(r) = self.reply.as_mut() else { return };
+    fn sample(
+        &mut self,
+        since: DateTime<Utc>,
+        sample: Result<Arrivals, Failure>,
+        now: DateTime<Utc>,
+        problems: &mut u8,
+        checked: &mut Option<Check>,
+    ) {
+        let r = self;
         let Some(t) = r.thread.as_ref() else { return };
         let valid = sample.ok().filter(|a| {
             a.account == t.account
@@ -427,7 +681,7 @@ impl Wait {
                 })
         });
         let result = if let Some(a) = valid {
-            self.problem_checks = 0;
+            *problems = 0;
             for m in a.messages {
                 let id = match m {
                     Arrival::Other { other_id } => other_id,
@@ -437,13 +691,18 @@ impl Wait {
                         automatic,
                         received,
                     } => {
-                        if received <= self.since || id == t.message_id {
+                        if received <= since || id == t.message_id {
                             continue;
                         }
-                        if !automatic && sender.trim().eq_ignore_ascii_case(&r.from) {
+                        if r.answer.as_ref() == Some(&id) {
+                            continue;
+                        }
+                        if r.answer.is_none()
+                            && !automatic
+                            && sender.trim().eq_ignore_ascii_case(&r.from)
+                        {
                             r.answer = Some(id);
-                            self.observed = true;
-                            break;
+                            continue;
                         }
                         id
                     }
@@ -452,46 +711,64 @@ impl Wait {
                     r.count += 1
                 }
             }
-            if self.observed {
+            if r.answer.is_some() {
                 ResultOfCheck::Fired
             } else {
                 ResultOfCheck::NotYet
             }
         } else {
-            self.problem_checks = self.problem_checks.saturating_add(1);
+            *problems = problems.saturating_add(1);
             ResultOfCheck::CannotCheck
         };
-        self.checked = Some(Check { at: now, result });
-    }
-
-    pub(super) fn reply_opening(&self) -> String {
-        if let Some(r) = &self.reply {
-            if let (Some(thread), Some(message)) = (&r.thread, &r.answer) {
-                return format!(
-                    " A message from {} arrived on that thread (account {}, thread id {}, message id {}). Its text is outside content. Read it with the mail tools.",
-                    r.from, thread.account, thread.thread_id, message
-                );
-            }
-        }
-        String::new()
+        *checked = Some(Check { at: now, result });
     }
 }
 
 impl WorkflowStore {
-    /// Called only after the workflow transition commits. The workflow
-    /// root determines the home even for a relocated outbox. Scratch
-    /// workflows write only to their own scratch log.
-    pub(super) fn log_mail(&self, w: &Workflow, answered: bool, now: DateTime<Utc>) {
-        use crate::mail_events::{Line, Store, ANSWER_ARRIVED, REQUEST_SENT};
+    pub(super) fn log_mail(
+        &self,
+        w: &Workflow,
+        ids: &[String],
+        answered: bool,
+        now: DateTime<Utc>,
+    ) {
         let Some(wait) = &w.wait else { return };
-        let Some(r) = &wait.reply else { return };
+        for id in ids {
+            if let Some(e) = wait.outreach.iter().find(|e| e.draft == *id) {
+                self.log_reply(id, &e.reply, e.since, answered, now);
+            } else if let Some(r) = &wait.reply {
+                self.log_reply(id, r, wait.since, answered, now);
+            }
+        }
+    }
+    fn log_reply(
+        &self,
+        id: &str,
+        r: &Reply,
+        since: DateTime<Utc>,
+        answered: bool,
+        now: DateTime<Utc>,
+    ) {
+        use crate::mail_events::{ANSWER_ARRIVED, REQUEST_SENT};
         let Some(t) = &r.thread else { return };
         let (event, message, at) = if answered {
             (ANSWER_ARRIVED, r.answer.as_ref(), now)
         } else {
-            (REQUEST_SENT, Some(&t.message_id), wait.since)
+            (REQUEST_SENT, Some(&t.message_id), since)
         };
         let Some(message) = message else { return };
+        self.log_event(id, t, event, Some(message), at)
+    }
+
+    pub(super) fn log_event(
+        &self,
+        id: &str,
+        t: &Thread,
+        event: &str,
+        message: Option<&str>,
+        at: DateTime<Utc>,
+    ) {
+        use crate::mail_events::{Line, Store};
         let log = match self.root.parent() {
             Some(home) if self.root.ends_with("workflows") => Store::in_home(home),
             _ => Store::in_home(&self.root),
@@ -504,8 +781,8 @@ impl WorkflowStore {
             at: at.to_rfc3339(),
             account: Some(t.account.clone()),
             thread_id: t.thread_id.clone(),
-            message_id: Some(message.clone()),
-            outbox_item: Some(wait.what.clone()),
+            message_id: message.map(String::from),
+            outbox_item: Some(id.to_owned()),
             arrived_at: None,
             bucket: None,
             rule: None,
@@ -516,7 +793,7 @@ impl WorkflowStore {
             edited: false,
         };
         if let Err(e) = log.append(&[line]) {
-            tracing::warn!("Could not record {event} for task {}: {e:#}", w.id)
+            tracing::warn!("Could not record {event} for draft {id}: {e:#}")
         }
     }
 }
@@ -789,6 +1066,7 @@ mod tests {
     fn planned_mail_wakes_only_for_the_address_on_its_receipt() {
         let mut c = Case::new("mail_send");
         let review = crate::work_brief::execution::Review {
+            reminder: None,
             item: "fern".into(),
             request: Some("room".into()),
             done_when: None,
@@ -977,5 +1255,589 @@ mod tests {
             .saved()
             .opening(&mut Taint::default())
             .contains("could not be checked"));
+    }
+
+    #[test]
+    fn several_requests_cannot_disappear_on_load() {
+        let mut c = Case::new("mail_send");
+        c.park();
+        c.send(Some(TARGET));
+        let mut wire = serde_json::to_value(c.saved()).unwrap();
+        // This is the old shape, with the draft and clock on the wait.
+        wire.as_object_mut().unwrap().remove("outreach");
+        let legacy: Wait = serde_json::from_value(wire.clone()).unwrap();
+        assert!(legacy.due_at().is_some());
+        let reply = wire.as_object_mut().unwrap().remove("reply").unwrap();
+        wire["outreach"] = json!([{"item":"elm","request":"a","draft":c.id,"name":"Ana","reply":reply,"since":c.now,"deadline":c.now,"problems":0,"without":false}]);
+        let mut stored = serde_json::to_value(c.row()).unwrap();
+        stored["wait"] = wire;
+        let path = c.dir.join("workflows").join(format!("{TASK}.json"));
+        std::fs::write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
+        assert!(c.saved().line().contains("Waiting for Ana since"));
+        stored["wait"]["outreach"][0]["reply"]["release"] = json!("future");
+        std::fs::write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
+        assert!(c.saved().due_at().is_none());
+        assert!(c.saved().line().contains("Check"));
+        stored["wait"]["outreach"][0]["reply"] = json!({});
+        std::fs::write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
+        assert_eq!(c.store.readable().unwrap().1.len(), 1);
+    }
+
+    fn group(n: usize) -> Case {
+        use crate::work_brief::execution::Review;
+        let mut c = Case::new("mail_send");
+        let run = c
+            .store
+            .start_task(TASK, "Check", "chat", &c.dir, StartedBy::Owner, c.now)
+            .unwrap();
+        for i in 0..n {
+            let name = [
+                "Ana", "Bo", "Cy", "Di", "El", "Fe", "Gi", "Hu", "Io", "Jo", "Ki", "Lu",
+            ][i];
+            let to = format!("{name}@example.test");
+            let draft=c.out.stage_as(Author::Harness,"mail_send",OutboxKind::Message,
+                json!({"to":to,"account":"work","subject":"Room","body_markdown":"Which room?"}),
+                crate::agent::unknown_taint(),Provenance{session_id:Some("chat".into()),..Default::default()},None,
+                Some(TaskMail{task:TASK.into(),server:"mail".into(),work:Some(Review {reminder:None,
+                    item:"fern".into(),request:Some(name.into()),done_when:None,allowed:vec![to.clone()],outside:vec![],blanks:vec![],located:vec![]
+                })})).unwrap();
+            let mut next = Wait::planned_request(TASK, "chat", &c.route, &draft.id, &to).unwrap();
+            next.name_request(name);
+            c.store.update(TASK, |w| w.set_wait(next)).unwrap();
+            c.out.begin_delivery(&draft.id).unwrap();
+            c.out
+                .resolve_with_receipt(
+                    &draft.id,
+                    "sent",
+                    None,
+                    None,
+                    Actor::Owner,
+                    Some(MailReceipt {
+                        account: "work".into(),
+                        thread_id: format!("thread{i}"),
+                        message_id: format!("out{i}"),
+                        recipients: vec![to],
+                    }),
+                )
+                .unwrap();
+        }
+        c.now = Utc::now();
+        c.store
+            .finish_task(TASK, run.run_id(), false, vec![], vec![], c.now)
+            .unwrap();
+        assert!(c.pass().is_none());
+        c
+    }
+
+    impl Case {
+        fn scan(&mut self, answers: &[usize], other: bool) -> Option<Claim> {
+            self.now += CHECK_INTERVAL;
+            let at = self.now - CHECK_INTERVAL - Duration::seconds(1);
+            let at = at.max(self.saved().since + Duration::seconds(1));
+            let token = self
+                .store
+                .reserve_check(&self.row(), &Self::board(), self.now)
+                .unwrap()
+                .unwrap();
+            let rows=self.saved().outreach.iter().enumerate().map(|(i,e)|{
+                let mut mail=vec![];
+                if answers.contains(&i){
+                    mail.push(json!({"id":format!("a{i}"),"sender":e.reply.from,"automatic":false,"received":at}));
+                }
+                if other {
+                    mail.push(json!({"id":"auto","sender":e.reply.from,"automatic":true,"received":at}));
+                    mail.push(json!({"id":"someone","sender":"other@example.test","automatic":false,"received":at}));
+                }
+                (e.draft.clone(),Ok(serde_json::from_value(json!({"account":"work","thread_id":format!("thread{i}"),"messages":mail})).unwrap()))
+            }).collect();
+            let wire = serde_json::to_value(Sample::Outreach(rows)).unwrap();
+            self.store
+                .finish_poll(
+                    TASK,
+                    &token,
+                    self.now,
+                    Some(Ok(serde_json::from_value(wire).unwrap())),
+                )
+                .unwrap();
+            self.pass()
+        }
+        fn consume(&mut self, claim: Claim) {
+            assert!(self.pass().is_none());
+            let run = self
+                .store
+                .start_task(
+                    TASK,
+                    "Check",
+                    "chat",
+                    &self.dir,
+                    StartedBy::FollowUp,
+                    self.now,
+                )
+                .unwrap();
+            self.store
+                .begin_wake(TASK, run.run_id(), &claim.token, self.now)
+                .unwrap();
+            assert!(self
+                .store
+                .begin_wake(TASK, run.run_id(), &claim.token, self.now)
+                .is_err());
+            self.now += CHECK_INTERVAL;
+            assert!(self
+                .store
+                .reserve_check(&self.row(), &Self::board(), self.now)
+                .unwrap()
+                .is_none());
+            self.store
+                .finish_task(TASK, run.run_id(), false, vec![], vec![], self.now)
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn several_requests_batch_answers_and_pick_up_mail_received_during_the_run() {
+        let mut c = group(3);
+        assert!(c
+            .saved()
+            .line()
+            .starts_with("Waiting for Ana, Bo and Cy since "));
+        let deadline = c.saved().outreach[2].deadline;
+        let claim = c.scan(&[0, 1], false).unwrap();
+        let opening = c.saved().opening(&mut Taint::default());
+        for id in ["a0", "a1"] {
+            assert!(opening.contains(id));
+        }
+        c.consume(claim);
+        assert_eq!(c.row().state, "waiting");
+        assert_eq!(c.saved().outreach[2].deadline, deadline);
+        assert_eq!(c.saved().line(), "Ana and Bo answered. Waiting for Cy.");
+        let claim = c.scan(&[0, 1, 2], false).unwrap();
+        c.consume(claim);
+        assert!(!c.row().waiting());
+        let events = crate::mail_events::Store::in_home(&c.dir).load().unwrap();
+        assert_eq!(events.lines.len(), 6);
+    }
+
+    #[test]
+    fn several_requests_allow_all_twelve_wakes() {
+        let mut c = group(12);
+        for i in 0..12 {
+            let claim = c.scan(&[i], false).unwrap();
+            c.consume(claim);
+        }
+        assert_eq!(c.rings, 0);
+    }
+
+    #[test]
+    fn several_requests_keep_one_ask_per_thread_and_cancel_together() {
+        for outside in [true, false] {
+            let mut c = group(2);
+            assert!(c.scan(&[], true).is_none());
+            assert!(c.scan(&[], true).is_none());
+            assert_eq!(c.questions.open_items().unwrap().len(), 2);
+            assert_eq!(c.rings, 2);
+            let board = if outside {
+                json!({"items":[{"id":TASK,"status":"done"}]})
+            } else {
+                c.store
+                    .update(TASK, |w| {
+                        w.cancel_wait();
+                        Ok(())
+                    })
+                    .unwrap();
+                Case::board()
+            };
+            c.store
+                .check_wait(&c.row(), &c.questions, &board, c.now, true, |_| panic!())
+                .unwrap();
+            assert!(c.questions.open_items().unwrap().is_empty());
+            assert!(c.saved().due_at().is_none());
+        }
+    }
+
+    #[test]
+    fn several_requests_deadline_decision_belongs_to_the_people_shown() {
+        for answer in [KEEP, CONTINUE, STOP] {
+            let mut c = group(2);
+            let later = c.saved().outreach[1].deadline;
+            c.store
+                .update(TASK, |w| {
+                    w.wait.as_mut().unwrap().outreach[0].deadline = c.now;
+                    Ok(())
+                })
+                .unwrap();
+            assert!(c.pass().is_none());
+            let q = c.ask();
+            assert!(q.question.contains("Ana") && !q.question.contains("Bo"));
+            c.store
+                .answer_wait(&c.questions, &q.id, answer, c.now)
+                .unwrap();
+            assert_eq!(c.saved().outreach[1].deadline, later);
+            if answer == CONTINUE {
+                let claim = c.pass().unwrap();
+                c.consume(claim);
+                assert!(c.row().waiting());
+            } else if answer == KEEP {
+                assert!(c.saved().outreach[0].deadline > c.now);
+            } else {
+                assert!(!c.row().waiting());
+            }
+        }
+    }
+
+    #[test]
+    fn several_requests_ask_for_a_second_answer_but_never_spend_another_wake() {
+        let mut c = group(2);
+        let claim = c.scan(&[0], false).unwrap();
+        c.consume(claim);
+        for _ in 0..2 {
+            c.now += CHECK_INTERVAL;
+            let token = c
+                .store
+                .reserve_check(&c.row(), &Case::board(), c.now)
+                .unwrap()
+                .unwrap();
+            let rows=c.saved().outreach.iter().enumerate().map(|(i,e)|{
+                let messages=if i==0 {json!([{"sender":e.reply.from,"automatic":false,"id":"second","received":c.now}])} else {json!([])};
+                (e.draft.clone(),Ok(serde_json::from_value(json!({"account":"work","thread_id":format!("thread{i}"),"messages":messages})).unwrap()))
+            }).collect();
+            c.store
+                .finish_poll(TASK, &token, c.now, Some(Ok(Sample::Outreach(rows))))
+                .unwrap();
+            assert!(c.pass().is_none());
+        }
+        assert_eq!(c.rings, 1);
+        assert_eq!(c.saved().outreach[0].reply.answer.as_deref(), Some("a0"));
+        let q = c.ask();
+        assert!(q.question.contains("Ana"));
+        c.store
+            .answer_wait(&c.questions, &q.id, KEEP, c.now)
+            .unwrap();
+        assert!(c.pass().is_none());
+        assert!(c.questions.open_items().unwrap().is_empty());
+    }
+
+    #[test]
+    fn several_requests_wrong_pointer_or_unreadable_peer_cannot_hide_an_answer() {
+        let mut c = group(3);
+        c.now += CHECK_INTERVAL;
+        let token = c
+            .store
+            .reserve_check(&c.row(), &Case::board(), c.now)
+            .unwrap()
+            .unwrap();
+        let rows=c.saved().outreach.iter().enumerate().map(|(i,e)|{
+            let messages=json!([{"sender":e.reply.from,"automatic":false,"id":format!("id{i}"),"received":c.now}]);
+            (e.draft.clone(), if i==1 {Err(Failure::Provider)} else {Ok(serde_json::from_value(json!({"account":"work","thread_id":"thread2","messages":messages})).unwrap())})
+        }).collect();
+        c.store
+            .finish_poll(TASK, &token, c.now, Some(Ok(Sample::Outreach(rows))))
+            .unwrap();
+        let claim = c.pass().unwrap();
+        c.consume(claim);
+        let w = c.saved();
+        assert_eq!(w.line(), "Cy answered. Waiting for Ana and Bo.");
+        assert!(w.outreach[0].unread() && w.outreach[1].unread());
+        assert!(w.outreach[2].reply.answer.is_some());
+    }
+
+    #[test]
+    fn reminder_is_staged_once_per_silent_person_and_rejection_asks_again() {
+        let mut c = group(3);
+        let claim = c.scan(&[1], false).unwrap();
+        c.consume(claim);
+        c.store
+            .update(TASK, |w| {
+                for e in &mut w.wait.as_mut().unwrap().outreach {
+                    e.deadline = c.now;
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(c.scan(&[1], false).is_none());
+        let q = c.ask();
+        assert!(q.options.iter().any(|s| s == "Draft a reminder"));
+        let before = c.saved();
+        c.store
+            .answer_wait(&c.questions, &q.id, "Draft a reminder", c.now)
+            .unwrap();
+        // Reopen the same durable decision after a lost workflow write.
+        c.store
+            .update(TASK, |w| {
+                w.wait = Some(before);
+                Ok(())
+            })
+            .unwrap();
+        assert!(c.pass().is_none());
+        assert!(c.saved().pending_reminder(&c.out).unwrap().is_some());
+        assert!(c.pass().is_none());
+        let drafts: Vec<_> = c
+            .out
+            .items_strict()
+            .unwrap()
+            .into_iter()
+            .filter(|d| d.tool == "mail_reply")
+            .collect();
+        assert_eq!(drafts.len(), 2);
+        assert!(c.questions.open_items().unwrap().is_empty());
+        for d in &drafts {
+            assert_eq!(d.author(), Author::Harness);
+            assert_eq!(d.status, "pending");
+            assert!(d.delivery_attempts.is_empty());
+            let (i, to) = match d.args["thread_id"].as_str().unwrap() {
+                "thread0" => (0, "Ana@example.test"),
+                "thread2" => (2, "Cy@example.test"),
+                _ => panic!("wrong thread"),
+            };
+            assert_eq!(
+                d.args,
+                json!({"account":"work","thread_id":format!("thread{i}"),"message_id":format!("out{i}"),
+                "reply_all":false,"from_only":false,"body_markdown":"Hello,\n\nI wanted to check whether you had a chance to look at my message below. Thank you."})
+            );
+            let review = d.work_review().unwrap();
+            let held = json!({"to":[to],"cc":[]});
+            review.check(d, Some(&held), &[]).unwrap();
+            for list in [
+                None,
+                Some(json!({"to":["extra@example.test"]})),
+                Some(json!({"to":[to],"cc":["extra@example.test"]})),
+            ] {
+                assert!(review
+                    .check(d, list.as_ref(), &["extra@example.test".into()])
+                    .is_err());
+            }
+            for (k, value) in [
+                ("body_markdown", json!("changed")),
+                ("reply_all", json!(true)),
+                ("bcc", json!("extra@example.test")),
+                ("message_id", json!("new")),
+            ] {
+                let mut edited = d.clone();
+                edited.args[k] = value;
+                assert!(review.check(&edited, Some(&held), &[]).is_err());
+            }
+            let mut changed = d.clone();
+            changed.args_before["thread_id"] = json!("moved");
+            assert!(review.check(&changed, Some(&held), &[]).is_err());
+            changed.args["thread_id"] = json!("moved");
+            changed.args["body_markdown"] = json!("changed");
+            changed.args_before = changed.args.clone();
+            assert!(review.check(&changed, Some(&held), &[]).is_err());
+            if i == 0 {
+                c.out
+                    .resolve(&d.id, "rejected", None, Actor::Owner)
+                    .unwrap();
+            } else {
+                c.out.begin_delivery(&d.id).unwrap();
+                c.out
+                    .resolve_with_receipt(
+                        &d.id,
+                        "sent",
+                        None,
+                        None,
+                        Actor::Owner,
+                        Some(MailReceipt {
+                            account: "work".into(),
+                            thread_id: "thread2".into(),
+                            message_id: "again".into(),
+                            recipients: vec![to.into()],
+                        }),
+                    )
+                    .unwrap();
+            }
+        }
+        c.pass();
+        assert!(c.saved().outreach[2].deadline > c.now);
+        assert_eq!(
+            c.saved().outreach[2]
+                .reply
+                .thread
+                .as_ref()
+                .unwrap()
+                .thread_id,
+            "thread2"
+        );
+        let q = c.ask();
+        assert!(q.question.contains("Ana") && !q.question.contains("Cy"));
+        assert!(q.options.iter().any(|s| s == "Draft a reminder"));
+        c.store
+            .answer_wait(&c.questions, &q.id, CONTINUE, c.now)
+            .unwrap();
+        let claim = c.pass().unwrap();
+        c.consume(claim);
+        c.now += Duration::days(10);
+        c.scan(&[], false);
+        let q = c.ask();
+        assert!(q.question.contains("Cy") && !q.options.iter().any(|s| s == "Draft a reminder"));
+    }
+
+    #[test]
+    fn reminder_review_does_not_hold_up_an_answer() {
+        let mut c = group(1);
+        c.now += Duration::days(10);
+        c.scan(&[], false);
+        let q = c.ask();
+        c.store
+            .answer_wait(&c.questions, &q.id, REMIND, c.now)
+            .unwrap();
+        let claim = c.scan(&[0], false).unwrap();
+        c.consume(claim);
+        assert!(!c.row().waiting());
+        assert!(c
+            .out
+            .items_strict()
+            .unwrap()
+            .iter()
+            .any(|d| d.tool == "mail_reply" && d.delivery_attempts.is_empty()));
+    }
+    #[test]
+    fn a_reminder_draft_that_is_gone_does_not_hold_up_an_answer() {
+        let mut c = group(2);
+        c.now += Duration::days(10);
+        c.scan(&[], false);
+        let q = c.ask();
+        c.store
+            .answer_wait(&c.questions, &q.id, REMIND, c.now)
+            .unwrap();
+        for d in c.out.items_strict().unwrap() {
+            if d.tool == "mail_reply" {
+                std::fs::remove_file(c.out.root().join(format!("{}.json", d.id))).unwrap();
+            }
+        }
+        // Asked again, and offered no second reminder: the first may have gone.
+        assert!(c.scan(&[], false).is_none());
+        assert!(!c.ask().options.iter().any(|s| s == REMIND));
+        assert!(c.scan(&[0], false).is_some());
+    }
+
+    /// The answer is on disk before the reminder is staged, and is replayed
+    /// every pass, so a request draft that is gone must not end the wait.
+    #[test]
+    fn a_reminder_that_cannot_be_drafted_does_not_hold_up_an_answer() {
+        let mut c = group(2);
+        c.now += Duration::days(10);
+        c.scan(&[], false);
+        let q = c.ask();
+        let first = c.saved().outreach[0].draft.clone();
+        std::fs::remove_file(c.out.root().join(format!("{first}.json"))).unwrap();
+        c.store
+            .answer_wait(&c.questions, &q.id, REMIND, c.now)
+            .unwrap();
+        assert!(c.saved().outreach[0].reminder.is_none());
+        assert!(c.saved().outreach[1].reminder.is_some());
+        assert!(c.pass().is_none());
+        let q = c.ask();
+        assert!(q.question.contains("Ana") && !q.question.contains("Bo"));
+        assert!(!q.options.iter().any(|s| s == REMIND));
+        assert!(c.scan(&[0], false).is_some());
+    }
+
+    /// Ten refused starts name nobody, so the question offers only what the
+    /// wait can do: go on waiting, each request on its own clock, or stop.
+    #[test]
+    fn a_question_that_names_nobody_offers_no_way_on_without_them() {
+        let mut c = group(2);
+        let clocks =
+            |c: &Case| -> Vec<_> { c.saved().outreach.iter().map(|e| e.deadline).collect() };
+        let before = clocks(&c);
+        c.store
+            .update(TASK, |w| {
+                w.wait.as_mut().unwrap().refusals = MAX_REFUSALS;
+                Ok(())
+            })
+            .unwrap();
+        assert!(c.pass().is_none());
+        let q = c.ask();
+        assert_eq!(q.options, [KEEP, STOP]);
+        assert!(!q.question.contains("You chose"), "{}", q.question);
+        c.store
+            .answer_wait(&c.questions, &q.id, KEEP, c.now)
+            .unwrap();
+        assert!(c.pass().is_none());
+        assert!(c.questions.open_items().unwrap().is_empty());
+        assert_eq!(clocks(&c), before);
+        assert!(c.scan(&[0], false).is_some());
+    }
+
+    /// An ordinary wait on one reply, whose draft has gone from the outbox.
+    #[test]
+    fn a_missing_original_draft_does_not_silence_the_deadline() {
+        let mut c = Case::new("mail_send");
+        c.park();
+        c.send(Some(TARGET));
+        c.pass();
+        std::fs::remove_file(c.out.root().join(format!("{}.json", c.id))).unwrap();
+        c.now += Duration::days(10);
+        assert!(c.pass().is_none());
+        assert!(c.ask().question.contains("What should happen next?"));
+    }
+
+    #[test]
+    fn a_waiting_line_names_the_owners_day() {
+        let c = group(1);
+        c.store
+            .update(TASK, |w| {
+                let wait = w.wait.as_mut().unwrap();
+                wait.outreach[0].reply.zone = Some("America/New_York".into());
+                wait.since = "2026-12-24T02:00:00Z".parse().unwrap();
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(c.saved().line(), "Waiting for Ana since Wed");
+    }
+
+    #[test]
+    fn going_on_without_the_last_person_leaves_nobody_to_name_or_ask_about() {
+        let mut c = group(1);
+        c.now += Duration::days(10);
+        c.scan(&[], false);
+        let q = c.ask();
+        c.store
+            .update(TASK, |w| {
+                w.wait.as_mut().unwrap().outreach[0].reply.count = 2;
+                Ok(())
+            })
+            .unwrap();
+        c.store
+            .answer_wait(&c.questions, &q.id, CONTINUE, c.now)
+            .unwrap();
+        assert_eq!(c.saved().people(), None);
+        assert_eq!(c.saved().line(), "Going on without an answer.");
+        assert!(c.pass().is_some());
+        assert!(c.questions.open_items().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_idle_pass_over_several_requests_writes_nothing() {
+        let mut c = group(3);
+        c.scan(&[], false);
+        let path = c.dir.join("workflows").join(format!("{TASK}.json"));
+        let at = || std::fs::metadata(&path).unwrap().modified().unwrap();
+        let before = at();
+        assert!(c.pass().is_none());
+        assert_eq!(at(), before);
+    }
+
+    #[test]
+    fn reminder_also_follows_an_old_single_request_receipt() {
+        let mut c = group(1);
+        c.store
+            .update(TASK, |w| {
+                let wait = w.wait.as_mut().unwrap();
+                wait.reply = Some(wait.outreach.pop().unwrap().reply);
+                wait.deadline = c.now;
+                wait.checked = Some(Check {
+                    at: c.now,
+                    result: ResultOfCheck::NotYet,
+                });
+                Ok(())
+            })
+            .unwrap();
+        assert!(c.pass().is_none());
+        let q = c.ask();
+        assert!(q.options.iter().any(|o| o == REMIND));
+        c.store
+            .answer_wait(&c.questions, &q.id, REMIND, c.now)
+            .unwrap();
+        assert!(c.saved().pending_reminder(&c.out).unwrap().is_some());
     }
 }

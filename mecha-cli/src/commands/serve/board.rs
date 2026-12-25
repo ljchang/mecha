@@ -803,10 +803,17 @@ pub(super) async fn start_brief(
     state: &super::WebState,
     task: &str,
     version: &str,
+    session: Option<&str>,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(task_id_ok(task), "Invalid task id.");
-    super::chat::release_for_task_run(state, task, None).await?;
-    let mut argv = work_argv(task, Continue::Fresh, None, false);
+    anyhow::ensure!(session.is_none_or(task_id_ok), "Invalid session.");
+    super::chat::release_for_task_run(state, task, session).await?;
+    let mut argv = work_argv(
+        task,
+        session.map_or(Continue::Fresh, Continue::PickedUp),
+        None,
+        false,
+    );
     argv.push(format!("--start-brief={version}"));
     match spawn_task_run(task, &argv).await? {
         super::mail::Start::Started => Ok(()),

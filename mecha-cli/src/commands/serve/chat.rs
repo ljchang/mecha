@@ -5904,9 +5904,7 @@ fn begin_turn(
             let chat = kept.meta.id.clone();
             recall.refresh_once_for(&chat);
             if !asked.trim().is_empty() {
-                let mut input = spans::delivery_input(&asked);
-                input["conversation"] = serde_json::json!(chat);
-                input["clean"] = serde_json::json!(true);
+                let input = spans::from_the_door(spans::delivery_input(&asked), &chat);
                 // Under a deadline: the turn does not wait on a slow
                 // embeddings server. Late or failed, nothing is handed
                 // over before this turn, and the log says which.
@@ -5916,7 +5914,7 @@ fn begin_turn(
                 // asked: a chat that was told nothing is left as it was,
                 // as corrections leaves it. The tool declares private data
                 // for what it may return, and the dispatch arms on that.
-                let unasked = conversation.taint;
+                let taint_before = conversation.taint;
                 let found = tokio::time::timeout(
                     RECALL_DEADLINE,
                     agent.dispatch_one(&cx, &mut conversation, spans::NAME, input, &None),
@@ -5924,7 +5922,7 @@ fn begin_turn(
                 .await;
                 match found {
                     Ok(d) if d.is_error => {
-                        conversation.taint = unasked;
+                        conversation.taint = taint_before;
                         tracing::warn!("recall could not search for this turn: {}", d.content)
                     }
                     Ok(d) if d.content.trim() != spans::NOTHING => {
@@ -5949,9 +5947,9 @@ fn begin_turn(
                         }
                         before = conversation.messages.clone().into();
                     }
-                    Ok(_) => conversation.taint = unasked,
+                    Ok(_) => conversation.taint = taint_before,
                     Err(_) => {
-                        conversation.taint = unasked;
+                        conversation.taint = taint_before;
                         tracing::warn!("recall did not answer in time; nothing handed over")
                     }
                 }
@@ -5960,10 +5958,8 @@ fn begin_turn(
             cx.recall_on_result = Some(mecha_core::agent::ResultRecall {
                 tool: spans::NAME.into(),
                 input: Arc::new(move |tool, input, result| {
-                    let mut asked = spans::result_input(tool, input, result)?;
-                    asked["conversation"] = serde_json::json!(asking);
-                    asked["clean"] = serde_json::json!(true);
-                    Some(asked)
+                    let asked = spans::result_input(tool, input, result)?;
+                    Some(spans::from_the_door(asked, &asking))
                 }),
                 stem: spans::OWN_CUE_STEM.into(),
                 nothing: spans::NOTHING.into(),

@@ -261,6 +261,36 @@ fn context_retrieves_provisional_concept_for_new_words_with_complete_scoped_prov
         "omit entire concept bundle when it does not fit"
     );
     p.recall.max_bytes = 20_000;
+    // Handed over unasked, beside a record that does bear on the question, a
+    // concept needs two of its uncommon words as a record does, for it
+    // brings everything it rests on.
+    f.db.import_session_jsonl(
+        log("lamp", &["The harbour lamp was repainted."]).as_bytes(),
+        "a",
+        access().scopes,
+    )
+    .unwrap();
+    let mut late = policy(&f.db);
+    late.recall.known_at = f.db.snapshot().unwrap();
+    let mut held = |query: &str, unasked: bool| {
+        if unasked {
+            f.db.set_unasked();
+        }
+        let request = ContextRequest {
+            query: query.into(),
+            bindings: vec![],
+        };
+        let packet = f.db.context(&request, &late, &situation()).unwrap();
+        let has = packet.records.iter().any(|h| h.reference == concept);
+        (packet.records.is_empty(), has)
+    };
+    assert_eq!(held("harbour lamp bottleneck", false), (false, true));
+    assert_eq!(held("harbour lamp bottleneck", true), (false, false));
+    assert_eq!(
+        held("harbour lamp approval bottleneck", true),
+        (false, true)
+    );
+    f.db.unasked = false;
     f.db.conn
         .execute(
             "INSERT INTO scope VALUES (?1, 'restricted')",

@@ -927,6 +927,34 @@ impl WorkflowStore {
     pub fn at(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
     }
+    pub(crate) fn forget_brief(
+        &self,
+        task: &str,
+        item: &crate::work_brief::Item,
+        home: &Path,
+    ) -> Result<()> {
+        if !self.path(task)?.try_exists()? {
+            return Ok(());
+        }
+        let questions = crate::questions::QuestionStore::open(home.join("questions"))?;
+        let _lock = questions.lock()?;
+        self.update(task, |w| {
+            if let Some(wait) = w
+                .wait
+                .as_mut()
+                .filter(|a| item.runs.iter().any(|r| r.session_id == a.session))
+            {
+                wait.forget_questions(&questions)?;
+                w.wait = None;
+                if w.state == "waiting" {
+                    w.state = "awaiting_owner".into();
+                }
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
     pub fn default_store() -> Result<Self> {
         Ok(Self::at(crate::work::mecha_home()?.join("workflows")))
     }

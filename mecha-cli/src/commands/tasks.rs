@@ -256,7 +256,7 @@ pub enum Cmd {
         #[arg(long, hide = true, requires = "pick_up", conflicts_with = "note")]
         wake_wait: Option<String>,
         /// Exact approved item version, supplied only by the owner's Start.
-        #[arg(long, hide=true, requires="unattended", conflicts_with_all=["resume","note","again"])]
+        #[arg(long, hide=true, requires="unattended", conflicts_with_all=["wake_wait","note","again"])]
         start_brief: Option<String>,
     },
 }
@@ -466,11 +466,7 @@ async fn check_wait(
             {
                 return Ok(None);
             }
-            return Ok(Some(
-                wait.read_arrivals(&prepared._mcp)
-                    .await
-                    .map(mecha_core::wait::Sample::Arrivals),
-            ));
+            return Ok(Some(wait.read_arrivals(&prepared._mcp).await));
         }
         let prepared = setup::prepare_check(&opts, &wait).await?;
         if TriggerStore::paused_default().is_some() || store.pending_check(task, token)?.is_none() {
@@ -683,12 +679,17 @@ pub(crate) fn mail_title(name: &str, kind: Option<&str>, label: Option<&str>) ->
 /// stopped nothing is still reported as one.
 fn stop_waiting(task: &str) -> Result<bool> {
     let store = mecha_core::workflow::WorkflowStore::default_store()?;
-    if !store.get(task).is_ok_and(|w| w.waiting()) {
+    let stoppable = |w: &mecha_core::workflow::Workflow| {
+        w.wait.as_ref().is_some_and(|a| {
+            a.open() || (a.state == mecha_core::wait::State::Fired && a.needs_check())
+        })
+    };
+    if !store.get(task).is_ok_and(|w| stoppable(&w)) {
         return Ok(false);
     }
     let mut ended = false;
     store.update(task, |w| {
-        ended = w.waiting();
+        ended = stoppable(w);
         w.cancel_wait();
         Ok(())
     })?;
@@ -722,7 +723,7 @@ pub(super) fn attach_waits(board: &mut Value, store: &mecha_core::workflow::Work
                 let pending = wait.reply.as_ref().is_some_and(|r| r.awaiting_send());
                 row["wait"] = json!({"id":wait.id,"kind":wait.kind,"what":wait.what,
                     "what_name":names.get(&wait.what),"since":wait.since,"deadline":(!pending).then_some(wait.deadline),
-                    "from":wait.reply.as_ref().map(|r|&r.from),"waiting_on_release":pending,
+                    "people":wait.people(),"from":wait.reply.as_ref().map(|r|&r.from),"waiting_on_release":pending,
                     "release_problem":wait.reply.as_ref().and_then(|r|r.problem()),
                     "state":wait.state,"program":wait.program,"checked":wait.checked,"line":wait.line(),"taint":wait.taint,"then":wait.then});
             }
@@ -4388,8 +4389,17 @@ async fn work(
     } else {
         (resume, pick_up)
     };
-    let mut continuing = false;
+    let mut retry = None;
+    let mut continuing = None;
+    let (start_brief, selected) = match start_brief.and_then(|v| v.split_once('.')) {
+        Some((version, row)) => (Some(version), Some(row)),
+        None => (start_brief, None),
+    };
     if let Some(version) = start_brief {
+        anyhow::ensure!(
+            selected.is_some() == resume.is_some() && (resume.is_none() || pick_up),
+            "Recovery needs the original task session."
+        );
         anyhow::ensure!(
             super::actor::acting_actor() == mecha_core::closure::Actor::Owner,
             "Only the owner can start a brief."
@@ -4416,33 +4426,36 @@ async fn work(
             start_brief.is_some() || item.status == mecha_core::work_brief::Status::Started,
             "Use Start on the mail thread first."
         );
-        if item.status == BriefStatus::Started {
+        if item.status == BriefStatus::Started && start_brief.is_some() {
             let route = prepared
                 .agent
                 .context()
                 .outbox
                 .as_ref()
                 .context("No outbox for this brief.")?;
-            match item.recovery(&route.store)? {
-                Some(Recovery::Uncertain(_)) => {
-                    bail!("Check Sent and record whether the request went before continuing.")
-                }
-                Some(Recovery::Retry) => anyhow::ensure!(
-                    start_brief.is_some(),
-                    "Use Start on the thread to retry the unsent request."
-                ),
-                Some(Recovery::Sent) => {
-                    anyhow::ensure!(
-                        start_brief.is_some(),
-                        "Use Continue on the thread after checking Sent."
-                    );
-                    continuing = true;
-                }
-                None => anyhow::ensure!(
-                    start_brief.is_none(),
-                    "This work already started. Refresh the thread."
-                ),
+            let (row, state) = item
+                .recovery(&route.store)?
+                .context("This work already started. Refresh the thread.")?;
+            anyhow::ensure!(
+                Some(row.id.as_str()) == selected,
+                "The request changed. Refresh the thread."
+            );
+            match state {
+                Recovery::Uncertain(_) => bail!("Check Sent before continuing."),
+                Recovery::Retry => retry = Some(row.clone()),
+                Recovery::Sent => continuing = Some(row.id.clone()),
             }
+        } else if item.status == BriefStatus::Started && wake.is_none() {
+            let route = prepared
+                .agent
+                .context()
+                .outbox
+                .as_ref()
+                .context("No outbox for this brief.")?;
+            anyhow::ensure!(
+                item.recovery(&route.store)?.is_none(),
+                "Check the request on the mail thread first."
+            );
         }
     }
     if reply.is_some()
@@ -4673,19 +4686,31 @@ async fn work(
             // child was launching. Never let it cancel the first one's wait.
             if let (Some(item), Some(version)) = (&work_item, start_brief) {
                 anyhow::ensure!(
+                    (item.status == BriefStatus::Started) == selected.is_some(),
+                    "Review the current request again."
+                );
+                anyhow::ensure!(
                     work_store
                         .get(&item.thread)?
                         .is_some_and(|current| current.version() == version),
                     "Work already started or changed. Refresh the thread."
                 );
-                if item.status == BriefStatus::Started && !continuing {
+                if item.status == BriefStatus::Started {
+                    anyhow::ensure!(
+                        item.runs
+                            .last()
+                            .is_some_and(|r| r.session_id == session.meta.id),
+                        "Recovery needs the original session."
+                    );
+                }
+                if let Some(row) = &retry {
                     let route = prepared
                         .agent
                         .context()
                         .outbox
                         .as_ref()
                         .context("No outbox for this brief.")?;
-                    item.supersede_request(&route.store)?;
+                    item.supersede_request(&route.store, row)?;
                 }
             }
             w.outbox_root = prepared.config.outbox.dir.clone();
@@ -4696,6 +4721,17 @@ async fn work(
                         .is_some_and(|a| a.owns_claim(&session.meta.id, token)),
                     "Wake superseded"
                 );
+            } else if selected.is_some() && w.wait.as_ref().is_some_and(|a| a.planned()) {
+                let wait = w.wait.as_mut().context("Missing reply wait.")?;
+                // Earlier rows can finish before recovery of a row that never staged.
+                anyhow::ensure!(
+                    wait.open()
+                        || (wait.state == mecha_core::wait::State::Fired && !wait.needs_check()),
+                    "The wait has ended."
+                );
+                if let Some(id) = &continuing {
+                    wait.proceed_without(id)?;
+                }
             } else {
                 start_notice = w
                     .wait
@@ -4712,22 +4748,20 @@ async fn work(
     // conversation, so restating it would replace what was agreed with a
     // paraphrase of it — the compaction lesson, arriving through a door where
     // nothing was even under pressure.
-    if let (Some(item), Some((account, thread_id, message))) =
-        (&work_item, wake.as_ref().and_then(|w| w.matched_answer()))
-    {
-        let thread = mecha_core::work_brief::Thread {
-            account: account.into(),
-            thread_id: thread_id.into(),
-        };
-        if item.outreach.values().any(|t| t == &thread) {
+    // Replay every receipt and answer, including a crash before the brief
+    // recorded the provider thread. These acts are idempotent by row.
+    if let Some(key) = work_item.as_ref().map(|item| item.thread.clone()) {
+        if let Some(wait) = &wake {
+            for act in wait.request_updates(work_item.as_ref().context("Missing work item.")?)? {
+                work_item = Some(work_store.apply(&key, act, None).await?);
+            }
+        }
+        if let Some(id) = &continuing {
             work_item = Some(
                 work_store
                     .apply(
-                        &item.thread,
-                        mecha_core::work_brief::Act::Answer {
-                            thread,
-                            message: message.into(),
-                        },
+                        &key,
+                        mecha_core::work_brief::Act::ProceedWithout(id.clone()),
                         None,
                     )
                     .await?,
@@ -4840,11 +4874,22 @@ async fn work(
     // live run owns this session — the cross-process half of "one
     // conversation, one writer", which every `resume` surface needs and none
     // of them could see.
-    let request = work_item
+    let requests = work_item
         .as_ref()
-        .filter(|_| start_brief.is_some() && !continuing)
-        .and_then(|i| i.approved.as_ref()?.people_to_ask.first().map(|r| (i, r)));
-    if request.is_none() {
+        .filter(|_| start_brief.is_some() && continuing.is_none())
+        .and_then(|i| {
+            i.approved.as_ref().map(|b| {
+                (
+                    i,
+                    retry
+                        .as_ref()
+                        .map(std::slice::from_ref)
+                        .unwrap_or(&b.people_to_ask),
+                )
+            })
+        })
+        .filter(|(_, rows)| !rows.is_empty());
+    if requests.is_none() {
         run_markers.mark_running_for(task_id, None, Some(&session.meta.id))?;
     }
     // Belt and braces on `mark_running`'s own sweep: a cancel written in the
@@ -4852,7 +4897,7 @@ async fn work(
     // `clear` outlives it, and `cancel_requested` is a bare existence check.
     // A run that cancels itself two seconds in and reports a near-empty
     // partial is indistinguishable from a model that gave up.
-    debug_assert!(request.is_some() || !run_markers.cancel_requested(task_id));
+    debug_assert!(requests.is_some() || !run_markers.cancel_requested(task_id));
 
     // Moved before the model sees anything, so the board tells the truth for
     // the whole time the run is in flight rather than only after it lands —
@@ -4879,25 +4924,44 @@ async fn work(
     );
     eprintln!("{name}");
 
-    if let Some((item, request)) = request {
-        // This invocation owns the workflow, transcript and board session.
-        // Its only work is the reviewed release. No model sees a send tool.
-        seed_the_run(&mut convo, &session, seed, second, false)?;
-        let result = super::outbox::release_request(
+    if let Some((item, rows)) = requests {
+        seed_the_run(&mut convo, &session, seed, second, resume.is_some())?;
+        run_markers.mark_running_for(task_id, None, Some(&session.meta.id))?;
+        let result = super::outbox::release_requests(
             global,
             &prepared,
             item,
-            request,
+            rows,
             &work_store,
             &workflows,
+            &run_markers,
         )
         .await;
+        let stopped = run_markers.cancel_requested(task_id);
+        run_markers.clear(task_id);
+        if stopped {
+            workflows.update(task_id, |w| {
+                w.cancel_wait();
+                Ok(())
+            })?;
+            work_store
+                .apply(
+                    &item.thread,
+                    mecha_core::work_brief::Act::Stopped(_workflow_run.run_id().into()),
+                    None,
+                )
+                .await?;
+        }
         let ended = chrono::Utc::now();
         let recorded = session.append(&mecha_core::session::Record::Outcome(
             mecha_core::session::RunStats {
-                stop_cause: result
-                    .is_ok()
-                    .then_some(mecha_core::agent::StopCause::Waiting),
+                stop_cause: if stopped {
+                    Some(mecha_core::agent::StopCause::Stopped)
+                } else {
+                    result
+                        .is_ok()
+                        .then_some(mecha_core::agent::StopCause::Waiting)
+                },
                 ended_at: Some(ended),
                 ..Default::default()
             },
@@ -4916,7 +4980,11 @@ async fn work(
             &tctx,
             task_id,
             "waiting",
-            if result.is_ok() { "" } else { OWNER },
+            if result.is_ok() && !stopped {
+                ""
+            } else {
+                OWNER
+            },
             None,
         )
         .await?;
@@ -5060,6 +5128,37 @@ async fn work(
         &outcome,
     )
     .await;
+    let mut still_waiting = asker.waiting();
+    if wake.as_ref().is_some_and(|wait| wait.planned()) || continuing.is_some() {
+        let stopped = matches!(
+            outcome.as_ref().map(|o| o.stop_cause),
+            Ok(mecha_core::agent::StopCause::Stopped | mecha_core::agent::StopCause::Interrupted)
+        );
+        let staged = prepared
+            .agent
+            .context()
+            .outbox
+            .as_ref()
+            .context("Missing outbox.")?
+            .store
+            .items_strict()?
+            .iter()
+            .any(|d| {
+                d.status == "pending"
+                    && d.work_review().is_some_and(|r| {
+                        r.done_when.is_some()
+                            && r.outside.is_empty()
+                            && work_item.as_ref().is_some_and(|i| r.item == i.item_id)
+                    })
+            });
+        let row = workflows.update(task_id, |w| {
+            if (stopped || staged) && w.wait.as_ref().is_some_and(|a| a.planned()) {
+                w.cancel_wait();
+            }
+            Ok(())
+        })?;
+        still_waiting |= row.waiting();
+    }
     let workflow_recording = workflows.finish_task(
         task_id,
         _workflow_run.run_id(),
@@ -5114,7 +5213,7 @@ async fn work(
         &tctx,
         task_id,
         "waiting",
-        if asker.waiting() { "" } else { OWNER },
+        if still_waiting { "" } else { OWNER },
         None,
     )
     .await
@@ -5157,7 +5256,7 @@ async fn work(
         .iter()
         .filter_map(|id| questions.get(id).ok())
         .collect();
-    if asker.waiting() {
+    if still_waiting {
         println!("{task_id} is waiting for an event.");
         return Ok(());
     }
@@ -5785,11 +5884,11 @@ fn task_query(fresh: bool, task: &Value) -> Option<String> {
     if !fresh {
         return None;
     }
-    let shape = delivery_shape(task)?;
-    Some(format!(
-        "{} {shape}",
-        task["name"].as_str().unwrap_or_default()
-    ))
+    delivery_shape(task)?;
+    // The name alone. The shape's own words say how the work is done and not
+    // what it is about: searched with them, "assemble-and-draft" found every
+    // record holding "draft".
+    Some(task["name"].as_str().unwrap_or_default().to_string())
 }
 
 #[cfg(feature = "memory-prototype")]
@@ -6905,10 +7004,7 @@ mod tests {
                     &format!("\n{warning}\n\nWork this task")
                 )
             );
-            assert_eq!(
-                task_query(true, &row).as_deref(),
-                Some("Count lamps reach-someone")
-            );
+            assert_eq!(task_query(true, &row).as_deref(), Some("Count lamps"));
             assert_eq!(task_query(false, &row), None);
             row["shape"] = json!("look-up");
             assert_eq!(

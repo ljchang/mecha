@@ -1293,6 +1293,7 @@ async fn an_ended_job_has_no_seed_and_a_new_plan_keeps_the_earlier_draft_guards(
             task: "task-7".into(),
             server: "mail".into(),
             work: Some(execution::Review {
+                reminder: None,
                 item: first.item_id,
                 request: None,
                 done_when: None,

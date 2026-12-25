@@ -217,6 +217,7 @@ pub mod questions;
 pub mod reading;
 pub mod reappraisal;
 pub mod recommend;
+pub mod relevance;
 pub mod replay;
 pub mod replay_priority;
 pub mod replay_run;
