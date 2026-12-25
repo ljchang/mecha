@@ -16658,8 +16658,9 @@ is a trait object on the `Agent` (`clock.rs`), and `date_context::render`'s
 reading is a note (`Agent::calendar_note`) that `wire` attaches to the
 **first** message of every request (`message::attach_head_notes`,
 `agent::RequestNotes::head`), so each request carries exactly the current
-date and the history carries none. Its ~0.5 KB stays in the cached
-prefix until the local day or UTC offset changes, on llama-server
+date and the history carries none. Its ~0.5 KB is identical for every
+request until the local day or UTC offset changes, so each request is a
+byte prefix of the next and no tool round re-reads it, on llama-server
 as on Anthropic. At the *tail* of each request, where #577 first put it, it
 broke llama-server's prefix before the previous step, and each tool round
 re-read that step with it — measured +0.23–0.34 s per tool round at the

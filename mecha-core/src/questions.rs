@@ -198,13 +198,7 @@ pub const DISMISSED: &str = "dismissed";
 pub const WITHDRAWN: &str = "withdrawn";
 
 impl Question {
-    /// Answer in the next user turn, beside the parked tool result.
-    #[cfg(not(feature = "memory-prototype"))]
-    pub fn resume_text(&self, answer: &str) -> String {
-        self.resume_blocks(answer).concat()
-    }
-
-    /// The exact owner's answer has its own block. Approval has a separate
+    /// Answer in the next user turn, beside the parked tool result. The exact owner's answer has its own block. Approval has a separate
     /// audit record, so its visible block can include the plan decisions.
     #[cfg(feature = "memory-prototype")]
     pub fn resume_text(&self, answer: &str) -> Vec<String> {

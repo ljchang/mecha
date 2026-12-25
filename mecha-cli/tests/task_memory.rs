@@ -254,6 +254,46 @@ fn task_notes_precede_the_question_and_answer_on_resume() {
 }
 
 #[test]
+fn a_question_on_a_task_with_notes_is_answered_while_the_board_is_unreadable() {
+    use mecha_core::{questions::QuestionStore, session::Session};
+    let board = Board::new(false, "fs_read");
+    board.save_notes("Pack in pairs.");
+    let path = board.work();
+    let meta = Session::read(&path).unwrap().meta;
+    let questions = QuestionStore::open(board.root.join(".mecha/questions")).unwrap();
+    let q = questions
+        .park(
+            "Which lamps?",
+            vec![],
+            &meta.id,
+            Some("task-1".into()),
+            Some(meta.workspace),
+            Default::default(),
+            None,
+        )
+        .unwrap();
+    fs::write(board.root.join("board.json"), "not a board").unwrap();
+    let (_, said) = success(board.command().env("MECHA_SESSION_KIND", "test").args([
+        "questions",
+        "answer",
+        &q.id,
+        "The blue ones.",
+    ]));
+    assert!(
+        said.contains("without a fresh read of the task's notes"),
+        "{said}"
+    );
+    let text = Session::read(&path)
+        .unwrap()
+        .convo
+        .messages
+        .last()
+        .unwrap()
+        .text();
+    assert!(text.contains("The owner answers: The blue ones."), "{text}");
+}
+
+#[test]
 fn wait_explicit_start_ends_the_wait_and_a_wake_records_outside_words() {
     use mecha_core::{questions::QuestionStore, wait::State, workflow::WorkflowStore};
     let board = Board::new(cfg!(feature = "memory-prototype"), "fs_read");

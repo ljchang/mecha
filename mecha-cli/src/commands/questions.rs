@@ -473,14 +473,22 @@ async fn answer_and_resume(
                 &prepared.agent.context().tools,
                 id,
             )
-            .await?;
-            let item = match item {
-                Err(_) if row["captured_from"]["kind"] != "mail" => {
-                    work_store.for_run(id, false, Some(&meta.id))?
+            .await;
+            match (row, item) {
+                (Ok(row), Err(_)) if row["captured_from"]["kind"] != "mail" => {
+                    let item = work_store.for_run(id, false, Some(&meta.id))?;
+                    (Some(row), item)
                 }
-                other => other?,
-            };
-            (Some(row), item)
+                (Ok(row), item) => (Some(row), item?),
+                // Only the notes wanted the board. An answer must not wait for it.
+                (Err(error), Ok(item)) => {
+                    eprintln!(
+                        "warning: continuing without a fresh read of the task's notes: {error:#}"
+                    );
+                    (None, item)
+                }
+                (Err(error), Err(_)) => return Err(error),
+            }
         } else {
             (None, item?)
         }
