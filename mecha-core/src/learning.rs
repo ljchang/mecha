@@ -3182,10 +3182,10 @@ pub fn release_probation_when_measured_clean(
         // A pooled rule requires tools that no single window held, so no
         // row can ever match its scope. It is released when each window it
         // was learned from has been, the regions `validate --cover` probes.
-        let pooled = r
-            .support
-            .iter()
-            .any(|window| scope.tools.iter().any(|t| !window.tools.contains(t)));
+        // One covering window is enough to read the scope itself: a pool
+        // that restated a one-tool rule adds windows the rule never rides
+        // in. With no window recorded there is only the scope to read.
+        let pooled = !r.support.is_empty() && !r.support.iter().any(|w| scope.matches(w));
         let regions = if pooled {
             r.support.as_slice()
         } else {
@@ -7307,6 +7307,27 @@ mod probation_tests {
             release_probation_when_measured_clean(&mut rules, &rule_tallies(&rows));
             assert_eq!(!rules[0].probation, released, "{rows:?}");
         }
+
+        // A pool that restates a one-tool rule leaves windows outside its
+        // scope. Its own tool still decides, and riding along does not.
+        let restated = || Rule {
+            support: vec![window("code"), window("shell")],
+            ..scoped()
+        };
+        for (tool, released) in [("shell", true), ("code", false)] {
+            let mut rules = vec![restated()];
+            let tallies = rule_tallies(&[row(&[tool], "unchanged_pass")]);
+            release_probation_when_measured_clean(&mut rules, &tallies);
+            assert_eq!(!rules[0].probation, released, "{tool}");
+        }
+
+        // No recorded window is not a pool with nothing left to grade.
+        let mut rules = vec![Rule {
+            support: Vec::new(),
+            ..pooled()
+        }];
+        release_probation_when_measured_clean(&mut rules, &rule_tallies(&[shell_row()]));
+        assert!(rules[0].probation);
 
         // A standing rule is exercised by every row with a known region.
         let mut rules = vec![r("p", true)];

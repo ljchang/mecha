@@ -34,8 +34,8 @@ pub struct Args {
     /// Leave this fraction of unprocessed reflections out of the pass, so
     /// `mecha validate --unprocessed-only` has data the rules never saw.
     /// Those still waiting for `--min` count first, and a ready batch is
-    /// never taken below it. Deterministic (every k-th by id), because a measurement set that
-    /// changes between runs measures nothing.
+    /// never taken below it. The choice is by id and never random, because
+    /// a measurement set that changes between runs measures nothing.
     #[arg(long, default_value_t = 0.0)]
     pub holdout: f64,
 
