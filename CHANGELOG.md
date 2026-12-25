@@ -68,6 +68,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Inspect work notes with `mecha notes`.** A local model can record
+  decisions, findings, finished work and open questions from idle sessions.
+  Notes stay out of chat and recall. The writer ships off and requires a
+  `memory-prototype` build with `memory` and `work_notes` enabled.
 - **Tasks can be grouped by project.** Create or adopt a project, pin
   it, turn it into a checklist, or archive it with its tasks. Drag tasks
   between sections or choose a project in Edit. New task also takes a

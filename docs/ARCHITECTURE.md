@@ -15265,6 +15265,38 @@ Keep `concepts::extract` independent as the oracle. Compare the entire
 record, since the same bindings can still quote a different read or lose
 its outside origin.
 
+## Work notes
+
+`work_notes` is the shadow writer in `WORK-NOTES-DESIGN.md` §9. The
+nightly script runs it after distill. It shares the resident chat slot,
+the router hold and the background seat. A disabled writer returns before
+the router probe. No agent, tool or recall path reads its output.
+
+- **Read one snapshot.** The byte offset bounds what is new. The entire
+  file supplies `spans::held_outside_content`, since a later owner message
+  can still be answering an earlier injection. A clean writer sees only
+  clean candidates. Filtering its answer would come too late to prevent
+  it copying a quarantined entry. A decision's quote must occur inside
+  one owner block. Joining across a harness delivery could invent a quote.
+- **One read is one encrypted record.** `SessionMemory::retain_notes`
+  keeps the entries, counts and byte offset together under a source id
+  beginning with the session. Its fixed marker is checked in the same
+  transaction. Forget suppresses that marker before the sweep, even for a
+  session the writer has yet to finish. A failed read counts against three
+  tries at that length and leaves the last successful offset alone.
+  A server that does not answer stops the pass and is charged to nobody,
+  or three bad nights would give up on every session.
+- **Oldest first, across nights.** `Kept::current` takes store order for
+  time. Read newest first, a backlog would put an old open item on top of
+  the later entry that finished it.
+- **A replacement belongs to the later session.** It names the earlier
+  entry by id. A store dependency would erase the replacement when its
+  predecessor was forgotten. Editing the predecessor would lose it when
+  the replacement was forgotten. `Kept::current` folds in store order,
+  after withdrawing marked sessions. It checks origin again because a
+  session can grow or a saved word can be unknown to this build. Only a
+  clean entry can name a topic or displace another clean entry.
+
 ## Recall
 
 `[features] recall`, off unless the owner turns it on: what the owner's

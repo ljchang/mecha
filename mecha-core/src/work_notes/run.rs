@@ -1,0 +1,379 @@
+//! The nightly walk. Never hold a database transaction over a model call.
+use super::{eligible, Writer};
+use crate::memory_session::SessionMemory;
+use crate::message::StopReason;
+use crate::provider::{retry::ProviderError, Provider};
+use crate::runmarker::RunMarkers;
+use crate::session::{Marks, Session};
+use anyhow::{ensure, Context, Result};
+use std::fs;
+use std::future::Future;
+use std::path::Path;
+use std::time::Duration;
+
+#[derive(Default, Debug)]
+pub struct Report {
+    pub selected: usize,
+    pub failed: usize,
+    pub unreadable: usize,
+    pub entries: usize,
+}
+
+fn held(home: &Path, session: &str) -> Result<bool> {
+    let root = crate::trigger::TriggerStore::default_root()?;
+    for dir in [
+        crate::runmarker::task_dir_under(home),
+        crate::trigger::TriggerStore::locks_dir_at(&root),
+    ] {
+        let markers = RunMarkers::new(dir);
+        let live = markers.live_names()?;
+        ensure!(live.unreadable == 0, "unreadable run marker");
+        for name in live.names {
+            if markers
+                .peek_checked(&name)?
+                .is_some_and(|m| m.session.as_deref() == Some(session))
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn refused(e: &anyhow::Error) -> bool {
+    matches!(
+        e.downcast_ref(),
+        Some(ProviderError::Invalid(_) | ProviderError::ContextOverflow)
+    ) || crate::provider::retry::overflow_text(&format!("{e:#}"))
+}
+
+fn idle(path: &Path) -> Result<Option<u64>> {
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        // Forgotten since the walk began. The others are still to be read.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    Ok((meta.is_file()
+        && meta
+            .modified()?
+            .elapsed()
+            .is_ok_and(|age| age >= Duration::from_secs(1800)))
+    .then_some(meta.len()))
+}
+
+/// A preview lists the count without taking a seat or recording a read.
+pub async fn write<F, S>(
+    memory: &SessionMemory,
+    provider: Option<(&dyn Provider, &str)>,
+    limit: Option<usize>,
+    seat: impl Fn() -> F,
+) -> Result<Report>
+where
+    F: Future<Output = S>,
+{
+    let home = crate::work::mecha_home()?;
+    // As with distill and the span index, only the ordinary session
+    // directory. Personas have their own and incognito has no transcript.
+    let dir = Session::default_dir()?;
+    let _lock = if let Some((p, _)) = provider {
+        ensure!(p.local(), "work notes require a local provider");
+        let lock = fs::File::open(crate::memory_home::dir(&home))?;
+        lock.try_lock().context("another notes writer is running")?;
+        Some(lock)
+    } else {
+        None
+    };
+    let mut kept = memory.notes_kept()?;
+    let (sessions, unreadable) = Session::list_counting(&dir)?;
+    let mut report = Report {
+        unreadable,
+        ..Report::default()
+    };
+    // Oldest first, across nights as well as within one. The fold takes
+    // store order for time, so a backlog read newest first would let an old
+    // open item land on top of the later one that finished it.
+    for (meta, path) in sessions.into_iter().rev() {
+        if limit.is_some_and(|n| report.selected >= n) {
+            break;
+        }
+        if !eligible(meta.kind) {
+            continue;
+        }
+        let Some(end) = idle(&path)? else { continue };
+        if !kept.unread(&meta.id, usize::try_from(end)?)
+            || held(&home, &meta.id)?
+            || memory.notes_forgotten(&meta.id)?
+        {
+            continue;
+        }
+        let text = fs::read_to_string(&path)?;
+        if text.len() as u64 != end || !text.ends_with('\n') {
+            report.unreadable += 1;
+            continue;
+        }
+        let Some(writer) = Writer::new(&meta.id, &text, &kept) else {
+            continue;
+        };
+        report.selected += 1;
+        let Some((p, model)) = provider else { continue };
+        let unchanged = || -> Result<bool> {
+            Ok(path.try_exists()?
+                && idle(&path)? == Some(end)
+                && !held(&home, &meta.id)?
+                && !Marks::load(&dir)?.withdrawn(&meta.id)
+                && !memory.notes_forgotten(&meta.id)?)
+        };
+        let pass = if let Some(request) = writer.request(model) {
+            let _seat = seat().await;
+            if !unchanged()? {
+                continue;
+            }
+            match p.complete(&request, None).await {
+                Ok(r) if r.stop_reason == StopReason::EndTurn => {
+                    writer.finish(&r.message.text(), chrono::Utc::now())
+                }
+                Ok(_) => writer.failed(),
+                // This request will never be answered. Count it against
+                // the session.
+                Err(e) if refused(&e) => writer.failed(),
+                // The server is down or busy, which says nothing about this
+                // session. Three such nights would give up on every one.
+                Err(e) => return Err(e.context("the model did not answer, so the pass stopped")),
+            }
+        } else {
+            writer.finish(r#"{"operations":[]}"#, chrono::Utc::now())
+        };
+        if !unchanged()? {
+            continue;
+        }
+        memory.retain_notes(&pass)?;
+        report.failed += usize::from(pass.failures > 0);
+        report.entries += pass.records.len();
+        kept.passes.push(pass);
+    }
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::message::{Block, CompletionRequest, CompletionResponse, Message};
+    use crate::provider::StreamSink;
+    use crate::session::{Record, SessionKind, SessionMeta};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn idle_requires_thirty_minutes_and_a_regular_file() -> Result<()> {
+        let home = crate::work::tests::HomeGuard::new();
+        let path = home.dir().join("transcript");
+        let file = fs::File::create(&path)?;
+        let now = std::time::SystemTime::now();
+        file.set_modified(now - Duration::from_secs(1790))?;
+        assert_eq!(idle(&path)?, None);
+        file.set_modified(now - Duration::from_secs(1801))?;
+        assert_eq!(idle(&path)?, Some(0));
+        let link = home.dir().join("link");
+        std::os::unix::fs::symlink(&path, &link)?;
+        assert_eq!(idle(&link)?, None);
+        assert_eq!(idle(&home.dir().join("gone"))?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_writer_or_an_unreadable_marker_stops_the_read() -> Result<()> {
+        let home = crate::work::tests::HomeGuard::new();
+        let dir = crate::runmarker::task_dir_under(home.dir());
+        let markers = RunMarkers::new(dir.clone());
+        markers.mark_running_for("fixture", None, Some("owned"))?;
+        assert!(held(home.dir(), "owned")?);
+        assert!(!held(home.dir(), "another")?);
+        fs::write(dir.join("broken.running"), "{")?;
+        assert!(held(home.dir(), "another").is_err());
+        Ok(())
+    }
+
+    struct Script {
+        local: bool,
+        calls: AtomicUsize,
+    }
+    #[async_trait::async_trait]
+    impl Provider for Script {
+        fn local(&self) -> bool {
+            self.local
+        }
+        fn id(&self) -> &str {
+            "script"
+        }
+        fn default_model(&self) -> &str {
+            "fixture"
+        }
+        async fn complete(
+            &self,
+            req: &CompletionRequest,
+            _: Option<&StreamSink>,
+        ) -> Result<CompletionResponse> {
+            assert!(req.local_only && req.tools.is_empty());
+            assert!(req.messages[0].text().contains("blue spool"));
+            let i = self.calls.fetch_add(1, Ordering::SeqCst);
+            match i {
+                0 => return Err(ProviderError::Transport.into()),
+                1 => return Err(ProviderError::ContextOverflow.into()),
+                _ => {}
+            }
+            Ok(CompletionResponse {
+                message: Message::assistant(vec![Block::text(r#"{"operations":[]}"#)]),
+                stop_reason: if i == 2 {
+                    StopReason::MaxTokens
+                } else {
+                    StopReason::EndTurn
+                },
+                usage: Default::default(),
+                refusal: None,
+                model: "fixture".into(),
+                malformed_tool_args: 0,
+            })
+        }
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn only_idle_unheld_ordinary_sessions_are_read_locally() -> Result<()> {
+        let guard = crate::work::tests::HomeGuard::new();
+        let home = guard.dir();
+        let memory = SessionMemory::open_for_recovery(&crate::memory_home::initialize(home)?)?;
+        let create = |dir: &Path, id: &str, words: &str| -> Result<Session> {
+            let session = Session::create(
+                dir,
+                SessionMeta {
+                    id: id.into(),
+                    kind: Some(SessionKind::Web),
+                    title: None,
+                    provider: "script".into(),
+                    model: "fixture".into(),
+                    workspace: home.into(),
+                    created_at: chrono::Utc::now(),
+                },
+            )?;
+            session.append(&Record::Message(Message::user(words)))?;
+            Ok(session)
+        };
+        let age = |s: &Session| {
+            fs::File::open(&s.path)?
+                .set_modified(std::time::SystemTime::now() - Duration::from_secs(1801))
+        };
+        age(&create(
+            &home.join("personas/fixture/sessions"),
+            "separate",
+            "separate",
+        )?)?;
+        let s = create(&home.join("sessions"), "ordinary", "blue spool")?;
+        let mut p = Script {
+            local: false,
+            calls: AtomicUsize::new(0),
+        };
+        let seat = || std::future::ready(());
+        assert!(write(&memory, Some((&p, "m")), None, seat).await.is_err());
+        p.local = true;
+        let run = || write(&memory, Some((&p, "m")), None, seat);
+        assert_eq!(run().await?.selected, 0);
+        age(&s)?;
+        let markers = RunMarkers::new(crate::runmarker::task_dir_under(home));
+        markers.mark_running_for("fixture", None, Some("ordinary"))?;
+        assert_eq!(run().await?.selected, 0);
+        markers.clear("fixture");
+        assert_eq!(write(&memory, None, None, seat).await?.selected, 1);
+        assert_eq!(
+            write(&memory, Some((&p, "m")), Some(0), seat)
+                .await?
+                .selected,
+            0
+        );
+        assert!(memory.notes_kept()?.passes.is_empty());
+        // A dead server is not the session's failure, or three such nights
+        // would give up on it.
+        assert!(run().await.is_err());
+        assert!(memory.notes_kept()?.passes.is_empty());
+        for _ in 0..2 {
+            assert_eq!(run().await?.failed, 1);
+            assert_eq!(memory.notes_kept()?.offset("ordinary"), 0);
+        }
+        assert_eq!(run().await?.failed, 0);
+        assert_eq!(run().await?.selected, 0);
+        assert_eq!(p.calls.load(Ordering::SeqCst), 4);
+        assert_eq!(memory.notes_kept()?.stats().nothing, 1);
+        memory.forget_session("ordinary")?;
+        assert_eq!(run().await?.selected, 0);
+        assert_eq!(p.calls.load(Ordering::SeqCst), 4);
+        Ok(())
+    }
+
+    struct Quiet(std::sync::Mutex<Vec<String>>);
+    #[async_trait::async_trait]
+    impl Provider for Quiet {
+        fn local(&self) -> bool {
+            true
+        }
+        fn id(&self) -> &str {
+            "quiet"
+        }
+        fn default_model(&self) -> &str {
+            "fixture"
+        }
+        async fn complete(
+            &self,
+            req: &CompletionRequest,
+            _: Option<&StreamSink>,
+        ) -> Result<CompletionResponse> {
+            let ask = req.messages[0].text();
+            let word = ["first", "second", "third"]
+                .into_iter()
+                .find(|w| ask.contains(&format!("{w} spool")))
+                .unwrap();
+            self.0.lock().unwrap().push(word.into());
+            Ok(CompletionResponse {
+                message: Message::assistant(vec![Block::text(r#"{"operations":[]}"#)]),
+                stop_reason: StopReason::EndTurn,
+                usage: Default::default(),
+                refusal: None,
+                model: "fixture".into(),
+                malformed_tool_args: 0,
+            })
+        }
+    }
+
+    /// Fails on the newest batch first, which read `third` on the first night.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_backlog_is_read_oldest_first_across_nights() -> Result<()> {
+        let guard = crate::work::tests::HomeGuard::new();
+        let home = guard.dir();
+        let memory = SessionMemory::open_for_recovery(&crate::memory_home::initialize(home)?)?;
+        for (i, word) in ["first", "second", "third"].into_iter().enumerate() {
+            let created_at = chrono::Utc::now() - chrono::Duration::days(9 - i as i64);
+            let session = Session::create(
+                &home.join("sessions"),
+                SessionMeta {
+                    id: format!("{}-0000000{i}", created_at.format("%Y%m%dT%H%M%S")),
+                    kind: Some(SessionKind::Web),
+                    title: None,
+                    provider: "quiet".into(),
+                    model: "fixture".into(),
+                    workspace: home.into(),
+                    created_at,
+                },
+            )?;
+            session.append(&Record::Message(Message::user(format!("{word} spool"))))?;
+            fs::File::open(&session.path)?
+                .set_modified(std::time::SystemTime::now() - Duration::from_secs(1801))?;
+        }
+        let p = Quiet(Default::default());
+        for _ in 0..3 {
+            let report =
+                write(&memory, Some((&p, "m")), Some(1), || std::future::ready(())).await?;
+            assert_eq!(report.selected, 1);
+        }
+        assert_eq!(*p.0.lock().unwrap(), ["first", "second", "third"]);
+        Ok(())
+    }
+}

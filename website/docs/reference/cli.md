@@ -133,6 +133,22 @@ mecha run --json --yes --max-cost 0.25 \
 git log --oneline -20 | mecha run - --resume 20260805T091500
 ```
 
+## `notes`
+
+Inspect what the local writer kept from idle sessions. Notes stay out of
+the assistant's prompts, tools and search results.
+
+| Command | What it does |
+|---|---|
+| `mecha notes write [--limit N] [--dry-run]` | Read up to N sessions idle for at least 30 minutes. A dry run counts eligible sessions without calling the model or saving a read. |
+| `mecha notes list [--json]` | Print topic ids and summaries. JSON includes current entries and sources. |
+| `mecha notes show TOPIC` | Show current entries and sources for a topic id. Entries from sessions with outside or unknown content are labelled quarantined. |
+| `mecha notes stats` | Count sessions, the share quarantined, sessions with nothing kept, operations, entry kinds and reasons for dropping entries. |
+
+Turning the writer off leaves the read commands available. Marking a session
+as an experiment withdraws its entries until you unmark it. Forgetting a
+session removes its entries and restores anything they replaced.
+
 ## `memory-session`
 
 Host-only management of a memory store: the one under the mecha home
@@ -2381,6 +2397,7 @@ mecha features disable <id>...
 | `invoices` | Needs the vault and its relay, which root installs: `sudo scripts/vault/install.sh --binary target/release/mecha-vault --relay target/release/mecha-vault-relay` (on a Mac, `scripts/vault/install-macos.sh` with the same arguments), then `mecha features enable invoices` writes the `[[mcp]]` entry. mecha builds and fetches nothing for it. Defaults off. |
 | `browser` | Linux only. Install Chrome or Chromium and `bubblewrap`, then run `mecha features enable browser`. Defaults off. |
 | `github` | Needs the GitHub CLI on `PATH`, logged in (`gh auth login`), and `~/.mecha/github/repos.toml`; install `scripts/mecha-github-collect.{service,timer}` to [collect](#github) on a schedule. Defaults off. |
+| `work_notes` | Requires `memory`, a `memory-prototype` build and a local chat provider. If there is no store yet, run `mecha memory-session init`; then `mecha features enable memory work_notes`. Defaults off. |
 
 Every optional feature has a switch in the global `config.toml`'s `[features]`
 table (see [Configuration](/docs/reference/configuration#features)), and the

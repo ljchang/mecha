@@ -223,6 +223,7 @@ pub mod voice_worker_unit;
 pub mod wait;
 pub mod work;
 pub mod work_brief;
+pub mod work_notes;
 pub mod workflow;
 
 pub use agent::{Agent, AgentEvent, RunOutcome};

@@ -6,6 +6,7 @@ pub mod chat;
 mod inline_notes;
 pub mod learning;
 mod library;
+mod notes;
 pub use appraisal::{store_for_appraisals, KeptAppraisals, IN_RUN_MARKER};
 pub(crate) mod native_writer;
 mod recall;

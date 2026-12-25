@@ -139,6 +139,7 @@ class Scripts(unittest.TestCase):
             [
                 ["reflect"],
                 ["distill"],
+                ["notes"],
                 # Persona memory: each chat's own model, and only while it is
                 # the resident one (`writer::pick_model`), so unpinned here
                 # like every other stage.
@@ -159,7 +160,7 @@ class Scripts(unittest.TestCase):
             calls,
             "-p",
             "x",
-            ["reflect", "distill", "persona", "validate", "learn", "propose-retirements"],
+            ["reflect", "distill", "notes", "persona", "validate", "learn", "propose-retirements"],
         )
         self.assert_pinned(calls, "--judge-provider", "j", ["validate"])
         # A pinned night with the judge unset judges on the pinned model, not
@@ -173,7 +174,7 @@ class Scripts(unittest.TestCase):
             calls,
             "-p",
             "local",
-            ["reflect", "distill", "persona", "validate", "learn", "propose-retirements"],
+            ["reflect", "distill", "notes", "persona", "validate", "learn", "propose-retirements"],
         )
         self.assert_pinned(calls, "--judge-provider", "local", ["validate"])
         # An unreadable config is not a router, nor is a flag mecha ignores.

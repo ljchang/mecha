@@ -111,6 +111,10 @@ echo "· reflect (catches whatever the session_end hook missed; live mining is l
 echo "· distill (episodes → the knowledge graph; catches whatever a hook missed)"
 "$MECHA" distill ${PIN[@]+"${PIN[@]}"}
 
+echo "· work notes (off unless \`[features] work_notes\` is on; oldest first, and at"
+echo "  most 40 a night, so a backlog cannot hold up the learner below)"
+"$MECHA" notes write --limit 40 ${PIN[@]+"${PIN[@]}"}
+
 echo "· persona memory (each persona's chats → its own memory.db, PERSONA-DESIGN §9.6;"
 echo "  nothing writes after a chat yet, so this is the only writer; chats changed in"
 echo "  the last 15 minutes wait for tomorrow)"
