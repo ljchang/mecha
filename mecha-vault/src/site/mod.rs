@@ -760,6 +760,11 @@ mod tests {
         assert_eq!(said[0], b"bank-1");
         let told: Inside = serde_json::from_slice(&said[1]).unwrap();
         assert!(told.probe, "the service checks its wall before Chrome runs");
+        // The second is what makes the first safe: without it the last visit's
+        // tabs come back before any rule is on them.
+        for needed in ["--restore-last-session", "--no-startup-window"] {
+            assert!(told.args.iter().any(|a| a == needed), "no {needed}");
+        }
         drop(theirs);
         assert!(start.await.unwrap().is_err());
     }

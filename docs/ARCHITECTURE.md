@@ -4877,8 +4877,9 @@ the vault then runs from boot.
 - **The window names the hosts it blocked** (`View::unlisted`). A site's list
   is made from one look before anyone has signed in, so a page may later want
   a host that is not on it, and fail without saying why.
-- **A sign-in outlives the browser it was made in**
-  (`--restore-last-session`, `Browser::start_with`). Many sites sign in with a
+- **A sign-in outlives the browser it was made in, and its tabs do not**
+  (`--restore-last-session` and `--no-startup-window`, never one alone;
+  `Browser::start_with`). Many sites sign in with a
   cookie that ends with the browser, and the vault's browser ends after every
   visit, so each visit began signed out. The cookies are kept on the site's
   own disk. The tabs are not (`--no-startup-window`): with the first option
