@@ -40,7 +40,7 @@ pub struct Topic {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Source {
-    /// Zero-based in Session::messages_ever at the pass's byte offset.
+    /// Zero-based in Session::messages_ever, even inside a rewrite.
     pub message: usize,
     pub call: Option<String>,
     pub quote: Option<String>,
@@ -81,10 +81,20 @@ pub struct Record {
 
 pub type Counts = BTreeMap<String, usize>;
 
+// Version zero read only the ends of a long chat. Keep its evidence
+// of outside content, but read the chat again from the beginning.
+const VERSION: u32 = 1;
+
 /// A failed attempt carries no entries. The next attempt at this same
-/// endpoint replaces it. Growth gives an exhausted session another chance.
+/// endpoint replaces it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Pass {
+    #[serde(default)]
+    pub version: u32,
+    /// Number of first-seen messages processed. A single rewrite line
+    /// can span several windows, all at the same byte boundary.
+    #[serde(default)]
+    pub through: usize,
     pub session: String,
     pub end: usize,
     #[serde(default)]
@@ -121,28 +131,40 @@ pub struct Kept {
 
 impl Kept {
     pub fn offset(&self, session: &str) -> usize {
-        self.passes
-            .iter()
-            .filter(|p| p.session == session && p.failures == 0)
+        self.finished()
+            .filter(|p| p.session == session)
             .map(|p| p.end)
             .max()
             .unwrap_or_default()
     }
 
-    fn unread(&self, session: &str, end: usize) -> bool {
-        end > self.offset(session) && self.failures(session, end) < 3
+    // An exhausted window advances the walk without claiming a read.
+    // Otherwise one bad window could strand the rest of a long chat.
+    fn resume(&self, session: &str) -> (usize, usize) {
+        self.passes
+            .iter()
+            .filter(|p| {
+                p.version == VERSION && p.session == session && (p.failures == 0 || p.failures >= 3)
+            })
+            .map(|p| (p.end, p.through))
+            .max()
+            .unwrap_or_default()
     }
 
-    fn failures(&self, session: &str, end: usize) -> usize {
+    fn failures(&self, session: &str, end: usize, through: usize) -> usize {
         self.passes
             .iter()
             .rev()
-            .find(|p| p.session == session && p.end == end)
+            .find(|p| {
+                p.version == VERSION && p.session == session && p.end == end && p.through == through
+            })
             .map_or(0, |p| p.failures)
     }
 
     fn finished(&self) -> impl Iterator<Item = &Pass> {
-        self.passes.iter().filter(|p| p.failures == 0)
+        self.passes
+            .iter()
+            .filter(|p| p.version == VERSION && p.failures == 0)
     }
 
     fn quarantined(&self) -> BTreeSet<&str> {

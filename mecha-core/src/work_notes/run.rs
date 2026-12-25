@@ -1,5 +1,5 @@
 //! The nightly walk. Never hold a database transaction over a model call.
-use super::{eligible, Writer};
+use super::{eligible, writer::Snapshot};
 use crate::memory_session::SessionMemory;
 use crate::message::StopReason;
 use crate::provider::{retry::ProviderError, Provider};
@@ -62,6 +62,10 @@ fn idle(path: &Path) -> Result<Option<u64>> {
     .then_some(meta.len()))
 }
 
+// The nightly asks for up to 40 sessions. Keep its old ceiling on model
+// calls even when one of those sessions takes several nights to read.
+const WINDOWS: usize = 40;
+
 /// A preview lists the count without taking a seat or recording a read.
 pub async fn write<F, S>(
     memory: &SessionMemory,
@@ -93,15 +97,16 @@ where
     // Oldest first, across nights as well as within one. The fold takes
     // store order for time, so a backlog read newest first would let an old
     // open item land on top of the later one that finished it.
+    let mut remaining = WINDOWS;
     for (meta, path) in sessions.into_iter().rev() {
-        if limit.is_some_and(|n| report.selected >= n) {
+        if remaining == 0 || limit.is_some_and(|n| report.selected >= n) {
             break;
         }
         if !eligible(meta.kind) {
             continue;
         }
         let Some(end) = idle(&path)? else { continue };
-        if !kept.unread(&meta.id, usize::try_from(end)?)
+        if kept.resume(&meta.id).0 >= usize::try_from(end)?
             || held(&home, &meta.id)?
             || memory.notes_forgotten(&meta.id)?
         {
@@ -112,9 +117,6 @@ where
             report.unreadable += 1;
             continue;
         }
-        let Some(writer) = Writer::new(&meta.id, &text, &kept) else {
-            continue;
-        };
         report.selected += 1;
         let Some((p, model)) = provider else { continue };
         let unchanged = || -> Result<bool> {
@@ -124,33 +126,46 @@ where
                 && !Marks::load(&dir)?.withdrawn(&meta.id)
                 && !memory.notes_forgotten(&meta.id)?)
         };
-        let pass = if let Some(request) = writer.request(model) {
-            let _seat = seat().await;
-            if !unchanged()? {
-                continue;
-            }
-            match p.complete(&request, None).await {
-                Ok(r) if r.stop_reason == StopReason::EndTurn => {
-                    writer.finish(&r.message.text(), chrono::Utc::now())
+        let snapshot = Snapshot::new(&text);
+        while remaining > 0 {
+            let Some(writer) = snapshot.window(&meta.id, &kept) else {
+                break;
+            };
+            remaining -= 1;
+            let pass = if let Some(request) = writer.request(model) {
+                let _seat = seat().await;
+                if !unchanged()? {
+                    break;
                 }
-                Ok(_) => writer.failed(),
-                // This request will never be answered. Count it against
-                // the session.
-                Err(e) if refused(&e) => writer.failed(),
-                // The server is down or busy, which says nothing about this
-                // session. Three such nights would give up on every one.
-                Err(e) => return Err(e.context("the model did not answer, so the pass stopped")),
+                match p.complete(&request, None).await {
+                    Ok(r) if r.stop_reason == StopReason::EndTurn => {
+                        writer.finish(&r.message.text(), chrono::Utc::now())
+                    }
+                    Ok(_) => writer.failed(),
+                    // This request will never be answered. Count it against
+                    // the session.
+                    Err(e) if refused(&e) => writer.failed(),
+                    // The server is down or busy, which says nothing about this
+                    // session. Three such nights would give up on every one.
+                    Err(e) => {
+                        return Err(e.context("the model did not answer, so the pass stopped"))
+                    }
+                }
+            } else {
+                writer.finish(r#"{"operations":[]}"#, chrono::Utc::now())
+            };
+            if !unchanged()? {
+                break;
             }
-        } else {
-            writer.finish(r#"{"operations":[]}"#, chrono::Utc::now())
-        };
-        if !unchanged()? {
-            continue;
+            memory.retain_notes(&pass)?;
+            let failed = pass.failures > 0;
+            report.failed += usize::from(failed);
+            report.entries += pass.records.len();
+            kept.passes.push(pass);
+            if failed {
+                break;
+            }
         }
-        memory.retain_notes(&pass)?;
-        report.failed += usize::from(pass.failures > 0);
-        report.entries += pass.records.len();
-        kept.passes.push(pass);
     }
     Ok(report)
 }
@@ -330,7 +345,11 @@ mod tests {
                 .into_iter()
                 .find(|w| ask.contains(&format!("{w} spool")))
                 .unwrap();
-            self.0.lock().unwrap().push(word.into());
+            let mut seen = self.0.lock().unwrap();
+            seen.push(word.into());
+            if ask.contains("retry once") && seen.len() == 2 {
+                return Err(ProviderError::ContextOverflow.into());
+            }
             Ok(CompletionResponse {
                 message: Message::assistant(vec![Block::text(r#"{"operations":[]}"#)]),
                 stop_reason: StopReason::EndTurn,
@@ -374,6 +393,58 @@ mod tests {
             assert_eq!(report.selected, 1);
         }
         assert_eq!(*p.0.lock().unwrap(), ["first", "second", "third"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_failed_window_stops_one_night_and_the_next_resumes_there() -> Result<()> {
+        let guard = crate::work::tests::HomeGuard::new();
+        let home = guard.dir();
+        let memory = SessionMemory::open_for_recovery(&crate::memory_home::initialize(home)?)?;
+        let session = Session::create(
+            &home.join("sessions"),
+            SessionMeta {
+                id: "long".into(),
+                kind: Some(SessionKind::Web),
+                title: None,
+                provider: "quiet".into(),
+                model: "fixture".into(),
+                workspace: home.into(),
+                created_at: chrono::Utc::now(),
+            },
+        )?;
+        let messages = ["first spool", "second spool retry once", "third spool"]
+            .into_iter()
+            .map(super::super::tests::long)
+            .collect();
+        session.append(&Record::Rewrite { messages })?;
+        fs::File::open(&session.path)?
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(1801))?;
+        let p = Quiet(Default::default());
+        let run = || write(&memory, Some((&p, "m")), Some(1), || std::future::ready(()));
+        let report = run().await?;
+        assert_eq!((report.selected, report.failed), (1, 1));
+        assert_eq!(*p.0.lock().unwrap(), ["first", "second"]);
+        let report = run().await?;
+        assert_eq!((report.selected, report.failed), (1, 0));
+        assert_eq!(*p.0.lock().unwrap(), ["first", "second", "second", "third"]);
+        assert_eq!(memory.notes_kept()?.passes.len(), 3);
+        assert_eq!(run().await?.selected, 0);
+
+        for n in 0..=WINDOWS {
+            session.append(&Record::Message(Message::user(format!(
+                "first spool {n} {}",
+                "x".repeat(12_000)
+            ))))?;
+        }
+        fs::File::open(&session.path)?
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(1801))?;
+        p.0.lock().unwrap().clear();
+        assert_eq!(run().await?.selected, 1);
+        assert_eq!(p.0.lock().unwrap().len(), WINDOWS);
+        assert_eq!(run().await?.selected, 1);
+        assert_eq!(p.0.lock().unwrap().len(), WINDOWS + 1);
         Ok(())
     }
 }

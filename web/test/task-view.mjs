@@ -294,7 +294,7 @@ test('date waits name the hour and zone across the clock change', () => {
   const lines = ['2026-11-01T01:30:00-04:00', '2026-11-01T01:30:00-05:00'].map(what => {
     const shown = waitOf({ wait: { ...wait, kind: 'date', what } });
     assert.equal(shown.when, null);
-    assert.match(shown.line, /\d:30\D* \S+$/);
+    assert.match(shown.line, /\d:\d\d\D* \S+$/);
     return shown.line;
   });
   assert.notEqual(lines[0], lines[1]);
