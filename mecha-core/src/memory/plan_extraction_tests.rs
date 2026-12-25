@@ -138,21 +138,6 @@ fn passage_order_preserves_double_digit_plan_paragraphs() {
 }
 
 #[test]
-fn duplicate_json_members_cannot_erase_plan_or_provenance() {
-    let prepared = prepare(input()).unwrap();
-    let raw = draft().to_string();
-    for (field, first) in [
-        ("plan", r#"{"steps":[]}"#),
-        ("requirements", "[]"),
-        ("kind", r#""branch""#),
-        ("citations", "[]"),
-    ] {
-        let key = format!("\"{field}\":");
-        let duplicate = raw.replacen(&key, &format!("{key}{first},{key}"), 1);
-        assert!(finish(&prepared, &duplicate).is_err(), "duplicate {field}");
-    }
-}
-#[test]
 fn depth_limit_counts_nodes_not_empty_branch_arms() {
     let prepared = prepare(input()).unwrap();
     let mut node = json!({"kind":"branch","condition":"approval","when_met":[],"when_unmet":[],"when_unknown":[],"citations":["p1"]});

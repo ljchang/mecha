@@ -59,16 +59,7 @@ pub enum Arm {
     Oracle,
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct ModelReply {
-    pub text: String,
-    pub model: String,
-    /// Unknown usage stays null, not a fabricated zero.
-    pub input_tokens: Option<u64>,
-    pub output_tokens: Option<u64>,
-    /// A truncated/refused reply retains its reported usage but fails the row.
-    pub error: Option<String>,
-}
+pub use crate::memory_session::learning::ModelReply;
 #[derive(Clone, Serialize)]
 pub struct Call {
     pub prompt: String,

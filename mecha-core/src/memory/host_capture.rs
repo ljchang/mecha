@@ -1336,7 +1336,7 @@ pub(super) fn validate(
 }
 
 pub(super) fn validate_action(passage: &OriginalPassage) -> Result<ActionInvocation> {
-    let value: super::plan_extraction::UniqueValue = serde_json::from_str(&passage.text)?;
+    let value: super::UniqueValue = serde_json::from_str(&passage.text)?;
     let action: ActionInvocation = serde_json::from_value(value.0)?;
     ensure!(
         passage.source.connector == "host-action-invocation-v1"
@@ -1378,8 +1378,7 @@ fn validate_rich(input: &HostCapture) -> Result<()> {
             }
             PassageKind::ArtifactObservation => {
                 artifacts += 1;
-                let value: super::plan_extraction::UniqueValue =
-                    serde_json::from_str(&passage.text)?;
+                let value: super::UniqueValue = serde_json::from_str(&passage.text)?;
                 let artifact: ArtifactObservation = serde_json::from_value(value.0)?;
                 ensure!(
                     passage.source.connector == "host-artifact-observation-v1"

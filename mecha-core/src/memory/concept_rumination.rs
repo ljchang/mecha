@@ -2,7 +2,7 @@
 //! Legacy unbound and explicit native paths retain separate authorization receipts. A structurally valid revision is not semantic proof.
 
 use super::*;
-use crate::memory::plan_extraction::UniqueValue;
+use crate::memory::UniqueValue;
 use rusqlite::Connection;
 
 /// Host-created, single-cycle receipt. Neither the previous revision nor the

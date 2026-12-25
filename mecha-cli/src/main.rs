@@ -1381,20 +1381,36 @@ mod tests {
     #[cfg(feature = "memory-prototype")]
     #[test]
     fn memory_never_loads_a_model_holds_the_router_or_announces_features() {
-        for tail in [
-            vec!["demo"],
-            vec!["inspect"],
-            vec!["query", "works"],
-            vec!["forget", "employment"],
+        for mut tail in [
+            vec!["key-generate"],
+            vec![
+                "backup",
+                "--destination",
+                "copy",
+                "--destination-key",
+                "key",
+            ],
+            vec![
+                "restore",
+                "--current",
+                "current",
+                "--current-key",
+                "key",
+                "--destination",
+                "copy",
+                "--destination-key",
+                "key",
+            ],
         ] {
-            let mut argv = vec![
-                "mecha",
-                "memory",
+            let mut argv = vec!["mecha", "memory-session"];
+            argv.append(&mut tail);
+            argv.extend([
                 "--experimental",
                 "--db",
                 "test.memory-prototype.sqlite",
-            ];
-            argv.extend(tail);
+                "--key-file",
+                "source.key",
+            ]);
             let command = Cli::try_parse_from(argv).unwrap().command;
             assert!(!command.runs_a_model());
             assert!(!command.is_one_run());

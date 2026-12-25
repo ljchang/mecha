@@ -145,7 +145,7 @@ impl SessionMemory {
     }
     pub fn load_request(path: &Path) -> Result<SessionMemoryRequest> {
         let b = authority::read(path, 65536)?;
-        let v: crate::memory::plan_extraction::UniqueValue = serde_json::from_slice(&b)?;
+        let v: crate::memory::UniqueValue = serde_json::from_slice(&b)?;
         let r: SessionMemoryRequest = serde_json::from_value(v.0)?;
         authority::validate_request(&r)?;
         Ok(r)

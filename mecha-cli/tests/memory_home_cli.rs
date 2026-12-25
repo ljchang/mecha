@@ -93,7 +93,7 @@ fn init_without_a_manifest_makes_the_home_store_once_and_features_reads_it() {
     );
     assert_eq!(memory_row(&home)["state"], "on");
 
-    // The synthetic-fixture surface cannot reach it: `mecha memory` holds the
+    // The offline backup command holds the
     // right key and names the right file, and is still not the admitted
     // opener (review of #862).
     let store = home.join("memory/store/agent.memory-prototype.sqlite");
@@ -107,13 +107,17 @@ fn init_without_a_manifest_makes_the_home_store_once_and_features_reads_it() {
         &home,
         &cwd,
         &[
-            "memory",
+            "memory-session",
+            "backup",
             "--experimental",
             "--db",
             store.to_str().unwrap(),
             "--key-file",
             home.join("memory/key/agent.key").to_str().unwrap(),
-            "inspect",
+            "--destination",
+            root.join("copy.memory-prototype.sqlite").to_str().unwrap(),
+            "--destination-key",
+            home.join("memory/key/agent.key").to_str().unwrap(),
         ],
     );
     assert!(!fixture.status.success());

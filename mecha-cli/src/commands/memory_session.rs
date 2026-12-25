@@ -1,6 +1,8 @@
 //! Host operations over a memory store: the mecha home's
 //! (`mecha_core::memory_home`) unless `--request` names a manifest.
 
+mod local_model;
+mod recovery;
 use anyhow::{ensure, Result};
 use mecha_core::memory_session::{
     learning::LEARNING_PROTOCOL, KeptAppraisals, SessionMemory, SESSION_MEMORY_PROTOCOL,
@@ -18,6 +20,8 @@ pub struct Args {
 }
 #[derive(clap::Subcommand, Debug)]
 pub enum Cmd {
+    #[command(flatten)]
+    Recovery(recovery::Command),
     /// Create a new encrypted store, private authority and key. Refuses a
     /// store that already exists, whole or partial.
     Init,
@@ -92,6 +96,13 @@ pub enum Cmd {
     },
 }
 pub async fn execute(args: Args) -> Result<()> {
+    if let Cmd::Recovery(command) = args.cmd {
+        ensure!(
+            args.request.is_none(),
+            "offline recovery takes explicit paths and no --request"
+        );
+        return command.execute();
+    }
     // A manifest is a file a task could have written, so it is held to the
     // workspace rule below; the home store's request is built in code and has
     // no file to check.
@@ -107,6 +118,7 @@ pub async fn execute(args: Args) -> Result<()> {
     };
     let mut failed = false;
     let report = match args.cmd {
+        Cmd::Recovery(_) => unreachable!("handled before opening a session store"),
         Cmd::Init => {
             // The manifest report is a wire format its callers compare whole;
             // the home store's adds where the store is, since no manifest said.
@@ -327,8 +339,7 @@ pub async fn execute(args: Args) -> Result<()> {
             let input =
                 SessionMemory::load_learning_input(&std::path::absolute(input)?, &workspace)?;
             // Constructing the shared transport does not discover/load a model.
-            let client =
-                super::memory::LocalMemoryModel::new(&endpoint, &model, holds_dir, seed, true)?;
+            let client = local_model::LocalMemoryModel::new(&endpoint, &model, holds_dir, seed)?;
             let report = memory
                 .learn(input, |generation, guard| {
                     client.complete_learning(generation, guard)

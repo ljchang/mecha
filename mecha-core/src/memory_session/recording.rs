@@ -195,7 +195,7 @@ pub(super) fn records(bytes: &[u8]) -> Result<Vec<Record>> {
     text.lines()
         .map(|line| {
             ensure!(!line.is_empty(), "ordinary transcript malformed");
-            let v: crate::memory::plan_extraction::UniqueValue = serde_json::from_str(line)?;
+            let v: crate::memory::UniqueValue = serde_json::from_str(line)?;
             let record: Record = serde_json::from_value(v.0.clone())?;
             // Execution metadata carries no capture authority. Preserve the
             // physical line for passage pointers even when a newer writer

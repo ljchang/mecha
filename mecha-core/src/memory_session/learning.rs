@@ -5,11 +5,21 @@ use crate::memory::{
         rumination::{ConceptRuminationRequest, RuminationOutcome},
         ConceptExcerpt, ConceptGeneration, ConceptRequest,
     },
-    model_evaluation::ModelReply,
     RevisionRef,
 };
 use anyhow::Context;
 use std::{future::Future, time::Instant};
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ModelReply {
+    pub text: String,
+    pub model: String,
+    /// Unknown usage stays null, not a fabricated zero.
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    /// A truncated/refused reply retains its reported usage but fails the call.
+    pub error: Option<String>,
+}
 
 pub const LEARNING_PROTOCOL: &str = "ordinary-session-learning-v1";
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -394,7 +404,7 @@ fn load_input<T: serde::de::DeserializeOwned + Serialize>(
     workspace: &Path,
 ) -> Result<T> {
     authority::request_path(path, workspace)?;
-    let value: crate::memory::plan_extraction::UniqueValue =
+    let value: crate::memory::UniqueValue =
         serde_json::from_slice(&authority::read(path, 65_536)?)?;
     let input: T = serde_json::from_value(value.0.clone())?;
     ensure!(

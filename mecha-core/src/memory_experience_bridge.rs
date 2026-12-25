@@ -147,7 +147,7 @@ pub(crate) fn memory_packet_references_checked(
         #[serde(rename = "evidence_limit")]
         _evidence_limit: String,
     }
-    let value: crate::memory::plan_extraction::UniqueValue = serde_json::from_str(content)?;
+    let value: crate::memory::UniqueValue = serde_json::from_str(content)?;
     let packet: Packet = serde_json::from_value(
         value
             .0
@@ -281,7 +281,7 @@ pub(crate) fn memory_packet_references_checked(
 }
 
 fn strict_record(text: &str) -> Result<Record> {
-    let value: crate::memory::plan_extraction::UniqueValue = serde_json::from_str(text)?;
+    let value: crate::memory::UniqueValue = serde_json::from_str(text)?;
     Ok(serde_json::from_value(value.0)?)
 }
 
@@ -1239,12 +1239,12 @@ fn artifact_check(path: &Path, expected: &[BTreeMap<String, String>]) -> Artifac
     match bounded_read(path, ARTIFACT_MAX) {
         Ok(bytes) => ArtifactCheck {
             artifact_digest: Some(digest(&bytes)),
-            verdict: if serde_json::from_slice::<crate::memory::plan_extraction::UniqueValue>(
-                &bytes,
-            )
-            .ok()
-            .and_then(|value| serde_json::from_value::<Vec<BTreeMap<String, String>>>(value.0).ok())
-            .is_some_and(|actual| actual == expected)
+            verdict: if serde_json::from_slice::<crate::memory::UniqueValue>(&bytes)
+                .ok()
+                .and_then(|value| {
+                    serde_json::from_value::<Vec<BTreeMap<String, String>>>(value.0).ok()
+                })
+                .is_some_and(|actual| actual == expected)
             {
                 CheckVerdict::Passed
             } else {
@@ -1284,16 +1284,15 @@ fn artifact_observation(path: &Path, expected: &[BTreeMap<String, String>]) -> A
     })();
     match read {
         Ok(Some(bytes)) => {
-            let verdict =
-                if serde_json::from_slice::<crate::memory::plan_extraction::UniqueValue>(&bytes)
-                    .ok()
-                    .and_then(|v| serde_json::from_value::<Vec<BTreeMap<String, String>>>(v.0).ok())
-                    .is_some_and(|actual| actual == expected)
-                {
-                    CheckVerdict::Passed
-                } else {
-                    CheckVerdict::Failed
-                };
+            let verdict = if serde_json::from_slice::<crate::memory::UniqueValue>(&bytes)
+                .ok()
+                .and_then(|v| serde_json::from_value::<Vec<BTreeMap<String, String>>>(v.0).ok())
+                .is_some_and(|actual| actual == expected)
+            {
+                CheckVerdict::Passed
+            } else {
+                CheckVerdict::Failed
+            };
             let (content_status, artifact_text) = match std::str::from_utf8(&bytes) {
                 Err(_) => (ContentStatus::NonUtf8, None),
                 Ok(text) if bytes.len() <= 2048 => (ContentStatus::Complete, Some(text.to_owned())),

@@ -25,6 +25,8 @@ pub(crate) mod interpretation_reader;
 #[cfg(test)]
 mod kept_tests;
 mod model;
+mod unique;
+pub(crate) use unique::UniqueValue;
 pub(crate) mod ordinary_observation;
 pub use ordinary_observation::{
     SemanticAssessment, ORDINARY_OBSERVATION_PROTOCOL, ORDINARY_RECORDER_VERSION,
