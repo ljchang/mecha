@@ -112,6 +112,9 @@ pub struct Thresholds {
     /// Recall of earlier sessions (`tool::spans`): the least likeness a
     /// passage needs to be handed over.
     pub recall_floor: f32,
+    /// The same, for a passage the harness hands a chat unasked, which must
+    /// also share uncommon words with it (`crate::relevance`).
+    pub handover_floor: f32,
     /// A persona's memory (`persona::memory`): the least cosine a
     /// meaning-only hit needs to be recalled.
     pub persona_min: f32,
@@ -175,6 +178,8 @@ pub const HARRIER: Entry = Entry {
     prompt: Prompt::Instruct,
     thresholds: Some(Thresholds {
         recall_floor: 0.55,
+        // Not measured apart from the recall floor.
+        handover_floor: 0.55,
         persona_min: 0.5,
         measured: "recall: development texts, 2026-11; persona: set by hand, not measured",
     }),
@@ -210,6 +215,9 @@ pub const EMBEDDINGGEMMA_2: Entry = Entry {
     prompt: Prompt::Gemma,
     thresholds: Some(Thresholds {
         recall_floor: 0.72,
+        // 75 of the owner's turns labelled blind, 2026-12-24, then read
+        // over the turns left out of them.
+        handover_floor: 0.75,
         persona_min: 0.645,
         measured: "rate-matched to harrier's cut-offs on the owner's own stores, 2026-12-11: \
                    recall 300 turns x 2,057 passages, persona memory 601 turns x 437 records",
@@ -244,6 +252,8 @@ pub const WEMM_OMNI_5B: Entry = Entry {
     prompt: Prompt::WemmChat,
     thresholds: Some(Thresholds {
         recall_floor: 0.642,
+        // Not measured apart from the recall floor.
+        handover_floor: 0.642,
         persona_min: 0.592,
         measured: "rate-matched to harrier's cut-offs on the owner's own stores, 2026-12-11: \
                    recall 300 turns x 2,057 passages, persona memory 601 turns x 437 records",

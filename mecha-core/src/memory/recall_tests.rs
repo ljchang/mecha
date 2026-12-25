@@ -335,3 +335,79 @@ fn required_mention_preserves_combining_marks_and_quotes_literal_phrases() {
     };
     assert_eq!(e.transcript.as_ref().unwrap().line, 4);
 }
+
+/// What the harness hands over unasked shares two uncommon words with the
+/// question. The records a hidden scope holds do not change what is
+/// uncommon, and a caller that asks for itself is not held to it.
+#[test]
+fn an_unasked_recall_needs_two_uncommon_words_in_common() {
+    let mut f = Fixture::new();
+    for n in 0..30 {
+        f.db.import_session_jsonl(
+            log(&format!("r{n}"), &["options and scheduling for the room"]).as_bytes(),
+            "a",
+            access().scopes,
+        )
+        .unwrap();
+    }
+    // The subject's own conversation says its words many times over, and two
+    // forms of one word are one word.
+    let mut lines = vec!["the crane is by the water"; 40];
+    lines.push("the crane permit was renewed in spring");
+    lines.push("the ladder and more ladders");
+    // Held by this record and no other, and still two words.
+    lines.push("the gasket ledger");
+    f.db.import_session_jsonl(log("s", &lines).as_bytes(), "a", access().scopes)
+        .unwrap();
+    f.db.import_session_jsonl(
+        log("hidden", &["crane permit"; 20]).as_bytes(),
+        "a",
+        ["secret".into()].into(),
+    )
+    .unwrap();
+    let ask = |db: &Memory, text: &str| -> Vec<String> {
+        let mut q = query(db, text);
+        q.neighbors = 0;
+        db.recall(&q, &access())
+            .unwrap()
+            .into_iter()
+            .map(|h| serde_json::to_string(&h.anchor.record).unwrap())
+            .collect()
+    };
+    let about = "scheduling options for the crane permit";
+    assert!(ask(&f.db, about).len() > 1);
+    f.db.set_unasked();
+    let hits = ask(&f.db, about);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert!(hits[0].contains("renewed in spring"));
+    assert!(ask(&f.db, "options and scheduling").is_empty());
+    assert!(ask(&f.db, "ladder ladders").is_empty());
+    assert_eq!(ask(&f.db, "gasket ledger").len(), 1);
+}
+
+/// A capture's originals and its receipt are one conversation, not one each.
+#[test]
+fn a_captured_record_names_its_conversation() {
+    let record = |connector: &str, id: &str, text: &str| Capture {
+        source: SourceKey {
+            connector: connector.into(),
+            account: "a".into(),
+            id: id.into(),
+        },
+        text: text.into(),
+        occurred_at: None,
+        scopes: access().scopes,
+        transcript: None,
+    };
+    let said = super::recall::conversation;
+    assert_eq!(said(&record("chat", "s1:14:/content/0/text", "x")), "s1");
+    let receipt = r#"{"identity":{"session_id":"s1","turn_id":"t"},"originals":[]}"#;
+    assert_eq!(
+        said(&record("host-capture-projection-v2", "0a1b", receipt)),
+        "s1"
+    );
+    assert_eq!(
+        said(&record("host-capture-projection-v2", "0a1b", "{")),
+        "0a1b"
+    );
+}

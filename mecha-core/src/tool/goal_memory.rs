@@ -270,6 +270,16 @@ impl Tool for GoalMemory {
 }
 
 impl GoalMemory {
+    /// For the one lookup the harness makes itself, before a task begins:
+    /// only a record that bears on it (`crate::relevance`).
+    pub(crate) fn unasked(self) -> Result<Self> {
+        self.memory
+            .lock()
+            .map_err(|_| anyhow::anyhow!("memory reader unavailable"))?
+            .set_unasked();
+        Ok(self)
+    }
+
     /// A board opening never calls the legacy composer. Its examples
     /// have no dependency authority in the memory store.
     pub(crate) async fn opening(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {

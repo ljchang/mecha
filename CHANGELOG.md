@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **mecha hands over earlier work only when it is about the same thing.**
+  A chat or a task used to begin with whatever earlier passage came
+  nearest, which was mostly unrelated, marked the conversation private and
+  could stop a task from opening web pages. An earlier passage now has to
+  share at least two uncommon words with what you asked. Notices mecha
+  wrote itself are no longer kept as things you said.
+
 - **A forward from Outlook whose confirmation is lost stays in Sent.**
   mecha deleted that message and then asked you to check Sent for it. Now
   nothing is deleted once sending has begun, and a forward that fails

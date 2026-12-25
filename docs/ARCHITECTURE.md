@@ -15262,6 +15262,22 @@ for the whole door (`serve::chat::Recall`).
   after the door's last search is under the page key only, and a resume
   forgets it. A model that calls `span_recall` itself
   gets outside passages as outside content, envelope and taint and all.
+- **A hand-over nobody asked for must bear on the question**
+  (`crate::relevance`, 2026-12-24). The door sends `unasked: true`, and a
+  passage then clears `Thresholds::handover_floor` and shares at least two
+  uncommon words with the query, a word being uncommon when at most one
+  conversation in twenty holds it. Nearness alone puts two requests of one
+  form together whatever they are about: before this 218 of 228 of the
+  owner's turns were handed something, most of it no use, and each
+  hand-over marks its chat private. With it, and with the harness's own
+  lines no longer indexed, 9 of 218 were. Counted over conversations and not
+  passages, or a long one makes its own subject common. A turn with a single
+  telling word is handed nothing, which is the cost. A search the model
+  makes itself is held to `recall_floor` alone.
+- **Nothing the harness wrote is a passage** (`is_harness_voice`, the note
+  in front of a spoken turn, a staged call's notice). Indexed as the
+  owner's words, such a line was the nearest passage to every later one of
+  its kind.
 - **Which sessions are history is a closed list read from each header**
   (`quotable`): one-shot runs, and web chats for the shared index. A
   persona's chat, a call, a delegated task, a front-door conversation and a
@@ -17071,7 +17087,11 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   as in chat. A missing match in the transcript prevents sealing.
 - **Only fresh contact and drafting tasks get automatic recall** (owner's
   ruling, 2026-12-21). After recording begins, `tasks::work` searches for
-  `reach-someone` and `assemble-and-draft` using only the name and shape.
+  `reach-someone` and `assemble-and-draft` using only the name. A record is
+  handed over only when it shares two uncommon words with it
+  (`Memory::set_unasked`, `crate::relevance`): searched by any one word,
+  and by the shape's own, the first two real runs were each handed a
+  stranger's mail and lost `http_fetch` for it.
   Earlier work can supply contact details or material for a draft. A
   look-up may need to fetch a page. It and every other shape, including a
   missing shape, keep recall on demand where available. Resumes, pick-ups,
