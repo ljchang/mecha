@@ -135,6 +135,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Qwen4 writes a few percent faster.** Its draft model now samples its
+  guesses the way the main model does, so more of them are kept. A router
+  already running picks this up when it restarts.
+
 - A task’s web chat and background runs now share saved steps when
   memory and planning are on. Picking up a list carries its writers’
   privacy and outside-content warnings. Without a check executor,
