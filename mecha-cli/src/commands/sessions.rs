@@ -87,7 +87,7 @@ pub enum Args {
         /// Session id or unique prefix.
         id: String,
 
-        /// Emit the raw JSONL records instead of formatted text.
+        /// Emit JSONL records with private edit keys hidden.
         #[arg(long)]
         json: bool,
     },
@@ -567,13 +567,16 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
 
         Args::Show { id, json } => {
             let path = Session::find(&dir, &id)?;
+            let raw = std::fs::read_to_string(&path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            let shown = mecha_core::session::redact_edit_keys(&raw);
             if json {
-                print!("{}", std::fs::read_to_string(&path)?);
+                print!("{shown}");
                 return Ok(());
             }
 
             // Inspection keeps strict parsing without authorizing continuation.
-            let transcript = Session::read(&path)?;
+            let transcript = Session::parse(&path, &shown)?;
             let (meta, convo) = (transcript.meta, transcript.convo);
             println!(
                 "{} · {} ({}) · {}\n",

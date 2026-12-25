@@ -123,7 +123,7 @@ as well as an `[[mcp]]` entry** — an absent switch is off, and with it off the
 server is not started however it is configured. `mecha features enable docs`
 writes the switch (or say yes when `mecha setup` offers it) and, where no
 entry runs `mecha-docs` or is called `docs`, the entry below, with the three
-write verbs in an `[outbox]` when you have none ([below](#four-capability-quadrants));
+edits by file id in an `[outbox]` when you have none ([below](#four-capability-quadrants));
 an entry or `[outbox]` you wrote is only named, never edited — except that one
 running a `mecha-docs` from another build has its `command` pointed at the
 matching one. It builds `mecha-docs` with the mail servers, from the same
@@ -146,6 +146,7 @@ untrusted_input = true
 | `docs_list` | everything mecha can reach |
 | `docs_read`, `sheets_read`, `slides_read` | read |
 | `docs_create`, `sheets_create`, `slides_create` | a new Doc, Sheet or deck, private to you (editing slide content is not yet supported) |
+| `docs_revise` | replace exact text or append to a private Doc made in this conversation |
 | `docs_append`, `docs_replace` | edit a Doc |
 | `sheets_write` | edit a Sheet |
 | `docs_trash` | move to the Drive trash |
@@ -165,7 +166,7 @@ document fetch travels only to Google, which already holds the file. But the
 contents are other people's words, so the `untrusted_input` override above
 makes reading arm the trifecta interlock — exactly as reading mail does.
 
-**Edits** are `openWorldHint`, and this is the leg that is easy to miss:
+**Edits by file id** are `openWorldHint`, and this is the leg that is easy to miss:
 **writing into a document a third party can read is exfiltration.** It looks
 like a local edit and it is a publish, with far more bandwidth than a URL's
 query string. So every verb that takes a `file_id` and writes is named in
@@ -183,8 +184,23 @@ tools = [
 is no sharing verb — and they take no `file_id`, so they cannot write into a
 document someone else already reads. They say `openWorldHint: false`
 outright, which keeps them out of the interlock even in a conversation that
-has read your mail, and they sit with the approver like any other write. To
-have them run without asking, allow each by rule — rules are per tool:
+has read your mail, and they sit with the approver like any other write.
+
+**Fixing a private Doc in the same conversation.** `docs_create` gives that
+conversation an edit key. Only `docs_revise` accepts it. Resuming the
+conversation keeps the key available while the account still has its record
+among the last 512 creations. Keep the original transcript private. Anyone
+with a copy of the key could use it with that account.
+
+Before each edit mecha asks Drive to confirm you own the Doc, it is outside
+the trash, sharing is off, the sole permission is yours and every returned
+revision is unpublished. Missing answers or more pages mean the edit needs
+review. Sharing or publication can change in the short time between those
+checks and the write. For any other edit, `docs_replace`, `docs_append` and
+`sheets_write` still wait for you. The review shows the change and links back
+to the task when available.
+
+To allow creation and private revisions without asking, add a rule per tool.
 
 ```toml
 # An `allow` must carry an example; these calls have no command to match,
@@ -193,6 +209,11 @@ have them run without asking, allow each by rule — rules are per tool:
 tool = "docs__docs_create"
 decision = "allow"
 match = ["create"]
+
+[[rule]]
+tool = "docs__docs_revise"
+decision = "allow"
+match = ["revise"]
 
 [[rule]]
 tool = "docs__sheets_create"

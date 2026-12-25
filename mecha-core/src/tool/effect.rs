@@ -402,8 +402,8 @@ pub fn first_party(server: FirstParty, tool: &str) -> Option<Effect> {
         (FirstParty::Docs, "docs_list" | "docs_read" | "sheets_read" | "slides_read") => Read,
         (
             FirstParty::Docs,
-            "docs_create" | "docs_append" | "docs_replace" | "docs_trash" | "sheets_create"
-            | "sheets_write" | "slides_create",
+            "docs_create" | "docs_revise" | "docs_append" | "docs_replace" | "docs_trash"
+            | "sheets_create" | "sheets_write" | "slides_create",
         ) => Irreversible,
         // The graph at `graph_mcp::REV`. Every read is `ReadThatRecords`. At
         // the pin only `kg_search` writes `query_log` and `retrieval_touch`

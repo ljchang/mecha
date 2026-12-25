@@ -179,7 +179,8 @@ pub fn result_input(tool: &str, _input: &Value, result: &str) -> Option<Value> {
     // an outside result: left on, the warning's own words were most of what
     // a short result was searched with, and an acknowledgement was never
     // short enough to ask nothing (review of #888).
-    let record = crate::outbox_source::unwrap_untrusted(result);
+    let redacted = crate::session::redact_edit_keys(result);
+    let record = crate::outbox_source::unwrap_untrusted(&redacted);
     if super::episodes::MEMORY_TOOLS.contains(&tool) || record.trim().len() < ASKS_BYTES {
         return None;
     }

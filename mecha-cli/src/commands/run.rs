@@ -1136,7 +1136,10 @@ pub async fn execute(
         } else {
             value
         };
-        println!("{}", serde_json::to_string_pretty(&value)?);
+        println!(
+            "{}",
+            mecha_core::session::redact_edit_keys(&serde_json::to_string_pretty(&value)?)
+        );
     } else if args.no_stream {
         println!("{}", outcome.text);
     }

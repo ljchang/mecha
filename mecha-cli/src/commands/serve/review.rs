@@ -391,12 +391,12 @@ pub async fn detail(State(state): St, UrlPath(id): UrlPath<String>) -> Response 
         .as_ref()
         .map(|dir| outbox_source::drafting(&item, dir))
         .unwrap_or_default();
-    let sources = match item.kind {
+    let (sources, document_name) = match item.kind {
         OutboxKind::Message => {
-            outbox_source::from_messages(&item, &drafting.messages, &drafting.programs)
+            outbox_source::review_context(&item, &drafting.messages, &drafting.programs)
         }
         // A publish's reviewable object is the rendered page, not a thread.
-        OutboxKind::Publish => Vec::new(),
+        OutboxKind::Publish => (Vec::new(), None),
     };
     // The goal note rides on every kind: a published page serves a line as
     // much as a message does, and releasing either confirms it. Resolved
@@ -404,6 +404,9 @@ pub async fn detail(State(state): St, UrlPath(id): UrlPath<String>) -> Response 
     let serves = outbox_source::serves_at_staging(&item, &drafting.messages)
         .map(crate::commands::outbox::serves_note);
     let mut body = detail_json(&item, &sources, serves.as_ref());
+    if let Some(name) = document_name {
+        body["document_name"] = name.into();
+    }
     // A pending dashboard publish is reviewed as its rendered page, on the
     // preview origin (`preview.rs`, R17).
     // A dashboard publish is reviewed beside each query it releases, whether

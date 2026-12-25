@@ -261,7 +261,10 @@ impl Transcript {
                         // spend. The full result still lives in the
                         // conversation and the session file; the transcript
                         // is a view.
-                        content: truncate(content, RESULT_KEEP_CHARS),
+                        content: truncate(
+                            &mecha_core::session::redact_edit_keys(content),
+                            RESULT_KEEP_CHARS,
+                        ),
                         depth,
                         group,
                     },

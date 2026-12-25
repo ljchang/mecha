@@ -8,6 +8,7 @@
     sinceDrafted, readOf, demotionLine, withNotes, editedLabel,
   } from './outbox-view.js';
   import { verbOf, isHeldRepeat, HOLD_MS } from './keymap.js';
+  import { documentOrigin } from './draft-card.js';
   import { orphaned } from './outbox-orphan.svelte.js';
   import { readDrafts } from './draft-count.svelte.js';
 
@@ -32,7 +33,7 @@
 
   // `inbox` is the way back to the inbox when the list sits in the Mail
   // tab. With Mail off the page stands alone and there is none to offer.
-  let { wanted = null, inbox = null } = $props();
+  let { wanted = null, inbox = null, from = null, origin = $bindable(null) } = $props();
   let pending = $state([]);
   // Every pending draft's detail, fetched once and kept: the rows need a
   // reply's thread to say who and what it answers (its arguments carry
@@ -204,7 +205,10 @@
     openedAt = Date.now();
   }
 
+  $effect(() => { origin = documentOrigin(detail, wanted, from); });
+
   function back() {
+    if (origin) return history.back();
     detail = null;
     selectedId = null;
     loadList();
@@ -513,7 +517,7 @@
               </span>
               {#if item.headline || sum?.subject}<span class="rhead">{item.headline || sum.subject}</span>{/if}
               {#if rowWhen(item)}<span class="rsnip strong">{rowWhen(item)}</span>
-              {:else if docEdit(item.tool, cache[item.id]?.args)}
+              {:else if docEdit(item.tool, cache[item.id]?.args)?.find != null}
                 {@const d = docEdit(item.tool, cache[item.id]?.args)}
                 <span class="rsnip">replace “{d.find}” → “{d.replace}”</span>
               {:else if item.snippet}<span class="rsnip">{item.snippet}</span>{/if}
@@ -547,7 +551,7 @@
 
   {#if detail}
     {#key detail.id}
-      <DraftCard bind:this={card} {detail} {live} desk={{ wide, back, error }} onhold={approve} onchange={draftChanged} onwrite={written} />
+      <DraftCard bind:this={card} {detail} {live} desk={{ wide, back, error, origin }} onhold={approve} onchange={draftChanged} onwrite={written} />
     {/key}
   {:else if wide}
     <section class="pane empty-pane">

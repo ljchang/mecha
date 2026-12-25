@@ -252,6 +252,7 @@ fn every_registered_tool_resolves_to_its_class() {
         ("mail__calendar_hold", "irreversible"),
         ("mail__mail_triage", "irreversible"),
         ("docs__docs_create", "irreversible"),
+        ("docs__docs_revise", "irreversible"),
         ("docs__docs_trash", "irreversible"),
         ("kg_upsert", "irreversible"),
         ("kg_verdict", "irreversible"),

@@ -598,7 +598,7 @@ mecha sessions <list|show|path|stats|health|calls|census|appraise> [OPTIONS]
 |---|---|---|
 | `list` | `-n`, `--limit <N>` | How many to show. Default `20`. |
 | `show` | `<ID>` | Session id or unique prefix. |
-| `show` | `--json` | Emit the raw JSONL records instead of formatted text. |
+| `show` | `--json` | Emit JSONL records with private document edit keys hidden. |
 | `path` | `<ID>` | Print the path to a session file. |
 | `stats` | `--days <N>` | Only sessions started in the last N days. |
 | `stats` | `--json` | Emit JSON instead of a table — an object `{rows, sessions_unreadable}` (changed from a bare array in v0.1.16: the unreadable-transcript count belongs beside the rows it is missing from). |

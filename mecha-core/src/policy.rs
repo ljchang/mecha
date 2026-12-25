@@ -2174,6 +2174,11 @@ justification = "never recursive-force from a model-supplied path"
 tool = "docs__docs_create"
 decision = "allow"
 match = ["create"]
+
+[[rule]]
+tool = "docs__docs_revise"
+decision = "allow"
+match = ["revise"]
 "#,
         )
         .unwrap();
@@ -2182,6 +2187,9 @@ match = ["create"]
             .decide("docs__docs_create", &json!({"title": "Notes", "body": "x"}))
             .expect("a tool-level rule speaks for a call with no command");
         assert_eq!(ruling.decision, RuleDecision::Allow);
+        assert!(p
+            .decide("docs__docs_revise", &json!({"edit_key": "k", "text": "x"}))
+            .is_some_and(|r| r.decision == RuleDecision::Allow));
         assert!(p
             .decide("docs__docs_append", &json!({"file_id": "f"}))
             .is_none());
