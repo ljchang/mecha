@@ -15309,9 +15309,16 @@ nightly script runs it after distill. It shares the resident chat slot,
 the router hold and the background seat. A disabled writer returns before
 the router probe. No agent, tool or recall path reads its output.
 
-- **Read one snapshot.** The byte offset bounds what is new. The entire
-  file supplies `spans::held_outside_content`, since a later owner message
-  can still be answering an earlier injection. A clean writer sees only
+- **Read one snapshot in order.** The first writer kept the ends of a
+  long chat and missed every owner decision in the middle. Give each
+  24,000-character window its own pass and show the next one what it kept.
+  Keep a call with its result and look for fixes only through this window.
+  `Pass::end` starts the next unread line. A rewrite can put several
+  windows on one line, so `through` counts messages in the first-seen
+  union and distinguishes their records.
+- **Check origin on the whole file.** A late outside read quarantines
+  even the first window. Use `spans::held_outside_content`, since a later
+  owner message can still answer an earlier injection. A clean writer sees only
   clean candidates. Filtering its answer would come too late to prevent
   it copying a quarantined entry. A decision's quote must occur inside
   one owner block. Joining across a harness delivery could invent a quote.
@@ -15319,8 +15326,10 @@ the router probe. No agent, tool or recall path reads its output.
   keeps the entries, counts and byte offset together under a source id
   beginning with the session. Its fixed marker is checked in the same
   transaction. Forget suppresses that marker before the sweep, even for a
-  session the writer has yet to finish. A failed read counts against three
-  tries at that length and leaves the last successful offset alone.
+  session the writer has yet to finish. Old versions still count for
+  quarantine and forget. Their entries and offsets no longer count.
+  A failed window stops that session for the night. After three tries
+  the walk skips that window so the rest of the chat can still be read.
   A server that does not answer stops the pass and is charged to nobody,
   or three bad nights would give up on every session.
 - **Oldest first, across nights.** `Kept::current` takes store order for

@@ -617,6 +617,10 @@ mod tests {
         .join("\n");
         let searchable = serde_json::to_string(&Session::messages_ever(&raw)).unwrap();
         assert!(searchable.contains("Hello") && !searchable.contains(key));
+        // A reader resumes by byte of the raw file, hidden key or not.
+        let mut starts = Vec::new();
+        Session::messages_ever_by_line(&raw, |start, _| starts.push(start));
+        assert_eq!(starts, [0, raw.find('\n').unwrap() + 1]);
     }
     fn draft(args: Value) -> OutboxItem {
         draft_of("mail__mail_reply", args)

@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A conversation can now correct a Doc it just created with `docs_revise`
   when Drive confirms it is private and your rules allow it. Held document
   edits show the change in place and link back to the task when available.
+
+- **Work notes now read the middle of long chats.** The nightly writer
+  resumes between windows and rereads chats the earlier writer cut short.
+  Decisions allow typographic differences in owner quotes. Notes on tool
+  failures show the error and skip calls cut off before they ran.
+
 - **Lessons about related tools now add up.** `mecha learn` can learn
   from one correction each on a mail search, a thread and a reply.
   A tool with enough examples still gets its own batch, and calendar

@@ -3298,7 +3298,15 @@ impl Session {
     /// a killed process. Unlike [`crate::session::Session::load`], this function
     /// does not establish that the transcript is safe to resume or replay.
     pub fn messages_ever(transcript: &str) -> Vec<Message> {
-        let transcript = redact_edit_keys(transcript);
+        Self::messages_ever_by_line(transcript, |_, _| {})
+    }
+
+    /// Report the byte start of each line and the message count after it.
+    /// A reader that resumes by line must use the same union as its pointers.
+    pub(crate) fn messages_ever_by_line(
+        transcript: &str,
+        mut after_line: impl FnMut(usize, usize),
+    ) -> Vec<Message> {
         let mut seen = HashSet::new();
         let mut all = Vec::new();
         // The role of the last message on file, for an extension: its blocks
@@ -3314,7 +3322,17 @@ impl Session {
                 }
             }
         };
-        for line in transcript.lines().filter(|l| !l.trim().is_empty()) {
+        let mut offset = 0;
+        for raw in transcript.split_inclusive('\n') {
+            let start = offset;
+            offset += raw.len();
+            let Some(line) = raw.lines().next().filter(|l| !l.trim().is_empty()) else {
+                continue;
+            };
+            // Line by line, after the offset is taken: hiding a key shortens
+            // the text, and a reader resumes at a byte of the raw file.
+            let line = redact_edit_keys(line);
+            let line = line.as_ref();
             match serde_json::from_str::<Record>(line).or_else(|e| lenient_record(line).ok_or(e)) {
                 Ok(Record::Message(m)) => {
                     last_role = Some(m.role);
@@ -3345,6 +3363,7 @@ impl Session {
                 Ok(_) => {}
                 Err(e) => tracing::debug!(error = %e, "skipping malformed transcript line"),
             }
+            after_line(start, all.len());
         }
         all
     }
