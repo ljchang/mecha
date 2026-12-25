@@ -18068,6 +18068,12 @@ the checks against the running CLI and web server.
   same refusal to previously captured traces; an authentic old binding does not
   make incomplete lineage safe. Supporting code-mode capture requires explicit
   nested-call provenance, separately from its already-propagated taint.
+- **Retry a capture, never the run it records.** `Memory::admit_ordinary_observation`
+  keys a capture on its session, prefix and check. An exact retry whose
+  sources are still allowed returns the first receipt, and one that differs
+  is refused. Forgetting any member removes its originals, projection and
+  dependents and leaves a digest behind, so a later prefix of the same
+  session cannot bring it back.
 - **Keep erasure compatible with earlier files.** Stores at v3 through v5
   can still contain read, model and action ledgers. Forgetting one sibling
   reaches the root and every dependent revision before the transaction
