@@ -311,11 +311,11 @@ impl Wait {
         taint: Taint,
         now: DateTime<impl chrono::TimeZone>,
     ) -> Result<Self> {
-        let both = input.get("at").is_some() && input.get("after_minutes").is_some();
+        // Models fill unused fields with null, which counts as not given.
         let mut request: Request = serde_json::from_value(input)?;
         if request.kind == Kind::Date {
             ensure!(
-                !both && (request.at.is_some() || request.after_minutes.is_some()),
+                request.at.is_some() != request.after_minutes.is_some(),
                 "A date needs exactly one of `at` and `after_minutes`."
             );
         }
@@ -1759,7 +1759,7 @@ mod tests {
         v["at"] = json!(now + Duration::hours(1));
         assert!(parse(v.clone()).is_err());
         v["at"] = Value::Null;
-        assert!(parse(v.clone()).is_err());
+        assert!(parse(v.clone()).is_ok());
         v.as_object_mut().unwrap().remove("at");
         for minutes in [1, 129600] {
             v["after_minutes"] = json!(minutes);

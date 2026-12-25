@@ -217,10 +217,14 @@ impl Question {
 
     pub fn resume_blocks(&self, answer: &str) -> Vec<String> {
         match self.kind {
-            QuestionKind::Plan => self.plan.as_ref().map_or_else(
-                || vec!["The plan is unavailable. Stop and ask the owner.".into()],
-                |plan| plan.response_blocks(answer),
-            ),
+            QuestionKind::Plan => match &self.plan {
+                Some(plan) => plan.response_blocks(answer),
+                None if answer == APPROVE => {
+                    vec!["The plan is unavailable. Stop and ask the owner.".into()]
+                }
+                // A change stands on its own words, plan or no plan.
+                None => crate::tool::plan::ProposedPlan::change_blocks(answer),
+            },
             QuestionKind::Wait => vec![],
             QuestionKind::Ask => vec![
                 format!("You asked: {}\n\nThe owner answers: ", self.question.trim()),
@@ -1119,6 +1123,28 @@ mod tests {
         assert!(text.contains("approved the plan") && text.contains("without proposing another"));
         assert!(text.contains("Which colour?") && text.contains("Amber"));
         assert!(text.contains("Which size?") && text.contains("Decide it yourself"));
+    }
+
+    #[test]
+    fn a_change_reaches_the_run_even_when_the_stored_plan_is_missing() {
+        let (_dir, store) = store("missing-plan");
+        let mut q = store
+            .park(
+                "Approve the plan?",
+                vec![],
+                "lamps",
+                None,
+                None,
+                Taint::default(),
+                None,
+            )
+            .unwrap();
+        q.kind = QuestionKind::Plan;
+        assert_eq!(
+            q.resume_blocks("Use the gasket list")[1],
+            "Use the gasket list"
+        );
+        assert_eq!(q.resume_blocks(APPROVE).len(), 1);
     }
 
     #[test]

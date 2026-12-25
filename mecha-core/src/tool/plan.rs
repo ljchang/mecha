@@ -120,13 +120,18 @@ impl ProposedPlan {
         text
     }
 
+    /// Block two is exactly the owner's words, which the memory recorder needs.
+    pub(crate) fn change_blocks(answer: &str) -> Vec<String> {
+        vec![
+            "The owner answered the plan with:\n".into(),
+            answer.into(),
+            "\nFollow it. Do not propose another plan unless they ask for one.".into(),
+        ]
+    }
+
     pub(crate) fn response_blocks(&self, answer: &str) -> Vec<String> {
         if answer != APPROVE {
-            return vec![
-                "The owner answered the plan with:\n".into(),
-                answer.into(),
-                "\nFollow it. Do not propose another plan unless they ask for one.".into(),
-            ];
+            return Self::change_blocks(answer);
         }
         // Keep approval in one block. TaskApproval records the exact decision
         // separately, and the memory recorder treats block two as a change.
