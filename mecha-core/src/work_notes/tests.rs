@@ -191,6 +191,21 @@ fn a_clean_writer_never_sees_outside_words_or_labels() {
     assert_eq!(note.topic.name, "Quarantined work");
     // The owner can still tell what it is about.
     assert_eq!(note.outside_name.as_deref(), Some("hidden-title"));
+    let mut again = op();
+    again["topic_id"] = json!(note.topic.id);
+    again.as_object_mut().unwrap().remove("name");
+    let later = write(&kept, "d", &transcript(true), vec![again]);
+    assert_eq!(later.records.len(), 1);
+    kept.passes.push(later);
+    let grown = kept
+        .current()
+        .into_iter()
+        .find(|n| n.topic.id == note.topic.id);
+    assert_eq!(
+        grown.unwrap().outside_name.as_deref(),
+        Some("hidden-title"),
+        "an entry added by id keeps the name"
+    );
     assert_eq!(note.topic.summary, "");
     for q in [true, false] {
         let r = Writer::new("c", &transcript(q), &kept)

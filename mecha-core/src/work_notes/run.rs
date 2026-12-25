@@ -121,7 +121,8 @@ where
             Ok(path.try_exists()?
                 && idle(&path)? == Some(end)
                 && !held(&home, &meta.id)?
-                && !Marks::load(&dir)?.withdrawn(&meta.id))
+                && !Marks::load(&dir)?.withdrawn(&meta.id)
+                && !memory.notes_forgotten(&meta.id)?)
         };
         let pass = if let Some(request) = writer.request(model) {
             let _seat = seat().await;

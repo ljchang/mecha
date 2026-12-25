@@ -215,7 +215,8 @@ impl Kept {
                 if entry.origin == Origin::Clean && !topic.name.is_empty() {
                     note.topic = topic.clone();
                 }
-                if entry.origin != Origin::Clean {
+                // An entry added by topic id carries the placeholder it was shown.
+                if entry.origin != Origin::Clean && topic.name != UNLABELLED {
                     note.outside_name = Some(topic.name.clone());
                 }
                 note.entries.push(entry);
