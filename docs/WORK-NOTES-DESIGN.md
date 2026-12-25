@@ -245,3 +245,81 @@ a new idea beside it.
 
 Left alone on purpose: concepts, recomposition, promotion and the screen.
 Each needs more history than there is.
+
+## 12. One system: the consolidation (agreed 2026-12-25)
+
+The owner's aim: "something very clean, that works well, and is reliable, and
+useful". Work notes are the first piece built to the shape below, and not a
+sixth system beside the others. The direction was agreed on 2026-12-14 (one
+agent memory, lessons held in it and brought up when relevant); this says
+what moves, in what order, and what is deleted.
+
+### 12.1 What is wrong with the present shape
+
+| | Measured 2026-12-25 |
+|---|---|
+| Places that keep something derived from a session | Six: learning store, attempts, appraisal files, encrypted store, passage index, episodes in the graph |
+| Separate passes that read a finished session with a model | Two (`reflect`, `distill`); notes would make three |
+| Nightly replay of lessons | 1,194 probes over 67 lessons, some tested about 80 times. 33 improved, 58 regressed, 1,103 (92%) said nothing |
+| Past attempts ever handed to a run | 3 |
+| Code used only by the memory experiments | About 20,000 lines, plus their command |
+
+Each part was reasonable alone. Together they read the same session several
+times, keep the answer in different places, and compete to hand it over.
+
+### 12.2 The shape
+
+1. **Record.** The transcript. Complete, never thinned.
+2. **Read once.** One pass when a session goes idle. `distill` already asks
+   for the appraisal as a second turn on the episode call, so the transcript
+   is read once and the prompt cache is reused. Notes and lessons become
+   further turns there.
+3. **Keep in one store.** Agent memory holds four kinds: **notes** (what
+   happened), **lessons** (how to behave), **appraisals** (how it went) and
+   the **passage index**, which can always be rebuilt from transcripts.
+4. **Hand over through one door.** One search, one relevance rule, one size
+   limit, for chats and tasks alike. Lessons first, then notes, then
+   passages, and never the same fact twice.
+5. **Drop what stops helping.** A lesson goes when the same correction
+   recurs while it was in force, as ruled on 2026-12-14. A note goes when it
+   is superseded or contradicted.
+
+**Notes and lessons stay two kinds.** A lesson is an instruction and a note
+is a record, so a lesson needs a correction by the owner, or the same
+failure in separate sessions, and a clean origin. A note never turns into an
+instruction by being repeated.
+
+The knowledge graph stays apart: it holds facts about the owner's world.
+
+### 12.3 Order
+
+A step begins when the one before has run on real use, and each one deletes
+what it replaces in the same pull request.
+
+| Step | Do | Delete |
+|---|---|---|
+| A | Notes in shadow (§9 step 1); lessons on related tools pool | Nothing yet |
+| B | Remove the experiment-only code | About 20,000 lines. The owner's plan of 2026-11-14, approved 2026-12-25 |
+| C | One hand-over door: notes, passages and past attempts through one search | The task-only opening search; the separate attempts hand-over; the unused episode and concept hand-overs |
+| D | Give chat step lists their own binding | The per-turn copy of web chats |
+| E | Lessons move into agent memory and are handed over when relevant | The learned-rules files, the always-on rules block, the nightly replay and its ledgers |
+| F | One reading pass | `reflect` as a pass of its own; `mecha`'s own episodes in the graph, once notes cover them |
+
+Step C also takes the gaps PR #1254 left: a chat question with one telling
+word is handed nothing; the hybrid search does not apply the rule to concepts
+(not reachable today); and the nearness cut-off was measured for one
+embedding model only, so another model needs its own.
+
+### 12.4 What would stop it
+
+- **Notes fail §8.** Then C and E go ahead with passages and lessons, and
+  notes are removed.
+- **Relevant-only lessons do worse than always-on ones.** Compared on the
+  same sessions before E deletes anything. A lesson that is not found when it
+  is needed is worse than one that costs tokens.
+- **A step cannot show its deletion is safe.** Every reader of what goes is
+  listed in the pull request, from the code. §11 first said that nothing read
+  the chat copies, and a task's opening search did.
+
+Existing lessons, appraisals and attempts are carried over, and the old files
+are kept as a backup until the owner says otherwise.
