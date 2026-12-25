@@ -1,6 +1,4 @@
 //! Internal task-chat storage primitives. Runtime feedback is opaque, never trusted on load.
-// These host doors are consumed by the task-chat adapter; the standalone harness has no host.
-#![cfg_attr(not(feature = "memory-prototype"), allow(dead_code))]
 use super::{sql::*, *};
 use anyhow::{bail, ensure, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -280,7 +278,7 @@ fn identifier(value: &str, max: usize) -> Result<()> {
 }
 fn json_object(text: &str, max: usize) -> Result<()> {
     ensure!(text.len() <= max, PlanSizeLimit("oversized plan JSON"));
-    let parsed: super::plan_extraction::UniqueValue = serde_json::from_str(text)?;
+    let parsed: super::UniqueValue = serde_json::from_str(text)?;
     ensure!(parsed.0.is_object(), "plan JSON must be an object");
     Ok(())
 }
@@ -407,7 +405,7 @@ fn canonical(conn: &Connection, reference: &RevisionRef) -> Result<PlanRevision>
     task::validate_ref(reference)?;
     let (kind,state,text):(String,String,String)=conn.query_row("SELECT o.kind,r.lifecycle,r.payload FROM revision r JOIN object o ON o.id=r.object_id WHERE r.id=?1 AND r.object_id=?2",params![reference.revision,reference.object],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     // Reject duplicate map keys before typed decoding, including declarations.
-    let _: super::plan_extraction::UniqueValue = serde_json::from_str(&text)?;
+    let _: super::UniqueValue = serde_json::from_str(&text)?;
     let Record::Plan(value) = serde_json::from_str::<Record>(&text)? else {
         bail!("invalid plan payload")
     };

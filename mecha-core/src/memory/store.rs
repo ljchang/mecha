@@ -1,10 +1,14 @@
 use super::{sql::*, storage::connect_new_reserved, *};
-use anyhow::{bail, ensure, Context, Result};
+#[cfg(test)]
+use anyhow::bail;
+use anyhow::{ensure, Context, Result};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
-use std::{collections::BTreeSet, fs::OpenOptions, path::Path};
+#[cfg(test)]
+use std::collections::BTreeSet;
+use std::{fs::OpenOptions, path::Path};
 use uuid::Uuid;
 
-/// A fixture-only store. No handles to live Mecha or graph stores are discovered.
+/// An explicitly opened memory store. Never discover a database from a query.
 pub struct Memory {
     pub(super) conn: Connection,
     pub(super) instance: String,
@@ -83,6 +87,7 @@ impl Memory {
     }
 
     /// Checks identity read-only before enabling writes. Does not upgrade a file.
+    #[cfg(test)]
     pub fn open(path: &Path) -> Result<Self> {
         Self::open_with_storage(path, StorageAccess::plaintext_fixture())
     }
@@ -116,6 +121,7 @@ impl Memory {
     }
 
     /// A genuinely read-only handle with query-only SQL.
+    #[cfg(test)]
     pub fn open_read_only(path: &Path) -> Result<Self> {
         Self::open_read_only_with_storage(path, StorageAccess::plaintext_fixture())
     }
@@ -189,6 +195,7 @@ impl Memory {
         Ok(reference)
     }
 
+    #[cfg(test)]
     pub fn entity(&mut self, label: &str, scopes: BTreeSet<String>) -> Result<RevisionRef> {
         validate_text(label)?;
         validate_scopes(&scopes)?;
@@ -217,6 +224,7 @@ impl Memory {
     }
 
     /// Explicit revision dereference is historical evidence, not a current belief query.
+    #[cfg(test)]
     pub fn read(&self, reference: &RevisionRef, access: &Access) -> Result<Option<Record>> {
         self.check_access(access)?;
         let tx = self.conn.unchecked_transaction()?;
@@ -234,9 +242,11 @@ impl Memory {
         Ok(result)
     }
 
+    #[cfg(test)]
     pub fn relate(&mut self, input: RelationInput) -> Result<RevisionRef> {
         self.write_relation(None, input)
     }
+    #[cfg(test)]
     pub fn revise_relation(
         &mut self,
         expected: &RevisionRef,
@@ -245,6 +255,7 @@ impl Memory {
         self.write_relation(Some(expected), input)
     }
 
+    #[cfg(test)]
     fn write_relation(
         &mut self,
         expected: Option<&RevisionRef>,
@@ -336,6 +347,7 @@ impl Memory {
         Ok(reference)
     }
 
+    #[cfg(test)]
     pub fn withdraw(&mut self, expected: &RevisionRef) -> Result<RevisionRef> {
         let tx = self
             .conn
@@ -354,6 +366,7 @@ impl Memory {
         Ok(reference)
     }
 
+    #[cfg(test)]
     pub fn search(&self, query: &Query, access: &Access) -> Result<Vec<Hit>> {
         Ok(self.search_reporting(query, access)?.0)
     }

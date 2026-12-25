@@ -1,5 +1,7 @@
 # Planning-check registration repair
 
+> Historical plan, 2026-12-25. Paths and trial commands below refer to [the tree before the trials were removed](https://github.com/ljchang/mecha/tree/c33405ddc3c00204fe1a399c1d462dcac7de0de7).
+
 **Goal:** remove phantom shell checks from ordinary runs whose registry has no shell, retaining explicit unverified completion and existing security dispatch for registered tools.
 
 **Spec:** `docs/ARCHITECTURE.md` goal-system plan-prediction contract; `docs/HANDOFF.md` next MVP repair; the user's explicit continuation on 7 November. This is a small repair to the existing planning machinery, not a new executor or permission.

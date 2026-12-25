@@ -423,8 +423,7 @@ fn begun_after(a: &Authority, session: &str, ordinal: u64) -> Result<bool> {
 }
 fn read_private<T: serde::de::DeserializeOwned>(path: &Path, max: usize) -> Result<T> {
     authority::private(path, false)?;
-    let value: crate::memory::plan_extraction::UniqueValue =
-        serde_json::from_slice(&authority::read(path, max)?)?;
+    let value: crate::memory::UniqueValue = serde_json::from_slice(&authority::read(path, max)?)?;
     Ok(serde_json::from_value(value.0)?)
 }
 fn attachment(a: &Authority, session: &str) -> Result<(Attachment, String)> {
@@ -434,7 +433,7 @@ fn attachment(a: &Authority, session: &str) -> Result<(Attachment, String)> {
     let bytes = authority::read(&path, 65536)?;
     // Parse and hash the same read, including duplicate-key rejection. Do not
     // reserialize historical V1 bytes to derive their authority identity.
-    let mut wire: crate::memory::plan_extraction::UniqueValue = serde_json::from_slice(&bytes)?;
+    let mut wire: crate::memory::UniqueValue = serde_json::from_slice(&bytes)?;
     let mut web_ingress = None;
     let mut task = None;
     let graph = match wire.0.get("protocol").and_then(|v| v.as_str()) {

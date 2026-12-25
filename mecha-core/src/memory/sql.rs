@@ -156,6 +156,7 @@ pub(super) fn normalize_time(value: &str) -> Result<String> {
     );
     Ok(canonical)
 }
+#[cfg(test)]
 pub(super) fn normalize_interval(interval: &mut Interval) -> Result<()> {
     for bound in [&mut interval.from, &mut interval.to] {
         if let Bound::Known(value) = bound {
@@ -302,13 +303,6 @@ impl host_capture::ExternalSourceGuard for SourceChecks<'_> {
                 })
         })
     }
-}
-pub(super) fn authorized(
-    conn: &Connection,
-    reference: &RevisionRef,
-    access: &Access,
-) -> Result<bool> {
-    authorized_with_guard(conn, reference, access, None)
 }
 pub(super) fn authorized_with_guard(
     conn: &Connection,

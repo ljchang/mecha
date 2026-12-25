@@ -1,5 +1,7 @@
 # Native-session vector recall implementation plan
 
+> Historical plan, 2026-12-25. Paths and trial commands below refer to [the tree before the trials were removed](https://github.com/ljchang/mecha/tree/c33405ddc3c00204fe1a399c1d462dcac7de0de7).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Root owns publication; workers freeze reviewed patches, not commits.
 
 **Goal:** Connect checked vector recall to native sessions and measure independently checked decision outcomes against matched lexical recall.

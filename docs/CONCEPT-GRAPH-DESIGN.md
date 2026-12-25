@@ -651,7 +651,7 @@ numbers, and what item 4 says is declared in advance, are in
 9. **Prediction and benefit are two tests.** Whether a concept predicts
    is tested on held-out records. Whether *delivering* it helps is
    tested only by paired on/off trials with the same source evidence in
-   both arms, the way `memory_concept_workflow::run_trial` does.
+   both arms.
 
 ## 9. Lifecycle and who admits
 

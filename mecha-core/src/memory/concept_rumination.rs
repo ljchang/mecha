@@ -2,7 +2,7 @@
 //! Legacy unbound and explicit native paths retain separate authorization receipts. A structurally valid revision is not semantic proof.
 
 use super::*;
-use crate::memory::plan_extraction::UniqueValue;
+use crate::memory::UniqueValue;
 use rusqlite::Connection;
 
 /// Host-created, single-cycle receipt. Neither the previous revision nor the
@@ -67,6 +67,7 @@ impl Memory {
     /// Prepare one provisional revision against every prior consulted source
     /// and explicit exact counterexamples. Inputs must still be current now,
     /// as well as available at the host-selected snapshot. Nothing is written.
+    #[cfg(test)]
     pub fn prepare_concept_rumination(
         &self,
         expected: &RevisionRef,
@@ -191,6 +192,7 @@ impl Memory {
     /// Validate one response. Every outcome rechecks the previous revision and
     /// the complete consulted union, including uncited inputs. Invalid responses
     /// write nothing. Only a revised provisional outcome retains new evidence.
+    #[cfg(test)]
     pub fn finish_concept_rumination(
         &mut self,
         request: ConceptRuminationRequest,
@@ -291,6 +293,7 @@ impl Memory {
 
     /// Exactly one provider-neutral call, without retries or a transaction held
     /// during inference. Provider errors and cancellation write nothing.
+    #[cfg(test)]
     pub async fn ruminate_concept<F, Fut>(
         &mut self,
         expected: &RevisionRef,

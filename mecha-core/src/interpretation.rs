@@ -46,14 +46,6 @@ pub(crate) struct ReplyTurn {
     pub draft: Result<ReplyDraft, Malformed>,
     pub usage: Usage,
     pub elapsed: Duration,
-    // Legacy accepts complete JSON at the cap; v2 independently refuses it.
-    #[cfg_attr(not(feature = "memory-prototype"), allow(dead_code))]
-    pub stop_reason: StopReason,
-    #[cfg_attr(not(feature = "memory-prototype"), allow(dead_code))]
-    pub reply_bytes: usize,
-    /// Provider-reported identity, independent of the requested model alias.
-    #[cfg_attr(not(feature = "memory-prototype"), allow(dead_code))]
-    pub served_model: String,
 }
 
 pub(crate) async fn complete(
@@ -64,7 +56,6 @@ pub(crate) async fn complete(
     let response = provider.complete(request, None).await?;
     let elapsed = started.elapsed();
     let text = response.message.text();
-    let reply_bytes = text.len();
     let draft = match response.stop_reason {
         StopReason::Refusal => Err(Malformed::Refused),
         stop => parse_reply(&text).map_err(|m| {
@@ -81,9 +72,6 @@ pub(crate) async fn complete(
         draft,
         usage: response.usage,
         elapsed,
-        stop_reason: response.stop_reason,
-        reply_bytes,
-        served_model: response.model,
     })
 }
 

@@ -187,6 +187,29 @@ for the `memory` switch, and
 [episodic memory](/docs/features/memory#experimental-episodic-memory-for-ordinary-runs)
 for the manifest, supported run profile and external-file protection limits.
 
+### Offline encrypted copies
+
+These three commands require explicit paths and the `--experimental` flag.
+They take no `--request`. Database files must end in `.memory-prototype.sqlite`
+and must be outside directories named `.mecha` or `.mecha-graph`. Having the
+key does not grant these commands access to the live store under `~/.mecha`.
+
+```text
+mecha memory-session key-generate --experimental --db COPY --key-file COPY_KEY
+mecha memory-session backup --experimental --db SOURCE --key-file SOURCE_KEY --destination COPY --destination-key COPY_KEY
+mecha memory-session restore --experimental --db COPY --key-file COPY_KEY --current CURRENT --current-key CURRENT_KEY --destination NEW --destination-key NEW_KEY
+```
+
+Generate each destination key first. Keep keys in private directories outside
+the working directory and all database directories. Repeat `--key-exclude-root DIR`
+to exclude additional directories. No command overwrites an existing output.
+
+Backup copies the encrypted database only. Keep the keys, transcripts, authority
+files and task artifacts separately. Restore creates an offline historical copy.
+Use the current store as the authority for forgetting and access restrictions.
+The copy and authority must have the same schema, v8 through v11. Restore does
+not merge later corrections or withdrawals, and later forgets do not affect copies.
+
 ## `chat`
 
 Interactive session in the terminal, with history and slash commands.
@@ -1449,72 +1472,9 @@ mecha polls pick POLL_ID 1
 outcomes into poll records; repeating it is safe. Review the chosen action in
 the outbox. See [Polls](/docs/features/public-surface/polls).
 
-## `memory` (experimental build only)
-
-Synthetic memory-store qualification through the main Mecha binary. Build with
-`cargo build -p mecha-cli --features memory-prototype --locked`; normal builds
-omit this command. Both acknowledgement and database path are required:
-
-```sh
-mecha memory --experimental --db /tmp/demo.memory-prototype.sqlite demo
-mecha memory --experimental --db /tmp/demo.memory-prototype.sqlite inspect
-mecha memory --experimental --db /tmp/demo.memory-prototype.sqlite query works --valid-at 2026-07-01T00:00:00Z
-mecha memory --experimental --db /tmp/demo.memory-prototype.sqlite query works --known-at 4 --valid-at 2026-07-01T00:00:00Z
-mecha memory --experimental --db /tmp/demo.memory-prototype.sqlite forget employment
-```
-
-`demo` creates a new synthetic fixture; existing files are never overwritten.
-The required suffix is `.memory-prototype.sqlite`; canonical ancestor directories
-named `.mecha` or `.mecha-graph` are refused. Commands return JSON. `query` defaults
-to current knowledge and definite temporal matches; `--include-possible` admits
-unknown bounds, and `--limit N` changes the default cap of 20. `forget` removes
-the source and dependent revisions from historical queries too.
-
-This command family remains **synthetic-data only**. The basic examples above
-use plaintext SQLite and do not load Mecha configuration or call a model.
-Supported native and read/write commands can explicitly select encrypted storage
-with `--key-file`; `key-generate`, `backup` and `restore` provide key creation,
-encrypted snapshots and bounded historical recovery. External JSONL, authority
-files and task artifacts are outside database encryption.
-
-`evaluate-hybrid --synthetic-input` compares lexical, dense and combined retrieval
-in a new plaintext synthetic fixture. It requires `--endpoint`, `--expected-alias`,
-`--artifact-revision`, `--dimensions`, `--pooling` and `--normalization` explicitly.
-Only numeric loopback HTTP is accepted; redirects and proxies are disabled.
-It uses the embedding service, keeps vectors in RAM and reports fallback separately
-from successful semantic retrieval. Key selection and existing output databases
-are refused. This does not enable vector search in ordinary chat.
-
-`native-session --recall-request /absolute/path/recall.json` selects controlled
-lexical or dense recall for one synthetic session. The host JSON supplies the
-exact query and, for dense mode, the explicit local embedding profile. One call
-is allowed under a 15-second retrieval deadline; source authority and the existing
-packet limits still apply. The saved report distinguishes successful recall from
-fallback, missing calls and failures. An unsatisfied recall protocol returns
-nonzero even when the saved answer is correct. Omit the flag for ordinary native
-prototype behavior; it does not change normal chat/web retrieval.
-
-`native-session --completion-request /absolute/path/completion.json` enables
-one bounded completion notice inside the original run. The public shape file
-looks like `{"rows":1,"keys":["choice"]}`: exact row count and string-valued
-keys, without answer values. It checks the saved artifact and any selected
-required recall, while hidden answer correctness remains a separate evaluation.
-It cannot repeat a consumed recall or reset the session budgets. Unsatisfied
-completion returns nonzero, and the saved report retains first/latest readiness
-observations. Omit the flag to leave native completion behavior unchanged.
-
-Explicitly selected model-evaluation, extraction and native-session workflows
-can call resident local models through explicit settings; they bypass ordinary
-provider configuration. See the
-[prototype guide](https://github.com/ljchang/mecha/blob/codex/mecha-memory-v2-prototype/prototypes/memory/README.md)
-for supported commands, acknowledgements and recovery limits. These commands do
-not migrate graph data or nightly jobs, or activate normal chat/web memory.
-Production integration and private-data qualification remain separate work.
-
 ## `kg`
 
-The experimental replacement memory store has a separate command (above).
-`kg` continues to use the existing graph.
+`kg` uses the graph. For the encrypted session store see [`memory-session`](#memory-session).
 
 Read and maintain the graph through the configured `kg_*` MCP tools.
 

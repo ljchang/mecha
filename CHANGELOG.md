@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Removed `mecha memory` and the memory v2 trials. Use
+  `mecha memory-session key-generate`, `backup` and `restore` for encrypted
+  offline copies. Put the explicit database and key flags after the subcommand.
+  The `memory-prototype` build feature and database filenames are unchanged.
+
 ### Fixed
 
 - **mecha hands over earlier work only when it is about the same thing.**

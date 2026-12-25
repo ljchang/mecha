@@ -51,10 +51,12 @@ pub enum HybridReadiness {
 /// Exact original field and UTF-8 byte span in a revision.
 pub struct HybridPassage {
     pub reference: RevisionRef,
+    #[cfg(test)]
     pub field: String,
+    #[cfg(test)]
     pub start: usize,
+    #[cfg(test)]
     pub end: usize,
-    pub content_digest: String,
     pub text: String,
     sequence: i64,
 }
@@ -72,6 +74,7 @@ pub struct PreparedHybrid {
     passages: Vec<HybridPassage>,
     fingerprint: Option<[u8; 32]>,
     readiness: HybridReadiness,
+    #[cfg(test)]
     counters: HybridCounters,
 }
 
@@ -85,6 +88,7 @@ impl PreparedHybrid {
     pub fn readiness(&self) -> HybridReadiness {
         self.readiness
     }
+    #[cfg(test)]
     pub fn counters(&self) -> HybridCounters {
         self.counters
     }
@@ -212,6 +216,7 @@ impl Memory {
             readiness: corpus.readiness,
             fingerprint: corpus.fingerprint,
             passages: corpus.passages,
+            #[cfg(test)]
             counters: corpus.counters,
         })
     }
@@ -232,6 +237,7 @@ impl Memory {
         Ok(result)
     }
 
+    #[cfg(test)]
     pub fn finish_hybrid_context(
         &self,
         prepared: &PreparedHybrid,
@@ -577,13 +583,12 @@ impl Corpus {
                         let text = &field.text[start..end];
                         corpus.passages.push(HybridPassage {
                             reference: original.reference.clone(),
+                            #[cfg(test)]
                             field: field.pointer.clone(),
+                            #[cfg(test)]
                             start,
+                            #[cfg(test)]
                             end,
-                            content_digest: Sha256::digest(text.as_bytes())
-                                .iter()
-                                .map(|byte| format!("{byte:02x}"))
-                                .collect(),
                             text: text.into(),
                             sequence: original.sequence,
                         });

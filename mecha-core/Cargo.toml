@@ -76,7 +76,8 @@ monty = ["dep:monty-pool", "dep:monty-types"]
 macos-vm-tests = []
 
 [[example]]
-name = "memory_task_plan_inspect"
+name = "task_plan_inspect"
+path = "tests/fixtures/task_plan_inspect.rs"
 required-features = ["memory-prototype"]
 
 # Landlock is a Linux LSM; the crate does not build elsewhere. Everything

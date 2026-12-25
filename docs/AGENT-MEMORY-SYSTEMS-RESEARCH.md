@@ -17,7 +17,7 @@ status or the decision to defer nightly migration.
 
 **Implementation addendum (2026-11-04, local feature branch):** the first
 capture/retrieval experiment is implemented; see the
-[prototype instructions](../prototypes/memory/README.md) and
+[prototype instructions](https://github.com/ljchang/mecha/blob/c33405ddc3c00204fe1a399c1d462dcac7de0de7/prototypes/memory/README.md) and
 [history](HISTORY.md). On 32 development cases, raw lexical retrieval recovered
 all gold evidence in 19; oracle evidence resolved in 32. These are synthetic
 evidence-coverage results, not held-out reasoning or compositional-transfer
@@ -741,7 +741,7 @@ alter a memory but can still be misled by it. Concepts therefore remain
 to `learning::Learner::learn`.
 
 This review does not alter the fixed fourteen-call pilot in
-[the implementation plan](superpowers/plans/2026-11-08-concept-benefit-pilot.md).
+[the implementation plan](https://github.com/ljchang/mecha/blob/c33405ddc3c00204fe1a399c1d462dcac7de0de7/docs/superpowers/plans/2026-11-08-concept-benefit-pilot.md).
 A later three-arm comparison of source-only, initial-concept and revised-concept
 conditions on the same fresh tasks could isolate revision utility more directly.
 The current two-arm post-phase cannot establish that causal effect. Personal

@@ -431,6 +431,7 @@ impl Memory {
             FailurePoint::None,
         )
     }
+    #[cfg(test)]
     pub fn task_revise(
         &mut self,
         session: &TaskSession,
@@ -448,6 +449,7 @@ impl Memory {
             FailurePoint::None,
         )
     }
+    #[cfg(test)]
     pub fn task_set_status(
         &mut self,
         session: &TaskSession,
