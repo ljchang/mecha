@@ -1042,7 +1042,14 @@ W2 stands: the task inherits its project's place.
 **W27. When do the old Tasks sub-tabs go?**
 **Ruled 2026-12-25: with projects, not after discovery.**
 One page: what needs the owner at the top, then the items, filtered by
-project and by whose work it is. Schedules stay beside it.
+whose work it is. Schedules stay beside it.
+**Its shape, from the owner's reading of two mock-ups the same day.** The
+tab stays "Tasks". Projects are not a row of filter buttons, which would
+sprawl: each is a section that folds, holding its tasks, with one more
+section for tasks in none. A task is dragged into a project or out of it,
+made inside one, or made in none. A button opens the form for a new task,
+which also takes who does it, a date, a project and notes. Only the name
+is required. On a phone the form scrolls and its Save stays in reach.
 
 **W28. Is the dashboard next?**
 **Ruled 2026-12-25: no. It and discovery wait until the log holds enough to show a pattern.**
