@@ -70,7 +70,11 @@ pub async fn run(args: Args) -> Result<()> {
         println!(
             "{} · {} · since {since}{warning} · mecha {command} show {}",
             a.kind.word(),
-            a.handle.as_deref().unwrap_or(a.label()).escape_debug(),
+            a.waiting
+                .as_deref()
+                .or(a.handle.as_deref())
+                .unwrap_or(a.label())
+                .escape_debug(),
             a.id.escape_debug()
         );
     }

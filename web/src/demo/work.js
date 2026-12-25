@@ -62,9 +62,14 @@ export function work(req, now = Date.now()) {
   }
   if (p.status==='started') {
     const age = now - p.started;
-    const person = p.brief.people_to_ask[0]?.to.address;
+    const people = p.brief.people_to_ask.map(r => r.to.display_name || r.to.address);
+    const person = people[0];
+    const since = new Date(p.started).toLocaleDateString('en', {weekday:'short'});
+    const line = age < 8000 || people.length < 2
+      ? 'Waiting for ' + people.join(' and ') + ' since ' + since
+      : person + ' answered. Waiting for ' + people.slice(1).join(' and ') + '.';
     const state = age < 4000 ? 'working' : person && age < 12000 ? 'person' : 'draft_ready';
-    p.progress = {state, session:'demo-work', person, since:new Date(p.started).toISOString()};
+    p.progress = {state, session:'demo-work', line, person, since:new Date(p.started).toISOString()};
   }
   if (!['view','shown'].includes(act)) p.version++;
   return {...p,height};
@@ -75,7 +80,10 @@ function propose(p, thread, text) {
   if (!p.brief) {
     p.status = 'proposed';
     p.brief = example(thread);
-    if (!paper) p.brief.people_to_ask.push({id:'venue',to:{address:'hall@example.test'},subject:'Room',body:'Can we use the room on Friday?',attachments:[]});
+    if (!paper) p.brief.people_to_ask.push(
+      {id:'venue',to:{address:'ana@example.test',display_name:'Ana'},subject:'Room',body:'Can we use the room on Friday?',attachments:[]},
+      {id:'time',to:{address:'bo@example.test',display_name:'Bo'},subject:'Time',body:'Can you make it at noon?',attachments:[]},
+    );
   }
   if (!text || (paper && !p.changed.length && !/about /i.test(text))) {
     p.options = paper ? ['The one about timing','The one about motion'] : ['Yes, decline','No, accept'];

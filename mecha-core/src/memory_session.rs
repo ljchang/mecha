@@ -553,7 +553,10 @@ impl SessionMemory {
                 "task opening unavailable"
             );
         }
-        let tool = self.goal_reader(frozen, opening_query)?;
+        let mut tool = self.goal_reader(frozen, opening_query)?;
+        if opening_query.is_some() {
+            tool = tool.unasked()?;
+        }
         if opening_query.is_none() {
             state.tool_created = true;
         }

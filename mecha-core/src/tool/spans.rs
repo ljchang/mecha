@@ -126,8 +126,9 @@ const ABSENT_WORDS: usize = 12;
 /// rendered in. 3: a passage
 /// keeps its origin. 4: a session's mark says whether it is a web chat.
 /// 5: what a late delivery writes after its checkpoint no longer makes a
-/// session one that held outside content.
-const EXTRACTION: &str = "5";
+/// session one that held outside content. 6: nothing the harness wrote is a
+/// passage, in the owner's role or as the notice of a staged call.
+const EXTRACTION: &str = "6";
 /// What closes a list of them that was cut.
 const ABSENT_MORE: &str = "and others";
 
@@ -157,6 +158,17 @@ fn cut(text: &str, max: usize) -> &str {
 /// The search the harness makes for a task: the task's own words.
 pub fn delivery_input(prompt: &str) -> Value {
     json!({ "query": cut(prompt, QUERY_BYTES) })
+}
+
+/// `input` as a search a web chat's door makes of its own accord: from this
+/// conversation, for the owner's own passages only, and held to
+/// `crate::relevance`. Both of the door's searches are made here, so neither
+/// can go without one of the three.
+pub fn from_the_door(mut input: Value, conversation: &str) -> Value {
+    input["conversation"] = json!(conversation);
+    input["clean"] = json!(true);
+    input["unasked"] = json!(true);
+    input
 }
 
 /// The search the harness makes after a call that worked: what the call
@@ -313,6 +325,16 @@ pub fn held_outside_content(transcript: &str) -> bool {
     untrusted || !covered || !any
 }
 
+/// What the owner said, without the note on how a spoken reply is heard that
+/// a voice turn carries in front of it, in the same block. The note is one
+/// paragraph, as `serve::chat::strip_voice_preamble` reads it.
+fn without_voice_note(text: &str) -> &str {
+    if !text.starts_with("Voice mode:") {
+        return text;
+    }
+    text.split_once("\n\n").map_or("", |(_, said)| said)
+}
+
 /// The passages of one transcript: what the owner said, what the assistant
 /// said, and what a tool returned. Not a call, which is how something was
 /// asked for and not what was learned; not a memory lookup or its result,
@@ -349,6 +371,13 @@ fn spans_of(session: &str, transcript: &str) -> Vec<Span> {
                 // voice, and is what the absence line then lists (review of
                 // #888). Whether a passage had one is where its origin can
                 // be read from when the index comes to keep origins.
+                // The harness's notice that a call was staged: the same words
+                // every time, and nearest of all to the next one.
+                (_, Block::ToolResult { content, .. })
+                    if content.starts_with(crate::agent::STAGED_STEM) =>
+                {
+                    continue
+                }
                 (_, Block::ToolResult { content, .. }) => (
                     "tool result",
                     crate::outbox_source::unwrap_untrusted(content),
@@ -356,7 +385,19 @@ fn spans_of(session: &str, transcript: &str) -> Vec<Span> {
                 (Role::User, Block::Text { text }) if super::transcripts::delivery(text) => {
                     continue
                 }
-                (Role::User, Block::Text { text }) => ("owner", text.as_str()),
+                // The harness speaks in the owner's role in many voices
+                // besides a hand-over: a date, a notice, a picture's caption.
+                // Indexed as the owner's words they were the nearest passage
+                // to every later line of their kind (2026-12-24). What a peer
+                // session sent is the exception: its words are news, and are
+                // outside content where that session held any.
+                (Role::User, Block::Text { text })
+                    if crate::agent::is_harness_voice(text)
+                        && !text.contains(crate::mailbox::DELIVERY_STEM) =>
+                {
+                    continue
+                }
+                (Role::User, Block::Text { text }) => ("owner", without_voice_note(text)),
                 (Role::Assistant, Block::Text { text }) => ("assistant", text.as_str()),
                 _ => continue,
             };
@@ -992,6 +1033,10 @@ fn squeezed(text: &str) -> String {
 /// out, and one that asks for clean passages only has left out, when
 /// `clean` is set, is every passage that was outside content, in any session
 /// that held the same words. With how many were left out for that.
+///
+/// `unasked` is a hand-over the harness makes of its own accord: it must
+/// also share uncommon words with the query (`crate::relevance`).
+#[allow(clippy::too_many_arguments)]
 fn choose_for(
     spans: &[(i64, Span, Vec<f32>)],
     query: &str,
@@ -1000,6 +1045,7 @@ fn choose_for(
     handed: &BTreeSet<i64>,
     conversation: Option<&str>,
     clean: bool,
+    unasked: bool,
 ) -> (Vec<(i64, Span)>, usize) {
     let outside_texts: BTreeSet<String> = if clean {
         spans
@@ -1019,6 +1065,26 @@ fn choose_for(
             .count()
             < ADDS
     };
+    // What nobody asked for must bear on the question by its words as well
+    // as its meaning. Counted over every passage, whatever its origin: how
+    // common a word is says nothing of what an outside passage said.
+    let held: Vec<BTreeSet<String>> = if unasked {
+        spans
+            .iter()
+            .map(|(_, span, _)| words(&span.text).into_iter().collect())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let telling = crate::relevance::uncommon_words(
+        &asked_words,
+        spans
+            .iter()
+            .zip(&held)
+            .map(|((_, span, _), words)| (span.session.as_str(), words)),
+    );
+    let bears =
+        |at: usize| !unasked || telling.intersection(&held[at]).count() >= crate::relevance::SHARED;
     let handed_texts: BTreeSet<String> = spans
         .iter()
         .filter(|(id, _, _)| handed.contains(id))
@@ -1038,7 +1104,7 @@ fn choose_for(
                 && !restates(&span.text)
         })
         .map(|(at, (_, _, vec))| (at, embed::cosine(qvec, vec)))
-        .filter(|(_, likeness)| *likeness >= floor)
+        .filter(|(at, likeness)| *likeness >= floor && bears(*at))
         // One record read in two sessions is two rows and one passage: the
         // earliest stands for it, and none of them once any was handed
         // over. Otherwise the same words take both places, or come back
@@ -1356,7 +1422,16 @@ impl Tool for Spans {
                 )))
             }
         };
-        let floor = self.embedder.thresholds(qvec.len()).recall_floor;
+        // A hand-over the harness makes unasked is held to more than a
+        // search the model chose to make: see `crate::relevance`. The
+        // harness's to say, as `clean` below is.
+        let unasked = input.get("unasked").and_then(Value::as_bool) == Some(true);
+        let cut_offs = self.embedder.thresholds(qvec.len());
+        let floor = if unasked {
+            cut_offs.handover_floor
+        } else {
+            cut_offs.recall_floor
+        };
         // The record a call just returned, whole, when the harness asks
         // with one (`result_input`). Not in the schema, and nothing more
         // than that keeps it the harness's: a caller that names the field
@@ -1426,6 +1501,7 @@ impl Tool for Spans {
                 &handed,
                 asking.as_deref(),
                 clean,
+                unasked,
             );
             // The readout's, and not the search's to fail on: a count
             // that could not be kept leaves the passages found as found.
@@ -2567,6 +2643,115 @@ mod tests {
             999_999_999
         );
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn nothing_the_harness_wrote_is_a_passage() {
+        let staged =
+            "Drafted, not sent: this call is staged in the outbox as `20260101T000000-0a`.";
+        let transcript: String = [
+            Message::user("Voice mode: how a reply is heard.\n\nWhere is the crane permit?"),
+            Message::user("Voice mode: how a reply is heard."),
+            Message::user(format!(
+                "{} `image_view` has now returned the same thing 3 times.",
+                crate::boredom::NOTICE_STEM
+            )),
+            Message::user(format!(
+                "{} calendar slate 7.",
+                crate::date_context::REFERENCE_STEM
+            )),
+        ]
+        .into_iter()
+        .chain(looked_up("s1", "mail_send", staged))
+        .map(|m| serde_json::to_string(&Record::Message(m)).unwrap() + "\n")
+        .collect();
+        let owner: Vec<String> = spans_of("one", &transcript)
+            .into_iter()
+            .filter(|s| s.label != "assistant")
+            .map(|s| s.text)
+            .collect();
+        assert!(
+            owner.contains(&"Where is the crane permit?".to_string()),
+            "{owner:?}"
+        );
+        assert!(
+            !owner.iter().any(|t| {
+                t.contains("Voice mode")
+                    || t.contains("same thing")
+                    || t.contains("slate 7")
+                    || t.contains("Drafted")
+            }),
+            "{owner:?}"
+        );
+    }
+
+    #[test]
+    fn a_search_from_the_door_is_held_to_all_three() {
+        let input = from_the_door(delivery_input("the crane permit"), "c1");
+        assert_eq!(
+            input,
+            json!({
+                "query": "the crane permit",
+                "conversation": "c1",
+                "clean": true,
+                "unasked": true,
+            })
+        );
+    }
+
+    /// Two requests of one form about two things are near by meaning. What
+    /// the harness hands over unasked must also share uncommon words; what
+    /// a model asks for itself is held to nearness alone.
+    #[test]
+    fn a_hand_over_nobody_asked_for_must_bear_on_the_question() {
+        let passage = |id: i64, text: &str| {
+            let span = Span {
+                session: format!("s{id}"),
+                label: "owner",
+                text: text.to_string(),
+                outside: false,
+            };
+            (id, span, vec![1.0f32, 0.0])
+        };
+        let mut spans: Vec<_> = (0..200)
+            .map(|n| {
+                passage(
+                    n,
+                    &format!("kindly comb the harbour ledger for item{n} number{n}"),
+                )
+            })
+            .collect();
+        spans.push(passage(
+            900,
+            "comb the harbour ledger for the crane permit renewal",
+        ));
+        spans.push(passage(901, "the crane is painted yellow"));
+        let hits = |query: &str, unasked| {
+            choose_for(
+                &spans,
+                query,
+                &[1.0, 0.0],
+                0.7,
+                &BTreeSet::new(),
+                None,
+                false,
+                unasked,
+            )
+            .0
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>()
+        };
+        // One telling word shared (901) is not enough; two (900) are.
+        assert_eq!(
+            hits("comb the harbour ledger about a crane permit", true),
+            [900]
+        );
+        assert!(hits("kindly comb the harbour ledger for a letter", true).is_empty());
+        assert_eq!(
+            hits("kindly comb the harbour ledger for a letter", false).len(),
+            HITS
+        );
     }
 
     /// A clean search counts as held back what the chat would have been

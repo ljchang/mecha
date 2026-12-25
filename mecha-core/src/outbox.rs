@@ -946,7 +946,8 @@ impl OutboxRoute {
         if let Some(review) = mail.as_ref().and_then(|m| m.work.as_ref()) {
             if let Some(other) = self.store.items_strict()?.iter().find(|d| {
                 d.status == "pending"
-                    && d.work_review().is_some_and(|r| r.item == review.item)
+                    && d.work_review()
+                        .is_some_and(|r| r.item == review.item && r.reminder.is_none())
                     && d.task_mail.as_ref().map(|m| &m.task) == self.task.get()
             }) {
                 anyhow::bail!("Draft {} already awaits review. Do not retry.", other.id);

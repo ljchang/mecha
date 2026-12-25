@@ -247,6 +247,7 @@ export function waitOf(t, reveal) {
   const check = w.kind === 'check';
   const reply = w.kind === 'reply' && typeof w.from === 'string' && w.from.length > 0;
   const pending = reply && w.waiting_on_release;
+  const people = w.kind === 'reply' && w.people;
   const draft = reply && typeof w.what === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(w.what)
     ? (pending ? `#drafts/${w.what}` : `/api/outbox/${w.what}`) : null;
   const target = w.kind === 'date' ? shortDay(w.what)
@@ -256,10 +257,10 @@ export function waitOf(t, reveal) {
     : check ? hidden ? 'a check mecha wrote to change' : `a change in: ${w.what}`
     : 'something this page cannot name';
   return {
-    line: reply && !pending && w.release_problem ? `Cannot watch for a reply from ${w.from}` : `Waiting for ${target}`,
+    line: people || (reply && !pending && w.release_problem ? `Cannot watch for a reply from ${w.from}` : `Waiting for ${target}`),
     check, hidden, draft, pending,
     program: check && typeof w.program === 'string' && w.program.trim() ? w.program : null,
-    when: pending || w.release_problem ? null : `since ${shortDay(w.since)} · ${w.state === 'expired' ? 'asked you' : `asks you ${shortDay(w.deadline)}`}`,
+    when: people || pending || w.release_problem ? null : `since ${shortDay(w.since)} · ${w.state === 'expired' ? 'asked you' : `asks you ${shortDay(w.deadline)}`}`,
     trouble: w.release_problem || (w.checked?.result === 'cannot_check' ? `mecha could not check this at ${shortDay(w.checked.at)}.` : null),
     then: typeof w.then === 'string' && w.then.trim() ? w.then : null,
     badge,

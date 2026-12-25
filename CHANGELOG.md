@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **mecha hands over earlier work only when it is about the same thing.**
+  A chat or a task used to begin with whatever earlier passage came
+  nearest, which was mostly unrelated, marked the conversation private and
+  could stop a task from opening web pages. An earlier passage now has to
+  share at least two uncommon words with what you asked, or every word of
+  a task's name, so a task you repeat still finds its last run. Notices mecha
+  wrote itself are no longer kept as things you said.
+
 - **A forward from Outlook whose confirmation is lost stays in Sent.**
   mecha deleted that message and then asked you to check Sent for it. Now
   nothing is deleted once sending has begun, and a forward that fails
@@ -44,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   characters, up from 200.
 
 ### Added
+
+- **A mail plan can ask up to twelve people.** Start sends each reviewed
+  request separately. The row names who answered, who is still to answer
+  and whose request needs a retry or a check in Sent.
+- **Draft a reminder** at a missed deadline. You review and send each
+  reply separately. Each request gets at most one reminder.
 
 - **Schedules can run only when something changes.** In Autopilot,
   try a read-only check and see how often it found no change. The

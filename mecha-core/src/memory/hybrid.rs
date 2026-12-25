@@ -405,6 +405,7 @@ impl<'a> HybridRead<'a> {
                 &ctx.access,
                 packet,
                 &batch.candidates(),
+                None,
                 Some(selection),
             )?;
         }

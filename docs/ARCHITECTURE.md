@@ -7802,6 +7802,24 @@ counted from the release wall time in the task's configured zone. A failed
 or uncertain delivery has no clock. Rejection returns the task to the
 owner. Missing receipt data or a removed recipient asks the owner at once.
 
+**Claim a batch of answers once.** A brief keeps one `Outreach` entry
+per reviewed request inside the reply wait. Check by draft, account,
+thread and sender. Keep the first answer latched through a refused
+start. Consuming the claim reopens the remaining watches with their
+original clocks. A poll still reads from release, so a reply during
+the run is seen next time. Keep one question per thread for other
+messages. A deadline decision names a fixed set of drafts.
+
+**A reminder needs a separate release.** The deadline answer stages
+fixed text against the original outgoing message. Bind the draft to
+the request and question so replay after a crash finds the same draft.
+Check the reviewed address alone under the delivery lock. A rejection
+reopens the question. The release records `nudged`, and a confirmed one
+renews the deadline. Keep the original start of the scan or a reply
+during review could disappear. A reminder that cannot be drafted or read
+fails its own row alone: the owner's answer is on disk and replayed every
+pass, so an error there would stop the task's wait for everybody.
+
 **Only the harness can read arrival metadata.** `mecha/mail/arrivals` is a
 first-party RPC outside the model's tool list. The check child opens the
 pinned server, without code mode, a model or a seat. It shares the custom
@@ -7930,7 +7948,8 @@ task limits. The interlock and outbox route govern egress. A second
 filter would also remove tools the task needs for research.
 
 **Ask when the task cannot make progress.** Five automatic wakes need
-an owner act before the next one. An owner start, comment, answer or
+an owner act before the next one. A brief allows at least one per
+request. An owner start, comment, answer or
 confirmed draft release resets that count. Ten consecutive refused
 starts also raise one question. `WorkflowStore::refuse_wake` counts
 each token once even if both processes report it. A hold leaves the
@@ -10907,15 +10926,18 @@ uses the existing task runner and the owner's reviewed version.
   Record a stop on the item while the run still owns the workflow.
   Mail lists read the run list first, skip unstarted items, share one
   question snapshot and never open run transcripts.
-- **Start authorizes one exact request.** The harness compares the
+- **Start authorizes each exact request once.** The harness compares the
   pinned arguments with the reviewed row again under the delivery lock.
   Store the reply wait before dispatch. A retry cannot repeat Start.
   A fresh owner Start checks earlier requests under the outbox lock
   and replaces only drafts known unsent. An uncertain attempt needs
   reconciliation. A manual confirmation supplies no provider thread,
   so it allows continuation without a resend or an invented wake.
-  The single wait slot limits a brief to one request. Request receipts
-  can arm the wait but cannot satisfy the deliverable.
+  Tie a retry to the reviewed row and keep the same task session.
+  Recover a missing thread link from the receipt before using an answer.
+  A request receipt cannot satisfy the deliverable. An unanswered
+  outreach blank blocks staging until the owner chooses to go on
+  without that answer. The visible blank still blocks release.
 - **Check both ends of staging.** Record successful reads by digest
   over the run, call, arguments and result. Look across the item's
   sessions including pre-compaction messages. Render the approved
@@ -15240,6 +15262,22 @@ for the whole door (`serve::chat::Recall`).
   after the door's last search is under the page key only, and a resume
   forgets it. A model that calls `span_recall` itself
   gets outside passages as outside content, envelope and taint and all.
+- **A hand-over nobody asked for must bear on the question**
+  (`crate::relevance`, 2026-12-24). The door sends `unasked: true`, and a
+  passage then clears `Thresholds::handover_floor` and shares at least two
+  uncommon words with the query, a word being uncommon when at most one
+  conversation in twenty holds it. Nearness alone puts two requests of one
+  form together whatever they are about: before this 218 of 228 of the
+  owner's turns were handed something, most of it no use, and each
+  hand-over marks its chat private. With it, and with the harness's own
+  lines no longer indexed, 9 of 218 were. Counted over conversations and not
+  passages, or a long one makes its own subject common. A turn with a single
+  telling word is handed nothing, which is the cost. A search the model
+  makes itself is held to `recall_floor` alone.
+- **Nothing the harness wrote is a passage** (`is_harness_voice`, the note
+  in front of a spoken turn, a staged call's notice). Indexed as the
+  owner's words, such a line was the nearest passage to every later one of
+  its kind.
 - **Which sessions are history is a closed list read from each header**
   (`quotable`): one-shot runs, and web chats for the shared index. A
   persona's chat, a call, a delegated task, a front-door conversation and a
@@ -17049,7 +17087,12 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   as in chat. A missing match in the transcript prevents sealing.
 - **Only fresh contact and drafting tasks get automatic recall** (owner's
   ruling, 2026-12-21). After recording begins, `tasks::work` searches for
-  `reach-someone` and `assemble-and-draft` using only the name and shape.
+  `reach-someone` and `assemble-and-draft` using only the name. A record is
+  handed over only when it shares two uncommon words with it, or holds
+  every word of it, since a task done often makes its own words common
+  (`Memory::set_unasked`, `crate::relevance`): searched by any one word,
+  and by the shape's own, the first two real runs were each handed a
+  stranger's mail and lost `http_fetch` for it.
   Earlier work can supply contact details or material for a draft. A
   look-up may need to fetch a page. It and every other shape, including a
   missing shape, keep recall on demand where available. Resumes, pick-ups,
