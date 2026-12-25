@@ -121,7 +121,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Qwen4 writes about 4 to 5% faster.** Its draft model now samples its
+- **Qwen4 writes a few percent faster.** Its draft model now samples its
   guesses the way the main model does, so more of them are kept. A router
   already running picks this up when it restarts.
 

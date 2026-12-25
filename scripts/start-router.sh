@@ -433,7 +433,8 @@ fi
 # embeddings) on disk, read a row at a time: 1.7 GB held after the load
 # against 11.5, speed unchanged (catalog.rs's `lazy` has the measurement).
 # Needs b12977 or newer (`qwen4exp`): an older engine still starts the router
-# with this section, since every key here predates it, but fails the load.
+# with this section, since every key here predates it, but fails the load
+# (the newest key, `spec-draft-sampling`, is in b12723's --help).
 # No `reasoning-effort`: the template raises on any level beside a declined
 # thinking but `off`, and on `off` beside the thinking llama-server enables by
 # default (docs/LLAMA-SERVER.md), so its own default `high` stands.

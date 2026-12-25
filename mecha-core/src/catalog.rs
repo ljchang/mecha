@@ -686,6 +686,7 @@ pub const CATALOG: &[Entry] = &[
         state_mb_per_slot: 70,
         // `qwen4exp` is in llama.cpp from b12969 (#33626); b12977 is the
         // build it was measured on, and the oldest this entry vouches for.
+        // `spec-draft-sampling` is older than both: b12723's `--help` has it.
         min_engine_build: Some(12_977),
         // The per-layer embeddings, 10,986 MiB (the load log's `per_layer_token_embd.weight`,
         // the whole second part), read from disk row by row. Measured on the
