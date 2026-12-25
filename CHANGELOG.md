@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Work notes now read the middle of long chats.** The nightly writer
+  resumes between windows and rereads chats the earlier writer cut short.
+  Decisions allow typographic differences in owner quotes. Notes on tool
+  failures show the error and skip calls cut off before they ran.
+
 - **Lessons about related tools now add up.** `mecha learn` can learn
   from one correction each on a mail search, a thread and a reply.
   A tool with enough examples still gets its own batch, and calendar
