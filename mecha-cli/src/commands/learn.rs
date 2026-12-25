@@ -221,7 +221,8 @@ pub(crate) fn order_batches(
 /// it was split, the same ids every night, which could keep four lessons on
 /// mail at two for good while eight others waited unused.
 ///
-/// Deterministic by construction: sort by id, then take every k-th. A random
+/// Deterministic by construction: sort the ready ones by id, take every
+/// k-th, then the rest in order if a k-th had none to spare. A random
 /// sample would give `mecha validate` a different measurement set on every
 /// pass, and a measurement set that moves measures nothing.
 ///

@@ -3970,7 +3970,9 @@ Intersecting the tools as well could leave none and load a mail rule
 everywhere. A server usually mounts its tools together. A run missing
 even one goes without the rule. Support still records the actual windows,
 so a retirement scan that would drop a required tool retires the rule
-instead of calling that a narrowing.
+instead of calling that a narrowing. No probe can match a pooled scope
+either, so probation ends when every support window has been graded beyond
+its convictions.
 
 `mecha learn` makes one learner call per ready batch, with the rules
 scoped exactly to the region rewritable and every other rule shown as

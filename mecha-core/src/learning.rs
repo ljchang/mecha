@@ -3179,11 +3179,27 @@ pub fn release_probation_when_measured_clean(
         // about `http_fetch` in which `shell` was registered and idle. A
         // row with no region is not exercise (§17.4, *Validation*).
         let scope = r.scope.clone().unwrap_or_default().scope();
+        // A pooled rule requires tools that no single window held, so no
+        // row can ever match its scope. It is released when each window it
+        // was learned from has been, the regions `validate --cover` probes.
+        let pooled = r
+            .support
+            .iter()
+            .any(|window| scope.tools.iter().any(|t| !window.tools.contains(t)));
+        let regions = if pooled {
+            r.support.as_slice()
+        } else {
+            std::slice::from_ref(&scope)
+        };
         let released =
             r.id.as_deref()
                 .and_then(|id| tallies.get(id))
-                .map(|t| t.in_scope(&scope))
-                .is_some_and(|t| t.graded > t.attributed_regressions);
+                .is_some_and(|t| {
+                    regions.iter().all(|region| {
+                        let t = t.in_scope(region);
+                        t.graded > t.attributed_regressions
+                    })
+                });
         if released {
             r.probation = false;
         }
@@ -7267,6 +7283,30 @@ mod probation_tests {
             &rule_tallies(&[row(&["fs_read", "shell"], "unchanged_pass")]),
         );
         assert!(!rules[0].probation, "exercised and clean releases");
+
+        // A pooled rule requires both tools and no probe held both. One
+        // graded window is half of it, and a conviction is not a grade.
+        let window = |tool: &str| Situation::of_run(&[tool.to_string()], None);
+        let pooled = || Rule {
+            probation: true,
+            scope: Some(Situation::of_run(&["code".into(), "shell".into()], None)),
+            support: vec![window("code"), window("shell")],
+            ..r("p", true)
+        };
+        let convicted = ValidationRecord {
+            attributed_rule_id: Some("p".into()),
+            ..row(&["code"], "regressed")
+        };
+        let shell_row = || row(&["shell"], "unchanged_pass");
+        for (rows, released) in [
+            (vec![shell_row()], false),
+            (vec![shell_row(), convicted], false),
+            (vec![shell_row(), row(&["code"], "unchanged_pass")], true),
+        ] {
+            let mut rules = vec![pooled()];
+            release_probation_when_measured_clean(&mut rules, &rule_tallies(&rows));
+            assert_eq!(!rules[0].probation, released, "{rows:?}");
+        }
 
         // A standing rule is exercised by every row with a known region.
         let mut rules = vec![r("p", true)];
