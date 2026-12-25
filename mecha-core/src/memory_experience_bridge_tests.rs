@@ -87,3 +87,30 @@ fn contextual_packet_requires_an_exhaustive_consistent_role_map() {
         .unwrap()
         .is_empty());
 }
+
+// A path can be replaced between publication and an authority check. Opening
+// a pipe must fail without waiting for a writer.
+#[test]
+fn bounded_read_refuses_leaf_and_parent_symlinks_and_fifos() {
+    use std::{
+        ffi::CString,
+        os::unix::{ffi::OsStrExt, fs::symlink},
+    };
+    let root = temp();
+    let parent = root.join("real");
+    fs::create_dir(&parent).unwrap();
+    let path = parent.join("out.json");
+    fs::write(&path, b"[]").unwrap();
+    assert_eq!(bounded_read(&path, 2).unwrap(), b"[]");
+    assert!(bounded_read(&path, 1).is_err());
+    symlink(&parent, root.join("linked")).unwrap();
+    symlink(&path, root.join("out.json")).unwrap();
+    let fifo = root.join("pipe");
+    let fifo_c = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    // SAFETY: the NUL-terminated path remains live, and the mode is ordinary.
+    assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
+    for path in [root.join("linked/out.json"), root.join("out.json"), fifo] {
+        assert!(bounded_read(&path, 2).is_err());
+    }
+    fs::remove_dir_all(root).unwrap();
+}

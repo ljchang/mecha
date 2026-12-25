@@ -1614,7 +1614,6 @@ mod tests {
         const WRITES: bool = true;
         // (file, implementing type, registered name if a literal, class)
         const PINNED: &[(&str, &str, Option<&str>, bool)] = &[
-            ("mecha-core/src/memory_runtime.rs", "BoundRead", None, PURE),
             (
                 "mecha-core/src/work_brief/planning.rs",
                 "ThreadRead",
