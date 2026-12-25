@@ -380,7 +380,10 @@ fn an_unasked_recall_needs_two_uncommon_words_in_common() {
     let hits = ask(&f.db, about);
     assert_eq!(hits.len(), 1, "{hits:?}");
     assert!(hits[0].contains("renewed in spring"));
-    assert!(ask(&f.db, "options and scheduling").is_empty());
+    // Common words shared in part say nothing. A record holding every word
+    // asked is the same request made before.
+    assert!(ask(&f.db, "options and scheduling for lanterns").is_empty());
+    assert!(ask(&f.db, "options and scheduling").len() > 1);
     assert!(ask(&f.db, "ladder ladders").is_empty());
     assert_eq!(ask(&f.db, "gasket ledger").len(), 1);
 }

@@ -555,6 +555,9 @@ impl Wait {
             if let Some(line) = self.people() {
                 return line;
             }
+            if self.planned() {
+                return "Going on without an answer.".into();
+            }
         }
         let check = self.checked.as_ref().map_or_else(
             || "unchecked".into(),

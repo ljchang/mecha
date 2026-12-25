@@ -1801,7 +1801,7 @@ mod tests {
             .answer_wait(&c.questions, &q.id, CONTINUE, c.now)
             .unwrap();
         assert_eq!(c.saved().people(), None);
-        assert!(!c.saved().line().is_empty());
+        assert_eq!(c.saved().line(), "Going on without an answer.");
         assert!(c.pass().is_some());
         assert!(c.questions.open_items().unwrap().is_empty());
     }

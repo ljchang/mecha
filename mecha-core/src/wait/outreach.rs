@@ -95,26 +95,24 @@ impl Wait {
         if !self.planned() {
             return None;
         }
-        {
-            let mut line = people_line(
-                self.outreach
-                    .iter()
-                    .filter(|e| e.poll())
-                    .map(|e| (e.name.as_str(), e.reply.answer.is_some())),
-                self.outreach.first().map(|e| e.reply.weekday(self.since)),
-            );
-            for e in self
-                .outreach
+        let mut line = people_line(
+            self.outreach
                 .iter()
-                .filter(|e| !e.without && !e.reply.watching())
-            {
-                if !line.is_empty() {
-                    line.push(' ');
-                }
-                line.push_str(&format!("Check the request to {}.", e.name));
+                .filter(|e| e.poll())
+                .map(|e| (e.name.as_str(), e.reply.answer.is_some())),
+            self.outreach.first().map(|e| e.reply.weekday(self.since)),
+        );
+        for e in self
+            .outreach
+            .iter()
+            .filter(|e| !e.without && !e.reply.watching())
+        {
+            if !line.is_empty() {
+                line.push(' ');
             }
-            (!line.is_empty()).then_some(line)
+            line.push_str(&format!("Check the request to {}.", e.name));
         }
+        (!line.is_empty()).then_some(line)
     }
 
     pub(super) fn summarize(&mut self) {

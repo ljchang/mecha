@@ -229,9 +229,9 @@ pub(super) fn conversation(e: &Capture) -> String {
     e.source.id.split(':').next().unwrap_or_default().into()
 }
 
-/// The records that share enough uncommon words with the query, and those
-/// words. Counted over
-/// `scorer`, which holds only what this caller may read, so how common a word
+/// The records that share enough uncommon words with the query, or hold
+/// every word of it (`crate::relevance`), and the uncommon words. Counted
+/// over `scorer`, which holds only what this caller may read, so how common a word
 /// is tells nothing of a record it may not.
 fn bearing(
     scorer: &Connection,
@@ -245,6 +245,8 @@ fn bearing(
         "CREATE VIRTUAL TABLE asked USING fts5(term,tokenize='porter unicode61');",
     )?;
     let mut shared: HashMap<String, usize> = HashMap::new();
+    let mut held: HashMap<String, usize> = HashMap::new();
+    let mut asked = 0;
     let mut telling = Vec::new();
     let terms: BTreeSet<String> = text
         .split(|c: char| !c.is_alphanumeric())
@@ -264,6 +266,10 @@ fn bearing(
         let holding = statement
             .query_map([&expression], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        asked += 1;
+        for revision in &holding {
+            *held.entry(revision.clone()).or_default() += 1;
+        }
         let said: HashSet<_> = holding
             .iter()
             .filter_map(|r| conversations.get(r))
@@ -275,9 +281,12 @@ fn bearing(
             telling.push(term);
         }
     }
-    let revisions = shared
+    let revisions = held
         .into_iter()
-        .filter(|(_, words)| *words >= crate::relevance::SHARED)
+        .filter(|(revision, words)| {
+            shared.get(revision).copied().unwrap_or_default() >= crate::relevance::SHARED
+                || (*words == asked && asked >= crate::relevance::SHARED)
+        })
         .map(|(revision, _)| revision)
         .collect();
     Ok((revisions, telling))

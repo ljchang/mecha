@@ -23,6 +23,12 @@
 //! conversations has no common words (`FEW`), and next to nothing to hand
 //! over.
 //!
+//! **In the task store a record that holds every word asked bears on it too**,
+//! however common the words. A task done again names itself in each earlier
+//! run, so by the fifth its own words were common and its own history was
+//! what it was refused (2026-12-25). Chat has no such rule: a greeting holds
+//! every word of a greeting.
+//!
 //! The cost is a question with one telling word in it, which is handed
 //! nothing.
 

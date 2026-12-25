@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A chat or a task used to begin with whatever earlier passage came
   nearest, which was mostly unrelated, marked the conversation private and
   could stop a task from opening web pages. An earlier passage now has to
-  share at least two uncommon words with what you asked. Notices mecha
+  share at least two uncommon words with what you asked, or every word of
+  a task's name, so a task you repeat still finds its last run. Notices mecha
   wrote itself are no longer kept as things you said.
 
 - **A forward from Outlook whose confirmation is lost stays in Sent.**

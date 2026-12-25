@@ -17088,7 +17088,8 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
 - **Only fresh contact and drafting tasks get automatic recall** (owner's
   ruling, 2026-12-21). After recording begins, `tasks::work` searches for
   `reach-someone` and `assemble-and-draft` using only the name. A record is
-  handed over only when it shares two uncommon words with it
+  handed over only when it shares two uncommon words with it, or holds
+  every word of it, since a task done often makes its own words common
   (`Memory::set_unasked`, `crate::relevance`): searched by any one word,
   and by the shape's own, the first two real runs were each handed a
   stranger's mail and lost `http_fetch` for it.
