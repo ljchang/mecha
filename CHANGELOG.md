@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Lessons about related tools now add up.** `mecha learn` can learn
+  from one correction each on a mail search, a thread and a reply.
+  A tool with enough examples still gets its own batch, and calendar
+  stays separate. The new rule loads only where all three tools are
+  available. `mecha doctor` counts the same batches.
+- **`mecha learn --holdout` no longer empties a batch that was ready.** The
+  lessons still waiting count as held out first, and a ready batch is never
+  taken below `--min`.
 - **mecha hands over earlier work only when it is about the same thing.**
   A chat or a task used to begin with whatever earlier passage came
   nearest, which was mostly unrelated, marked the conversation private and

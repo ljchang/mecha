@@ -682,7 +682,7 @@ pub struct Rule {
     /// the very evidence it exists to act on.
     #[serde(default, skip_serializing_if = "is_false")]
     pub probation: bool,
-    /// The region this rule applies in — the scope keys shared by the batch
+    /// The region this rule applies in, computed from the batch
     /// of reflections it was learned from ([`batches_by_region`]), assigned
     /// by the harness at consolidation and never by the learner. A rule
     /// rides in a run's prefix only when its scope [`matches`] the run
@@ -702,8 +702,8 @@ pub struct Rule {
     /// scope per distinct window among the reflections it was learned from,
     /// and, after a widening, the region of every batch that restated it
     /// (`docs/GOAL-SYSTEM-DESIGN.md` §17.4). `scope` is the region the rule
-    /// *applies* in; `support` is where it was *seen to hold*, and the two
-    /// differ exactly when a widening dropped a key. Narrowing reads it:
+    /// *applies* in. `support` keeps the actual windows, even when a pool
+    /// requires more tools than any one window holds. Narrowing reads it:
     /// a rule convicted in one support region and clean in the others
     /// sheds the failing region and re-scopes to what remains
     /// (`judge_convicted`). Empty on a rule from before the field, or one
@@ -905,10 +905,9 @@ pub fn rewritable_in(rule: &Rule, region: &Situation) -> bool {
 /// untouched. A rule inside the region the learner omitted vanishes, as a
 /// whole-domain rewrite always let it.
 ///
-/// **The scope is assigned here, never by the learner.** The region is the
-/// keys the batch's reflections share, computed by [`batches_by_region`]
-/// from the closed sets the miner recorded; a scope the model could name
-/// would be a scope an injection could widen.
+/// **The scope is assigned here, never by the learner.** [`batches_by_region`]
+/// computes it from the closed sets the miner recorded. A scope the model
+/// could name would be a scope an injection could widen.
 ///
 /// **Widening is the one way a scope gets wider, and it is evidence-keyed
 /// too** (`docs/GOAL-SYSTEM-DESIGN.md` §17.4). The learner is told that a
@@ -924,11 +923,8 @@ pub fn rewritable_in(rule: &Rule, region: &Situation) -> bool {
 /// rule's own region is the ordinary identity carry and widens nothing.
 ///
 /// `batch_support` is the distinct scopes of the batch's reflections — a
-/// new rule's `support`, the sub-regions its evidence came from. Within a
-/// batch the region is already their intersection, so a new rule never
-/// applies wider than its own evidence agrees on: the widening rule holds
-/// by construction one level down, and the cross-region case above is the
-/// only step that needs an explicit check.
+/// new rule's `support`. Keep the windows as recorded: a family pool can
+/// require several tools even though each reflection exercised only one.
 pub fn finalize_region_rules(
     new_rules: Vec<Rule>,
     previous: &[Rule],
@@ -1072,18 +1068,14 @@ pub fn distinct_scopes(situations: &[Situation]) -> Vec<Situation> {
     out
 }
 
-/// Split a domain's pool into the batches the learner sees: one per focus
-/// tool ([`Situation::focus`]), in tool-name order, each paired with the
-/// scope its members share ([`Situation::region`]). Reflections with no
-/// focus — no tool in their window, or no situation recorded — form the
-/// standing batch, whose rules load everywhere.
-///
-/// Keyed on the focus alone rather than on every recorded key, because a
-/// pool of a few reflections a night split by surface and workspace as well
-/// would be batches of one; the region still narrows to whatever the batch
-/// happens to share, and widening across regions is the consolidation step
-/// §17.4 describes and this does not build.
-pub fn batches_by_region(reflexions: Vec<Reflexion>) -> Vec<(Situation, Vec<Reflexion>)> {
+/// Split one domain. A focus with enough evidence keeps
+/// its own batch. Only the smaller batches add up across a tool family.
+/// Return even those still below `min` so learn and doctor count the same
+/// waiting pools.
+pub fn batches_by_region(
+    reflexions: Vec<Reflexion>,
+    min: usize,
+) -> Vec<(Situation, Vec<Reflexion>)> {
     let mut by_focus: std::collections::BTreeMap<String, Vec<Reflexion>> = Default::default();
     for r in reflexions {
         let key = r
@@ -1094,25 +1086,42 @@ pub fn batches_by_region(reflexions: Vec<Reflexion>) -> Vec<(Situation, Vec<Refl
             .to_string();
         by_focus.entry(key).or_default().push(r);
     }
-    by_focus
+
+    // Keep the order by focus for ties in replay priority. A pool takes
+    // the place of its first tool, with the other tools in name order.
+    let mut batches: Vec<(Vec<String>, Vec<Reflexion>)> = Vec::new();
+    let mut pools = HashMap::new();
+    for (focus, rs) in by_focus {
+        let index = match crate::situation::ToolFamily::of(&focus) {
+            Some(family) if rs.len() < min => *pools.entry(family).or_insert(batches.len()),
+            _ => batches.len(),
+        };
+        if let Some((tools, members)) = batches.get_mut(index) {
+            tools.push(focus);
+            members.extend(rs);
+        } else {
+            batches.push((vec![focus], rs));
+        }
+    }
+
+    batches
         .into_iter()
-        .map(|(focus, rs)| {
-            // The standing bucket's region is standing by definition — it
-            // is the bucket for lessons with no tool to scope to — and never
-            // the intersection of whatever else its members' windows held.
-            // Two members that reach it carry a window anyway: a reflection
-            // from before the field (no situation at all, which must
-            // constrain nothing) and one whose focus was a front-end tool,
-            // whose window still names the tools before it. Folding either
-            // into an intersection narrowed the standing region to `shell`
-            // and turned the domain's unscoped rules into out-of-region
-            // context (found on review).
-            let region = if focus.is_empty() {
-                Situation::default()
-            } else {
-                Situation::region(rs.iter().filter_map(|r| r.situation.as_ref())).scope()
-            };
-            (region, rs)
+        .map(|(tools, rs)| {
+            // A followup or front-end focus can carry an earlier tool in
+            // its window. It still belongs to the standing batch.
+            if tools[0].is_empty() {
+                return (Situation::default(), rs);
+            }
+            let mut region = Situation::region(rs.iter().filter_map(|r| r.situation.as_ref()));
+            if tools.len() > 1 {
+                // Different focuses may share no tool at all. Require every
+                // focus or the pooled rule could ride in every prompt, and
+                // keep the tools every window did share.
+                region.tools.extend(tools);
+                region.tools.sort();
+                region.tools.dedup();
+            }
+            (region.scope(), rs)
         })
         .collect()
 }
@@ -3170,11 +3179,27 @@ pub fn release_probation_when_measured_clean(
         // about `http_fetch` in which `shell` was registered and idle. A
         // row with no region is not exercise (§17.4, *Validation*).
         let scope = r.scope.clone().unwrap_or_default().scope();
+        // A pooled rule requires tools that no single window held, so no
+        // row can ever match its scope. It is released when each window it
+        // was learned from has been, the regions `validate --cover` probes.
+        // One covering window is enough to read the scope itself: a pool
+        // that restated a one-tool rule adds windows the rule never rides
+        // in. With no window recorded there is only the scope to read.
+        let pooled = !r.support.is_empty() && !r.support.iter().any(|w| scope.matches(w));
+        let regions = if pooled {
+            r.support.as_slice()
+        } else {
+            std::slice::from_ref(&scope)
+        };
         let released =
             r.id.as_deref()
                 .and_then(|id| tallies.get(id))
-                .map(|t| t.in_scope(&scope))
-                .is_some_and(|t| t.graded > t.attributed_regressions);
+                .is_some_and(|t| {
+                    regions.iter().all(|region| {
+                        let t = t.in_scope(region);
+                        t.graded > t.attributed_regressions
+                    })
+                });
         if released {
             r.probation = false;
         }
@@ -3282,6 +3307,17 @@ pub fn judge_convicted(rule: &Rule, tally: &RuleTally, threshold: u32) -> Verdic
             describe_all(&kept)
         ));
     }
+    // A pooled rule requires all its focus tools, though each window
+    // may name only one. Dropping one on conviction would widen the rule.
+    if !scope.tools.iter().all(|tool| narrowed.tools.contains(tool)) {
+        return retire(format!(
+            "{convictions} attributed regression(s) in {}; keeping the clean regions ({}) \
+             would drop a required tool",
+            describe_all(&shed),
+            describe_all(&kept)
+        ));
+    }
+
     // The claim a narrowing makes is that the rule no longer loads where it
     // was convicted, so that is what is checked — not merely that the scope
     // moved. Support `{fs_read, shell}` and `{fs_read, http_fetch}` kept
@@ -4427,7 +4463,7 @@ pub const RULES_CHAR_BUDGET: usize = 2600;
 /// User rules are not counted: they are the user's own budget to spend.
 pub const MAX_ACTIVE_RULES_PER_DOMAIN: usize = 25;
 
-/// How many unprocessed reflections a domain needs before `mecha learn`
+/// How many unprocessed reflections a batch needs before `mecha learn`
 /// consolidates — the default behind `learn --min`, and the floor doctor's
 /// starved-learner check measures against. One constant, two readers, on the
 /// `MAX_ACTIVE_RULES_PER_DOMAIN` lesson: a check that names one number while
@@ -4670,7 +4706,7 @@ impl Learner {
     /// probed.
     ///
     /// **One region at a time.** `reflexions` are one batch of
-    /// [`batches_by_region`] and `region` is the scope they share; the
+    /// [`batches_by_region`] and `region` is the batch's scope; the
     /// learner rewrites only the rules [`rewritable_in`] that region and is
     /// shown the rest as immutable context, so a lesson about `shell` is
     /// argued against the `shell` rules and not against the whole domain.
@@ -7248,6 +7284,51 @@ mod probation_tests {
         );
         assert!(!rules[0].probation, "exercised and clean releases");
 
+        // A pooled rule requires both tools and no probe held both. One
+        // graded window is half of it, and a conviction is not a grade.
+        let window = |tool: &str| Situation::of_run(&[tool.to_string()], None);
+        let pooled = || Rule {
+            probation: true,
+            scope: Some(Situation::of_run(&["code".into(), "shell".into()], None)),
+            support: vec![window("code"), window("shell")],
+            ..r("p", true)
+        };
+        let convicted = ValidationRecord {
+            attributed_rule_id: Some("p".into()),
+            ..row(&["code"], "regressed")
+        };
+        let shell_row = || row(&["shell"], "unchanged_pass");
+        for (rows, released) in [
+            (vec![shell_row()], false),
+            (vec![shell_row(), convicted], false),
+            (vec![shell_row(), row(&["code"], "unchanged_pass")], true),
+        ] {
+            let mut rules = vec![pooled()];
+            release_probation_when_measured_clean(&mut rules, &rule_tallies(&rows));
+            assert_eq!(!rules[0].probation, released, "{rows:?}");
+        }
+
+        // A pool that restates a one-tool rule leaves windows outside its
+        // scope. Its own tool still decides, and riding along does not.
+        let restated = || Rule {
+            support: vec![window("code"), window("shell")],
+            ..scoped()
+        };
+        for (tool, released) in [("shell", true), ("code", false)] {
+            let mut rules = vec![restated()];
+            let tallies = rule_tallies(&[row(&[tool], "unchanged_pass")]);
+            release_probation_when_measured_clean(&mut rules, &tallies);
+            assert_eq!(!rules[0].probation, released, "{tool}");
+        }
+
+        // No recorded window is not a pool with nothing left to grade.
+        let mut rules = vec![Rule {
+            support: Vec::new(),
+            ..pooled()
+        }];
+        release_probation_when_measured_clean(&mut rules, &rule_tallies(&[shell_row()]));
+        assert!(rules[0].probation);
+
         // A standing rule is exercised by every row with a known region.
         let mut rules = vec![r("p", true)];
         release_probation_when_measured_clean(
@@ -7403,6 +7484,19 @@ mod probation_tests {
         assert!(matches!(
             judge_convicted(&widened(), &t["w"], 3),
             Verdict::Retire { why } if why.contains("every region")
+        ));
+
+        // Each window of a family pool may name just one of the required
+        // tools. Shedding one must never pass for a narrower scope.
+        let pooled = Rule {
+            scope: Some(sit(&["code", "shell"])),
+            support: vec![sit(&["code"]), sit(&["shell"])],
+            ..r("w", false)
+        };
+        let t = rule_tallies(&vec![convicted_in(&["shell"]); 3]);
+        assert!(matches!(
+            judge_convicted(&pooled, &t["w"], 3),
+            Verdict::Retire { why } if why.contains("required tool")
         ));
 
         // No recorded support: nowhere narrower to go.
@@ -8082,6 +8176,132 @@ mod situation_tests {
             .all(|s| s.matches(&region) || region.matches(s)));
     }
 
+    #[test]
+    fn a_mail_pool_requires_every_focus_and_only_the_focus_tools() {
+        let tools = [
+            "mail__mail_attachment_get",
+            "mail__mail_get_thread",
+            "mail__mail_reply",
+            "mail__mail_search",
+        ];
+        let pool = tools
+            .iter()
+            .rev()
+            .map(|tool| refl(tool, &[tool], "denial"))
+            .collect();
+        let batches = batches_by_region(pool, 3);
+        assert_eq!(batches.len(), 1);
+        let (region, batch) = &batches[0];
+        assert_eq!(batch.len(), 4);
+        assert_eq!(region.tools, tools);
+        let tui = Some(SessionKind::Tui);
+        assert!(region.matches(&run_with(&tools).on(tui)));
+        assert!(!region.matches(&run_with(&tools[1..]).on(tui)));
+        assert!(!region.matches(&run_with(&[]).on(tui)));
+        assert!(!region.matches(&run_with(&tools)));
+
+        let windows = batch
+            .iter()
+            .filter_map(|r| r.situation.clone())
+            .collect::<Vec<_>>();
+        let ids = batch.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+        let earlier = rule("Earlier.", "r", Some(run_with(&tools[..1]).on(tui)));
+        let rules = finalize_region_rules(
+            vec![Rule {
+                text: "New.".into(),
+                ..Default::default()
+            }],
+            &[earlier],
+            region,
+            &ids,
+            &windows,
+            "now",
+        );
+        assert_eq!(rules.len(), 2);
+        assert!(rewritable_in(&rules[0], region));
+        assert!(!rewritable_in(&rules[1], region));
+        assert_eq!(rules[0].sources, ids);
+        assert_eq!(rules[0].support, distinct_scopes(&windows));
+        assert_eq!(
+            carried_in(&rules, &run_with(&tools[1..]).on(tui)).count(),
+            0
+        );
+    }
+
+    #[test]
+    fn a_full_focus_keeps_its_window_and_the_remainder_waits_together() {
+        let pool = vec![
+            refl("a", &["shell", "fs_read"], "denial"),
+            refl("b", &["shell", "fs_read"], "denial"),
+            refl("c", &["shell", "fs_read"], "denial"),
+            refl("d", &["browse", "fs_write"], "denial"),
+            refl("e", &["browse", "fs_list"], "steer"),
+        ];
+        let batches = batches_by_region(pool.clone(), 3);
+        assert_eq!(batches.len(), 2);
+        // Both windows held `browse`, so the pool requires it too.
+        assert_eq!(batches[0].0.tools, ["browse", "fs_list", "fs_write"]);
+        assert_eq!(batches[0].1.len(), 2);
+        assert_eq!(batches[1].0.tools, ["fs_read", "shell"]);
+        assert_eq!(batches[1].1.len(), 3);
+        // The caller's floor decides which focuses can stand alone.
+        assert_eq!(batches_by_region(pool.clone(), 4).len(), 1);
+        assert_eq!(batches_by_region(pool, 1).len(), 3);
+    }
+
+    #[test]
+    fn mail_calendar_and_standing_wait_apart() {
+        let batches = batches_by_region(
+            vec![
+                refl("a", &["mail__mail_reply"], "denial"),
+                refl("b", &["mail__mail_search"], "denial"),
+                refl("c", &["mail__calendar_list"], "denial"),
+                refl("d", &["mail__calendar_get"], "denial"),
+                refl("e", &["mail__mail_search"], "followup"),
+            ],
+            3,
+        );
+        assert_eq!(batches.len(), 3);
+        assert!(batches[0].0.is_standing());
+        assert_eq!(batches[0].1[0].id, "e");
+        assert_eq!(
+            batches[1].0.tools,
+            ["mail__calendar_get", "mail__calendar_list"]
+        );
+        assert_eq!(
+            batches[2].0.tools,
+            ["mail__mail_reply", "mail__mail_search"]
+        );
+        assert!(batches.iter().all(|(_, rs)| rs.len() < 3));
+    }
+
+    #[test]
+    fn only_named_families_pool_and_server_names_are_separate() {
+        let families: &[&[&str]] = &[
+            &["browse", "http_fetch", "web_open", "web_search"],
+            &["code", "shell"],
+            &["image_generate", "video_generate"],
+            &["kg_entity", "kg_search"],
+            &["web__one", "web__two__three"],
+            &["other__one"],
+            &["web_extra"],
+            &["unknown"],
+        ];
+        let pool = families
+            .iter()
+            .flat_map(|tools| tools.iter())
+            .map(|t| refl(t, &[t], "steer"))
+            .collect();
+        let batches = batches_by_region(pool, 3);
+        assert_eq!(batches.len(), families.len());
+        for tools in families {
+            assert!(
+                batches.iter().any(|(region, _)| region.tools == *tools),
+                "{tools:?}"
+            );
+        }
+    }
+
     /// §17.6 item 3's exit: a rule learned from a denial on one tool is
     /// scoped to that tool, and rides only where that tool is registered.
     /// Fails on the old path (`finalize_rules`, `domain_rules_section`),
@@ -8096,7 +8316,7 @@ mod situation_tests {
             refl("b", &["shell"], "followup"),
             refl("c", &["shell"], "denial"),
         ];
-        let batches = batches_by_region(pool);
+        let batches = batches_by_region(pool, LEARN_MIN_REFLECTIONS);
         assert_eq!(batches.len(), 2);
         let (standing, standing_batch) = &batches[0];
         assert!(standing.is_standing());
@@ -8167,7 +8387,7 @@ mod situation_tests {
         for r in [&mut a, &mut c] {
             r.situation = r.situation.take().map(|s| s.toward(morning()));
         }
-        let batches = batches_by_region(vec![a, c]);
+        let batches = batches_by_region(vec![a, c], LEARN_MIN_REFLECTIONS);
         let (region, _) = &batches[0];
         assert_eq!(region.goal, morning());
         let learned = parse_learner_reply(
@@ -8358,7 +8578,10 @@ mod situation_tests {
         legacy.situation = None;
         let asked = refl("asked", &["shell", "ask_user"], "denial");
         assert_eq!(asked.situation.as_ref().unwrap().focus(), None);
-        let batches = batches_by_region(vec![legacy, asked, refl("new", &["shell"], "denial")]);
+        let batches = batches_by_region(
+            vec![legacy, asked, refl("new", &["shell"], "denial")],
+            LEARN_MIN_REFLECTIONS,
+        );
         assert_eq!(batches.len(), 2);
         assert!(batches[0].0.is_standing());
         assert_eq!(batches[0].1.len(), 2);
