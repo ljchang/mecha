@@ -89,8 +89,13 @@ impl Wait {
         }
     }
 
+    /// `None` once there is nobody left to name, so each reader falls back
+    /// to its own words.
     pub fn people(&self) -> Option<String> {
-        self.planned().then(|| {
+        if !self.planned() {
+            return None;
+        }
+        {
             let mut line = people_line(
                 self.outreach
                     .iter()
@@ -108,8 +113,8 @@ impl Wait {
                 }
                 line.push_str(&format!("Check the request to {}.", e.name));
             }
-            line
-        })
+            (!line.is_empty()).then_some(line)
+        }
     }
 
     pub(super) fn summarize(&mut self) {
@@ -223,6 +228,8 @@ impl Wait {
                     .context("Cannot extend reply deadline.")?;
             } else {
                 e.without = true;
+                // Nothing more is asked about somebody the owner went on without.
+                e.reply.count = 0;
                 self.go_ahead = true;
             }
         }

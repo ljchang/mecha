@@ -1786,6 +1786,27 @@ mod tests {
     }
 
     #[test]
+    fn going_on_without_the_last_person_leaves_nobody_to_name_or_ask_about() {
+        let mut c = group(1);
+        c.now += Duration::days(10);
+        c.scan(&[], false);
+        let q = c.ask();
+        c.store
+            .update(TASK, |w| {
+                w.wait.as_mut().unwrap().outreach[0].reply.count = 2;
+                Ok(())
+            })
+            .unwrap();
+        c.store
+            .answer_wait(&c.questions, &q.id, CONTINUE, c.now)
+            .unwrap();
+        assert_eq!(c.saved().people(), None);
+        assert!(!c.saved().line().is_empty());
+        assert!(c.pass().is_some());
+        assert!(c.questions.open_items().unwrap().is_empty());
+    }
+
+    #[test]
     fn an_idle_pass_over_several_requests_writes_nothing() {
         let mut c = group(3);
         c.scan(&[], false);
