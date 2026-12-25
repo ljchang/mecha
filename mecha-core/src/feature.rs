@@ -82,6 +82,8 @@ pub enum Feature {
     /// in every build, and available only in one built with the cargo
     /// feature `memory-prototype` ([`crate::memory_home::BUILT`]).
     Memory,
+    /// The local writer over idle sessions. No run reads its work.
+    WorkNotes,
     /// What the owner made of the assistant's attempts, kept and named when
     /// a later run retraces one ([`crate::attempts`]): a draft edited or
     /// rejected, a steer, a denial. A plain file under the mecha home, in
@@ -140,6 +142,7 @@ impl Feature {
         Feature::Browser,
         Feature::Code,
         Feature::Memory,
+        Feature::WorkNotes,
         Feature::Corrections,
         Feature::Recall,
         Feature::Followups,
@@ -181,6 +184,7 @@ impl Feature {
             Feature::Browser => "browser",
             Feature::Code => "code",
             Feature::Memory => "memory",
+            Feature::WorkNotes => "work_notes",
             Feature::Corrections => "corrections",
             Feature::Recall => "recall",
             Feature::Followups => "followups",
@@ -220,6 +224,7 @@ impl Feature {
             Feature::System => "Machine state for the assistant",
             Feature::Browser => "Web browsing (signed in nowhere)",
             Feature::Code => "Code mode (programs over tool results)",
+            Feature::WorkNotes => "Work notes (written in shadow)",
             Feature::Memory => "Memory (what the assistant keeps from its own runs)",
             Feature::Corrections => {
                 "Corrections (drafts you changed or rejected, steers and next messages read as \
@@ -275,6 +280,7 @@ impl Feature {
     pub fn requires(self) -> &'static [Feature] {
         match self {
             Feature::MailRules => &[Feature::Mail],
+            Feature::WorkNotes => &[Feature::Memory],
             // Not the front door on mail: requests arrive by `factory-publish
             // drain` and publishing needs no mailbox; only booking settlement
             // reads the mail ledger, and that side fails closed on its own
@@ -346,10 +352,10 @@ impl Feature {
             // Off, the picture cards' routes refuse, so no verdict is
             // written and no picture pinned.
             | Feature::ImageLearning => true,
-            // In a memory build this gates only fresh board-task recording.
+            // These switches gate fresh recording and the nightly notes writer.
             // `mecha run --episodic-memory` and chat memory each keep
             // their own explicit opt-in.
-            Feature::Memory => crate::memory_home::BUILT,
+            Feature::Memory | Feature::WorkNotes => crate::memory_home::BUILT,
             Feature::Incognito
             | Feature::Tasks
             | Feature::Ocr
@@ -414,6 +420,7 @@ impl Feature {
             // initializes one, and that is the experiment instrument's change
             // to make, with this answer.
             | Feature::Memory
+            | Feature::WorkNotes
             // The owner's acts on the owner's drafts: an environment has
             // neither, and a trial that kept attempts would keep them about
             // fixtures.
@@ -1204,6 +1211,7 @@ fn evidence(facts: &Facts, f: Feature) -> bool {
         | Feature::Browser
         | Feature::Code
         | Feature::Memory
+        | Feature::WorkNotes
         | Feature::Corrections
         | Feature::Recall
         | Feature::Followups
@@ -1928,7 +1936,7 @@ pub fn unbuilt_with_fix(f: Feature) -> Option<(&'static str, &'static str)> {
             "this mecha was built without code mode's interpreter (the cargo feature `monty`)",
             BUILD_WITH_MONTY,
         )),
-        Feature::Memory if !crate::memory_home::BUILT => Some((
+        Feature::Memory | Feature::WorkNotes if !crate::memory_home::BUILT => Some((
             "this mecha was built without the memory store (the cargo feature `memory-prototype`)",
             BUILD_WITH_MEMORY,
         )),
@@ -2388,6 +2396,10 @@ fn own_state(facts: &Facts, f: Feature) -> State {
                 }
             ))
         }
+        Feature::WorkNotes => match cfg.provider(None) {
+            Ok((_,p)) if crate::work_notes::local(p) => on("writes idle sessions locally, for you alone"),
+            _ => off("the default provider is not local", "choose a local provider for `mecha notes write`"),
+        },
         // The home store, by its three files and no open (a page load asks
         // this, and an open reads the key). `state` has already answered for
         // a build without the store.
@@ -3149,6 +3161,23 @@ mod tests {
     }
 
     #[test]
+    fn work_notes_require_memory_and_an_explicit_switch() {
+        let mut facts = empty_machine();
+        assert!(!switched_on(&facts.config, Feature::WorkNotes));
+        set_switch(&mut facts.config, Feature::WorkNotes, true);
+        assert!(!switched_on(&facts.config, Feature::WorkNotes));
+        assert!(!Feature::WorkNotes.switchable_from_environment());
+        set_switch(&mut facts.config, Feature::Memory, true);
+        assert!(switched_on(&facts.config, Feature::WorkNotes));
+        assert_eq!(Feature::WorkNotes.gated(), crate::memory_home::BUILT);
+        if !crate::memory_home::BUILT {
+            assert!(unbuilt(Feature::WorkNotes)
+                .unwrap()
+                .contains("memory-prototype"));
+        }
+    }
+
+    #[test]
     fn every_variant_is_in_all() {
         for &f in Feature::ALL {
             match f {
@@ -3181,6 +3210,7 @@ mod tests {
                 | Feature::Browser
                 | Feature::Code
                 | Feature::Memory
+                | Feature::WorkNotes
                 | Feature::Corrections
                 | Feature::Recall
                 | Feature::Followups
@@ -3189,9 +3219,9 @@ mod tests {
                 | Feature::ImageLearning => {}
             }
         }
-        // The match above lists 35 — raise this with it, and a variant
+        // The match above lists 36 — raise this with it, and a variant
         // added to the match but not to `ALL` fails here.
-        assert_eq!(Feature::ALL.len(), 35);
+        assert_eq!(Feature::ALL.len(), 36);
     }
 
     #[test]
@@ -3854,7 +3884,7 @@ mod tests {
                 // row, or this would hold for any mapping.
                 let expected = match f {
                     Feature::Code => BUILD_WITH_MONTY,
-                    Feature::Memory => BUILD_WITH_MEMORY,
+                    Feature::Memory | Feature::WorkNotes => BUILD_WITH_MEMORY,
                     other => panic!("{} is built out with no fix pinned here", other.id()),
                 };
                 assert_eq!(fix, expected, "{}", f.id());

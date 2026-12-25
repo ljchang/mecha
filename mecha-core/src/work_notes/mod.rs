@@ -1,0 +1,253 @@
+//! Work notes in shadow. Only the owner and the next isolated writer read them.
+//! A pass owns its ledger line and all its entries. Removing a pass therefore
+//! undoes what it closed without a write to another session.
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+mod writer;
+pub use writer::{eligible, Writer};
+#[cfg(test)]
+mod tests;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    Clean,
+    #[default]
+    #[serde(other)]
+    Quarantined,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Decided,
+    Learned,
+    Done,
+    Open,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Topic {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+    pub board: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Source {
+    /// Zero-based in Session::messages_ever at the pass's byte offset.
+    pub message: usize,
+    pub call: Option<String>,
+    pub quote: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Entry {
+    pub id: String,
+    pub topic_id: String,
+    pub kind: Kind,
+    pub text: String,
+    pub session: String,
+    pub created_at: DateTime<Utc>,
+    #[serde(default)]
+    pub origin: Origin,
+    pub source: Source,
+    pub supersedes: Option<String>,
+    pub closes: Option<String>,
+}
+
+impl Entry {
+    fn target(&self) -> Option<&str> {
+        self.supersedes.as_deref().or(self.closes.as_deref())
+    }
+
+    fn can_replace(&self, earlier: &Entry) -> bool {
+        self.topic_id == earlier.topic_id
+            && (self.origin == Origin::Clean || earlier.origin == Origin::Quarantined)
+            && (self.closes.is_none() || earlier.kind == Kind::Open)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Record {
+    pub topic: Topic,
+    pub entry: Entry,
+}
+
+pub type Counts = BTreeMap<String, usize>;
+
+/// A failed attempt carries no entries. The next attempt at this same
+/// endpoint replaces it. Growth gives an exhausted session another chance.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Pass {
+    pub session: String,
+    pub end: usize,
+    #[serde(default)]
+    pub origin: Origin,
+    pub failures: usize,
+    pub records: Vec<Record>,
+    pub dropped: Counts,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Stats {
+    pub sessions_read: usize,
+    pub quarantined: usize,
+    pub nothing: usize,
+    pub operations: Counts,
+    pub kinds: Counts,
+    pub dropped: Counts,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Note {
+    pub topic: Topic,
+    /// What the last quarantined entry called this topic, for the owner's
+    /// readout alone. No writer is shown it: `topic` is what they get.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outside_name: Option<String>,
+    pub entries: Vec<Entry>,
+}
+
+#[derive(Default)]
+pub struct Kept {
+    pub passes: Vec<Pass>,
+}
+
+impl Kept {
+    pub fn offset(&self, session: &str) -> usize {
+        self.passes
+            .iter()
+            .filter(|p| p.session == session && p.failures == 0)
+            .map(|p| p.end)
+            .max()
+            .unwrap_or_default()
+    }
+
+    fn unread(&self, session: &str, end: usize) -> bool {
+        end > self.offset(session) && self.failures(session, end) < 3
+    }
+
+    fn failures(&self, session: &str, end: usize) -> usize {
+        self.passes
+            .iter()
+            .rev()
+            .find(|p| p.session == session && p.end == end)
+            .map_or(0, |p| p.failures)
+    }
+
+    fn finished(&self) -> impl Iterator<Item = &Pass> {
+        self.passes.iter().filter(|p| p.failures == 0)
+    }
+
+    fn quarantined(&self) -> BTreeSet<&str> {
+        self.passes
+            .iter()
+            .filter(|p| {
+                p.origin != Origin::Clean
+                    || p.records.iter().any(|r| r.entry.origin != Origin::Clean)
+            })
+            .map(|p| p.session.as_str())
+            .collect()
+    }
+
+    pub fn stats(&self) -> Stats {
+        let mut stats = Stats::default();
+        let mut sessions = BTreeSet::new();
+        let mut wrote = BTreeSet::new();
+        for pass in self.finished() {
+            sessions.insert(&pass.session);
+            for (why, n) in &pass.dropped {
+                *stats.dropped.entry(why.clone()).or_default() += n;
+            }
+            for Record { entry, .. } in &pass.records {
+                wrote.insert(&pass.session);
+                let op = if entry.closes.is_some() {
+                    "close"
+                } else if entry.supersedes.is_some() {
+                    "supersede"
+                } else {
+                    "add"
+                };
+                *stats.operations.entry(op.into()).or_default() += 1;
+                *stats
+                    .kinds
+                    .entry(format!("{:?}", entry.kind).to_lowercase())
+                    .or_default() += 1;
+            }
+        }
+        stats.sessions_read = sessions.len();
+        let outside = self.quarantined();
+        stats.quarantined = sessions
+            .iter()
+            .filter(|s| outside.contains(s.as_str()))
+            .count();
+        stats.nothing = sessions.len() - wrote.len();
+        stats
+    }
+
+    /// Store order decides which entry was later. A clock adjustment cannot
+    /// make an entry reach forward. Recheck origin here because a session can
+    /// grow, and a newer build may write an origin we cannot read.
+    pub fn current(&self) -> Vec<Note> {
+        let outside = self.quarantined();
+        let mut notes = BTreeMap::<String, Note>::new();
+        for pass in self.finished() {
+            for Record { topic, entry } in &pass.records {
+                let mut entry = entry.clone();
+                if outside.contains(pass.session.as_str()) {
+                    entry.origin = Origin::Quarantined;
+                }
+                let note = notes.entry(entry.topic_id.clone()).or_insert_with(|| Note {
+                    topic: Topic::unlabelled(entry.topic_id.clone(), topic.board.clone()),
+                    outside_name: None,
+                    entries: Vec::new(),
+                });
+                if let Some(id) = entry.target() {
+                    note.entries
+                        .retain(|old| old.id != id || !entry.can_replace(old));
+                }
+                if entry.origin == Origin::Clean && !topic.name.is_empty() {
+                    note.topic = topic.clone();
+                }
+                if entry.origin != Origin::Clean {
+                    note.outside_name = Some(topic.name.clone());
+                }
+                note.entries.push(entry);
+            }
+        }
+        notes.into_values().collect()
+    }
+}
+
+const UNLABELLED: &str = "Quarantined work";
+
+impl Topic {
+    fn unlabelled(id: String, board: Option<String>) -> Self {
+        Self {
+            id,
+            name: UNLABELLED.into(),
+            summary: String::new(),
+            board,
+        }
+    }
+}
+
+#[cfg(feature = "memory-prototype")]
+mod run;
+#[cfg(feature = "memory-prototype")]
+pub use run::{write, Report};
+
+/// The same local binding the provider checks for a local-only request.
+pub fn local(entry: &crate::config::ProviderConfig) -> bool {
+    entry.kind == "local"
+        && entry
+            .base_url
+            .as_deref()
+            .is_some_and(crate::provider::router::is_loopback)
+}

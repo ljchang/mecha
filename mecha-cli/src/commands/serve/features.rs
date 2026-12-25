@@ -127,13 +127,15 @@ mod tests {
         // Whether its guard has landed, which the web keys a refusal's
         // consequences on (a flat card, a pane sent home).
         assert_eq!(image["gated"], true);
-        // Memory gates fresh task recording wherever the store is built.
-        // A build without it keeps its ungated row.
-        assert!(body["features"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|r| r["gated"] == (r["id"] != "memory" || cfg!(feature = "memory-prototype"))));
+        // Task recording and work notes gate writes wherever the store
+        // is built. A build without it keeps both rows ungated.
+        for row in body["features"].as_array().unwrap() {
+            let needs_store = row["id"] == "memory" || row["id"] == "work_notes";
+            assert_eq!(
+                row["gated"],
+                !needs_store || cfg!(feature = "memory-prototype")
+            );
+        }
         // Switched off since start: pending the other way.
         let body = super::body(&facts, &[Feature::Web, Feature::Image]);
         assert_eq!(row(&body, "image")["pending"], true);

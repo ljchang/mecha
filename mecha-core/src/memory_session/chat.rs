@@ -916,6 +916,7 @@ impl SessionMemory {
             // waits out and then commits after, so suppressing second would
             // leave it a gap to land in.
             self.suppress_appraisals(session)?;
+            self.suppress_notes(session)?;
             let records = self.memory()?.forget_session(session)?.objects;
             after_purge();
             let mut names = Vec::new();

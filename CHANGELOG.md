@@ -45,6 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Inspect work notes with `mecha notes`.** A local model can record
+  decisions, findings, finished work and open questions from idle sessions.
+  Notes stay out of chat and recall. The writer ships off and requires a
+  `memory-prototype` build with `memory` and `work_notes` enabled.
+
 - **Schedules can run only when something changes.** In Autopilot,
   try a read-only check and see how often it found no change. The
   first check, a change or a failed check starts a run. The CLI accepts

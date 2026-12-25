@@ -1,7 +1,19 @@
 # Work notes: what mecha learned and decided, kept short and found first
 
 **2026-12-25.** The design of notes mecha writes about its own work, and of
-the index that makes them findable. **Nothing here is built.**
+the index that makes them findable. See **Built so far** for implementation status.
+
+## Built so far
+
+Step 1 runs in shadow. The encrypted store takes a pass directly as a
+hidden capture, including its byte offset, counts and entries. The owner
+can inspect the fold with `mecha notes list`, `show` and `stats`. Only
+the isolated writer sees candidate entries. No run receives a note.
+
+The writer uses the existing local chat model and nightly schedule.
+It needs a `memory-prototype` build and both `memory` and `work_notes`
+enabled. The switch ships off. The numbers in §11 describe the starting
+point. Measuring accuracy and deciding what to serve still lie ahead.
 
 ## 1. The gap
 

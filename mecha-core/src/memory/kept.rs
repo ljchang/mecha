@@ -72,6 +72,23 @@ impl Memory {
         Ok(reference)
     }
 
+    /// Check the fixed marker in the same write transaction as the read
+    /// it guards. A forget suppresses that marker even before a session's
+    /// first read, when none of the eventual source ids are known.
+    pub(crate) fn capture_marked(&mut self, marker: Capture, read: Capture) -> Result<()> {
+        ensure!(
+            marker.transcript.is_none() && read.transcript.is_none(),
+            "transcript metadata is owned by the session adapter"
+        );
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        super::store::capture_in(&tx, &self.instance, marker)?;
+        super::store::capture_in(&tx, &self.instance, read)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Every active record under `connector` that `access` may read and
     /// whose inputs are all current, oldest first. Not bounded by the
     /// store's size: the connector is selected in the query, so records of

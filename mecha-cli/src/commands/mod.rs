@@ -37,6 +37,7 @@ pub mod memory_session;
 pub mod model;
 pub mod model_catalog;
 pub mod msg;
+pub mod notes;
 pub mod outbox;
 pub mod persona;
 pub mod polls;

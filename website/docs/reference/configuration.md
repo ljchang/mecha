@@ -534,6 +534,7 @@ setup` asks about it. `mecha features enable <id>` writes `true` in place; a
 # browser = false    # the assistant browses the web, signed in nowhere (browse)
 # code = false       # programs over tool results (code)
 # memory = false     # the assistant's own encrypted memory of its runs
+# work_notes = false # write work notes locally for you to inspect (requires memory)
 # corrections = false  # drafts you changed or rejected, steers and next messages read as corrections, recalled on a like ask
 # recall = false     # what your earlier chats and runs said, found when it bears on a chat
 # followups = false  # a conversation offers to check back later, or proposes a scheduled job; each waits in Review for you

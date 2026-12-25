@@ -1089,6 +1089,7 @@ pub fn blurb(f: crate::feature::Feature) -> &'static str {
             "Letting the assistant run a short Python program over what its read-only tools \
              return, in a sandboxed interpreter, without reading it all into the conversation."
         }
+        Feature::WorkNotes => "Keep work decisions, findings and open questions for you to inspect.",
         Feature::Memory => {
             "The assistant's own memory: what its runs did and observed, kept in an encrypted \
              store on this machine and recalled when a later task needs it."
@@ -2317,6 +2318,7 @@ mod tests {
                 "browser",
                 "code",
                 "memory",
+                "work_notes",
                 "corrections",
                 "recall",
                 "followups",
@@ -2325,9 +2327,9 @@ mod tests {
                 "charter"
             ]
             .into_iter()
-            // Code mode and memory are steps only in a build that can run them.
+            // Only offer steps this build can run.
             .filter(|id| *id != "code" || crate::interpreter::BUILT)
-            .filter(|id| *id != "memory" || crate::memory_home::BUILT)
+            .filter(|id| !matches!(*id, "memory" | "work_notes") || crate::memory_home::BUILT)
             .collect::<Vec<_>>()
         );
     }

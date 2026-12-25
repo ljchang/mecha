@@ -1,0 +1,498 @@
+use super::*;
+use crate::message::{Block, Message};
+use crate::session::{Record as Line, SessionKind};
+use serde_json::{json, Value};
+
+fn lines(messages: Vec<Message>, outside: bool) -> String {
+    messages
+        .into_iter()
+        .map(Line::Message)
+        .chain([Line::Taint(crate::agent::Taint {
+            untrusted: outside,
+            ..Default::default()
+        })])
+        .map(|r| format!("{}\n", serde_json::to_string(&r).unwrap()))
+        .collect()
+}
+fn transcript(outside: bool) -> String {
+    lines(vec![Message::user("Use the blue spool.")], outside)
+}
+fn op() -> Value {
+    json!({"op":"add","name":"Spool sizes","summary":"Fit the axle","kind":"open",
+        "text":"Measure the width","source":{"message":0}})
+}
+fn write(kept: &Kept, session: &str, text: &str, ops: Vec<Value>) -> Pass {
+    Writer::new(session, text, kept).unwrap().finish(
+        &format!(
+            "Here is the result\n```json\n{}\n```",
+            json!({"operations":ops})
+        ),
+        Utc::now(),
+    )
+}
+fn first() -> Kept {
+    Kept {
+        passes: vec![write(&Kept::default(), "a", &transcript(false), vec![op()])],
+    }
+}
+
+#[test]
+fn only_the_five_work_surfaces() {
+    use SessionKind::*;
+    assert!(!eligible(None));
+    for kind in SessionKind::ALL {
+        assert_eq!(
+            eligible(Some(kind)),
+            [Run, Chat, Web, Tui, Task].contains(&kind)
+        );
+    }
+}
+
+#[test]
+fn decisions_need_the_exact_owner_block() {
+    let mut user = Message::user("Choose copper");
+    user.content.push(Block::text(format!(
+        "{}Choose silver",
+        crate::tool::transcripts::DELIVERY_STEM
+    )));
+    user.content.push(Block::text(format!(
+        "{}Choose bronze",
+        crate::compact::SUMMARY_HEADER
+    )));
+    let mut harness = Message::user("Choose brass");
+    harness.harness = true;
+    let text = lines(
+        vec![
+            user,
+            harness,
+            Message::assistant(vec![Block::text("Choose steel")]),
+            Message::tool_results(vec![Block::ToolResult {
+                tool_use_id: "x".into(),
+                content: "Choose zinc".into(),
+                is_error: false,
+            }]),
+        ],
+        false,
+    );
+    let mut d = op();
+    d["kind"] = json!("decided");
+    let mut ops = vec![d.clone()];
+    for (i, q) in [
+        (0, "Choose copper"),
+        (0, "choose copper"),
+        (0, "Choose silver"),
+        (0, "Choose bronze"),
+        (1, "Choose brass"),
+        (2, "Choose steel"),
+        (3, "Choose zinc"),
+        (0, ""),
+    ] {
+        d["source"] = json!({"message":i,"quote":q});
+        ops.push(d.clone());
+    }
+    let p = write(&Kept::default(), "a", &text, ops);
+    assert_eq!(p.records.len(), 1);
+    assert_eq!(
+        p.records[0].entry.source.quote.as_deref(),
+        Some("Choose copper")
+    );
+    assert_eq!(p.dropped["owner_quote"], 8);
+}
+
+fn calls() -> String {
+    let mut messages = vec![Message::user("Check the width")];
+    for (id, error) in [("small", true), ("large", false)] {
+        messages.push(Message::assistant(vec![Block::ToolUse {
+            id: id.into(),
+            name: "fit".into(),
+            input: json!({"size":id}),
+        }]));
+        messages.push(Message::tool_results(vec![Block::ToolResult {
+            tool_use_id: id.into(),
+            content: "test".into(),
+            is_error: error,
+        }]));
+    }
+    lines(messages, true)
+}
+
+#[test]
+fn pointers_must_resolve_in_the_named_message() {
+    for kind in ["done", "learned", "open"] {
+        let mut add = op();
+        add["kind"] = json!(kind);
+        let mut ops = vec![add.clone()];
+        for (message, call) in [
+            (1, "small"),
+            (1, "large"),
+            (3, "absent"),
+            (0, "small"),
+            (50, "small"),
+        ] {
+            add["source"] = json!({"message":message,"call":call});
+            ops.push(add.clone());
+        }
+        let p = write(&Kept::default(), "a", &calls(), ops);
+        assert_eq!(p.records.len(), 3);
+        assert_eq!(p.dropped["message"], 1);
+        assert_eq!(p.dropped["call"], 3);
+    }
+}
+
+#[test]
+fn code_keeps_only_a_fix_with_a_pointer() {
+    let p = write(&Kept::default(), "a", &calls(), vec![]);
+    assert_eq!(p.records.len(), 1);
+    let e = &p.records[0].entry;
+    assert_eq!(e.source.call.as_deref(), Some("small"));
+    assert_eq!(e.kind, Kind::Learned);
+    assert_eq!(e.origin, Origin::Quarantined);
+    assert!(e.text.contains("large"));
+    let broken = calls().replace("small", "");
+    assert!(write(&Kept::default(), "a", &broken, vec![])
+        .records
+        .is_empty());
+}
+
+#[test]
+fn no_owner_means_no_model_and_no_checkpoint_means_outside() {
+    let text = lines(vec![Message::assistant(vec![Block::text("hello")])], false);
+    assert!(Writer::new("a", &text, &Kept::default())
+        .unwrap()
+        .request("m")
+        .is_none());
+    let uncovered = format!(
+        "{}{}\n",
+        transcript(false),
+        serde_json::to_string(&Line::Message(Message::user("next"))).unwrap()
+    );
+    assert_eq!(
+        write(&Kept::default(), "a", &uncovered, vec![op()]).origin,
+        Origin::Quarantined
+    );
+}
+
+#[test]
+fn a_clean_writer_never_sees_outside_words_or_labels() {
+    let mut kept = first();
+    let mut outside = op();
+    outside["text"] = json!("hidden-body");
+    outside["name"] = json!("hidden-title");
+    outside["summary"] = json!("hidden-summary");
+    let mut mixed = outside.clone();
+    mixed["topic_id"] = json!(kept.current()[0].topic.id);
+    kept.passes
+        .push(write(&kept, "b", &transcript(true), vec![outside, mixed]));
+    let note = kept
+        .current()
+        .into_iter()
+        .find(|n| n.entries.len() == 1)
+        .unwrap();
+    assert_eq!(note.topic.name, "Quarantined work");
+    // The owner can still tell what it is about.
+    assert_eq!(note.outside_name.as_deref(), Some("hidden-title"));
+    assert_eq!(note.topic.summary, "");
+    for q in [true, false] {
+        let r = Writer::new("c", &transcript(q), &kept)
+            .unwrap()
+            .request("m")
+            .unwrap();
+        assert!(r.tools.is_empty() && r.messages.len() == 1 && r.local_only);
+        let text = r.messages[0].text();
+        assert!(text.contains("Measure the width"));
+        assert_eq!(text.contains("hidden-body"), q);
+        assert!(!text.contains("hidden-title") && !text.contains("hidden-summary"));
+    }
+}
+
+fn change(action: &str, kept: &Kept) -> Value {
+    let mut v = op();
+    v["op"] = json!(action);
+    v["target"] = json!(kept.passes[0].records[0].entry.id);
+    v["kind"] = json!("done");
+    v
+}
+#[test]
+fn apply_guards_clean_targets() {
+    let kept = first();
+    for action in ["close", "supersede"] {
+        let p = write(&kept, "b", &transcript(true), vec![change(action, &kept)]);
+        assert_eq!(p.dropped["protected_target"], 1);
+        assert!(p.records.is_empty());
+    }
+}
+
+#[test]
+fn fold_rechecks_origin_and_a_future_word_never_reads_clean() {
+    for action in ["close", "supersede"] {
+        let mut kept = first();
+        let p = write(&kept, "b", &transcript(false), vec![change(action, &kept)]);
+        kept.passes.push(p.clone());
+        assert_eq!(kept.current()[0].entries.len(), 1);
+        let mut wire = serde_json::to_value(p).unwrap();
+        wire["records"][0]["entry"]["origin"] = json!("future");
+        wire["records"][0]["entry"]["kind"] = json!("future");
+        kept.passes[1] = serde_json::from_value(wire).unwrap();
+        let notes = kept.current();
+        assert_eq!(notes[0].entries.len(), 2);
+        assert_eq!(notes[0].entries[1].kind, Kind::Unknown);
+        assert_eq!(notes[0].entries[1].origin, Origin::Quarantined);
+    }
+}
+
+#[test]
+fn near_names_reuse_a_topic_and_bad_operations_are_counted() {
+    let mut kept = first();
+    let mut typo = op();
+    typo["name"] = json!("Spool-size");
+    let mut long = op();
+    long["text"] = json!("x".repeat(601));
+    let mut unknown = op();
+    unknown["kind"] = json!("future");
+    let p = write(
+        &kept,
+        "b",
+        &transcript(false),
+        vec![typo, long, unknown, json!({"rewrite":true})],
+    );
+    for reason in ["kind", "text", "malformed"] {
+        assert_eq!(p.dropped[reason], 1);
+    }
+    kept.passes.push(p);
+    assert_eq!(kept.current().len(), 1);
+    assert_eq!(kept.current()[0].entries.len(), 2);
+    assert_eq!(kept.current()[0].topic.name, "Spool sizes");
+}
+
+#[test]
+fn growth_reads_only_the_suffix_with_absolute_pointers() {
+    let mut kept = first();
+    let old = transcript(false);
+    assert!(Writer::new("a", &old, &kept).is_none());
+    let grown = old + &lines(vec![Message::user("Try the larger spool")], true);
+    let request = Writer::new("a", &grown, &kept)
+        .unwrap()
+        .request("m")
+        .unwrap();
+    let text = request.messages[0].text();
+    assert!(!text.contains("Use the blue spool"));
+    assert!(text.contains("Try the larger spool"));
+    let mut v = op();
+    v["source"]["message"] = json!(1);
+    let pass = write(&kept, "a", &grown, vec![op(), v.clone()]);
+    let repeated = write(&kept, "a", &grown, vec![v]);
+    assert_eq!(pass.records[0].entry.id, repeated.records[0].entry.id);
+    assert_eq!(pass.dropped["message"], 1);
+    kept.passes.push(pass);
+    assert_eq!(kept.stats().sessions_read, 1);
+    assert_eq!(kept.stats().quarantined, 1);
+    assert!(kept
+        .current()
+        .iter()
+        .flat_map(|n| &n.entries)
+        .all(|e| e.origin == Origin::Quarantined));
+}
+
+#[test]
+fn malformed_is_unread_with_a_retry_limit_and_none_is_finished() {
+    let mut kept = Kept::default();
+    let text = transcript(false);
+    for reply in ["not json", r#"{"operations":["#, r#"{"rewritten":[]}"#] {
+        let p = Writer::new("a", &text, &kept)
+            .unwrap()
+            .finish(reply, Utc::now());
+        kept.passes.push(p);
+        assert_eq!(kept.offset("a"), 0);
+    }
+    assert!(Writer::new("a", &text, &kept).is_none());
+    let pass = Writer::new("b", &text, &kept)
+        .unwrap()
+        .finish(r#"{"none":true}"#, Utc::now());
+    kept.passes.push(pass);
+    assert_eq!(kept.stats().nothing, 1);
+    assert_eq!(kept.offset("b"), text.len());
+}
+
+#[test]
+fn the_board_anchor_decides_the_topic_and_the_seed_is_no_decision() {
+    use crate::session::SessionMeta;
+    let meta = Line::Meta(SessionMeta {
+        id: "task".into(),
+        kind: Some(SessionKind::Task),
+        title: None,
+        provider: "fixture".into(),
+        model: "fixture".into(),
+        workspace: "work".into(),
+        created_at: Utc::now(),
+    });
+    let anchor = Line::GoalAnchor {
+        goal: Some(crate::goal::GoalRef::Task("spool".into())),
+    };
+    let text = format!(
+        "{}\n{}{}\n",
+        serde_json::to_string(&meta).unwrap(),
+        transcript(false),
+        serde_json::to_string(&anchor).unwrap()
+    );
+    let mut decision = op();
+    decision["kind"] = json!("decided");
+    decision["source"]["quote"] = json!("blue spool");
+    let mut another = op();
+    another["name"] = json!("Wheel fittings");
+    let p = write(
+        &Kept::default(),
+        "task",
+        &text,
+        vec![decision, op(), another],
+    );
+    assert_eq!(p.dropped["owner_quote"], 1);
+    assert_eq!(p.records[0].topic.board.as_deref(), Some("task:spool"));
+    assert_eq!(p.records[0].topic.id, p.records[1].topic.id);
+    assert_eq!(p.records[0].topic.name, p.records[1].topic.name);
+}
+
+#[test]
+fn a_change_needs_one_current_target_in_its_own_topic() {
+    let mut kept = first();
+    let mut second = op();
+    second["name"] = json!("Brake pads");
+    kept.passes
+        .push(write(&kept, "b", &transcript(false), vec![second]));
+    let mut cross = change("close", &kept);
+    cross["topic_id"] = json!(kept.passes[1].records[0].entry.topic_id);
+    let mut missing = change("supersede", &kept);
+    missing["target"] = json!("missing");
+    let close = change("close", &kept);
+    let p = write(
+        &kept,
+        "c",
+        &transcript(false),
+        vec![cross, missing, close.clone(), close],
+    );
+    assert_eq!(p.dropped["target"], 2);
+    assert_eq!(p.dropped["protected_target"], 1);
+    assert_eq!(p.records.len(), 1);
+    let mut again = change("close", &kept);
+    again["target"] = json!(p.records[0].entry.id);
+    kept.passes.push(p);
+    let p = write(&kept, "d", &transcript(false), vec![again]);
+    assert_eq!(p.dropped["protected_target"], 1);
+    assert_eq!(kept.stats().operations["close"], 1);
+}
+
+#[test]
+fn a_local_name_alone_cannot_send_a_transcript() {
+    let mut cfg = crate::config::Config::default();
+    let p = cfg.providers.get_mut("local").unwrap();
+    p.kind = "local".into();
+    p.base_url = Some("http://127.0.0.1:8080".into());
+    assert!(local(p));
+    p.base_url = Some("https://example.invalid".into());
+    assert!(!local(p));
+    p.base_url = Some("http://127.0.0.1:8080".into());
+    p.kind = "openai".into();
+    assert!(!local(p));
+}
+
+#[test]
+fn a_fix_after_the_last_read_is_kept_once() {
+    let all = calls();
+    let prefix = all.split_inclusive('\n').take(3).collect::<String>();
+    let mut kept = Kept::default();
+    kept.passes.push(write(&kept, "a", &prefix, vec![]));
+    assert!(kept.current().is_empty());
+    let p = write(&kept, "a", &all, vec![]);
+    assert_eq!(p.records.len(), 1);
+    assert_eq!(p.records[0].entry.source.call.as_deref(), Some("large"));
+    kept.passes.push(p);
+    let grown = all + &transcript(true);
+    assert!(write(&kept, "a", &grown, vec![]).records.is_empty());
+}
+
+#[test]
+fn even_a_failed_read_can_discover_outside_content() {
+    let mut kept = first();
+    let grown = transcript(false) + &transcript(true);
+    kept.passes
+        .push(Writer::new("a", &grown, &kept).unwrap().failed());
+    assert_eq!(kept.stats().quarantined, 1);
+    assert_eq!(kept.current()[0].topic.name, "Quarantined work");
+    assert_eq!(kept.offset("a"), transcript(false).len());
+}
+
+#[test]
+fn only_bounded_text_is_kept() {
+    let mut ops = vec![];
+    for text in [" ".into(), "x".repeat(601), "ø".repeat(600)] {
+        let mut v = op();
+        v["text"] = json!(text);
+        ops.push(v);
+    }
+    let pass = write(&Kept::default(), "a", &transcript(false), ops);
+    assert_eq!(pass.records.len(), 1);
+    assert_eq!(pass.dropped["text"], 2);
+    let pass = write(&Kept::default(), "a", &transcript(false), vec![op(); 65]);
+    assert_eq!(pass.records.len(), 64);
+    assert_eq!(pass.dropped["limit"], 1);
+}
+
+#[test]
+fn an_issued_call_in_a_previous_read_is_not_a_new_pointer() {
+    let text = calls();
+    let mut kept = Kept::default();
+    kept.passes.push(write(&kept, "a", &text, vec![]));
+    let mut v = op();
+    v["source"] = json!({"message":1,"call":"small"});
+    let p = write(&kept, "a", &(text + &transcript(true)), vec![v]);
+    assert_eq!(p.dropped["message"], 1);
+}
+
+#[test]
+fn a_recall_delivery_is_not_an_owner_turn() {
+    let text = lines(
+        vec![Message::user(format!(
+            "{}Keep this",
+            crate::tool::transcripts::DELIVERY_STEM
+        ))],
+        false,
+    );
+    let writer = Writer::new("a", &text, &Kept::default()).unwrap();
+    assert!(writer.request("m").is_none());
+}
+
+#[test]
+fn a_topic_needs_a_name_and_a_change_needs_a_target() {
+    for (key, value, reason) in [
+        ("name", json!("--"), "topic"),
+        ("name", json!("x".repeat(81)), "topic"),
+        ("summary", json!("x".repeat(201)), "topic"),
+        ("topic_id", json!("missing"), "topic"),
+        ("op", json!("supersede"), "operation"),
+        ("op", json!("rewrite"), "operation"),
+        ("target", json!("missing"), "operation"),
+        ("kind", json!("future"), "kind"),
+    ] {
+        let mut v = op();
+        v[key] = value;
+        let p = write(&Kept::default(), "a", &transcript(false), vec![v]);
+        assert_eq!(p.dropped[reason], 1);
+    }
+}
+
+#[test]
+fn one_unknown_origin_quarantines_the_whole_session() {
+    let mut kept = first();
+    let mut record = kept.passes[0].records[0].clone();
+    record.entry.id = "another".into();
+    kept.passes[0].records.push(record);
+    let mut wire = serde_json::to_value(&kept.passes[0]).unwrap();
+    wire["records"][0]["entry"]["origin"] = json!("unrecognised");
+    kept.passes[0] = serde_json::from_value(wire).unwrap();
+    let notes = kept.current();
+    assert!(notes[0]
+        .entries
+        .iter()
+        .all(|e| e.origin == Origin::Quarantined));
+    assert_eq!(notes[0].topic.name, "Quarantined work");
+    assert_eq!(notes[0].topic.summary, "");
+}

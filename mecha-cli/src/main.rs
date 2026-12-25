@@ -396,6 +396,10 @@ pub enum Command {
     /// Summarise closed sessions into episodes staged to the knowledge graph.
     Distill(commands::distill::Args),
 
+    /// Write or inspect work notes in shadow.
+    #[command(subcommand)]
+    Notes(commands::notes::Args),
+
     /// Probe whether the learned rules change the answers at the recorded
     /// moments the user stepped in.
     Validate(commands::validate::Args),
@@ -654,6 +658,7 @@ impl Command {
             // Memory commands with explicit local endpoint/model arguments manage
             // resident-only inference themselves, outside generic provider setup.
             Command::Memory(_) | Command::MemorySession(_) => false,
+            Command::Notes(args) => matches!(args, commands::notes::Args::Write { dry_run: false, .. }),
             Command::Run(_)
             | Command::Batch(_)
             | Command::Eval(_)
@@ -806,6 +811,7 @@ impl Command {
             // Memory commands with explicit local endpoint/model arguments manage
             // resident-only inference themselves, outside generic provider setup.
             Command::Memory(_) | Command::MemorySession(_) => false,
+            Command::Notes(args) => matches!(args, commands::notes::Args::Write { dry_run: false, .. }),
             Command::Run(_)
             | Command::Chat(_)
             | Command::Tui(_)
@@ -1108,6 +1114,15 @@ async fn dispatch() -> Result<()> {
     if mecha_core::driven::marked() {
         cli.global.global_config_only = true;
     }
+    if matches!(
+        cli.command,
+        Command::Notes(commands::notes::Args::Write { .. })
+    ) {
+        if !commands::notes::preflight()? {
+            return Ok(());
+        }
+        cli.global.global_config_only = true;
+    }
     // D13: a command that is one run holds the router for its whole life,
     // taken before the snapshot below so it can never resolve the model a
     // pending switch is replacing. Released when the command returns, or by
@@ -1149,6 +1164,7 @@ async fn dispatch() -> Result<()> {
         Command::Reflect(args) => commands::reflect::execute(&cli.global, args).await,
         Command::Reflections(args) => commands::reflections::execute(args).await,
         Command::Learn(args) => commands::learn::execute(&cli.global, args).await,
+        Command::Notes(args) => commands::notes::execute(&cli.global, args).await,
         Command::Distill(args) => commands::distill::execute(&cli.global, args).await,
         Command::LearningReport(args) => commands::learning_report::execute(args).await,
         Command::Corrections(args) => commands::corrections::execute(args).await,

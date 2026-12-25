@@ -133,6 +133,22 @@ mecha run --json --yes --max-cost 0.25 \
 git log --oneline -20 | mecha run - --resume 20260805T091500
 ```
 
+## `notes`
+
+Inspect what the local writer kept from idle sessions. Notes stay out of
+the assistant's prompts, tools and search results.
+
+| Command | What it does |
+|---|---|
+| `mecha notes write [--limit N] [--dry-run]` | Read up to N sessions idle for at least 30 minutes. A dry run counts eligible sessions without calling the model or saving a read. |
+| `mecha notes list [--json]` | Print topic ids and summaries. JSON includes current entries and sources. |
+| `mecha notes show TOPIC` | Show current entries and sources for a topic id. Entries from sessions with outside or unknown content are labelled quarantined. |
+| `mecha notes stats` | Count sessions, the share quarantined, sessions with nothing kept, operations, entry kinds and reasons for dropping entries. |
+
+Turning the writer off leaves the read commands available. Marking a session
+as an experiment withdraws its entries until you unmark it. Forgetting a
+session removes its entries and restores anything they replaced.
+
 ## `memory-session`
 
 Host-only management of a memory store: the one under the mecha home
@@ -2436,6 +2452,10 @@ authorised. **unknown** means a store could not be read,
 which is a finding, never the same as off. Parts of a feature (`tasks` under
 `graph`, `ocr` under `documents`) are indented under it and have no switch of
 their own.
+
+| Feature | How to start |
+|---|---|
+| `work_notes` | Use a `memory-prototype` build and a local chat provider. If there is no store yet, run `mecha memory-session init`. Then run `mecha features enable memory work_notes`. |
 
 A feature whose switch is unanswered but which this install has set up — a
 mail server in `[[mcp]]`, an `[image]` table, a persona in the store — is

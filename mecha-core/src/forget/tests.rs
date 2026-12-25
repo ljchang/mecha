@@ -1454,10 +1454,9 @@ fn a_memory_store_that_cannot_be_opened_is_never_read_as_empty() {
         assert!(roots.sessions.join(format!("{GONE}.{FORGETTING}")).exists());
     } else {
         assert!(
-            report
-                .residue
-                .iter()
-                .any(|r| r.starts_with("agent memory:")),
+            report.residue.iter().any(|r| r.starts_with("agent memory:")
+                && r.contains("work notes")
+                && r.contains("memory-prototype")),
             "{report:?}"
         );
     }
