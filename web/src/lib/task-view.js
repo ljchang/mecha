@@ -232,10 +232,10 @@ export function needsNotesReview(t) {
 export function proposalGate(q) {
   const badge = q.tainted === false ? null : q.tainted === true ? 'outside' : 'unknown';
   const { steps, questions } = q.plan ?? {};
-  const line = text => typeof text === 'string' && !!text.trim() && [...text].length <= 400;
+  const line = text => typeof text === 'string' && !!text.trim();
   const show = !!q.id && q.kind === 'plan' && Array.isArray(steps) && steps.length > 0
-    && steps.length <= 12 && steps.every(step => line(step?.text))
-    && Array.isArray(questions) && questions.length <= 5 && questions.every(line);
+    && steps.every(step => line(step?.text))
+    && Array.isArray(questions) && questions.every(line);
   return { ...wordsGate(badge), show };
 }
 

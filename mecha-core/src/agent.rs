@@ -3083,6 +3083,11 @@ impl Agent {
         self
     }
 
+    /// Share the live clock with tools that resolve a delay at call time.
+    pub fn clock(&self) -> Arc<dyn crate::clock::Clock> {
+        Arc::clone(&self.clock)
+    }
+
     /// Leave earlier turns' reasoning out of what is sent (or keep it, the
     /// default). The transcript records it either way.
     pub fn with_prior_thinking(mut self, prior: PriorThinking) -> Self {
@@ -3148,18 +3153,6 @@ impl Agent {
     /// closing request (§5.5).
     fn request_notes_for(&self, cx: &RunContext, closing: Option<Closing>) -> RequestNotes {
         let mut tail: Vec<String> = cx.notes.to_vec();
-        // Only tasks can park until a time. Read at the request, never in
-        // the cached calendar header or a seed that survives a long wait.
-        if self.registry.get(crate::tool::wait_for::NAME).is_some()
-            && !cx.is_withheld(crate::tool::wait_for::NAME)
-        {
-            let zone = self.cfg.timezone().unwrap_or(chrono_tz::UTC);
-            let now = self
-                .now()
-                .with_timezone(&zone)
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
-            tail.push(format!("Current time for wait_for: {now} ({zone}). For a relative wait, add the delay to this instant."));
-        }
         if let Some(c) = closing {
             tail.push(c.line.to_string());
         }
@@ -13560,29 +13553,6 @@ mod tests {
             agent.with_clock(Arc::clone(clock) as Arc<dyn crate::clock::Clock>),
             provider,
         )
-    }
-
-    #[test]
-    fn wait_clock_changes_at_the_tail_across_both_dst_offsets() {
-        let clock = Arc::new(crate::clock::TestClock::at("2026-11-01T05:30:00Z"));
-        let (mut agent, _) = agent_on_a_clock(&clock, chrono::Duration::zero(), vec![]);
-        assert!(agent.request_notes(agent.context()).tail.is_empty());
-        agent
-            .registry_mut()
-            .insert(Arc::new(crate::tool::wait_for::WaitFor::default()));
-        let before = agent.request_notes(agent.context());
-        clock.advance(chrono::Duration::minutes(1));
-        assert_eq!(before.head, agent.request_notes(agent.context()).head);
-        clock.advance(chrono::Duration::minutes(59));
-        let after = agent.request_notes(agent.context());
-        assert!(before
-            .tail
-            .concat()
-            .contains("01:30:00-04:00 (America/New_York)"));
-        assert!(after
-            .tail
-            .concat()
-            .contains("01:30:00-05:00 (America/New_York)"));
     }
 
     fn sleep_then_answer() -> Vec<CompletionResponse> {

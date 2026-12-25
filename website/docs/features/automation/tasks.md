@@ -271,8 +271,13 @@ Run `mecha tasks list` to see the event, the deadline and the last check.
 `mecha serve` checks dates and task completions each minute and continues
 the same conversation. Pause all holds these starts.
 
-A wait for a date ends at that date, and a wait for a reply counts working
-days from when you send the mail. The others need a deadline, up to 90
+You can ask for a specific time or a delay of 1 minute to 90 days.
+If you ask mecha to check again in 30 minutes, it counts from the moment
+the task sets the wait, even if the clocks change. The task card shows
+the wake time and its time zone.
+
+A wait for a reply counts working days from when you send the mail.
+Waiting for another task or a custom check needs a deadline, up to 90
 days away. If it passes,
 answer the question with **Keep waiting** to repeat the interval,
 **Go on without it** to continue on the next available pass, or **Stop**

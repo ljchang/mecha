@@ -246,7 +246,6 @@ impl Question {
             return Ok(());
         }
         let plan = self.plan.as_ref().context("The plan is missing.")?;
-        plan.check_lines().map_err(anyhow::Error::msg)?;
         if let Some(values) = answers {
             anyhow::ensure!(values.len() == plan.questions.len(), "Give one answer per plan question, in order. Use an empty string to let mecha decide.");
             anyhow::ensure!(
@@ -750,6 +749,8 @@ pub fn seed_anchor(
 /// survives into the transcript the resume reads back. It is not an abort.
 #[derive(Debug)]
 pub struct ParkingAsker {
+    clock: std::sync::Arc<dyn crate::clock::Clock>,
+    zone: chrono_tz::Tz,
     store: std::sync::Arc<QuestionStore>,
     session_id: String,
     task_id: Option<String>,
@@ -766,6 +767,8 @@ impl ParkingAsker {
         task_id: Option<String>,
     ) -> Self {
         ParkingAsker {
+            clock: std::sync::Arc::new(crate::clock::SystemClock),
+            zone: chrono_tz::UTC,
             store,
             session_id: session_id.into(),
             task_id,
@@ -774,6 +777,17 @@ impl ParkingAsker {
             waiting: Default::default(),
             parked: Default::default(),
         }
+    }
+
+    /// Read the task's clock when it asks to wait, even after a long run.
+    pub fn with_clock(
+        mut self,
+        clock: std::sync::Arc<dyn crate::clock::Clock>,
+        zone: Option<chrono_tz::Tz>,
+    ) -> Self {
+        self.clock = clock;
+        self.zone = zone.unwrap_or(chrono_tz::UTC);
+        self
     }
 
     /// Store every question this asker parks to resume as `resume`: a
@@ -858,7 +872,7 @@ impl ParkingAsker {
             task,
             &self.session_id,
             ctx.taint.unwrap_or_else(crate::agent::unknown_taint),
-            chrono::Utc::now(),
+            self.clock.now().with_timezone(&self.zone),
         )?;
         wait.bind_reply(task, mail)?;
         // Before a sample is paid for, and again below under the lock: no
@@ -870,7 +884,7 @@ impl ParkingAsker {
         if let Some(source) = &wait.program {
             let checker = checker.context("This run does not offer code mode.")?;
             let reading = checker.stable_reading(source, ctx).await?;
-            wait.since = chrono::Utc::now();
+            wait.since = self.clock.now();
             anyhow::ensure!(wait.deadline > wait.since, "The deadline has passed.");
             wait.reach = crate::wait::CheckReach::capture(ctx, checker, &reading);
             wait.set_baseline(reading);
@@ -1111,6 +1125,40 @@ mod tests {
         assert!(text.contains("approved the plan") && text.contains("without proposing another"));
         assert!(text.contains("Which colour?") && text.contains("Amber"));
         assert!(text.contains("Which size?") && text.contains("Decide it yourself"));
+    }
+
+    #[test]
+    fn a_larger_stored_plan_can_be_approved_with_or_without_answers() {
+        use serde_json::json;
+        let (_dir, store) = store("large-plan");
+        for answers in [None, Some(vec!["Blue".to_string(); 7])] {
+            let mut q = store
+                .park(
+                    "Approve the plan?",
+                    vec![],
+                    "lamps",
+                    None,
+                    None,
+                    Taint::default(),
+                    None,
+                )
+                .unwrap();
+            q.kind = QuestionKind::Plan;
+            q.plan = Some(
+                serde_json::from_value(json!({
+                    "steps": vec![json!({"text":"Sort lamps. ".repeat(40),"by":"mecha"});16],
+                    "questions": vec!["Which lamp? ".repeat(40);7]
+                }))
+                .unwrap(),
+            );
+            store.put(&q).unwrap();
+            store
+                .answer_with_plan(&q.id, APPROVE, answers.clone(), |_| Ok(()))
+                .unwrap();
+            let saved = store.get(&q.id).unwrap();
+            assert_eq!(saved.answer.as_deref(), Some(APPROVE));
+            assert_eq!(saved.plan.unwrap().owner_answers, answers);
+        }
     }
 
     #[test]

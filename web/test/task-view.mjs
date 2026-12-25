@@ -280,8 +280,7 @@ const proposal = {
 };
 test('a proposal needs its steps and questions before approval, even when clean', () => {
   assert.equal(proposalGate(proposal).show, true);
-  for (const plan of [null, { steps: [] }, { steps: proposal.plan.steps }, { ...proposal.plan, questions: [null] },
-    { ...proposal.plan, questions: Array(6).fill("Which lamp?") }, { ...proposal.plan, questions: ["x".repeat(401)] }]) {
+  for (const plan of [null, { steps: [] }, { steps: proposal.plan.steps }, { ...proposal.plan, questions: [null] }]) {
     assert.equal(proposalGate({ ...proposal, plan }).show, false);
   }
   for (const tainted of [true, null, undefined]) {
@@ -725,7 +724,7 @@ test('the capture sheet shows due and tag without a click', () => {
   assert.match(sheet, /class="tagchip" onclick=\{\(\) => pickTag\(tag\)\}/, 'a tag chip fills the box');
   assert.match(sheet, /function pickTag\(tag\) \{\s*addContext = tag;\s*tagBox\?\.focus\(\);/, 'and hands the focus to the tag box, so ↵ still captures');
   assert.ok(!sheet.includes('<datalist'), 'no native popup competes for ↵ and Esc');
-  assert.match(sheet, /use:focusOnOpen/, 'the name box takes the focus as the sheet opens');
+  assert.match(sheet, /showModal\(\);[^}]*\.focus\(\)/, 'the name box takes the focus as the sheet opens');
   assert.match(sheet, /due: captureDue\(addDue, when, whenDismissed \|\| explicit\)/, 'the add sends the date captureDue picks');
 });
 
@@ -815,6 +814,21 @@ try {
     assert.deepEqual(calls.slice(-3), ['Approve', 'Count lamps first', ' Approve '].map((answer) =>
       ['/api/questions/answer', { question: proposal.id, answer, ...(answer === 'Approve' ? { plan_answers: ['Blue'] } : {}) }]));
   });
+  const large = { ...proposal, plan: {
+    steps: Array(16).fill({ text: 'Sort lamps. '.repeat(40), by: 'mecha' }),
+    questions: Array(7).fill('Which lamp? '.repeat(40)),
+  } };
+  for (const answer of ['', 'Blue']) {
+    const state = questionState();
+    if (answer) state.planAnswers[large.id] = Array(7).fill(answer);
+    const actions = questionActions(state, { load() {}, report(e) { if (e) throw e; } });
+    await actions.approve(large);
+    test(`a larger stored plan can be approved ${answer ? 'with' : 'without'} answers`, () => {
+      assert.deepEqual(calls.at(-1), ['/api/questions/answer', {
+        question: large.id, answer: 'Approve', plan_answers: Array(7).fill(answer),
+      }]);
+    });
+  }
   globalThis.fetch = async () => new Response('Nothing to change.', { status: 400 });
   await assert.rejects(writeTask('a', { now: true }), /Nothing to change\./);
 } finally {

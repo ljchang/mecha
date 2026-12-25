@@ -77,6 +77,31 @@ MECHA_FIXTURE_DIR = {root:?}
         cmd
     }
 
+    fn save_notes(&self, notes: &str) {
+        let path = self.root.join("board.json");
+        let mut board: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        board["tasks"][0]["notes"] = json!(notes);
+        fs::write(path, board.to_string()).unwrap();
+        mecha_core::capture::confirm_notes(&self.root.join(".mecha"), "task-1", notes).unwrap();
+    }
+
+    fn work(&self) -> PathBuf {
+        success(self.command().env("MECHA_SESSION_KIND", "test").args([
+            "tasks",
+            "work",
+            "task-1",
+            "--unattended",
+        ]));
+        let home = self.root.join(".mecha");
+        let id = mecha_core::workflow::WorkflowStore::at(home.join("workflows"))
+            .get("task-1")
+            .unwrap()
+            .session_id
+            .unwrap();
+        home.join(format!("sessions/{id}.jsonl"))
+    }
+
     #[cfg(feature = "memory-prototype")]
     fn authority(&self) -> PathBuf {
         memory_home::authority(&self.root.join(".mecha"))
@@ -168,6 +193,64 @@ fn success(cmd: &mut Command) -> (String, String) {
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(out.status.success(), "{stderr}");
     (String::from_utf8(out.stdout).unwrap(), stderr)
+}
+
+#[test]
+fn task_notes_reach_the_work_seed() {
+    let board = Board::new(false, "fs_read");
+    board.save_notes("Use amber glass.");
+    let run = mecha_core::session::Session::read(&board.work()).unwrap();
+    assert!(run.convo.messages[0].text().contains("Use amber glass."));
+}
+
+#[test]
+fn task_notes_checkpoint_is_on_disk_before_the_seed() {
+    use mecha_core::session::Record;
+    let board = Board::new(false, "fs_read");
+    board.save_notes("Use green glass.");
+    let transcript = fs::read_to_string(board.work()).unwrap();
+    let mut records = transcript
+        .lines()
+        .map(|line| serde_json::from_str::<Record>(line).unwrap());
+    let first = records
+        .find(|r| matches!(r, Record::Taint(t) if t.private) || matches!(r, Record::Message(_)));
+    assert!(matches!(first, Some(Record::Taint(t)) if t.private));
+    assert!(
+        records.any(|r| matches!(r, Record::Message(m) if m.text().contains("Use green glass.")))
+    );
+}
+
+#[test]
+fn task_notes_precede_the_question_and_answer_on_resume() {
+    use mecha_core::{questions::QuestionStore, session::Session};
+    let board = Board::new(false, "fs_read");
+    let path = board.work();
+    let meta = Session::read(&path).unwrap().meta;
+    let questions = QuestionStore::open(board.root.join(".mecha/questions")).unwrap();
+    let q = questions
+        .park(
+            "Which lamps?",
+            vec![],
+            &meta.id,
+            Some("task-1".into()),
+            Some(meta.workspace),
+            Default::default(),
+            None,
+        )
+        .unwrap();
+    board.save_notes("Pack in pairs.");
+    success(board.command().env("MECHA_SESSION_KIND", "test").args([
+        "questions",
+        "answer",
+        &q.id,
+        "The blue ones.",
+    ]));
+    let run = Session::read(&path).unwrap();
+    let text = run.convo.messages.last().unwrap().text();
+    let (_, after) = text
+        .split_once("Pack in pairs.")
+        .expect("missing updated notes");
+    assert!(after.contains("You asked: Which lamps?\n\nThe owner answers: The blue ones."));
 }
 
 #[test]

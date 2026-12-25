@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Task waits now count delays from mecha's clock, including across clock
+  changes. You can approve saved plans that exceed the current limits for
+  new plans, with or without answers.
+
 - Task runs and new task chats now receive notes you saved through mecha.
   You can answer a plan's questions as you approve it and leave individual
   choices to mecha. Code results for datetime programs name UTC, and date

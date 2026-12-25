@@ -526,11 +526,14 @@ async fn answer_and_resume(
         None => None,
     };
     let questions = std::sync::Arc::new(store);
-    let asker = std::sync::Arc::new(ParkingAsker::new(
-        std::sync::Arc::clone(&questions),
-        &q.session_id,
-        q.task_id.clone(),
-    ));
+    let asker = std::sync::Arc::new(
+        ParkingAsker::new(
+            std::sync::Arc::clone(&questions),
+            &q.session_id,
+            q.task_id.clone(),
+        )
+        .with_clock(prepared.agent.clock(), prepared.agent.config().timezone()),
+    );
     let mail = prepared.agent.context().outbox.as_ref().and_then(|route| {
         mecha_core::wait::MailRoute::for_run(
             route,

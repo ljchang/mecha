@@ -7826,6 +7826,8 @@ prints the steps and open questions after warning about untrusted or
 unknown sources. On the web, Needs you and the open task card show them in
 **What mecha wrote**. The outside-content warning precedes the steps
 and questions on opening. `proposalGate` requires a loaded proposal.
+Only new proposals go through `ProposedPlan::check_lines`. Applying today's
+limits at approval could strand a larger plan saved by another version.
 Approving without the answers made a run guess at three decisions.
 Keep `Approve` exact. Save `owner_answers` separately on the stored plan,
 in question order, under the same lock as the answer. Only approval takes
@@ -7878,9 +7880,13 @@ which — none is the harness ending the work.
 ## Task waits
 
 **Only a delegated board task can set a wait.** `tasks::register_questions`
-adds `WaitFor` to task runs and their question resumes. A date uses an
-RFC 3339 timestamp. Keep its offset in `what` for the record and task
-card, even across a repeated hour. The scheduler compares instants in UTC.
+adds `WaitFor` to task runs and their question resumes. A date takes exactly
+one of `at` (RFC 3339) and `after_minutes` (1 to 129,600 whole minutes).
+Enforce this in code because Anthropic rejects top-level schema alternatives.
+For a delay, read the agent's clock at the call, add elapsed minutes in UTC
+and use the owner's zone at the resulting instant (UTC if unset). Keep that
+offset or the one supplied with `at` in `what` so the task card can distinguish
+the two occurrences of a repeated hour. The scheduler compares instants in UTC.
 A task uses a different task id. `Workflow::set_wait`
 checks the runner and session under the workflow lock. `ParkingAsker`
 serializes this decision with asking a question and signals
@@ -16646,13 +16652,6 @@ starts at `baseline` — and its verdicts never reach the model. Until
 not be split into the two causes (`docs/IDLE-CACHE-DESIGN.md` §3–§4).
 
 ## Timezones
-
-**A task that can call `wait_for` gets the time at the request tail.**
-The date alone did not tell a run when to start counting a short delay.
-`Agent::request_notes_for` asks the agent clock for the current instant
-with the configured zone and offset (UTC if unset). Keep that changing
-line out of the daily head and transcript. A successful wait ends the run
-before it can correct a bad time.
 
 **The calendar is asked per request and the reading stays out of history.** `Clock`
 is a trait object on the `Agent` (`clock.rs`), and `date_context::render`'s

@@ -4756,11 +4756,14 @@ async fn work(
     let questions = std::sync::Arc::new(mecha_core::questions::QuestionStore::open(
         mecha_core::questions::QuestionStore::default_root()?,
     )?);
-    let asker = std::sync::Arc::new(mecha_core::questions::ParkingAsker::new(
-        std::sync::Arc::clone(&questions),
-        &session.meta.id,
-        Some(task_id.to_string()),
-    ));
+    let asker = std::sync::Arc::new(
+        mecha_core::questions::ParkingAsker::new(
+            std::sync::Arc::clone(&questions),
+            &session.meta.id,
+            Some(task_id.to_string()),
+        )
+        .with_clock(prepared.agent.clock(), prepared.agent.config().timezone()),
+    );
     let mail = prepared.agent.context().outbox.as_ref().and_then(|route| {
         mecha_core::wait::MailRoute::for_run(
             route,

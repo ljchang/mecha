@@ -11219,6 +11219,29 @@ permission_mode = "read-only"
     }
 
     #[tokio::test]
+    async fn task_notes_reach_the_first_request_of_a_fresh_chat() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = crate::testenv::HomeGuard::new("chat-task-notes");
+        let task = "task-lamp";
+        let notes = "Use amber glass.";
+        mecha_core::capture::confirm_notes(&home.dir, task, notes).unwrap();
+        let board = serde_json::json!({"items":[{"id":task,"name":"Sort lamps","notes":notes}]});
+        let child = home.dir.join("board");
+        std::fs::write(&child, format!("#!/bin/sh\necho '{board}'\n")).unwrap();
+        std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let (chat, seen) = test_chat_seeing(false);
+        let mut state = super::super::tests::test_state();
+        state.chat = Some(chat.clone());
+        super::super::review::JSON_CHILD_EXE
+            .scope(child, open_task_conversation(&state, task))
+            .await
+            .unwrap();
+        idle(&chat, &task_key(task)).await;
+        let requests = seen.lock().unwrap();
+        assert!(requests[0].messages[0].text().contains(notes));
+    }
+
+    #[tokio::test]
     async fn wait_survives_an_owner_chat_turn_in_its_own_session() {
         use mecha_core::workflow::{Workflow, WorkflowStore};
         use serde_json::json;
