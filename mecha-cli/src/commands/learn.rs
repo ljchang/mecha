@@ -19,8 +19,8 @@ use crate::{probe, setup, GlobalOpts};
 use anyhow::{Context, Result};
 use mecha_core::config::Config;
 use mecha_core::learning::{
-    batches_by_region, budget_refuses, LeapRun, Learner, LearningStore, Proposal, RuleCommit,
-    Trigger, MAX_ACTIVE_RULES_PER_DOMAIN, RULES_CHAR_BUDGET,
+    batches_by_region, budget_refuses, LeapRun, Learner, LearningStore, Proposal, Reflexion,
+    RuleCommit, Trigger, MAX_ACTIVE_RULES_PER_DOMAIN, RULES_CHAR_BUDGET,
 };
 use mecha_core::session::Session;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,9 +31,10 @@ pub struct Args {
     #[arg(long, default_value_t = mecha_core::learning::LEARN_MIN_REFLECTIONS)]
     pub min: usize,
 
-    /// Hold out this fraction of unprocessed reflections from the pass, so
+    /// Leave this fraction of unprocessed reflections out of the pass, so
     /// `mecha validate --unprocessed-only` has data the rules never saw.
-    /// Deterministic (every k-th by id), because a measurement set that
+    /// Those still waiting for `--min` count first, and a ready batch is
+    /// never taken below it. Deterministic (every k-th by id), because a measurement set that
     /// changes between runs measures nothing.
     #[arg(long, default_value_t = 0.0)]
     pub holdout: f64,
@@ -211,7 +212,14 @@ pub(crate) fn order_batches(
     batches.extend(keyed.into_iter().map(|(_, _, b)| b));
 }
 
-/// Which reflection ids this pass leaves alone, given a holdout fraction.
+/// Which reflections of one domain this pass leaves alone, given a holdout
+/// fraction.
+///
+/// **Those in a batch below `min` are left alone anyway, so they count
+/// first.** Only what is still missing comes out of the ready batches, and
+/// never past the floor. A quarter used to come off the whole domain before
+/// it was split, the same ids every night, which could keep four lessons on
+/// mail at two for good while eight others waited unused.
 ///
 /// Deterministic by construction: sort by id, then take every k-th. A random
 /// sample would give `mecha validate` a different measurement set on every
@@ -220,19 +228,41 @@ pub(crate) fn order_batches(
 /// The stride floor of 2 is load-bearing. A fraction near 1 rounds to a stride
 /// of 1, which would hold out *everything* and leave the pass with nothing to
 /// learn from — a silently empty run that looks like it worked.
-fn hold_out(ids: &[String], fraction: f64) -> std::collections::BTreeSet<String> {
+fn hold_out(pool: &[Reflexion], fraction: f64, min: usize) -> BTreeSet<String> {
     if fraction <= 0.0 {
         return Default::default();
     }
     let stride = (1.0 / fraction).round().max(2.0) as usize;
-    let mut sorted: Vec<&String> = ids.iter().collect();
-    sorted.sort();
-    sorted
+    let mut missing = pool.len() / stride;
+    let mut spare = Vec::new();
+    let mut ready: Vec<(String, usize)> = Vec::new();
+    for (_, batch) in batches_by_region(pool.to_vec(), min) {
+        if batch.len() < min {
+            missing = missing.saturating_sub(batch.len());
+        } else {
+            ready.extend(batch.iter().map(|r| (r.id.clone(), spare.len())));
+            spare.push(batch.len() - min);
+        }
+    }
+    ready.sort();
+    // Every k-th first. The rest are asked only when a k-th sits in a
+    // batch with nothing to spare.
+    let (kth, rest): (Vec<_>, Vec<_>) = ready
         .into_iter()
         .enumerate()
-        .filter(|(i, _)| (i + 1) % stride == 0)
-        .map(|(_, id)| id.clone())
-        .collect()
+        .partition(|(i, _)| (i + 1) % stride == 0);
+    let mut held = BTreeSet::new();
+    for (_, (id, batch)) in kth.into_iter().chain(rest) {
+        if missing == 0 {
+            break;
+        }
+        if spare[batch] > 0 {
+            spare[batch] -= 1;
+            missing -= 1;
+            held.insert(id);
+        }
+    }
+    held
 }
 
 /// Finish (or set aside) a rule change a crash interrupted, saying so. Every
@@ -363,10 +393,7 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
     if args.holdout > 0.0 {
         for (domain, rs) in by_domain.iter_mut() {
             let before = rs.len();
-            let held = hold_out(
-                &rs.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
-                args.holdout,
-            );
+            let held = hold_out(rs, args.holdout, args.min);
             rs.retain(|r| !held.contains(&r.id));
             if before != rs.len() {
                 println!(
@@ -1208,6 +1235,8 @@ mod commit_order_tests {
 #[cfg(test)]
 mod tests {
     use super::{already_argued, closed_goal_lines, dispose, hold_out, stamp_probation, widened};
+    use mecha_core::learning::Reflexion;
+    use mecha_core::situation::Situation;
     use std::collections::BTreeMap;
 
     /// R34 in the learn log: a rule toward a closed goal is named with why,
@@ -1574,23 +1603,49 @@ mod tests {
         assert!(!propose.probation);
     }
 
-    fn ids(n: usize) -> Vec<String> {
-        (0..n).map(|i| format!("r{i:02}")).collect()
+    /// Lessons `r00`.. each about one tool; an empty name is the standing batch.
+    fn lessons(tools: &[&str]) -> Vec<Reflexion> {
+        tools
+            .iter()
+            .enumerate()
+            .map(|(i, tool)| {
+                let mut r: Reflexion = serde_json::from_value(serde_json::json!({
+                    "id": format!("r{i:02}"), "domain": "behavior", "session_id": "s",
+                    "trigger": "steer", "context": "", "intervention": "",
+                    "reflexion_text": "Check first.", "is_processed": false,
+                    "created_at": "",
+                }))
+                .unwrap();
+                if !tool.is_empty() {
+                    r.situation = Some(Situation::recorded(
+                        &[tool.to_string()],
+                        "steer",
+                        None,
+                        None,
+                    ));
+                }
+                r
+            })
+            .collect()
+    }
+
+    fn standing(n: usize) -> Vec<Reflexion> {
+        lessons(&vec![""; n])
     }
 
     #[test]
     fn a_zero_fraction_holds_out_nothing() {
-        assert!(hold_out(&ids(10), 0.0).is_empty());
+        assert!(hold_out(&standing(10), 0.0, 3).is_empty());
     }
 
     #[test]
     fn a_fraction_takes_every_kth_by_id() {
-        let held = hold_out(&ids(10), 0.5);
+        let held = hold_out(&standing(10), 0.5, 3);
         assert_eq!(held.len(), 5);
         assert!(held.contains("r01") && held.contains("r09"));
         assert!(!held.contains("r00"));
 
-        let held = hold_out(&ids(12), 0.25);
+        let held = hold_out(&standing(12), 0.25, 3);
         assert_eq!(held.len(), 3);
         assert!(held.contains("r03") && held.contains("r07") && held.contains("r11"));
     }
@@ -1599,18 +1654,52 @@ mod tests {
     fn the_order_reflections_arrive_in_does_not_change_the_holdout() {
         // The store returns append order; validate must see the same set
         // whatever order a later pass happens to read them in.
-        let mut shuffled = ids(9);
+        let mut shuffled = standing(9);
         shuffled.reverse();
-        assert_eq!(hold_out(&ids(9), 0.5), hold_out(&shuffled, 0.5));
+        assert_eq!(hold_out(&standing(9), 0.5, 3), hold_out(&shuffled, 0.5, 3));
     }
 
     #[test]
     fn a_large_fraction_still_leaves_something_to_learn_from() {
         // Rounds to a stride of 1 without the floor, holding out every
         // reflection and turning the pass into a no-op that looks like a run.
-        let held = hold_out(&ids(8), 0.9);
+        let held = hold_out(&standing(8), 0.9, 3);
         assert!(held.len() < 8, "held out everything: {held:?}");
         assert_eq!(held.len(), 4);
+    }
+
+    /// Fails on the holdout taken off the whole domain, which held `r03`,
+    /// `r07` and `r11` and left the mail batch at two every night.
+    #[test]
+    fn waiting_lessons_are_the_holdout_before_a_ready_batch_is() {
+        let pool = lessons(&[
+            "todo",
+            "fs_edit",
+            "image_generate",
+            "mail__mail_reply",
+            "mail__mail_search",
+            "shell",
+            "docs__docs_create",
+            "mail__mail_get_thread",
+            "",
+            "",
+            "mail__mail_attachment_get",
+            "browse",
+        ]);
+        assert!(hold_out(&pool, 0.25, 3).is_empty());
+    }
+
+    #[test]
+    fn a_ready_batch_gives_only_what_it_has_past_the_floor() {
+        // Eight lessons, a quarter is two, and one is waiting: the ready
+        // batches owe one. The fourth by id is shell's, which has none to
+        // spare, so the standing batch gives it.
+        let pool = lessons(&["", "", "shell", "shell", "shell", "", "", "todo"]);
+        let held = hold_out(&pool, 0.25, 3);
+        assert_eq!(held.into_iter().collect::<Vec<_>>(), ["r00"]);
+
+        // Everything at the floor: learned now, and nothing is held.
+        assert!(hold_out(&lessons(&["", "", "", "shell", "shell", "shell"]), 0.5, 3).is_empty());
     }
 
     /// **A behaviour rule is mined only from a behaviour error** (D3, row

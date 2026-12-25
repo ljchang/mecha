@@ -1068,7 +1068,7 @@ pub fn distinct_scopes(situations: &[Situation]) -> Vec<Situation> {
     out
 }
 
-/// Split one domain after holdout. A focus with enough evidence keeps
+/// Split one domain. A focus with enough evidence keeps
 /// its own batch. Only the smaller batches add up across a tool family.
 /// Return even those still below `min` so learn and doctor count the same
 /// waiting pools.
@@ -1115,8 +1115,11 @@ pub fn batches_by_region(
             let mut region = Situation::region(rs.iter().filter_map(|r| r.situation.as_ref()));
             if tools.len() > 1 {
                 // Different focuses may share no tool at all. Require every
-                // focus or the pooled rule could ride in every prompt.
-                region.tools = tools;
+                // focus or the pooled rule could ride in every prompt, and
+                // keep the tools every window did share.
+                region.tools.extend(tools);
+                region.tools.sort();
+                region.tools.dedup();
             }
             (region.scope(), rs)
         })
@@ -8175,7 +8178,8 @@ mod situation_tests {
         ];
         let batches = batches_by_region(pool.clone(), 3);
         assert_eq!(batches.len(), 2);
-        assert_eq!(batches[0].0.tools, ["fs_list", "fs_write"]);
+        // Both windows held `browse`, so the pool requires it too.
+        assert_eq!(batches[0].0.tools, ["browse", "fs_list", "fs_write"]);
         assert_eq!(batches[0].1.len(), 2);
         assert_eq!(batches[1].0.tools, ["fs_read", "shell"]);
         assert_eq!(batches[1].1.len(), 3);

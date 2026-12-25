@@ -3950,13 +3950,19 @@ surface, the workspace; never a tool argument, never the reflector's
 set (`situation.rs`).
 
 **Batch by focus tool first, then pool only the leftovers within a
-family.** After holdout, `batches_by_region` keeps each focus that reaches
+family.** `batches_by_region` keeps each focus that reaches
 `--min` on its own. Smaller batches in the same domain add up by
 `ToolFamily` — the MCP server (mail and calendar kept apart on `mail`) or
 one of the built-in families. A tool without a family waits on its own.
 The standing batch has no focus and stays separate. A pool below the
 floor waits as one batch. Doctor uses the same split. A lesson apiece on
 four mail tools used to leave all four waiting indefinitely.
+
+**The holdout comes from what is waiting first.** `learn --holdout` leaves
+a share of each domain unseen for `validate`. Lessons below the floor are
+unseen already, so they count, and a ready batch gives only what it has past
+the floor (`hold_out`). Taken off the whole domain, it held the same ids
+every night and kept a ready batch of four at two.
 
 **A pooled rule requires every focus tool.** Keep the other scope keys
 the windows share, as `Situation::region` does for a single focus.
