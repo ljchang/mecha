@@ -4,6 +4,7 @@ use super::*;
 pub const ATOMIC_SUPPORT_PROTOCOL: &str = "situated-atomic-appraisal-v4";
 pub const ATOMIC_SUPPORT_PRODUCER: &str = "situated-interpretation-v4";
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AtomicCriterionState {
@@ -11,6 +12,7 @@ pub enum AtomicCriterionState {
     NotMet,
     Unknown,
 }
+#[cfg(test)]
 impl AtomicCriterionState {
     fn bearing(self) -> InterpretationBearing {
         match self {
@@ -20,6 +22,7 @@ impl AtomicCriterionState {
         }
     }
 }
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AtomicAppraisal {
@@ -38,10 +41,12 @@ pub struct AtomicProvenance {
     pub appraiser_model: String,
 }
 
+#[cfg(test)]
 #[derive(Debug)]
 pub struct AppraisalRequest {
     checked: EvaluatedInterpretation,
 }
+#[cfg(test)]
 impl AppraisalRequest {
     pub(crate) fn new(checked: EvaluatedInterpretation) -> Result<Self> {
         ensure!(
@@ -129,6 +134,7 @@ impl AppraisalRequest {
     }
 }
 
+#[cfg(test)]
 pub fn finish_appraisal(
     request: AppraisalRequest,
     appraisal: AtomicAppraisal,
@@ -172,6 +178,7 @@ pub fn finish_appraisal(
     checked.appraisal = Some((appraisal, model.into()));
     Ok(checked)
 }
+#[cfg(test)]
 pub fn validate_atomic_appraisal(
     request: &AppraisalRequest,
     appraisal: &AtomicAppraisal,
@@ -239,6 +246,7 @@ pub(super) fn validate_atomic_report(report: &SupportReport) -> Result<()> {
 }
 
 /// Core-owned phase binding. The wire may select passages but cannot redefine authority.
+#[cfg(test)]
 pub(crate) fn atomic_request_binding(
     prepared: &PreparedInterpretation,
     phase: &str,
@@ -252,6 +260,7 @@ pub(crate) fn atomic_request_binding(
         input,
     ))
 }
+#[cfg(test)]
 impl Memory {
     /// Reauthorize every consulted source before creating the next inference receipt.
     pub fn prepare_appraisal(

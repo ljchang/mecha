@@ -104,7 +104,7 @@ impl Drop for Fixture {
         let _ = fs::remove_dir_all(&self.root);
     }
 }
-use mecha_core::memory::model_evaluation::ModelReply;
+use mecha_core::memory_session::learning::ModelReply;
 use mecha_core::memory_session::learning::{
     LearningInput, LearningOperation, Opposition, OriginalSelection,
 };

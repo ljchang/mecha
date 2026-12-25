@@ -833,41 +833,9 @@ fn withheld_bridge_records_do_not_change_eligible_ranking_statistics() {
 fn v6_refuses_legacy_lifecycle_surfaces_and_nested_unknown_fields() {
     let (_path, mut db, _state) = fixture();
     let receipt = db.admit_host_capture(input(), &access()).unwrap();
-    let read = durable::Receipt {
-        instance: db.instance.clone(),
-        id: "fake".into(),
-        generation: 0,
-    };
-    let model = durable_decision::ModelReceipt {
-        instance: db.instance.clone(),
-        id: "fake".into(),
-        generation: 0,
-    };
-    let errors = [
-        db.durable_reopen("fake", &access())
-            .unwrap_err()
-            .to_string(),
-        db.durable_status(&read, &access()).unwrap_err().to_string(),
-        db.durable_spec(&read, &access()).unwrap_err().to_string(),
-        db.durable_model_reopen("fake", &access())
-            .unwrap_err()
-            .to_string(),
-        db.durable_model_status(&model, &access())
-            .unwrap_err()
-            .to_string(),
-        db.durable_model_spec(&model, &access())
-            .unwrap_err()
-            .to_string(),
-        db.durable_action_reopen("fake", &access())
-            .unwrap_err()
-            .to_string(),
-    ];
-    assert!(
-        errors
-            .iter()
-            .all(|e| e.contains("requires an explicitly created version")),
-        "{errors:?}"
-    );
+    assert!(durable::require_read_schema(&db.conn).is_err());
+    assert!(durable_decision::require_v4(&db.conn).is_err());
+    assert!(durable_action::require_v5(&db.conn).is_err());
     assert!(db
         .prepare_concept(
             &receipt
@@ -1342,6 +1310,19 @@ fn native_context_prepares_typed_metadata_without_rewriting_source_bytes() {
         .unwrap();
     assert_eq!(source["record"]["kind"], "evidence");
     assert_eq!(source["record"]["data"]["text"], original);
+    // A v7 reader cannot relabel a user request as an assistant response.
+    let mut envelope = serde_json::json!({"memory": wire});
+    let check = |value: &serde_json::Value| {
+        crate::memory_experience_bridge::memory_packet_references_checked(
+            &value.to_string(),
+            Some((&db, &access())),
+        )
+    };
+    check(&envelope).unwrap();
+    let index = hits.iter().position(|hit| hit == projection).unwrap();
+    envelope["memory"]["records"][index]["record"]["data"]["originals"][0]["kind"] =
+        serde_json::json!("AssistantText");
+    assert!(check(&envelope).is_err());
     let bytes = serde_json::to_vec(&packet).unwrap();
     let mut exact = policy(&db, "write");
     exact.recall.max_bytes = bytes.len();
@@ -1416,6 +1397,8 @@ fn native_capture_dependency_bound_accepts_32_33_64_and_refuses_65() {
             let receipt = admit(&mut db, make(format!("source-{index}")), &access()).unwrap();
             sources.push(receipt.originals[0].clone());
         }
+        assert_eq!(db.require_host_capture_version(true).is_ok(), version >= 8);
+        assert_eq!(db.require_host_capture_version(false).is_ok(), version < 8);
         for count in [32, 33, 64, 65] {
             let mut capture = make(format!("recapture-{count}"));
             capture.consulted = sources[..count].to_vec();

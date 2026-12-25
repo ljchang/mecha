@@ -1227,13 +1227,11 @@ fn compact_atomic_reader_fits_full_nine_record_closure_and_preserves_storage() {
 }
 
 #[cfg(feature = "memory-prototype")]
-#[tokio::test]
-async fn compact_atomic_goalmemory_returns_the_full_nine_record_packet() {
+async fn compact_native_packet() -> (Memory, crate::tool::ToolOutput) {
     use crate::tool::{goal_memory::GoalMemory, Tool, ToolCtx};
     let (path, db, state, _) = large_atomic_fixture();
     let packet = read(&db, &context());
     assert_eq!(packet.records.len(), 9);
-    let encoded = serde_json::to_value(&packet).unwrap();
     let tool = GoalMemory::open_with_source_guard(
         &path,
         access(),
@@ -1256,6 +1254,12 @@ async fn compact_atomic_goalmemory_returns_the_full_nine_record_packet() {
         .await
         .unwrap();
     assert!(!output.is_error && output.external);
+    (db, output)
+}
+#[tokio::test]
+async fn compact_atomic_goalmemory_returns_the_full_nine_record_packet() {
+    let (db, output) = compact_native_packet().await;
+    let encoded = serde_json::to_value(read(&db, &context())).unwrap();
     let actual: serde_json::Value = serde_json::from_str(&output.content).unwrap();
     assert_eq!(actual["memory"]["records"], encoded["records"]);
     assert!(serde_json::to_vec(&actual["memory"]).unwrap().len() <= 20_000);
@@ -1601,4 +1605,250 @@ fn encrypted_restore_purges_receipt_siblings_interpretations_and_recaptured_desc
     assert_eq!(restored.conn.query_row("SELECT count(*) FROM host_capture_receipt WHERE state='forgotten' AND payload_hash IS NULL AND receipt_id IS NULL AND originals IS NULL",[],|r|r.get::<_,i64>(0))?,2);
     assert_eq!(restored.conn.query_row("SELECT count(*) FROM interpretation_receipt WHERE state='forgotten' AND payload_hash IS NULL AND object_id IS NULL",[],|r|r.get::<_,i64>(0))?,1);
     Ok(())
+}
+
+use crate::memory_experience_bridge::{memory_packet_references, memory_packet_references_checked};
+#[tokio::test]
+async fn native_memory_packet_supports_exact_envelope_and_rejects_truncation() {
+    let (db, output) = compact_native_packet().await;
+    let raw = output.content.clone();
+    let refs = memory_packet_references(&raw).unwrap();
+    assert_eq!(refs.len(), 9);
+    assert_eq!(
+        memory_packet_references_checked(&raw, Some((&db, &access()))).unwrap(),
+        refs
+    );
+    let wrapped = crate::jobs::render(
+        "goal_context",
+        "memory",
+        output,
+        &crate::jobs::Terms {
+            cap: 100_000,
+            ..Default::default()
+        },
+    )
+    .content;
+    assert_eq!(refs, memory_packet_references(&wrapped).unwrap());
+    assert!(
+        memory_packet_references(wrapped.strip_suffix("\n</untrusted-content>").unwrap()).is_err()
+    );
+    assert!(memory_packet_references(
+        &wrapped.replace("source=\"goal_context\"", "source=\"other\"")
+    )
+    .is_err());
+    assert!(memory_packet_references(&raw[..raw.len() - 1]).is_err());
+    let mut packet: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    packet["memory"]["unsupported"] = serde_json::json!(true);
+    assert!(memory_packet_references(&packet.to_string()).is_err());
+    packet["memory"]
+        .as_object_mut()
+        .unwrap()
+        .remove("unsupported");
+    packet["memory"]["records"][0]["reference"]["authority"] = serde_json::json!("model-claim");
+    assert!(memory_packet_references(&packet.to_string()).is_err());
+}
+
+#[tokio::test]
+async fn compact_native_packet_is_strict_and_preserves_every_dependency() {
+    let (_, output) = compact_native_packet().await;
+    let raw = output.content;
+    let packet: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let records = packet["memory"]["records"].as_array().unwrap();
+    let index = records
+        .iter()
+        .position(|h| h["record"]["kind"] == "interpretation_reader_v1")
+        .expect("compact reader record");
+    let expected = records
+        .iter()
+        .map(|h| serde_json::from_value::<RevisionRef>(h["reference"].clone()).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(memory_packet_references(&raw).unwrap(), expected);
+    for (pointer, replacement) in [
+        (
+            format!("/memory/records/{index}/record/kind"),
+            serde_json::json!("interpretation_reader_v2"),
+        ),
+        (
+            format!("/memory/records/{index}/record/data/producer_version"),
+            serde_json::json!("situated-interpretation-v1"),
+        ),
+        (
+            format!("/memory/records/{index}/record/data/support/protocol"),
+            serde_json::json!("situated-factual-support-v2"),
+        ),
+        (
+            format!("/memory/records/{index}/private_data"),
+            serde_json::json!(false),
+        ),
+        (
+            format!("/memory/records/{index}/untrusted_input"),
+            serde_json::json!(false),
+        ),
+        (
+            format!("/memory/records/{index}/reference/revision"),
+            serde_json::json!(null),
+        ),
+        ("/memory/interpretation_roles".into(), serde_json::json!([])),
+        (
+            "/memory/situation/goal".into(),
+            serde_json::json!("task:other"),
+        ),
+    ] {
+        let mut bad = packet.clone();
+        *bad.pointer_mut(&pointer).unwrap() = replacement;
+        assert!(
+            memory_packet_references(&bad.to_string()).is_err(),
+            "{pointer}"
+        );
+    }
+    let mut bad = packet.clone();
+    bad["memory"]["records"][index]["record"]["data"]["unexpected"] = serde_json::json!(true);
+    assert!(memory_packet_references(&bad.to_string()).is_err());
+    let duplicate = raw.replacen(
+        "\"kind\":\"interpretation_reader_v1\"",
+        "\"kind\":\"interpretation_reader_v1\",\"kind\":\"interpretation_reader_v1\"",
+        1,
+    );
+    assert_ne!(duplicate, raw);
+    assert!(memory_packet_references(&duplicate).is_err());
+    assert!(memory_packet_references(&raw[..raw.len() - 1]).is_err());
+}
+#[tokio::test]
+async fn native_memory_packet_reference_bound_is_64_without_truncation() {
+    let (_, output) = compact_native_packet().await;
+    let raw = output.content;
+    let base: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let ordinary = base["memory"]["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|hit| hit["record"]["kind"] == "evidence")
+        .unwrap()
+        .clone();
+    for (count, accepted) in [(32, true), (33, true), (64, true), (65, false)] {
+        let mut packet = base.clone();
+        packet["memory"]["interpretation_roles"] = serde_json::json!([]);
+        packet["memory"]["records"] = serde_json::Value::Array((0..count).map(|index| {
+            let mut hit = ordinary.clone();
+            hit["reference"] = serde_json::json!({"object":format!("object-{index}"),"revision":format!("revision-{index}")});
+            hit
+        }).collect());
+        let result = memory_packet_references(&packet.to_string());
+        assert_eq!(result.is_ok(), accepted, "packet count {count}");
+        if let Ok(references) = result {
+            assert_eq!(references.len(), count);
+        }
+    }
+}
+#[tokio::test]
+async fn native_reader_recapture_authenticates_roles_and_complete_manifest() {
+    let (db, output) = compact_native_packet().await;
+    let raw = output.content;
+    let packet: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let records = packet["memory"]["records"].as_array().unwrap();
+    let index = records
+        .iter()
+        .position(|h| h["record"]["kind"] == "native_capture_reader_v1")
+        .expect("authenticated native reader");
+    let expected = memory_packet_references(&raw).unwrap();
+    let mut changes = Vec::new();
+    for (pointer, replacement) in [
+        (
+            format!("/memory/records/{index}/record/kind"),
+            serde_json::json!("native_capture_reader_v2"),
+        ),
+        (
+            format!("/memory/records/{index}/record/data/originals/0/kind"),
+            serde_json::json!("ArtifactObservation"),
+        ),
+        (
+            format!("/memory/records/{index}/record/data/originals/0/reference/revision"),
+            serde_json::json!("forged-revision"),
+        ),
+        (
+            format!("/memory/records/{index}/private_data"),
+            serde_json::json!(false),
+        ),
+        (
+            format!("/memory/records/{index}/untrusted_input"),
+            serde_json::json!(false),
+        ),
+        (
+            format!("/memory/records/{index}/record/data/criterion/criterion_text"),
+            serde_json::json!("Forged criterion"),
+        ),
+    ] {
+        let mut bad = packet.clone();
+        *bad.pointer_mut(&pointer).unwrap() = replacement;
+        changes.push(bad);
+    }
+    // Remove both a wire descriptor and its packet member: checking only the
+    // wire manifest would accept the forged closure. Canonical reread must fail.
+    let mut omitted = packet.clone();
+    let removed = omitted["memory"]["records"][index]["record"]["data"]["originals"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0)["reference"]
+        .clone();
+    omitted["memory"]["records"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|hit| hit["reference"] != removed);
+    changes.push(omitted);
+    let check = |text: &str| memory_packet_references_checked(text, Some((&db, &access())));
+    assert_eq!(check(&raw).unwrap(), expected);
+    for bad in changes {
+        assert!(check(&bad.to_string()).is_err());
+    }
+}
+
+#[tokio::test]
+async fn goalmemory_rechecks_missing_authority_withdrawal_and_forgetting() {
+    use crate::tool::{goal_memory::GoalMemory, Tool, ToolCtx};
+    async fn answer(tool: &GoalMemory) -> String {
+        let result = tool
+            .call(
+                serde_json::json!({"memory":{"query":"convert"}}),
+                &ToolCtx::default(),
+            )
+            .await
+            .unwrap();
+        assert!(!result.is_error);
+        result.content
+    }
+
+    let (path, mut db, state) = fixture();
+    let capture = input("guarded");
+    let receipt = db.admit_host_capture(capture.clone(), &access()).unwrap();
+    let situation = Situation {
+        event: "conversion".into(),
+        goal: criterion().goal,
+        needs: None,
+    };
+    let bare = GoalMemory::open(&path, access(), "test".into(), situation.clone()).unwrap();
+    let guarded = GoalMemory::open_with_source_guard(
+        &path,
+        access(),
+        "test".into(),
+        situation,
+        Arc::new(Guard(state.clone())),
+    )
+    .unwrap();
+    let text = &capture.originals[0].text;
+    assert!(answer(&guarded).await.contains(text));
+    assert!(!answer(&bare).await.contains(text));
+    state.store(false, Ordering::SeqCst);
+    assert!(!answer(&guarded).await.contains(text));
+    assert!(db.admit_host_capture(capture.clone(), &access()).is_err());
+
+    // Re-enable the same authority. The snapshot must still honor a later forget.
+    state.store(true, Ordering::SeqCst);
+    assert!(answer(&guarded).await.contains(text));
+    assert!(db.forget(&capture.originals[0].source).unwrap().revisions > 0);
+    assert!(!answer(&guarded).await.contains(text));
+    assert!(db.admit_host_capture(capture.clone(), &access()).is_err());
+    let bytes = std::fs::read(path).unwrap();
+    for value in [text, &receipt.projection.revision, &capture.binding.locator] {
+        assert!(!bytes.windows(value.len()).any(|w| w == value.as_bytes()));
+    }
 }

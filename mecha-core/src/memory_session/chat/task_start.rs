@@ -113,7 +113,7 @@ impl SessionMemory {
     pub fn load_task_draft(path: &Path, workspace: &Path) -> Result<TaskDraft> {
         authority::request_path(path, workspace)?;
         let bytes = authority::read(path, 16384)?;
-        let wire: crate::memory::plan_extraction::UniqueValue = serde_json::from_slice(&bytes)?;
+        let wire: crate::memory::UniqueValue = serde_json::from_slice(&bytes)?;
         let draft: TaskDraft = serde_json::from_value(wire.0)?;
         draft.validate()?;
         Ok(draft)

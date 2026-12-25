@@ -846,8 +846,42 @@ mod failover_tests {
     #[cfg(feature = "memory-prototype")]
     #[tokio::test]
     async fn control_requests_stay_on_the_primary_through_both_recorders() {
-        let root = crate::testdir::TestDir::new("primary");
-        let audit = root.join("audit.jsonl");
+        // Record only the route. The inner capture records the actual answer.
+        struct RecordedProvider {
+            inner: Box<dyn Provider>,
+            events: Mutex<Vec<&'static str>>,
+        }
+        #[async_trait]
+        impl Provider for RecordedProvider {
+            fn id(&self) -> &str {
+                self.inner.id()
+            }
+            fn default_model(&self) -> &str {
+                self.inner.default_model()
+            }
+            fn local(&self) -> bool {
+                self.inner.local()
+            }
+            async fn complete(
+                &self,
+                req: &CompletionRequest,
+                sink: Option<&StreamSink>,
+            ) -> Result<CompletionResponse> {
+                self.inner.complete(req, sink).await
+            }
+            async fn complete_primary(
+                &self,
+                req: &CompletionRequest,
+            ) -> Result<CompletionResponse> {
+                self.events.lock().unwrap().push("request_started");
+                let result = self.inner.complete_primary(req).await;
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(if result.is_ok() { "response" } else { "error" });
+                result
+            }
+        }
         let (failover, calls, _, fallback) = rig(|| ProviderError::Overloaded.into());
         let log = Arc::new(Mutex::new(Vec::new()));
         let capture = crate::persona::replay::Capture {
@@ -859,23 +893,18 @@ mod failover_tests {
             cancel: Default::default(),
             log: log.clone(),
         };
-        let provider = crate::memory_bridge_trial::recorded_provider(
-            Box::new(capture),
-            &audit,
-            256,
-            Default::default(),
-        )
-        .unwrap();
+        let provider = RecordedProvider {
+            inner: Box::new(capture),
+            events: Mutex::default(),
+        };
         assert!(provider.complete_primary(&req()).await.is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(fallback.load(Ordering::SeqCst), 0);
         assert!(log.lock().unwrap()[0].response.is_err());
-        let events: Vec<_> = std::fs::read_to_string(audit)
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["event"].clone())
-            .collect();
-        assert_eq!(events, ["request_started", "error"]);
+        assert_eq!(
+            *provider.events.lock().unwrap(),
+            ["request_started", "error"]
+        );
         // The ordinary non-streaming path still allows the fallback.
         assert!(provider.complete(&req(), None).await.is_ok());
         assert_eq!(fallback.load(Ordering::SeqCst), 1);

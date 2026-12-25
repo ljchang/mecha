@@ -7,7 +7,7 @@ two lessons, two worlds), and the first four arms in §3. Step 1 of
 things that exist: `mecha exp` in lifetime mode
 ([EXPERIMENT-DESIGN.md](EXPERIMENT-DESIGN.md)) and the controls of the
 lifetime harness the memory prototype was measured with
-(`prototypes/memory/ordinary_lifetime.py`).
+(`scripts/memory-smoke/ordinary_lifetime.py`).
 
 ## 1. What it has to show
 

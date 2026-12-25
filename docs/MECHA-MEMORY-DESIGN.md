@@ -1,5 +1,11 @@
 # Mecha memory: evidence, interpretation, and learning
 
+> **2026-12-25.** The memory v2 trials, their standalone harness, examples,
+> evaluation workflows and the `mecha memory` command were removed. The
+> original code and plans are in [`c33405ddc3c00204fe1a399c1d462dcac7de0de7`](https://github.com/ljchang/mecha/tree/c33405ddc3c00204fe1a399c1d462dcac7de0de7).
+> Encrypted key generation, backup and restore now live under
+> `mecha memory-session`. The real-session checks moved to `scripts/memory-smoke/`.
+
 Design draft · 2026-11-04 · original proposal retained below.
 
 **Task delivery addendum, 2026-12-21.** Only fresh recorded `reach-someone` and `assemble-and-draft` runs search by name and shape at startup. A match enters as a recall dependency and outside evidence blocks page fetches.
@@ -78,7 +84,7 @@ remaining operational qualification; model benefit remains unestablished.
 is implemented by `memory_concept_workflow` and an independent finite-world
 scorer. This adds no store, schema or production integration. See HISTORY for
 qualified results and HANDOFF for remaining work; source/contract acceptance is
-not semantic support. The [implementation plan](superpowers/plans/2026-11-08-concept-benefit-pilot.md)
+not semantic support. The [implementation plan](https://github.com/ljchang/mecha/blob/c33405ddc3c00204fe1a399c1d462dcac7de0de7/docs/superpowers/plans/2026-11-08-concept-benefit-pilot.md)
 fixes fourteen first-response slots and the equal-evidence comparison. The
 post-phase tests revised-concept utility, not an isolated causal effect of revision.
 
@@ -97,7 +103,7 @@ source-linked hypotheses, host-only needs assessment and current/historical
 retrieval. Authored ordinary-agent integration passes; final qualification and
 the equal-source model comparison are recorded separately in HISTORY. Automatic
 context orchestration, production capture, useful concept learning and rumination
-remain open. See the [situated plan](superpowers/plans/2026-11-07-situated-interpretation.md)
+remain open. See the [situated plan](https://github.com/ljchang/mecha/blob/c33405ddc3c00204fe1a399c1d462dcac7de0de7/docs/superpowers/plans/2026-11-07-situated-interpretation.md)
 and the runnable command in `prototypes/memory/README.md`.
 
 **Earlier implementation addendum, 2026-11-07:** §31 A+B now have an explicit synthetic
@@ -107,7 +113,7 @@ sensor context remain host-only. See HISTORY for qualification and limits, and
 `prototypes/memory/README.md` for the runnable example. §31 C, real-model transfer,
 automatic production capture and broader situated interpretation remain open.
 The completed scope and contracts are in the
-[implementation plan](superpowers/plans/2026-11-07-appraisal-bridge.md).
+[implementation plan](https://github.com/ljchang/mecha/blob/c33405ddc3c00204fe1a399c1d462dcac7de0de7/docs/superpowers/plans/2026-11-07-appraisal-bridge.md).
 
 **Evaluation addendum, 2026-11-07:** §30's frozen 48-response comparison is
 complete: 20/24 paired information improvements, 0 regressions; both arms 24/24
@@ -183,20 +189,20 @@ bounded, provider-neutral plan assessment and one optional revision/reassessment
 round over retrieved memory. Host checks enforce citation provenance, complete
 judgments and unresolved-information handling. Semantic judgments remain fallible;
 this is not production action authorization or a world-model simulator. See
-[usage](../prototypes/memory/README.md) and [HISTORY](HISTORY.md).
+[usage](https://github.com/ljchang/mecha/blob/c33405ddc3c00204fe1a399c1d462dcac7de0de7/prototypes/memory/README.md) and [HISTORY](HISTORY.md).
 
 **Provisional-concept addendum (2026-11-05, feature branch):** core now generates
 and retains a bounded source-backed abstraction with explicit applicability,
 support, counterexamples and all consulted dependencies. Context retrieval carries
 concepts with their sources as untrusted hypotheses. This does not establish
 semantic validity, autonomous learning, live rumination or production readiness.
-See [HISTORY](HISTORY.md) and [usage](../prototypes/memory/README.md).
+See [HISTORY](HISTORY.md) and [usage](https://github.com/ljchang/mecha/blob/c33405ddc3c00204fe1a399c1d462dcac7de0de7/prototypes/memory/README.md).
 
 **Prototype addendum (2026-11-04):** an opt-in synthetic implementation now
 exercises capture, scoped/temporal retrieval, revisions, provenance and forgetting.
 The default-off `memory-prototype` Cargo feature now exposes it through the main
 `mecha memory --experimental --db PATH` CLI, sharing the standalone fixture.
-See [prototype usage and limits](../prototypes/memory/README.md). The production
+See [prototype usage and limits](https://github.com/ljchang/mecha/blob/c33405ddc3c00204fe1a399c1d462dcac7de0de7/prototypes/memory/README.md). The production
 design below remains unimplemented beyond that subset. The owner explicitly
 deferred nightly activity migration until its value is established; the nightly
 section is a future design, not current implementation scope.
@@ -2407,7 +2413,7 @@ one explicitly authorized host fixture, retain its actual outcome separately, an
 project deterministic goal feedback for later recall. This is a default-off finite
 fixture qualification, not a general executor or production appraisal integration.
 The implementation plan is
-[`durable-synthetic-actions`](superpowers/plans/2026-11-06-durable-synthetic-actions.md).
+[`durable-synthetic-actions`](https://github.com/ljchang/mecha/blob/c33405ddc3c00204fe1a399c1d462dcac7de0de7/docs/superpowers/plans/2026-11-06-durable-synthetic-actions.md).
 
 Use an explicitly created v5 store with one action binding per final decision;
 never migrate a prior database implicitly. Separate the action's identity and
@@ -2605,7 +2611,7 @@ numeric authored cases cover inclusive boundaries, energy and quality correction
 emptying a feasible set, an unchanged optimum, and an energy-objective tie. Seeds
 71 and 83 cross source-only/source-plus-outcome with fast/thinking2048, yielding
 48 first responses. The exact cases and implementation plan are in
-[the comparison plan](superpowers/plans/2026-11-07-memory-benefit-comparison.md).
+[the comparison plan](https://github.com/ljchang/mecha/blob/c33405ddc3c00204fe1a399c1d462dcac7de0de7/docs/superpowers/plans/2026-11-07-memory-benefit-comparison.md).
 
 Three reference sets remain distinct. Visible-evidence accuracy grades each arm
 against its own packet. Paired information benefit grades both arms against the

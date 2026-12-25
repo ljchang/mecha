@@ -494,10 +494,6 @@ pub enum Command {
     /// capture a note — through the same `kg_*` tool surface the model uses.
     Kg(commands::kg::Args),
 
-    /// Experimental memory store: synthetic fixtures only, explicit database.
-    #[cfg(feature = "memory-prototype")]
-    Memory(commands::memory::Args),
-
     /// Initialize or recover a memory store: the mecha home's, or a manifest's.
     #[cfg(feature = "memory-prototype")]
     MemorySession(commands::memory_session::Args),
@@ -653,7 +649,7 @@ impl Command {
             #[cfg(feature = "memory-prototype")]
             // Memory commands with explicit local endpoint/model arguments manage
             // resident-only inference themselves, outside generic provider setup.
-            Command::Memory(_) | Command::MemorySession(_) => false,
+            Command::MemorySession(_) => false,
             Command::Run(_)
             | Command::Batch(_)
             | Command::Eval(_)
@@ -805,7 +801,7 @@ impl Command {
             #[cfg(feature = "memory-prototype")]
             // Memory commands with explicit local endpoint/model arguments manage
             // resident-only inference themselves, outside generic provider setup.
-            Command::Memory(_) | Command::MemorySession(_) => false,
+            Command::MemorySession(_) => false,
             Command::Run(_)
             | Command::Chat(_)
             | Command::Tui(_)
@@ -1179,8 +1175,6 @@ async fn dispatch() -> Result<()> {
         Command::Polls(args) => commands::polls::run(&cli.global, args).await,
         Command::Kg(args) => commands::kg::run(&cli.global, args).await,
         #[cfg(feature = "memory-prototype")]
-        Command::Memory(args) => commands::memory::execute(args).await,
-        #[cfg(feature = "memory-prototype")]
         Command::MemorySession(args) => commands::memory_session::execute(args).await,
         Command::Gossip(args) => commands::gossip::run(&cli.global, &args).await,
         Command::Corroborate(args) => commands::corroborate::run(&cli.global, &args).await,
@@ -1381,20 +1375,36 @@ mod tests {
     #[cfg(feature = "memory-prototype")]
     #[test]
     fn memory_never_loads_a_model_holds_the_router_or_announces_features() {
-        for tail in [
-            vec!["demo"],
-            vec!["inspect"],
-            vec!["query", "works"],
-            vec!["forget", "employment"],
+        for mut tail in [
+            vec!["key-generate"],
+            vec![
+                "backup",
+                "--destination",
+                "copy",
+                "--destination-key",
+                "key",
+            ],
+            vec![
+                "restore",
+                "--current",
+                "current",
+                "--current-key",
+                "key",
+                "--destination",
+                "copy",
+                "--destination-key",
+                "key",
+            ],
         ] {
-            let mut argv = vec![
-                "mecha",
-                "memory",
+            let mut argv = vec!["mecha", "memory-session"];
+            argv.append(&mut tail);
+            argv.extend([
                 "--experimental",
                 "--db",
                 "test.memory-prototype.sqlite",
-            ];
-            argv.extend(tail);
+                "--key-file",
+                "source.key",
+            ]);
             let command = Cli::try_parse_from(argv).unwrap().command;
             assert!(!command.runs_a_model());
             assert!(!command.is_one_run());

@@ -1,5 +1,7 @@
 # Compact appraisal recall implementation plan
 
+> Historical plan, 2026-12-25. Paths and trial commands below refer to [the tree before the trials were removed](https://github.com/ljchang/mecha/tree/c33405ddc3c00204fe1a399c1d462dcac7de0de7).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development. Execute task-by-task with regression evidence and independent review.
 
 **Goal:** Make complete atomic-appraisal evidence recallable without duplicating canonical audit data, and distinguish successful storage from unsuccessful recall.

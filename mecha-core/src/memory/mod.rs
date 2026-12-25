@@ -1,5 +1,4 @@
-//! Opt-in, synthetic-data memory prototype. No live connectors or default tool registration.
-//! Explicit storage selection supports synthetic fixtures and keyed SQLCipher stores.
+//! Session memory, source authority and encrypted storage.
 pub mod chat_observation;
 pub mod concept;
 pub(crate) mod concept_graph;
@@ -7,17 +6,14 @@ pub(crate) mod concept_graph;
 #[allow(dead_code)] // The miner will be the first producer.
 pub(crate) mod concept_manifest;
 pub mod context;
-pub mod decision;
-pub mod durable;
-pub mod durable_action;
-pub mod durable_decision;
-pub mod evaluation;
-pub mod experience;
-pub mod fixture;
+mod durable;
+mod durable_action;
+mod durable_decision;
+#[cfg(test)]
+pub(crate) mod fixture;
 mod forget;
 mod kept;
 pub use kept::{Kept, HIDDEN_APPRAISALS, HIDDEN_FROM_RECALL};
-pub mod guard_coverage;
 pub mod host_capture;
 pub mod hybrid;
 pub mod interpretation;
@@ -25,13 +21,12 @@ pub(crate) mod interpretation_reader;
 #[cfg(test)]
 mod kept_tests;
 mod model;
+mod unique;
+pub(crate) use unique::UniqueValue;
 pub(crate) mod ordinary_observation;
 pub use ordinary_observation::{
     SemanticAssessment, ORDINARY_OBSERVATION_PROTOCOL, ORDINARY_RECORDER_VERSION,
 };
-pub mod model_evaluation;
-pub mod plan_assessment;
-pub mod plan_extraction;
 mod recall;
 mod recovery;
 pub use recovery::{restore_encrypted, BackupReport, RestoreAuthority, RestoreReport};
@@ -44,6 +39,7 @@ pub(crate) fn validate_recall_query(text: &str) -> anyhow::Result<String> {
 
 mod storage;
 mod store;
+#[cfg(test)]
 mod transcript;
 pub use model::*;
 pub use recall::{RecallHit, RecallQuery};
@@ -53,10 +49,9 @@ pub(crate) use storage::check_macos_private_metadata;
 pub(crate) use storage::sqlite_contention;
 pub use storage::{KeyFilePolicy, StorageAccess};
 pub use store::Memory;
-pub use transcript::transcript_source;
-
 #[cfg(test)]
-mod evaluation_tests;
+pub(crate) use transcript::transcript_source;
+
 #[cfg(test)]
 mod recall_tests;
 #[cfg(test)]
@@ -65,34 +60,13 @@ mod tests;
 mod transcript_tests;
 
 #[cfg(test)]
-mod model_evaluation_tests;
-
-#[cfg(test)]
 mod context_tests;
 
 #[cfg(test)]
 mod concept_tests;
 
 #[cfg(test)]
-mod plan_assessment_tests;
-
-#[cfg(test)]
-mod guard_coverage_tests;
-
-#[cfg(test)]
-mod plan_extraction_tests;
-
-#[cfg(test)]
 mod durable_tests;
-
-#[cfg(test)]
-mod durable_decision_tests;
-
-#[cfg(test)]
-mod decision_tests;
-
-#[cfg(test)]
-mod durable_action_tests;
 
 #[cfg(test)]
 mod host_capture_tests;

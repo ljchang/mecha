@@ -54,6 +54,7 @@ pub struct TextField {
     pub text: String,
 }
 
+#[cfg(test)]
 #[derive(Debug, Serialize)]
 pub struct ImportReport {
     pub session_id: String,

@@ -11,7 +11,9 @@ use anyhow::{ensure, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, path::Path, sync::Arc};
+#[cfg(test)]
+use std::path::Path;
+use std::{collections::BTreeSet, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,6 +62,7 @@ pub enum PassageKind {
     ArtifactObservation,
 }
 
+#[cfg(test)]
 pub const EVIDENCE_CHECK_VERSION: &str = "exact-json-string-rows-evidence-v1";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +80,7 @@ pub struct ActionInvocation {
     pub input_digest: String,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ContentStatus {
     Complete,
@@ -86,6 +90,7 @@ pub enum ContentStatus {
     Oversized,
     Unavailable,
 }
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactObservation {
@@ -841,6 +846,7 @@ fn hash<T: Serialize>(value: &T) -> Result<String> {
 }
 
 impl Memory {
+    #[cfg(test)]
     pub(crate) fn require_host_capture_version(&self, rich: bool) -> Result<()> {
         let version: i64 = self
             .conn
@@ -855,6 +861,7 @@ impl Memory {
         );
         Ok(())
     }
+    #[cfg(test)]
     pub fn create_host_capture(path: &Path, domain: &str) -> Result<Self> {
         Self::create_schema(path, domain, "CREATE TABLE external_binding(revision TEXT PRIMARY KEY REFERENCES revision(id),authority TEXT NOT NULL,locator TEXT NOT NULL,binding_revision TEXT NOT NULL);
           CREATE TABLE host_capture_receipt(identity_hash TEXT PRIMARY KEY,payload_hash TEXT,receipt_id TEXT,projection_object TEXT,projection_revision TEXT,originals TEXT,state TEXT NOT NULL CHECK(state IN ('active','forgotten')),lineage_version INTEGER NOT NULL CHECK(lineage_version=2));
@@ -909,6 +916,7 @@ impl Memory {
         Ok(receipt)
     }
 
+    #[cfg(test)]
     pub fn capture_semantic_assessment(
         &self,
         receipt: &CaptureReceipt,
@@ -958,6 +966,7 @@ impl Memory {
         admit(self, input.into_host(), access, Admission::Ordinary)
     }
 
+    #[cfg(test)]
     pub(crate) fn admit_host_capture(
         &mut self,
         input: HostCapture,
@@ -965,6 +974,7 @@ impl Memory {
     ) -> Result<CaptureReceipt> {
         admit(self, input, access, Admission::Legacy)
     }
+    #[cfg(test)]
     pub(crate) fn admit_host_capture_with_evidence(
         &mut self,
         input: HostCapture,
@@ -976,7 +986,9 @@ impl Memory {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Admission {
+    #[cfg(test)]
     Legacy,
+    #[cfg(test)]
     Rich,
     Ordinary,
 }
@@ -995,11 +1007,15 @@ fn admit(
     let version: i64 = db.conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     ensure!(
         match policy {
+            #[cfg(test)]
             Admission::Legacy => matches!(version, 6 | 7),
-            Admission::Rich | Admission::Ordinary => matches!(version, 8..=11),
+            #[cfg(test)]
+            Admission::Rich => matches!(version, 8..=11),
+            Admission::Ordinary => matches!(version, 8..=11),
         },
         "host capture producer does not match store version"
     );
+    #[cfg(test)]
     if policy != Admission::Ordinary {
         ensure!(
             !claims_ordinary_protocol(&input.identity),
@@ -1336,7 +1352,7 @@ pub(super) fn validate(
 }
 
 pub(super) fn validate_action(passage: &OriginalPassage) -> Result<ActionInvocation> {
-    let value: super::plan_extraction::UniqueValue = serde_json::from_str(&passage.text)?;
+    let value: super::UniqueValue = serde_json::from_str(&passage.text)?;
     let action: ActionInvocation = serde_json::from_value(value.0)?;
     ensure!(
         passage.source.connector == "host-action-invocation-v1"
@@ -1357,6 +1373,7 @@ pub(super) fn validate_action(passage: &OriginalPassage) -> Result<ActionInvocat
     Ok(action)
 }
 
+#[cfg(test)]
 fn validate_rich(input: &HostCapture) -> Result<()> {
     ensure!(
         input.identity.check_version == EVIDENCE_CHECK_VERSION,
@@ -1378,8 +1395,7 @@ fn validate_rich(input: &HostCapture) -> Result<()> {
             }
             PassageKind::ArtifactObservation => {
                 artifacts += 1;
-                let value: super::plan_extraction::UniqueValue =
-                    serde_json::from_str(&passage.text)?;
+                let value: super::UniqueValue = serde_json::from_str(&passage.text)?;
                 let artifact: ArtifactObservation = serde_json::from_value(value.0)?;
                 ensure!(
                     passage.source.connector == "host-artifact-observation-v1"
